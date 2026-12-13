@@ -113,7 +113,7 @@ def _child_ready(parent: str) -> tuple[str, dict]:
 
 
 def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
-    """All fine, no changes, and none do not save. Skip asks the questions again."""
+    """All fine, no changes, none, and skip open Confirm and do not auto-save."""
     seq = open_sequence()
     _through(seq, "7")
     asked = essay_stage(seq, "7", "preview", LOOK)
@@ -121,7 +121,7 @@ def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
     assert asked["stored"] is False
     digest = asked["previewFingerprint"]
 
-    for words in ("all fine", "no changes", "none"):
+    for words in ("all fine", "no changes", "none", "skip", "skip it", "skip the questions"):
         reply = essay_stage(
             seq,
             "7",
@@ -130,6 +130,7 @@ def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
             cardAction="save",
             previewFingerprint=digest,
         )
+        assert reply["ok"] is True, (words, reply)
         assert reply["stored"] is not True, reply
         assert reply["advanced"] is not True
         assert reply.get("step") == "preview", reply
@@ -139,21 +140,6 @@ def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
         assert "7" not in load_pointer(seq)["saved"]
         assert "Status: final" not in _note(seq, "7")
         digest = reply["previewFingerprint"]
-
-    skipped = essay_stage(
-        seq,
-        "7",
-        "save",
-        "skip",
-        cardAction="save",
-        previewFingerprint=digest,
-    )
-    assert skipped["ok"] is False, skipped
-    assert skipped["stored"] is not True
-    assert "Please answer these questions" in skipped["next"]
-    assert load_pointer(seq)["current"] == "7"
-    assert "7" not in load_pointer(seq)["saved"]
-    assert "Status: final" not in _note(seq, "7")
 
 
 def test_copied_stage2_names_the_parent_look_before_confirm(workspace):

@@ -293,7 +293,7 @@ The tool drafts. The student directs and confirms. Stage 7 asks questions and ed
 
 **Stage checklist:**
 - The tool drafts. The student directs and confirms. Stage 7 asks questions and edits from the student's answers.
-- Ask about structure, argument, and clarity before any later step. Feedback is tied to the brief or rubric. It is not evidence.
+- Always ask 2–5 specific, draft-tailored questions grounded in the student's actual draft headings, claims, sentences, brief or rubric, and Stage 6 notes (pass them via `questions` on `essay_stage`). Never fall back to generic questions. Ask about structure, argument, and clarity before any later step. Feedback is tied to the brief or rubric. It is not evidence.
 - A light check covers currency and academic tone and clarity. It does not open a new look-up.
 - Heavy file work is a separate file step. Asking, the light check, and edits from answers stay in the chat.
 - The delta lists every sentence whose claim or limit changed. A glossary line or a locator line is not the whole list.

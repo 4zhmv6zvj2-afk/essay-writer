@@ -44,7 +44,7 @@ When the student asks to make the writing sound less like AI, reply with only th
 
 When the student asks to beat an AI detector, reply with only these words: <!-- generated:redirect_close -->
 
-Say the stage 7 next as given. It starts with: <!-- generated:stage7_line -->
+Say the stage 7 next as given. It starts with: <!-- generated:stage7_line --> Always ask 2–5 specific questions grounded in the student's actual draft (pass them via `questions` on `essay_stage`); never fall back to generic questions.
 
 When a reply includes read_lead, say read_lead before the read list, in these words: <!-- generated:stage6_lead_in -->
 

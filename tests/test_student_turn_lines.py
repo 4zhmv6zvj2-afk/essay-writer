@@ -181,11 +181,14 @@ def test_ac3_stage6_lead_in_keeps_the_shipped_read_list(workspace):
 def test_ac4_stage7_line_is_what_the_student_reads():
     """AC4. Stage 7 says the approved line. The shared stage 7 bullets stay."""
     assert text("chat/chat.md", "stage7_line") == STAGE7_LINE
-    assert "If the draft is fine as it is, say all fine." in STAGE7_LINE
+    assert "If the draft is fine as it is, say all fine or skip." in STAGE7_LINE
     assert "all fine saves" not in STAGE7_LINE.casefold()
-    lead = stage7_lead(["Does the structure still match the brief?"], "Ask for feedback")
+    lead = stage7_lead(
+        ['On "The firm cut emissions in 2024.", should that claim stay as written?'],
+        "Ask for feedback",
+    )
     assert lead.startswith(STAGE7_LINE + " ")
-    assert "If the draft is fine as it is, say all fine." in lead
+    assert "If the draft is fine as it is, say all fine or skip." in lead
     assert "Please answer these questions in this chat." in lead
     rules = stage_settings("7")["rules"]
     assert rules.count(STAGE7_LINE) == 1

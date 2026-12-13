@@ -89,7 +89,7 @@ def _ask_stage7(seq: str) -> dict:
     assert asked["ok"] is True, asked
     assert asked["questions"]
     assert "Please answer these questions" in asked["next"]
-    assert "If the draft is fine as it is, say all fine." in asked["next"]
+    assert "If the draft is fine as it is, say all fine or skip." in asked["next"]
     assert "all fine saves" not in asked["next"].casefold()
     return asked
 
@@ -401,3 +401,123 @@ def test_stage7_word_render_enforces_stage6_eqr_and_gates(workspace: Path) -> No
     assert refused_gates["ok"] is False
     assert refused_gates["wrote"] is False
     assert refused_gates["refused"] == "gates"
+
+
+_OLD_GENERIC_STAGE7_QUESTIONS = (
+    "Does the structure still match the brief?",
+    "Does the argument still answer the question?",
+    "Which sentences are unclear?",
+    "Which claims should be checked for currency?",
+    "Which lines are too vague to defend from the sources?",
+)
+
+
+def test_stage7_questions_are_always_tailored_from_draft_or_host(workspace: Path) -> None:
+    """Stage 7 never emits generic boilerplate and accepts host-supplied tailored questions."""
+    from essay_writer.stages.stage7 import questions_for
+    from essay_writer.workspace.state import load_state, save_state
+
+    seq = open_sequence()
+    _through(seq, "7")
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        "Genre: report\nQuestion: How do maritime chokepoints constrain corridor reliability?\n",
+        encoding="utf-8",
+    )
+    docx_path = work_dir(seq) / "output" / f"{seq}.docx"
+    docx_path.parent.mkdir(parents=True, exist_ok=True)
+    doc = Document()
+    doc.add_heading("Corridor Overview", level=1)
+    doc.add_paragraph(
+        "Shipping transit times rose by 18% in 2024 because vessels rerouted around the canal."
+    )
+    doc.add_heading("Supply Chain Impact", level=1)
+    doc.add_paragraph(
+        "Many regional distributors reported various delays across several ports during winter."
+    )
+    doc.save(str(docx_path))
+
+    state = load_state(seq)
+    state.setdefault("eqr", {})["6"] = {
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "findings": (
+            "Overall judgement: PASS.\n"
+            "Clarify whether the 18% transit rise applies only to container ships."
+        ),
+    }
+    save_state(seq, state)
+
+    derived = questions_for(seq)
+    assert 2 <= len(derived) <= 4
+    for generic in _OLD_GENERIC_STAGE7_QUESTIONS:
+        assert generic not in derived
+    joined = " ".join(derived)
+    assert "Corridor Overview" in joined or "Supply Chain Impact" in joined
+    assert "18%" in joined or "chokepoints" in joined.casefold()
+    assert "container ships" in joined
+
+    # Works from first-draft.md when no .docx exists.
+    md_seq = open_sequence(OTHER)
+    _through(md_seq, "7")
+    (work_dir(md_seq) / "first-draft.md").write_text(
+        "# Solar Grid Storage\n\nBattery costs fell 30% in 2023 across utility tenders.\n",
+        encoding="utf-8",
+    )
+    md_questions = questions_for(md_seq)
+    assert 2 <= len(md_questions) <= 4
+    for generic in _OLD_GENERIC_STAGE7_QUESTIONS:
+        assert generic not in md_questions
+    md_joined = " ".join(md_questions)
+    assert "Solar Grid Storage" in md_joined or "30%" in md_joined
+
+    # Host can supply tailored questions on essay_stage(stage="7", step="preview").
+    host_questions = [
+        "Should the Corridor Overview section state your scope before the 18% transit figure?",
+        "Do you want to name which regional distributors faced winter delays?",
+    ]
+    asked = essay_stage(seq, "7", "preview", LOOK, questions=host_questions)
+    assert asked["ok"] is True, asked
+    assert asked["questions"] == host_questions
+    for item in host_questions:
+        assert item in asked["next"]
+
+
+def test_stage7_skip_means_no_change_and_opens_confirm(workspace: Path) -> None:
+    """Saying skip / skip it / skip the questions keeps the draft and opens Confirm."""
+    from essay_writer.stages.stage7 import answers_mean_no_change, answers_mean_skip
+
+    for phrase in ("skip", "Skip.", "skip it", "skip the questions"):
+        assert answers_mean_skip(phrase) is True
+        assert answers_mean_no_change(phrase) is True
+
+    seq = open_sequence()
+    asked = _ask_stage7(seq)
+    for phrase in ("skip", "skip it", "skip the questions"):
+        opened = essay_stage(
+            seq,
+            "7",
+            "save",
+            phrase,
+            cardAction=asked["cardAction"],
+            previewFingerprint=asked["previewFingerprint"],
+        )
+        assert opened["ok"] is True, (phrase, opened)
+        assert opened["stored"] is False
+        assert opened["delta"] == []
+        assert opened["edited"] == DRAFT_SENTENCE
+        assert opened["card"]["kind"] == "confirm"
+        assert opened["cardAction"] == "save"
+        assert opened["previewFingerprint"] == opened["digest"]
+        assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")
+        assert "Status: draft" in _stage_note(seq, "7")
+        assert load_pointer(seq)["current"] == "7"
+        assert "7" not in load_pointer(seq)["saved"]
+
+    saved = essay_stage(seq, "7", "save", **picked(opened))
+    assert saved["ok"] is True, saved
+    assert saved["stored"] is True
+    assert saved["current"] == "8"
+    assert "7" in load_pointer(seq)["saved"]
+    assert "Status: final" in _stage_note(seq, "7")

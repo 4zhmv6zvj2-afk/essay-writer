@@ -27,7 +27,7 @@ from essay_writer.diagnostics.build_status import (
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage7 import questions_for
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_tool_description
 from essay_writer.stages.stage_run import essay_stage
@@ -75,7 +75,7 @@ def _ask_stage7(seq: str) -> dict:
     asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["questions"]
-    assert "If the draft is fine as it is, say all fine." in asked["next"]
+    assert "If the draft is fine as it is, say all fine or skip." in asked["next"]
     assert "all fine saves" not in asked["next"].casefold()
     assert "Please answer these questions" in asked["next"]
     return asked
@@ -386,11 +386,12 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
 
 def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
-    """AC4: skip is refused in-path. All fine opens Confirm and stays Status draft."""
+    """AC4: skip and all fine both open Confirm without auto-saving and stay Status draft."""
     seq = open_sequence()
     asked = _ask_stage7(seq)
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
+    assert asked["questions"] == questions_for(seq)
 
     skipped = front_office_call(
         "essay_stage",
@@ -403,23 +404,22 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
             "previewFingerprint": asked["previewFingerprint"],
         },
     )
-    assert skipped["ok"] is False, skipped
-    assert skipped["refused"] == "stage"
-    assert skipped["stored"] is not True
-    assert "Skipping the questions does not save" in skipped["reason"]
-    assert "Please answer these questions" in skipped["next"]
-    for question in _QUESTIONS:
-        assert question in skipped["next"]
+    assert skipped["ok"] is True, skipped
+    assert skipped["stored"] is False
+    assert skipped["delta"] == []
+    assert skipped["cardAction"] == "save"
+    assert skipped["previewFingerprint"] == skipped["digest"]
+    assert skipped["next"].startswith("Open the Confirm card to save Ask for feedback")
+    assert "Please answer these questions" not in skipped["next"]
     assert "Status: draft" in _stage_note(seq, "7")
     assert "Status: final" not in _stage_note(seq, "7")
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
 
     probe = essay_stage(seq, "7", "preview", "Skip.")
-    assert probe["ok"] is False, probe
-    assert probe["stored"] is not True
-    assert "Please answer these questions" in probe["next"]
-    assert "Skipping the questions does not save" in probe["next"]
+    assert probe["ok"] is True, probe
+    assert probe["stored"] is False
+    assert probe["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert load_pointer(seq)["current"] == "7"
 
     opened = front_office_call(

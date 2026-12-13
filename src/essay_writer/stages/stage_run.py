@@ -96,7 +96,6 @@ from essay_writer.stages.next_step import (
     write_no_card_between_next,
     write_reoffer_next,
     write_revisit_stage_next,
-    write_stage7_skip_next,
     write_stage_next,
 )
 from essay_writer.stages.stage7 import (
@@ -105,7 +104,6 @@ from essay_writer.stages.stage7 import (
     load_stage7,
     note_edits,
     note_questions,
-    questions_for,
 )
 from essay_writer.stages.stage_context import ConfirmState, StageArgs, StageContext
 from essay_writer.stages.stage_launch import stage_launch
@@ -248,6 +246,15 @@ def essay_stage(
     lockChoice: str | None = None,
     formatAnswer: str | None = None,
     questionAnswer: str | None = None,
+    questions: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Optional 2–5 draft-specific Stage 7 feedback questions grounded in the "
+                "student's draft, brief, and Stage 6 notes."
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """A card saves the final look. Stage 5 starts stage 6."""
     return _stage_entry(
@@ -270,6 +277,7 @@ def essay_stage(
             lockChoice=lockChoice,
             formatAnswer=formatAnswer,
             questionAnswer=questionAnswer,
+            questions=questions,
         ),
         minting=False,
         inherited_keep=False,
@@ -694,18 +702,6 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     )
     if not isinstance(state, ConfirmState):
         return state
-    if stage == "7" and state.step == PREVIEW:
-        skipped = _stage7_skip_request(
-            essay_id,
-            stage,
-            validated.genre,
-            state.pointer,
-            state.step,
-            state.text,
-            state.answers,
-        )
-        if skipped is not None:
-            return skipped
     filled = replace(
         resolved,
         step=state.step,
@@ -964,10 +960,10 @@ def _stage7_draft_body(
     body: dict[str, Any],
     payload: dict[str, object],
 ) -> tuple[dict[str, Any] | None, str | None, str | None, dict[str, Any] | None]:
-    """Fill the stage-7 draft reply, or return the skip or edit refusal.
+    """Fill the stage-7 draft reply, or return an edit refusal.
 
-    A skip asks the questions again and does not save. Answers are read into
-    the note before the body is built.
+    Answers (including no-change or skip) are read into the note before the
+    body is built, and always open the Confirm card without auto-saving.
     """
     essay_id = args.essay_id
     stage = args.stage
@@ -976,29 +972,18 @@ def _stage7_draft_body(
     edited = args.edited
     web_check = args.webCheck
     if stage == "7" and confirm_phase == PREVIEW and args.card_only:
-        body.update(note_questions(essay_id))
+        body.update(note_questions(essay_id, questions=args.questions))
         return None, answers, edited, web_check
     if stage != "7" or confirm_phase != PREVIEW:
         return None, answers, edited, web_check
-    skipped = _stage7_skip_request(
-        essay_id,
-        stage,
-        genre,
-        pointer,
-        confirm_phase,
-        text,
-        answers,
-    )
-    if skipped is not None:
-        return skipped, answers, edited, web_check
-    # A later draft whose whole note is "no changes" is the answer.
+    # A later draft whose whole note is "no changes" or "skip" is the answer.
     # The door keeps the text already saved and does not invent sentences.
     if (
         answers is None
         and edited is None
         and web_check is None
         and load_stage7(essay_id).get("asked") is True
-        and answers_mean_no_change(text)
+        and (answers_mean_no_change(text) or answers_mean_skip(text))
     ):
         answers = text
     if answers is not None or edited is not None or web_check is not None:
@@ -1035,7 +1020,7 @@ def _stage7_draft_body(
         if isinstance(edited, str):
             body["edited"] = edited
     else:
-        body.update(note_questions(essay_id))
+        body.update(note_questions(essay_id, questions=args.questions))
     return None, answers, edited, web_check
 
 
@@ -2107,7 +2092,7 @@ def _resolve_no_change_preview(
     """Turn a no-change reply into a preview state carrying the saved look."""
     probe = args.look if isinstance(args.look, str) else ""
     answers = args.answers
-    if answers is None and answers_mean_no_change(probe):
+    if answers is None and (answers_mean_no_change(probe) or answers_mean_skip(probe)):
         answers = probe
     waiting = latest_draft(args.essay_id, TOOL, stage=args.stage)
     saved_look = None
@@ -2119,6 +2104,7 @@ def _resolve_no_change_preview(
         isinstance(saved_look, str)
         and saved_look.strip()
         and not answers_mean_no_change(saved_look)
+        and not answers_mean_skip(saved_look)
     ):
         text = saved_look.strip()
     return ConfirmState(
@@ -2341,27 +2327,18 @@ def _confirm_path(
     card_matches = args.cardAction == CARD_CONFIRM and card_record is not None
     probe = look if isinstance(look, str) else ""
     answer_text = args.answers if isinstance(args.answers, str) else ""
-    if stage == "7":
-        skipped = _stage7_skip_request(
-            essay_id,
-            stage,
-            genre,
-            pointer,
-            step,
-            probe,
-            answer_text,
-        )
-        if skipped is not None:
-            return skipped
-    # "All fine" is the answer. A waiting card copied into that same call does not save.
+    # "All fine" or "skip" is the answer. A waiting card copied into that same call does not save.
     stage7_no_change = stage == "7" and (
-        answers_mean_no_change(probe) or answers_mean_no_change(answer_text)
+        answers_mean_no_change(probe)
+        or answers_mean_no_change(answer_text)
+        or answers_mean_skip(probe)
+        or answers_mean_skip(answer_text)
     )
     no_card_no_change = (not card_matches) and (
         answers_mean_no_change(probe) or answers_mean_no_change(answer_text)
     )
     if stage7_no_change or no_card_no_change:
-        # "All fine" opens the Confirm card. It does not save on this call.
+        # "All fine" / "skip" opens the Confirm card. It does not save on this call.
         return _resolve_no_change_preview(args, text, pointer)
     validated = _validate_save_card(
         args,
@@ -2384,27 +2361,6 @@ def _confirm_path(
         card_record,
         card_matches=card_matches,
     )
-
-
-def _stage7_skip_request(
-    essay_id: str,
-    stage: str,
-    genre: str | None,
-    pointer: Pointer,
-    confirm_phase: str,
-    text: str | None,
-    answers: str | None,
-) -> dict[str, Any] | None:
-    """The stage-7 skip reply when the look or answers only ask to skip.
-
-    A skip does not save. The reply asks the questions again. The draft,
-    confirm, and body paths all read this one probe.
-    """
-    if stage != "7":
-        return None
-    if not (answers_mean_skip(text) or answers_mean_skip(answers)):
-        return None
-    return _stage7_skip_reply(essay_id, stage, genre, pointer, confirm_phase)
 
 
 def _own_door_card(
@@ -2838,38 +2794,6 @@ def _replay_confirm_card(
         "wrote": False,
     }
     return write_stage_next(replayed, card_next(stage, title))
-
-
-def _stage7_skip_reply(
-    essay_id: str,
-    stage: str,
-    genre: str | None,
-    pointer: Pointer,
-    confirm_phase: str,
-) -> dict[str, object]:
-    """A skip does not save. The same reply asks the questions again."""
-    record = load_stage7(essay_id)
-    if not record.get("asked"):
-        note_questions(essay_id)
-        record = load_stage7(essay_id)
-    questions = list(record.get("questions") or questions_for(essay_id))
-    title = stage_title(stage, genre)
-    reason = "Skipping the questions does not save this step. Answer them in this chat."
-    refused = refuse(
-        "stage",
-        reason,
-        next="Answer the stage 7 questions in this chat before saving.",
-        questions=questions,
-        stored=False,
-        wrote=False,
-        advanced=False,
-        waiting_confirm=True,
-        current=pointer["current"],
-        stage=stage,
-        step=confirm_phase,
-    )
-    spoken = [item for item in questions if isinstance(item, str)]
-    return write_stage7_skip_next(refused, reason=reason, questions=spoken, title=title)
 
 
 def _reoffer_confirm(

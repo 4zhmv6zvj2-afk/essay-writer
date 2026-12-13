@@ -9,22 +9,40 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.citations.textutil import sentences
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.records import read_json, write_json
 
-_QUESTIONS = (
-    "Does the structure still match the brief?",
-    "Does the argument still answer the question?",
-    "Which sentences are unclear?",
-    "Which claims should be checked for currency?",
-    "Which lines are too vague to defend from the sources?",
-)
-
 _GLOSSARY = re.compile(r"\b(means|stands for|short for|that is)\b", re.IGNORECASE)
 _LOCATOR = re.compile(r"\b(available at|doi:|pp?\.\s*\d+)\b", re.IGNORECASE)
-_CLAIM = re.compile(r"\b(because|shows|finds|limit|claim)\b", re.IGNORECASE)
+_CLAIM = re.compile(
+    r"\b(because|shows|finds|limit|claim|argues|suggests|reduces|rose|fell)\b", re.IGNORECASE
+)
+_YEAR_OR_PCT = re.compile(r"\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?%|\[@S\d+", re.IGNORECASE)
+_VAGUE = re.compile(
+    r"\b(?:many|some|various|several|often|generally|broadly|overall|others|significant|important)\b",
+    re.IGNORECASE,
+)
+_COVER_META = re.compile(
+    r"^(?:word count|module|sequence|programme|program|student|registration|date)\s*:",
+    re.IGNORECASE,
+)
+_BRIEF_QUESTION = re.compile(
+    r"^(?:assignment\s+question|question|prompt|task)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+_REFERENCE_HEADINGS = frozenset({"references", "bibliography", "reference list", "works cited"})
+_FINDING_SKIP = re.compile(
+    r"^(?:overall judgement|verdict|pass|fail|summary|north star|claim checks|checks pass|"
+    r"what the mark scheme scores|how to score high|top band|independent review|stage \d+|"
+    r"no mark scheme is on this module|the assignment question is answered|"
+    r"the brief lists percentage weights|format\s*:)\b",
+    re.IGNORECASE,
+)
+_MAX_HOST_QUESTIONS = 5
+_MAX_DERIVED_QUESTIONS = 4
 
 
 def _record_path(essay_id: str):
@@ -83,9 +101,11 @@ _NO_CHANGE_PARTS = frozenset(
 
 
 def answers_mean_no_change(answers: str | None) -> bool:
-    """True when the reply says the draft should stay as it is."""
+    """True when the reply says the draft should stay as it is (including skip)."""
     if not isinstance(answers, str):
         return False
+    if answers_mean_skip(answers):
+        return True
     folded = re.sub(r"\s+", " ", answers).strip().casefold().strip(" .!")
     if not folded:
         return False
@@ -94,7 +114,9 @@ def answers_mean_no_change(answers: str | None) -> bool:
         for part in re.split(r"\s*/\s*|\s*,\s*|\s+and\s+", folded)
         if part.strip(" .!")
     ]
-    return bool(parts) and all(part in _NO_CHANGE_PARTS for part in parts)
+    return bool(parts) and all(
+        part in _NO_CHANGE_PARTS or answers_mean_skip(part) for part in parts
+    )
 
 
 _SKIP_PROBES = frozenset(
@@ -112,7 +134,7 @@ _SKIP_PROBES = frozenset(
 
 
 def answers_mean_skip(answers: str | None) -> bool:
-    """True when the reply is only a request to skip the stage 7 questions."""
+    """True when the reply is a request to skip the stage 7 questions (treated as no change)."""
     if not isinstance(answers, str):
         return False
     folded = re.sub(r"\s+", " ", answers).strip().casefold().strip(" .!?")
@@ -123,11 +145,37 @@ def answers_mean_skip(answers: str | None) -> bool:
     return folded.startswith("skip ")
 
 
-def note_questions(essay_id: str) -> dict[str, Any]:
-    """Essay Bot has read the stage 6 draft and asked. No edit yet."""
+def _normalize_host_questions(questions: list[str] | None) -> list[str]:
+    """Clean and deduplicate optional host-supplied tailored Stage 7 questions."""
+    if not isinstance(questions, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in questions:
+        if not isinstance(item, str):
+            continue
+        text = re.sub(r"\s+", " ", item).strip()
+        if not text:
+            continue
+        folded = text.casefold()
+        if folded in seen:
+            continue
+        seen.add(folded)
+        cleaned.append(text)
+        if len(cleaned) >= _MAX_HOST_QUESTIONS:
+            break
+    return cleaned
+
+
+def note_questions(
+    essay_id: str,
+    questions: list[str] | None = None,
+) -> dict[str, Any]:
+    """Essay Bot has read the stage 6 draft and asked tailored questions. No edit yet."""
     record = load_stage7(essay_id)
+    supplied = _normalize_host_questions(questions)
     record["asked"] = True
-    record["questions"] = questions_for(essay_id)
+    record["questions"] = supplied or questions_for(essay_id)
     record["edited"] = False
     save_stage7(essay_id, record)
     return {
@@ -167,7 +215,7 @@ def note_edits(
         return _stage7_block(ASK_FIRST)
     if not isinstance(answers, str) or not answers.strip():
         return _stage7_block(NEED_ANSWERS)
-    no_change = answers_mean_no_change(answers)
+    no_change = answers_mean_no_change(answers) or answers_mean_skip(answers)
     kept = edited if isinstance(edited, str) else ""
     if not kept.strip():
         if no_change:
@@ -205,22 +253,281 @@ def note_edits(
 
 
 def draft_text(essay_id: str) -> str:
-    """Text of the stage 6 Word file, when that file is already saved."""
+    """Text of the saved draft Word file, or first-draft.md when no Word file exists."""
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if not path.is_file():
-        return ""
-    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    if path.is_file():
+        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
-    try:
-        document = open_docx_safe(path)
-    except DOCX_OPEN_ERRORS:
+        try:
+            document = open_docx_safe(path)
+        except DOCX_OPEN_ERRORS:
+            document = None
+        if document is not None:
+            lines = [
+                paragraph.text.strip()
+                for paragraph in document.paragraphs
+                if paragraph.text.strip()
+            ]
+            if lines:
+                return "\n".join(lines)
+    md_path = work_dir(essay_id) / "first-draft.md"
+    if md_path.is_file():
+        try:
+            text = md_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        if text:
+            return text
+    return ""
+
+
+def _clip(text: str, limit: int) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip().strip('"')
+    if len(cleaned) <= limit:
+        return cleaned
+    cut = cleaned[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{cut or cleaned[: limit - 1]}…"
+
+
+def _is_cover_line(line: str, essay_id: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return True
+    if stripped.casefold() == essay_id.casefold():
+        return True
+    return bool(_COVER_META.match(stripped))
+
+
+def _draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[str]]:
+    """Extract section headings and body paragraphs from the saved .docx, first-draft.md, or draft.json."""
+    headings: list[str] = []
+    paragraphs: list[str] = []
+    docx_path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
+    if docx_path.is_file():
+        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+
+        try:
+            document = open_docx_safe(docx_path)
+        except DOCX_OPEN_ERRORS:
+            document = None
+        if document is not None:
+            for paragraph in document.paragraphs:
+                line = re.sub(r"\s+", " ", paragraph.text).strip()
+                if not line or _is_cover_line(line, essay_id):
+                    continue
+                if line.casefold() in _REFERENCE_HEADINGS:
+                    break
+                style_name = getattr(paragraph.style, "name", "") or ""
+                if style_name.casefold().startswith("heading"):
+                    headings.append(line)
+                else:
+                    paragraphs.append(line)
+            if headings or paragraphs:
+                return headings, paragraphs
+
+    md_path = work_dir(essay_id) / "first-draft.md"
+    if md_path.is_file():
+        try:
+            raw_md = md_path.read_text(encoding="utf-8")
+        except OSError:
+            raw_md = ""
+        for raw_line in raw_md.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped == "---" or _is_cover_line(stripped, essay_id):
+                continue
+            if stripped.startswith("#"):
+                heading = re.sub(r"\s+", " ", stripped.lstrip("#").strip())
+                if heading.casefold() in _REFERENCE_HEADINGS:
+                    break
+                if heading:
+                    headings.append(heading)
+            else:
+                if stripped.casefold() in _REFERENCE_HEADINGS:
+                    break
+                paragraphs.append(re.sub(r"\s+", " ", stripped))
+        if headings or paragraphs:
+            return headings, paragraphs
+
+    draft_data = read_json(work_dir(essay_id) / "draft.json")
+    if isinstance(draft_data, dict):
+        sections = draft_data.get("sections")
+        if isinstance(sections, list):
+            for section in sections:
+                if not isinstance(section, dict):
+                    continue
+                heading_val = section.get("heading")
+                if isinstance(heading_val, str) and heading_val.strip():
+                    heading_clean = re.sub(r"\s+", " ", heading_val).strip()
+                    if heading_clean.casefold() not in _REFERENCE_HEADINGS:
+                        headings.append(heading_clean)
+                body_val = section.get("body")
+                if isinstance(body_val, str) and body_val.strip():
+                    paragraphs.append(re.sub(r"\s+", " ", body_val).strip())
+                paras_val = section.get("paragraphs")
+                if isinstance(paras_val, list):
+                    for para in paras_val:
+                        if isinstance(para, str) and para.strip():
+                            paragraphs.append(re.sub(r"\s+", " ", para).strip())
+    return headings, paragraphs
+
+
+def _brief_question(essay_id: str) -> str:
+    """Extract the main assignment question from the module brief, when present."""
+    raw = module_brief_text(essay_id)
+    if not raw.strip():
         return ""
-    lines = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
-    return "\n".join(lines)
+    for line in raw.splitlines():
+        stripped = line.strip().lstrip("-* ").strip()
+        match = _BRIEF_QUESTION.match(stripped)
+        if match:
+            found = re.sub(r"\s+", " ", match.group(1)).strip()
+            if found:
+                return found
+    for sentence in sentences(raw):
+        cleaned = re.sub(r"\s+", " ", sentence).strip()
+        if cleaned.endswith("?") and 12 <= len(cleaned) <= 220:
+            return cleaned
+    return ""
+
+
+def _stage6_note(essay_id: str) -> str:
+    """Extract one concrete Stage 6 finding or review note, when present."""
+    state = read_json(work_dir(essay_id) / "state.json")
+    if isinstance(state, dict):
+        eqr = state.get("eqr")
+        rec6 = eqr.get("6") if isinstance(eqr, dict) else None
+        findings = rec6.get("findings") if isinstance(rec6, dict) else None
+        if isinstance(findings, str) and findings.strip():
+            for raw_line in findings.splitlines():
+                line = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", raw_line.strip()).strip()
+                if not line or _FINDING_SKIP.match(line):
+                    continue
+                if re.match(r"^overall judgement\s*:\s*(?:pass|fail)\.?\s*$", line, re.IGNORECASE):
+                    continue
+                if len(line.split()) >= 5:
+                    return re.sub(r"\s+", " ", line)
+    return ""
 
 
 def questions_for(essay_id: str) -> list[str]:
-    return list(_QUESTIONS)
+    """Derive 2–4 specific, draft-tailored Stage 7 questions (never generic boilerplate)."""
+    headings, paragraphs = _draft_headings_and_paragraphs(essay_id)
+    brief_q = _brief_question(essay_id)
+    stage6 = _stage6_note(essay_id)
+
+    body_sentences = [
+        re.sub(r"\s+", " ", sentence).strip()
+        for para in paragraphs
+        for sentence in sentences(para)
+        if len(sentence.strip().split()) >= 4
+    ]
+    opening = body_sentences[0] if body_sentences else (paragraphs[0] if paragraphs else "")
+
+    dated_or_claim = next(
+        (s for s in body_sentences if _YEAR_OR_PCT.search(s)),
+        next((s for s in body_sentences if _CLAIM.search(s)), opening),
+    )
+
+    quoted_sentences: set[str] = set()
+    questions: list[str] = []
+
+    def add(question: str) -> None:
+        if question and question not in questions and len(questions) < _MAX_DERIVED_QUESTIONS:
+            questions.append(question)
+
+    # 1. Structure / headings / brief-fit question grounded in real headings or brief prompt.
+    if len(headings) >= 2 and brief_q:
+        add(
+            f'Your draft moves from "{_clip(headings[0], 50)}" to "{_clip(headings[-1], 50)}" '
+            f'— does that section flow answer "{_clip(brief_q, 90)}" directly, '
+            "or should any section move or expand?"
+        )
+    elif len(headings) >= 2:
+        add(
+            f'Does the flow from "{_clip(headings[0], 50)}" to "{_clip(headings[-1], 50)}" '
+            "match how you want the argument to build, or should any section move or expand?"
+        )
+    elif len(headings) == 1 and brief_q:
+        add(
+            f'Under "{_clip(headings[0], 60)}", does the draft answer "{_clip(brief_q, 90)}" '
+            "directly enough, or is a key point missing?"
+        )
+    elif len(headings) == 1:
+        add(
+            f'Under "{_clip(headings[0], 60)}", should any part be split into its own section, '
+            "expanded, or trimmed?"
+        )
+    elif brief_q and opening:
+        quoted_sentences.add(opening)
+        add(
+            f'Your draft opens with "{_clip(opening, 90)}" — does that answer '
+            f'"{_clip(brief_q, 85)}" directly enough, or should the opening claim shift?'
+        )
+    elif brief_q:
+        add(
+            f'Against the assignment question ("{_clip(brief_q, 95)}"), '
+            "which part of your draft still needs a sharper answer?"
+        )
+
+    # 2. Stage 6 findings / review note question when available.
+    if stage6:
+        add(
+            f'Stage 6 noted "{_clip(stage6, 100)}" — how would you like to address that '
+            "in this edit?"
+        )
+
+    # 3. Specific claim / date / source-defence question grounded in an actual draft sentence.
+    claim_target = dated_or_claim
+    if claim_target in quoted_sentences:
+        claim_target = next((s for s in body_sentences if s not in quoted_sentences), claim_target)
+    if claim_target:
+        quoted_sentences.add(claim_target)
+        if _YEAR_OR_PCT.search(claim_target):
+            add(
+                f'On "{_clip(claim_target, 100)}", should that figure or date and claim stay '
+                "as written, or does it need tightening or a clearer limit from your sources?"
+            )
+        else:
+            add(
+                f'On "{_clip(claim_target, 100)}", does that claim match what your opened '
+                "sources support, or should it be narrowed or stated more plainly?"
+            )
+
+    # 4. Clarity / vague or second concrete sentence from the draft.
+    remaining = [s for s in body_sentences if s not in quoted_sentences]
+    clarity_target = next(
+        (s for s in remaining if len(s.split()) >= 22 or _VAGUE.search(s)),
+        remaining[-1] if remaining else "",
+    )
+    if clarity_target:
+        quoted_sentences.add(clarity_target)
+        add(
+            f'Is "{_clip(clarity_target, 100)}" specific and clear enough as written, '
+            "or would you like to tighten or rephrase it?"
+        )
+
+    # Ensure 2–4 questions even on minimal drafts or empty workspaces, without generic boilerplate.
+    if len(questions) < 2 and opening:
+        add(
+            f'In "{_clip(opening, 100)}", are there any terms, limits, or claims you want '
+            "tightened before the next edit?"
+        )
+    if len(questions) < 2 and brief_q:
+        add(
+            f'Are any claims in your draft for "{_clip(brief_q, 90)}" still too broad '
+            "to defend from your opened sources?"
+        )
+    if len(questions) < 2:
+        add(
+            f"For {essay_id}, which section or claim in your current draft feels weakest "
+            "against the assignment brief?"
+        )
+    if len(questions) < 2:
+        add(
+            f"For {essay_id}, which specific sentence or citation should be tightened "
+            "or checked before the next edit?"
+        )
+    return questions[:_MAX_DERIVED_QUESTIONS]
 
 
 def web_check_ready(value: object) -> bool:

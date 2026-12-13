@@ -66,8 +66,10 @@ def test_stages_5_to_8_shared_and_diary_carry_the_bullet():
             assert (
                 "invent-forbid" not in (stage_settings(stage, genre)["prompt_overlay"]).casefold()
             )
-    assert questions_for("MOD1004AA-1") == list(STAGE7_QUESTIONS)
-    assert len(STAGE7_QUESTIONS) == 5
+    derived = questions_for("MOD1004AA-1")
+    assert 2 <= len(derived) <= 4
+    for generic in STAGE7_QUESTIONS:
+        assert generic not in derived
 
 
 def test_cursor_and_grok_build_launches_carry_the_same_rules():

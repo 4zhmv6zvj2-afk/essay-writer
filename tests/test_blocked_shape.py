@@ -203,7 +203,7 @@ def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
     assert asked["file_work"] == "chat"
     assert "chain_started" not in asked
     assert "next_run" not in asked
-    assert len(asked["questions"]) >= 4
+    assert 2 <= len(asked["questions"]) <= 4
     output = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     _write_docx(output, BEFORE)
     thin = essay_stage(
