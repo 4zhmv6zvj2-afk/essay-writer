@@ -522,6 +522,50 @@ def test_brief_diary_and_cover_spec_boundaries() -> None:
     assert leaked == []
 
 
+def test_research_download_and_word_boundaries() -> None:
+    """research/ stays free of python-docx, free_copies.py is folded, and download-run.json is owned."""
+    research_dir = PACKAGE / "research"
+    assert not (research_dir / "free_copies.py").exists()
+
+    docx_imports: list[tuple[str, str]] = []
+    private_leaks: list[tuple[str, str]] = []
+    for path in sorted(research_dir.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        mod_id = _module_id(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "docx" or alias.name.startswith("docx."):
+                        docx_imports.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if (
+                    module == "docx"
+                    or module.startswith("docx.")
+                    or module == "essay_writer.word.docx_primitives"
+                ):
+                    docx_imports.append((mod_id, module))
+                for alias in node.names:
+                    if alias.name in {"_scrub_paths_in_text", "_pdf_stem"}:
+                        private_leaks.append((mod_id, alias.name))
+    assert docx_imports == []
+    assert private_leaks == []
+
+    state_path = research_dir / "download_state.py"
+    state_defs = {
+        node.name
+        for node in ast.walk(ast.parse(state_path.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "write_download_list" not in state_defs
+    assert "save_download_docx" not in state_defs
+
+    for rel in ("workspace/new_version.py", "workspace/known_paths.py"):
+        source = (PACKAGE / rel).read_text(encoding="utf-8")
+        assert "load_download_state" in source, rel
+        assert 'folder / "download-run.json"' not in source, rel
+
+
 def test_opened_source_reader_and_research_index_boundaries() -> None:
     """cite_open owns gathered/PDF reading with zero private piercing; research_index lives in workspace.state."""
     cite_open_private_leaks: list[tuple[str, str]] = []

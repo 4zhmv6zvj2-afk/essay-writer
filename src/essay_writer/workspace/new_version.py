@@ -19,6 +19,13 @@ import re
 from pathlib import Path
 from typing import Any
 
+from essay_writer.research.download_state import (
+    STATE_NAME as DOWNLOAD_STATE_NAME,
+)
+from essay_writer.research.download_state import (
+    load_download_state,
+    save_download_state,
+)
 from essay_writer.research.sources import TOKEN_MIN, canonical_doi, same_source
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say
@@ -87,15 +94,7 @@ def _clean_paper(row: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _papers_on_folder(folder: Path) -> list[dict[str, Any]]:
-    path = folder / "download-run.json"
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(data, dict):
-        return []
+    data = load_download_state(folder=folder)
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw in data.get("papers") or []:
@@ -311,7 +310,7 @@ def inspect_parent_start_options(
         research.get("summary")
         or research.get("full")
         or (parent_folder / "sources.json").is_file()
-        or (parent_folder / "download-run.json").is_file()
+        or (parent_folder / DOWNLOAD_STATE_NAME).is_file()
         or (parent_folder / "tracking" / "annotated-bibliography.md").is_file()
     )
     has_full = bool(
@@ -593,7 +592,6 @@ def _prune_research_state(essay_id: str, paper: dict[str, Any]) -> None:
 
 def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
     """Take the paper off the child sequence's lists. Do not delete the shared PDF."""
-    from essay_writer.research.download_state import load_download_state, save_download_state
     from essay_writer.research.saved_sources import prune_dropped_source
 
     state = load_download_state(essay_id)

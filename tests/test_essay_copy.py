@@ -29,7 +29,7 @@ from essay_writer.diagnostics.build_status import (
     start_sentence,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research.free_copies import essay_download_leftovers
+from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.server import INSTRUCTIONS
@@ -550,7 +550,7 @@ def test_essay_copy_r2_b5_the_flag_is_a_host_record(workspace):
 
 def test_essay_copy_r2_c1_free_alt_drops_the_invent_line(workspace, monkeypatch):
     """essay-copy-r2-c1. The free_alt next keeps Nothing was fetched and drops the invent-address line."""
-    from essay_writer.research.free_copies import essay_download_leftovers
+    from essay_writer.research.downloads import essay_download_leftovers
 
     seq = _open(ESSAY)["version_id"]
     plant_gathered_source(seq)
