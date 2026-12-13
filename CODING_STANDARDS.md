@@ -1,0 +1,19 @@
+# Coding standards (review-time judgement checks)
+
+Deterministic rules (formatting, imports, types, import-graph cycles, refusal `next` text, repo hygiene, pin ceiling, ReDoS/weak-hash checks) are enforced by `tools/run_gates.py` and `pytest -m contract`. This file covers **judgement calls** for code review.
+
+## 1. Joint-state interactions
+
+When a change clears, migrates, or updates one persisted record class (such as `pdf-read-gaps.json`, `state.json`, `tracking/stage.json`, or `sources.json`), check that a sibling active record on the same file or key survives intact. Require a test exercising both records simultaneously rather than each in isolation.
+
+## 2. Negative-context prose guards
+
+When broadening a parser, matcher, or regex for a new phrasing (cover-page fields, bullet prefixes, British/US variants, author-year markers, or format cues), verify that unrelated prose outside the target section does not trigger it. Every broadened matcher needs at least one negative test carrying the new keyword in non-matching prose.
+
+## 3. Single-owner consolidation completeness
+
+When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/harvard/`, or `research/sources.py`), grep across `src/essay_writer/` for shadow copies of constants, tables, or direct file writers left behind in callers.
+
+## 4. Observable-artifact assertions
+
+Prefer asserting on tool replies, persisted JSON/Markdown files, or `.docx` XML over inspecting private helper names or source strings (see `docs/testing.md#contract-pins`).

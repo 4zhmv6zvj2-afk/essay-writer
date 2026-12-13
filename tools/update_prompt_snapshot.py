@@ -4,7 +4,7 @@ The snapshot freezes the composed runtime prompt text so an extraction change
 cannot drift it silently. Nothing used to regenerate it, so this tool is the
 single update path:
 
-    .venv/bin/python tools/update_prompt_snapshot.py          # rewrite
+    .venv/bin/python tools/update_prompt_snapshot.py --write  # rewrite (also default)
     .venv/bin/python tools/update_prompt_snapshot.py --check  # CI: fail on drift
 
 The payload is deterministic: ``indent=2``, ``sort_keys=True`` and one trailing
@@ -66,10 +66,16 @@ def render() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="compare without writing; exit 1 when the snapshot is stale",
+    )
+    mode.add_argument(
+        "--write",
+        action="store_true",
+        help="rewrite the snapshot file (default when neither flag is passed)",
     )
     args = parser.parse_args(argv)
     text = render()
@@ -80,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(
             f"snapshot is stale: {SNAPSHOT.relative_to(REPO)}\n"
-            "Run: python tools/update_prompt_snapshot.py"
+            "Run: python tools/update_prompt_snapshot.py --write"
         )
         return 1
     SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
