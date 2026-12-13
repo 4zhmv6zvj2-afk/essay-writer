@@ -402,7 +402,7 @@ def test_heard_lines_use_stage_titles_and_plain_sentence(workspace) -> None:
     assert stage6_miss["ok"] is False
     assert (
         stage6_miss["reason"]
-        == "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded."
+        == "This draft does not yet answer the assignment question. Nothing was recorded."
     )
 
     assert (

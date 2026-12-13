@@ -206,3 +206,124 @@ def test_writer_refusal_carrying_person_block_is_not_swallowed(workspace: Path) 
 )
 def test_hide_curtain_masks_title_case_roles_and_machinery(text: str) -> None:
     assert hide_curtain(text) == _CURTAIN_FALLBACK
+
+
+def test_hide_curtain_exempts_essay_writer_and_scrubs_nested_speech_fields(
+    workspace: Path,
+) -> None:
+    """Essay Writer brand text passes hide_curtain, while nested reply fields are scrubbed."""
+    del workspace
+    brand = "That zip is not an Essay Writer sequence handoff archive."
+    assert hide_curtain(brand) == brand
+    assert hide_curtain("The Writer saved the draft.") == _CURTAIN_FALLBACK
+
+    def leaky_nested() -> dict[str, object]:
+        return {
+            "ok": True,
+            "questions": [
+                "Plain student question?",
+                "Check with the Reviewer before saving.",
+            ],
+            "card": {"kind": "confirm", "text": "Confirmed by the Researcher in mid-office."},
+            "encourage": {
+                "speech": "Ask the Writer about cli-prompt.",
+                "ask": {"speech": "Waiting on EQR in uploads/brief.pdf."},
+            },
+            "rows": [
+                {"id": "1", "next": "Safe row text."},
+                {"id": "2", "next": "Check tracking/state.json for Reviewer output."},
+            ],
+            "roll_forward_next": "Run agent --model grok-4.7 to continue.",
+        }
+
+    reply = invoke_tool("essay_test", leaky_nested, {}, mode="reviewer")
+    assert reply["questions"] == ["Plain student question?", _CURTAIN_FALLBACK]
+    assert reply["card"]["text"] == _CURTAIN_FALLBACK
+    assert reply["encourage"]["speech"] == _CURTAIN_FALLBACK
+    assert reply["encourage"]["ask"]["speech"] == _CURTAIN_FALLBACK
+    assert reply["rows"][0]["next"] == "Safe row text."
+    assert reply["rows"][1]["next"] == _CURTAIN_FALLBACK
+    assert reply["roll_forward_next"] == _CURTAIN_FALLBACK
+
+
+def test_live_stage6_review_preview_not_swallowed_and_refusals_and_state_lock(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live Stage 6 review preview survives hide_curtain, dead-end refusals are fixed, and saves lock state.json."""
+    from contextlib import contextmanager
+
+    from essay_writer.word import review
+    from essay_writer.workspace.paths import essay_dir
+
+    seq = open_sequence()
+    brief = essay_dir(seq) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(
+        "Question: How do municipal parks cool urban heat islands?\n", encoding="utf-8"
+    )
+    draft = (
+        "Municipal parks cool urban heat islands through tree canopy shade and evapotranspiration. "
+        "Measured street temperatures drop during summer afternoons near green corridors."
+    )
+    plant_saved_draft(seq, draft)
+
+    reviewer = build_review_server()
+    mounted_review = reviewer._tool_manager._tools["essay_review"].fn
+
+    # Stage 6 preview without Word file must NOT be swallowed by hide_curtain().
+    preview = mounted_review(seq, "6", "PASS", "preview")
+    assert preview["ok"] is True, preview
+    assert preview["next"] != _CURTAIN_FALLBACK
+    assert "Independent review only." in preview["next"]
+    assert "The finished Word file is not saved yet." in preview["next"]
+    assert "Say yes to record" in preview["next"]
+
+    # Stage 9 refusal without Word file has actionable next text.
+    stage9_refusal = mounted_review(seq, "9", "PASS", "preview")
+    assert stage9_refusal["ok"] is False
+    assert (
+        stage9_refusal["next"]
+        == "Save the Word file with citations first, then run the independent review again."
+    )
+
+    # Stage 6 unanswered-question refusal has clear reason and actionable next text.
+    other = open_sequence("MOD2004BB")
+    other_brief = essay_dir(other) / "brief.md"
+    other_brief.parent.mkdir(parents=True, exist_ok=True)
+    other_brief.write_text("Question: Why do ports congest?\n", encoding="utf-8")
+    plant_saved_draft(other, "Unrelated weather notes.")
+    stage6_refusal = mounted_review(other, "6", "PASS", "preview")
+    assert stage6_refusal["ok"] is False
+    assert (
+        stage6_refusal["reason"]
+        == "This draft does not yet answer the assignment question. Nothing was recorded."
+    )
+    assert (
+        stage6_refusal["next"]
+        == "Revise the draft so it directly answers the assignment question, then run the independent review again."
+    )
+
+    # _store_review_record acquires state_lock(essay_id).
+    locked_ids: list[str] = []
+    real_lock = review.state_lock
+
+    @contextmanager
+    def _spy_lock(eid: str):
+        locked_ids.append(eid)
+        with real_lock(eid):
+            yield
+
+    monkeypatch.setattr(review, "state_lock", _spy_lock)
+    review._store_review_record(
+        essay_id=seq,
+        stage="6",
+        verdict="PASS",
+        opened={"opened": False, "places": []},  # type: ignore[arg-type]
+        findings="All checks pass.",
+        findings_file={"place": ""},
+        draft_text=draft,
+        record_sha256="",
+        top_band=None,
+    )
+    assert locked_ids == [seq]

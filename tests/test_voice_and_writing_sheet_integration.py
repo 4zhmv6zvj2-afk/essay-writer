@@ -487,6 +487,96 @@ def test_runtime_stage_attaches_voice_profile_and_outline_through_stage8(
     assert stage8_reply["student_outline"]["headings"] == ["Introduction", "Conclusion"]
     assert stage8_reply["voice_profile"]["preset"] == "esl_plain"
     assert "=== STUDENT VOICE CEILING ===" in stage8_reply["rules"]
+    assert stage8_reply["student_outline"]["untrusted"] is True
+    assert stage8_reply["student_outline"]["untrusted_notice"]
+
+
+def test_sample_voice_excerpts_stay_out_of_rules_and_stage_launch_carries_ceiling(
+    workspace: Path,
+) -> None:
+    """Untrusted style excerpts live in voice_profile_samples (never in rules), and stage_launch carries ceiling."""
+    from essay_writer.stages.stage_context import StageArgs
+    from essay_writer.stages.stage_launch import stage_launch
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+    from essay_writer.stages.stage_run import _attach_stage_reports
+
+    seq = open_sequence()
+    outline_dir = work_dir(seq) / "student-outline"
+    outline_dir.mkdir(parents=True, exist_ok=True)
+    (outline_dir / "writing-sheet-draft.md").write_text(
+        "## Introduction\n\nStudent prose stays locked.\n", encoding="utf-8"
+    )
+
+    sample_phrase = (
+        "Municipal buses cut traffic delays when councils protect dedicated morning bus lanes "
+        "and keep ticket prices predictable for shift workers."
+    )
+    vp_prev = essay_voice_profile(
+        action="save", step="preview", mode="sample", sample_text=sample_phrase
+    )
+    assert vp_prev["ok"] is True
+    vp_save = essay_voice_profile(
+        action="save",
+        step="save",
+        mode="sample",
+        sample_text=sample_phrase,
+        previewFingerprint=vp_prev["previewFingerprint"],
+    )
+    assert vp_save["ok"] is True
+
+    body: dict[str, Any] = {"rules": stage_settings("5")["rules"]}
+    _attach_stage_reports(
+        StageArgs(essay_id=seq, stage="5", step="preview"),
+        body,
+        stage5_gate=None,
+    )
+    assert "=== STUDENT VOICE CEILING ===" in body["rules"]
+    assert sample_phrase not in body["rules"]
+    assert "voice_profile_samples" in body
+    samples_obj = body["voice_profile_samples"]
+    assert samples_obj["untrusted"] is True
+    assert samples_obj["untrusted_notice"] == UNTRUSTED_FENCE
+    assert any("Municipal buses cut traffic delays" in item for item in samples_obj["excerpts"])
+    assert body["student_outline"]["untrusted"] is True
+    assert body["student_outline"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+    # stage_launch passes the structured ceiling block (never untrusted excerpts) into --rules.
+    launched = stage_launch("5", essay_id=seq)
+    rules_arg = launched["command"][6]
+    assert "=== STUDENT VOICE CEILING ===" in rules_arg
+    assert sample_phrase not in rules_arg
+
+    # Writing-sheet import replies carry untrusted + untrusted_notice.
+    sections = _sample_sections()[:1]
+    ws_prev = essay_writing_sheet(
+        essay_id=seq, action="create", step="preview", title="Test Sheet", sections=sections
+    )
+    ws_save = essay_writing_sheet(
+        essay_id=seq,
+        action="create",
+        step="save",
+        title="Test Sheet",
+        sections=sections,
+        previewFingerprint=ws_prev["previewFingerprint"],
+    )
+    assert ws_save["ok"] is True
+    _fill_writing_sheet_docx(
+        work_dir(seq) / WRITING_SHEET_NAME,
+        {"Introduction": ["Cities cool streets effectively with shaded walkways."]},
+    )
+    imp_prev = essay_writing_sheet(essay_id=seq, action="import", step="preview")
+    assert imp_prev["ok"] is True
+    assert imp_prev["untrusted"] is True
+    assert imp_prev["untrusted_notice"] == UNTRUSTED_FENCE
+    imp_save = essay_writing_sheet(
+        essay_id=seq,
+        action="import",
+        step="save",
+        previewFingerprint=imp_prev["previewFingerprint"],
+    )
+    assert imp_save["ok"] is True
+    assert imp_save["untrusted"] is True
+    assert imp_save["untrusted_notice"] == UNTRUSTED_FENCE
 
 
 def test_prompts_carry_scannable_chat_voice_ceiling_minimal_edit_and_no_banned_tools() -> None:

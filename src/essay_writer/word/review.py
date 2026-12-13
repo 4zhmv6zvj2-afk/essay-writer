@@ -86,7 +86,7 @@ from essay_writer.workspace.confirm import (
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import module_code, sequence_write_error, work_dir
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
 from essay_writer.workspace.user_place import (
     FINDINGS_UNMOUNTED,
     documents_root,
@@ -1649,7 +1649,7 @@ def _check_stage9_word_gate(
         return refuse(
             "review",
             "References and citations checks the opened Word file. Nothing was recorded.",
-            next="Open the Word file, then ask for this check again.",
+            next="Save the Word file with citations first, then run the independent review again.",
         )
     raw_body = opened.get("word_band_text")
     raw_no_cites = opened.get("word_band_text_no_citations")
@@ -1682,8 +1682,8 @@ def _check_stage6_question_gate(
     if not answers_assignment_question(essay_id, judged):
         return refuse(
             "review",
-            "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded.",
-            next="Ask the question check again. Nothing was recorded.",
+            "This draft does not yet answer the assignment question. Nothing was recorded.",
+            next="Revise the draft so it directly answers the assignment question, then run the independent review again.",
         )
     return None
 
@@ -1798,7 +1798,7 @@ def _review_preview_reply(
         )
     else:
         body["next"] = say(
-            "Reviewer only. The finished Word file is not saved yet. "
+            "Independent review only. The finished Word file is not saved yet. "
             f"Say yes to record {verdict} for stage {stage}."
         )
     return body
@@ -1850,30 +1850,31 @@ def _store_review_record(
     record_sha256: str,
     top_band: dict[str, Any] | None,
 ) -> None:
-    state = load_state(essay_id)
-    eqr = state.get("eqr")
-    if not isinstance(eqr, dict):
-        eqr = {}
-    stage_record: EqrStageRecord = {
-        "verdict": verdict,
-        "seat": "reviewer",
-        "stage": stage,
-        "at": now(),
-        "word_opened": bool(opened.get("opened")),
-        "submit_sha256": (opened.get("sha256") or "") if opened.get("opened") else "",
-        "findings": findings,
-        "findings_place": findings_file.get("place") or "",
-        "opened_places": list(opened.get("places") or []),
-    }
-    if isinstance(draft_text, str):
-        stage_record["draft_text"] = draft_text
-    if record_sha256:
-        stage_record["record_sha256"] = record_sha256
-    if top_band is not None:
-        stage_record["top_band"] = top_band
-    eqr[stage] = stage_record
-    state["eqr"] = eqr
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        eqr = state.get("eqr")
+        if not isinstance(eqr, dict):
+            eqr = {}
+        stage_record: EqrStageRecord = {
+            "verdict": verdict,
+            "seat": "reviewer",
+            "stage": stage,
+            "at": now(),
+            "word_opened": bool(opened.get("opened")),
+            "submit_sha256": (opened.get("sha256") or "") if opened.get("opened") else "",
+            "findings": findings,
+            "findings_place": findings_file.get("place") or "",
+            "opened_places": list(opened.get("places") or []),
+        }
+        if isinstance(draft_text, str):
+            stage_record["draft_text"] = draft_text
+        if record_sha256:
+            stage_record["record_sha256"] = record_sha256
+        if top_band is not None:
+            stage_record["top_band"] = top_band
+        eqr[stage] = stage_record
+        state["eqr"] = eqr
+        save_state(essay_id, state)
 
 
 def findings_delivery_next(

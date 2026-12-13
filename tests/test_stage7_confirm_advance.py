@@ -592,3 +592,129 @@ def test_stage7_draft_json_skips_references_cover_lines_and_keeps_mid_sentence_p
     assert "Journal of Transport" not in joined
     assert "Smith, J." not in joined
     assert "Date: 12 March 2024" not in joined
+
+
+def test_stage7_skip_confirm_does_not_loop_and_natural_no_change_phrases(workspace: Path) -> None:
+    """Confirming an already-opened no-change card saves even when skip/no-change text is echoed; natural phrases work."""
+    from essay_writer.stages.stage7 import answers_mean_no_change, answers_mean_skip
+
+    for phrase in (
+        "No changes needed.",
+        "no changes, thanks",
+        "No changes required.",
+        "Looks good",
+        "leave it as is",
+        "“skip”",
+        "Skip please",
+    ):
+        assert answers_mean_no_change(phrase) is True, phrase
+
+    for skip_phrase in ("“skip”", "Skip please", "skip it, thanks"):
+        assert answers_mean_skip(skip_phrase) is True, skip_phrase
+
+    for negative in (
+        "no changes to intro, cut section 2",
+        "skip section 2 and shorten opening",
+        "looks good, please shorten paragraph 2",
+        "leave it as is except the conclusion",
+        "thanks",
+        "please",
+        "needed",
+    ):
+        assert answers_mean_no_change(negative) is False, negative
+        assert answers_mean_skip(negative) is False, negative
+
+    seq = open_sequence()
+    asked = _ask_stage7(seq)
+
+    # First call: student says "No changes needed." with copied questions card -> opens Confirm preview.
+    opened = essay_stage(
+        seq,
+        "7",
+        "save",
+        "No changes needed.",
+        cardAction=asked["cardAction"],
+        previewFingerprint=asked["previewFingerprint"],
+    )
+    assert opened["ok"] is True, opened
+    assert opened["stored"] is False
+    assert opened["previewFingerprint"] != asked["previewFingerprint"]
+
+    # Second call: Confirm submitted while echoing look="No changes needed." and answers="skip" -> saves & advances!
+    saved = essay_stage(
+        seq,
+        "7",
+        "save",
+        "No changes needed.",
+        answers="skip",
+        cardAction=opened["cardAction"],
+        previewFingerprint=opened["previewFingerprint"],
+    )
+    assert saved["ok"] is True, saved
+    assert saved["stored"] is True
+    assert saved["current"] == "8"
+    assert "7" in load_pointer(seq)["saved"]
+
+
+def test_stage7_docx_xpath_safe_revision_aware_symlink_md_and_diary_aim(workspace: Path) -> None:
+    """stage7 reads .docx via safe style lookup + Track Changes, ignores symlinked first-draft.md, and uses diary Aim:."""
+    from docx import Document
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import nsdecls, qn
+
+    from essay_writer.stages.stage7 import _brief_question, draft_text, questions_for
+    from essay_writer.workspace.paths import essay_dir
+
+    seq = open_sequence(OTHER)
+    brief = essay_dir(seq) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(
+        "Aim: Reflect on leadership challenges during the clinical placement.\n",
+        encoding="utf-8",
+    )
+    assert "leadership challenges" in _brief_question(seq)
+
+    # Craft a .docx with an XPath-breaking styleId and Track Changes.
+    doc = Document()
+    heading = doc.add_heading("Clinical Placement Reflection", level=1)
+    p_pr = heading._p.get_or_add_pPr()
+    p_style = p_pr.find(qn("w:pStyle"))
+    if p_style is None:
+        p_style = OxmlElement("w:pStyle")
+        p_pr.insert(0, p_style)
+    p_style.set(qn("w:val"), "Heading1' or '1'='1")
+
+    para = doc.add_paragraph("Ward rounds ")
+    para._p.append(
+        parse_xml(
+            f'<w:ins {nsdecls("w")} w:id="1" w:author="Student">'
+            "<w:r><w:t>improved handover accuracy by 25% in 2024.</w:t></w:r></w:ins>"
+        )
+    )
+    para._p.append(
+        parse_xml(
+            f'<w:del {nsdecls("w")} w:id="2" w:author="Student">'
+            "<w:r><w:delText>DELETED_STAGE7_NOISE</w:delText></w:r></w:del>"
+        )
+    )
+    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
+    out_docx.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out_docx))
+
+    text = draft_text(seq)
+    assert "improved handover accuracy by 25% in 2024." in text
+    assert "DELETED_STAGE7_NOISE" not in text
+
+    derived = questions_for(seq)
+    assert 2 <= len(derived) <= 4
+    joined = " ".join(derived)
+    assert "25%" in joined
+    assert "leadership challenges" in joined
+    assert "DELETED_STAGE7_NOISE" not in joined
+
+    # Symlinked first-draft.md is ignored cleanly when no .docx exists.
+    out_docx.unlink()
+    secret = workspace / "secret.md"
+    secret.write_text("Secret content must not be read via symlink.\n", encoding="utf-8")
+    (work_dir(seq) / "first-draft.md").symlink_to(secret)
+    assert draft_text(seq) == ""

@@ -6,11 +6,23 @@ folder in that same step. That note is not a second student file.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.diary import diary_ask
 from essay_writer.citations.textutil import sentences
+from essay_writer.word.docx_primitives import (
+    DOCX_OPEN_ERRORS,
+    MAX_DOCX_TEXT_CHARS,
+    docx_style_names,
+    open_docx_safe,
+    paragraph_style_name,
+    paragraph_text,
+)
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.records import read_json, write_json
@@ -91,13 +103,39 @@ _NO_CHANGE_PARTS = frozenset(
     {
         "all fine",
         "all good",
+        "fine",
+        "fine as is",
+        "fine as it is",
+        "keep as is",
+        "keep it as is",
+        "leave as is",
+        "leave it as is",
+        "looks fine",
+        "looks good",
+        "looks good to me",
         "none",
         "no change",
         "no changes",
+        "no edit",
+        "no edits",
         "nothing",
         "nothing to change",
     }
 )
+_QUOTE_TRANSLATE = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+    }
+)
+_NO_CHANGE_COURTESY_SUFFIX = re.compile(r"(?:[,\s]+(?:needed|required|thanks|thank you|please))+$")
+_SKIP_COURTESY_SUFFIX = re.compile(r"(?:[,\s]+(?:thanks|thank you|please))+$")
+
+
+def _normalize_stage7_reply(text: str) -> str:
+    return re.sub(r"\s+", " ", text.translate(_QUOTE_TRANSLATE)).strip().casefold()
 
 
 def answers_mean_no_change(answers: str | None) -> bool:
@@ -106,17 +144,26 @@ def answers_mean_no_change(answers: str | None) -> bool:
         return False
     if answers_mean_skip(answers):
         return True
-    folded = re.sub(r"\s+", " ", answers).strip().casefold().strip(" .!")
+    folded = _normalize_stage7_reply(answers).strip(" \"'.!?")
     if not folded:
         return False
-    parts = [
-        part.strip(" .!")
+    folded = _NO_CHANGE_COURTESY_SUFFIX.sub("", folded).strip(" \"'.!?,")
+    if not folded:
+        return False
+    raw_parts = [
+        part.strip(" \"'.!?")
         for part in re.split(r"\s*/\s*|\s*,\s*|\s+and\s+", folded)
-        if part.strip(" .!")
+        if part.strip(" \"'.!?")
     ]
-    return bool(parts) and all(
-        part in _NO_CHANGE_PARTS or answers_mean_skip(part) for part in parts
-    )
+    if not raw_parts:
+        return False
+    cleaned_parts: list[str] = []
+    for part in raw_parts:
+        core = _NO_CHANGE_COURTESY_SUFFIX.sub("", part).strip(" \"'.!?,")
+        if not core:
+            return False
+        cleaned_parts.append(core)
+    return all(part in _NO_CHANGE_PARTS or answers_mean_skip(part) for part in cleaned_parts)
 
 
 _SKIP_PROBES = frozenset(
@@ -139,10 +186,13 @@ def answers_mean_skip(answers: str | None) -> bool:
     """True when the reply is a standalone request to skip the stage 7 questions."""
     if not isinstance(answers, str):
         return False
-    folded = re.sub(r"\s+", " ", answers).strip().casefold().strip(" .!?")
+    folded = _normalize_stage7_reply(answers).strip(" \"'.!?")
     if not folded or len(folded) > 48:
         return False
-    return folded in _SKIP_PROBES
+    core = _SKIP_COURTESY_SUFFIX.sub("", folded).strip(" \"'.!?,")
+    if not core:
+        return False
+    return core in _SKIP_PROBES
 
 
 def _normalize_host_questions(questions: list[str] | None) -> list[str]:
@@ -252,30 +302,68 @@ def note_edits(
     }
 
 
+def _read_bounded_markdown(path: Path, max_bytes: int = MAX_DOCX_TEXT_CHARS) -> str:
+    """Read a regular non-symlink UTF-8 markdown file within a strict byte limit."""
+    if path.is_symlink():
+        return ""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return ""
+    chunks: list[bytes] = []
+    total = 0
+    limit = max_bytes + 1
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return ""
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+    if total > max_bytes:
+        return ""
+    try:
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
 def draft_text(essay_id: str) -> str:
     """Text of the saved draft Word file, or first-draft.md when no Word file exists."""
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if path.is_file():
-        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
-
+    if path.is_file() and not path.is_symlink():
         try:
             document = open_docx_safe(path)
         except DOCX_OPEN_ERRORS:
             document = None
         if document is not None:
-            lines = [
-                paragraph.text.strip()
-                for paragraph in document.paragraphs
-                if paragraph.text.strip()
-            ]
+            lines: list[str] = []
+            total_chars = 0
+            for paragraph in document.paragraphs:
+                line = paragraph_text(paragraph).strip()
+                if not line:
+                    continue
+                total_chars += len(line)
+                if total_chars > MAX_DOCX_TEXT_CHARS:
+                    break
+                lines.append(line)
             if lines:
                 return "\n".join(lines)
     md_path = work_dir(essay_id) / "first-draft.md"
-    if md_path.is_file():
-        try:
-            text = md_path.read_text(encoding="utf-8").strip()
-        except OSError:
-            text = ""
+    if md_path.is_file() and not md_path.is_symlink():
+        text = _read_bounded_markdown(md_path).strip()
         if text:
             return text
     return ""
@@ -303,21 +391,25 @@ def _draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[str]]
     headings: list[str] = []
     paragraphs: list[str] = []
     docx_path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if docx_path.is_file():
-        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
-
+    if docx_path.is_file() and not docx_path.is_symlink():
         try:
             document = open_docx_safe(docx_path)
         except DOCX_OPEN_ERRORS:
             document = None
         if document is not None:
+            style_names = docx_style_names(document)
+            total_chars = 0
             for paragraph in document.paragraphs:
-                line = re.sub(r"\s+", " ", paragraph.text).strip()
+                raw_para = paragraph_text(paragraph)
+                total_chars += len(raw_para)
+                if total_chars > MAX_DOCX_TEXT_CHARS:
+                    break
+                line = re.sub(r"\s+", " ", raw_para).strip()
                 if not line or _is_cover_line(line, essay_id):
                     continue
                 if line.casefold() in _REFERENCE_HEADINGS:
                     break
-                style_name = getattr(paragraph.style, "name", "") or ""
+                style_name = paragraph_style_name(paragraph, style_names)
                 if style_name.casefold().startswith("heading"):
                     headings.append(line)
                 else:
@@ -326,11 +418,8 @@ def _draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[str]]
                 return headings, paragraphs
 
     md_path = work_dir(essay_id) / "first-draft.md"
-    if md_path.is_file():
-        try:
-            raw_md = md_path.read_text(encoding="utf-8")
-        except OSError:
-            raw_md = ""
+    if md_path.is_file() and not md_path.is_symlink():
+        raw_md = _read_bounded_markdown(md_path)
         for raw_line in raw_md.splitlines():
             stripped = raw_line.strip()
             if not stripped or stripped == "---" or _is_cover_line(stripped, essay_id):
@@ -405,6 +494,11 @@ def _brief_question(essay_id: str) -> str:
         cleaned = re.sub(r"\s+", " ", sentence).strip()
         if cleaned.endswith("?") and 12 <= len(cleaned) <= 220:
             return cleaned
+    aim = diary_ask(raw)
+    if aim:
+        cleaned_aim = re.sub(r"\s+", " ", aim).strip()
+        if cleaned_aim:
+            return cleaned_aim
     return ""
 
 
@@ -599,11 +693,20 @@ def comment_text(record: dict[str, Any]) -> str:
 
 def rewrite_first_draft_md(essay_id: str, docx_path) -> None:
     """Rewrite the sequence note from the saved Word file. Same step. Not chat."""
-    from essay_writer.word.docx_primitives import open_docx_safe
-
-    document = open_docx_safe(docx_path)
-    lines = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
     target = work_dir(essay_id) / "first-draft.md"
+    if target.is_symlink():
+        raise ValueError("first-draft.md destination must not be a symlink.")
+    document = open_docx_safe(docx_path)
+    lines: list[str] = []
+    total_chars = 0
+    for paragraph in document.paragraphs:
+        line = paragraph_text(paragraph).strip()
+        if not line:
+            continue
+        total_chars += len(line)
+        if total_chars > MAX_DOCX_TEXT_CHARS:
+            break
+        lines.append(line)
     replace_text(
         target,
         "\n\n".join(lines) + ("\n" if lines else ""),

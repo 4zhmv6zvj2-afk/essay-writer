@@ -729,3 +729,167 @@ def test_plain_normal_docx_without_headings_or_section_guide_refuses_import(
     marker_buf = io.BytesIO()
     marker_only.save(marker_buf)
     assert extract_writing_sheet(marker_buf.getvalue())["sections"] == []
+
+
+def test_writing_sheet_revision_aware_shaded_blocks_soft_breaks_and_caps(tmp_path: Path) -> None:
+    """Revision-aware extraction handles Track Changes, shaded/Instructions blocks anywhere, soft breaks, and caps."""
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import nsdecls
+
+    from essay_writer.word.docx_primitives import HASH_HEADING, WORD_TITLE_LIMIT, save_docx
+    from essay_writer.word.writing_sheet import MAX_WRITING_SHEET_HEADING_CHARS
+
+    # HASH_HEADING handles single-char headings cleanly and linearly.
+    assert HASH_HEADING.match("# A") is not None
+    assert HASH_HEADING.match("##   Heading Title  ") is not None
+
+    # Build a document with Track Changes, soft breaks, oversized heading/title, and mid-doc Instructions + shaded blocks.
+    doc = Document()
+    doc.add_paragraph("T" * 400)  # oversized visible title
+    h1 = doc.add_heading("H" * 260, level=1)  # oversized heading
+    assert h1 is not None
+
+    # Stray shaded guide paragraph without [Section guide] marker (F2F4F7).
+    stray_guide = doc.add_paragraph("Stray shaded guide note should be excluded.")
+    p_pr = stray_guide._p.get_or_add_pPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:fill"), "F2F4F7")
+    p_pr.append(shd)
+
+    # Stray shaded instructions block placed AFTER a heading (EEF3F8 + [Instructions]).
+    instr_start = doc.add_paragraph("[Instructions]")
+    instr_body = doc.add_paragraph("Pasted instructions after heading must stay excluded.")
+    instr_end = doc.add_paragraph("[End instructions]")
+    for p in (instr_start, instr_body, instr_end):
+        pr = p._p.get_or_add_pPr()
+        s = OxmlElement("w:shd")
+        s.set(qn("w:val"), "clear")
+        s.set(qn("w:fill"), "EEF3F8")
+        pr.append(s)
+
+    # Student paragraph with Track Changes, soft break, and control/BiDi chars.
+    student_p = doc.add_paragraph("Cool roofs ")
+    student_p._p.append(
+        parse_xml(
+            f'<w:ins {nsdecls("w")} w:id="1" w:author="Student">'
+            "<w:r><w:t>cut summer peak load</w:t><w:br/><w:t>across dense blocks </w:t></w:r></w:ins>"
+        )
+    )
+    student_p._p.append(
+        parse_xml(
+            f'<w:del {nsdecls("w")} w:id="2" w:author="Student">'
+            "<w:r><w:delText>DELETED_DRAFT_TEXT</w:delText></w:r></w:del>"
+        )
+    )
+    student_p._p.append(
+        parse_xml(
+            f'<w:moveFrom {nsdecls("w")} w:id="3" w:author="Student">'
+            "<w:r><w:delText>OLD_MOVED_TEXT</w:delText></w:r></w:moveFrom>"
+        )
+    )
+    student_p._p.append(
+        parse_xml(
+            f'<w:moveTo {nsdecls("w")} w:id="4" w:author="Student">'
+            "<w:r><w:t>\u202eand lower\u2066 evening\u2069 heat.</w:t></w:r></w:moveTo>"
+        )
+    )
+
+    dest = tmp_path / "rev-sheet.docx"
+    save_docx(dest, doc)
+    assert not dest.with_suffix(".docx.tmp").exists()
+
+    extracted = extract_writing_sheet(dest)
+    assert len(extracted["title"]) <= WORD_TITLE_LIMIT
+    assert len(extracted["sections"]) == 1
+    sec = extracted["sections"][0]
+    assert len(sec["heading"]) <= MAX_WRITING_SHEET_HEADING_CHARS
+    assert len(sec["paragraphs"]) == 1
+    para_text = sec["paragraphs"][0]
+    assert "cut summer peak load across dense blocks" in para_text
+    assert "and lower evening heat." in para_text
+    assert "\n" not in para_text
+    assert "\u202e" not in para_text
+    assert "\u2066" not in para_text
+    assert "\u2069" not in para_text
+    assert "DELETED_DRAFT_TEXT" not in para_text
+    assert "OLD_MOVED_TEXT" not in para_text
+    assert "Stray shaded guide" not in para_text
+    assert "Pasted instructions" not in para_text
+
+
+def test_writing_sheet_refuses_zero_word_import_and_backs_up_student_prose_on_create(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing a 0-word writing sheet refuses cleanly; recreating over student prose creates a backup."""
+    from essay_writer.install.first_run_mac import MAC_HANDOFF_SECRET, sequence_mac_deliverables_dir
+
+    mac_dir = tmp_path / "MacDeliverables"
+    mac_dir.mkdir()
+    monkeypatch.setenv(MAC_HANDOFF_SECRET, str(mac_dir))
+
+    seq = open_sequence()
+    sections = _essay_sections()[:2]
+
+    # Create untouched writing sheet.
+    p1 = essay_writing_sheet(
+        essay_id=seq, action="create", step="preview", title="Cooling Policy", sections=sections
+    )
+    assert p1["ok"] is True
+    s1 = essay_writing_sheet(
+        essay_id=seq,
+        action="create",
+        step="save",
+        title="Cooling Policy",
+        sections=sections,
+        previewFingerprint=p1["previewFingerprint"],
+    )
+    assert s1["ok"] is True
+
+    # Importing untouched 0-word sheet refuses cleanly.
+    zero_refusal = essay_writing_sheet(essay_id=seq, action="import", step="preview")
+    assert zero_refusal["ok"] is False
+    assert zero_refusal["refused"] == "writing-sheet"
+    assert zero_refusal["next"]
+
+    # Add student prose to the Mac copy only, then recreate the writing sheet.
+    seq_mac = sequence_mac_deliverables_dir(seq)
+    assert seq_mac is not None
+    mac_sheet = seq_mac / WRITING_SHEET_NAME
+    edited_bytes = _simulate_student_draft(
+        mac_sheet.read_bytes(),
+        {"Introduction": ["Student drafted this paragraph in Microsoft Word before recreating."]},
+    )
+    mac_sheet.write_bytes(edited_bytes)
+
+    # Preview warns about existing student prose without writing a backup yet.
+    p2 = essay_writing_sheet(
+        essay_id=seq,
+        action="create",
+        step="preview",
+        title="Cooling Policy v2",
+        sections=sections,
+    )
+    assert p2["ok"] is True
+    assert p2["existing_prose_words"] > 0
+    assert "back it up" in p2["next"].casefold()
+    assert list(work_dir(seq).glob("writing-sheet-backup-*.docx")) == []
+
+    # Save backs up the student prose before writing the new sheet.
+    s2 = essay_writing_sheet(
+        essay_id=seq,
+        action="create",
+        step="save",
+        title="Cooling Policy v2",
+        sections=sections,
+        previewFingerprint=p2["previewFingerprint"],
+    )
+    assert s2["ok"] is True
+    assert s2["backed_up"] is True
+    backups = list(work_dir(seq).glob("writing-sheet-backup-*.docx"))
+    assert len(backups) == 1
+    backed_up = extract_writing_sheet(backups[0])
+    assert backed_up["total_words"] > 0
+    assert "Student drafted this paragraph" in backed_up["markdown"]
