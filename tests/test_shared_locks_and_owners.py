@@ -580,8 +580,12 @@ def test_known_paths_rejects_intermediate_symlinks_and_internal_volumes(
     )
 
     # Internal volume path must be rejected in allow_research_path!
-    vol_check = known_paths.allow_research_path(seq, "/Volumes/Macintosh HD/Users/example/a.pdf")
+    internal_drive = tmp_path / "ResearchDrive" / "a.pdf"
+    internal_drive.parent.mkdir(parents=True, exist_ok=True)
+    internal_drive.write_bytes(b"%PDF-1.4\n")
+    vol_check = known_paths.allow_research_path(seq, str(internal_drive))
     assert vol_check["allowed"] is False
+    assert "internal" in str(vol_check["reason"]).casefold()
 
 
 def test_essay_project_delete_guards_repo_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
