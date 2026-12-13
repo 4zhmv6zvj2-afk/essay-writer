@@ -63,7 +63,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("diagnostics.pack_backup", "word.validate"),
         ("install.setup", "research.search"),
         ("server", "tools"),
-        ("specialists.writer", "word.rewrite_baseline"),
         ("word.review", "word.word"),
     }
 )

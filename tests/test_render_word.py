@@ -18,7 +18,7 @@ from helpers import recorded_marker_draft
 
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
-from essay_writer.word.draft_record import read_markers
+from essay_writer.citations.writer_markers import parse_markers
 from essay_writer.word.word import empty_footer_refusal, render_word
 
 
@@ -264,9 +264,9 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     expected_spans, cited_ids = [], []
     for sec in draft["sections"]:
         for para in sec["paragraphs"]:
-            spans, broken = read_markers(para)
-            assert broken == []
-            for span in spans:
+            scan = parse_markers(para)
+            assert scan.broken == ()
+            for span in scan.spans:
                 expected_spans.append(span)
                 for item in span.items:
                     if (sid := by_short[item.source_id]["source_id"]) not in cited_ids:

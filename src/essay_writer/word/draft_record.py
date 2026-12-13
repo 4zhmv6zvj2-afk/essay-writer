@@ -1,8 +1,15 @@
-"""An essay draft as a title, sections, and paragraphs with source markers.
+"""Unified draft evaluation, Harvard-backed word counting, and word-band verdict module.
 
-A marker is `@S` and digits: `[@S3]`, `[@S3, p. 12]`, `[@S3, pp. 12-14]`,
-`[@S3; @S7]`, or `@S3` when the author is the subject. Gates 7 and 9,
-pack validation, and the first-draft citation-cap check all read this record.
+A draft carries a title, sections, and paragraphs with strict 1-based `@S([1-9]\\d*)`
+citation markers (`[@S3]`, `[@S3, p. 12]`, `[@S3, pp. 12-14]`, `[@S3; @S7]`, or `@S3`).
+
+`prepare_draft` compiles `HarvardCatalog` once across sections and visuals, pre-scans
+paragraphs into `EvaluatedSection`/`EvaluatedParagraph` blocks, and computes the exact
+rendered body word count used by pack validation, mechanical gates 7–9, first-draft
+checks, and `render_word`.
+
+`evaluate_word_band` and `band_edges` own word-band evaluation and opened-Word baseline
+waiver logic against the mark scheme and brief directly via `assignment_requirements`.
 """
 
 from __future__ import annotations
@@ -10,214 +17,86 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeGuard
+from pathlib import Path
+from typing import Any, Literal, TypeGuard
 
-from essay_writer.citations.cite_open import (
-    page_printed_for_id,
-    page_span_printed,
-    source_by_short_id,
-)
+from essay_writer.citations.cite_open import page_printed_for_id, source_by_short_id
+from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.textutil import count_words
+from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
+from essay_writer.student_voice import prose_for_surface
+from essay_writer.word.docx_primitives import HASH_HEADING, heading_parts
 
-_ITEM = re.compile(r"@S(\d+)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z")
-_NARRATIVE = re.compile(r"@S(\d+)")
 _WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 _HEADING_LINE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+_BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
+_RULE_ONLY = re.compile(r"^[-*•\s]+$")
+_REFERENCES_HEADINGS = frozenset({"references", "reference list", "bibliography"})
+
+_FROZEN_SAVED_FIELDS = frozenset(
+    {
+        "id",
+        "source_id",
+        "short_id",
+        "locator",
+        "author",
+        "authors",
+        "year",
+        "title",
+        "container",
+        "journal",
+        "volume",
+        "issue",
+        "pages",
+        "article_number",
+        "publisher",
+        "place",
+        "edition",
+        "doi",
+        "url",
+        "accessed",
+        "in_text",
+        "reference",
+        "field_sources",
+        "printed_pages",
+        "conflict",
+        "gap",
+        "note",
+        "usable",
+        "withheld",
+        "retracted",
+        "retraction_doi",
+    }
+)
 
 
-@dataclass(frozen=True)
-class Marker:
-    source_id: str
-    page: str
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-@dataclass(frozen=True)
-class Span:
-    start: int
-    end: int
-    form: str
-    items: tuple[Marker, ...]
+def _is_seq(value: object) -> TypeGuard[Sequence[Any]]:
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
 
 
-def read_markers(text: str) -> tuple[list[Span], list[str]]:
-    """Marker spans in one paragraph, and any marker text that is not readable."""
-    spans: list[Span] = []
-    broken: list[str] = []
-    index = 0
-    length = len(text)
-    while index < length:
-        bracket = text.find("[", index)
-        at = text.find("@", index)
-        if bracket < 0 and at < 0:
-            break
-        if at >= 0 and (bracket < 0 or at < bracket):
-            if at > 0 and text[at - 1].isalnum():
-                index = at + 1
-                continue
-            span = _narrative_at(text, at)
-            if span is None:
-                if text.startswith("@S", at):
-                    end = _broken_end(text, at)
-                    broken.append(text[at:end])
-                    index = end
-                    continue
-                index = at + 1
-                continue
-            spans.append(span)
-            index = span.end
-            continue
-        end = text.find("]", bracket + 1)
-        chunk_end = length if end < 0 else end + 1
-        chunk = text[bracket:chunk_end]
-        if "@S" not in chunk:
-            index = bracket + 1 if end < 0 else chunk_end
-            continue
-        if end < 0:
-            broken.append(chunk)
-            break
-        items = _items(text[bracket + 1 : end])
-        if items is None:
-            broken.append(chunk)
-            index = chunk_end
-            continue
-        spans.append(Span(bracket, chunk_end, "parenthetical", items))
-        index = chunk_end
-    return spans, broken
+def _clean_source_text(value: object) -> str:
+    return (
+        str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
+    )
 
 
-def draft_refusals(
-    record: object,
-    sources: Sequence[Mapping[str, Any]],
-    opened_pages: Mapping[str, Sequence[object]] | None = None,
-) -> list[str]:
-    """Refusals for a draft record. An empty list means the markers are usable."""
-    if not _readable(record):
-        return ["The draft record is not readable."]
-    from essay_writer.research.sources import is_retracted_source
-
-    counts = _short_counts(sources)
-    by_short = _unique_short_sources(sources)
-    refusals: list[str] = []
-    for section in record["sections"]:
-        heading = section["heading"]
-        entries: list[tuple[int, str]] = []
-        if isinstance(heading, str) and heading.strip():
-            entries.append((0, heading))
-        entries.extend(enumerate(section["paragraphs"], start=1))
-        for number, paragraph in entries:
-            spans, broken = read_markers(paragraph)
-            for marker in broken:
-                refusals.append(_line(heading, number, marker, "that marker is not readable."))
-            for span in spans:
-                shown = paragraph[span.start : span.end]
-                for item in span.items:
-                    count = counts.get(item.source_id, 0)
-                    if count != 1:
-                        reason = (
-                            "that source id is on more than one source."
-                            if count > 1
-                            else "that source is not on the list."
-                        )
-                        refusals.append(_line(heading, number, shown, reason))
-                        continue
-                    matched_source = by_short.get(item.source_id)
-                    if matched_source is not None and is_retracted_source(matched_source):
-                        refusals.append(
-                            _line(
-                                heading,
-                                number,
-                                shown,
-                                "that source has been retracted and cannot be cited.",
-                            )
-                        )
-                        continue
-                    if not item.page:
-                        continue
-                    printed = _printed(opened_pages, item.source_id)
-                    if not page_span_printed(item.page, printed):
-                        refusals.append(
-                            _line(
-                                heading,
-                                number,
-                                shown,
-                                "that page is not printed in the opened file.",
-                            )
-                        )
-    return refusals
+def _key(value: str) -> str:
+    return " ".join(value.split()).casefold()
 
 
-def _narrative_at(text: str, index: int) -> Span | None:
-    match = _NARRATIVE.match(text, index)
+def bullet_item_text(text: str) -> str | None:
+    """Return stripped bullet text for a `- `, `* `, or `• ` paragraph, or None for ordinary prose."""
+    match = _BULLET_LINE.match(text)
     if match is None:
         return None
-    end = match.end()
-    if end < len(text) and text[end].isalnum():
+    item = match.group(1)
+    if _RULE_ONLY.fullmatch(item):
         return None
-    return Span(index, end, "narrative", (Marker(f"S{match.group(1)}", ""),))
-
-
-def _broken_end(text: str, index: int) -> int:
-    end = index + 2
-    while end < len(text) and not text[end].isspace() and text[end] not in "[]":
-        end += 1
-    return end
-
-
-def _items(inside: str) -> tuple[Marker, ...] | None:
-    parts = [part.strip() for part in inside.split(";")]
-    if not parts or any(not part for part in parts):
-        return None
-    items: list[Marker] = []
-    for part in parts:
-        match = _ITEM.fullmatch(part)
-        if match is None:
-            return None
-        label, page = match.group(2), match.group(3) or ""
-        if label == "p" and not page.isdigit():
-            return None
-        if label == "pp" and re.search(r"[-–—]", page) is None:
-            return None
-        items.append(Marker(f"S{match.group(1)}", page))
-    return tuple(items)
-
-
-def _readable(record: object) -> TypeGuard[dict[str, Any]]:
-    if not isinstance(record, dict):
-        return False
-    if not isinstance(record.get("title"), str) or not isinstance(record.get("sections"), list):
-        return False
-    for section in record["sections"]:
-        if not isinstance(section, dict):
-            return False
-        paragraphs = section.get("paragraphs")
-        if not isinstance(section.get("heading"), str) or not isinstance(paragraphs, list):
-            return False
-        if any(not isinstance(paragraph, str) for paragraph in paragraphs):
-            return False
-    return True
-
-
-def _short_counts(sources: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for source in sources:
-        ident = source.get("short_id")
-        if not isinstance(ident, str) or not ident.strip():
-            continue
-        key = ident.strip()
-        counts[key] = counts.get(key, 0) + 1
-    return counts
-
-
-def _printed(
-    opened_pages: Mapping[str, Sequence[object]] | None, source_id: str
-) -> tuple[str, ...]:
-    if opened_pages is None or source_id not in opened_pages:
-        return ()
-    return tuple(str(page) for page in opened_pages[source_id])
-
-
-def _line(heading: str, paragraph: int, marker: str, reason: str) -> str:
-    name = heading if heading else "untitled"
-    return f"section {name}, paragraph {paragraph}, {marker}: {reason}"
+    return item
 
 
 def paragraph_snippet(paragraph: str, limit: int = 72) -> str:
@@ -237,6 +116,340 @@ def paragraph_label(heading: str, number: int, paragraph: str) -> str:
     if heading:
         return f'section {heading}, paragraph {number} ("{snippet}")'
     return f'paragraph {number} ("{snippet}")'
+
+
+def band_edges(
+    rules: Mapping[str, Any] | None,
+    *,
+    default_tolerance: float | None = None,
+) -> tuple[int | None, int | None]:
+    """Low and high edges for a word-band mapping. A missing pair returns `(None, None)`."""
+    if not isinstance(rules, Mapping):
+        return None, None
+    low, high = rules.get("min"), rules.get("max")
+    if _is_int(low) and _is_int(high):
+        return low, high
+    limit = rules.get("limit")
+    tol = rules.get("tolerance")
+    if not isinstance(tol, (int, float)) or isinstance(tol, bool):
+        tol = default_tolerance
+    if _is_int(limit) and isinstance(tol, (int, float)) and not isinstance(tol, bool) and limit > 0:
+        span = float(tol)
+        return round(limit * (1 - span)), round(limit * (1 + span))
+    return None, None
+
+
+def _document_band(essay_id: str) -> dict[str, Any]:
+    if not essay_id:
+        return {}
+    from essay_writer.brief.assignment_gate import assignment_requirements
+
+    band = assignment_requirements(essay_id).get("word_band")
+    return dict(band) if isinstance(band, Mapping) else {}
+
+
+def _baseline_path(essay_id: str) -> Path | None:
+    from essay_writer.workspace.user_place import finished_word_copies
+
+    try:
+        copies = finished_word_copies(essay_id)
+    except (OSError, ValueError):
+        return None
+    student = next((item for item in copies if item.get("role") == "student"), None)
+    chosen = student or (copies[0] if copies else None)
+    if not isinstance(chosen, dict):
+        return None
+    path = chosen.get("path")
+    if not isinstance(path, Path) or not path.is_file():
+        return None
+    return path
+
+
+def _known_headings(
+    essay_id: str,
+    sections: Sequence[Mapping[str, Any]] | None,
+) -> set[str]:
+    names: set[str] = set()
+    for section in sections or ():
+        if isinstance(section, Mapping):
+            heading = section.get("heading") or section.get("name")
+            if isinstance(heading, str) and heading.strip():
+                names.add(_key(heading))
+    try:
+        from essay_writer.brief.diary import section_plan_for
+
+        plan = section_plan_for(essay_id)
+    except (OSError, ValueError):
+        return names
+    if isinstance(plan, dict):
+        for row in plan.get("sections") or ():
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                names.add(_key(row["name"]))
+    return names
+
+
+def _read_opened(
+    essay_id: str,
+    sections: Sequence[Mapping[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """Student Word file on disk. None when that file is not opened."""
+    path = _baseline_path(essay_id)
+    if path is None:
+        return None
+    from essay_writer.word.docx_primitives import (
+        DOCX_OPEN_ERRORS,
+        docx_style_names,
+        open_docx_safe,
+        paragraph_style_name,
+    )
+
+    try:
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
+        return None
+    style_names = docx_style_names(document)
+    known = _known_headings(essay_id, sections)
+    chunks: list[str] = []
+    heading = ""
+    parsed: list[dict[str, str]] = []
+    body_lines: list[str] = []
+
+    def flush() -> None:
+        parsed.append({"heading": heading, "body": "\n".join(chunks)})
+
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if not text:
+            continue
+        style = paragraph_style_name(paragraph, style_names)
+        if text.casefold() in _REFERENCES_HEADINGS:
+            break
+        is_heading = style.casefold().startswith("heading") or _key(text) in known
+        if is_heading:
+            flush()
+            chunks = []
+            heading = text
+            body_lines.append(text)
+            continue
+        chunks.append(text)
+        body_lines.append(text)
+    flush()
+    return {"text": "\n".join(body_lines), "sections": parsed}
+
+
+def _draft_section_counts(
+    sections: Sequence[Mapping[str, Any]] | None,
+    *,
+    exclude_citations: bool,
+) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for section in sections or ():
+        if not isinstance(section, Mapping):
+            continue
+        heading = section.get("heading") or section.get("name")
+        if not isinstance(heading, str) or not heading.strip():
+            continue
+        counted = section.get("counted")
+        if _is_int(counted):
+            found[_key(heading)] = counted
+            continue
+        body = section.get("body")
+        if isinstance(body, str):
+            found[_key(heading)] = count_words(body, exclude_citations=exclude_citations)
+    return found
+
+
+def _baseline_section_counts(
+    parsed: Sequence[Mapping[str, str]],
+    *,
+    exclude_citations: bool,
+) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for section in parsed:
+        key = _key(section.get("heading") or "")
+        if not key:
+            continue
+        found[key] = found.get(key, 0) + count_words(
+            section.get("body") or "",
+            exclude_citations=exclude_citations,
+        )
+    return found
+
+
+def _waived_invented_sections(
+    essay_id: str,
+    sections: Sequence[Mapping[str, Any]] | None,
+    baseline_sections: Sequence[Mapping[str, str]] | None,
+    *,
+    exclude_citations: bool,
+) -> list[str]:
+    """Invented per-section caps the opened Word section already exceeds."""
+    if not essay_id or not baseline_sections:
+        return []
+    from essay_writer.brief.diary import section_plan_for
+
+    plan = section_plan_for(essay_id)
+    if not isinstance(plan, dict):
+        return []
+    draft = _draft_section_counts(sections, exclude_citations=exclude_citations)
+    baseline = _baseline_section_counts(baseline_sections, exclude_citations=exclude_citations)
+    waived: list[str] = []
+    for row in plan.get("sections") or ():
+        if not isinstance(row, dict) or row.get("from_brief") is not False:
+            continue
+        high = row.get("max")
+        name = row.get("name")
+        if not _is_int(high) or not isinstance(name, str) or not name.strip():
+            continue
+        key = _key(name)
+        draft_count = draft.get(key)
+        base_count = baseline.get(key)
+        if draft_count is None or base_count is None:
+            continue
+        if draft_count > high and base_count > high:
+            waived.append(name.strip())
+    return waived
+
+
+@dataclass(frozen=True)
+class WordBandVerdict:
+    counted: int
+    low: int | None
+    high: int | None
+    inside: bool | None
+    passed: bool
+    acknowledged: bool
+    waived: bool
+    baseline: bool
+    invented: bool
+    document_still_fails: bool
+    baseline_words: int | None
+    waived_sections: tuple[str, ...]
+    reason: str
+    validate_reason: str
+    document_reason: str
+
+
+def evaluate_word_band(
+    rules: Mapping[str, Any] | None,
+    *,
+    counted: int | None = None,
+    essay_id: str = "",
+    text: str = "",
+    sections: Sequence[Mapping[str, Any]] | None = None,
+    acknowledged: bool = False,
+    exclude_citations: bool | None = None,
+    default_tolerance: float | None = None,
+) -> WordBandVerdict:
+    """Evaluate a draft word count against a word band and any opened-Word baseline."""
+    rule_map = dict(rules) if isinstance(rules, Mapping) else {}
+    exclude = (
+        bool(rule_map.get("exclude_in_text_citations"))
+        if exclude_citations is None
+        else bool(exclude_citations)
+    )
+    low, high = band_edges(rule_map, default_tolerance=default_tolerance)
+    draft_words = (
+        counted if _is_int(counted) else count_words(text or "", exclude_citations=exclude)
+    )
+    inside: bool | None = (
+        (low <= draft_words <= high) if (low is not None and high is not None) else None
+    )
+
+    doc_low, doc_high = band_edges(_document_band(essay_id))
+    invented_high: int | None = None
+    if high is not None and (doc_high is None or high < doc_high):
+        invented_high = high
+
+    need_opened = bool(essay_id) and (
+        sections is not None
+        or (
+            not acknowledged
+            and high is not None
+            and draft_words > high
+            and invented_high is not None
+        )
+    )
+    opened = _read_opened(essay_id, sections) if need_opened else None
+    baseline_words: int | None = None
+    if opened is not None:
+        baseline_words = count_words(opened["text"], exclude_citations=exclude)
+
+    waive_word = False
+    if invented_high is not None and baseline_words is not None and not acknowledged:
+        waive_word = draft_words > invented_high and baseline_words > invented_high
+
+    document_still_fails = False
+    document_reason = ""
+    if waive_word and doc_low is not None and doc_high is not None:
+        if draft_words < doc_low or draft_words > doc_high:
+            document_still_fails = True
+            document_reason = (
+                f"The body is outside the word band ({draft_words} counted, {doc_low}–{doc_high})."
+            )
+
+    waived = bool(waive_word and not document_still_fails)
+    waived_sections = tuple(
+        _waived_invented_sections(
+            essay_id,
+            sections,
+            None if opened is None else opened["sections"],
+            exclude_citations=exclude,
+        )
+    )
+
+    if low is None or high is None:
+        passed = True
+        reason = "No word band is set on this draft."
+        validate_reason = ""
+    elif acknowledged:
+        passed = True
+        reason = "A person acknowledged the word count."
+        validate_reason = (
+            ""
+            if inside
+            else "Word count sits outside the declared band. A person acknowledged that."
+        )
+    elif inside:
+        passed = True
+        reason = f"The body is inside the word band ({low}–{high})."
+        validate_reason = ""
+    elif waived:
+        passed = True
+        reason = "The opened Word file already exceeds this invented band."
+        validate_reason = reason
+    elif waive_word and document_still_fails:
+        passed = False
+        reason = document_reason
+        validate_reason = (
+            f"This draft is {draft_words} words. The brief allows {low}–{high}. "
+            "Shorten it, or tell me you accept this length."
+        )
+    else:
+        passed = False
+        reason = f"The body is outside the word band ({draft_words} counted, {low}–{high})."
+        validate_reason = (
+            f"This draft is {draft_words} words. The brief allows {low}–{high}. "
+            "Shorten it, or tell me you accept this length."
+        )
+
+    return WordBandVerdict(
+        counted=draft_words,
+        low=low,
+        high=high,
+        inside=inside,
+        passed=passed,
+        acknowledged=acknowledged,
+        waived=waived,
+        baseline=opened is not None,
+        invented=invented_high is not None,
+        document_still_fails=document_still_fails,
+        baseline_words=baseline_words,
+        waived_sections=waived_sections,
+        reason=reason,
+        validate_reason=validate_reason,
+        document_reason=document_reason,
+    )
 
 
 def record_from_pack(
@@ -293,43 +506,6 @@ def record_from_pack(
     return {"title": title, "sections": built}
 
 
-_FROZEN_SAVED_FIELDS = frozenset(
-    {
-        "id",
-        "source_id",
-        "short_id",
-        "locator",
-        "author",
-        "authors",
-        "year",
-        "title",
-        "container",
-        "journal",
-        "volume",
-        "issue",
-        "pages",
-        "article_number",
-        "publisher",
-        "place",
-        "edition",
-        "doi",
-        "url",
-        "accessed",
-        "in_text",
-        "reference",
-        "field_sources",
-        "printed_pages",
-        "conflict",
-        "gap",
-        "note",
-        "usable",
-        "withheld",
-        "retracted",
-        "retraction_doi",
-    }
-)
-
-
 def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
     from essay_writer.research.sources import same_source
 
@@ -375,14 +551,14 @@ def _sync_opened_pages(entry: dict[str, Any], essay_id: str) -> dict[str, Any]:
 def resolve_saved_sources(
     essay_id: str, pack_sources: Sequence[Mapping[str, Any]] | None = None
 ) -> list[dict[str, Any]]:
-    """Saved source entries for ``essay_id``, filtered and enriched by ``pack_sources`` if given."""
+    """Saved source entries for `essay_id`, filtered and enriched by `pack_sources` if given."""
     if essay_id:
         from essay_writer.research.saved_sources import list_written, load_citation_list
 
         if list_written(essay_id):
             entries = [
                 _sync_opened_pages(dict(entry), essay_id)
-                for entry in (load_citation_list(essay_id).get("entries") or [])
+                for entry in (load_citation_list(essay_id).get("entries") or ())
                 if isinstance(entry, Mapping)
             ]
             if pack_sources is None:
@@ -412,89 +588,142 @@ def resolve_saved_sources(
     return [dict(source) for source in (pack_sources or ()) if isinstance(source, Mapping)]
 
 
-def _unique_short_sources(sources: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    counts = _short_counts(sources)
-    by_short: dict[str, Mapping[str, Any]] = {}
-    for source in sources:
-        ident = source.get("short_id")
-        if not isinstance(ident, str) or not ident.strip():
-            continue
-        key = ident.strip()
-        if counts.get(key) == 1:
-            by_short[key] = source
-    return by_short
-
-
-def _format_marker_item(source: Mapping[str, Any], short_id: str, page: str, form: str) -> str:
-    from essay_writer.research.sources import short_form
-
-    stored = str(source.get("in_text") or "").strip() or short_form(source)
-    inner = stored[1:-1].strip() if stored.startswith("(") and stored.endswith(")") else stored
-    if not inner:
-        inner = short_id
-    page_suffix = ""
-    if page:
-        label = "pp." if re.search(r"[-–—]", page) else "p."
-        page_suffix = f", {label} {page}"
-    if form == "narrative":
-        if ", " in inner:
-            author_part, year_part = inner.rsplit(", ", 1)
-            return f"{author_part} ({year_part}{page_suffix})"
-        return inner
-    return f"{inner}{page_suffix}"
-
-
-def render_marker_text(
-    text: str,
-    sources: Sequence[Mapping[str, Any]],
-) -> str:
-    """Replace valid source markers with short Harvard citations for exact word counting."""
-    if not isinstance(text, str) or "@S" not in text:
-        return text if isinstance(text, str) else ""
-    spans, _broken = read_markers(text)
-    if not spans:
-        return text
-    by_short = _unique_short_sources(sources)
-    if not by_short:
-        return text
-    out = text
-    for span in reversed(spans):
-        if any(item.source_id not in by_short for item in span.items):
-            continue
-        rendered_items = [
-            _format_marker_item(by_short[item.source_id], item.source_id, item.page, span.form)
-            for item in span.items
-        ]
-        if span.form == "narrative":
-            rendered = rendered_items[0]
+def _parse_input_record(
+    pack: object,
+    body: str | None,
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Validate and normalise `(pack, body)` into `(readable, title, raw_sections)`."""
+    if isinstance(body, str) and body.strip():
+        rec = record_from_pack(pack if isinstance(pack, Mapping) else None, body)
+        return True, rec["title"], rec["sections"]
+    if pack is None:
+        return True, "", []
+    if not isinstance(pack, Mapping):
+        return False, "", []
+    raw_title = pack.get("title")
+    if raw_title is not None and not isinstance(raw_title, str):
+        return False, "", []
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    raw_sections = pack.get("sections")
+    if raw_sections is None:
+        return True, title, []
+    if not _is_seq(raw_sections):
+        return False, "", []
+    built: list[dict[str, Any]] = []
+    for section in raw_sections:
+        if not isinstance(section, Mapping):
+            return False, "", []
+        raw_heading = section.get("heading")
+        if raw_heading is not None and not isinstance(raw_heading, str):
+            return False, "", []
+        sec_heading = raw_heading.strip() if isinstance(raw_heading, str) else ""
+        raw_body = section.get("body")
+        raw_paragraphs = section.get("paragraphs")
+        if raw_body is not None and not isinstance(raw_body, str):
+            return False, "", []
+        if raw_paragraphs is not None:
+            if not _is_seq(raw_paragraphs) or any(not isinstance(p, str) for p in raw_paragraphs):
+                return False, "", []
+        if isinstance(raw_body, str) and raw_body.strip():
+            sec_paragraphs = [line.strip() for line in raw_body.splitlines() if line.strip()]
+        elif raw_paragraphs is not None:
+            sec_paragraphs = [item.strip() for item in raw_paragraphs if item.strip()]
         else:
-            rendered = "(" + "; ".join(rendered_items) + ")"
-        out = out[: span.start] + rendered + out[span.end :]
-    return out
+            sec_paragraphs = []
+        built.append({"heading": sec_heading, "paragraphs": sec_paragraphs})
+    return True, title, built
 
 
-def count_record_words(
-    record: Mapping[str, Any],
-    sources: Sequence[Mapping[str, Any]] = (),
-    *,
-    exclude_citations: bool,
-) -> int:
-    """Count words on a draft record, either excluding markers or rendering them first."""
-    if not _readable(record):
-        return 0
-    total = 0
-    for section in record["sections"]:
-        for paragraph in section["paragraphs"]:
-            if exclude_citations:
-                spans, _broken = read_markers(paragraph)
-                cleaned = paragraph
-                for span in reversed(spans):
-                    cleaned = cleaned[: span.start] + " " + cleaned[span.end :]
-                total += len(_WORD.findall(cleaned))
+def _resolve_prepare_sources(
+    pack: object,
+    essay_id: str,
+    sources: Sequence[Mapping[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    if sources is not None:
+        if not _is_seq(sources):
+            return [], "Sources must be a sequence."
+        if any(not isinstance(item, Mapping) for item in sources):
+            return (
+                [dict(item) for item in sources if isinstance(item, Mapping)],
+                "Each source must be an object.",
+            )
+        if essay_id:
+            return resolve_saved_sources(essay_id, sources), None
+        return [dict(item) for item in sources], None
+
+    if essay_id:
+        from essay_writer.research.saved_sources import list_written
+
+        if list_written(essay_id):
+            return resolve_saved_sources(essay_id, None), None
+        if isinstance(pack, Mapping) and _is_seq(pack.get("sources")):
+            return resolve_saved_sources(essay_id, pack.get("sources")), None
+        return [], None
+
+    if isinstance(pack, Mapping) and _is_seq(pack.get("sources")):
+        return [dict(item) for item in pack["sources"] if isinstance(item, Mapping)], None
+    return [], None
+
+
+def _index_sources(
+    resolved: Sequence[Mapping[str, Any]],
+) -> tuple[
+    tuple[dict[str, Any], ...],
+    dict[str, dict[str, Any]],
+    set[str],
+    dict[str, int],
+    dict[str, dict[str, Any]],
+    str | None,
+]:
+    prepared: list[dict[str, Any]] = []
+    by_lookup: dict[str, dict[str, Any]] = {}
+    dups: set[str] = set()
+    short_counts: dict[str, int] = {}
+    canons: set[str] = set()
+    dup_canon_error: str | None = None
+
+    for src in resolved:
+        row = dict(src)
+        short_id = _clean_source_text(row.get("short_id"))
+        canon = (
+            _clean_source_text(row.get("source_id"))
+            or _clean_source_text(row.get("id"))
+            or short_id
+        )
+        if canon:
+            if canon in canons:
+                if dup_canon_error is None:
+                    dup_canon_error = f"{canon}: two sources share one source id."
             else:
-                rendered = render_marker_text(paragraph, sources)
-                total += len(_WORD.findall(rendered))
-    return total
+                canons.add(canon)
+            row["source_id"] = canon
+        prepared.append(row)
+        if short_id:
+            short_counts[short_id] = short_counts.get(short_id, 0) + 1
+        key = short_id or canon
+        if key in by_lookup:
+            dups.add(key)
+        elif key:
+            by_lookup[key] = row
+
+    by_short = {key: row for key, row in by_lookup.items() if short_counts.get(key, 0) == 1}
+    return tuple(prepared), by_lookup, dups, short_counts, by_short, dup_canon_error
+
+
+def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
+    chunks: list[str] = []
+    for visual in visuals:
+        if not isinstance(visual, Mapping):
+            continue
+        raw_headers = visual.get("headers")
+        if _is_seq(raw_headers):
+            chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
+        raw_rows = visual.get("rows")
+        if _is_seq(raw_rows):
+            for row in raw_rows:
+                if _is_seq(row):
+                    chunks.extend(cell for cell in row if isinstance(cell, str))
+    return chunks
 
 
 def _minimum_and_maximum(
@@ -520,13 +749,9 @@ def _minimum_and_maximum(
     )
     floor_from = floor_info.get("floor_from")
     raw_floor = floor_info.get("floor")
-    stated_floor = (
-        raw_floor
-        if floor_from == "stated" and isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
-        else None
-    )
+    stated_floor = raw_floor if floor_from == "stated" and _is_int(raw_floor) else None
     if maximum_sources is not None:
-        cap = maximum_sources
+        cap: int | None = maximum_sources
     elif essay_id and floor_from == "no_length":
         cap = None
     else:
@@ -543,8 +768,7 @@ def _minimum_and_maximum(
         if (
             isinstance(gather, dict)
             and gather.get("exhausted") is True
-            and isinstance(gather.get("count"), int)
-            and not isinstance(gather.get("count"), bool)
+            and _is_int(gather.get("count"))
         ):
             minimum = min(minimum, gather["count"])
     elif floor_from == "word_rate" and word_count > 0:
@@ -561,18 +785,9 @@ def _minimum_and_maximum(
         else:
             brief_words = floor_info.get("words")
             band_low = (
-                round(brief_words * 0.9)
-                if isinstance(brief_words, int)
-                and not isinstance(brief_words, bool)
-                and brief_words > 0
-                else None
+                round(brief_words * 0.9) if _is_int(brief_words) and brief_words > 0 else None
             )
-            if (
-                band_low is not None
-                and word_count >= band_low
-                and isinstance(raw_floor, int)
-                and not isinstance(raw_floor, bool)
-            ):
+            if band_low is not None and word_count >= band_low and _is_int(raw_floor):
                 minimum = raw_floor
             else:
                 minimum = rate_for_words(word_count)
@@ -582,13 +797,586 @@ def _minimum_and_maximum(
             if (
                 isinstance(gather, dict)
                 and gather.get("exhausted") is True
-                and isinstance(gather.get("count"), int)
-                and not isinstance(gather.get("count"), bool)
+                and _is_int(gather.get("count"))
             ):
                 minimum = min(minimum, gather["count"])
     else:
         minimum = None
     return minimum, cap
+
+
+@dataclass(frozen=True)
+class RenderedCitation:
+    visible: str
+    field_items: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class EvaluatedParagraph:
+    raw: str
+    surface_text: str
+    kind: Literal["body", "bullet", "heading", "empty"]
+    heading_level: int
+    scan: MarkerScan
+    surface_scan: MarkerScan
+    rendered_text: str
+    word_count: int
+
+
+@dataclass(frozen=True)
+class EvaluatedSection:
+    heading: str
+    heading_level: int
+    heading_surface: str
+    heading_scan: MarkerScan
+    heading_surface_scan: MarkerScan
+    paragraphs: tuple[EvaluatedParagraph, ...]
+    rendered_body: str
+    word_count: int
+
+
+@dataclass(frozen=True)
+class DraftIssue:
+    code: str
+    kind: str
+    reason: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"code": self.code, "kind": self.kind, "reason": self.reason}
+
+
+@dataclass(frozen=True)
+class DraftEvaluation:
+    ok: bool
+    issues: tuple[DraftIssue, ...]
+    refusals: tuple[str, ...]
+    distinct_ids: tuple[str, ...]
+    all_marker_ids: tuple[str, ...]
+    cited_paragraphs: tuple[str, ...]
+    has_markers: bool
+    word_count: int
+    minimum: int | None
+    maximum: int | None
+    cap_exceeded: bool
+    below_minimum: bool
+    has_valid_cited_authors: bool
+    word_band: WordBandVerdict | None = None
+
+
+@dataclass(frozen=True)
+class PreparedDraft:
+    essay_id: str
+    title: str
+    readable: bool
+    exclude_citations: bool
+    sources: tuple[dict[str, Any], ...]
+    sections: tuple[EvaluatedSection, ...]
+    cited_ids: tuple[str, ...]
+    catalog: HarvardCatalog
+    word_count: int
+    _by_lookup: Mapping[str, dict[str, Any]]
+    _duplicate_keys: frozenset[str]
+    _short_counts: Mapping[str, int]
+    _by_short: Mapping[str, dict[str, Any]]
+    _render_error: str | None
+
+    def require_renderable(self) -> PreparedDraft:
+        """Fail fast with ValueError if the draft, sources, or markers cannot be rendered."""
+        if self._render_error is not None:
+            raise ValueError(self._render_error)
+        return self
+
+    def render_span(self, span: MarkerSpan) -> RenderedCitation:
+        """Render one MarkerSpan into visible Harvard text and Word CITATION field items."""
+        items: list[tuple[str, str]] = []
+        for item in span.items:
+            if item.source_id in self._duplicate_keys:
+                raise ValueError(f"{item.source_id}: duplicate source id.")
+            src = self._by_lookup.get(item.source_id)
+            if src is None:
+                raise ValueError(f"{item.source_id}: that source is not on the list.")
+            canon = _clean_source_text(src.get("source_id"))
+            if not canon:
+                raise ValueError(f"{item.source_id}: missing source id.")
+            items.append((canon, item.page))
+        visible = self.catalog.cite(span)
+        return RenderedCitation(visible=visible, field_items=tuple(items))
+
+    def listed_reference_ids(self) -> tuple[str, ...]:
+        """Canonical source IDs to list in References (excluding `omit_reference=True`)."""
+        omitted = {
+            _clean_source_text(row.get("source_id"))
+            for row in self.sources
+            if row.get("omit_reference") is True
+        }
+        return tuple(cid for cid in self.cited_ids if cid not in omitted)
+
+    @property
+    def rendered_sections(self) -> list[dict[str, str]]:
+        """Section dicts with Harvard-rendered (or citation-masked) body strings."""
+        return [{"heading": sec.heading, "body": sec.rendered_body} for sec in self.sections]
+
+    def to_record(self) -> dict[str, Any]:
+        """Plain dict draft record `{title, sections}` matching `record_from_pack`."""
+        return {
+            "title": self.title,
+            "sections": [
+                {"heading": sec.heading, "paragraphs": [p.raw for p in sec.paragraphs]}
+                for sec in self.sections
+            ],
+        }
+
+    def evaluate(
+        self,
+        *,
+        word_rules: Mapping[str, Any] | None = None,
+        acknowledged: bool = False,
+        opened_pages: Mapping[str, Sequence[object]] | None = None,
+        minimum_sources: int | None = None,
+        maximum_sources: int | None = None,
+        check_floor: bool = True,
+        check_cap: bool = True,
+        default_tolerance: float | None = None,
+    ) -> DraftEvaluation:
+        """Evaluate citation integrity, source floor/cap, and optional word band."""
+        word_band = (
+            evaluate_word_band(
+                word_rules,
+                counted=self.word_count if self.readable else 0,
+                essay_id=self.essay_id,
+                acknowledged=acknowledged,
+                exclude_citations=self.exclude_citations,
+                default_tolerance=default_tolerance,
+            )
+            if word_rules is not None
+            else None
+        )
+        if not self.readable:
+            unreadable = DraftIssue(
+                code="draft",
+                kind="unreadable",
+                reason="The draft record is not readable.",
+            )
+            return DraftEvaluation(
+                ok=False,
+                issues=(unreadable,),
+                refusals=(unreadable.reason,),
+                distinct_ids=(),
+                all_marker_ids=(),
+                cited_paragraphs=(),
+                has_markers=False,
+                word_count=0,
+                minimum=None,
+                maximum=None,
+                cap_exceeded=False,
+                below_minimum=False,
+                has_valid_cited_authors=False,
+                word_band=word_band,
+            )
+
+        from essay_writer.research.sources import is_retracted_source
+
+        issues: list[DraftIssue] = []
+        distinct_ids: list[str] = []
+        distinct_seen: set[str] = set()
+        all_marker_ids: list[str] = []
+        all_seen: set[str] = set()
+        cited_paragraphs: list[str] = []
+        cited_seen: set[str] = set()
+        has_markers_in_record = False
+
+        for sec in self.sections:
+            entries: list[tuple[str, MarkerScan]] = []
+            if sec.heading.strip():
+                entries.append((f"{sec.heading} heading", sec.heading_scan))
+            for number, para in enumerate(sec.paragraphs, start=1):
+                entries.append((paragraph_label(sec.heading, number, para.raw), para.scan))
+            for label, scan in entries:
+                if scan.spans or scan.broken:
+                    has_markers_in_record = True
+                    if label not in cited_seen:
+                        cited_seen.add(label)
+                        cited_paragraphs.append(label)
+                for marker in scan.broken:
+                    issues.append(
+                        DraftIssue(
+                            code="source-marker",
+                            kind="broken",
+                            reason=f"{label}, {marker}: that marker is not readable.",
+                        )
+                    )
+                for span in scan.spans:
+                    shown = span.raw
+                    for item in span.items:
+                        if item.source_id not in all_seen:
+                            all_seen.add(item.source_id)
+                            all_marker_ids.append(item.source_id)
+                        count = self._short_counts.get(item.source_id, 0)
+                        if count != 1:
+                            reason = (
+                                "that source id is on more than one source."
+                                if count > 1
+                                else "that source is not on the list."
+                            )
+                            issues.append(
+                                DraftIssue(
+                                    code="not-in-sources",
+                                    kind="duplicate-source" if count > 1 else "unknown-source",
+                                    reason=f"{label}, {shown}: {reason}",
+                                )
+                            )
+                            continue
+                        matched_source = self._by_short.get(item.source_id)
+                        if matched_source is not None and is_retracted_source(matched_source):
+                            issues.append(
+                                DraftIssue(
+                                    code="retracted-source",
+                                    kind="retracted",
+                                    reason=(
+                                        f"{label}, {shown}: that source has been retracted and cannot be cited."
+                                    ),
+                                )
+                            )
+                            continue
+                        if item.source_id not in distinct_seen:
+                            distinct_seen.add(item.source_id)
+                            distinct_ids.append(item.source_id)
+                        if not item.page:
+                            continue
+                        if not page_printed_for_id(
+                            item.source_id,
+                            item.page,
+                            self.sources,
+                            self.essay_id or None,
+                            opened_pages=opened_pages,
+                        ):
+                            issues.append(
+                                DraftIssue(
+                                    code="not-in-sources",
+                                    kind="unprinted-page",
+                                    reason=(
+                                        f"{label}, {shown}: that page is not printed in the opened file."
+                                    ),
+                                )
+                            )
+
+        minimum, maximum = _minimum_and_maximum(
+            self.essay_id,
+            self.word_count,
+            self.sources,
+            has_markers_in_record,
+            minimum_sources=minimum_sources,
+            maximum_sources=maximum_sources,
+        )
+
+        cap_ids = distinct_ids if self.sources else all_marker_ids
+        cap_exceeded = bool(check_cap and maximum is not None and len(cap_ids) > maximum)
+        if cap_exceeded:
+            where = "; ".join(cited_paragraphs)
+            issues.append(
+                DraftIssue(
+                    code="citation-cap",
+                    kind="over-cap",
+                    reason=(
+                        f"Too many distinct sources cited ({len(cap_ids)} in {self.word_count} words; "
+                        f"cap is {maximum}). Cited paragraphs: {where}. "
+                        "Revise those paragraphs to cite fewer sources."
+                    ),
+                )
+            )
+
+        below_minimum = bool(check_floor and minimum is not None and len(distinct_ids) < minimum)
+        if below_minimum:
+            issues.append(
+                DraftIssue(
+                    code="source-floor",
+                    kind="below-minimum",
+                    reason=(
+                        f"Too few distinct sources cited ({len(distinct_ids)} cited; "
+                        f"minimum is {minimum})."
+                    ),
+                )
+            )
+
+        has_valid_authors = all(
+            (source := source_by_short_id(sid, self.sources)) is not None
+            and isinstance(source.get("author") or source.get("authors"), (str, list))
+            and bool(source.get("author") or source.get("authors"))
+            and bool(source.get("year"))
+            for sid in distinct_ids
+        )
+
+        return DraftEvaluation(
+            ok=not issues,
+            issues=tuple(issues),
+            refusals=tuple(issue.reason for issue in issues),
+            distinct_ids=tuple(distinct_ids),
+            all_marker_ids=tuple(all_marker_ids),
+            cited_paragraphs=tuple(cited_paragraphs),
+            has_markers=has_markers_in_record,
+            word_count=self.word_count,
+            minimum=minimum,
+            maximum=maximum,
+            cap_exceeded=cap_exceeded,
+            below_minimum=below_minimum,
+            has_valid_cited_authors=has_valid_authors,
+            word_band=word_band,
+        )
+
+
+def _render_surface_text(
+    text: str,
+    scan: MarkerScan,
+    *,
+    catalog: HarvardCatalog,
+    by_lookup: Mapping[str, dict[str, Any]],
+    duplicate_keys: frozenset[str],
+    exclude_citations: bool,
+) -> str:
+    if not scan.spans:
+        return text
+    out = text
+    for span in reversed(scan.spans):
+        if exclude_citations:
+            replacement = " "
+        else:
+            if any(
+                item.source_id in duplicate_keys or item.source_id not in by_lookup
+                for item in span.items
+            ):
+                continue
+            replacement = catalog.cite(span)
+        out = out[: span.start] + replacement + out[span.end :]
+    return out
+
+
+def prepare_draft(
+    pack: object = None,
+    body: str | None = None,
+    *,
+    essay_id: str = "",
+    sources: Sequence[Mapping[str, Any]] | None = None,
+    visuals: Sequence[Mapping[str, Any]] = (),
+    exclude_citations: bool = False,
+) -> PreparedDraft:
+    """Compile sources, HarvardCatalog, scanned paragraphs, and exact rendered word count once."""
+    readable, title, raw_sections = _parse_input_record(pack, body)
+    resolved_sources, source_shape_error = _resolve_prepare_sources(pack, essay_id, sources)
+    prepared_sources, by_lookup, dups, short_counts, by_short, dup_canon_error = _index_sources(
+        resolved_sources
+    )
+
+    render_error: str | None = None
+    if not readable:
+        render_error = "The draft record is not readable."
+    elif source_shape_error is not None:
+        render_error = source_shape_error
+    elif dup_canon_error is not None:
+        render_error = dup_canon_error
+
+    from essay_writer.research.sources import is_retracted_source
+
+    cited_ids: list[str] = []
+    seen_cited: set[str] = set()
+
+    def _collect_scan(scan: MarkerScan) -> None:
+        nonlocal render_error
+        if scan.broken and render_error is None:
+            render_error = f"Unreadable citation marker: {scan.broken[0]}"
+        for span in scan.spans:
+            for item in span.items:
+                if item.source_id in dups:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: duplicate source id."
+                    continue
+                src = by_lookup.get(item.source_id)
+                if src is None:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: that source is not on the list."
+                    continue
+                if is_retracted_source(src):
+                    if render_error is None:
+                        render_error = (
+                            f"{item.source_id}: that source has been retracted and cannot be cited."
+                        )
+                    continue
+                canon = _clean_source_text(src.get("source_id"))
+                if not canon:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: missing source id."
+                    continue
+                if canon not in seen_cited:
+                    seen_cited.add(canon)
+                    cited_ids.append(canon)
+
+    staged_sections: list[
+        tuple[
+            str,
+            int,
+            str,
+            MarkerScan,
+            MarkerScan,
+            list[
+                tuple[
+                    str,
+                    str,
+                    Literal["body", "bullet", "heading", "empty"],
+                    int,
+                    MarkerScan,
+                    MarkerScan,
+                ]
+            ],
+        ]
+    ] = []
+
+    for sec in raw_sections:
+        heading = sec["heading"]
+        heading_scan = parse_markers(heading)
+        _collect_scan(heading_scan)
+        if heading.strip():
+            h_level, h_text = heading_parts(heading)
+            heading_surface = prose_for_surface(h_text, "word")
+            heading_surface_scan = (
+                heading_scan if heading_surface == heading else parse_markers(heading_surface)
+            )
+            if heading_surface_scan.broken and render_error is None:
+                render_error = f"Unreadable citation marker: {heading_surface_scan.broken[0]}"
+        else:
+            h_level = 1
+            heading_surface = ""
+            heading_surface_scan = MarkerScan("", (), ())
+
+        para_specs: list[
+            tuple[
+                str,
+                str,
+                Literal["body", "bullet", "heading", "empty"],
+                int,
+                MarkerScan,
+                MarkerScan,
+            ]
+        ] = []
+        for raw_para in sec["paragraphs"]:
+            raw_scan = parse_markers(raw_para)
+            _collect_scan(raw_scan)
+            if not raw_para.strip():
+                para_specs.append((raw_para, "", "empty", 0, raw_scan, MarkerScan("", (), ())))
+                continue
+            cleaned_para = prose_for_surface(raw_para, "word")
+            if not cleaned_para.strip():
+                para_specs.append((raw_para, "", "empty", 0, raw_scan, MarkerScan("", (), ())))
+                continue
+            if HASH_HEADING.match(cleaned_para.strip()):
+                p_level, p_htext = heading_parts(cleaned_para)
+                surf_scan = parse_markers(p_htext)
+                if surf_scan.broken and render_error is None:
+                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                para_specs.append((raw_para, p_htext, "heading", p_level, raw_scan, surf_scan))
+                continue
+            bullet = bullet_item_text(cleaned_para)
+            if bullet is not None:
+                surf_scan = parse_markers(bullet)
+                if surf_scan.broken and render_error is None:
+                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                para_specs.append((raw_para, bullet, "bullet", 0, raw_scan, surf_scan))
+                continue
+            surf_scan = raw_scan if cleaned_para == raw_para else parse_markers(cleaned_para)
+            if surf_scan.broken and render_error is None:
+                render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+            para_specs.append((raw_para, cleaned_para, "body", 0, raw_scan, surf_scan))
+
+        staged_sections.append(
+            (heading, h_level, heading_surface, heading_scan, heading_surface_scan, para_specs)
+        )
+
+    for chunk in _visual_text_chunks(visuals):
+        _collect_scan(parse_markers(chunk))
+
+    catalog = HarvardCatalog.from_sources(prepared_sources, cited_ids=cited_ids)
+    frozen_dups = frozenset(dups)
+
+    evaluated_sections: list[EvaluatedSection] = []
+    total_words = 0
+    for (
+        heading,
+        h_level,
+        heading_surface,
+        heading_scan,
+        heading_surface_scan,
+        para_specs,
+    ) in staged_sections:
+        evaluated_paras: list[EvaluatedParagraph] = []
+        rendered_body_parts: list[str] = []
+        sec_words = 0
+        for raw_para, surface_text, kind, p_level, raw_scan, surf_scan in para_specs:
+            if kind == "empty":
+                evaluated_paras.append(
+                    EvaluatedParagraph(
+                        raw=raw_para,
+                        surface_text="",
+                        kind="empty",
+                        heading_level=0,
+                        scan=raw_scan,
+                        surface_scan=surf_scan,
+                        rendered_text="",
+                        word_count=0,
+                    )
+                )
+                continue
+            rendered = _render_surface_text(
+                surface_text,
+                surf_scan,
+                catalog=catalog,
+                by_lookup=by_lookup,
+                duplicate_keys=frozen_dups,
+                exclude_citations=exclude_citations,
+            )
+            p_words = 0 if kind == "heading" else len(_WORD.findall(rendered))
+            if kind in {"body", "bullet"}:
+                rendered_body_parts.append(rendered)
+                sec_words += p_words
+            evaluated_paras.append(
+                EvaluatedParagraph(
+                    raw=raw_para,
+                    surface_text=surface_text,
+                    kind=kind,
+                    heading_level=p_level,
+                    scan=raw_scan,
+                    surface_scan=surf_scan,
+                    rendered_text=rendered,
+                    word_count=p_words,
+                )
+            )
+        total_words += sec_words
+        evaluated_sections.append(
+            EvaluatedSection(
+                heading=heading,
+                heading_level=h_level,
+                heading_surface=heading_surface,
+                heading_scan=heading_scan,
+                heading_surface_scan=heading_surface_scan,
+                paragraphs=tuple(evaluated_paras),
+                rendered_body="\n\n".join(rendered_body_parts),
+                word_count=sec_words,
+            )
+        )
+
+    return PreparedDraft(
+        essay_id=essay_id,
+        title=title,
+        readable=readable,
+        exclude_citations=exclude_citations,
+        sources=prepared_sources,
+        sections=tuple(evaluated_sections),
+        cited_ids=tuple(cited_ids),
+        catalog=catalog,
+        word_count=total_words,
+        _by_lookup=by_lookup,
+        _duplicate_keys=frozen_dups,
+        _short_counts=short_counts,
+        _by_short=by_short,
+        _render_error=render_error,
+    )
 
 
 def check_record_citations(
@@ -603,176 +1391,32 @@ def check_record_citations(
     check_floor: bool = True,
     check_cap: bool = True,
 ) -> dict[str, Any]:
-    """Check markers, saved sources, opened pages, minimum number of sources, citation cap, and word count."""
-    if not _readable(record):
-        return {
-            "ok": False,
-            "refusals": ["The draft record is not readable."],
-            "issues": [
-                {
-                    "code": "draft",
-                    "kind": "unreadable",
-                    "reason": "The draft record is not readable.",
-                }
-            ],
-            "distinct_ids": [],
-            "all_marker_ids": [],
-            "cited_paragraphs": [],
-            "has_markers": False,
-            "word_count": 0,
-            "minimum": None,
-            "maximum": None,
-            "cap_exceeded": False,
-            "below_minimum": False,
-        }
-
-    from essay_writer.research.sources import is_retracted_source
-
-    counts = _short_counts(sources)
-    by_short = _unique_short_sources(sources)
-    issues: list[dict[str, str]] = []
-    distinct_ids: list[str] = []
-    distinct_seen: set[str] = set()
-    all_marker_ids: list[str] = []
-    all_seen: set[str] = set()
-    cited_paragraphs: list[str] = []
-    cited_seen: set[str] = set()
-    has_markers_in_record = False
-
-    for section in record["sections"]:
-        heading = section["heading"]
-        entries: list[tuple[str, str]] = []
-        if isinstance(heading, str) and heading.strip():
-            entries.append((f"{heading} heading", heading))
-        for number, paragraph in enumerate(section["paragraphs"], start=1):
-            entries.append((paragraph_label(heading, number, paragraph), paragraph))
-        for label, paragraph in entries:
-            spans, broken = read_markers(paragraph)
-            if spans or broken:
-                has_markers_in_record = True
-                if label not in cited_seen:
-                    cited_seen.add(label)
-                    cited_paragraphs.append(label)
-            for marker in broken:
-                issues.append(
-                    {
-                        "code": "source-marker",
-                        "kind": "broken",
-                        "reason": f"{label}, {marker}: that marker is not readable.",
-                    }
-                )
-            for span in spans:
-                shown = paragraph[span.start : span.end]
-                for item in span.items:
-                    if item.source_id not in all_seen:
-                        all_seen.add(item.source_id)
-                        all_marker_ids.append(item.source_id)
-                    count = counts.get(item.source_id, 0)
-                    if count != 1:
-                        reason = (
-                            "that source id is on more than one source."
-                            if count > 1
-                            else "that source is not on the list."
-                        )
-                        issues.append(
-                            {
-                                "code": "not-in-sources",
-                                "kind": "duplicate-source" if count > 1 else "unknown-source",
-                                "reason": f"{label}, {shown}: {reason}",
-                            }
-                        )
-                        continue
-                    matched_source = by_short.get(item.source_id)
-                    if matched_source is not None and is_retracted_source(matched_source):
-                        issues.append(
-                            {
-                                "code": "retracted-source",
-                                "kind": "retracted",
-                                "reason": (
-                                    f"{label}, {shown}: that source has been retracted and cannot be cited."
-                                ),
-                            }
-                        )
-                        continue
-                    if item.source_id not in distinct_seen:
-                        distinct_seen.add(item.source_id)
-                        distinct_ids.append(item.source_id)
-                    if not item.page:
-                        continue
-                    if not page_printed_for_id(
-                        item.source_id,
-                        item.page,
-                        sources,
-                        essay_id or None,
-                        opened_pages=opened_pages,
-                    ):
-                        issues.append(
-                            {
-                                "code": "not-in-sources",
-                                "kind": "unprinted-page",
-                                "reason": (
-                                    f"{label}, {shown}: that page is not printed in the opened file."
-                                ),
-                            }
-                        )
-
-    word_count = count_record_words(record, sources, exclude_citations=exclude_citations)
-    minimum, maximum = _minimum_and_maximum(
-        essay_id,
-        word_count,
-        sources,
-        has_markers_in_record,
+    """Check markers, saved sources, opened pages, source floor/cap, and rendered word count."""
+    prepared = prepare_draft(
+        record,
+        essay_id=essay_id,
+        sources=sources,
+        exclude_citations=exclude_citations,
+    )
+    evaluation = prepared.evaluate(
+        opened_pages=opened_pages,
         minimum_sources=minimum_sources,
         maximum_sources=maximum_sources,
+        check_floor=check_floor,
+        check_cap=check_cap,
     )
-
-    cap_ids = distinct_ids if sources else all_marker_ids
-    cap_exceeded = bool(check_cap and maximum is not None and len(cap_ids) > maximum)
-    if cap_exceeded:
-        where = "; ".join(cited_paragraphs)
-        issues.append(
-            {
-                "code": "citation-cap",
-                "kind": "over-cap",
-                "reason": (
-                    f"Too many distinct sources cited ({len(cap_ids)} in {word_count} words; "
-                    f"cap is {maximum}). Cited paragraphs: {where}. "
-                    "Revise those paragraphs to cite fewer sources."
-                ),
-            }
-        )
-
-    below_minimum = bool(check_floor and minimum is not None and len(distinct_ids) < minimum)
-    if below_minimum:
-        issues.append(
-            {
-                "code": "source-floor",
-                "kind": "below-minimum",
-                "reason": (
-                    f"Too few distinct sources cited ({len(distinct_ids)} cited; "
-                    f"minimum is {minimum})."
-                ),
-            }
-        )
-
     return {
-        "ok": not issues,
-        "refusals": [issue["reason"] for issue in issues],
-        "issues": issues,
-        "distinct_ids": distinct_ids,
-        "all_marker_ids": all_marker_ids,
-        "cited_paragraphs": cited_paragraphs,
-        "has_markers": has_markers_in_record,
-        "word_count": word_count,
-        "minimum": minimum,
-        "maximum": maximum,
-        "cap_exceeded": cap_exceeded,
-        "below_minimum": below_minimum,
-        "has_valid_cited_authors": all(
-            (source := source_by_short_id(sid, sources)) is not None
-            and isinstance(source.get("author") or source.get("authors"), (str, list))
-            and bool(source.get("author") or source.get("authors"))
-            and bool(source.get("year"))
-            for sid in distinct_ids
-        ),
+        "ok": evaluation.ok,
+        "refusals": list(evaluation.refusals),
+        "issues": [issue.to_dict() for issue in evaluation.issues],
+        "distinct_ids": list(evaluation.distinct_ids),
+        "all_marker_ids": list(evaluation.all_marker_ids),
+        "cited_paragraphs": list(evaluation.cited_paragraphs),
+        "has_markers": evaluation.has_markers,
+        "word_count": evaluation.word_count,
+        "minimum": evaluation.minimum,
+        "maximum": evaluation.maximum,
+        "cap_exceeded": evaluation.cap_exceeded,
+        "below_minimum": evaluation.below_minimum,
+        "has_valid_cited_authors": evaluation.has_valid_cited_authors,
     }

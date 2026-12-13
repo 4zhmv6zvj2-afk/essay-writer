@@ -52,7 +52,7 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
-    from essay_writer.citations.writer_markers import check_writer_pack, check_writer_text
+    from essay_writer.citations.writer_markers import check_writer
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
@@ -62,7 +62,7 @@ def essay_revise(
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
     saved_sources = writer_sources_lines(essay_id) if written else []
-    msg_issue = check_writer_text(
+    msg_issue = check_writer(
         message,
         listed_entries,
         require_known_ids=written,
@@ -74,7 +74,7 @@ def essay_revise(
             extra["saved_sources"] = saved_sources
         return refuse(msg_issue.code, msg_issue.reason, **extra)
     if isinstance(pack, dict):
-        pack_issue = check_writer_pack(
+        pack_issue = check_writer(
             pack,
             listed_entries,
             require_known_ids=written,
