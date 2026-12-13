@@ -42,6 +42,8 @@ Core sequence tools:
 6. `essay_revise`: applies feedback on the same essay without generating a new Word file.
 7. `essay_copy_save` / `essay_copy_open`: stores or retrieves a named local copy on that essay ID after a Word save.
 8. `essay_handoff`: confirm-gated `export` and `import` of a portable, manifest-verified zip bundle to move an essay sequence between Grok Bot and Antigravity App without overwriting existing versions or differing shared module files.
+9. `essay_voice_profile`: reads (`action="read"`, read-only) or updates with Confirm two-step (`action="save"` or `action="clear"`, `step="preview"` then `step="save"` with `previewFingerprint`) the per-student voice profile at `<app_root>/voice-profile.json`, built from a preset (such as `Plain & Direct (ESL-friendly)`) or scrubbed past-essay samples.
+10. `essay_writing_sheet`: confirm-gated (`step="preview"` then `step="save"` with `previewFingerprint`) `create` writes a 1-page Microsoft Word `writing-sheet.docx` (mirrored to the configured Mac deliverable folder when available and delivered in chat) for typing or Microsoft Word Dictate; confirm-gated `import` extracts the completed sheet into `Essay-writer/<module>/versions/<n>/student-outline/writing-sheet-draft.md`.
 
 ## Confirm
 
@@ -154,7 +156,7 @@ A stage save keeps the student's sentences, does not shorten a cited stretch, an
 
 A revision of a proposed draft still shortens a cited stretch when the student asks, keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, cuts a sentence only when every paper it cites is still cited in the sentences that stay, leaves quoted text uncut, and the reply says how many stretches were cut.
 
-When the student places an outline or base prose under `Essay-writer/<module>/versions/<n>/student-outline/` (or at `student-outline.md` on the sequence), that outline drives the structure for stages 3 to 6:
+When the student places an outline or base prose under `Essay-writer/<module>/versions/<n>/student-outline/` (including `student-outline/writing-sheet-draft.md` imported from `essay_writing_sheet`) or at `student-outline.md` on the sequence, that outline drives the structure for stages 3 to 8:
 
 Its headings keep the student's order, and a section the outline does not name is reported rather than dropped.
 
@@ -189,11 +191,13 @@ Grok Build loads this table from `essay_writer.stages.stage_llm.stage_settings` 
 
 ## Stage rules and tracking
 
-Each stage's guidance is applied as rules loaded from `essay_writer.stages.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit.
+Each stage's guidance is applied as rules loaded from `essay_writer.stages.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit. When a voice profile is saved at `<app_root>/voice-profile.json`, `essay_stage` appends the runtime Voice Ceiling block to stage `rules` (and attaches compact `voice_profile` metadata) across stages 5 to 8.
 
 `essay_stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. Preview keeps the stage in place; Save stores the final look in that file and advances `tracking/stage.json` to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A rolled-forward sequence restarts at stage 1 while keeping research and saved papers, parking the previous final under `reference/`.
 
-## First draft
+## First draft and Stage 8 editing
+
+Before Stage 5 drafting (when no student outline already locks the prose), the student chooses between creating a 1-page Microsoft Word writing sheet (`essay_writing_sheet` `create` for typing or Microsoft Word Dictate, then `import` into `student-outline/writing-sheet-draft.md`) or writing a voice-matched first draft that respects any saved Voice Ceiling.
 
 Stage 5 authors the first draft from the critical-review markdown files (one per paper) passed via `critical_reviews`. Source papers are reopened only with `reopen` when a review markdown does not cover a needed detail, and every quotation must be an exact span of the markdown or reopened passage. Both `not-in-sources` and Confirm rules stay in force.
 
@@ -204,6 +208,8 @@ Stage 5 chat stays quiet during drafting:
 - Once the independent reviewer records a `PASS` against that intact saved draft, the first-draft Word file is written with a short read-through list for the student's own edits (with no Confirm card between them).
 - Keep Word preview and revision steps quiet unless the draft is blocked.
 - If the critical-review markdowns exceed the stage 5 context window, trim only the repeated model line first, then split into whole-paper groups, then reopen exact passages. Never silently truncate a note, keep revising while a clear path exists, and notify the student only when those paths are exhausted.
+
+At Stage 8 (editing and redrafting), the runtime Voice Ceiling remains active and editing follows preserve-voice minimal editing: make targeted fixes only for genuine grammar or clarity slips, citations, unsupported claims, and word-band fit without upgrading vocabulary or rewriting readable student sentences.
 
 ## Out of this tool
 
