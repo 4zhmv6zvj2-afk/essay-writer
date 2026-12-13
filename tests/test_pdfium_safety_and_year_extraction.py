@@ -593,7 +593,12 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
             return type(
                 "FakeStat",
                 (),
-                {"st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1, "st_mtime_ns": st.st_mtime_ns},
+                {
+                    "st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1,
+                    "st_mtime_ns": st.st_mtime_ns,
+                    "st_mode": st.st_mode,
+                    "__getattr__": lambda _self, name, _st=st: getattr(_st, name),
+                },
             )()
         return st
 
