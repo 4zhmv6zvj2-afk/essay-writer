@@ -68,7 +68,7 @@ REFUSAL_NEXT_FALLBACK = "Fix what was refused above, then try this step again."
 _CURTAIN = re.compile(
     r"cli-prompt|agent-cli\.log|5-draft-scratch|status\S{0,40}\.txt|launching\s+cursor\s+cli|"
     r"\bcursor\s+cli\b|\bagent\s+--model\b|--model\b|\bmid_office_launch\b|"
-    r"\b(?:Researcher|Writer|Reviewer|EQR)\b|\b(?:mid|front)[ -]office\b|"
+    r"(?-i:\b(?:Researcher|Writer|Reviewer)\b)|\bEQR\b|\b(?:mid|front)[ -]office\b|"
     r"(?:Essay-writer|uploads|tracking|sequences)/",
     re.IGNORECASE,
 )
