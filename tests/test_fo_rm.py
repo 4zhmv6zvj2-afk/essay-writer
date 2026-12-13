@@ -21,7 +21,6 @@ from essay_writer.stages.late_chain import (
     quiet_next,
 )
 from essay_writer.stages.next_step import card_next, stage7_lead
-from essay_writer.stages.stage7 import _QUESTIONS
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import AUTO_START
 from essay_writer.stages.stage_run import essay_stage
@@ -75,10 +74,14 @@ def test_stage6_and_quiet_lines_are_a_verb_and_a_destination():
 
 
 def test_stage7_lead_names_the_questions_and_the_confirm_card():
-    lead = stage7_lead(list(_QUESTIONS), "Ask for feedback")
+    sample_questions = [
+        'On "The firm cut emissions in 2024.", should that figure stay as written?',
+        'Under "Supply Chain Impact", should any point move earlier?',
+    ]
+    lead = stage7_lead(sample_questions, "Ask for feedback")
     assert lead.startswith(STAGE7_LINE)
     assert "Please answer these questions in this chat." in lead
-    for question in _QUESTIONS:
+    for question in sample_questions:
         assert question in lead
     assert "Then open the Confirm card to save Ask for feedback" in lead
     assert "Not yet" in lead

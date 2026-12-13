@@ -68,7 +68,7 @@ One Confirm saves one stage. Selecting Confirm for Stage N (with the `cardAction
 - Essay Bot may only show the Confirm card the tool returned and does not pick the next stage itself.
 - Post a Confirm only when its previewFingerprint matches the tool's latest result for the current open sequence. Refuse a closed draft, a wrong sequence, and inventing the next stage.
 - When a sequence opens, post only the Confirm card in that tool result. That card's sequence id is the sequence that opened. Do not post a Confirm from another sequence.
-- Skipping after the stage 7 questions is refused and the questions are asked again in that reply. Answering "all fine", "no changes", or "none" opens the Confirm card and keeps the tracking note on `Status: preview` until that card is pressed; a finished answer is one tool call spoken in the same turn.
+- Stage 7 always asks specific questions grounded in the current draft (never generic boilerplate), accepting optional host-supplied tailored `questions`. Answering "all fine", "no changes", "none", or "skip" (such as "skip it" or "skip the questions") keeps the existing draft unchanged, opens the Confirm card, and keeps the tracking note on `Status: preview` until that card is pressed; a finished answer is one tool call spoken in the same turn.
 
 ## Word
 

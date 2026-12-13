@@ -26,13 +26,13 @@ from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_s
 
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
-from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage7 import questions_for
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.tool_reply import mid_run_wait_next, shape_student_reply
 
-ALL_FINE = "If the draft is fine as it is, say all fine."
+ALL_FINE = "If the draft is fine as it is, say all fine or skip."
 WAIT_LINE = "Wait while this step finishes in this chat."
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
@@ -107,8 +107,11 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
     assert asked["next"] != WAIT_LINE
     assert asked["next"].strip() != WAIT_LINE
     assert "Please answer these questions" in asked["next"]
-    for question in _QUESTIONS:
+    assert 2 <= len(asked["questions"]) <= 4
+    assert DRAFT_SENTENCE in " ".join(asked["questions"])
+    for question in asked["questions"]:
         assert question in asked["next"]
+    assert questions_for(seq) == asked["questions"]
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
 
@@ -184,7 +187,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-confirm-d2", id="essay-confirm-d2")])
 def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
-    """essay-confirm-d2: Skip is refused, all fine opens Confirm, the neighbours hold."""
+    """essay-confirm-d2: Skip and all fine open Confirm without auto-saving, the neighbours hold."""
     assert case_id == "essay-confirm-d2"
     monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
 
@@ -201,13 +204,12 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
             "previewFingerprint": asked["previewFingerprint"],
         },
     )
-    assert skipped["ok"] is False, skipped
-    assert skipped["refused"] == "stage"
-    assert skipped["stored"] is not True
-    assert "Skipping the questions does not save" in skipped["reason"]
-    assert "Please answer these questions" in skipped["next"]
-    for question in _QUESTIONS:
-        assert question in skipped["next"]
+    assert skipped["ok"] is True, skipped
+    assert skipped["stored"] is False
+    assert skipped["cardAction"] == "save"
+    assert skipped["previewFingerprint"] == skipped["digest"]
+    assert skipped["next"].startswith("Open the Confirm card to save Ask for feedback")
+    assert "Please answer these questions" not in skipped["next"]
     note = (card_save.work_dir(seq) / "tracking" / "7.md").read_text(encoding="utf-8")
     assert "Status: draft" in note
     assert "Status: final" not in note
@@ -300,9 +302,9 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         (
             "test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm",
             (
-                'assert skipped["refused"] == "stage"',
-                'assert "Skipping the questions does not save" in skipped["reason"]',
-                'assert "Please answer these questions" in skipped["next"]',
+                'assert skipped["ok"] is True, skipped',
+                'assert skipped["stored"] is False',
+                'assert skipped["next"].startswith("Open the Confirm card to save Ask for feedback")',
                 'assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")',
                 'assert "Status: draft" in _stage_note(seq, "7")',
                 'assert saved["stored"] is True',
@@ -313,6 +315,9 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         for mark in marks:
             assert mark in body, (name, mark)
     ask_helper = inspect.getsource(card_save._ask_stage7)
-    assert 'assert "If the draft is fine as it is, say all fine." in asked["next"]' in ask_helper
+    assert (
+        'assert "If the draft is fine as it is, say all fine or skip." in asked["next"]'
+        in ask_helper
+    )
     assert 'assert "Please answer these questions" in asked["next"]' in ask_helper
     assert 'assert "all fine saves" not in asked["next"].casefold()' in ask_helper
