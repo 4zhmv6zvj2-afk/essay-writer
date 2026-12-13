@@ -321,6 +321,7 @@ def _stage_call(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict
         result = refuse(
             "stage",
             reason,
+            next="Check the saved stage record or restore a backup, then try this stage again.",
             wrote=False,
             stored=False,
         )
@@ -336,9 +337,15 @@ def _turn_redirect(
     for message in messages:
         reply = redirect_for(message)
         if reply is not None:
+            spoken_reply = (
+                say(reply)
+                if isinstance(reply, str) and reply.strip()
+                else "Stay on this stage and send your note in this chat."
+            )
             refused = refuse(
                 "turn",
                 reply,
+                next=spoken_reply,
                 stage=stage,
                 step=confirm_phase,
             )
@@ -366,7 +373,11 @@ def _dispatch_choice_call(args: StageArgs) -> dict[str, Any] | None:
     if damaged:
         return damaged
     if load_pointer(essay_id).get("closed"):
-        return refuse("stage", "This sequence is closed. Ask to start a new sequence.")
+        return refuse(
+            "stage",
+            "This sequence is closed. Ask to start a new sequence.",
+            next="Ask me to start a new sequence before making changes.",
+        )
     if args.encourageChoice is not None:
         redirected = _turn_redirect(args.stage, args.step, args.encourageChoice)
         if redirected is not None:
@@ -397,13 +408,18 @@ def _validate_stage_call(
         return refuse(
             "stage",
             "Send a stage from 1 to 10, including annotated-bibliography and critical-review.",
+            next="Choose a stage from 1 to 10, including annotated-bibliography and critical-review.",
         )
     if look is None:
         text = ""
     elif isinstance(look, str):
         text = look.strip()
     else:
-        return refuse("stage", "Send the look as plain text.")
+        return refuse(
+            "stage",
+            "Send the look as plain text.",
+            next="Send your note for this stage as plain text, then try again.",
+        )
     redirected = _turn_redirect(stage, step, text, args.answers)
     if redirected is not None:
         return redirected
@@ -514,6 +530,7 @@ def _pre_confirm_gate(
         refused = refuse(
             "confirm-card",
             "This step moves on when the draft is stored. There is no save-card between this step and the next.",
+            next="Preview this stage to store the draft and move to the next step.",
             advanced=False,
             current=pointer["current"],
             waiting_confirm=False,
@@ -625,7 +642,11 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     stage = args.stage
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then try this stage again.",
+        )
     choice_reply = _dispatch_choice_call(args)
     if choice_reply is not None:
         return choice_reply
@@ -710,7 +731,9 @@ GUIDANCE_NEXT = "One sentence of your own is the look. Add it in this chat, then
 
 def guidance_only_refusal() -> dict[str, Any]:
     """Spoken refusal. Nothing is written and no Confirm card is returned."""
-    return write_stage_next(refuse("guidance-only", GUIDANCE_REASON), GUIDANCE_NEXT)
+    return write_stage_next(
+        refuse("guidance-only", GUIDANCE_REASON, next=GUIDANCE_NEXT), GUIDANCE_NEXT
+    )
 
 
 def _normalize_look(text: str) -> str:
@@ -969,13 +992,19 @@ def _stage7_draft_body(
     if answers is not None or edited is not None or web_check is not None:
         edited_note = note_edits(essay_id, answers=answers, edited=edited, web_check=web_check)
         if edited_note.get("ok") is False:
+            chosen = edited_note.get("next")
+            fallback_next = (
+                chosen.strip()
+                if isinstance(chosen, str) and chosen.strip()
+                else "Answer the stage 7 questions first, then edit the draft."
+            )
             blocked = refuse(
                 "stage",
                 str(edited_note.get("reason") or "Ask, then edit from the answers."),
+                next=fallback_next,
                 stage=stage,
                 current=pointer["current"],
             )
-            chosen = edited_note.get("next")
             if isinstance(chosen, str):
                 write_stage_next(blocked, chosen)
             return blocked, answers, edited, web_check
@@ -1048,7 +1077,15 @@ def _check_writer_draft_gates(
                 saved_sources = writer_sources_lines(essay_id) if sources_written else []
                 if saved_sources:
                     extra["saved_sources"] = saved_sources
-                blocked_marker = refuse(issue.code, issue.reason, **extra)
+                blocked_marker = refuse(
+                    issue.code,
+                    issue.reason,
+                    next=(
+                        issue.reason
+                        or "Replace any bare citations with valid saved-source markers, then try again."
+                    ),
+                    **extra,
+                )
                 return write_stage_next(blocked_marker, issue.reason)
     return None
 
@@ -1068,7 +1105,11 @@ def _finish_stage5_text(
         if shown.strip():
             parsed_draft = parse_stage_draft(shown)
             if isinstance(parsed_draft, ContractRefusal):
-                return refuse("draft", parsed_draft.reason)
+                return refuse(
+                    "draft",
+                    parsed_draft.reason,
+                    next="Fix the draft formatting noted above, then try this stage again.",
+                )
         blocked_contract = stage_contract_refusal(essay_id, stage, shown)
         if blocked_contract:
             blocked_contract["stage"] = stage
@@ -1097,6 +1138,7 @@ def _finish_stage5_text(
                 "word-band",
                 "This first draft is not inside the brief's word band. "
                 "Change the draft so it fits the brief, then save again.",
+                next="Adjust the first draft to fit the brief's word band, then try saving again.",
             )
         block["stage"] = stage
         block["current"] = pointer.get("current")
@@ -1125,6 +1167,7 @@ def _apply_stage_body_extensions(
             return refuse(
                 "master",
                 f"Which Word file is the master copy? The place is {body['place']}. Do not guess.",
+                next="Tell me which Word file is your master copy before saving this stage.",
                 place=body["place"],
                 choices=body["choices"],
                 master_ask=True,
@@ -1135,6 +1178,7 @@ def _apply_stage_body_extensions(
                 return refuse(
                     "eqr",
                     f"Re-read and make changes is waiting on the independent review pass. {PERSON_BLOCK}",
+                    next="Wait for the independent review to pass before saving stage 6.",
                     eqr=verdict6 or "missing",
                     blocked=True,
                     writer_clears_left=writer_clears_left(),
@@ -1157,6 +1201,7 @@ def _apply_stage_body_extensions(
             return refuse(
                 "eqr",
                 eqr_blocked,
+                next="Complete the independent review before saving the final Word file.",
                 eqr=verdict,
                 blocked=True,
             )
@@ -1219,6 +1264,10 @@ def _check_stage_body_gates(
             refuse(
                 "stage",
                 "Write what changed, or that the plan still holds, and which gathered source shows it.",
+                next=(
+                    "Write what changed or confirm the plan still holds, "
+                    "naming the gathered source that supports it."
+                ),
             ),
             stage5_gate,
             revisit,
@@ -1889,7 +1938,12 @@ def _join_stage_misses(found: list[dict[str, Any]]) -> dict[str, Any]:
     extra: dict[str, Any] = {"misses": misses, "advanced": False}
     if words:
         extra["words"] = words
-    return refuse("misses", " ".join(reasons), **extra)
+    return refuse(
+        "misses",
+        " ".join(reasons),
+        next="Fix the issues listed above, then try this stage again.",
+        **extra,
+    )
 
 
 def _collect_stage_misses(
@@ -1961,7 +2015,11 @@ def _inherited_lock_keep(
     """Keep continues the parent save without showing Confirm again."""
     text = str(row.get("look") or "").strip()
     if not text:
-        return refuse("lock-choice", "The inherited lock is empty. Revise instead.")
+        return refuse(
+            "lock-choice",
+            "The inherited lock is empty. Revise instead.",
+            next="Revise this stage with your own note instead of keeping an empty lock.",
+        )
     pointer = clear_waiting_card(essay_id, pointer, stage)
     blocked_save, _stage5_gate = _collect_stage_misses(
         essay_id,
@@ -2368,6 +2426,7 @@ def _pointer_lost(
     return refuse(
         "pointer",
         f"This step was saved in another chat. The current stage is {_stage_label(str(fresh['current']), genre)}.",
+        next=f"Continue from {_stage_label(str(fresh['current']), genre)} in this chat.",
         current=fresh["current"],
         stage=stage,
         waiting_confirm=True,
@@ -2759,6 +2818,7 @@ def _stage7_skip_reply(
     refused = refuse(
         "stage",
         reason,
+        next="Answer the stage 7 questions in this chat before saving.",
         questions=questions,
         stored=False,
         wrote=False,
@@ -2802,7 +2862,14 @@ def _reoffer_confirm(
     }
     if replay:
         extra.update(replay)
-    refused = refuse(code, reason, **extra)
+    reoffer_next = extra.pop("next", None)
+    if not isinstance(reoffer_next, str) or not reoffer_next.strip():
+        reoffer_next = (
+            lead.strip()
+            if isinstance(lead, str) and lead.strip()
+            else "Open the Confirm card for this step, or ask me to show it again."
+        )
+    refused = refuse(code, reason, next=reoffer_next, **extra)
     return write_reoffer_next(
         refused,
         lead=lead,
@@ -2932,13 +2999,14 @@ def _stage_refusal(
     if pointer.get("closed"):
         if isinstance(essay_id, str) and essay_id.strip():
             if missing_stored_final_word(essay_id):
-                stopped = refuse("word", MISSING_FINAL_WORD)
+                stopped = refuse("word", MISSING_FINAL_WORD, next=MISSING_FINAL_WORD)
                 reason = stopped.get("reason")
                 return write_stage_next(stopped, say(reason if isinstance(reason, str) else ""))
         return refuse(
             "stage",
             "The last stage is already saved. Ask me to show the finished step. "
             "This tool does not submit.",
+            next="Ask me to show the finished step, or start a new sequence.",
         )
     window = revisit_window(pointer)
     if window and stage in {"2", "3"}:
@@ -2951,22 +3019,25 @@ def _stage_refusal(
                 reason = "Save the entries first. Then save the plan before the first draft."
             else:
                 reason = "Save the earlier kept decision first. Then save the plan before the first draft."
-            return refuse("stage", reason)
+            return refuse("stage", reason, next=reason)
         return None
     if stage == "5" and window and pointer.get("revisit_open"):
         return refuse(
             "stage",
             "Save the plan note first. The first draft waits until that save.",
+            next="Save the plan note first, then return to the first draft.",
         )
     if stage == "5" and window and pointer.get("revisit_after_lock"):
         return refuse(
             "stage",
             "Save the plan again before the first draft. The earlier kept decision changed.",
+            next="Save the updated plan first, then return to the first draft.",
         )
     if stage in pointer["saved"]:
         return refuse(
             "stage",
             f"{_stage_label(stage, genre)} is already saved. The current stage is {_stage_label(current, genre)}.",
+            next=f"Continue from {_stage_label(current, genre)} in this chat.",
         )
     if stage != current:
         return refuse(
@@ -2975,6 +3046,7 @@ def _stage_refusal(
                 f"The current stage is {_stage_label(current, genre)}. "
                 f"Finish that step in this chat before {_stage_label(stage, genre)}."
             ),
+            next=f"Finish {_stage_label(current, genre)} in this chat first.",
         )
     return None
 
@@ -2998,6 +3070,7 @@ def _stage5_held(
     refused = refuse(
         code,
         reason,
+        next=say(line),
         advanced=False,
         current=pointer["current"],
         north_star=gate,

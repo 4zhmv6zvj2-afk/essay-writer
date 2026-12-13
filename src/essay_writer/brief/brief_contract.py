@@ -365,7 +365,11 @@ def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, An
     if record.get("active") is not True:
         return None
     if record.get("mapped") is False:
-        return refuse("brief-mapping", str(record.get("reason") or UNMAPPED_REASON))
+        return refuse(
+            "brief-mapping",
+            str(record.get("reason") or UNMAPPED_REASON),
+            next="Check the assignment brief format or ask to map this task type, then try again.",
+        )
     if stage not in CONTRACT_STAGES:
         return None
     if stage == "2" and record.get("named_parts_source") == "report":
@@ -388,6 +392,7 @@ def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, An
     return refuse(
         "named-parts",
         f"The brief names these parts: {shown}. Entry numbers are not those names.",
+        next="Use the exact part names from the assignment brief, then try this step again.",
         named_entries=names,
     )
 
@@ -448,7 +453,12 @@ def word_contract_refusal(
 
     record = _record(essay_id)
     if record.get("active") is True and record.get("mapped") is False:
-        return refuse("brief-mapping", str(record.get("reason") or UNMAPPED_REASON), wrote=False)
+        return refuse(
+            "brief-mapping",
+            str(record.get("reason") or UNMAPPED_REASON),
+            next="Check the assignment brief format or ask to map this task type, then try again.",
+            wrote=False,
+        )
     if report is None:
         from essay_writer.word.validate import inspect_pack
 
@@ -469,6 +479,7 @@ def word_contract_refusal(
         return refuse(
             "title-page",
             reason,
+            next="Provide the missing title-page details in this chat, then try again.",
             missing_fields=missing,
             wrote=False,
         )
@@ -480,7 +491,15 @@ def word_contract_refusal(
                 headings.append(section["heading"])
     issues = named_heading_issues(essay_id, headings)
     if issues:
-        return refuse("named-parts", issues[0], wrote=False)
+        return refuse(
+            "named-parts",
+            issues[0],
+            next=(
+                "Match the section headings to the parts named in the assignment brief, "
+                "then try again."
+            ),
+            wrote=False,
+        )
     return None
 
 

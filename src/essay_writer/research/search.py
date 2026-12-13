@@ -1918,7 +1918,11 @@ def essay_dig(
     """
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to search again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -1934,13 +1938,23 @@ def essay_dig(
     if question:
         query = caller
     elif not caller:
-        return refuse("search", "Name the search query. An empty query does not invent papers.")
+        return refuse(
+            "search",
+            "Name the search query. An empty query does not invent papers.",
+            next="Give a search query describing what you want to find, then try again.",
+        )
     else:
         from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
 
         missing = parse_confirmed_question(question, required=True)
         reason = missing.reason if isinstance(missing, ContractRefusal) else ASK_QUESTION
-        return refuse("search", reason, stored=False, wrote=False)
+        return refuse(
+            "search",
+            reason,
+            next=reason,
+            stored=False,
+            wrote=False,
+        )
     payload = {"essay_id": essay_id, "query": query}
     fingerprint = _dig_fingerprint(query)
     if step == PREVIEW:
@@ -1991,6 +2005,7 @@ def essay_dig(
         return refuse(
             "preview",
             NO_MATCHING_DRAFT,
+            next="Ask me to preview the search again before saving.",
             step=SAVE,
         )
     card = stored_card

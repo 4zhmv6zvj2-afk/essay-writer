@@ -1067,11 +1067,29 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
 
     waiting = draft_block(essay_id)
     if waiting:
-        return refuse("saved-sources", waiting, stored=False, advanced=False)
+        return refuse(
+            "saved-sources",
+            waiting,
+            next="Wait for the saved sources list to finish writing, then try this step again.",
+            stored=False,
+            advanced=False,
+        )
     if all_gathered(essay_id) and not list_written(essay_id):
-        return refuse("saved-sources", NOT_WRITTEN, stored=False, advanced=False)
+        return refuse(
+            "saved-sources",
+            NOT_WRITTEN,
+            next="Complete the critical review step to write the saved sources list, then try again.",
+            stored=False,
+            advanced=False,
+        )
     if uncovered_notes(essay_id):
-        return refuse("saved-sources", NOTE_UNLISTED, stored=False, advanced=False)
+        return refuse(
+            "saved-sources",
+            NOTE_UNLISTED,
+            next="Add every gathered source note to the saved sources list before continuing.",
+            stored=False,
+            advanced=False,
+        )
     if list_written(essay_id):
         named = [
             _text(entry.get("conflict"))
@@ -1079,7 +1097,13 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
             if _text(entry.get("conflict"))
         ]
         if named:
-            return refuse("saved-sources", " ".join(named), stored=False, advanced=False)
+            return refuse(
+                "saved-sources",
+                " ".join(named),
+                next="Resolve the conflicting source details above, then save the step again.",
+                stored=False,
+                advanced=False,
+            )
     return None
 
 

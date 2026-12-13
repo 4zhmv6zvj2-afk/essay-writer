@@ -398,6 +398,7 @@ def _door_options(
                 return None, refuse(
                     "packs",
                     f"{name} is not a local draft for this essay. I do not invent one.",
+                    next="Choose a local draft file that already exists for this essay, then try again.",
                 )
             names.append(name)
     if exclude_section_ids is None:
@@ -424,6 +425,7 @@ def _door_options(
         return None, refuse(
             "host_voice",
             "That extra field is not stored evidence. Leave it off this save.",
+            next="Leave out that extra field and try saving again.",
         )
     return {
         "packs": names,
@@ -530,6 +532,7 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
         return refuse(
             code,
             str(issues[0].get("reason") or ""),
+            next="Fix the source issue noted above, then try this research step again.",
             issues=issues,
             invent_forbid="refuse" if code == "not-in-sources" else "pass",
         )
@@ -552,7 +555,12 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     if words:
         extra["words"] = words
     reasons = [str(item.get("reason") or "") for item in issues if item.get("reason")]
-    return refuse("misses", " ".join(reasons), **extra)
+    return refuse(
+        "misses",
+        " ".join(reasons),
+        next="Fix the research issues listed above, then try this step again.",
+        **extra,
+    )
 
 
 def _batch_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
@@ -567,6 +575,7 @@ def _batch_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     return refuse(
         code,
         str(issues[0].get("reason") or ""),
+        next="Fix the source issue noted above, then try this research step again.",
         issues=issues,
         invent_forbid="refuse" if has_source_refusal else "pass",
     )
@@ -643,6 +652,7 @@ def _prepare(
         return None, refuse(
             "exclude",
             excluded_issues[0]["reason"],
+            next="Remove the excluded source from this request, then try again.",
             issues=excluded_issues,
         )
     reconciled_sources = _reconcile_verified_lookup_sources(essay_id, sources)
@@ -864,7 +874,11 @@ def _run(
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to run research again.",
+        )
     reuse_preview = (
         step == SAVE
         and sources is None
@@ -877,7 +891,11 @@ def _run(
     if topic is not None or not reuse_preview:
         topic_error = _topic_error(topic)
         if topic_error:
-            return refuse("topic", topic_error)
+            return refuse(
+                "topic",
+                topic_error,
+                next="Give a clear research topic in plain text, then try again.",
+            )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -890,23 +908,44 @@ def _run(
         assert isinstance(previewFingerprint, str)
         stored_draft = _draft_for_preview_fingerprint(essay_id, tool, previewFingerprint)
         if stored_draft is None:
-            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
+                step=SAVE,
+            )
         stored_payload = stored_draft["payload"]
         stored_topic = stored_payload.get("topic")
         if not isinstance(stored_topic, str) or not stored_topic.strip():
-            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
+                step=SAVE,
+            )
         if topic is not None and stored_topic != topic.strip():
-            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
+                step=SAVE,
+            )
         effective_topic = stored_topic.strip()
         stored_shown = _stored_research(dict(stored_draft))
         if stored_shown is None:
-            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
+                step=SAVE,
+            )
         if depth == "full":
             clarify, errors = parse_clarify(stored_payload.get("clarify_context"))
             if errors:
                 return refuse(
                     "clarify",
                     errors[0],
+                    next="Fix the clarifying details noted above, then preview this research step again.",
                     step=SAVE,
                     issues=[{"code": "clarify", "reason": item} for item in errors],
                 )
@@ -928,7 +967,12 @@ def _run(
             return option_refusal
         for key in ("packs", "exclude_section_ids", "industry", "host_voice"):
             if options[key] != stored_payload.get(key):
-                return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+                return refuse(
+                    "preview",
+                    NO_MATCHING_DRAFT,
+                    next="Ask me to preview this research step again before saving.",
+                    step=SAVE,
+                )
         payload = dict(stored_payload)
         fingerprint = {
             "topic": effective_topic,
@@ -949,7 +993,12 @@ def _run(
             return ready
         shown = _stored_research(ready)
         if shown is None:
-            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
+                step=SAVE,
+            )
         body = {
             "ok": True,
             "essay_id": essay_id,
@@ -971,6 +1020,7 @@ def _run(
                 return refuse(
                     "clarify",
                     errors[0],
+                    next="Fix the clarifying details noted above, then preview this research step again.",
                     issues=[{"code": "clarify", "reason": item} for item in errors],
                 )
         options, option_refusal = _door_options(
@@ -1042,6 +1092,7 @@ def _run(
             return refuse(
                 "preview",
                 NO_MATCHING_DRAFT,
+                next="Ask me to preview this research step again before saving.",
                 step=SAVE,
             )
     # A second enrich may have filled a field the draft missed. The saved

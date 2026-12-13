@@ -765,7 +765,11 @@ def essay_pack_validate(
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then validate the draft again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -808,7 +812,17 @@ def essay_pack_validate(
         }
         if saved_sources:
             extra["saved_sources"] = saved_sources
-        return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
+        return speak(
+            refuse(
+                marker_issue.code,
+                marker_issue.reason,
+                next=(
+                    "Replace any bare citations with valid saved-source markers, "
+                    "then validate the draft again."
+                ),
+                **extra,
+            )
+        )
     from essay_writer.specialists.writer import accept_draft
 
     blocked_gate = accept_draft(essay_id, pack_assignment_text(draft))

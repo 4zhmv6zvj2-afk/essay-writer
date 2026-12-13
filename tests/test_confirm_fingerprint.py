@@ -493,6 +493,6 @@ def test_draft_record_schema_matches_saved_and_consumed_keys(workspace):
     assert (shown_only | consumed_only) == DraftRecord.__optional_keys__
     assert set(consumed) == (DraftRecord.__required_keys__ | DraftRecord.__optional_keys__)
 
-    refused = refuse("preview", "Show it first.")
+    refused = refuse("preview", "Show it first.", next="Ask me to show this step first, then save.")
     assert set(refused) == RefusalBase.__required_keys__
     assert RefusalBase.__optional_keys__ == frozenset()

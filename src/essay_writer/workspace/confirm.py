@@ -71,6 +71,7 @@ class RefusalBase(TypedDict):
     ok: Literal[False]
     refused: str
     reason: str
+    next: str
     wrote: Literal[False]
     stored: Literal[False]
 
@@ -100,11 +101,14 @@ def card_digest(payload: dict[str, Any], shown: dict[str, Any]) -> str:
     return digest({"payload": payload, "shown": shown})
 
 
-def refuse(code: str, reason: str, **extra: Any) -> dict[str, Any]:
+def refuse(code: str, reason: str, *, next: str, **extra: Any) -> dict[str, Any]:
+    if not isinstance(next, str) or not next.strip():
+        raise ValueError("refuse() requires a non-empty next string")
     base: RefusalBase = {
         "ok": False,
         "refused": code,
         "reason": reason,
+        "next": next,
         "wrote": False,
         "stored": False,
     }
@@ -125,6 +129,7 @@ def phase_refusal(phase: object) -> dict[str, Any] | None:
         return refuse(
             "preview",
             "This step has not been shown yet. Ask me to show it, then save.",
+            next="Ask me to show this step first, then save.",
         )
     return refuse(
         "preview",
@@ -325,7 +330,7 @@ def _card_refusal(
             if card_shown
             else "This draft was saved before its save step was bound."
         )
-        return refuse("preview", early + " " + again, digest=digest(payload))
+        return refuse("preview", early + " " + again, next=again, digest=digest(payload))
     shown = record.get("shown")
     if not isinstance(shown, dict):
         missing = (
@@ -333,7 +338,7 @@ def _card_refusal(
             if card_shown
             else "The draft that was shown is no longer part of this save."
         )
-        return refuse("preview", missing + " " + again, digest=digest(payload))
+        return refuse("preview", missing + " " + again, next=again, digest=digest(payload))
     rebuilt = card_digest(record["payload"], shown)
     if rebuilt != stored:
         changed = (
@@ -341,7 +346,7 @@ def _card_refusal(
             if card_shown
             else "The draft that was shown changed after this step was saved."
         )
-        return refuse("preview", changed + " " + again, digest=digest(payload))
+        return refuse("preview", changed + " " + again, next=again, digest=digest(payload))
     caller = card_digest_value.strip() if isinstance(card_digest_value, str) else ""
     if not caller:
         named = (
@@ -349,14 +354,14 @@ def _card_refusal(
             if card_shown
             else "Send the draft value this step returned before it is saved."
         )
-        return refuse("preview", named + " " + again, digest=digest(payload))
+        return refuse("preview", named + " " + again, next=again, digest=digest(payload))
     if caller != rebuilt:
         wrong = (
             "That is not the card this step showed."
             if card_shown
             else "That is not the draft this step showed."
         )
-        return refuse("preview", wrong + " " + again, digest=digest(payload))
+        return refuse("preview", wrong + " " + again, next=again, digest=digest(payload))
     return None
 
 
@@ -386,12 +391,14 @@ def confirm_ready(
         return refuse(
             "preview",
             NO_MATCHING_DRAFT,
+            next="Ask me to show this step again before saving.",
             digest=digest(payload),
         )
     if dump(record.get("fingerprint")) != dump(fingerprint):
         return refuse(
             "preview",
             "The saved files changed after that step was shown. Ask me to show it again.",
+            next="Ask me to show this step again before saving.",
             digest=digest(payload),
         )
     if require_card or card_digest is not None:

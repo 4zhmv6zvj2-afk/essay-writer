@@ -69,7 +69,11 @@ def essay_shelf_put(
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to save a copy again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -95,14 +99,21 @@ def essay_shelf_put(
         and topic.strip() != str(draft.get("title", "")).strip()
     ):
         return refuse(
-            "copy", "The topic does not match the draft title. Confirm one title, not two."
+            "copy",
+            "The topic does not match the draft title. Confirm one title, not two.",
+            next="Use one matching title for both the draft and topic, then try saving the copy again.",
         )
     report = inspect_pack(essay_id, draft)
     hard = [
         item for item in report["blockers"] if item["code"] in {"not-in-sources", "cross-essay"}
     ]
     if hard:
-        return refuse(hard[0]["code"], hard[0]["reason"], blockers=report["blockers"])
+        return refuse(
+            hard[0]["code"],
+            hard[0]["reason"],
+            next="Use only gathered sources from this essay, then try saving the copy again.",
+            blockers=report["blockers"],
+        )
     identity = pack_identity(essay_id, draft)
     state = load_state(essay_id)
     word = (state.get("word") or {}).get(identity)
@@ -110,12 +121,14 @@ def essay_shelf_put(
         return refuse(
             "copy",
             "A saved copy is kept only after Word confirm for that same draft.",
+            next="Confirm the Word file for this draft first, then ask to save a copy.",
         )
     if not report["passed"] or word.get("files") != report["files"]:
         return refuse(
             "preview",
             "The draft or its gathered files changed after Word. "
             "Validate and write Word again before the saved copy.",
+            next="Validate and confirm the updated Word file first, then ask to save a copy.",
         )
     local_id = _derive(essay_id, draft, copy_id)
     payload = {"essay_id": essay_id, "draft": draft, "copy_id": local_id}
@@ -178,7 +191,11 @@ def essay_shelf_get(
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to open a saved copy again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase

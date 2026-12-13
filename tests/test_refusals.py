@@ -7,17 +7,27 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from helpers import open_sequence
 
 from essay_writer.citations.cite_open import open_for_citation
 from essay_writer.diagnostics.incident import incident_path, note
 from essay_writer.stages.stage_state import load_pointer
+from essay_writer.student_voice import say
+from essay_writer.tool_reply import REFUSAL_NEXT_FALLBACK, ensure_refusal_next, hide_curtain
 from essay_writer.word.docx_primitives import WORD_TITLE_SPARE, document_title
+from essay_writer.workspace.confirm import RefusalBase, refuse
 from essay_writer.workspace.paths import work_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "essay_writer"
 DOC = ROOT / "docs" / "refusals.md"
+_JARGON = re.compile(
+    r"\b(?:doors?|packs?|shelf|seats?|spine|canon|minted?|house|EQR)\b",
+    re.IGNORECASE,
+)
+_TOOL_NAME = re.compile(r"essay\.[a-z]|essay_(?!id\b|writer\b)[a-z]")
+_IDENTIFIER = re.compile(r"\b(?:install_grokbuild|pack_id|confirmPhase|cardDigest)\b")
 CUES = (
     "ask",
     "add",
@@ -131,6 +141,90 @@ def test_the_table_codes_are_the_calls_and_the_where_column_is_a_file() -> None:
     table_pairs = {(row[0], Path(row[4]).name) for row in rows}
     refuse_pairs = {(code, file) for code, file, name in recorded if name == "refuse"}
     assert refuse_pairs <= table_pairs
+
+
+def _all_refuse_calls() -> list[tuple[Path, ast.Call]]:
+    found: list[tuple[Path, ast.Call]] = []
+    for path in sorted(SRC.rglob("*.py")):
+        if "_vendor" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if _call_name(node.func) != "refuse":
+                continue
+            found.append((path, node))
+    return found
+
+
+@pytest.mark.contract
+def test_every_refuse_call_supplies_plain_english_next() -> None:
+    """Every refuse(...) call in src supplies a non-empty plain-English next keyword."""
+    missing: list[str] = []
+    bad_literals: list[str] = []
+    for path, node in _all_refuse_calls():
+        rel = path.relative_to(ROOT).as_posix()
+        next_kw = next((kw for kw in node.keywords if kw.arg == "next"), None)
+        if next_kw is None:
+            missing.append(f"{rel}:{node.lineno}")
+            continue
+        if isinstance(next_kw.value, ast.Constant) and isinstance(next_kw.value.value, str):
+            raw = next_kw.value.value
+            stripped = raw.strip()
+            cleaned = say(stripped)
+            if not stripped or " " not in stripped:
+                bad_literals.append(f"{rel}:{node.lineno}: empty or bare token {raw!r}")
+                continue
+            if not cleaned or hide_curtain(cleaned) != cleaned:
+                bad_literals.append(f"{rel}:{node.lineno}: fails curtain check {raw!r}")
+                continue
+            if _JARGON.search(cleaned) or _TOOL_NAME.search(cleaned) or _IDENTIFIER.search(cleaned):
+                bad_literals.append(f"{rel}:{node.lineno}: fails jargon check {cleaned!r}")
+    assert missing == [], f"refuse() calls missing next=: {missing}"
+    assert bad_literals == [], "\n".join(bad_literals)
+
+
+def test_refuse_requires_non_empty_next_and_keeps_fallback(workspace) -> None:
+    """refuse() requires a non-empty keyword-only next string; tool_reply keeps raw-dict fallback."""
+    del workspace
+    assert "next" in RefusalBase.__required_keys__
+
+    with pytest.raises(TypeError):
+        refuse("preview", "Show it first.")  # type: ignore[call-arg]
+
+    with pytest.raises(TypeError):
+        refuse("preview", "Show it first.", "Ask me to show it first.")  # type: ignore[misc]
+
+    for bad_next in ("", "   ", "\n\t"):
+        with pytest.raises(ValueError):
+            refuse("preview", "Show it first.", next=bad_next)
+
+    with pytest.raises(ValueError):
+        refuse("preview", "Show it first.", next=None)  # type: ignore[arg-type]
+
+    valid = refuse(
+        "preview",
+        "This step has not been shown yet.",
+        next="Ask me to show this step first, then save.",
+    )
+    assert valid["ok"] is False
+    assert valid["refused"] == "preview"
+    assert valid["next"] == "Ask me to show this step first, then save."
+    assert set(valid) == RefusalBase.__required_keys__
+
+    raw_bare = ensure_refusal_next({"ok": False, "refused": "raw-test", "reason": "bare-token"})
+    assert raw_bare["next"] == REFUSAL_NEXT_FALLBACK
+
+    raw_reason = ensure_refusal_next(
+        {
+            "ok": False,
+            "refused": "raw-test",
+            "reason": "Choose an open essay before continuing.",
+            "next": "",
+        }
+    )
+    assert raw_reason["next"] == "Choose an open essay before continuing."
 
 
 def test_a_literal_refusal_names_a_next_step() -> None:

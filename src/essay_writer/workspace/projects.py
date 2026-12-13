@@ -286,14 +286,23 @@ def _continue_row(module: str) -> dict[str, Any]:
 def _roll_forward_view(module: str) -> dict[str, Any]:
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Give a valid module code, then ask to roll forward again.",
+        )
     if is_archived(module):
-        return refuse("projects", f"{module} is archived. Unarchive it before roll-forward.")
+        return refuse(
+            "projects",
+            f"{module} is archived. Unarchive it before roll-forward.",
+            next=f"Unarchive {module} first, then ask to roll forward again.",
+        )
     numbers = sequence_numbers(module)
     if not numbers:
         return refuse(
             "projects",
             f"I can't find a sequence for {module}. Start a new one in this chat?",
+            next=f"Start a new sequence for {module} in this chat first.",
         )
     child_id = sequence_id(module, max(numbers) + 1)
     sequences = [sequence_id(module, number) for number in numbers]
@@ -318,7 +327,11 @@ def essay_projects(view: str, module: str | None = None) -> dict[str, Any]:
     """Lists for the opening choice. Continue uses sequence ids. The others use module codes."""
     if view == "roll-forward":
         if not isinstance(module, str) or not module.strip():
-            return refuse("projects", "Name the module code for roll-forward.")
+            return refuse(
+                "projects",
+                "Name the module code for roll-forward.",
+                next="Give the module code you want to roll forward, then try again.",
+            )
         return _roll_forward_view(module.strip())
     if view not in {"continue", "archive", "delete", "unarchive"}:
         return refuse(
@@ -433,7 +446,11 @@ def _delete_pin(module: str) -> dict[str, Any]:
 def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any]:
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Give a valid module code, then ask to archive it again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -442,9 +459,17 @@ def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any
     if blocked:
         return blocked
     if module not in modules_on_disk():
-        return refuse("archive", f"{module} is not on disk.")
+        return refuse(
+            "archive",
+            f"{module} is not on disk.",
+            next="Check your module list and choose a module that exists before archiving.",
+        )
     if is_archived(module):
-        return refuse("archive", f"{module} is already archived.")
+        return refuse(
+            "archive",
+            f"{module} is already archived.",
+            next="No change is needed; unarchive the module if you want to work on it again.",
+        )
     snapshot = _snapshot(module)
     payload = {"module": module, "action": "archive"}
     fingerprint = snapshot
@@ -481,7 +506,11 @@ def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any
 def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, Any]:
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Give a valid module code, then ask to unarchive it again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -490,7 +519,11 @@ def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, A
     if blocked:
         return blocked
     if not is_archived(module):
-        return refuse("unarchive", f"{module} is not archived.")
+        return refuse(
+            "unarchive",
+            f"{module} is not archived.",
+            next="No change is needed; this module is already active.",
+        )
     snapshot = _snapshot(module)
     payload = {"module": module, "action": "unarchive"}
     fingerprint = snapshot
@@ -533,6 +566,7 @@ def _delete_where(where: object) -> str | dict[str, Any]:
         "delete",
         "Choose where to delete: grokbot for this essay workspace only, "
         "local for Word and zip files on your computer only, or both. Nothing was removed.",
+        next="Say whether to delete in the workspace only, on your computer only, or both.",
     )
 
 
@@ -556,6 +590,7 @@ def _coerce_local_paths(local_paths: object) -> tuple[list[str], dict[str, Any] 
     return [], refuse(
         "delete",
         "Name each Word file or zip on your computer as a path. Nothing was removed.",
+        next="Give the full path of each Word file or zip on your computer, then try again.",
     )
 
 
@@ -578,7 +613,11 @@ def _linked(path: Path) -> bool:
 def _local_pin(raw: str) -> dict[str, Any]:
     """One regular Word file or zip this computer can already see, or a refusal."""
     if "\x00" in raw:
-        return refuse("delete", "That path is not a file name. Nothing was removed.")
+        return refuse(
+            "delete",
+            "That path is not a file name. Nothing was removed.",
+            next="Give a valid file path on your computer, then try again.",
+        )
     expanded = Path(raw).expanduser()
     if ".." in expanded.parts:
         return refuse(
@@ -592,6 +631,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "delete",
             "Name the full path of the Word file or zip, starting from the top of the computer. "
             "Nothing was removed.",
+            next="Give the full path starting from the top of your computer, then try again.",
             path=raw,
         )
     if refuse_internal_volume(expanded):
@@ -605,6 +645,10 @@ def _local_pin(raw: str) -> dict[str, Any]:
         return refuse(
             "delete",
             "That path is a link. Name the Word file or zip itself. Nothing was removed.",
+            next=(
+                "Give the path to the actual Word file or zip instead of a shortcut or link, "
+                "then try again."
+            ),
             path=str(expanded),
         )
     if repo_save_refused(expanded):
@@ -618,6 +662,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
         return refuse(
             "delete",
             "Name the Word file or zip in its folder. Nothing was removed.",
+            next="Give the full path to the Word file or zip inside its folder, then try again.",
             path=str(expanded),
         )
     if expanded.suffix.lower() not in LOCAL_SUFFIXES:
@@ -625,6 +670,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "delete",
             "That path is not a Word file or a zip. Name a .docx or a .zip on your computer. "
             "Nothing was removed.",
+            next="Choose a .docx or .zip file on your computer, then try again.",
             path=str(expanded),
         )
     if _in_product_tree(expanded):
@@ -638,6 +684,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
         return refuse(
             "delete",
             "This computer will not remove a folder. Name the Word file or zip. Nothing was removed.",
+            next="Name the specific Word file or zip instead of a folder, then try again.",
             path=str(expanded),
         )
     if not expanded.is_file():
@@ -646,6 +693,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "I can't see that file on this computer, so it was not removed. "
             "Name a Word file or zip this computer can already open. "
             "If that copy sits on a Mac folder that is not mounted here, it stays until this computer can see it.",
+            next="Choose a Word file or zip that this computer can currently open, then try again.",
             path=str(expanded),
             leave_behind=True,
         )
@@ -688,6 +736,7 @@ def _recheck_local(pins: list[dict[str, str]]) -> dict[str, Any] | None:
                 "delete",
                 "That file changed after the draft, or this computer can no longer see it. "
                 "Nothing was removed. Show the list again in this chat.",
+                next="Ask me to show the delete list again before confirming.",
                 path=pin["path"],
             )
     return None
@@ -760,7 +809,9 @@ def _sequence_delete_target(
         return None, None
     if not isinstance(sequence, str) or not sequence.strip():
         return None, refuse(
-            "delete", "Name the sequence id, such as MOD1004AA-2. Nothing was removed."
+            "delete",
+            "Name the sequence id, such as MOD1004AA-2. Nothing was removed.",
+            next="Name the sequence ID you want to delete, such as MOD1004AA-2, then try again.",
         )
     parsed = parse_sequence_id(sequence.strip())
     named = sequence.strip()
@@ -768,16 +819,22 @@ def _sequence_delete_target(
         return None, refuse(
             "delete",
             "Name a sequence of this module, such as MOD1004AA-2. Nothing was removed.",
+            next="Choose a sequence ID belonging to this module, then try again.",
         )
     if chosen == WHERE_LOCAL:
         return None, refuse(
             "delete",
             "A sequence delete removes that sequence in this essay workspace. "
             "Choose the workspace, or both. Nothing was removed.",
+            next="Choose workspace or both to delete a sequence, then try again.",
             where=chosen,
         )
     if parsed[1] not in sequence_numbers(module):
-        return None, refuse("delete", f"{named} is not on disk. Nothing was removed.")
+        return None, refuse(
+            "delete",
+            f"{named} is not on disk. Nothing was removed.",
+            next="Check your module list and choose a sequence that exists before deleting.",
+        )
     return parsed, None
 
 
@@ -853,6 +910,7 @@ def _resolve_delete_local_pins(
                     "delete",
                     "The saved Word and zip copies for this sequence are not on this computer. "
                     "Name the full path of each file. Nothing was removed.",
+                    next="Give the full path of each Word file or zip on your computer, then try again.",
                     where=chosen,
                     needs_local_paths=True,
                     computer_list=[],
@@ -870,6 +928,7 @@ def _resolve_delete_local_pins(
                     "delete",
                     "The saved Word and zip copies for this module are not on this computer. "
                     "Name the full path of each file. Nothing was removed.",
+                    next="Give the full path of each Word file or zip on your computer, then try again.",
                     where=chosen,
                     needs_local_paths=True,
                     computer_list=[],
@@ -885,6 +944,10 @@ def _resolve_delete_local_pins(
                 "delete",
                 "Name each Word file or zip on your computer. "
                 "Nothing is removed until those paths are listed and you say yes to that list.",
+                next=(
+                    "List the full path of each Word file or zip on your computer, "
+                    "then ask to preview the delete."
+                ),
                 where=chosen,
                 needs_local_paths=True,
                 computer_list=[],
@@ -902,6 +965,10 @@ def _resolve_delete_local_pins(
                 "delete",
                 "Name each Word file or zip on your computer. "
                 "Nothing is removed until those paths are listed and you say yes to that list.",
+                next=(
+                    "List the full path of each Word file or zip on your computer, "
+                    "then ask to preview the delete."
+                ),
                 where=chosen,
                 needs_local_paths=True,
             ),
@@ -1072,6 +1139,7 @@ def _verify_delete_confirm(
         return refuse(
             "confirm-card",
             "That card does not match this list. Show the list again in this chat.",
+            next="Ask me to show the delete list again in this chat before confirming.",
             deleted=False,
             deleted_local=False,
         )
@@ -1179,6 +1247,10 @@ def delete_where_gate(
             "delete",
             "Ask whether to delete the cloud workspace only, Mac-local copies only, or both. "
             "Say grokbot, local, or both. Nothing was removed.",
+            next=(
+                "Tell me whether to delete the workspace only, "
+                "the copies on your computer only, or both."
+            ),
             needs_where_choice=True,
             where_choices=sorted(WHERE_CHOICES),
             where_labels=WHERE_LABELS,
@@ -1197,7 +1269,11 @@ def _resolve_delete_target(
     """Validate delete inputs, gate where, and collect verified local/workspace targets."""
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Give a valid module code, then ask to delete again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -1217,6 +1293,10 @@ def _resolve_delete_target(
             "delete",
             "A workspace-only delete does not remove files on your computer. "
             "Choose local or both to include those Word and zip files. Nothing was removed.",
+            next=(
+                "Choose local or both if you want to remove files on your computer, "
+                "or omit those paths."
+            ),
         )
     one_sequence, sequence_error = _sequence_delete_target(module, version, chosen)
     if sequence_error:
@@ -1234,9 +1314,17 @@ def _resolve_delete_target(
                 "delete",
                 f"{module} is not in this essay workspace. "
                 "Choose local to remove only the Word and zip files on your computer. Nothing was removed.",
+                next=(
+                    "Choose local to delete only the Word and zip files on your computer, "
+                    "then try again."
+                ),
                 where=chosen,
             )
-        return refuse("delete", f"{module} is not on disk.")
+        return refuse(
+            "delete",
+            f"{module} is not on disk.",
+            next="Check your module list and choose a module that exists before deleting.",
+        )
     return _DeleteTarget(
         chosen=chosen,
         local_scope=local_scope,
@@ -1282,6 +1370,7 @@ def essay_project_delete(
         return refuse(
             "delete",
             "The confirm did not say the files on your computer will be removed. Nothing was removed.",
+            next="Ask me to show the delete list again so the confirmation includes your computer files.",
             where=target.chosen,
         )
     body = _build_delete_body(
@@ -1646,7 +1735,11 @@ def essay_sequence_new(
 ) -> dict[str, Any]:
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Give a valid module code, then ask to start a new version again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -1655,12 +1748,20 @@ def essay_sequence_new(
     if blocked:
         return blocked
     if is_archived(module):
-        return refuse("version", f"{module} is archived. Unarchive it before a new sequence.")
+        return refuse(
+            "version",
+            f"{module} is archived. Unarchive it before a new sequence.",
+            next=f"Unarchive {module} first, then ask to start a new version.",
+        )
     resolved_start_stage, stage_error = normalize_start_stage(start_stage)
     if stage_error or resolved_start_stage is None:
         return stage_error or refuse(
             "version",
             "Send a starting step from 1 to 10, including annotated-bibliography and critical-review.",
+            next=(
+                "Choose a starting stage from 1 to 10, "
+                "including annotated-bibliography and critical-review."
+            ),
         )
 
     numbers = sequence_numbers(module)
@@ -1671,6 +1772,7 @@ def essay_sequence_new(
                 "version",
                 f"I don't know which sequence of {module} was saved last. "
                 "Name the parent sequence id. I won't guess from the highest folder number.",
+                next="Name the parent sequence ID you want to branch from, then try again.",
             )
         parent_id = sequence_id(module, parent_number) if parent_number else None
     else:
@@ -1684,7 +1786,11 @@ def essay_sequence_new(
         parent_number = parsed[1]
         parent_id = sequence_id(module, parent_number)
         if parent_number not in numbers:
-            return refuse("version", f"{parent_id} is not on disk.")
+            return refuse(
+                "version",
+                f"{parent_id} is not on disk.",
+                next="Check your module list and choose an existing parent sequence ID, then try again.",
+            )
     child = 1 if not numbers else max(numbers) + 1
     child_id = sequence_id(module, child)
 
@@ -1813,6 +1919,10 @@ def essay_sequence_new(
             return refuse(
                 "stage",
                 str(exc).strip() or DAMAGED_COMMIT,
+                next=(
+                    "Check the saved stage record or restore a backup, "
+                    "then try starting the new version again."
+                ),
                 wrote=False,
                 stored=False,
             )
@@ -1820,18 +1930,24 @@ def essay_sequence_new(
             return refuse(
                 "version",
                 str(exc),
+                next="Choose one of the available starting stages listed above, then preview again.",
                 available_start_stages=available_stages,
                 recommended_start_stage=recommended_stage,
                 wrote=False,
                 stored=False,
             )
         except FileExistsError:
-            return refuse("version", f"{child_id} already exists. Preview again.")
+            return refuse(
+                "version",
+                f"{child_id} already exists. Preview again.",
+                next="Ask me to preview the new version again so I can assign the next number.",
+            )
         except SequenceCloneError:
             return refuse(
                 "version",
                 "I couldn't finish the new sequence, so I didn't keep a partial copy. "
                 "Say if you want me to try again.",
+                next="Ask me to try creating the new version again.",
             )
     start_idx = STAGE_ORDER.index(resolved_start_stage)
     body["wrote"] = True
