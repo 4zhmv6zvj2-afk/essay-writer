@@ -1836,11 +1836,37 @@ def north_star_gate(essay_id: str, text: str) -> dict[str, Any]:
 
 
 _BAND_DASH = re.compile(r"\s*[\u2010\u2011\u2012\u2013\u2014\u2212-]\s*")
+_DIARY_REFLECTIVE_SIGNAL = re.compile(
+    r"(?:\bI\b|\b(?:[Mm]y|[Mm]yself|[Rr]eflect(?:ed|ing|ion|ive)?)\b)"
+)
 
 
 def _normalize_band_text(value: str) -> str:
     """Fold case and normalize Unicode dashes and surrounding spaces for grade-band matching."""
     return _BAND_DASH.sub("-", value.casefold())
+
+
+def _format_met(record: dict[str, Any], submitted: str) -> bool:
+    """True when submitted text names the brief format or carries every named diary entry reflectively."""
+    fmt = record.get("format")
+    if not fmt:
+        return True
+    folded = submitted.casefold()
+    if fmt in folded:
+        return True
+    if fmt == "reflective diary":
+        names = [
+            name.strip()
+            for name in (record.get("named_entries") or [])
+            if isinstance(name, str) and name.strip()
+        ]
+        if (
+            names
+            and all(name.casefold() in folded for name in names)
+            and _DIARY_REFLECTIVE_SIGNAL.search(submitted) is not None
+        ):
+            return True
+    return False
 
 
 def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
@@ -1856,7 +1882,7 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
     missing: list[str] = []
     if not submitted:
         missing.append("record")
-    if record["format"] and record["format"] not in submitted.casefold():
+    if record["format"] and not _format_met(record, submitted):
         missing.append("format")
     question_words = content_words(record["question"] or "", stopwords=_STOP, ordered=True)
     if record["question"] and not covers_words(submitted, question_words):

@@ -57,6 +57,67 @@ CLARIFY_KEYS = ("objective", "background", "issues", "guidance")
 GATHERED_SET_CODE = "gathered-set"
 _SPACE = re.compile(r"\s+")
 _TITLE_TOKEN = re.compile(r"[a-z0-9]+|&")
+_WORD_TOKEN = re.compile(r"[a-z0-9]+")
+_ENTRY_TIE_IGNORE = frozenset(
+    {
+        "january",
+        "february",
+        "march",
+        "april",
+        "june",
+        "july",
+        "august",
+        "september",
+        "sept",
+        "october",
+        "november",
+        "december",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "entry",
+        "entries",
+        "week",
+        "weeks",
+        "session",
+        "sessions",
+        "workshop",
+        "workshops",
+        "seminar",
+        "seminars",
+        "lecture",
+        "lectures",
+        "day",
+        "days",
+        "date",
+        "dates",
+        "month",
+        "months",
+        "year",
+        "years",
+        "part",
+        "parts",
+        "section",
+        "sections",
+        "occasion",
+        "occasions",
+        "initial",
+        "follow",
+        "follow-up",
+        "final",
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "decision",
+        "decisions",
+    }
+)
 
 
 def _title_tokens(value: str) -> list[str]:
@@ -292,6 +353,33 @@ def _annotation_issues(notes: dict[str, str]) -> list[dict[str, str]]:
     return issues
 
 
+def _entry_topic_words(name: str) -> list[str]:
+    """Substantive topic words of a named entry, omitting calendar and schedule scaffolding."""
+    return [
+        word
+        for word in ask_content_words(name)
+        if len(word) >= 4 and not word.isdigit() and word not in _ENTRY_TIE_IGNORE
+    ]
+
+
+def _match_named_entry(text: str, names: list[str]) -> str | None:
+    """Match opened source text to a named entry by verbatim phrase first, then topic word."""
+    flat = _flat_text(text)
+    if not flat:
+        return None
+    exact = next((name for name in names if _flat_text(name) in flat), None)
+    if exact is not None:
+        return exact
+    tokens = set(_WORD_TOKEN.findall(flat))
+    if not tokens:
+        return None
+    for name in names:
+        topic_words = _entry_topic_words(name)
+        if topic_words and any(token.startswith(word) for word in topic_words for token in tokens):
+            return name
+    return None
+
+
 def _tie_issues(
     essay_id: str,
     sources: list[dict[str, Any]],
@@ -315,7 +403,7 @@ def _tie_issues(
         text = texts.get(locator, "") if isinstance(locator, str) else ""
         label = str(source.get("id") or "source")
         if target == "entry":
-            match = next((name for name in names if _flat_text(name) in _flat_text(text)), None)
+            match = _match_named_entry(text, names)
             if match is None:
                 issues.append(
                     {

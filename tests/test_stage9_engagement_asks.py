@@ -277,3 +277,50 @@ Assignment task: Write four entries. Each entry names one decision and criticall
     quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, DIARY_BODY) is None
+
+
+def test_stage9_diary_cover_does_not_require_house_sequence_id(workspace):
+    """Reflective diary brief with Title page fields accepts brief module code without house -N suffix."""
+    module = "QUA9002HK"
+    brief = (
+        "Assignment title: Individual reflective diary\n\n"
+        "Module title: Clinical Practice Reflection\n"
+        f"Module code: {module}\n"
+        "Genre: reflective diary\n\n"
+        "Aim: Understand the practice by reflecting on your own decisions.\n\n"
+        "Assignment task: Write four entries. Each entry names one decision and critically "
+        "analyses it with theory and evidence.\n\n"
+        "Entries:\n"
+        "- Quay watch\n"
+        "- Tide log\n"
+        "- Crane turn\n"
+        "- Gate count\n\n"
+        "Title page: Include module title, module code, assignment title, and word count. "
+        "Do not include student name.\n"
+    )
+    _brief(module, brief)
+    seq = open_sequence(module)
+    assert seq == f"{module}-1"
+
+    # Cover rendered by render_word carries brief fields (module code QUA9002HK, not QUA9002HK-1).
+    diary_with_cover = [
+        "Individual reflective diary",
+        f"{module} Clinical Practice Reflection",
+        "Word count: 42",
+        DIARY_BODY,
+        *HEADINGS,
+        "[@S1].",
+    ]
+    _docx(seq, diary_with_cover)
+    passed = essay_review(seq, "9", "PASS", "preview")
+    assert passed["ok"] is True, passed
+    assert opened_word_gate(seq, _joined(diary_with_cover)) is None
+
+    # Negative guard: omitting the brief's asked module code or module title must still refuse.
+    missing_code = [line.replace(module, "") for line in diary_with_cover]
+    _docx(seq, missing_code)
+    refused = essay_review(seq, "9", "PASS", "preview")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "engagement", refused
+    assert module in refused["engagement"]["cover_fields"], refused
+    assert seq not in refused["engagement"]["cover_fields"], refused

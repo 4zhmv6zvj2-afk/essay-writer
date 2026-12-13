@@ -32,9 +32,10 @@ from essay_writer.brief.assignment_gate import (
     numeric_band,
 )
 from essay_writer.brief.cover_spec import (
+    cover_field_rows,
+    cover_lines_from_field_rows,
     cover_residue_line,
     cover_stored_title,
-    title_page_cover_lines,
 )
 from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import count_words
@@ -1327,11 +1328,12 @@ def _missed_cover_fields(essay_id: str, text: str) -> list[str]:
     ):
         return []
     cover_pack, cover_report = _stored_cover_context(essay_id)
-    lines = title_page_cover_lines(
-        essay_id,
-        cover_pack,
-        cover_report,
-    )
+    rows = [
+        row
+        for row in cover_field_rows(essay_id, cover_pack, cover_report, essay=False)
+        if row.key != "sequence_id"
+    ]
+    lines = cover_lines_from_field_rows(essay_id, cover_pack, rows)
     raw_text = text if isinstance(text, str) else ""
     folded = raw_text.casefold()
     mod_id = str(record.get("module_code") or module_code(essay_id) or "")
