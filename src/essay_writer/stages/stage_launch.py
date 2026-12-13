@@ -133,7 +133,12 @@ def _refuse_fast(item: dict[str, Any]) -> None:
         raise RuntimeError("stage settings name a fast model")
 
 
-def _rules(item: dict[str, Any], saved_sources: list[str] | None = None) -> str:
+def _rules(
+    item: dict[str, Any],
+    saved_sources: list[str] | None = None,
+    *,
+    voice_ceiling: str | None = None,
+) -> str:
     tracking = item["tracking_file"] if item["tracking_file"] else "none"
     following = item["next_stage"] if item["next_stage"] else "none"
     pointer = item["pointer_file"] if item["pointer_file"] else "none"
@@ -144,15 +149,33 @@ def _rules(item: dict[str, Any], saved_sources: list[str] | None = None) -> str:
             + "\n".join(saved_sources)
             + "\n"
         )
+    voice_block = f"\n{voice_ceiling}\n" if voice_ceiling else ""
     return (
         f"Stage {item['stage']}. Model {item['model']}. "
         f"Reasoning {item['reasoning']}. Fast is off. "
         f"Context window {item['context_window']}. "
         f"Apply the stage guidance as rules:\n{item['rules']}\n"
+        f"{voice_block}"
         f"{sources_block}"
         f"Tracking file: {tracking}. Pointer: {pointer}. Next stage: {following}. "
         "When a phase on the mid-status tip sheet finishes, print one line: mid-phase: <name>."
     )
+
+
+def _voice_ceiling_for_stage(stage: str) -> str:
+    if stage not in {"5", "6", "7", "8"}:
+        return ""
+    from essay_writer.workspace.known_paths import RepoSaveRefused
+    from essay_writer.workspace.voice_profile import (
+        load_voice_profile,
+        render_voice_ceiling_block,
+    )
+
+    try:
+        profile = load_voice_profile()
+    except (ValueError, RepoSaveRefused):
+        return ""
+    return render_voice_ceiling_block(profile, include_excerpts=False)
 
 
 def stage_launch(
@@ -177,6 +200,7 @@ def stage_launch(
         from essay_writer.research.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
+    voice_ceiling = _voice_ceiling_for_stage(stage) or None
     command = [
         "grok",
         "--model",
@@ -184,7 +208,7 @@ def stage_launch(
         "--effort",
         str(item["reasoning"]),
         "--rules",
-        _rules(item, saved_sources or None),
+        _rules(item, saved_sources or None, voice_ceiling=voice_ceiling),
         "--no-memory",
     ]
     launch: dict[str, Any] = {

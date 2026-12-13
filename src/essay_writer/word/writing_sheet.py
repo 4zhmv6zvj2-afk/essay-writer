@@ -7,10 +7,12 @@ back so their prose is extracted intact under the original section headings.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import stat
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -24,10 +26,12 @@ from essay_writer.install.first_run_mac import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
 )
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
+    WORD_TITLE_LIMIT,
     add_heading,
     document_title,
     docx_style_names,
@@ -36,9 +40,11 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     paragraph,
     paragraph_style_name,
+    paragraph_text,
+    read_docx_bytes_bounded,
     save_docx,
+    strip_control_and_bidi,
     style_document,
-    validate_docx_archive,
 )
 from essay_writer.word.essay_draft import attach_word_chat
 from essay_writer.workspace.confirm import (
@@ -51,8 +57,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.known_paths import RepoSaveRefused, guard_write_door, refuse_repo_write
 from essay_writer.workspace.paths import (
     relative,
@@ -81,8 +86,10 @@ _INSTRUCTIONS_FILL = "EEF3F8"
 _INSTRUCTIONS_BORDER = "4A6FA5"
 _GUIDE_FILL = "F2F4F7"
 _GUIDE_BORDER = "9AA5B1"
+_BOX_FILLS = frozenset({_GUIDE_FILL.casefold(), _INSTRUCTIONS_FILL.casefold()})
 _MUTED_RGB = RGBColor(0x4A, 0x55, 0x68)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
+MAX_WRITING_SHEET_HEADING_CHARS = 160
 
 _BANNED_TERMS = re.compile(
     r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|pangram|ai-score)\b"
@@ -98,9 +105,9 @@ def _clean_text(value: object) -> str:
     """Clean caller-supplied text for the student-facing Word writing sheet."""
     if not isinstance(value, str):
         return ""
-    cleaned = prose_for_surface(value, "word")
+    cleaned = strip_control_and_bidi(prose_for_surface(value, "word"))
     cleaned = _BANNED_TERMS.sub("", cleaned)
-    cleaned = _MULTI_SPACE.sub(" ", cleaned)
+    cleaned = " ".join(cleaned.split())
     cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
     return cleaned.strip()
 
@@ -274,6 +281,7 @@ def _normalize_sections(sections: Sequence[Mapping[str, Any]]) -> list[dict[str,
             raise ValueError("Each section must be a mapping.")
         raw_heading = section.get("heading") or section.get("title") or section.get("name") or ""
         heading = _LEADING_HASHES.sub("", _clean_text(raw_heading)).strip()
+        heading = " ".join(heading.split())[:MAX_WRITING_SHEET_HEADING_CHARS].strip()
         if not heading:
             raise ValueError("Each section must include a non-empty heading.")
         target = _format_word_target(
@@ -445,6 +453,65 @@ def build_writing_sheet(
     return buffer.getvalue()
 
 
+def _existing_sheet_with_prose(path: Path | None) -> tuple[bytes, int] | None:
+    """Return ``(raw_bytes, total_words)`` when ``path`` is a regular writing sheet with student prose."""
+    if path is None or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        raw = read_docx_bytes_bounded(path)
+        extracted = extract_writing_sheet(raw)
+    except (ValueError, OSError):
+        return None
+    words = int(extracted.get("total_words") or 0)
+    if words <= 0:
+        return None
+    return raw, words
+
+
+def _unique_backup_path(folder: Path, stem: str) -> Path:
+    candidate = folder / f"{stem}.docx"
+    counter = 1
+    while candidate.exists() or candidate.is_symlink():
+        candidate = folder / f"{stem}-{counter}.docx"
+        counter += 1
+    return candidate
+
+
+def _backup_existing_writing_sheets(essay_id: str, *, include_mac: bool = True) -> list[Path]:
+    """Back up any existing writing sheet (work or Documents copy) that holds student prose."""
+    folder = work_dir(essay_id)
+    work_copy = folder / WRITING_SHEET_NAME
+    mac_dir = sequence_mac_deliverables_dir(essay_id) if include_mac else None
+    mac_copy = (mac_dir / WRITING_SHEET_NAME) if mac_dir is not None else None
+
+    targets: list[tuple[str, Path]] = [("work", work_copy)]
+    if mac_copy is not None:
+        targets.append(("documents", mac_copy))
+
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    saved: list[Path] = []
+    seen_hashes: set[str] = set()
+    for label, path in targets:
+        found = _existing_sheet_with_prose(path)
+        if found is None:
+            continue
+        raw, _words = found
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
+        stem = (
+            f"writing-sheet-backup-{timestamp}"
+            if not saved
+            else f"writing-sheet-backup-{timestamp}-{label}"
+        )
+        backup_path = _unique_backup_path(folder, stem)
+        refuse_repo_write(backup_path)
+        replace_bytes(backup_path, raw)
+        saved.append(backup_path)
+    return saved
+
+
 def write_writing_sheet(
     essay_id: str,
     *,
@@ -452,12 +519,15 @@ def write_writing_sheet(
     sections: Sequence[Mapping[str, Any]],
     word_target: str | None = None,
     voice_hint: str | None = None,
+    backup_existing: bool = True,
 ) -> Path:
     """Write ``writing-sheet.docx`` atomically under ``work_dir(essay_id)``."""
     destination = work_dir(essay_id) / WRITING_SHEET_NAME
     refuse_repo_write(destination)
     if destination.is_symlink():
         raise ValueError("Word document destination must not be a symlink.")
+    if backup_existing:
+        _backup_existing_writing_sheets(essay_id, include_mac=False)
     document = _build_writing_sheet_document(
         title=title,
         sections=sections,
@@ -512,8 +582,8 @@ def _is_heading_one(style_name: str) -> bool:
     return style_name.casefold().replace(" ", "") == "heading1"
 
 
-def _has_guide_box_shading(para: Any) -> bool:
-    """True when a paragraph carries the generated section-guide box fill."""
+def _has_box_shading(para: Any) -> bool:
+    """True when a paragraph carries generated guide (F2F4F7) or instructions (EEF3F8) fill."""
     p_pr = para._p.find(qn("w:pPr"))
     if p_pr is None:
         return False
@@ -521,15 +591,28 @@ def _has_guide_box_shading(para: Any) -> bool:
     if shd is None:
         return False
     fill = shd.get(qn("w:fill"))
-    return isinstance(fill, str) and fill.strip().casefold() == _GUIDE_FILL.casefold()
+    return isinstance(fill, str) and fill.strip().casefold() in _BOX_FILLS
+
+
+def _has_guide_box_shading(para: Any) -> bool:
+    """True when a paragraph carries the generated section-guide or instructions box fill."""
+    return _has_box_shading(para)
 
 
 def _is_sheet_marker(text: str) -> bool:
     return text in _WRITING_SHEET_MARKERS or text.startswith(DRAFT_LABEL)
 
 
-def _fallback_heading_indices(entries: Sequence[tuple[str, str]]) -> set[int]:
-    """Identify non-empty, non-marker paragraphs immediately preceding ``[Section guide]``."""
+def _collapse_soft_breaks(text: str) -> str:
+    """Collapse soft breaks, tabs, and repeated whitespace inside a single paragraph."""
+    return " ".join(strip_control_and_bidi(text).split())
+
+
+def _fallback_heading_indices(
+    entries: Sequence[tuple[str, str]],
+    paragraphs: Sequence[Any],
+) -> set[int]:
+    """Identify non-empty, non-marker, unshaded paragraphs immediately preceding ``[Section guide]``."""
     indices: set[int] = set()
     prev_non_empty: int | None = None
     for idx, (text, _style_name) in enumerate(entries):
@@ -537,7 +620,11 @@ def _fallback_heading_indices(entries: Sequence[tuple[str, str]]) -> set[int]:
             continue
         if text == GUIDE_START_MARKER and prev_non_empty is not None:
             prev_text, prev_style = entries[prev_non_empty]
-            if not _is_heading_one(prev_style) and not _is_sheet_marker(prev_text):
+            if (
+                not _is_heading_one(prev_style)
+                and not _is_sheet_marker(prev_text)
+                and not _has_box_shading(paragraphs[prev_non_empty])
+            ):
                 indices.add(prev_non_empty)
         prev_non_empty = idx
     return indices
@@ -546,9 +633,6 @@ def _fallback_heading_indices(entries: Sequence[tuple[str, str]]) -> set[int]:
 def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     """Safely extract student-written prose from a returned ``writing-sheet.docx``."""
     try:
-        if isinstance(source, Path) and source.is_symlink():
-            raise ValueError("Word document must not be a symlink.")
-        validate_docx_archive(source)
         document = open_docx_safe(source)
     except OSError:
         raise
@@ -560,16 +644,18 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     doc_paragraphs: list[Any] = []
     total_chars = 0
     for doc_para in document.paragraphs:
-        raw_text = doc_para.text or ""
+        raw_text = paragraph_text(doc_para)
         total_chars += len(raw_text)
         if total_chars > MAX_DOCX_TEXT_CHARS:
             raise ValueError("Word document text exceeds size limit.")
-        entries.append((raw_text.strip(), paragraph_style_name(doc_para, style_names)))
+        collapsed = _collapse_soft_breaks(raw_text)
+        entries.append((collapsed, paragraph_style_name(doc_para, style_names)))
         doc_paragraphs.append(doc_para)
 
-    fallback_headings = _fallback_heading_indices(entries)
+    fallback_headings = _fallback_heading_indices(entries, doc_paragraphs)
     visible_title = ""
     in_instructions = False
+    instructions_is_shaded = False
     in_guide = False
     guide_is_shaded = False
     awaiting_draft_start = False
@@ -577,12 +663,15 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     current: dict[str, Any] | None = None
 
     for idx, ((text, style_name), para) in enumerate(zip(entries, doc_paragraphs, strict=True)):
+        shaded = _has_box_shading(para)
         if _is_heading_one(style_name) or idx in fallback_headings:
             in_instructions = False
+            instructions_is_shaded = False
             in_guide = False
             guide_is_shaded = False
-            if text:
-                current = {"heading": text, "paragraphs": []}
+            heading_text = text[:MAX_WRITING_SHEET_HEADING_CHARS].strip()
+            if heading_text:
+                current = {"heading": heading_text, "paragraphs": []}
                 sections.append(current)
                 awaiting_draft_start = True
             continue
@@ -590,27 +679,39 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
         if not text:
             continue
 
-        if current is None:
-            if text == INSTRUCTIONS_START_MARKER:
-                in_instructions = True
-                continue
-            if text == INSTRUCTIONS_END_MARKER:
-                in_instructions = False
-                continue
-            if in_instructions:
-                continue
-            if not visible_title:
-                visible_title = text
+        if text == INSTRUCTIONS_START_MARKER:
+            in_instructions = True
+            instructions_is_shaded = shaded
             continue
+        if text == INSTRUCTIONS_END_MARKER:
+            in_instructions = False
+            instructions_is_shaded = False
+            continue
+        if in_instructions:
+            if instructions_is_shaded and not shaded:
+                in_instructions = False
+                instructions_is_shaded = False
+            else:
+                continue
 
         if text == GUIDE_START_MARKER:
-            in_guide = True
-            guide_is_shaded = _has_guide_box_shading(para)
+            if current is not None:
+                in_guide = True
+                guide_is_shaded = shaded
             continue
         if text == GUIDE_END_MARKER:
-            in_guide = False
-            guide_is_shaded = False
-            awaiting_draft_start = True
+            if current is not None:
+                in_guide = False
+                guide_is_shaded = False
+                awaiting_draft_start = True
+            continue
+
+        if shaded:
+            continue
+
+        if current is None:
+            if not visible_title:
+                visible_title = text[:WORD_TITLE_LIMIT].strip()
             continue
 
         if in_guide:
@@ -627,7 +728,7 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
                 if remainder and remainder != DRAFT_PLACEHOLDER:
                     current["paragraphs"].append(remainder)
                 continue
-            if guide_is_shaded and not _has_guide_box_shading(para):
+            if guide_is_shaded and not shaded:
                 in_guide = False
                 guide_is_shaded = False
                 awaiting_draft_start = True
@@ -651,7 +752,8 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
 
         current["paragraphs"].append(text)
 
-    title = visible_title or (document.core_properties.title or "").strip()
+    core_title = _collapse_soft_breaks(document.core_properties.title or "")
+    title = (visible_title or core_title)[:WORD_TITLE_LIMIT].strip()
     output_sections: list[dict[str, Any]] = []
     empty_sections: list[str] = []
     total_words = 0
@@ -920,28 +1022,42 @@ def _writing_sheet_create(
             shown=shown,
         )
         preview_fp = card_digest(payload, shown)
-        return speak(
-            {
-                "ok": True,
-                "action": "create",
-                "step": PREVIEW,
-                "wrote": False,
-                "stored": False,
-                "essay_id": essay_id,
-                "title": clean_title,
-                "section_count": len(normalized_sections),
-                "headings": headings,
-                "word_target": clean_target,
-                "voice_hint": effective_hint,
-                "filename": WRITING_SHEET_NAME,
-                "digest": draft_digest,
-                "previewFingerprint": preview_fp,
-                "next": (
-                    f"Ready to create {WRITING_SHEET_NAME} with {len(normalized_sections)} sections. "
-                    "Confirm to write the Word writing sheet."
-                ),
-            }
+        mac_dir = sequence_mac_deliverables_dir(essay_id)
+        work_prose = _existing_sheet_with_prose(dest)
+        mac_prose = _existing_sheet_with_prose((mac_dir / WRITING_SHEET_NAME) if mac_dir else None)
+        existing_words = max(
+            work_prose[1] if work_prose is not None else 0,
+            mac_prose[1] if mac_prose is not None else 0,
         )
+        preview_next = (
+            f"Ready to create {WRITING_SHEET_NAME} with {len(normalized_sections)} sections. "
+            "Confirm to write the Word writing sheet."
+        )
+        if existing_words > 0:
+            preview_next = (
+                f"Your existing {WRITING_SHEET_NAME} already has {existing_words} words of student prose; "
+                "confirming will back it up before writing the new sheet. " + preview_next
+            )
+        preview_body: dict[str, Any] = {
+            "ok": True,
+            "action": "create",
+            "step": PREVIEW,
+            "wrote": False,
+            "stored": False,
+            "essay_id": essay_id,
+            "title": clean_title,
+            "section_count": len(normalized_sections),
+            "headings": headings,
+            "word_target": clean_target,
+            "voice_hint": effective_hint,
+            "filename": WRITING_SHEET_NAME,
+            "digest": draft_digest,
+            "previewFingerprint": preview_fp,
+            "next": preview_next,
+        }
+        if existing_words > 0:
+            preview_body["existing_prose_words"] = existing_words
+        return speak(preview_body)
 
     ready = confirm_ready(
         essay_id,
@@ -956,12 +1072,14 @@ def _writing_sheet_create(
         return ready
 
     try:
+        backups = _backup_existing_writing_sheets(essay_id, include_mac=True)
         written = write_writing_sheet(
             essay_id,
             title=clean_title,
             sections=normalized_sections,
             word_target=clean_target,
             voice_hint=effective_hint,
+            backup_existing=False,
         )
     except (ValueError, RepoSaveRefused, OSError) as exc:
         return refuse(
@@ -982,6 +1100,8 @@ def _writing_sheet_create(
             "Open it in Microsoft Word, type or use Dictate under each section guide, save it, "
             "and let me know when you are ready to import it."
         )
+    if backups:
+        next_line = f"Backed up your earlier writing sheet with student prose before overwriting it. {next_line}"
     body: dict[str, Any] = {
         "ok": True,
         "action": "create",
@@ -1001,6 +1121,9 @@ def _writing_sheet_create(
         "previewFingerprint": str(ready["previewFingerprint"]),
         "next": next_line,
     }
+    if backups:
+        body["backed_up"] = True
+        body["backup_paths"] = [relative(item) for item in backups]
     attach_word_chat(body, written)
     return speak(body)
 
@@ -1021,8 +1144,9 @@ def _writing_sheet_import(
         )
 
     try:
-        source_sha = file_sha256(chosen)
-        extracted = extract_writing_sheet(chosen)
+        raw_bytes = read_docx_bytes_bounded(chosen)
+        source_sha = hashlib.sha256(raw_bytes).hexdigest()
+        extracted = extract_writing_sheet(raw_bytes)
     except (ValueError, OSError) as exc:
         return refuse(
             "writing-sheet",
@@ -1049,6 +1173,15 @@ def _writing_sheet_import(
     headings = [sec["heading"] for sec in extracted["sections"]]
     empty_sections = list(extracted["empty_sections"])
     total_words = int(extracted["total_words"])
+    if total_words <= 0:
+        return refuse(
+            "writing-sheet",
+            "No student prose was found in the writing sheet yet.",
+            next=(
+                "Write or dictate your draft under at least one section heading in "
+                "writing-sheet.docx, save it, and try importing again."
+            ),
+        )
 
     normalized_source_arg = (
         source_path.strip() if isinstance(source_path, str) and source_path.strip() else None
@@ -1097,6 +1230,8 @@ def _writing_sheet_import(
                 "sections": section_summaries,
                 "total_words": total_words,
                 "empty_sections": empty_sections,
+                "untrusted": True,
+                "untrusted_notice": UNTRUSTED_FENCE,
                 "digest": draft_digest,
                 "previewFingerprint": preview_fp,
                 "next": (
@@ -1150,6 +1285,8 @@ def _writing_sheet_import(
             "sections": section_summaries,
             "total_words": total_words,
             "empty_sections": empty_sections,
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
             "outline_path": relative(target),
             "digest": str(ready["digest"]),
             "previewFingerprint": str(ready["previewFingerprint"]),

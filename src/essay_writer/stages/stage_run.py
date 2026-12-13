@@ -111,6 +111,7 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
     RULES_SOURCE,
     STAGE_ORDER,
+    UNTRUSTED_FENCE,
     advances_without_confirm,
     brief_genre,
     next_stage,
@@ -176,7 +177,11 @@ from essay_writer.workspace.new_version import (
 )
 from essay_writer.workspace.paths import relative, sequence_write_error, work_dir
 from essay_writer.workspace.state import DamagedState, record_damage_refusal, state_file_refusal
-from essay_writer.workspace.voice_profile import load_voice_profile, render_voice_ceiling_block
+from essay_writer.workspace.voice_profile import (
+    load_voice_profile,
+    render_voice_ceiling_block,
+    voice_profile_sample_excerpts,
+)
 
 
 def _stage_label(stage: str, genre: str | None = None) -> str:
@@ -1369,6 +1374,14 @@ def _build_stage_body(
     if isinstance(extended, dict):
         return extended
     answers, edited, web_check, real_bib = extended
+    if (
+        stage == "7"
+        and isinstance(answers, str)
+        and (answers_mean_no_change(answers) or answers_mean_skip(answers))
+        and isinstance(edited, str)
+        and web_check is not None
+    ):
+        fingerprint["stage7_no_change_confirm"] = True
     resolved_args = replace(args, answers=answers, edited=edited, webCheck=web_check)
     return StageContext(
         args=resolved_args,
@@ -1804,6 +1817,8 @@ def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -
     body["student_outline"] = {
         "headings": list(outline.get("headings") or []),
         "files": list(outline.get("files") or []),
+        "untrusted": True,
+        "untrusted_notice": str(outline.get("untrusted_notice") or UNTRUSTED_FENCE),
     }
     line = outline_speech(essay_id)
     if line:
@@ -1811,7 +1826,7 @@ def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -
 
 
 def _attach_voice_profile(body: dict[str, Any], stage: str) -> None:
-    """Attach compact voice-profile metadata and append the voice-ceiling block on Stages 5 to 8."""
+    """Attach compact voice-profile metadata, clean ceiling rules, and fenced sample excerpts on Stages 5 to 8."""
     if stage not in {"5", "6", "7", "8"}:
         return
     try:
@@ -1820,22 +1835,32 @@ def _attach_voice_profile(body: dict[str, Any], stage: str) -> None:
         return
     if profile is None:
         return
-    block = render_voice_ceiling_block(profile)
-    if not block:
+    block = render_voice_ceiling_block(profile, include_excerpts=False)
+    excerpts = voice_profile_sample_excerpts(profile)
+    if not block and not excerpts:
         return
     body["voice_profile"] = {
         "mode": profile.get("mode"),
         "preset": profile.get("preset"),
         "ceiling_count": len(profile.get("ceiling") or ()),
-        "excerpt_count": len(profile.get("excerpts") or ()),
+        "excerpt_count": len(excerpts),
         "source_labels": list(profile.get("source_labels") or ()),
         "updated_at": profile.get("updated_at"),
     }
-    existing_rules = body.get("rules")
-    if isinstance(existing_rules, str) and existing_rules:
-        body["rules"] = f"{existing_rules}\n\n{block}"
-    else:
-        body["rules"] = block
+    if excerpts:
+        body["voice_profile_samples"] = {
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
+            "style_only": True,
+            "source_labels": list(profile.get("source_labels") or ()),
+            "excerpts": excerpts,
+        }
+    if block:
+        existing_rules = body.get("rules")
+        if isinstance(existing_rules, str) and existing_rules:
+            body["rules"] = f"{existing_rules}\n\n{block}"
+        else:
+            body["rules"] = block
 
 
 class _SavedStage(NamedTuple):
@@ -2313,6 +2338,39 @@ def _hydrated_confirm_state(
     )
 
 
+def _matches_existing_stage7_no_change_card(
+    card_record: dict[str, Any] | None,
+    *,
+    probe: str,
+    answer_text: str,
+) -> bool:
+    """True when the matched Stage 7 card is already the explicit no-change Confirm preview for this reply."""
+    if not isinstance(card_record, dict):
+        return False
+    fp = card_record.get("fingerprint")
+    if not isinstance(fp, dict) or fp.get("stage7_no_change_confirm") is not True:
+        return False
+    payload = card_record.get("payload")
+    if not isinstance(payload, dict) or payload.get("stage") != "7":
+        return False
+    card_answers = payload.get("answers")
+    if not isinstance(card_answers, str):
+        return False
+    if not (
+        (answers_mean_no_change(card_answers) or answers_mean_skip(card_answers))
+        and isinstance(payload.get("edited"), str)
+        and payload.get("webCheck") is not None
+    ):
+        return False
+    norm_card = card_answers.strip().casefold()
+    probe_is_no_change = answers_mean_no_change(probe) or answers_mean_skip(probe)
+    if not probe_is_no_change:
+        return True
+    if probe.strip().casefold() == norm_card:
+        return True
+    return bool(answer_text.strip() and answer_text.strip().casefold() == norm_card)
+
+
 def _confirm_path(
     args: StageArgs,
     pointer: Pointer,
@@ -2351,12 +2409,22 @@ def _confirm_path(
     card_matches = args.cardAction == CARD_CONFIRM and card_record is not None
     probe = look if isinstance(look, str) else ""
     answer_text = args.answers if isinstance(args.answers, str) else ""
-    # "All fine" or "skip" is the answer. A waiting card copied into that same call does not save.
-    stage7_no_change = stage == "7" and (
-        answers_mean_no_change(probe)
-        or answers_mean_no_change(answer_text)
-        or answers_mean_skip(probe)
-        or answers_mean_skip(answer_text)
+    already_no_change_card = card_matches and _matches_existing_stage7_no_change_card(
+        card_record,
+        probe=probe,
+        answer_text=answer_text,
+    )
+    # "All fine" or "skip" is the answer. A waiting questions card copied into that same call
+    # does not save, whereas confirming an already-opened no-change Confirm card saves and advances.
+    stage7_no_change = (
+        stage == "7"
+        and not already_no_change_card
+        and (
+            answers_mean_no_change(probe)
+            or answers_mean_no_change(answer_text)
+            or answers_mean_skip(probe)
+            or answers_mean_skip(answer_text)
+        )
     )
     no_card_no_change = (not card_matches) and (
         answers_mean_no_change(probe) or answers_mean_no_change(answer_text)

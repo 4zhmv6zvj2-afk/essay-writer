@@ -523,7 +523,7 @@ def test_full_mcp_stage1_to_10_writing_sheet_and_voice_profile(
         )
         assert vp_preset_save["ok"] is True and vp_preset_save["wrote"] is True
 
-        sample_docx = _make_student_sample_docx(tmp_path / "student-sample.docx")
+        sample_docx = _make_student_sample_docx(home / "Documents" / "student-sample.docx")
         vp_sample_prev = _call_json(
             writer,
             "essay_voice_profile",

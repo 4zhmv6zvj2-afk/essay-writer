@@ -115,8 +115,8 @@ The where column is a file name. The test owns the codes.
 | review | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | review | The saved Word file could not be opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The finished Word file is saved and was not opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
-| review | References and citations checks the opened Word file. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
-| review | Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded. | refuse | Ask the question check again. Nothing was recorded. | review.py |
+| review | References and citations checks the opened Word file. Nothing was recorded. | refuse | Save the Word file with citations first, then run the independent review again. | review.py |
+| review | Only a draft that answers the assignment question can pass this check. Nothing was recorded. | refuse | Revise the draft so it directly answers the assignment question, then run the independent review again. | review.py |
 | review | The opened Word file has no citations. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved draft is not intact. Ask me to show this step again. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved first draft is not intact. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
@@ -203,6 +203,7 @@ The where column is a file name. The test owns the codes.
 | voice-profile | (built at the tool) | refuse | The reason sentence names the next step. | voice_profile.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
 | writing-sheet | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
+| writing-sheet | No student prose was found in the writing sheet yet. | refuse | Write or dictate your draft under at least one section heading in writing-sheet.docx, save it, and try importing again. | writing_sheet.py |
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | tests/test_source_floor.py |
 | word-title-spare | A refused Word title becomes the spare title Essay. | fallback | The Word file still uses the spare title. | tests/test_model_contract.py |
 | pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | tests/test_refusals.py |

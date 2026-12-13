@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import re
+import stat
 import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -27,7 +30,10 @@ if TYPE_CHECKING:
 
 WORD_TITLE_LIMIT = 255
 WORD_TITLE_SPARE = "Essay"
-HASH_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+HASH_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S(?:[^\r\n]*\S)?)[ \t]*$")
+_CONTROL_AND_BIDI_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
 
 MAX_DOCX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES = 2_000
@@ -102,6 +108,51 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
                     total += len(chunk)
                     if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
                         raise ValueError("Word document uncompressed size exceeds limit.")
+
+
+def strip_control_and_bidi(text: str) -> str:
+    """Strip ASCII control characters (keeping tab/newline/CR) and Unicode BiDi controls."""
+    if not isinstance(text, str) or not text:
+        return ""
+    return _CONTROL_AND_BIDI_RE.sub("", text)
+
+
+def read_docx_bytes_bounded(path: Path) -> bytes:
+    """Read a Word document file once without following symlinks into bounded bytes."""
+    source = Path(path)
+    if source.is_symlink():
+        raise ValueError("Word document must not be a symlink.")
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(source, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("Word document must not be a symlink.") from exc
+        raise
+    chunks: list[bytes] = []
+    total = 0
+    limit = MAX_DOCX_FILE_BYTES + 1
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("Word document must be a regular file.")
+        if st.st_size > MAX_DOCX_FILE_BYTES:
+            raise ValueError("Word document exceeds size limit.")
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    if total > MAX_DOCX_FILE_BYTES:
+        raise ValueError("Word document exceeds size limit.")
+    return b"".join(chunks)
 
 
 def _read_docx_bytes(path: Path) -> bytes:
@@ -217,8 +268,8 @@ def iter_table_tc_elements(
 
 
 def tc_text(tc: Any) -> str:
-    """Extract paragraph text from one <w:tc> element without calling row.cells."""
-    paragraphs = [paragraph.text or "" for paragraph in tc.findall(qn("w:p"))]
+    """Extract revision-aware paragraph text from one <w:tc> element without calling row.cells."""
+    paragraphs = [paragraph_text(p_el) for p_el in tc.findall(qn("w:p"))]
     return "\n".join(paragraphs)
 
 
@@ -337,18 +388,16 @@ def drop_stale_styles_with_effects(document) -> None:
 
 
 def save_docx(path: Path, document) -> None:
-    """Write a Word file to a temp file, fsync it, then replace the destination."""
+    """Serialize a Word file in memory, then atomically replace the destination."""
     from essay_writer.workspace.known_paths import refuse_repo_write
 
     destination = Path(path)
     refuse_repo_write(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     drop_stale_styles_with_effects(document)
-    temporary = docx_temp(destination)
-    document.save(str(temporary))
-    data = temporary.read_bytes()
-    temporary.unlink()
-    replace_bytes(destination, data)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    replace_bytes(destination, buffer.getvalue())
 
 
 def paragraph(
@@ -480,7 +529,58 @@ def document_title(
 
 _W_P = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
 _W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+_W_TAB = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tab"
+_W_BR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}br"
+_W_CR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}cr"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+_SKIP_REVISION_TAGS = frozenset(
+    {
+        qn("w:del"),
+        qn("w:moveFrom"),
+        qn("w:pPr"),
+        qn("w:rPr"),
+        qn("w:delText"),
+        qn("w:instrText"),
+        qn("w:fldData"),
+        "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
+    }
+)
+
+
+def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
+    for child in node:
+        tag = child.tag
+        if tag in _SKIP_REVISION_TAGS:
+            continue
+        if tag == _W_P and child is not root:
+            continue
+        if tag == _W_T:
+            if child.text:
+                out.append(child.text)
+            continue
+        if tag == _W_TAB:
+            out.append("\t")
+            continue
+        if tag in (_W_BR, _W_CR):
+            out.append("\n")
+            continue
+        _collect_revision_text(child, out, root=root)
+
+
+def paragraph_text(paragraph: Any) -> str:
+    """Extract revision-aware paragraph text (includes w:ins/w:moveTo, excludes w:del/w:moveFrom)."""
+    p_el = getattr(paragraph, "_p", None)
+    if p_el is None:
+        if getattr(paragraph, "tag", None) == _W_P:
+            p_el = paragraph
+        else:
+            raw = getattr(paragraph, "text", "") or ""
+            return strip_control_and_bidi(raw) if isinstance(raw, str) else ""
+    parts: list[str] = []
+    _collect_revision_text(p_el, parts, root=p_el)
+    return strip_control_and_bidi("".join(parts))
+
+
 _CORE_FIELDS = (
     "title",
     "subject",
