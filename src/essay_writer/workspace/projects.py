@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -231,6 +233,209 @@ def _roll_forward_fields(module: str, numbers: list[int]) -> dict[str, Any]:
     }
 
 
+_MAX_CONTINUE_TITLE = 120
+_MAX_DRAFT_JSON_BYTES = 5 * 1024 * 1024
+_MAX_BRIEF_HEAD_CHARS = 8192
+_MAX_BRIEF_SCAN_LINES = 60
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+_BRIEF_TITLE_LINE = re.compile(
+    r"^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?"
+    r"(?:(?:essay|report|assignment|project|module|assessment)\s+)?title"
+    r"(?:\*{1,2}|_{1,2})?\s*[:\-–—](?:(?:\*{1,2}|_{1,2})\s+|\s*)(.+?)\s*$",
+    re.IGNORECASE,
+)
+_BRIEF_HEADING_LINE = re.compile(r"^\s*(#{1,2})\s+(.+?)\s*$")
+_PLACEHOLDER_CONTINUE_TITLES = frozenset(
+    {
+        "draft",
+        "final",
+        "untitled",
+        "title",
+        "brief",
+        "assignment brief",
+        "module brief",
+        "assessment brief",
+        "essay",
+        "report",
+        "diary",
+        "reflective diary",
+        "instructions",
+        "overview",
+        "module overview",
+        "tbd",
+        "n/a",
+        "none",
+    }
+)
+
+
+def _strip_md_wrapper(text: str) -> str:
+    cleaned = text.strip().rstrip("#").strip()
+    for wrapper in ("**", "__", "*", "_", "`"):
+        if (
+            len(cleaned) > 2 * len(wrapper)
+            and cleaned.startswith(wrapper)
+            and cleaned.endswith(wrapper)
+        ):
+            cleaned = cleaned[len(wrapper) : -len(wrapper)].strip()
+    return cleaned
+
+
+def _clean_continue_title(value: object, *, module: str = "") -> str:
+    """Return a short, single-line, scrubbed title or empty string if absent/placeholder."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = " ".join(_CONTROL_CHARS.sub(" ", value).split())
+    if not cleaned:
+        return ""
+    cleaned = " ".join(say(cleaned).split()).strip(" \t\r\n")
+    if not cleaned:
+        return ""
+    folded = cleaned.casefold()
+    if folded in _PLACEHOLDER_CONTINUE_TITLES or (module and folded == module.casefold()):
+        return ""
+    if not any(ch.isalnum() for ch in cleaned):
+        return ""
+    if len(cleaned) > _MAX_CONTINUE_TITLE:
+        cut = cleaned[: _MAX_CONTINUE_TITLE - 1].rstrip()
+        if " " in cut and cut.rfind(" ") >= _MAX_CONTINUE_TITLE // 2:
+            cut = cut[: cut.rfind(" ")].rstrip(" ,;:-")
+        cleaned = f"{cut}…"
+    return cleaned
+
+
+def _brief_continue_title(module: str) -> str:
+    """Extract an explicit Title line or clean heading from brief.md / brief.txt."""
+    root = essay_dir(module)
+    for name in ("brief.md", "brief.txt"):
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                head = handle.read(_MAX_BRIEF_HEAD_CHARS)
+        except OSError:
+            continue
+        heading_h1 = ""
+        heading_h2 = ""
+        for line in head.splitlines()[:_MAX_BRIEF_SCAN_LINES]:
+            match = _BRIEF_TITLE_LINE.match(line)
+            if match:
+                titled = _clean_continue_title(_strip_md_wrapper(match.group(1)), module=module)
+                if titled:
+                    return titled
+            heading = _BRIEF_HEADING_LINE.match(line)
+            if heading:
+                level, raw = heading.group(1), heading.group(2)
+                candidate = _clean_continue_title(_strip_md_wrapper(raw), module=module)
+                if candidate:
+                    if level == "#" and not heading_h1:
+                        heading_h1 = candidate
+                    elif level == "##" and not heading_h2:
+                        heading_h2 = candidate
+        if heading_h1:
+            return heading_h1
+        if heading_h2:
+            return heading_h2
+    return ""
+
+
+def _continue_title(module: str, saved: int, state: dict[str, Any]) -> str:
+    """Stored title from sequence draft.json, state.json, or module brief."""
+    draft_path = sequence_dir(module, saved) / "draft.json"
+    if draft_path.is_file():
+        try:
+            if draft_path.stat().st_size <= _MAX_DRAFT_JSON_BYTES:
+                draft_obj = json.loads(draft_path.read_text(encoding="utf-8"))
+                if isinstance(draft_obj, dict):
+                    found = _clean_continue_title(draft_obj.get("title"), module=module)
+                    if found:
+                        return found
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    saved_pack = state.get("saved_pack")
+    if isinstance(saved_pack, dict):
+        for key in ("title", "assessment"):
+            found = _clean_continue_title(saved_pack.get(key), module=module)
+            if found:
+                return found
+
+    for key in ("title", "topic"):
+        found = _clean_continue_title(state.get(key), module=module)
+        if found:
+            return found
+
+    research = state.get("research")
+    if isinstance(research, dict):
+        for slot in ("full", "summary"):
+            entry = research.get(slot)
+            if isinstance(entry, dict):
+                for key in ("title", "topic"):
+                    found = _clean_continue_title(entry.get(key), module=module)
+                    if found:
+                        return found
+
+    return _brief_continue_title(module)
+
+
+def _continue_writing_stage(module: str, saved: int, saved_id: str) -> tuple[str, str] | None:
+    """Read current writing stage and human-readable label from tracking/stage.json."""
+    from essay_writer.stages.stage_llm import POINTER_FILE, STAGE_TITLES, brief_genre, stage_title
+
+    stage_path = sequence_dir(module, saved) / POINTER_FILE
+    if not stage_path.is_file():
+        return None
+    try:
+        data = json.loads(stage_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    current = data.get("current")
+    if not isinstance(current, str) or current not in STAGE_ORDER:
+        return None
+    try:
+        genre = brief_genre(saved_id)
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        genre = None
+    if genre in {"essay", "report", "diary"}:
+        label = stage_title(current, genre)
+    else:
+        label = STAGE_TITLES[current]
+    return current, label
+
+
+def _continue_updated_at(module: str, saved: int) -> str | None:
+    """ISO-8601 UTC timestamp from the newest existing state/tracking file mtime."""
+    folder = sequence_dir(module, saved)
+    candidates: list[Path] = [folder / "state.json"]
+    tracking = folder / "tracking"
+    if tracking.is_dir():
+        try:
+            for child in tracking.iterdir():
+                if not child.name.startswith("."):
+                    candidates.append(child)
+        except OSError:
+            pass
+    newest: float | None = None
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if newest is None or mtime > newest:
+            newest = mtime
+    if newest is None:
+        return None
+    try:
+        return datetime.fromtimestamp(newest, tz=UTC).replace(microsecond=0).isoformat()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def _continue_row(module: str) -> dict[str, Any]:
     """One continue line. Say this to the user."""
     numbers = sequence_numbers(module)
@@ -276,6 +481,15 @@ def _continue_row(module: str) -> dict[str, Any]:
         )
     else:
         row["stage"] = stage_name(inspection.state)
+        writing = _continue_writing_stage(module, saved, saved_id)
+        if writing is not None:
+            row["writing_stage"], row["stage_title"] = writing
+        title = _continue_title(module, saved, inspection.state)
+        if title:
+            row["title"] = title
+        updated_at = _continue_updated_at(module, saved)
+        if updated_at is not None:
+            row["updated_at"] = updated_at
     if sequential is not None and sequential != saved:
         row["last_sequential_id"] = sequence_id(module, sequential)
         row["last_sequential"] = sequential
