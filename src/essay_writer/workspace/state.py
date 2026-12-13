@@ -366,3 +366,20 @@ def save_state(essay_id: str, state: dict[str, Any]) -> None:
         number = sequence_number(essay_id)
         if number is not None:
             write_last_saved(module_code(essay_id), number)
+
+
+def research_index(
+    state: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, str | None]]:
+    """Index stored research sources by locator alongside summary/full digests."""
+    allowed: dict[str, dict[str, Any]] = {}
+    digests: dict[str, str | None] = {"summary": None, "full": None}
+    for depth in ("summary", "full"):
+        record = (state.get("research") or {}).get(depth)
+        if not isinstance(record, dict):
+            continue
+        digests[depth] = record.get("digest")
+        for source in record.get("sources") or []:
+            if isinstance(source, dict) and source.get("locator"):
+                allowed[source["locator"]] = source
+    return allowed, digests

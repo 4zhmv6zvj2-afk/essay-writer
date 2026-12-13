@@ -1,10 +1,11 @@
-"""Open a gathered PDF for the citation check.
+"""Open a gathered source or PDF for reading and citation checks.
 
 A .pdf is opened, including a file larger than 2MB. Author, year, and page
 are checked against that text. The publication year is the year on that
 file's own cite line. A page with no extractable text is recorded
 in pdf-read-gaps.json and is not quoted. A gap file from the read chop is
-used when it is already there.
+used when it is already there. Sequence-scoped PDF reads share one
+extracted-text/ sidecar cache keyed on (source, mtime_ns, size, gaps).
 
 The surname comes from the article's own author line when a download cover
 or a please-cite token inverts a compound surname. A reference page is a
@@ -29,11 +30,15 @@ import pypdfium2 as pdfium
 from essay_writer.citations.harvard import normalize_author, page_value_kind
 from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.fingerprint import file_stat_stamp
 from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, research_file
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
+    TEXT_SUFFIXES,
     module_code,
+    relative,
+    sequence_number,
     uploads_dir,
     work_dir,
     workspace_root,
@@ -986,7 +991,8 @@ def _page_texts_fallback(data: bytes) -> list[str]:
     return [_normalize_page_text(_paren_text(blob))[:MAX_DOC_TEXT_CHARS]]
 
 
-def _page_texts(data: bytes) -> list[str]:
+def extract_pdf_pages(data: bytes) -> list[str]:
+    """Extract normalized per-page text from PDF bytes with bounded fallback."""
     pages = _extract_pages_pypdfium2(data)
     if pages is not None:
         if any(page.strip() for page in pages):
@@ -1225,6 +1231,182 @@ def _record_blank_pages(
     return fresh
 
 
+_PAGE_MARKER = re.compile(r"^--- Page (\d+) ---$")
+
+
+@dataclass(frozen=True)
+class _LoadedPdfPages:
+    page_texts: list[str]
+    source_gaps: list[dict[str, Any]]
+    fresh_blank_gaps: list[dict[str, Any]]
+    cache_path: Path | None
+
+
+def _pdf_gaps_sig(pdf_path: Path) -> list[int]:
+    gaps_path = pdf_path.parent / GAPS_NAME
+    try:
+        if gaps_path.is_file() and not gaps_path.is_symlink():
+            mtime_ns, size = file_stat_stamp(gaps_path)
+            return [mtime_ns, size]
+    except OSError:
+        pass
+    return [0, 0]
+
+
+def _format_pdf_pages(page_texts: list[str]) -> str:
+    chunks: list[str] = []
+    for index, page in enumerate(page_texts, start=1):
+        if page.strip():
+            chunks.append(f"--- Page {index} ---\n{page}")
+    return "\n\n".join(chunks)
+
+
+def _parse_cached_pdf_pages(text: str, *, page_count: int | None = None) -> list[str]:
+    """Recover per-page text list (preserving blank-page indices) from a cached sidecar."""
+    if not text:
+        return [""] * page_count if page_count and page_count > 0 else []
+    by_page: dict[int, str] = {}
+    current_page: int | None = None
+    current_lines: list[str] = []
+    for line in text.split("\n"):
+        match = _PAGE_MARKER.fullmatch(line)
+        if match is not None:
+            if current_page is not None:
+                if current_lines and current_lines[-1] == "":
+                    current_lines.pop()
+                by_page[current_page] = "\n".join(current_lines)
+                current_lines = []
+            current_page = int(match.group(1))
+            continue
+        if current_page is not None:
+            current_lines.append(line)
+    if current_page is not None:
+        by_page[current_page] = "\n".join(current_lines)
+    if not by_page:
+        return [text]
+    total = max(page_count or 0, max(by_page))
+    return [by_page.get(index, "") for index in range(1, total + 1)]
+
+
+def _pdf_cache_paths(essay_id: str, target: Path) -> tuple[Path, Path]:
+    folder = work_dir(essay_id) / "extracted-text"
+    return folder / f"{target.stem}.txt", folder / f".{target.stem}.meta.json"
+
+
+def _load_pdf_pages(
+    target: Path,
+    essay_id: str | None,
+    *,
+    write_cache: bool,
+) -> _LoadedPdfPages:
+    source_gaps = [gap for gap in load_gaps(target.parent) if gap.get("source") == target.name]
+    can_cache = (
+        write_cache
+        and bool(essay_id)
+        and target.suffix.lower() == ".pdf"
+        and not target.is_symlink()
+        and target.is_file()
+    )
+    stamp: tuple[int, int] | None = None
+    cache_path: Path | None = None
+    meta_path: Path | None = None
+    if can_cache and essay_id is not None:
+        try:
+            stamp = file_stat_stamp(target)
+        except OSError:
+            can_cache = False
+    if can_cache and stamp is not None and essay_id is not None:
+        cache_path, meta_path = _pdf_cache_paths(essay_id, target)
+        expected_key = {
+            "source": relative(target),
+            "mtime_ns": stamp[0],
+            "size": stamp[1],
+            "gaps": _pdf_gaps_sig(target),
+        }
+        if (
+            cache_path.is_file()
+            and not cache_path.is_symlink()
+            and meta_path.is_file()
+            and not meta_path.is_symlink()
+        ):
+            try:
+                stored = json.loads(meta_path.read_text(encoding="utf-8"))
+                page_count = stored.get("page_count") if isinstance(stored, dict) else None
+                if (
+                    isinstance(stored, dict)
+                    and all(stored.get(key) == value for key, value in expected_key.items())
+                    and isinstance(page_count, int)
+                    and not isinstance(page_count, bool)
+                    and page_count >= 1
+                ):
+                    cached_text = cache_path.read_text(encoding="utf-8")
+                    page_texts = _parse_cached_pdf_pages(cached_text, page_count=page_count)
+                    if page_texts:
+                        return _LoadedPdfPages(
+                            page_texts=page_texts,
+                            source_gaps=source_gaps,
+                            fresh_blank_gaps=[],
+                            cache_path=cache_path,
+                        )
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    data = target.read_bytes()
+    page_texts = extract_pdf_pages(_mask_gaps(data, source_gaps))
+    fresh = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
+    written_cache: Path | None = None
+    if can_cache and stamp is not None and cache_path is not None and meta_path is not None:
+        formatted = _format_pdf_pages(page_texts)
+        if not formatted.strip():
+            cache_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+        else:
+            meta_payload = {
+                "source": relative(target),
+                "mtime_ns": stamp[0],
+                "size": stamp[1],
+                "gaps": _pdf_gaps_sig(target),
+                "page_count": len(page_texts),
+            }
+            try:
+                replace_text(cache_path, formatted, mkdir=True)
+                replace_text(
+                    meta_path,
+                    json.dumps(meta_payload, sort_keys=True) + "\n",
+                    mkdir=True,
+                )
+                written_cache = cache_path
+            except OSError:
+                written_cache = None
+    return _LoadedPdfPages(
+        page_texts=page_texts,
+        source_gaps=source_gaps,
+        fresh_blank_gaps=fresh,
+        cache_path=written_cache,
+    )
+
+
+def cached_pdf_text_path(essay_id: str, pdf_path: Path | str) -> Path | None:
+    """Return the cached page-numbered UTF-8 text path for a gathered PDF.
+
+    Writes under ``work_dir(essay_id) / "extracted-text" / f"{pdf_path.stem}.txt"``
+    (never inside ``uploads/``) and keys freshness by ``(source, mtime_ns, size, gaps)``
+    so unchanged PDFs are never re-parsed and stale caches refresh automatically.
+    """
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return None
+    allowed = research_file(essay_id, str(pdf_path))
+    if allowed is None or allowed.is_symlink() or not allowed.is_file():
+        return None
+    if allowed.suffix.lower() != ".pdf":
+        return None
+    try:
+        loaded = _load_pdf_pages(allowed, essay_id, write_cache=True)
+    except OSError:
+        return None
+    return loaded.cache_path
+
+
 def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
     """Read one PDF for citation. Size is not a reason to refuse the file."""
     target = Path(path)
@@ -1235,9 +1417,9 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
         if allowed is None:
             return OpenedPaper("", (), None, None, True)
         target = allowed
-    source_gaps = [gap for gap in load_gaps(target.parent) if gap.get("source") == target.name]
+    write_cache = bool(essay_id and sequence_number(essay_id) is not None)
     try:
-        data = target.read_bytes()
+        loaded = _load_pdf_pages(target, essay_id, write_cache=write_cache)
     except OSError as exc:
         gap = {
             "source": target.name,
@@ -1261,14 +1443,14 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
                     step="read",
                 )
         return OpenedPaper("", (), None, None, True)
-    page_texts = _page_texts(_mask_gaps(data, source_gaps))
+    page_texts = loaded.page_texts
     text = "\n".join(page for page in page_texts if page.strip())
     number = article_number_in(text)
-    blank = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
     has_blank = not page_texts or any(not page.strip() for page in page_texts)
+    source_gaps = loaded.source_gaps
     if not has_blank:
         source_gaps = [gap for gap in source_gaps if _is_byte_mask_gap(gap)]
-    unquoted = bool(blank or source_gaps)
+    unquoted = bool(has_blank or loaded.fresh_blank_gaps or source_gaps)
     first_page = page_texts[0] if page_texts else ""
     return OpenedPaper(
         text,
@@ -1277,6 +1459,66 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
         compound_author(text),
         unquoted,
         year=publication_year(first_page),
+    )
+
+
+def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
+    """Text of a gathered file. A PDF is opened, including one larger than 2MB."""
+    if essay_id:
+        allowed = research_file(essay_id, str(path))
+        if allowed is None:
+            raise ValueError("Do not invent a student folder path.")
+        path = allowed
+    target = Path(path)
+    suffix = target.suffix.lower()
+    if suffix == ".pdf":
+        return open_for_citation(target, essay_id).text
+    if suffix == ".docx":
+        from essay_writer.word.docx_primitives import (
+            MAX_DOCX_TABLE_CELLS,
+            MAX_DOCX_TEXT_CHARS,
+            iter_table_tc_elements,
+            open_docx_safe,
+            tc_text,
+        )
+
+        document = open_docx_safe(target)
+        chunks: list[str] = []
+        total_chars = 0
+        for paragraph in document.paragraphs:
+            text = paragraph.text
+            chunks.append(text)
+            total_chars += len(text) + 1
+            if total_chars >= MAX_DOCX_TEXT_CHARS:
+                return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
+        for table in document.tables:
+            for tc in iter_table_tc_elements(table, max_cells=MAX_DOCX_TABLE_CELLS):
+                text = tc_text(tc)
+                chunks.append(text)
+                total_chars += len(text) + 1
+                if total_chars >= MAX_DOCX_TEXT_CHARS:
+                    return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
+        return "\n".join(chunks)
+    from essay_writer.brief.vision import is_image_suffix, saved_photo_words
+
+    if is_image_suffix(suffix):
+        return saved_photo_words(target)
+    if suffix in TEXT_SUFFIXES:
+        from essay_writer.citations.textutil import decode_stored_text
+        from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES
+
+        try:
+            if target.is_symlink():
+                raise ValueError(f"{target.name} cannot be a symlink.")
+            if target.stat().st_size > MAX_DOCX_FILE_BYTES:
+                raise ValueError(f"{target.name} exceeds the maximum readable file size.")
+            return decode_stored_text(target.read_bytes())
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f"{target.name} is not UTF-8. Re-save it as UTF-8 and run this check again."
+            ) from exc
+    raise ValueError(
+        f"cannot verify citations against {suffix or 'that file'}; bring a text or Word original"
     )
 
 
