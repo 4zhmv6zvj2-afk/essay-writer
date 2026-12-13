@@ -638,3 +638,276 @@ def test_mac_keys_dialog_skips_beside_secret_mirror_without_setup_json(
     )
     assert mirrored is False
     assert not (mac_parent / "setup.secrets.json").exists()
+
+
+def test_every_applescript_starts_with_bare_activate(isolated_home: Path) -> None:
+    oa_val = "oa-activate-secret-123"
+    email_val = "activate@example.org"
+    con_val = "con-activate-secret-456"
+    runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free)\nUnpaywall email (free PDFs)\nConsensus API key (optional)\n",
+            f"{oa_val}\n",
+            f"{email_val}\n",
+            f"{con_val}\n",
+            "Free\n",
+        ]
+    )
+
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+
+    assert result["ok"] is True
+    assert len(runner.calls) == 5
+    for call in runner.calls:
+        script = call["input"]
+        assert script.startswith("activate\n"), script
+        assert script.splitlines()[0] == "activate"
+        assert "tell application" not in script.casefold()
+        for entered in (oa_val, email_val, con_val):
+            assert entered not in script
+
+
+def test_picker_shows_saved_indicator_without_secret_interpolation(isolated_home: Path) -> None:
+    # Fresh Mac: picker uses exact _PICKER_LABELS with no " — saved" indicator.
+    fresh_runner = _ScriptedRunner([(0, "false\n", "")])
+    fresh_result = set_keys_via_mac_dialog(runner=fresh_runner, platform="darwin")
+    assert fresh_result["ok"] is True
+    assert fresh_result["canceled"] is True
+    fresh_picker = fresh_runner.calls[0]["input"]
+    assert fresh_picker.startswith("activate\n")
+    assert '"OpenAlex API key (free)"' in fresh_picker
+    assert '"Unpaywall email (free PDFs)"' in fresh_picker
+    assert '"Consensus API key (optional)"' in fresh_picker
+    assert " — saved" not in fresh_picker
+
+    # Existing secrets: saved helpers get " — saved" without interpolating raw secret values.
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    existing_oa = "oa-existing-top-secret-777"
+    existing_email = "existing-secret@example.org"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": existing_oa,
+                "ESSAY_WRITER_UNPAYWALL_EMAIL": existing_email,
+                "CONSENSUS_API_KEY": "   ",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    new_oa = "oa-updated-secret-888"
+    new_con = "con-new-secret-999"
+    saved_runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free) — saved\nConsensus API key (optional)\n",
+            f"{new_oa}\n",
+            f"{new_con}\n",
+            "Free\n",
+        ]
+    )
+    saved_result = set_keys_via_mac_dialog(runner=saved_runner, platform="darwin")
+
+    assert saved_result["ok"] is True
+    assert saved_result["canceled"] is False
+    assert saved_result["saved"] == ["openalex", "consensus"]
+    assert saved_result["secret_file_written"] is True
+    assert saved_result["secrets_present"] == {
+        "openalex": True,
+        "unpaywall": True,
+        "consensus": True,
+        "consensus_plan": True,
+    }
+
+    picker_script = saved_runner.calls[0]["input"]
+    assert picker_script.startswith("activate\n")
+    assert "tell application" not in picker_script.casefold()
+    assert not JARGON_RE.search(picker_script), picker_script
+    assert '"OpenAlex API key (free) — saved"' in picker_script
+    assert '"Unpaywall email (free PDFs) — saved"' in picker_script
+    assert '"Consensus API key (optional)"' in picker_script
+    assert '"Consensus API key (optional) — saved"' not in picker_script
+    for raw in (existing_oa, existing_email, new_oa, new_con):
+        assert raw not in picker_script
+        assert raw not in json.dumps(saved_result)
+
+    stored = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert stored == {
+        "OPENALEX_API_KEY": new_oa,
+        "ESSAY_WRITER_UNPAYWALL_EMAIL": existing_email,
+        "CONSENSUS_API_KEY": new_con,
+        "ESSAY_WRITER_CONSENSUS_PAID": "0",
+    }
+
+    # Re-opening when all three helpers are saved marks every entry with " — saved".
+    all_saved_runner = _ScriptedRunner([(0, "false\n", "")])
+    all_saved_result = set_keys_via_mac_dialog(runner=all_saved_runner, platform="darwin")
+    assert all_saved_result["ok"] is True
+    assert all_saved_result["canceled"] is True
+    all_saved_picker = all_saved_runner.calls[0]["input"]
+    assert all_saved_picker.startswith("activate\n")
+    assert '"OpenAlex API key (free) — saved"' in all_saved_picker
+    assert '"Unpaywall email (free PDFs) — saved"' in all_saved_picker
+    assert '"Consensus API key (optional) — saved"' in all_saved_picker
+    for raw in (new_oa, existing_email, new_con):
+        assert raw not in all_saved_picker
+
+
+@pytest.mark.parametrize(
+    ("raw_output", "expected"),
+    [
+        ("OpenAlex API key (free)\n", ["openalex"]),
+        ("OpenAlex API key (free) — saved\n", ["openalex"]),
+        (
+            "OpenAlex API key (free) — saved, Unpaywall email (free PDFs) — saved\n",
+            ["openalex", "unpaywall"],
+        ),
+        (
+            "Consensus API key (optional) — saved\nOpenAlex API key (free)\n",
+            ["openalex", "consensus"],
+        ),
+        ("OpenAlex API key (free) — bogus\n", None),
+        ("false\n", None),
+    ],
+)
+def test_parse_picker_selection_accepts_plain_and_saved_labels(
+    raw_output: str, expected: list[str] | None
+) -> None:
+    assert mac_keys_dialog._parse_picker_selection(raw_output) == expected
+    assert mac_keys_dialog._PICKER_LABELS == (
+        ("OpenAlex API key (free)", "openalex"),
+        ("Unpaywall email (free PDFs)", "unpaywall"),
+        ("Consensus API key (optional)", "consensus"),
+    )
+
+
+def test_invalid_unpaywall_email_preserves_earlier_valid_keys_and_syncs_setup_json(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    record_path = dot_dir / "setup.json"
+    record_path.write_text(
+        json.dumps(
+            {
+                "openalex_key": False,
+                "unpaywall_email": False,
+                "consensus_key": False,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    oa_val = "oa-valid-before-bad-email"
+    bad_email = "bad email@example.invalid"
+    runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free)\nUnpaywall email (free PDFs)\n",
+            f"{oa_val}\n",
+            f"{bad_email}\n",
+        ]
+    )
+
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+
+    assert result["ok"] is False
+    assert result["canceled"] is False
+    assert result["saved"] == ["openalex"]
+    assert result["secret_file_written"] is True
+    assert result["secrets_present"] == {
+        "openalex": True,
+        "unpaywall": False,
+        "consensus": False,
+        "consensus_plan": False,
+    }
+    reason = result.get("reason")
+    assert isinstance(reason, str) and reason
+    assert "unpaywall" in reason.casefold()
+    assert "saved" in reason.casefold()
+    assert not JARGON_RE.search(reason), reason
+
+    serialized = json.dumps(result)
+    assert oa_val not in serialized
+    assert bad_email not in serialized
+
+    secret_file = dot_dir / "setup.secrets.json"
+    assert secret_file.is_file()
+    assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {
+        "OPENALEX_API_KEY": oa_val,
+    }
+
+    updated_record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert updated_record["openalex_key"] is True
+    assert updated_record["unpaywall_email"] is False
+    assert updated_record["consensus_key"] is False
+
+
+def test_invalid_unpaywall_email_after_skipped_openalex_remains_fail_closed(
+    isolated_home: Path,
+) -> None:
+    bad_email = "not-valid-email"
+    runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free)\nUnpaywall email (free PDFs)\n",
+            (1, "", "execution error: User canceled. (-128)"),
+            f"{bad_email}\n",
+        ]
+    )
+
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+
+    assert result["ok"] is False
+    assert result["canceled"] is False
+    assert result["saved"] == []
+    assert result["secret_file_written"] is False
+    assert bad_email not in json.dumps(result)
+    assert not (isolated_home / ".essay-writer").exists()
+
+
+def test_invalid_unpaywall_email_preserves_existing_valid_email_and_new_openalex(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    existing_email = "kept@example.org"
+    secret_file.write_text(
+        json.dumps({"ESSAY_WRITER_UNPAYWALL_EMAIL": existing_email}) + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    oa_val = "oa-new-kept-key"
+    bad_email = "broken@"
+    runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free)\nUnpaywall email (free PDFs) — saved\n",
+            f"{oa_val}\n",
+            f"{bad_email}\n",
+        ]
+    )
+
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+
+    assert result["ok"] is False
+    assert result["saved"] == ["openalex"]
+    assert result["secret_file_written"] is True
+    assert result["secrets_present"] == {
+        "openalex": True,
+        "unpaywall": True,
+        "consensus": False,
+        "consensus_plan": False,
+    }
+    serialized = json.dumps(result)
+    for raw in (existing_email, oa_val, bad_email):
+        assert raw not in serialized
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {
+        "ESSAY_WRITER_UNPAYWALL_EMAIL": existing_email,
+        "OPENALEX_API_KEY": oa_val,
+    }
