@@ -1301,6 +1301,7 @@ def _write_word_pair(
         render_sources = _resolve_word_render_sources(essay_id, report, written=written)
         requirements = dict(assignment_requirements(essay_id))
         tp_spec = requirements.get("title_page")
+        tp_fields = set(tp_spec.get("fields") or ()) if isinstance(tp_spec, Mapping) else set()
         tp_labels = (
             {str(lbl).casefold() for lbl in (tp_spec.get("labels") or ())}
             if isinstance(tp_spec, Mapping)
@@ -1309,21 +1310,20 @@ def _write_word_pair(
         tp_prog = isinstance(tp_spec, Mapping) and (
             tp_spec.get("programme") is True or "programme" in tp_labels
         )
-        resolved_cover = resolve_cover_spec(
-            essay_id,
-            dict(pack) if isinstance(pack, Mapping) else {},
-            dict(report),
+        tp_wants_module_title = isinstance(tp_spec, Mapping) and (
+            "module_title" in tp_fields or "module title" in tp_labels
         )
-        effective_tp_fields = set(resolved_cover.fields)
-        tp_mod_title = (
-            not effective_tp_fields
-            or "module_title" in effective_tp_fields
-            or "module title" in tp_labels
-        )
-        if tp_mod_title and not _clean_text(requirements.get("module_title")):
+        if tp_wants_module_title:
+            resolved_cover = resolve_cover_spec(
+                essay_id,
+                dict(pack) if isinstance(pack, Mapping) else {},
+                dict(report),
+            )
             mod_title = _clean_text(resolved_cover.module_title)
             if mod_title:
                 requirements["module_title"] = mod_title
+        else:
+            requirements.pop("module_title", None)
         if isinstance(pack, Mapping):
             if tp_prog and not _clean_text(requirements.get("programme")):
                 prog = _clean_text(pack.get("programme"))

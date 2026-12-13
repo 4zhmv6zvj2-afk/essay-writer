@@ -17,6 +17,8 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.assignment_gate import assignment_requirements
+from essay_writer.brief.cover_spec import title_page_cover_lines
 from essay_writer.research.research import essay_research_full
 from essay_writer.research.saved_sources import list_written
 from essay_writer.server import build_server
@@ -319,3 +321,132 @@ def test_stage9_review_passes_docx_with_module_title_cover_field(
     )
     assert review_preview["ok"] is True, review_preview
     assert review_preview.get("refused") is None, review_preview
+
+
+def test_stage9_pack_module_title_precedence_over_brief(workspace: Path) -> None:
+    """Finding 1: pack['module_title'] takes precedence over brief 'Module title:' in .docx and Stage 9."""
+    module = "ENV5015AA"
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\n"
+        f"Module code: {module}\n"
+        f"Module title: Environmental Policy\n"
+        f"Question: {TOPIC}\n"
+        f"Title page: Include module title, module code, assignment title, and word count.\n",
+        encoding="utf-8",
+    )
+    seq, sources = _plant_five_sources(workspace, module)
+    draft = {**_draft_body(seq, include_module_title=False), "sources": sources}
+    draft["module_title"] = "Pack Title"
+
+    val_preview = essay_pack_validate(seq, draft, "preview")
+    assert val_preview["ok"] is True and val_preview["passed"] is True, val_preview
+    val_save = essay_pack_validate(
+        seq,
+        step="save",
+        use_saved_draft=True,
+        previewFingerprint=val_preview["previewFingerprint"],
+    )
+    assert val_save["ok"] is True and val_save["recorded_pass"] is True, val_save
+
+    mark_stage7_edited(seq)
+    word_preview = essay_pack_render_word(seq, step="preview", stage="7", use_saved_draft=True)
+    assert word_preview["ok"] is True, word_preview
+    word_save = essay_pack_render_word(
+        seq,
+        step="save",
+        stage="7",
+        use_saved_draft=True,
+        previewFingerprint=word_preview["previewFingerprint"],
+    )
+    assert word_save["ok"] is True and word_save["wrote"] is True, word_save
+
+    docx_path = work_dir(seq) / "output" / f"{seq}.docx"
+    xml = zipfile.ZipFile(docx_path).read("word/document.xml").decode("utf-8")
+    assert "Pack Title" in xml
+    assert "Environmental Policy" not in xml
+
+    review_preview = essay_review(
+        seq,
+        "9",
+        "PASS",
+        "preview",
+        seat="reviewer",
+        constitution=(
+            "The report evaluates how urban cooling policies reduce heat risk across "
+            "dense districts with five gathered sources and Harvard references."
+        ),
+    )
+    assert review_preview["ok"] is True, review_preview
+    assert review_preview.get("refused") is None, review_preview
+
+
+@pytest.mark.parametrize("include_in_draft", [False, True])
+def test_render_word_omits_module_title_when_brief_has_no_title_page_fields(
+    workspace: Path,
+    include_in_draft: bool,
+) -> None:
+    """Finding 2: without a Title page field list, .docx cover omits module_title like Stage 9."""
+    module = "ENV5016AA" if not include_in_draft else "ENV5017AA"
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\n"
+        f"Module code: {module}\n"
+        f"Module title: Environmental Policy\n"
+        f"Question: {TOPIC}\n",
+        encoding="utf-8",
+    )
+    seq, sources = _plant_five_sources(workspace, module)
+    draft = {**_draft_body(seq, include_module_title=include_in_draft), "sources": sources}
+
+    expected_lines = title_page_cover_lines(seq, draft, {"title": draft["title"], "word_count": {}})
+    assert not any("Environmental Policy" in line for line in expected_lines), expected_lines
+
+    val_preview = essay_pack_validate(seq, draft, "preview")
+    assert val_preview["ok"] is True and val_preview["passed"] is True, val_preview
+    val_save = essay_pack_validate(
+        seq,
+        step="save",
+        use_saved_draft=True,
+        previewFingerprint=val_preview["previewFingerprint"],
+    )
+    assert val_save["ok"] is True and val_save["recorded_pass"] is True, val_save
+
+    mark_stage7_edited(seq)
+    word_preview = essay_pack_render_word(seq, step="preview", stage="7", use_saved_draft=True)
+    assert word_preview["ok"] is True, word_preview
+    word_save = essay_pack_render_word(
+        seq,
+        step="save",
+        stage="7",
+        use_saved_draft=True,
+        previewFingerprint=word_preview["previewFingerprint"],
+    )
+    assert word_save["ok"] is True and word_save["wrote"] is True, word_save
+
+    docx_path = work_dir(seq) / "output" / f"{seq}.docx"
+    xml = zipfile.ZipFile(docx_path).read("word/document.xml").decode("utf-8")
+    assert "Environmental Policy" not in xml
+
+
+def test_module_title_not_extracted_from_negative_context_prose(workspace: Path) -> None:
+    """Finding 3 / CODING_STANDARDS §2: prose mentioning 'module title' does not populate module_title."""
+    module = "ENV5018AA"
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\n"
+        f"Module code: {module}\n"
+        f"Question: How should the module title appear when comparing policy briefs?\n"
+        f"Guidance: Consider whether the module title: should stay concise in policy briefs.\n"
+        f"Module title:\n"
+        f"\n"
+        f"Title page: Include module title, module code, assignment title, and word count.\n",
+        encoding="utf-8",
+    )
+    seq = open_sequence(module)
+    record = assignment_requirements(seq)
+    assert "module_title" in (record.get("title_page") or {}).get("fields", []), record
+    assert record.get("module_title") is None, record
