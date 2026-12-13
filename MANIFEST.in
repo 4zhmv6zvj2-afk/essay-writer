@@ -15,6 +15,7 @@ include GLOSSARY.md
 include CHANGELOG.md
 include CONTRIBUTING.md
 include AGENTS.md
+include CODING_STANDARDS.md
 include HISTORY.md
 include SECURITY.md
 include THREAT-MODEL.md

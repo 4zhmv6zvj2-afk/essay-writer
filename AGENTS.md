@@ -4,16 +4,20 @@
 - Contributing, setup, and full gate commands: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Test layout, fixtures, snapshots, and pin audit: [docs/testing.md](docs/testing.md)
 - Local gate script and CI path filters: [docs/gates.md](docs/gates.md)
+- Diagnostics, live logs, and triage tools: [docs/runbook.md](docs/runbook.md)
+- Review-time judgement standards: [CODING_STANDARDS.md](CODING_STANDARDS.md)
 
 ## Worktree setup and fast checks
 
-- If `.venv/` is absent in a fresh worktree, bootstrap offline in ~70ms: `uv sync --frozen --offline --extra dev`.
+- Bootstrap a fresh worktree offline in ~70ms: `[ -x .venv/bin/python ] || uv sync --frozen --offline --extra dev`.
 - Fast repo-wide policy/contract checks: `.venv/bin/python -m pytest -m contract -q`.
 - Full local fast gate (docs, snapshot, ruff, format, mypy, repo hygiene, pin ceiling, pytest): `.venv/bin/python tools/run_gates.py --allow-dirty`.
 
 ## High-impact couplings
 
-- `tests/conftest.py`: `autouse=True` fixtures affect every test; never write directories into raw `tmp_path` or shadow `HOME` env overrides, and run unrelated modules (`test_durable_state.py`, `test_install_hardening.py`, `test_student_chat_paths.py`) or the full suite after changes.
-- `src/essay_writer/prompts/` and `src/essay_writer/stages/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py`) and docs (`tools/generate_docs.py`), then run `pytest -m contract -q`.
+- `tests/conftest.py`: `autouse=True` fixtures affect every test; write test dirs under a `tmp_path` subdirectory, preserve `HOME` env overrides, and run unrelated modules (`test_durable_state.py`, `test_install_hardening.py`, `test_student_chat_paths.py`) or the full suite after changes.
+- `src/essay_writer/prompts/` and `src/essay_writer/stages/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py --write`) and docs (`tools/generate_docs.py --write`), then run `pytest -m contract -q`.
+- `src/essay_writer/` imports: `tests/test_import_graph.py` enforces exact `CYCLE_BREAKERS` and mutual-pair allowlists; update or shrink them when changing deferred imports.
+- Refusals (`workspace/confirm.py:refuse`): sync new or changed refusal codes and `next` text with `docs/refusals.md` and run `pytest tests/test_refusals.py -q`.
 - Root files and distribution: add any new tracked root file to `MANIFEST.in` so the sdist test job carries it.
 - Tracked-file hygiene: use RFC-reserved test email domains (`example.com`, `example.org`, `example.invalid`) and documented placeholder paths (`student`, `example`, `alice`, `bob`, `user`, `you`).
