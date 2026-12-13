@@ -115,6 +115,56 @@ def _cited_sentences(
     return found
 
 
+def _saved_pack_sources(
+    essay_id: str,
+    allowed: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build gather_sources input from saved sources.json enriched with confirmed research."""
+    from essay_writer.word.draft_record import resolve_saved_sources
+    from essay_writer.word.word_log import infer_source_origin
+
+    allowed_folded = {
+        key.replace("\\", "/").casefold(): value
+        for key, value in allowed.items()
+        if isinstance(key, str) and isinstance(value, dict)
+    }
+    rows: list[dict[str, Any]] = []
+    seen_locators: set[str] = set()
+    for entry in resolve_saved_sources(essay_id, None):
+        if not isinstance(entry, dict):
+            continue
+        locator = str(entry.get("locator") or "").strip().replace("\\", "/")
+        if not locator:
+            continue
+        loc_key = locator.casefold()
+        if loc_key in seen_locators:
+            continue
+        seen_locators.add(loc_key)
+        prior = allowed.get(locator) or allowed_folded.get(loc_key)
+        if prior is not None:
+            row = dict(prior)
+            row["locator"] = str(prior.get("locator") or locator).strip().replace("\\", "/")
+            if not row.get("origin"):
+                row["origin"] = infer_source_origin(row["locator"])
+        else:
+            row = {
+                "id": str(entry.get("source_id") or entry.get("id") or "").strip(),
+                "origin": infer_source_origin(locator),
+                "locator": locator,
+            }
+            for key in ("author", "year", "title", "doi", "quote"):
+                value = entry.get(key)
+                if isinstance(value, str) and value.strip():
+                    row[key] = value.strip()
+        short_id = entry.get("short_id")
+        if isinstance(short_id, str) and short_id.strip():
+            row["short_id"] = short_id.strip()
+        if entry.get("retracted") is True:
+            row["retracted"] = True
+        rows.append(row)
+    return rows
+
+
 def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     notes: list[dict[str, str]] = []
@@ -216,10 +266,17 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     )
     if genre_blocker:
         blockers.append(genre_blocker)
-    sources, source_issues = gather_sources(essay_id, pack.get("sources"))
-    blockers.extend(source_issues)
+    from essay_writer.research.saved_sources import list_written, saved_source_id
+    from essay_writer.research.sources import is_retracted_source
+
     state = load_state(essay_id)
     allowed, research_digests = research_index(state)
+    written_sources = bool(essay_id) and list_written(essay_id)
+    raw_sources: object = pack.get("sources")
+    if raw_sources is None and written_sources:
+        raw_sources = _saved_pack_sources(essay_id, allowed)
+    sources, source_issues = gather_sources(essay_id, raw_sources)
+    blockers.extend(source_issues)
     sources = complete_citation_sources(sources, allowed)
     clean_sections = without_surname_stub_lists(clean_sections, sources)
     clean_sections = [
@@ -236,10 +293,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 "reason": "Confirm research for this essay before validating a pack.",
             }
         )
-    from essay_writer.research.saved_sources import list_written, saved_source_id
-    from essay_writer.research.sources import is_retracted_source
-
-    written_sources = bool(essay_id) and list_written(essay_id)
     for source in sources:
         prior = allowed.get(source["locator"])
         if is_retracted_source(source) or (prior is not None and is_retracted_source(prior)):
@@ -873,7 +926,12 @@ def essay_pack_validate(
         body["saved_sources"] = saved_sources
     from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
 
-    failed = failed_gate_summaries(evaluate_gates(essay_id, draft))
+    gate_pack = (
+        {**draft, "sources": report["sources"]}
+        if draft.get("sources") is None and written and report.get("sources")
+        else draft
+    )
+    failed = failed_gate_summaries(evaluate_gates(essay_id, gate_pack))
     if failed:
         body["failed_gates"] = failed
     if hard:

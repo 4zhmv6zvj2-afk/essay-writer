@@ -62,6 +62,7 @@ _GENERIC_ENTRY = re.compile(r"(?i)\bentry\s+\d+\b")
 _GENERIC_HEADING = re.compile(r"(?i)^entry\s+\d+$")
 _BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
 _PROGRAMME_LINE = re.compile(r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$")
+_MODULE_TITLE_LINE = re.compile(r"(?im)^\s*module\s+title\s*:\s*(.+?)\s*$")
 
 Mapper = Callable[..., dict[str, Any]]
 _MAPPERS: dict[str, Mapper] = {}
@@ -115,6 +116,10 @@ def finalize_contract_title_page(
         found_code = module_id_from_brief(source_text) or module_code(essay_id)
         if found_code:
             record["module_code"] = found_code
+    if "module_title" in tp_fields or "module title" in tp_labels:
+        title_match = _MODULE_TITLE_LINE.search(unmarked_labels(source_text))
+        if title_match and title_match.group(1).strip():
+            record["module_title"] = title_match.group(1).strip()
     if cleaned_tp.get("programme") is True or "programme" in tp_labels:
         prog_match = _PROGRAMME_LINE.search(source_text)
         if prog_match and prog_match.group(1).strip():
