@@ -1951,7 +1951,7 @@ def essay_dig(
         return refuse(
             "search",
             reason,
-            next="Confirm your research question in this chat, then ask to search again.",
+            next=reason,
             stored=False,
             wrote=False,
         )
