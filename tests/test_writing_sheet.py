@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from helpers import open_sequence
 from openxml_audit import OpenXmlValidator
 
 from essay_writer.brief.outline_primary import outline_primary, read_outline
@@ -21,6 +22,7 @@ from essay_writer.word.writing_sheet import (
     GUIDE_START_MARKER,
     WRITING_SHEET_NAME,
     build_writing_sheet,
+    essay_writing_sheet,
     extract_writing_sheet,
     write_writing_sheet,
     writing_sheet_to_outline_markdown,
@@ -577,3 +579,153 @@ def test_build_writing_sheet_validates_sections_input() -> None:
             "words": 3,
         }
     ]
+
+
+def _flatten_headings(
+    raw_docx: bytes,
+    headings_to_flatten: set[str] | None = None,
+    *,
+    style_name: str = "Normal",
+    make_bold: bool = False,
+) -> bytes:
+    """Flatten selected (or all) Heading 1 paragraphs to a non-Heading-1 Word style."""
+    doc = Document(io.BytesIO(raw_docx))
+    for para in doc.paragraphs:
+        current_style = para.style.name if para.style is not None else ""
+        if current_style != "Heading 1":
+            continue
+        if headings_to_flatten is not None and para.text.strip() not in headings_to_flatten:
+            continue
+        para.style = style_name
+        if make_bold:
+            for run in para.runs:
+                run.bold = True
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
+def test_extract_resilience_when_all_headings_flattened_to_normal() -> None:
+    """Flattening every Heading 1 to Normal still recovers title, headings, and prose via [Section guide]."""
+    sections = _essay_sections()[:3]
+    raw = build_writing_sheet(
+        title="Urban Heat Mitigation Strategies",
+        sections=sections,
+        word_target="900 words",
+    )
+    drafts = {
+        "Introduction": [
+            "Cities warm faster than surrounding farmland because asphalt holds heat overnight.",
+            "This essay argues that cool roofs and street trees work best together.",
+        ],
+        "Reflective roof mandates": [
+            "Reflective membranes lower summer peak demand quickly on wide commercial buildings.",
+        ],
+        "Street tree canopy expansion": [
+            "Street trees cool sidewalks directly when cities maintain watering budgets.",
+        ],
+    }
+    edited = _simulate_student_draft(raw, drafts)
+    flattened = _flatten_headings(edited, style_name="Normal", make_bold=True)
+
+    extracted = extract_writing_sheet(flattened)
+    assert extracted["title"] == "Urban Heat Mitigation Strategies"
+    assert extracted["empty_sections"] == []
+    assert [s["heading"] for s in extracted["sections"]] == [s["heading"] for s in sections]
+    by_heading = {s["heading"]: s["paragraphs"] for s in extracted["sections"]}
+    assert by_heading == drafts
+    assert extracted["total_words"] == sum(
+        len(p.split()) for paras in drafts.values() for p in paras
+    )
+    assert GUIDE_START_MARKER not in extracted["markdown"]
+    assert GUIDE_END_MARKER not in extracted["markdown"]
+
+    # Also recovers the first section heading when the visible title and instructions block are deleted.
+    trimmed_doc = Document(io.BytesIO(flattened))
+    for para in list(trimmed_doc.paragraphs):
+        if para.text.strip() == "Introduction":
+            break
+        para._element.getparent().remove(para._element)
+    trimmed_buf = io.BytesIO()
+    trimmed_doc.save(trimmed_buf)
+
+    trimmed_extracted = extract_writing_sheet(trimmed_buf.getvalue())
+    assert trimmed_extracted["title"] == "Urban Heat Mitigation Strategies"
+    assert [s["heading"] for s in trimmed_extracted["sections"]] == [s["heading"] for s in sections]
+    assert {s["heading"]: s["paragraphs"] for s in trimmed_extracted["sections"]} == drafts
+
+
+def test_extract_resilience_when_single_middle_heading_flattened_to_normal() -> None:
+    """Flattening one middle Heading 1 to Normal preserves section boundaries without leaking prose."""
+    sections = _essay_sections()[:3]
+    raw = build_writing_sheet(
+        title="Urban Heat Mitigation Strategies",
+        sections=sections,
+    )
+    drafts = {
+        "Introduction": [
+            "Dark roofs and paved streets raise overnight summer temperatures.",
+        ],
+        "Reflective roof mandates": [
+            "Cool roof standards cut afternoon peak demand across commercial districts.",
+            "Older buildings still need winter heating checks before mandates apply.",
+        ],
+        "Street tree canopy expansion": [
+            "Shaded footpaths protect pedestrians during multi-day heatwaves.",
+        ],
+    }
+    edited = _simulate_student_draft(raw, drafts)
+    flattened = _flatten_headings(edited, headings_to_flatten={"Reflective roof mandates"})
+
+    extracted = extract_writing_sheet(flattened)
+    assert extracted["title"] == "Urban Heat Mitigation Strategies"
+    assert extracted["empty_sections"] == []
+    assert [s["heading"] for s in extracted["sections"]] == [
+        "Introduction",
+        "Reflective roof mandates",
+        "Street tree canopy expansion",
+    ]
+    by_heading = {s["heading"]: s["paragraphs"] for s in extracted["sections"]}
+    assert by_heading == drafts
+    assert "Reflective roof mandates" not in by_heading["Introduction"]
+
+
+def test_plain_normal_docx_without_headings_or_section_guide_refuses_import(
+    workspace: Path,
+) -> None:
+    """A plain Normal-only .docx with no Heading 1 and no [Section guide] returns no sections and refuses import."""
+    doc = Document()
+    doc.add_paragraph("Urban Heat Mitigation Strategies")
+    doc.add_paragraph(
+        "This plain Word document has ordinary paragraphs with no section headings or guides."
+    )
+    doc.add_paragraph("It should not be imported as a structured writing sheet.")
+    buf = io.BytesIO()
+    doc.save(buf)
+    plain_bytes = buf.getvalue()
+
+    extracted = extract_writing_sheet(plain_bytes)
+    assert extracted["sections"] == []
+    assert extracted["total_words"] == 0
+    assert extracted["markdown"] == ""
+
+    seq = open_sequence()
+    sheet_path = work_dir(seq) / WRITING_SHEET_NAME
+    sheet_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet_path.write_bytes(plain_bytes)
+
+    reply = essay_writing_sheet(essay_id=seq, action="import", step="preview")
+    assert reply["ok"] is False
+    assert reply["refused"] == "writing-sheet"
+    assert "no recognisable section headings" in str(reply)
+    assert reply["next"]
+
+    # Markers immediately preceding [Section guide] are never promoted to section headings.
+    marker_only = Document()
+    marker_only.add_paragraph("[Instructions]")
+    marker_only.add_paragraph("[End instructions]")
+    marker_only.add_paragraph(GUIDE_START_MARKER)
+    marker_only.add_paragraph(GUIDE_END_MARKER)
+    marker_buf = io.BytesIO()
+    marker_only.save(marker_buf)
+    assert extract_writing_sheet(marker_buf.getvalue())["sections"] == []
