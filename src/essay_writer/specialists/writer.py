@@ -117,6 +117,7 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
             f"The brief asks for {low}–{high}. "
             "It is not the finished first draft."
         ),
+        next=f"Expand the first draft so it sits within {low}–{high} words, then try again.",
         counted=counted,
         minimum=low,
         maximum=high,
@@ -243,7 +244,12 @@ def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
     if not body.strip():
         return None
     if gap:
-        return refuse("draft", UNREADABLE_DRAFT, readable=False)
+        return refuse(
+            "draft",
+            UNREADABLE_DRAFT,
+            next="Repair the unreadable draft text and try saving again.",
+            readable=False,
+        )
     if (
         ",," in body
         or _glued_period_comma(body)
@@ -253,7 +259,12 @@ def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
         or _PREP_MODAL.search(body) is not None
         or _BARE_AFTER.search(body) is not None
     ):
-        return refuse("draft", UNREADABLE_DRAFT, readable=False)
+        return refuse(
+            "draft",
+            UNREADABLE_DRAFT,
+            next="Fix the broken wording in the draft and try saving again.",
+            readable=False,
+        )
     return None
 
 
@@ -291,6 +302,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
                 "block": refuse(
                     "citation-cap",
                     cap_issue.reason,
+                    next="Keep citations within the per-paragraph cap, then try saving again.",
                     paragraphs=list(evaluation.cited_paragraphs),
                 ),
             }
@@ -312,4 +324,9 @@ def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
     report = assignment_gate(essay_id, text, seat="writer")
     if report.get("ok") is True:
         return None
-    return refuse("assignment-gate", str(report.get("reason") or ""), assignment=report)
+    return refuse(
+        "assignment-gate",
+        str(report.get("reason") or ""),
+        next=str(report.get("next") or "Fix the assignment issues noted above, then try again."),
+        assignment=report,
+    )

@@ -291,7 +291,13 @@ def state_file_refusal() -> dict[str, Any]:
     """Refusal when state.json exists and cannot be read as an object."""
     from essay_writer.workspace.confirm import refuse
 
-    return refuse("state", STATE_DAMAGED, wrote=False, stored=False)
+    return refuse(
+        "state",
+        STATE_DAMAGED,
+        next="Restore the saved essay state or start a new version before trying again.",
+        wrote=False,
+        stored=False,
+    )
 
 
 def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
@@ -315,7 +321,13 @@ def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
         code = "stage"
     else:
         code = "state"
-    return refuse(code, " ".join(reasons), wrote=False, stored=False)
+    return refuse(
+        code,
+        " ".join(reasons),
+        next="Repair or restore the damaged essay state before trying this step again.",
+        wrote=False,
+        stored=False,
+    )
 
 
 def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
@@ -326,7 +338,13 @@ def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
         from essay_writer.workspace.confirm import refuse
 
         reason = str(exc).strip() or DAMAGED_COMMIT
-        return refuse("stage", reason, wrote=False, stored=False)
+        return refuse(
+            "stage",
+            reason,
+            next="Check the saved stage record or restore a backup, then try this step again.",
+            wrote=False,
+            stored=False,
+        )
     return None
 
 

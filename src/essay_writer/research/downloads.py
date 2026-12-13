@@ -756,7 +756,11 @@ def run_downloads(
     """
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then try downloading sources again.",
+        )
 
     blocked = guard_write_door(work_dir(essay_id), uploads_dir(essay_id))
     if blocked:
@@ -992,7 +996,11 @@ def download_leftovers(
     """Preview lists stored remaining addresses. Save fetches those addresses through ``fetch``."""
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to download remaining sources again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -1003,6 +1011,7 @@ def download_leftovers(
         return refuse(
             "annotated-bibliography",
             "Confirm the annotated bibliography before fetching leftovers.",
+            next="Confirm your annotated bibliography first, then ask to download remaining sources.",
             wrote=False,
         )
     rows = leftover_addresses(essay_id)

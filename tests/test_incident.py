@@ -304,7 +304,11 @@ def test_two_door_calls_each_record_the_same_code(workspace, monkeypatch) -> Non
     from essay_writer.shells import front_office_call
 
     def blocked(**_kwargs: object) -> dict:
-        return refuse("stage", "The saved state cannot be read.")
+        return refuse(
+            "stage",
+            "The saved state cannot be read.",
+            next="Restore the saved state or start a new version before trying again.",
+        )
 
     monkeypatch.setitem(HANDLERS, "essay_health", blocked)
     front_office_call("essay_health", {})
@@ -383,7 +387,11 @@ def test_a_torn_line_does_not_swallow_the_next(workspace) -> None:
 
 
 def test_an_underscore_refusal_code_is_kept(workspace) -> None:
-    refuse("host_voice", "That extra field is not stored evidence. Leave it off this save.")
+    refuse(
+        "host_voice",
+        "That extra field is not stored evidence. Leave it off this save.",
+        next="Leave out that extra field and try saving again.",
+    )
     assert _rows()[-1]["code"] == "host_voice"
 
 

@@ -1454,7 +1454,15 @@ def opened_word_gate(
     """
     report = assignment_gate(essay_id, text, seat="eqr")
     if report.get("ok") is not True:
-        return refuse("assignment-gate", str(report.get("reason") or ""), assignment=report)
+        return refuse(
+            "assignment-gate",
+            str(report.get("reason") or ""),
+            next=str(
+                report.get("next")
+                or "Fix the assignment details noted above, then run the independent review again."
+            ),
+            assignment=report,
+        )
     missed = engagement_misses(
         essay_id,
         text if isinstance(text, str) else "",
@@ -1463,7 +1471,12 @@ def opened_word_gate(
     )
     if not missed:
         return None
-    return refuse("engagement", _engagement_reason(missed), engagement=missed)
+    return refuse(
+        "engagement",
+        _engagement_reason(missed),
+        next="Address each feedback point in the draft, then run the independent review again.",
+        engagement=missed,
+    )
 
 
 def eqr_record(essay_id: str, stage: str) -> EqrStageRecord | None:
@@ -1529,12 +1542,17 @@ def _validate_review_request(
         return refuse(
             "seat",
             PERSON_BLOCK,
+            next="Wait for the independent review to record its verdict.",
             wrote=False,
             writer_clears_left=writer_clears_left(),
         )
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then run the independent review again.",
+        )
     if stage not in STAGES:
         return refuse(
             "review",
@@ -1543,7 +1561,11 @@ def _validate_review_request(
         )
     parsed_verdict = parse_verdict(verdict)
     if isinstance(parsed_verdict, ContractRefusal):
-        return refuse("review", parsed_verdict.reason)
+        return refuse(
+            "review",
+            parsed_verdict.reason,
+            next="Send a valid review verdict, then try again.",
+        )
     return parsed_verdict.verdict
 
 
@@ -1579,6 +1601,10 @@ def _open_review_subject(
         return refuse(
             "review",
             f"A gathered sentence appears in the {where} without quotation marks. Nothing was recorded.",
+            next=(
+                "Put copied source wording in quotation marks or paraphrase it, "
+                "then run the independent review again."
+            ),
             matches=claim["matches"],
         )
     return opened, saved_look, claim
@@ -1621,6 +1647,7 @@ def _check_stage6_question_gate(
         return refuse(
             "review",
             "The saved draft is not intact. Ask me to show this step again.",
+            next="Save an intact draft first, then ask me to show this review step again.",
         )
     if not answers_assignment_question(essay_id, judged):
         return refuse(
@@ -1641,6 +1668,10 @@ def _check_stage9_top_band_and_citations(
         return refuse(
             "review",
             f"The review marks the top band for {missed}. Nothing was recorded.",
+            next=(
+                "Address the missed top-band criteria in the draft, "
+                "then run the independent review again."
+            ),
             top_band=top_band,
         )
     if not has_markers(opened_text) and not opened.get("has_citation_fields"):
@@ -1755,6 +1786,7 @@ def _write_stage6_first_draft_word(
         return refuse(
             "review",
             "The saved draft is not intact. Ask me to show this step again.",
+            next="Save an intact first draft first, then ask me to show this review step again.",
         )
     written = write_first_draft_word(essay_id)
     if written.get("wrote") is not True:
@@ -1763,7 +1795,12 @@ def _write_stage6_first_draft_word(
             reason = "The first-draft Word file is already saved. Ask me to show the review again."
         elif not isinstance(reason, str) or not reason or reason == "not-intact":
             reason = "The saved draft is not intact. Ask me to show this step again."
-        return refuse("review", reason, first_draft_word=written)
+        return refuse(
+            "review",
+            reason,
+            next="Check the saved draft and first-draft Word file, then ask me to show the review again.",
+            first_draft_word=written,
+        )
     updated = findings.replace(_WORD_NOT_SAVED, FIRST_DRAFT_WORD_LINE, 1)
     if updated != findings:
         findings = updated

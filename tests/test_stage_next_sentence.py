@@ -47,6 +47,13 @@ def _function(path: Path, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
     raise AssertionError(name)
 
 
+def _is_refuse_call(node: ast.Call) -> bool:
+    """confirm.refuse(..., *, next: str) requires explicit refusal guidance at every call site."""
+    func = node.func
+    name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+    return name == "refuse"
+
+
 def _stores_next(node: ast.AST) -> bool:
     if isinstance(node, ast.Assign):
         return any(_target_is_next(target) for target in node.targets)
@@ -55,6 +62,8 @@ def _stores_next(node: ast.AST) -> bool:
     if isinstance(node, ast.AugAssign):
         return _target_is_next(node.target)
     if isinstance(node, ast.Call):
+        if _is_refuse_call(node):
+            return False
         return any(keyword.arg == "next" for keyword in node.keywords)
     if isinstance(node, ast.Dict):
         return any(isinstance(key, ast.Constant) and key.value == "next" for key in node.keys)

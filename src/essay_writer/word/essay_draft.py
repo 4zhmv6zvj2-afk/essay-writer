@@ -765,6 +765,10 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         return refuse(
             str(first.get("code") or "annotation-prose"),
             str(first.get("reason") or "The annotation needs full sentences."),
+            next=(
+                "Rewrite the annotation notes in complete sentences using your gathered sources, "
+                "then try again."
+            ),
             wrote=False,
         )
     names = write_papers_zip(papers, pdfs)

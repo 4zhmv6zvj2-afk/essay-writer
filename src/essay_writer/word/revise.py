@@ -30,7 +30,11 @@ def essay_revise(
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to revise again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -51,6 +55,7 @@ def essay_revise(
         return refuse(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
+            next="Confirm your research or Word file first, then ask to revise.",
         )
     from essay_writer.citations.writer_markers import check_writer
     from essay_writer.research.saved_sources import (
@@ -72,7 +77,15 @@ def essay_revise(
         extra: dict[str, object] = {"wrote": False, "stored": False, "found": list(msg_issue.found)}
         if saved_sources:
             extra["saved_sources"] = saved_sources
-        return refuse(msg_issue.code, msg_issue.reason, **extra)
+        return refuse(
+            msg_issue.code,
+            msg_issue.reason,
+            next=(
+                "Replace any bare citations in your revision note with saved-source markers, "
+                "then try again."
+            ),
+            **extra,
+        )
     if isinstance(pack, dict):
         pack_issue = check_writer(
             pack,
@@ -84,7 +97,15 @@ def essay_revise(
             extra = {"wrote": False, "stored": False, "found": list(pack_issue.found)}
             if saved_sources:
                 extra["saved_sources"] = saved_sources
-            return refuse(pack_issue.code, pack_issue.reason, **extra)
+            return refuse(
+                pack_issue.code,
+                pack_issue.reason,
+                next=(
+                    "Replace any bare citations in the draft with saved-source markers, "
+                    "then try again."
+                ),
+                **extra,
+            )
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
@@ -112,7 +133,12 @@ def essay_revise(
             item for item in report["blockers"] if item["code"] in {"not-in-sources", "cross-essay"}
         ]
         if hard:
-            return refuse(hard[0]["code"], hard[0]["reason"], blockers=report["blockers"])
+            return refuse(
+                hard[0]["code"],
+                hard[0]["reason"],
+                next="Use only gathered sources from this essay, then ask to revise again.",
+                blockers=report["blockers"],
+            )
     payload: dict[str, object] = {"essay_id": essay_id, "message": note}
     if pack is not None:
         payload["pack"] = pack

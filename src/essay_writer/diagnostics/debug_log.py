@@ -512,7 +512,11 @@ def essay_debug_export() -> dict[str, Any]:
             continue
         name = _export_archive_name(path)
         if name in seen:
-            return refuse("debug-export", COLLIDING_EXPORT_REASON)
+            return refuse(
+                "debug-export",
+                COLLIDING_EXPORT_REASON,
+                next="Remove duplicate log files before asking to export the log again.",
+            )
         seen.add(name)
         try:
             payload = redact_bytes(path.read_bytes())
@@ -526,13 +530,25 @@ def essay_debug_export() -> dict[str, Any]:
     snapshot = _health_land_snapshot()
     if snapshot:
         if SNAPSHOT_FILENAME in seen:
-            return refuse("debug-export", COLLIDING_EXPORT_REASON)
+            return refuse(
+                "debug-export",
+                COLLIDING_EXPORT_REASON,
+                next="Remove duplicate log files before asking to export the log again.",
+            )
         members.append((SNAPSHOT_FILENAME, redact_bytes(snapshot)))
     if not members:
-        return refuse("debug-export", EMPTY_EXPORT_REASON)
+        return refuse(
+            "debug-export",
+            EMPTY_EXPORT_REASON,
+            next="Run a step with debug logging enabled first, then ask to export the log again.",
+        )
     ferry, essay_ids, pack_paths = _ferry_manifest(members)
     if FERRY_FILENAME in {name for name, _payload in members}:
-        return refuse("debug-export", COLLIDING_EXPORT_REASON)
+        return refuse(
+            "debug-export",
+            COLLIDING_EXPORT_REASON,
+            next="Remove duplicate log files before asking to export the log again.",
+        )
     members.append((FERRY_FILENAME, redact_bytes(ferry)))
     dest = debug_log_path().parent / EXPORT_FILENAME
     try:
@@ -549,7 +565,11 @@ def essay_debug_export() -> dict[str, Any]:
                 dest.unlink()
         except OSError:
             pass
-        return refuse("debug-export", INCOMPLETE_EXPORT_REASON)
+        return refuse(
+            "debug-export",
+            INCOMPLETE_EXPORT_REASON,
+            next="Ask me to export the log again.",
+        )
     return speak(
         {
             "ok": True,
@@ -579,6 +599,7 @@ def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
             return refuse(
                 "debug-wipe",
                 "Say what you want cleared, such as delete the logs or clear debug log.",
+                next="Ask again with delete the logs, or clear debug log.",
             )
         return refuse(
             "debug-wipe",

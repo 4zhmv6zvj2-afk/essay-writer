@@ -929,6 +929,7 @@ def lock_choice_refusal(value: object) -> dict[str, Any] | None:
         return refuse(
             "lock-choice",
             "lockChoice must be revise, keep, or relock.",
+            next="Say whether to revise, keep, or relock the earlier decision, then try again.",
         )
     return None
 

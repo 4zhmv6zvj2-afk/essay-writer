@@ -309,7 +309,7 @@ def test_sentinel_stays_on_the_opt_in_record(workspace, monkeypatch) -> None:
             "mid_stderr": SENTINEL,
         },
     )
-    refuse("sentinel-check", SENTINEL)
+    refuse("sentinel-check", SENTINEL, next="Try this step again in plain text.")
     for index in range(MAX_LINES):
         note(f"n-{index}", severity="info", disposition="fallback")
     assert incident_path().is_file()
@@ -366,7 +366,7 @@ def test_guidance_only_door_fills_tool_and_stage(workspace) -> None:
     assert fresh["severity"] == "error"
     assert fresh["disposition"] == "refuse"
 
-    bare = refuse("bare-frame", "Ask again.")
+    bare = refuse("bare-frame", "Ask again.", next="Ask me to run this step again.")
     assert bare["refused"] == "bare-frame"
     framed = [row for row in _rows(incident_path()) if row.get("code") == "bare-frame"]
     assert len(framed) == 1
