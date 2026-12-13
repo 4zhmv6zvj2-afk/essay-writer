@@ -255,6 +255,24 @@ def _body_citation_keys(body: list[Any]) -> tuple[frozenset[str], frozenset[str]
     return frozenset(field_keys), frozenset(marker_keys)
 
 
+def _table_paragraphs(tables: Any) -> list[Any]:
+    found: list[Any] = []
+    seen_cells: set[int] = set()
+    for table in tables or ():
+        for row in table.rows:
+            for cell in row.cells:
+                tc = getattr(cell, "_tc", None)
+                cell_key = id(tc) if tc is not None else id(cell)
+                if cell_key in seen_cells:
+                    continue
+                seen_cells.add(cell_key)
+                found.extend(cell.paragraphs)
+                nested = getattr(cell, "tables", None)
+                if nested:
+                    found.extend(_table_paragraphs(nested))
+    return found
+
+
 def project_docx(
     document: Any,
     *,
@@ -283,7 +301,11 @@ def project_docx(
             continue
         if text:
             body.append(paragraph)
-    field_keys, marker_keys = _body_citation_keys(body)
+    table_paras = _table_paragraphs(getattr(document, "tables", ()))
+    field_keys, marker_keys = _body_citation_keys([*body, *table_paras])
+    body_texts = tuple(
+        text for para in (*body, *table_paras) if (text := (para.text or "").strip())
+    )
     ref_paragraphs = tuple(
         ReferenceParagraph(
             text=(para.text or "").strip(),
@@ -292,7 +314,7 @@ def project_docx(
         for para in references
     )
     return ReferenceDocument(
-        body_paragraphs=tuple((para.text or "").strip() for para in body),
+        body_paragraphs=body_texts,
         reference_paragraphs=ref_paragraphs,
         field_keys=field_keys,
         marker_keys=marker_keys,

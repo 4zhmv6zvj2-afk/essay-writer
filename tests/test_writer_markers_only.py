@@ -846,3 +846,33 @@ def test_writer_markers_has_available_ref_entry_runs_in_linear_time() -> None:
     t1 = time.monotonic()
     assert writer_markers._has_available_ref_entry(hostile_ref) is False
     assert time.monotonic() - t1 < 0.25
+
+
+def test_lone_word_event_dates_allowed_while_unmarked_citations_remain_blocked() -> None:
+    sources = [{"short_id": "S1", "author": "Example, A.", "year": "2020"}]
+    event_prose = (
+        "Brexit (2016) reshaped UK trade policy [@S1].",
+        "Chernobyl (1986) changed nuclear safety regulations [@S1].",
+        "Fukushima (2011) accelerated energy transition plans [@S1].",
+        "In the aftermath of Chernobyl (1986), safety rules tightened [@S1].",
+    )
+    for text in event_prose:
+        assert check_writer_text(text, sources) is None, text
+
+    genuine_citations = (
+        "Smith (2020)",
+        "John Smith (2020)",
+        "Smith et al. (2020)",
+        "(Smith, 2020)",
+        "Smith (2020) argued that flows slowed.",
+        "John Smith (2020) argued that flows slowed.",
+        "Smith's (2020) framework explains the shift.",
+    )
+    for text in genuine_citations:
+        issue = check_writer_text(text, sources)
+        assert issue is not None and issue.code == "author-year", (text, issue)
+
+    # Negative-context guard: if a saved source actually has surname 'Brexit', still block.
+    known_sources = [*sources, {"short_id": "S2", "author": "Brexit, A.", "year": "2016"}]
+    known_issue = check_writer_text("Brexit (2016) reshaped UK trade policy [@S1].", known_sources)
+    assert known_issue is not None and known_issue.code == "author-year"

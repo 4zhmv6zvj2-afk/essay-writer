@@ -16,7 +16,7 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import sequence_write_error, work_dir
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
 
 TOOL = "essay_revise"
 
@@ -57,7 +57,7 @@ def essay_revise(
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
             next="Confirm your research or Word file first, then ask to revise.",
         )
-    from essay_writer.citations.writer_markers import check_writer
+    from essay_writer.citations.writer_markers import check_writer, marker_issue_next
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
@@ -80,10 +80,7 @@ def essay_revise(
         return refuse(
             msg_issue.code,
             msg_issue.reason,
-            next=(
-                "Replace any bare citations in your revision note with saved-source markers, "
-                "then try again."
-            ),
+            next=marker_issue_next(msg_issue.code, action="try again", target="your revision note"),
             **extra,
         )
     if isinstance(pack, dict):
@@ -100,10 +97,7 @@ def essay_revise(
             return refuse(
                 pack_issue.code,
                 pack_issue.reason,
-                next=(
-                    "Replace any bare citations in the draft with saved-source markers, "
-                    "then try again."
-                ),
+                next=marker_issue_next(pack_issue.code, action="try again", target="the draft"),
                 **extra,
             )
     note = message.strip()
@@ -179,16 +173,17 @@ def essay_revise(
         return ready
     if short_report.get("asked") and isinstance(short_report.get("limit"), int):
         remember_limit(essay_id, short_report["limit"])
-    state = load_state(essay_id)
-    entry = {
-        "digest": ready["digest"],
-        "message": note,
-        "confirmed_at": now(),
-        "word_stale": bool(state.get("word")),
-        "proposed_pack": pack is not None,
-    }
-    state.setdefault("revisions", []).append(entry)
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        entry = {
+            "digest": ready["digest"],
+            "message": note,
+            "confirmed_at": now(),
+            "word_stale": bool(state.get("word")),
+            "proposed_pack": pack is not None,
+        }
+        state.setdefault("revisions", []).append(entry)
+        save_state(essay_id, state)
     consume_draft(essay_id, TOOL, payload)
     body["stored"] = True
     body["digest"] = ready["digest"]

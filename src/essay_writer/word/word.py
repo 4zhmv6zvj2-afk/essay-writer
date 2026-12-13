@@ -44,6 +44,7 @@ from essay_writer.citations.textutil import (
 from essay_writer.citations.writer_markers import (
     MarkerScan,
     check_writer,
+    marker_issue_next,
     parse_markers,
 )
 from essay_writer.research.saved_sources import (
@@ -137,6 +138,7 @@ from essay_writer.workspace.state import (
     load_state,
     research_index,
     save_state,
+    state_lock,
 )
 
 if TYPE_CHECKING:
@@ -502,22 +504,17 @@ def write_docx(
                 tbl_prepared: PreparedDraft | None = None
                 cells_iter = [*(headers or ()), *(c for r in (rows or ()) for c in r)]
                 if any("@S" in cell for cell in cells_iter):
-                    try:
-                        fallback_sources: list[dict[str, Any]] | None = (
-                            None
-                            if list_written(essay_id)
-                            else [
-                                dict(item) for item in printed_sources if isinstance(item, Mapping)
-                            ]
-                        )
-                        tbl_prepared = prepare_draft(
-                            {"title": "", "sections": []},
-                            essay_id=essay_id,
-                            sources=fallback_sources,
-                            visuals=[{"headers": headers, "rows": rows}],
-                        ).require_renderable()
-                    except ValueError:
-                        tbl_prepared = None
+                    fallback_sources: list[dict[str, Any]] | None = (
+                        None
+                        if list_written(essay_id)
+                        else [dict(item) for item in printed_sources if isinstance(item, Mapping)]
+                    )
+                    tbl_prepared = prepare_draft(
+                        {"title": "", "sections": []},
+                        essay_id=essay_id,
+                        sources=fallback_sources,
+                        visuals=[{"headers": headers, "rows": rows}],
+                    ).require_renderable()
                 _render_visual_table(
                     document,
                     headers,
@@ -1069,10 +1066,7 @@ def _preflight_word_render(
         return refuse(
             marker_issue.code,
             marker_issue.reason,
-            next=(
-                "Replace any bare citations with valid saved-source markers, "
-                "then ask for the Word file again."
-            ),
+            next=marker_issue_next(marker_issue.code, action="ask for the Word file again"),
             **extra,
         )
     pack, report = word_manifest(essay_id, draft)
@@ -1391,15 +1385,16 @@ def _finalize_word_save(
         rewrite_first_draft_md(essay_id, target)
         body["draft_note_rewritten"] = True
         body["file_work"] = "grok_build"
-    state = load_state(essay_id)
-    state["word"][identity] = {
-        "path": relative(target),
-        "pack_digest": identity,
-        "confirmed_at": now(),
-        "files": report["files"],
-    }
-    state["saved_pack"] = pack
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        state["word"][identity] = {
+            "path": relative(target),
+            "pack_digest": identity,
+            "confirmed_at": now(),
+            "files": report["files"],
+        }
+        state["saved_pack"] = pack
+        save_state(essay_id, state)
     body["ok"] = True
     body["wrote"] = True
     body["stored"] = True

@@ -18,6 +18,7 @@ from essay_writer.research.sources import (
     AUTHOR_PARTICLES as PARTICLES,
 )
 from essay_writer.research.sources import (
+    author_year_present,
     is_all_caps_surname_word,
     is_organisation_name,
     is_surname_particle,
@@ -51,7 +52,11 @@ _CONJUNCTION_CAPTURE = re.compile(r"(\s+(?:and|&)\s+)", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _INITIAL_SEP = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
-_TOKEN_ET_AL = re.compile(r"\s+(?:et\s+al\.?|and\s+others)\Z", re.IGNORECASE)
+_TOKEN_ET_AL = re.compile(r"\s+(?:et\.?\s+al\.?|and\s+others)\Z", re.IGNORECASE)
+_TRAILING_ED_PAREN = re.compile(r"(?:\s*\(\s*eds?\.?\s*\))+\s*$", re.IGNORECASE)
+_TRAILING_AUTHOR_PAREN = re.compile(
+    r"(?:\s*(?:\(\s*(?:[Ee][Dd][Ss]?\.?)\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
+)
 _SENTENCE_BREAK = re.compile(r"^.*\b(?!(?:Dr|Mr|Mrs|Ms|Prof|St)\b)[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\.\s+")
 
 
@@ -265,8 +270,27 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     if not head or is_organisation_name(head):
         return normalized
     if "," in head:
-        return f"{head}{suffix}" if suffix else normalized
-    chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
+        pieces: list[str] = []
+        for raw_chunk in _CONJUNCTION.split(head):
+            chunk_clean = raw_chunk.strip().rstrip(",").strip()
+            if not chunk_clean:
+                continue
+            if "," not in chunk_clean:
+                pieces.append(chunk_clean)
+                continue
+            subparts = [part.strip() for part in chunk_clean.split(",") if part.strip()]
+            if len(subparts) == 2 and (
+                _is_loose_initial_part(subparts[1])
+                or split_natural_person(subparts[0]) is None
+                or split_natural_person(subparts[1]) is None
+            ):
+                return f"{head}{suffix}" if suffix else normalized
+            if len(subparts) < 2 or any(split_natural_person(part) is None for part in subparts):
+                return f"{head}{suffix}" if suffix else normalized
+            pieces.extend(subparts)
+        chunks = pieces
+    else:
+        chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
     if not chunks:
         return normalized
     rendered: list[str] = []
@@ -432,6 +456,7 @@ def _comma_only(text: str) -> list[str]:
 def parse_authors(text: str) -> list[str]:
     """Extract ordered family names from a plain author string."""
     stripped = _ET_AL.sub("", text.strip()).strip()
+    stripped = _TRAILING_ED_PAREN.sub("", stripped).strip()
     if not stripped:
         return []
     if ";" in stripped:
@@ -635,6 +660,9 @@ def lead_surname(author: str) -> str:
     if not author:
         return ""
     cleaned = _ET_AL.sub("", author.strip()).strip()
+    stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
+    if stripped:
+        cleaned = stripped
     if not cleaned:
         return ""
     if "," in cleaned:
@@ -731,9 +759,4 @@ def line_covers_cite(line: str, token: str) -> bool:
         return True
     if not line_names_surname(line, lead):
         return False
-    folded = fold_name(line).casefold()
-    pattern = (
-        rf"\b{re.escape(fold_name(lead).casefold())}\b"
-        rf"[^()\n]*\(\s*{re.escape(year.casefold())}\s*[a-z]?\s*\)"
-    )
-    return re.search(pattern, folded) is not None
+    return author_year_present(line, lead, year)

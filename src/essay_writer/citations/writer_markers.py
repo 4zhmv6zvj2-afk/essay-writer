@@ -272,6 +272,7 @@ _CITING_INTRO_BEFORE = re.compile(
     r"(?:\s+the)?\s*$",
     re.IGNORECASE,
 )
+_CITATION_END_AFTER = re.compile(r"\s*(?:[.?!;:\]]|\Z)")
 _NON_AUTHOR_WORDS = _REF_PROSE_OPENERS | frozenset(
     (
         "a act agreement an april around august autumn bank basin bill brief budget census "
@@ -886,29 +887,33 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                 words = phrase.split()
                 folded = [w.casefold() for w in words]
                 tail_abs_start = win_start + tail.start()
-                is_single_acronym = len(words) == 1 and words[0].isupper()
+                has_citation_cue = (
+                    _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
+                    or _CITING_INTRO_BEFORE.search(
+                        masked_text[max(clause_start, tail_abs_start - 80) : tail_abs_start]
+                    )
+                    is not None
+                )
+                is_clause_end_person = (
+                    1 <= len(words) <= 2
+                    and not any(w.isupper() for w in words)
+                    and all(w not in _NON_AUTHOR_WORDS for w in folded)
+                    and (
+                        raw_phrase != phrase
+                        or _CITATION_END_AFTER.match(masked_text, match.end()) is not None
+                    )
+                )
                 if (
                     match.group("page")
                     or re.fullmatch(r"\d{4}[a-z]", year_text)
                     or year_text.casefold() in {"no date", "n.d."}
                     or phrase.casefold() in known_authors
                     or (len(words) <= 2 and folded[-1] in known_authors)
+                    or is_clause_end_person
                     or (
-                        len(words) == 1
-                        and folded[0] not in _NON_AUTHOR_WORDS
-                        and not is_single_acronym
-                    )
-                    or (
-                        (len(words) >= 2 or is_single_acronym)
-                        and folded[-1] not in _NON_AUTHOR_WORDS
+                        folded[-1] not in _NON_AUTHOR_WORDS
                         and not all(w in _NON_AUTHOR_WORDS for w in folded)
-                        and (
-                            _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
-                            or _CITING_INTRO_BEFORE.search(
-                                masked_text[max(clause_start, tail_abs_start - 80) : tail_abs_start]
-                            )
-                            is not None
-                        )
+                        and has_citation_cue
                     )
                 ):
                     record(f"{raw_phrase} {match.group(0)}")
@@ -1043,6 +1048,16 @@ def _check_writer_pack(
                 ),
                 found=(key,),
             )
+    title = pack.get("title")
+    if isinstance(title, str) and title.strip():
+        issue = _check_writer_text(
+            title,
+            sources,
+            require_known_ids=require_known_ids,
+            forbid_author_year=forbid_author_year,
+        )
+        if issue is not None:
+            return issue
     sections = pack.get("sections")
     if isinstance(sections, list):
         for section in sections:
@@ -1091,7 +1106,62 @@ def _check_writer_pack(
                         )
                         if issue is not None:
                             return issue
+    for kind in ("figures", "tables"):
+        items = pack.get(kind)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            for field in ("title", "label"):
+                value = item.get(field)
+                if isinstance(value, str) and value.strip():
+                    issue = _check_writer_text(
+                        value,
+                        sources,
+                        require_known_ids=require_known_ids,
+                        forbid_author_year=forbid_author_year,
+                    )
+                    if issue is not None:
+                        return issue
+            if kind == "tables":
+                headers = item.get("headers")
+                if isinstance(headers, list):
+                    for cell in headers:
+                        if isinstance(cell, str) and cell.strip():
+                            issue = _check_writer_text(
+                                cell,
+                                sources,
+                                require_known_ids=require_known_ids,
+                                forbid_author_year=forbid_author_year,
+                            )
+                            if issue is not None:
+                                return issue
+                rows = item.get("rows")
+                if isinstance(rows, list):
+                    for row in rows:
+                        if not isinstance(row, list):
+                            continue
+                        for cell in row:
+                            if isinstance(cell, str) and cell.strip():
+                                issue = _check_writer_text(
+                                    cell,
+                                    sources,
+                                    require_known_ids=require_known_ids,
+                                    forbid_author_year=forbid_author_year,
+                                )
+                                if issue is not None:
+                                    return issue
     return None
+
+
+def marker_issue_next(code: str, *, action: str, target: str = "the draft") -> str:
+    """Tailored plain-English next-step instruction matching a MarkerIssue code."""
+    if code == "references-from-model":
+        return f"Remove any reference list or reference lines from {target}, then {action}."
+    if code == "source-marker":
+        return f"Fix the source markers in {target} using valid saved source IDs, then {action}."
+    return f"Replace any bare citations in {target} with valid saved-source markers, then {action}."
 
 
 def check_writer(

@@ -9,7 +9,7 @@ from typing import Any
 from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
 from essay_writer.brief.cover_spec import blocked_identity_keys
 from essay_writer.brief.programme import STYLE_ID
-from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.cite_open import apply_opened_citation, page_printed_for_id
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import gather_sources, load_text_for
 from essay_writer.citations.textutil import (
@@ -47,6 +47,7 @@ from essay_writer.workspace.state import (
     load_state,
     research_index,
     save_state,
+    state_lock,
 )
 
 TOOL = "essay_draft_validate"
@@ -165,6 +166,209 @@ def _saved_pack_sources(
     return rows
 
 
+def _pack_cited_short_ids(
+    pack: dict[str, Any],
+    clean_sections: list[dict[str, str]],
+) -> list[str]:
+    """Ordered unique short IDs cited across title, sections, figures, and tables."""
+    from essay_writer.citations.writer_markers import marker_ids
+
+    chunks: list[str] = []
+    title = pack.get("title")
+    if isinstance(title, str) and title.strip():
+        chunks.append(title)
+    for section in clean_sections:
+        if section.get("heading"):
+            chunks.append(section["heading"])
+        if section.get("body"):
+            chunks.append(section["body"])
+    for kind in ("figures", "tables"):
+        items = pack.get(kind)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for field in ("title", "label"):
+                val = item.get(field)
+                if isinstance(val, str) and val.strip():
+                    chunks.append(val)
+            if kind == "tables":
+                headers = item.get("headers")
+                if isinstance(headers, list):
+                    chunks.extend(cell for cell in headers if isinstance(cell, str))
+                rows = item.get("rows")
+                if isinstance(rows, list):
+                    for row in rows:
+                        if isinstance(row, list):
+                            chunks.extend(cell for cell in row if isinstance(cell, str))
+    found: list[str] = []
+    seen: set[str] = set()
+    for chunk in chunks:
+        for sid in marker_ids(chunk):
+            if sid not in seen:
+                seen.add(sid)
+                found.append(sid)
+    return found
+
+
+def _merge_cited_saved_sources(
+    essay_id: str,
+    pack: dict[str, Any],
+    clean_sections: list[dict[str, str]],
+    raw_sources: list[Any],
+    allowed: dict[str, dict[str, Any]],
+) -> list[Any]:
+    """Merge saved sources.json entries for cited short IDs omitted from a partial pack.sources."""
+    from essay_writer.research.sources import same_source
+
+    cited_ids = _pack_cited_short_ids(pack, clean_sections)
+    visual_source_ids: list[str] = []
+    for kind in ("figures", "tables"):
+        items = pack.get(kind)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict):
+                sid = item.get("source_id")
+                if isinstance(sid, str) and sid.strip():
+                    visual_source_ids.append(sid.strip())
+    if not cited_ids and not visual_source_ids:
+        return raw_sources
+    saved_rows = _saved_pack_sources(essay_id, allowed)
+    if not saved_rows:
+        return raw_sources
+    saved_by_short = {
+        str(row.get("short_id") or "").strip(): row
+        for row in saved_rows
+        if isinstance(row.get("short_id"), str) and row["short_id"].strip()
+    }
+    saved_by_id = {
+        str(row.get("id") or "").strip(): row
+        for row in saved_rows
+        if isinstance(row.get("id"), str) and row["id"].strip()
+    }
+
+    def _already_present(candidate: dict[str, Any], current: list[Any]) -> bool:
+        cand_short = str(candidate.get("short_id") or "").strip()
+        cand_id = str(candidate.get("id") or "").strip()
+        cand_loc = str(candidate.get("locator") or "").strip().replace("\\", "/").casefold()
+        for existing in current:
+            if not isinstance(existing, dict):
+                continue
+            ex_short = str(existing.get("short_id") or "").strip()
+            ex_id = str(existing.get("id") or existing.get("source_id") or "").strip()
+            ex_loc = str(existing.get("locator") or "").strip().replace("\\", "/").casefold()
+            if (
+                (cand_short and ex_short and cand_short == ex_short)
+                or (cand_id and ex_id and cand_id == ex_id)
+                or (cand_loc and ex_loc and cand_loc == ex_loc)
+                or same_source(candidate, existing)
+            ):
+                return True
+        return False
+
+    merged = list(raw_sources)
+    for sid in cited_ids:
+        row = saved_by_short.get(sid)
+        if row is not None and not _already_present(row, merged):
+            merged.append(row)
+    for vis_id in visual_source_ids:
+        row = saved_by_id.get(vis_id)
+        if row is not None and not _already_present(row, merged):
+            merged.append(row)
+    return merged
+
+
+def _check_visual_markers(
+    essay_id: str,
+    visuals: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    by_short_id: dict[str, dict[str, Any]],
+    blockers: list[dict[str, str]],
+) -> set[str]:
+    """Validate citation markers inside figure/table labels, headers, and rows."""
+    from essay_writer.citations.writer_markers import parse_markers
+    from essay_writer.research.sources import is_retracted_source
+
+    used: set[str] = set()
+    short_counts: dict[str, int] = {}
+    for src in sources:
+        sid = src.get("short_id")
+        if isinstance(sid, str) and sid.strip():
+            key = sid.strip()
+            short_counts[key] = short_counts.get(key, 0) + 1
+    for key in by_short_id:
+        short_counts.setdefault(key, 1)
+
+    for visual in visuals:
+        label = str(visual.get("label") or "visual")
+        cells: list[tuple[str, str]] = [(label, label)]
+        headers = visual.get("headers")
+        if isinstance(headers, list):
+            for idx, cell in enumerate(headers):
+                if isinstance(cell, str):
+                    cells.append((f"{label}, header {idx + 1}", cell))
+        rows = visual.get("rows")
+        if isinstance(rows, list):
+            for r_idx, row in enumerate(rows, start=1):
+                if isinstance(row, list):
+                    for c_idx, cell in enumerate(row, start=1):
+                        if isinstance(cell, str):
+                            cells.append((f"{label}, row {r_idx} cell {c_idx}", cell))
+        for where, text in cells:
+            if "@S" not in text:
+                continue
+            scan = parse_markers(text)
+            for broken in scan.broken:
+                blockers.append(
+                    {
+                        "code": "source-marker",
+                        "reason": f"{where}, {broken}: that marker is not readable.",
+                    }
+                )
+            for span in scan.spans:
+                for item in span.items:
+                    count = short_counts.get(item.source_id, 0)
+                    if count != 1:
+                        detail = (
+                            "that source id is on more than one source."
+                            if count > 1
+                            else "that source is not on the list."
+                        )
+                        blockers.append(
+                            {
+                                "code": "not-in-sources",
+                                "reason": f"{where}, {span.raw}: {detail}",
+                            }
+                        )
+                        continue
+                    matched = by_short_id.get(item.source_id)
+                    if matched is not None and is_retracted_source(matched):
+                        blockers.append(
+                            {
+                                "code": "retracted-source",
+                                "reason": (
+                                    f"{where}, {span.raw}: that source has been retracted and cannot be cited."
+                                ),
+                            }
+                        )
+                        continue
+                    used.add(item.source_id)
+                    if item.page and not page_printed_for_id(
+                        item.source_id, item.page, sources, essay_id or None
+                    ):
+                        blockers.append(
+                            {
+                                "code": "not-in-sources",
+                                "reason": (
+                                    f"{where}, {span.raw}: that page is not printed in the opened file."
+                                ),
+                            }
+                        )
+    return used
+
+
 def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     notes: list[dict[str, str]] = []
@@ -275,6 +479,10 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     raw_sources: object = pack.get("sources")
     if raw_sources is None and written_sources:
         raw_sources = _saved_pack_sources(essay_id, allowed)
+    elif isinstance(raw_sources, list) and written_sources:
+        raw_sources = _merge_cited_saved_sources(
+            essay_id, pack, clean_sections, raw_sources, allowed
+        )
     sources, source_issues = gather_sources(essay_id, raw_sources)
     blockers.extend(source_issues)
     sources = complete_citation_sources(sources, allowed)
@@ -290,7 +498,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(
             {
                 "code": "research",
-                "reason": "Confirm research for this essay before validating a pack.",
+                "reason": "Confirm research for this essay before validating a draft.",
             }
         )
     for source in sources:
@@ -312,7 +520,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "code": "research",
                     "reason": (
                         f"{source['locator']} was not in the confirmed research. "
-                        "Confirm a new research draft before this source can enter the pack."
+                        "Confirm a new research draft before this source can enter the draft."
                     ),
                 }
             )
@@ -350,10 +558,15 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             ident = source.get("short_id")
             if isinstance(ident, str) and ident.strip():
                 by_short_id.setdefault(ident.strip(), source)
+    figures, figure_blockers = _visuals(pack.get("figures"), sources, "Figure")
+    tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
+    blockers.extend(figure_blockers)
+    blockers.extend(table_blockers)
     prepared = prepare_draft(
         {"title": title if isinstance(title, str) else "", "sections": clean_sections},
         essay_id=essay_id,
         sources=sources,
+        visuals=[*figures, *tables],
         exclude_citations=exclude_cites,
     )
     evaluation = prepared.evaluate(
@@ -363,7 +576,10 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     )
     for issue in evaluation.issues:
         blockers.append({"code": issue.code, "reason": issue.reason})
-    used_markers = set(evaluation.distinct_ids)
+    visual_markers = _check_visual_markers(
+        essay_id, [*figures, *tables], sources, by_short_id, blockers
+    )
+    used_markers = set(evaluation.distinct_ids) | visual_markers
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     for source in sources:
         if id(source) in used_sources:
@@ -380,10 +596,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             )
     source_texts = {source["locator"]: load_text_for(source) for source in sources}
     _lock_claim_excerpts(pack, sources, clean_sections, source_texts, blockers)
-    figures, figure_blockers = _visuals(pack.get("figures"), sources, "Figure")
-    tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
-    blockers.extend(figure_blockers)
-    blockers.extend(table_blockers)
     word_verdict = evaluation.word_band or evaluate_word_band(
         rules,
         counted=evaluation.word_count,
@@ -847,7 +1059,7 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    from essay_writer.citations.writer_markers import check_writer
+    from essay_writer.citations.writer_markers import check_writer, marker_issue_next
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
@@ -875,10 +1087,7 @@ def essay_pack_validate(
             refuse(
                 marker_issue.code,
                 marker_issue.reason,
-                next=(
-                    "Replace any bare citations with valid saved-source markers, "
-                    "then validate the draft again."
-                ),
+                next=marker_issue_next(marker_issue.code, action="validate the draft again"),
                 **extra,
             )
         )
@@ -926,9 +1135,15 @@ def essay_pack_validate(
         body["saved_sources"] = saved_sources
     from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
 
+    draft_sources = draft.get("sources")
     gate_pack = (
         {**draft, "sources": report["sources"]}
-        if draft.get("sources") is None and written and report.get("sources")
+        if written
+        and report.get("sources")
+        and (
+            draft_sources is None
+            or (isinstance(draft_sources, list) and len(report["sources"]) > len(draft_sources))
+        )
         else draft
     )
     failed = failed_gate_summaries(evaluate_gates(essay_id, gate_pack))
@@ -970,18 +1185,19 @@ def essay_pack_validate(
         ready["step"] = SAVE
         ready["pack_digest"] = identity
         return speak(ready)
-    state = load_state(essay_id)
-    state["validations"][identity] = {
-        "ok": report["passed"],
-        "blockers": report["blockers"],
-        "notes": report["notes"],
-        "files": report["files"],
-        "research": report["research"],
-        "word_count": report["word_count"],
-        "confirmed_at": now(),
-        "pack_digest": identity,
-    }
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        state["validations"][identity] = {
+            "ok": report["passed"],
+            "blockers": report["blockers"],
+            "notes": report["notes"],
+            "files": report["files"],
+            "research": report["research"],
+            "word_count": report["word_count"],
+            "confirmed_at": now(),
+            "pack_digest": identity,
+        }
+        save_state(essay_id, state)
     from essay_writer.diagnostics.pack_backup import snapshot_after_pack_validate
 
     snapshot_after_pack_validate(essay_id, draft)
