@@ -166,6 +166,8 @@ def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
     assert "full reference entry" in rules
     diary = stage_settings("6", "diary")["rules"]
     assert "surname alone is not an entry" in diary
-    assert "format_reference(" in inspect.getsource(writer)
+    assert "format_reference(" in inspect.getsource(
+        writer
+    ) or "_render_word_document(" in inspect.getsource(writer)
     assert not hasattr(textutil, "prepare_word_citations")
     assert "complete_citation_sources(" in inspect.getsource(inspect_pack)

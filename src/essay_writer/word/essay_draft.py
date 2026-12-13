@@ -958,11 +958,11 @@ def ship_4b(
     )
     from essay_writer.research.saved_sources import (
         entry_among,
-        matching_entry,
         note_file,
         receive_sources,
         record_empty_gather,
         saved_research_works,
+        stored_entries,
         student_list_text,
         writer_sources_lines,
     )
@@ -1002,6 +1002,7 @@ def ship_4b(
             return None
         return resolved
 
+    existing_entries = stored_entries(essay_id)
     planned: list[dict[str, Any]] = []
     notes: dict[str, str] = {}
     claimed: list[dict[str, Any]] = []
@@ -1011,7 +1012,7 @@ def ship_4b(
         if not isinstance(source, dict) or not source.get("id"):
             continue
         paper_id = str(source["id"])
-        previous = matching_entry(essay_id, source) or entry_among(claimed, source)
+        previous = entry_among(existing_entries, source) or entry_among(claimed, source)
         reuse = _in_reviews(
             note_file(previous, essay_id) if previous is not None else None, suffix=".md"
         )
@@ -1024,12 +1025,13 @@ def ship_4b(
                 reuse.parent.mkdir(parents=True, exist_ok=True)
                 replace_text(reuse, _review_body(essay_id, source, prose))
                 opened = open_critical_markdown(reuse, essay_id)
-            notes[paper_id] = relative(reuse)
-            claimed.append(dict(previous))
-            docx_name = _unique_zip_name(reuse.stem, ".docx", zip_names)
-            planned.append(
-                {"source": source, "md": reuse, "opened": opened, "docx_name": docx_name}
-            )
+            if reuse.is_file():
+                notes[paper_id] = relative(reuse)
+                claimed.append(dict(previous))
+                docx_name = _unique_zip_name(reuse.stem, ".docx", zip_names)
+                planned.append(
+                    {"source": source, "md": reuse, "opened": opened, "docx_name": docx_name}
+                )
             continue
         md_stem = _MD_NAME.sub("-", paper_id).strip(".-") or "paper"
         md_name = _unique_zip_name(md_stem, ".md", md_taken)
@@ -1149,29 +1151,66 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
     return rows_for_download(essay_id, rows, sources)
 
 
-def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> None:
-    """Add one citation line. An existing paragraph on that line stays."""
-    from essay_writer.word.docx_primitives import open_docx_safe
+def _norm_citation_line(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
-    cited = _with_pdf_year(essay_id, paper)
-    styled = format_reference(cited)
-    line = styled.text
-    if annotation.is_file():
-        document = open_docx_safe(annotation)
-        if any(line in (paragraph.text or "") for paragraph in document.paragraphs):
-            return
-    else:
+
+def _append_citations(
+    essay_id: str,
+    annotation: Path,
+    papers: Sequence[Mapping[str, Any]],
+) -> None:
+    """Append missing Harvard citation lines in one open/save pass with hanging indent and italics."""
+    from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
+
+    styled_entries: list[tuple[Any, str]] = []
+    for paper in papers:
+        if not isinstance(paper, Mapping):
+            continue
+        cited = _with_pdf_year(essay_id, dict(paper))
+        styled = format_reference(cited)
+        rendered = "".join(prose_for_surface(text, "annotation") for text, _italic in styled.runs)
+        norm_key = _norm_citation_line(rendered)
+        if not norm_key:
+            continue
+        styled_entries.append((styled, norm_key))
+    if not styled_entries:
+        return
+    if not annotation.is_file():
+        seen_new: set[str] = set()
+        fresh: list[dict[str, Any]] = []
+        for styled, norm_key in styled_entries:
+            if norm_key in seen_new:
+                continue
+            seen_new.add(norm_key)
+            fresh.append({"parts": styled.runs, "paragraph": None})
         write_annotation_docx(
             annotation,
-            [{"parts": styled.runs, "paragraph": None}],
+            fresh,
             empty_note="No gathered source is on this bibliography.",
         )
         return
-    paragraph = document.add_paragraph()
-    paragraph.paragraph_format.line_spacing = 1.5
-    run = paragraph.add_run(prose_for_surface(line, "annotation"))
-    font(run, 12)
-    save_docx(annotation, document)
+    document = open_docx_safe(annotation)
+    existing = [_norm_citation_line(paragraph_text(para)) for para in document.paragraphs]
+    added = False
+    for styled, norm_key in styled_entries:
+        if any(norm_key == line or norm_key in line for line in existing):
+            continue
+        citation = hanging_paragraph(document)
+        for text, italic in styled.runs:
+            piece = prose_for_surface(text, "annotation")
+            if piece:
+                run = citation.add_run(piece)
+                font(run, 12, italic=italic)
+        existing.append(norm_key)
+        added = True
+    if added:
+        save_docx(annotation, document)
+
+
+def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> None:
+    """Add one Harvard citation line. An existing paragraph on that line stays."""
+    _append_citations(essay_id, annotation, [paper])
 
 
 def _refresh_4a(
@@ -1204,9 +1243,7 @@ def _refresh_4a(
             _entries(essay_id, bibliography, notes),
             empty_note="No gathered source is on this bibliography.",
         )
-    for paper in papers:
-        if isinstance(paper, dict):
-            _append_citation(essay_id, annotation, paper)
+    _append_citations(essay_id, annotation, [paper for paper in papers if isinstance(paper, dict)])
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
     from essay_writer.research.papers_to_download import rows_for_download
 
@@ -1407,6 +1444,12 @@ def deliver_saved_sources(essay_id: str) -> bool:
     if not sources:
         return False
     notes = annotation_notes(sources)
-    ship_4a(essay_id, sources, notes)
+    delivered_4a = ship_4a(essay_id, sources, notes)
+    if (
+        not isinstance(delivered_4a, dict)
+        or delivered_4a.get("ok") is False
+        or bool(delivered_4a.get("refused"))
+    ):
+        return False
     ship_4b(essay_id, sources, None)
     return True

@@ -15,8 +15,10 @@ waiver logic against the mark scheme and brief directly via `assignment_requirem
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
@@ -37,7 +39,6 @@ _WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 _HEADING_LINE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
-_REFERENCES_HEADINGS = frozenset({"references", "reference list", "bibliography"})
 
 _FROZEN_SAVED_FIELDS = frozenset(
     {
@@ -204,43 +205,21 @@ def _read_opened(
         return None
     from essay_writer.word.docx_primitives import (
         DOCX_OPEN_ERRORS,
-        docx_style_names,
+        extract_docx_body,
         open_docx_safe,
-        paragraph_style_name,
     )
 
     try:
         document = open_docx_safe(path)
     except DOCX_OPEN_ERRORS:
         return None
-    style_names = docx_style_names(document)
     known = _known_headings(essay_id, sections)
-    chunks: list[str] = []
-    heading = ""
-    parsed: list[dict[str, str]] = []
-    body_lines: list[str] = []
-
-    def flush() -> None:
-        parsed.append({"heading": heading, "body": "\n".join(chunks)})
-
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        style = paragraph_style_name(paragraph, style_names)
-        if text.casefold() in _REFERENCES_HEADINGS:
-            break
-        is_heading = style.casefold().startswith("heading") or _key(text) in known
-        if is_heading:
-            flush()
-            chunks = []
-            heading = text
-            body_lines.append(text)
-            continue
-        chunks.append(text)
-        body_lines.append(text)
-    flush()
-    return {"text": "\n".join(body_lines), "sections": parsed}
+    extracted = extract_docx_body(document, known_headings=known)
+    return {
+        "text": extracted.text,
+        "text_no_citations": extracted.text_no_citations,
+        "sections": list(extracted.sections),
+    }
 
 
 def _draft_section_counts(
@@ -275,8 +254,13 @@ def _baseline_section_counts(
         key = _key(section.get("heading") or "")
         if not key:
             continue
+        body = (
+            section.get("body_no_citations")
+            if exclude_citations and isinstance(section.get("body_no_citations"), str)
+            else section.get("body")
+        ) or ""
         found[key] = found.get(key, 0) + count_words(
-            section.get("body") or "",
+            body,
             exclude_citations=exclude_citations,
         )
     return found
@@ -362,7 +346,7 @@ def evaluate_word_band(
         (low <= draft_words <= high) if (low is not None and high is not None) else None
     )
 
-    doc_low, doc_high = band_edges(_document_band(essay_id))
+    doc_low, doc_high = band_edges(_document_band(essay_id), default_tolerance=default_tolerance)
     invented_high: int | None = None
     if high is not None and (doc_high is None or high < doc_high):
         invented_high = high
@@ -379,7 +363,12 @@ def evaluate_word_band(
     opened = _read_opened(essay_id, sections) if need_opened else None
     baseline_words: int | None = None
     if opened is not None:
-        baseline_words = count_words(opened["text"], exclude_citations=exclude)
+        base_text = (
+            opened["text_no_citations"]
+            if exclude and isinstance(opened.get("text_no_citations"), str)
+            else opened["text"]
+        )
+        baseline_words = count_words(base_text, exclude_citations=exclude)
 
     waive_word = False
     if invented_high is not None and baseline_words is not None and not acknowledged:
@@ -536,14 +525,110 @@ def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -
     return same_source(dict(entry), dict(source))
 
 
-def _sync_opened_pages(entry: dict[str, Any], essay_id: str) -> dict[str, Any]:
+@dataclass
+class WordHydration:
+    """Per-request hydrated source/citation/text bundle threaded across word pipeline calls."""
+
+    essay_id: str = ""
+    written: bool | None = None
+    saved_entries: list[dict[str, Any]] | None = None
+    opened_citations: dict[tuple[str, str, str, str, str], dict[str, Any]] = field(
+        default_factory=dict
+    )
+    source_texts: dict[str, str] = field(default_factory=dict)
+
+
+_ACTIVE_HYDRATION: ContextVar[WordHydration | None] = ContextVar("_ACTIVE_HYDRATION", default=None)
+
+
+def current_word_hydration(essay_id: str = "") -> WordHydration | None:
+    """Return the active per-request WordHydration matching essay_id, if any."""
+    active = _ACTIVE_HYDRATION.get()
+    if active is None:
+        return None
+    if essay_id and active.essay_id and active.essay_id != essay_id:
+        return None
+    return active
+
+
+@contextmanager
+def word_hydration(
+    essay_id: str = "",
+    *,
+    written: bool | None = None,
+    hydration: WordHydration | None = None,
+) -> Iterator[WordHydration]:
+    """Scope a per-request WordHydration cache across nested word pipeline calls."""
+    existing = current_word_hydration(essay_id)
+    if hydration is None and existing is not None:
+        if written is not None and existing.written is None:
+            existing.written = written
+        yield existing
+        return
+    bundle = (
+        hydration if hydration is not None else WordHydration(essay_id=essay_id, written=written)
+    )
+    if essay_id and not bundle.essay_id:
+        bundle.essay_id = essay_id
+    if written is not None and bundle.written is None:
+        bundle.written = written
+    token = _ACTIVE_HYDRATION.set(bundle)
+    try:
+        yield bundle
+    finally:
+        _ACTIVE_HYDRATION.reset(token)
+
+
+def _opened_citation_key(source: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
+    locator = str(source.get("locator") or "").strip().replace("\\", "/").casefold()
+    author = _clean_source_text(source.get("author"))
+    year = _clean_source_text(source.get("year"))
+    pages = _clean_source_text(source.get("pages"))
+    provenance = source.get("field_sources")
+    prov_key = (
+        ",".join(sorted(str(k) for k, v in provenance.items() if v == "lookup"))
+        if isinstance(provenance, Mapping)
+        else ""
+    )
+    return (locator, author, year, pages, prov_key)
+
+
+def apply_opened_citation_cached(
+    source: Mapping[str, Any],
+    essay_id: str | None = None,
+    *,
+    hydration: WordHydration | None = None,
+) -> dict[str, Any]:
+    """Run apply_opened_citation once per distinct source locator/fields within a hydration bundle."""
+    from essay_writer.citations.cite_open import apply_opened_citation
+
+    active = hydration if hydration is not None else current_word_hydration(essay_id or "")
+    if active is None:
+        return dict(apply_opened_citation(dict(source), essay_id))
+    key = _opened_citation_key(source)
+    if key[0]:
+        cached = active.opened_citations.get(key)
+        if cached is not None:
+            merged = dict(source)
+            merged.update(cached)
+            return merged
+    opened = dict(apply_opened_citation(dict(source), essay_id))
+    if key[0]:
+        active.opened_citations[key] = dict(opened)
+    return opened
+
+
+def _sync_opened_pages(
+    entry: dict[str, Any],
+    essay_id: str,
+    *,
+    hydration: WordHydration | None = None,
+) -> dict[str, Any]:
     """Sync opened-PDF page/article-number normalisation onto a saved source entry."""
     locator = entry.get("locator")
     if not isinstance(locator, str) or not locator.strip().lower().endswith(".pdf"):
         return entry
-    from essay_writer.citations.cite_open import apply_opened_citation
-
-    opened = apply_opened_citation(dict(entry), essay_id)
+    opened = apply_opened_citation_cached(entry, essay_id, hydration=hydration)
     out = dict(entry)
     if opened.get("pages"):
         out["pages"] = opened["pages"]
@@ -555,42 +640,64 @@ def _sync_opened_pages(entry: dict[str, Any], essay_id: str) -> dict[str, Any]:
 
 
 def resolve_saved_sources(
-    essay_id: str, pack_sources: Sequence[Mapping[str, Any]] | None = None
+    essay_id: str,
+    pack_sources: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    preloaded_entries: Sequence[Mapping[str, Any]] | None = None,
+    hydration: WordHydration | None = None,
 ) -> list[dict[str, Any]]:
     """Saved source entries for `essay_id`, filtered and enriched by `pack_sources` if given."""
-    if essay_id:
+    if pack_sources is not None and len(pack_sources) == 0:
+        return []
+    active = hydration if hydration is not None else current_word_hydration(essay_id)
+    entries: list[dict[str, Any]] | None = None
+    if preloaded_entries is not None:
+        entries = [dict(entry) for entry in preloaded_entries if isinstance(entry, Mapping)]
+    elif active is not None and active.saved_entries is not None:
+        entries = [dict(entry) for entry in active.saved_entries]
+    elif essay_id:
         from essay_writer.research.saved_sources import list_written, load_citation_list
 
-        if list_written(essay_id):
+        is_written = (
+            active.written
+            if active is not None and active.written is not None
+            else list_written(essay_id)
+        )
+        if active is not None:
+            active.written = is_written
+        if is_written:
             entries = [
-                _sync_opened_pages(dict(entry), essay_id)
+                _sync_opened_pages(dict(entry), essay_id, hydration=active)
                 for entry in (load_citation_list(essay_id).get("entries") or ())
                 if isinstance(entry, Mapping)
             ]
-            if pack_sources is None:
-                return entries
-            matched: list[dict[str, Any]] = []
-            for source in pack_sources:
-                if not isinstance(source, Mapping):
+            if active is not None:
+                active.saved_entries = [dict(item) for item in entries]
+    if entries is not None:
+        if pack_sources is None:
+            return entries
+        matched: list[dict[str, Any]] = []
+        for source in pack_sources:
+            if not isinstance(source, Mapping):
+                continue
+            found = next(
+                (entry for entry in entries if _source_matches_entry(entry, source)),
+                None,
+            )
+            if found is None:
+                continue
+            merged = dict(found)
+            for key, value in source.items():
+                if key in _FROZEN_SAVED_FIELDS:
                     continue
-                found = next(
-                    (entry for entry in entries if _source_matches_entry(entry, source)),
-                    None,
-                )
-                if found is None:
-                    continue
-                merged = dict(found)
-                for key, value in source.items():
-                    if key in _FROZEN_SAVED_FIELDS:
-                        continue
-                    if value not in (None, ""):
-                        merged[key] = value
-                if not merged.get("id") and found.get("source_id"):
-                    merged["id"] = found["source_id"]
-                if not merged.get("short_id") and found.get("short_id"):
-                    merged["short_id"] = found["short_id"]
-                matched.append(merged)
-            return matched
+                if value not in (None, ""):
+                    merged[key] = value
+            if not merged.get("id") and found.get("source_id"):
+                merged["id"] = found["source_id"]
+            if not merged.get("short_id") and found.get("short_id"):
+                merged["short_id"] = found["short_id"]
+            matched.append(merged)
+        return matched
     return [dict(source) for source in (pack_sources or ()) if isinstance(source, Mapping)]
 
 
@@ -644,7 +751,11 @@ def _resolve_prepare_sources(
     pack: object,
     essay_id: str,
     sources: Sequence[Mapping[str, Any]] | None,
+    *,
+    sources_hydrated: bool = False,
+    hydration: WordHydration | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    active = hydration if hydration is not None else current_word_hydration(essay_id)
     if sources is not None:
         if not _is_seq(sources):
             return [], "Sources must be a sequence."
@@ -653,17 +764,24 @@ def _resolve_prepare_sources(
                 [dict(item) for item in sources if isinstance(item, Mapping)],
                 "Each source must be an object.",
             )
-        if essay_id:
-            return resolve_saved_sources(essay_id, sources), None
-        return [dict(item) for item in sources], None
+        if sources_hydrated or not essay_id:
+            return [dict(item) for item in sources], None
+        return resolve_saved_sources(essay_id, sources, hydration=active), None
 
     if essay_id:
         from essay_writer.research.saved_sources import list_written
 
-        if list_written(essay_id):
-            return resolve_saved_sources(essay_id, None), None
+        is_written = (
+            active.written
+            if active is not None and active.written is not None
+            else list_written(essay_id)
+        )
+        if active is not None:
+            active.written = is_written
+        if is_written:
+            return resolve_saved_sources(essay_id, None, hydration=active), None
         if isinstance(pack, Mapping) and _is_seq(pack.get("sources")):
-            return resolve_saved_sources(essay_id, pack.get("sources")), None
+            return resolve_saved_sources(essay_id, pack.get("sources"), hydration=active), None
         return [], None
 
     if isinstance(pack, Mapping) and _is_seq(pack.get("sources")):
@@ -721,6 +839,9 @@ def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
     for visual in visuals:
         if not isinstance(visual, Mapping):
             continue
+        label = visual.get("label")
+        if isinstance(label, str) and label.strip():
+            chunks.append(label)
         raw_headers = visual.get("headers")
         if _is_seq(raw_headers):
             chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
@@ -1164,10 +1285,18 @@ def prepare_draft(
     sources: Sequence[Mapping[str, Any]] | None = None,
     visuals: Sequence[Mapping[str, Any]] = (),
     exclude_citations: bool = False,
+    sources_hydrated: bool = False,
+    hydration: WordHydration | None = None,
 ) -> PreparedDraft:
     """Compile sources, HarvardCatalog, scanned paragraphs, and exact rendered word count once."""
     readable, title, raw_sections = _parse_input_record(pack, body)
-    resolved_sources, source_shape_error = _resolve_prepare_sources(pack, essay_id, sources)
+    resolved_sources, source_shape_error = _resolve_prepare_sources(
+        pack,
+        essay_id,
+        sources,
+        sources_hydrated=sources_hydrated,
+        hydration=hydration,
+    )
     prepared_sources, by_lookup, dups, short_counts, by_short, dup_canon_error = _index_sources(
         resolved_sources
     )
@@ -1488,10 +1617,11 @@ _BARE_AFTER = re.compile(
 UNREADABLE_DRAFT = "This first draft is not readable. It is not the finished first draft."
 
 
-def _exclude_citations_from_requirements(
+def exclude_citations_from_requirements(
     reqs: Mapping[str, Any],
     band: Mapping[str, Any],
 ) -> bool:
+    """Whether in-text citations are excluded according to requirements and word band."""
     req_exclude = reqs.get("exclude_in_text_citations")
     if isinstance(req_exclude, bool):
         return req_exclude
@@ -1500,19 +1630,39 @@ def _exclude_citations_from_requirements(
     return False
 
 
+_exclude_citations_from_requirements = exclude_citations_from_requirements
+
+
 def _draft_exclude_citations(essay_id: str) -> bool:
     reqs = essay_assignment_gate.assignment_requirements(essay_id)
     band = reqs.get("word_band")
-    return _exclude_citations_from_requirements(reqs, band if isinstance(band, dict) else {})
+    return exclude_citations_from_requirements(reqs, band if isinstance(band, dict) else {})
+
+
+def _exact_body_word_count(essay_id: str, body: str, *, exclude_citations: bool) -> int:
+    if not body.strip():
+        return 0
+    if has_markers(body):
+        return prepare_draft(
+            None,
+            body,
+            essay_id=essay_id,
+            exclude_citations=exclude_citations,
+        ).word_count
+    return prepare_draft(
+        None,
+        body,
+        sources=(),
+        sources_hydrated=True,
+        exclude_citations=exclude_citations,
+    ).word_count
 
 
 def exact_draft_word_count(essay_id: str, text: str) -> int:
-    """Exact word count for a draft, counting markers as their rendered citations."""
+    """Exact word count for a draft, excluding markdown headings and rendering markers."""
     body = text or ""
     exclude = _draft_exclude_citations(essay_id)
-    if has_markers(body):
-        return prepare_draft(None, body, essay_id=essay_id, exclude_citations=exclude).word_count
-    return count_words(body, exclude_citations=exclude)
+    return _exact_body_word_count(essay_id, body, exclude_citations=exclude)
 
 
 def draft_word_count(essay_id: str, text: str) -> int | None:
@@ -1553,12 +1703,8 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
     if low is None or high is None:
         return None
     body = text or ""
-    exclude = _exclude_citations_from_requirements(reqs, band_dict)
-    counted = (
-        prepare_draft(None, body, essay_id=essay_id, exclude_citations=exclude).word_count
-        if has_markers(body)
-        else count_words(body, exclude_citations=exclude)
-    )
+    exclude = exclude_citations_from_requirements(reqs, band_dict)
+    counted = _exact_body_word_count(essay_id, body, exclude_citations=exclude)
     if counted >= low:
         return None
     return _below_minimum_refusal(counted, low, high)

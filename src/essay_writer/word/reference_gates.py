@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +16,6 @@ from essay_writer.citations.harvard import (
 )
 from essay_writer.citations.referencing_guide import handbook_body
 from essay_writer.research.saved_sources import (
-    entry_for_short_id,
-    list_written,
     load_citation_list,
     reviewer_sources,
     stored_reference_lines,
@@ -63,9 +61,12 @@ def _pack_markdown_lines(pack: Mapping[str, Any] | None) -> list[str]:
 def _prepare_source(
     source: Mapping[str, Any],
     essay_id: str | None = None,
+    *,
+    opened_citation_fn: Callable[[dict[str, Any], str | None], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw = dict(source)
-    opened = apply_opened_citation(raw, essay_id)
+    opener = opened_citation_fn if opened_citation_fn is not None else apply_opened_citation
+    opened = opener(raw, essay_id)
     if not isinstance(opened, Mapping):
         return raw
     merged = dict(opened)
@@ -149,25 +150,30 @@ def _marker_catalog_inputs(
                     stored_refs[short_id] = str(prepared.get("reference") or "").strip()
             pool_rows.append(prepared)
 
-    if essay_id and list_written(essay_id):
-        stored_refs = {}
-        entries = [
-            item
-            for item in (load_citation_list(essay_id).get("entries") or [])
-            if isinstance(item, dict)
-        ]
-        usable_entries: list[dict[str, Any]] = []
-        for entry in entries:
-            raw_short = entry.get("short_id")
-            if isinstance(raw_short, str) and raw_short.strip():
-                hit = entry_for_short_id(essay_id, raw_short.strip())
-                if hit is not None:
-                    usable_entries.append(hit)
-        add_tier(usable_entries, record_stored=True)
-        add_tier(sources, record_stored=True)
-        non_conflict = [item for item in entries if not item.get("conflict")]
-        add_tier(non_conflict, record_stored=True)
-        return pool_rows, stored_refs
+    if essay_id:
+        loaded = load_citation_list(essay_id)
+        if loaded.get("written") is True:
+            stored_refs = {}
+            entries = [item for item in (loaded.get("entries") or []) if isinstance(item, dict)]
+            usable_by_short: dict[str, list[dict[str, Any]]] = {}
+            for entry in entries:
+                if entry.get("usable") is not True:
+                    continue
+                raw_short = entry.get("short_id")
+                if isinstance(raw_short, str) and raw_short.strip():
+                    usable_by_short.setdefault(raw_short.strip(), []).append(entry)
+            usable_entries: list[dict[str, Any]] = []
+            for entry in entries:
+                raw_short = entry.get("short_id")
+                if isinstance(raw_short, str) and raw_short.strip():
+                    hits = usable_by_short.get(raw_short.strip()) or []
+                    if len(hits) == 1:
+                        usable_entries.append(hits[0])
+            add_tier(usable_entries, record_stored=True)
+            add_tier(sources, record_stored=True)
+            non_conflict = [item for item in entries if not item.get("conflict")]
+            add_tier(non_conflict, record_stored=True)
+            return pool_rows, stored_refs
 
     add_tier(sources)
     if essay_id:
@@ -191,6 +197,7 @@ def resolve_sequence_references(
     essay_id: str | None = None,
     drop_withheld: bool = True,
     include_saved_sources: bool = True,
+    opened_citation_fn: Callable[[dict[str, Any], str | None], Mapping[str, Any]] | None = None,
 ) -> list[str]:
     """Resolve the Word References lines for a sequence, applying withheld/rejected filters."""
     ident = _essay_id(pack, essay_id)
@@ -211,7 +218,13 @@ def resolve_sequence_references(
         else:
             generated: list[str] = []
             for source in dict_sources:
-                text = format_reference(_prepare_source(source, ident or None)).text
+                text = format_reference(
+                    _prepare_source(
+                        source,
+                        ident or None,
+                        opened_citation_fn=opened_citation_fn,
+                    )
+                ).text
                 if text:
                     generated.append(text)
             lines = generated

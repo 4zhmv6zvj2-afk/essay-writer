@@ -1126,11 +1126,16 @@ def entry_among(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[s
     return _match(entries, source)
 
 
+def stored_entries(essay_id: str) -> list[dict[str, Any]]:
+    """Raw stored entries from sources.json in a single disk read."""
+    return list(_raw(essay_id).get("entries") or [])
+
+
 def matching_entry(essay_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
     """The stored entry for this source, or None when the list does not have it yet."""
     if not isinstance(source, dict):
         return None
-    return _match(list(_raw(essay_id).get("entries") or []), source)
+    return _match(stored_entries(essay_id), source)
 
 
 def note_file(entry: dict[str, Any] | None, essay_id: str | None = None) -> Path | None:

@@ -9,14 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
 from docx.oxml.ns import qn
 
 from essay_writer.brief.basics_opening import standard_opening
-from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.writer_markers import has_markers
 from essay_writer.model_contract import (
     ContractRefusal,
@@ -29,9 +27,11 @@ from essay_writer.word import saved_draft
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
-    docx_style_names,
+    SKIP_REVISION_TAGS,
+    extract_docx_body,
     open_docx_safe,
-    paragraph_style_name,
+    paragraph_text,
+    read_docx_bytes_bounded,
 )
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.paths import work_dir
@@ -39,7 +39,6 @@ from essay_writer.workspace.state import load_state, read_folder_state
 from essay_writer.workspace.user_place import finished_word_copies
 
 TOOL = "essay_review"
-_COVER_WORD_COUNT = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 
 
 class CopyShaEntry(TypedDict):
@@ -141,194 +140,89 @@ def submit_word_path(essay_id: str) -> Path:
     return work_dir(essay_id) / "output" / f"{essay_id}.docx"
 
 
-def _has_citation_fields(document: Any) -> bool:
-    """True when any paragraph carries a Word CITATION field."""
-    for paragraph in document.paragraphs:
-        in_field = False
-        instr: list[str] = []
-        for run in paragraph._p.findall(qn("w:r")):
-            fc = run.find(qn("w:fldChar"))
-            if fc is not None:
-                kind = fc.get(qn("w:fldCharType"))
-                if kind == "begin":
-                    in_field = True
-                    instr = []
-                elif kind in {"separate", "end"}:
-                    if in_field and "CITATION" in "".join(instr):
-                        return True
-                    in_field = False
-            elif in_field:
-                el = run.find(qn("w:instrText"))
-                if el is not None and el.text:
-                    instr.append(el.text)
-    return False
-
-
-def _paragraph_visible_text(p_el: Any, *, exclude_citation_fields: bool = False) -> str:
-    """Visible paragraph text omitting deleted runs, field codes, and nested text-box paragraphs."""
-    w_t = qn("w:t")
+def _paragraph_has_citation_field(p_el: Any, skip_tags: frozenset[str]) -> bool:
+    """True when one paragraph element carries a live Word CITATION field."""
     w_p = qn("w:p")
-    w_tab = qn("w:tab")
-    w_br = qn("w:br")
-    w_cr = qn("w:cr")
-    w_fld_char = qn("w:fldChar")
     w_fld_simple = qn("w:fldSimple")
-    w_instr = qn("w:instrText")
-    skip_tags = frozenset({qn("w:del"), qn("w:delText"), w_instr})
-    chunks: list[str] = []
+    w_instr_attr = qn("w:instr")
+    w_fld_char = qn("w:fldChar")
+    w_fld_char_type = qn("w:fldCharType")
+    w_instr_text = qn("w:instrText")
+    depth = 0
+    in_result = False
+    instr: list[str] = []
+    found = False
 
-    if not exclude_citation_fields:
-
-        def _walk(node: Any) -> None:
-            tag = getattr(node, "tag", None)
-            if tag in skip_tags or (tag == w_p and node is not p_el):
-                return
-            if tag == w_t:
-                if node.text:
-                    chunks.append(node.text)
-                return
-            if tag in (w_tab, w_br, w_cr):
-                chunks.append("\t" if tag == w_tab else "\n")
+    def _walk(node: Any) -> None:
+        nonlocal depth, in_result, found
+        if found:
+            return
+        tag = getattr(node, "tag", None)
+        if tag in skip_tags or (tag == w_p and node is not p_el):
+            return
+        if tag == w_fld_simple:
+            if "CITATION" in str(node.get(w_instr_attr) or "").upper():
+                found = True
                 return
             for child in node:
                 _walk(child)
-
-        _walk(p_el)
-        return "".join(chunks).strip()
-
-    depth = 0
-    in_result = False
-    instr_parts: list[str] = []
-    result_parts: list[str] = []
-
-    def _walk_no_cite(node: Any) -> None:
-        nonlocal depth, in_result
-        tag = getattr(node, "tag", None)
-        if tag in {qn("w:del"), qn("w:delText")} or (tag == w_p and node is not p_el):
-            return
-        if tag == w_fld_simple:
-            instr = str(node.get(qn("w:instr")) or "")
-            if "CITATION" in instr.upper():
-                if depth == 0:
-                    chunks.append(" ")
-                return
-            for child in node:
-                _walk_no_cite(child)
             return
         if tag == w_fld_char:
-            kind = node.get(qn("w:fldCharType"))
+            kind = node.get(w_fld_char_type)
             if kind == "begin":
                 if depth == 0:
-                    instr_parts.clear()
-                    result_parts.clear()
+                    instr.clear()
                     in_result = False
                 depth += 1
             elif kind == "separate" and depth == 1:
+                if "CITATION" in "".join(instr).upper():
+                    found = True
+                    return
                 in_result = True
             elif kind == "end" and depth > 0:
                 depth -= 1
                 if depth == 0:
-                    if "CITATION" in "".join(instr_parts).upper():
-                        chunks.append(" ")
-                    else:
-                        chunks.extend(result_parts)
-                    instr_parts.clear()
-                    result_parts.clear()
+                    if "CITATION" in "".join(instr).upper():
+                        found = True
+                        return
+                    instr.clear()
                     in_result = False
             return
-        if tag == w_instr:
+        if tag == w_instr_text:
             if depth == 1 and not in_result and node.text:
-                instr_parts.append(node.text)
-            return
-        if tag == w_t:
-            if node.text:
-                if depth > 0:
-                    if in_result:
-                        result_parts.append(node.text)
-                else:
-                    chunks.append(node.text)
-            return
-        if tag in (w_tab, w_br, w_cr):
-            piece = "\t" if tag == w_tab else "\n"
-            if depth > 0:
-                if in_result:
-                    result_parts.append(piece)
-            else:
-                chunks.append(piece)
+                instr.append(node.text)
             return
         for child in node:
-            _walk_no_cite(child)
+            _walk(child)
 
-    _walk_no_cite(p_el)
-    if depth > 0 and result_parts and "CITATION" not in "".join(instr_parts).upper():
-        chunks.extend(result_parts)
-    return "".join(chunks).strip()
+    _walk(p_el)
+    return found
 
 
-def _is_page_break_paragraph(p_el: Any) -> bool:
-    """True when a paragraph is an empty cover page break (w:br w:type='page')."""
-    if _paragraph_visible_text(p_el):
+def _has_citation_fields(document: Any) -> bool:
+    """True when any live paragraph (body, w:ins, table cell) carries a Word CITATION field."""
+    body = getattr(getattr(document, "element", None), "body", None)
+    if body is None:
         return False
-    w_br = qn("w:br")
-    w_type = qn("w:type")
-    return any(br.get(w_type) == "page" for br in p_el.iter(w_br))
+    w_p = qn("w:p")
+    skip_tags = SKIP_REVISION_TAGS - {qn("w:instrText")}
+    return any(_paragraph_has_citation_field(p_el, skip_tags) for p_el in body.iter(w_p))
+
+
+def _paragraph_visible_text(p_el: Any, *, exclude_citation_fields: bool = False) -> str:
+    """Visible paragraph text omitting deleted/moved/fallback runs, field codes, and BiDi controls."""
+    return paragraph_text(p_el, exclude_citation_fields=exclude_citation_fields).strip()
 
 
 def _docx_word_band_texts(document: Any) -> tuple[str, str]:
     """Body-prose text for word-band checks (with and without Word CITATION fields)."""
-    style_names = docx_style_names(document)
-    paras = list(document.paragraphs)
-    start = 0
-    non_empty_seen = 0
-    for idx, para in enumerate(paras):
-        if _is_page_break_paragraph(para._p):
-            start = idx + 1
-            break
-        visible = _paragraph_visible_text(para._p)
-        if not visible:
-            continue
-        style_name = paragraph_style_name(para, style_names)
-        if style_name.startswith("Heading") or visible.casefold() == "references":
-            break
-        non_empty_seen += 1
-        if non_empty_seen >= 25:
-            break
-    if start == 0:
-        non_empty_idx = 0
-        for idx, para in enumerate(paras):
-            visible = _paragraph_visible_text(para._p)
-            if not visible:
-                continue
-            if _COVER_WORD_COUNT.match(visible):
-                start = idx + 1
-                break
-            non_empty_idx += 1
-            if non_empty_idx >= 10:
-                break
-
-    with_cites: list[str] = []
-    without_cites: list[str] = []
-    for para in paras[start:]:
-        visible = _paragraph_visible_text(para._p)
-        if not visible:
-            continue
-        if visible.casefold() == "references":
-            break
-        style_name = paragraph_style_name(para, style_names)
-        if style_name.startswith("Heading"):
-            continue
-        if cover_residue_line(visible):
-            continue
-        with_cites.append(visible)
-        no_cite = _paragraph_visible_text(para._p, exclude_citation_fields=True)
-        if no_cite:
-            without_cites.append(no_cite)
-    return "\n".join(with_cites), "\n".join(without_cites)
+    extracted = extract_docx_body(document)
+    return extracted.text, extracted.text_no_citations
 
 
 def read_docx_report(path: Path) -> OpenedDocxRead:
-    """Open one Word file. A missing file is not invented."""
-    if not path.is_file():
+    """Open one Word file once into bounded bytes. A missing file is not invented."""
+    if not path.is_file() and not path.is_symlink():
         return {
             "exists": False,
             "opened": False,
@@ -340,7 +234,9 @@ def read_docx_report(path: Path) -> OpenedDocxRead:
             "has_citation_fields": False,
         }
     try:
-        document = open_docx_safe(path)
+        raw = read_docx_bytes_bounded(path)
+        sha256 = hashlib.sha256(raw).hexdigest()
+        document = open_docx_safe(raw)
         body = document.element.body
         texts: list[str] = []
         total_chars = 0
@@ -373,7 +269,7 @@ def read_docx_report(path: Path) -> OpenedDocxRead:
         "opened": True,
         "text": "\n".join(texts),
         "paragraphs": len(texts),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sha256": sha256,
         "excerpt": texts[0][:240] if texts else "",
         "unreadable": False,
         "has_citation_fields": has_fields,
@@ -512,48 +408,54 @@ def eqr_record(essay_id: str, stage: str) -> EqrStageRecord | None:
     return cast(EqrStageRecord, record)
 
 
-def submit_pass_unlocked(essay_id: str) -> SubmitUnlockReport:
-    """Whether a stage 9 pass clears the current submit Word file."""
+def _submit_pass_unlocked_with_word(
+    essay_id: str,
+) -> tuple[SubmitUnlockReport, OpenedDocxRead | None]:
+    """Evaluate stage 9 pass unlock and return any opened submit Word read for reuse."""
     record = eqr_record(essay_id, "9")
     if not isinstance(record, dict):
-        return _locked("missing")
+        return _locked("missing"), None
     verdict = record.get("verdict")
     if verdict == "FAIL":
-        return _locked("fail", "FAIL")
+        return _locked("fail", "FAIL"), None
     if verdict != "PASS":
-        return _locked("missing")
+        return _locked("missing"), None
     if not findings_note_clears(record.get("findings"), essay_id):
-        return _locked("missing")
+        return _locked("missing"), None
     stored = record.get("submit_sha256")
     if record.get("word_opened") is not True or not isinstance(stored, str) or not stored:
-        return _locked("false")
+        return _locked("false"), None
     current = read_submit_word(essay_id)
     if current.get("opened") is not True or current.get("sha256") != stored:
-        return _locked("stale")
+        return _locked("stale"), current
     if current.get("citations") is not True:
-        return _locked("citations")
+        return _locked("citations"), current
     stored_record = record.get("record_sha256")
     if isinstance(stored_record, str) and stored_record:
         if essay_record_fingerprint(work_dir(essay_id)) != stored_record:
-            return _locked("record-changed")
-    return {
-        "unlocked": True,
-        "reason": "pass",
-        "eqr": "PASS",
-        "remarked": False,
-        "freeflow": False,
-        "gap_fill": False,
-    }
+            return _locked("record-changed"), current
+    return (
+        {
+            "unlocked": True,
+            "reason": "pass",
+            "eqr": "PASS",
+            "remarked": False,
+            "freeflow": False,
+            "gap_fill": False,
+        },
+        current,
+    )
 
 
-def _submit_file_has_no_citations(essay_id: str) -> bool:
-    opened = read_submit_word(essay_id)
-    return opened.get("opened") is True and opened.get("citations") is not True
+def submit_pass_unlocked(essay_id: str) -> SubmitUnlockReport:
+    """Whether a stage 9 pass clears the current submit Word file."""
+    report, _current = _submit_pass_unlocked_with_word(essay_id)
+    return report
 
 
 def final_review(essay_id: str) -> tuple[str | None, str]:
     """One read of the stage 9 review. The message is empty when it passed."""
-    report = submit_pass_unlocked(essay_id)
+    report, current = _submit_pass_unlocked_with_word(essay_id)
     if report.get("unlocked") is True:
         return None, "PASS"
     if report.get("reason") == "fail":
@@ -561,7 +463,13 @@ def final_review(essay_id: str) -> tuple[str | None, str]:
             "The independent review did not pass. That block is shown before the final Word.",
             "FAIL",
         )
-    if report.get("reason") == "citations" or _submit_file_has_no_citations(essay_id):
+    if report.get("reason") == "citations":
+        return (
+            "The Word file has no citations. That block is shown before the final Word.",
+            "citations",
+        )
+    opened = current if current is not None else read_submit_word(essay_id)
+    if opened.get("opened") is True and opened.get("citations") is not True:
         return (
             "The Word file has no citations. That block is shown before the final Word.",
             "citations",

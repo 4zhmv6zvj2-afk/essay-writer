@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -574,17 +575,17 @@ def test_open_docx_safe_reads_path_once_and_enforces_bounds(
         document_sources.append(source)
         return real_document(source)
 
-    real_path_open = Path.open
+    real_os_open = os.open
     open_count = {"n": 0}
 
-    def _counting_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == docx_path:
+    def _counting_open(path_arg: Any, *args: Any, **kwargs: Any) -> int:
+        if Path(path_arg) == docx_path:
             open_count["n"] += 1
-        return real_path_open(self, *args, **kwargs)
+        return real_os_open(path_arg, *args, **kwargs)
 
     monkeypatch.setattr(docx_primitives, "validate_docx_archive", _spy_validate)
     monkeypatch.setattr(docx_primitives, "Document", _spy_document)
-    monkeypatch.setattr(Path, "open", _counting_open)
+    monkeypatch.setattr(os, "open", _counting_open)
 
     opened = docx_primitives.open_docx_safe(docx_path)
     assert opened.paragraphs[0].text == "Single read body"
@@ -607,21 +608,20 @@ def test_open_docx_safe_reads_path_once_and_enforces_bounds(
     with pytest.raises(ValueError, match="symlink"):
         docx_primitives.validate_docx_archive(sym_path)
 
-    # Oversized file rejected before buffering
+    # Oversized file rejected before reading bytes
     monkeypatch.undo()
     monkeypatch.setattr(docx_primitives, "MAX_DOCX_FILE_BYTES", 16)
-    oversized_opened = {"flag": False}
+    oversized_read = {"flag": False}
+    real_os_read = os.read
 
-    def _forbid_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == docx_path:
-            oversized_opened["flag"] = True
-            raise AssertionError("oversized file should not be opened")
-        return real_path_open(self, *args, **kwargs)
+    def _forbid_read(fd: int, size: int) -> bytes:
+        oversized_read["flag"] = True
+        raise AssertionError("oversized file should not be read")
 
-    monkeypatch.setattr(Path, "open", _forbid_open)
+    monkeypatch.setattr(os, "read", _forbid_read)
     with pytest.raises(ValueError, match="size limit"):
         docx_primitives.open_docx_safe(docx_path)
-    assert oversized_opened["flag"] is False
+    assert oversized_read["flag"] is False
     with pytest.raises(ValueError, match="size limit"):
         docx_primitives.validate_docx_archive(docx_path)
 
@@ -631,25 +631,23 @@ def test_open_docx_safe_reads_path_once_and_enforces_bounds(
     tiny_path.write_bytes(b"PK")
     monkeypatch.setattr(docx_primitives, "MAX_DOCX_FILE_BYTES", 8)
     bytes_read = {"n": 0}
+    target_fds: set[int] = set()
 
-    class _GrowingHandle:
-        def __enter__(self) -> _GrowingHandle:
-            return self
+    def _tracking_open(path_arg: Any, *args: Any, **kwargs: Any) -> int:
+        fd = real_os_open(path_arg, *args, **kwargs)
+        if Path(path_arg) == tiny_path:
+            target_fds.add(fd)
+        return fd
 
-        def __exit__(self, *_a: Any) -> None:
-            pass
-
-        def read(self, size: int = -1) -> bytes:
-            chunk = b"x" * (64 if size < 0 else size)
+    def _growing_read(fd: int, size: int) -> bytes:
+        if fd in target_fds:
+            chunk = b"x" * size
             bytes_read["n"] += len(chunk)
             return chunk
+        return real_os_read(fd, size)
 
-    def _growing_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == tiny_path:
-            return _GrowingHandle()
-        return real_path_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", _growing_open)
+    monkeypatch.setattr(os, "open", _tracking_open)
+    monkeypatch.setattr(os, "read", _growing_read)
     with pytest.raises(ValueError, match="size limit"):
         docx_primitives.open_docx_safe(tiny_path)
     assert bytes_read["n"] == 9
