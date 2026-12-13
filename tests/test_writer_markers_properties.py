@@ -351,6 +351,7 @@ def test_bounded_time_on_pathological_parentheticals(
 @example(kind="spaces_tail", repeat=15000)
 @example(kind="dots_tail", repeat=3000)
 @example(kind="many_years_ref", repeat=1500)
+@example(kind="many_years_ref", repeat=4000)
 @example(kind="open_brackets", repeat=15000)
 @given(
     kind=st.sampled_from(
@@ -393,9 +394,21 @@ def test_pinned_refusals_remain_enforced_alongside_clean_prose_fixes() -> None:
         "WHO (2019, p. 4) noted a shift.",
         "The route stayed open (WHO, 2019).",
         "Ngugi (2014) stayed open.",
+        "World Health Organization (WHO) (2020) reports that access fell.",
+        "As reported by World Health Organization (WHO)'s (2020) team, access fell.",
+        "Smith, J. (ed.) (2020) argues that access fell.",
+        "Smith, J. (eds.) (2020) argue that access fell.",
+        "After (2019) Smith, J. (ed.) (2020) argued that access fell.",
+        "After (2019) World Health Organization (WHO) (2020) reported a shift.",
     ):
         issue = check_writer_text(text, _KNOWN_SOURCES)
         assert issue is not None and issue.code == "author-year", (text, issue)
+
+    for allowed in (
+        "World Health Organization (WHO) (1948) was founded in Geneva [@S1].",
+        ("(2020) " * 4000) + ("word " * 4000),
+    ):
+        assert check_writer_text(allowed, _KNOWN_SOURCES) is None, allowed
 
     glued = check_writer_text("@S1@S2 confirms this point.", _KNOWN_SOURCES)
     assert glued is not None and glued.code == "source-marker", glued
