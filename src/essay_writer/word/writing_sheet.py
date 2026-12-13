@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,7 +20,11 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from essay_writer.student_voice import prose_for_surface
+from essay_writer.install.first_run_mac import (
+    copy_deliverable_to_mac,
+    sequence_mac_deliverables_dir,
+)
+from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
@@ -35,13 +40,35 @@ from essay_writer.word.docx_primitives import (
     style_document,
     validate_docx_archive,
 )
-from essay_writer.workspace.known_paths import refuse_repo_write
-from essay_writer.workspace.paths import work_dir
+from essay_writer.word.essay_draft import attach_word_chat
+from essay_writer.workspace.confirm import (
+    PREVIEW,
+    SAVE,
+    card_digest,
+    confirm_ready,
+    consume_draft,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import RepoSaveRefused, guard_write_door, refuse_repo_write
+from essay_writer.workspace.paths import (
+    relative,
+    sequence_write_error,
+    uploads_dir,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.workspace.voice_profile import PRESETS, load_voice_profile
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
+WRITING_SHEET_TOOL = "essay_writing_sheet"
 WRITING_SHEET_NAME = "writing-sheet.docx"
+WRITING_SHEET_OUTLINE_NAME = "writing-sheet-draft.md"
 
 INSTRUCTIONS_START_MARKER = "[Instructions]"
 INSTRUCTIONS_END_MARKER = "[End instructions]"
@@ -58,7 +85,7 @@ _MUTED_RGB = RGBColor(0x4A, 0x55, 0x68)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
 
 _BANNED_TERMS = re.compile(
-    r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|ai-score)\b"
+    r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|pangram|ai-score)\b"
     r"|detector\s*%",
     re.IGNORECASE,
 )
@@ -594,3 +621,534 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     }
     result["markdown"] = writing_sheet_to_outline_markdown(result)
     return result
+
+
+def _default_voice_hint() -> str | None:
+    """Derive a brief plain-English voice hint from the saved voice profile when present."""
+    try:
+        profile = load_voice_profile()
+    except (ValueError, RepoSaveRefused):
+        return None
+    if not profile:
+        return None
+    preset = profile.get("preset")
+    if isinstance(preset, str) and preset in PRESETS:
+        hint = _clean_text(PRESETS[preset]["summary"])
+        return hint or None
+    ceiling = profile.get("ceiling")
+    if isinstance(ceiling, list):
+        for item in ceiling:
+            hint = _clean_text(item)
+            if hint:
+                return hint
+    return None
+
+
+def _is_under_dir(candidate: Path, base: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(base.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _resolve_import_source(
+    essay_id: str, source_path: str | None
+) -> tuple[Path | None, dict[str, Any] | None]:
+    """Confine writing-sheet import to sequence work folder, module uploads, or Mac deliverable copy."""
+    seq_dir = work_dir(essay_id)
+    up_dir = uploads_dir(essay_id)
+    mac_dir = sequence_mac_deliverables_dir(essay_id)
+
+    if source_path is None or (isinstance(source_path, str) and not source_path.strip()):
+        work_copy = seq_dir / WRITING_SHEET_NAME
+        mac_copy = (mac_dir / WRITING_SHEET_NAME) if mac_dir is not None else None
+        if work_copy.is_symlink():
+            return None, refuse(
+                "writing-sheet",
+                "The saved writing sheet is a symbolic link and cannot be imported.",
+                next="Save a regular writing-sheet.docx file, then try importing again.",
+            )
+        if mac_copy is not None and mac_copy.is_symlink():
+            return None, refuse(
+                "writing-sheet",
+                "The Documents writing sheet copy is a symbolic link and cannot be imported.",
+                next="Save a regular writing-sheet.docx file, then try importing again.",
+            )
+        work_ok = work_copy.is_file()
+        mac_ok = mac_copy is not None and mac_copy.is_file()
+        if work_ok and mac_ok and mac_copy is not None:
+            try:
+                if mac_copy.stat().st_mtime_ns > work_copy.stat().st_mtime_ns:
+                    return mac_copy, None
+            except OSError:
+                return work_copy, None
+            return work_copy, None
+        if mac_ok and mac_copy is not None:
+            return mac_copy, None
+        if work_ok:
+            return work_copy, None
+        return None, refuse(
+            "writing-sheet",
+            "No writing-sheet.docx file was found for this essay.",
+            next="Create the writing sheet first or attach your saved writing-sheet.docx, then try importing again.",
+        )
+
+    if not isinstance(source_path, str):
+        return None, refuse(
+            "writing-sheet",
+            "Send source_path as a file path.",
+            next="Provide the path to your saved writing-sheet.docx file, then try again.",
+        )
+    text = source_path.strip()
+    if "\x00" in text or "\n" in text or "\r" in text:
+        return None, refuse(
+            "writing-sheet",
+            "That writing sheet path is not valid.",
+            next="Choose the saved writing-sheet.docx file for this essay, then try again.",
+        )
+    if any(part == ".." for part in text.replace("\\", "/").split("/")):
+        return None, refuse(
+            "writing-sheet",
+            "Writing sheet paths cannot climb out of their folder.",
+            next="Choose the saved writing-sheet.docx file for this essay, then try again.",
+        )
+
+    raw = Path(text).expanduser()
+    candidates: list[Path] = []
+    if raw.is_absolute():
+        candidates.append(raw)
+    else:
+        rel = text.replace("\\", "/")
+        candidates.extend([seq_dir / rel, up_dir / rel, workspace_root() / rel])
+
+    chosen: Path | None = None
+    for item in candidates:
+        if item.is_symlink() or item.exists():
+            chosen = item
+            break
+    if chosen is None:
+        return None, refuse(
+            "writing-sheet",
+            "That writing sheet file could not be found.",
+            next="Check that your writing-sheet.docx is saved, then try importing again.",
+        )
+    if chosen.is_symlink():
+        return None, refuse(
+            "writing-sheet",
+            "Writing sheet files cannot be symbolic links.",
+            next="Choose the regular writing-sheet.docx file itself, then try again.",
+        )
+    if chosen.suffix.casefold() != ".docx":
+        return None, refuse(
+            "writing-sheet",
+            "Only a Word .docx writing sheet can be imported.",
+            next="Choose your saved writing-sheet.docx file, then try again.",
+        )
+    try:
+        st = chosen.lstat()
+    except OSError:
+        return None, refuse(
+            "writing-sheet",
+            "That writing sheet file could not be read.",
+            next="Check the writing sheet file and try importing again.",
+        )
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None, refuse(
+            "writing-sheet",
+            "That writing sheet path is not a regular Word file.",
+            next="Choose a regular writing-sheet.docx file, then try again.",
+        )
+
+    allowed_roots = [seq_dir, up_dir]
+    if mac_dir is not None:
+        allowed_roots.append(mac_dir)
+    if not any(_is_under_dir(chosen, root) for root in allowed_roots):
+        return None, refuse(
+            "writing-sheet",
+            "That file is outside this essay's allowed writing-sheet folders.",
+            next="Use the writing-sheet.docx saved for this essay or uploaded to this module.",
+        )
+    return chosen, None
+
+
+def _writing_sheet_create(
+    *,
+    essay_id: str,
+    step: str | None,
+    title: str | None,
+    sections: list[dict[str, Any]] | None,
+    word_target: str | int | None,
+    voice_hint: str | None,
+    preview_fingerprint: str | None,
+) -> dict[str, Any]:
+    if not isinstance(title, str) or not _clean_text(title):
+        return refuse(
+            "writing-sheet",
+            "Provide a title for the writing sheet.",
+            next="Send the essay or report title and section list, then show the preview again.",
+        )
+    if not isinstance(sections, Sequence) or isinstance(sections, (str, bytes, bytearray)):
+        return refuse(
+            "writing-sheet",
+            "Provide at least one section for the writing sheet.",
+            next="Send a list of sections with headings, then show the preview again.",
+        )
+    if isinstance(word_target, bool) or (
+        word_target is not None and not isinstance(word_target, (str, int))
+    ):
+        return refuse(
+            "writing-sheet",
+            "Send word_target as text or a positive word count.",
+            next="Provide a word target such as 1,500 words, or omit it, then try again.",
+        )
+    if voice_hint is not None and not isinstance(voice_hint, str):
+        return refuse(
+            "writing-sheet",
+            "Send voice_hint as plain text.",
+            next="Provide a brief plain-English voice note or omit it, then try again.",
+        )
+    try:
+        normalized_sections = _normalize_sections(sections)
+    except ValueError as exc:
+        return refuse(
+            "writing-sheet",
+            str(exc),
+            next="Include a non-empty heading for every section, then show the preview again.",
+        )
+
+    dest = work_dir(essay_id) / WRITING_SHEET_NAME
+    if dest.is_symlink():
+        return refuse(
+            "writing-sheet",
+            "The writing sheet destination is a symbolic link.",
+            next="Remove the symbolic link in the essay folder, then try creating the writing sheet again.",
+        )
+
+    clean_title = document_title(_clean_text(title), fallback="Writing sheet")
+    clean_target = _format_word_target(word_target) or None
+    effective_hint = (
+        _clean_text(voice_hint)
+        if isinstance(voice_hint, str) and _clean_text(voice_hint)
+        else _default_voice_hint()
+    )
+    headings = [sec["heading"] for sec in normalized_sections]
+
+    payload: dict[str, Any] = {
+        "action": "create",
+        "essay_id": essay_id,
+        "title": clean_title,
+        "sections": normalized_sections,
+        "word_target": clean_target,
+        "voice_hint": effective_hint,
+    }
+    fingerprint: dict[str, Any] = dict(payload)
+    shown: dict[str, Any] = {
+        "action": "create",
+        "essay_id": essay_id,
+        "title": clean_title,
+        "section_count": len(normalized_sections),
+        "headings": headings,
+        "word_target": clean_target,
+        "voice_hint": effective_hint,
+    }
+
+    if step == PREVIEW:
+        draft_digest = save_draft(
+            essay_id,
+            WRITING_SHEET_TOOL,
+            payload,
+            fingerprint,
+            shown=shown,
+        )
+        preview_fp = card_digest(payload, shown)
+        return speak(
+            {
+                "ok": True,
+                "action": "create",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "essay_id": essay_id,
+                "title": clean_title,
+                "section_count": len(normalized_sections),
+                "headings": headings,
+                "word_target": clean_target,
+                "voice_hint": effective_hint,
+                "filename": WRITING_SHEET_NAME,
+                "digest": draft_digest,
+                "previewFingerprint": preview_fp,
+                "next": (
+                    f"Ready to create {WRITING_SHEET_NAME} with {len(normalized_sections)} sections. "
+                    "Confirm to write the Word writing sheet."
+                ),
+            }
+        )
+
+    ready = confirm_ready(
+        essay_id,
+        WRITING_SHEET_TOOL,
+        payload,
+        fingerprint,
+        card_digest=preview_fingerprint,
+        require_card=True,
+        card_shown=False,
+    )
+    if ready.get("ok") is False:
+        return ready
+
+    try:
+        written = write_writing_sheet(
+            essay_id,
+            title=clean_title,
+            sections=normalized_sections,
+            word_target=clean_target,
+            voice_hint=effective_hint,
+        )
+    except (ValueError, RepoSaveRefused, OSError) as exc:
+        return refuse(
+            "writing-sheet",
+            str(exc) or "Could not create the Word writing sheet.",
+            next="Check the essay folder permissions, then try creating the writing sheet again.",
+        )
+
+    mac_copy = copy_deliverable_to_mac(written)
+    consume_draft(essay_id, WRITING_SHEET_TOOL, payload)
+    next_line = (
+        f"Created {WRITING_SHEET_NAME}. Open it in Microsoft Word, type or use Dictate under each section guide, "
+        "save the file, and let me know when you are ready to import it."
+    )
+    if mac_copy.get("copied") is True:
+        next_line = (
+            f"Created {WRITING_SHEET_NAME} and copied it to your Documents folder. "
+            "Open it in Microsoft Word, type or use Dictate under each section guide, save it, "
+            "and let me know when you are ready to import it."
+        )
+    body: dict[str, Any] = {
+        "ok": True,
+        "action": "create",
+        "step": SAVE,
+        "wrote": True,
+        "stored": True,
+        "essay_id": essay_id,
+        "title": clean_title,
+        "section_count": len(normalized_sections),
+        "headings": headings,
+        "word_target": clean_target,
+        "voice_hint": effective_hint,
+        "filename": WRITING_SHEET_NAME,
+        "path": relative(written),
+        "mac_copy": mac_copy,
+        "digest": str(ready["digest"]),
+        "previewFingerprint": str(ready["previewFingerprint"]),
+        "next": next_line,
+    }
+    attach_word_chat(body, written)
+    return speak(body)
+
+
+def _writing_sheet_import(
+    *,
+    essay_id: str,
+    step: str | None,
+    source_path: str | None,
+    preview_fingerprint: str | None,
+) -> dict[str, Any]:
+    chosen, failure = _resolve_import_source(essay_id, source_path)
+    if failure is not None or chosen is None:
+        return failure or refuse(
+            "writing-sheet",
+            "Could not find the writing sheet to import.",
+            next="Create or save writing-sheet.docx first, then try importing again.",
+        )
+
+    try:
+        source_sha = file_sha256(chosen)
+        extracted = extract_writing_sheet(chosen)
+    except (ValueError, OSError) as exc:
+        return refuse(
+            "writing-sheet",
+            f"Could not read the writing sheet: {exc}",
+            next="Save the file again in Microsoft Word as a standard .docx, then try importing again.",
+        )
+
+    markdown = writing_sheet_to_outline_markdown(extracted)
+    if not markdown.strip():
+        return refuse(
+            "writing-sheet",
+            "The writing sheet has no recognisable section headings to import.",
+            next="Keep the Heading 1 section headings in writing-sheet.docx, save it, and try importing again.",
+        )
+
+    section_summaries = [
+        {
+            "heading": sec["heading"],
+            "words": sec["words"],
+            "paragraphs": len(sec["paragraphs"]),
+        }
+        for sec in extracted["sections"]
+    ]
+    headings = [sec["heading"] for sec in extracted["sections"]]
+    empty_sections = list(extracted["empty_sections"])
+    total_words = int(extracted["total_words"])
+
+    normalized_source_arg = (
+        source_path.strip() if isinstance(source_path, str) and source_path.strip() else None
+    )
+    payload: dict[str, Any] = {
+        "action": "import",
+        "essay_id": essay_id,
+        "source_path": normalized_source_arg,
+    }
+    fingerprint: dict[str, Any] = {
+        "action": "import",
+        "essay_id": essay_id,
+        "source": str(chosen.resolve()),
+        "source_sha256": source_sha,
+        "total_words": total_words,
+    }
+    shown: dict[str, Any] = {
+        "action": "import",
+        "essay_id": essay_id,
+        "title": extracted["title"],
+        "headings": headings,
+        "sections": section_summaries,
+        "total_words": total_words,
+        "empty_sections": empty_sections,
+    }
+
+    if step == PREVIEW:
+        draft_digest = save_draft(
+            essay_id,
+            WRITING_SHEET_TOOL,
+            payload,
+            fingerprint,
+            shown=shown,
+        )
+        preview_fp = card_digest(payload, shown)
+        return speak(
+            {
+                "ok": True,
+                "action": "import",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "essay_id": essay_id,
+                "title": extracted["title"],
+                "headings": headings,
+                "sections": section_summaries,
+                "total_words": total_words,
+                "empty_sections": empty_sections,
+                "digest": draft_digest,
+                "previewFingerprint": preview_fp,
+                "next": (
+                    f"Extracted {total_words} words across {len(headings)} sections. "
+                    "Confirm to lock your headings and prose as the base for drafting and editing."
+                ),
+            }
+        )
+
+    ready = confirm_ready(
+        essay_id,
+        WRITING_SHEET_TOOL,
+        payload,
+        fingerprint,
+        card_digest=preview_fingerprint,
+        require_card=True,
+        card_shown=False,
+    )
+    if ready.get("ok") is False:
+        return ready
+
+    outline_folder = work_dir(essay_id) / "student-outline"
+    target = outline_folder / WRITING_SHEET_OUTLINE_NAME
+    if outline_folder.is_symlink() or target.is_symlink():
+        return refuse(
+            "writing-sheet",
+            "The student outline destination is a symbolic link.",
+            next="Remove the symbolic link in the essay folder, then try importing again.",
+        )
+    try:
+        refuse_repo_write(target)
+        replace_text(target, markdown, mkdir=True)
+    except (RepoSaveRefused, OSError) as exc:
+        return refuse(
+            "writing-sheet",
+            str(exc) or "Could not save the imported writing sheet draft.",
+            next="Check the essay folder permissions, then try importing again.",
+        )
+
+    consume_draft(essay_id, WRITING_SHEET_TOOL, payload)
+    return speak(
+        {
+            "ok": True,
+            "action": "import",
+            "step": SAVE,
+            "wrote": True,
+            "stored": True,
+            "essay_id": essay_id,
+            "title": extracted["title"],
+            "headings": headings,
+            "sections": section_summaries,
+            "total_words": total_words,
+            "empty_sections": empty_sections,
+            "outline_path": relative(target),
+            "digest": str(ready["digest"]),
+            "previewFingerprint": str(ready["previewFingerprint"]),
+            "next": (
+                f"Imported {total_words} words across {len(headings)} sections. "
+                "Your headings and prose are now locked as the base for Stages 5 to 8."
+            ),
+        }
+    )
+
+
+def essay_writing_sheet(
+    essay_id: str,
+    action: str = "create",
+    step: str | None = None,
+    title: str | None = None,
+    sections: list[dict[str, Any]] | None = None,
+    word_target: str | int | None = None,
+    voice_hint: str | None = None,
+    source_path: str | None = None,
+    previewFingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Create or import a 1-page Microsoft Word writing sheet (Confirm two-step)."""
+    id_error = sequence_write_error(essay_id)
+    if id_error:
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay sequence id, then try again.",
+        )
+    if not isinstance(action, str) or action.strip() not in {"create", "import"}:
+        return refuse(
+            "writing-sheet",
+            "Choose create or import for the writing sheet.",
+            next="Send action as create or import, then try again.",
+        )
+    phase = phase_refusal(step)
+    if phase is not None:
+        return phase
+    blocked = guard_write_door(work_dir(essay_id))
+    if blocked is not None:
+        return blocked
+
+    clean_action = action.strip()
+    if clean_action == "create":
+        return _writing_sheet_create(
+            essay_id=essay_id,
+            step=step,
+            title=title,
+            sections=sections,
+            word_target=word_target,
+            voice_hint=voice_hint,
+            preview_fingerprint=previewFingerprint,
+        )
+    return _writing_sheet_import(
+        essay_id=essay_id,
+        step=step,
+        source_path=source_path,
+        preview_fingerprint=previewFingerprint,
+    )

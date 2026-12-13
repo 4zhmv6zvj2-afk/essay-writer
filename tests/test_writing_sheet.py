@@ -453,6 +453,25 @@ def test_write_writing_sheet_atomic_path_and_repo_write_refusal(
         )
 
 
+def test_write_writing_sheet_refuses_destination_symlink(workspace: Path, tmp_path: Path) -> None:
+    """write_writing_sheet refuses when destination writing-sheet.docx is a symlink."""
+    essay_id = "MOD1004AA-2"
+    folder = work_dir(essay_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside.docx"
+    outside.write_bytes(b"original")
+    dest = folder / WRITING_SHEET_NAME
+    dest.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="symlink"):
+        write_writing_sheet(
+            essay_id,
+            title="Symlink Target Test",
+            sections=_essay_sections()[:1],
+        )
+    assert outside.read_bytes() == b"original"
+
+
 def test_security_refuses_symlinks_oversized_and_corrupt_archives(tmp_path: Path) -> None:
     """extract_writing_sheet refuses symlinks, oversized bytes, zip bombs, and corrupt files."""
     valid_bytes = build_writing_sheet(
@@ -494,7 +513,7 @@ def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> N
             "word_target": 200,
             "bullets": [
                 "Use essay_draft_validate and Grok Bot without mentioning GPTZero or Turnitin.",
-                "Avoid ZeroGPT, Grammarly, humanizer, detector %, and ai-score phrasing.",
+                "Avoid ZeroGPT, Grammarly, humanizer, Pangram, detector %, and ai-score phrasing.",
             ],
             "facts": ["Grok Build checked /Users/alice/private/notes.txt (@S1)."],
             "sources": ["@S1"],
@@ -529,6 +548,7 @@ def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> N
         "zerogpt",
         "grammarly",
         "humanizer",
+        "pangram",
         "detector %",
         "ai-score",
         "/users/alice",

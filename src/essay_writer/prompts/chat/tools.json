@@ -330,5 +330,47 @@
     ],
     "writes": "portable sequence handoff zip or imported essay sequence",
     "description": "Essay: essay_handoff (Confirm two-step). Export or import a portable sequence handoff zip across hosts. Preview writes nothing; save writes after yes."
+  },
+  {
+    "id": "voice.profile",
+    "tool": "essay_voice_profile",
+    "confirm": "draft-then-confirm",
+    "read_only": false,
+    "requires": [
+      "action"
+    ],
+    "optional": [
+      "step",
+      "mode",
+      "preset",
+      "sample_paths",
+      "sample_text",
+      "ceiling",
+      "source_labels",
+      "previewFingerprint"
+    ],
+    "writes": "voice-profile.json in the app folder on save or clear",
+    "description": "Essay: essay_voice_profile. Read (read-only), save, or clear the student voice ceiling (preset or past-essay sample). Save and clear use Confirm two-step with previewFingerprint; preview writes nothing."
+  },
+  {
+    "id": "writing.sheet",
+    "tool": "essay_writing_sheet",
+    "confirm": "draft-then-confirm",
+    "read_only": false,
+    "requires": [
+      "essay_id",
+      "action",
+      "step"
+    ],
+    "optional": [
+      "title",
+      "sections",
+      "word_target",
+      "voice_hint",
+      "source_path",
+      "previewFingerprint"
+    ],
+    "writes": "writing-sheet.docx on create; student-outline/writing-sheet-draft.md on import",
+    "description": "Essay: essay_writing_sheet (Confirm two-step with previewFingerprint). Create a 1-page Word writing sheet for typing or Dictate, or import a completed sheet to lock student headings and prose. Preview writes nothing."
   }
 ]

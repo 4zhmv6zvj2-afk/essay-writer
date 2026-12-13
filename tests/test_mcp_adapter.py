@@ -54,6 +54,8 @@ _EXPECTED_WRITER_TOOLS = frozenset(
         "essay_project_delete",
         "essay_version_new",
         "essay_gates",
+        "essay_voice_profile",
+        "essay_writing_sheet",
         "essay_debug_export",
         "essay_debug_wipe",
     }
@@ -94,7 +96,7 @@ def _call_json(server: MCPServer, name: str, arguments: dict[str, object]) -> di
 def test_mounted_tool_names_match_spec_bare_and_prefixed():
     writer_tools = _tools()
     reviewer_tools = _review_tools()
-    assert len(writer_tools) == 25
+    assert len(writer_tools) == 27
     assert set(writer_tools) == _EXPECTED_WRITER_TOOLS
     assert len(reviewer_tools) == 1
     assert set(reviewer_tools) == _EXPECTED_REVIEWER_TOOLS
@@ -175,7 +177,7 @@ def test_canonical_underscore_tools_are_callable_end_to_end(workspace):
 
 def test_every_mounted_tool_has_a_typed_input_schema():
     tools = _tools()
-    assert len(tools) == 25
+    assert len(tools) == 27
     for name, tool in tools.items():
         schema = tool.input_schema
         assert schema.get("type") == "object", name

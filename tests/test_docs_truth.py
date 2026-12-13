@@ -338,14 +338,17 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
     assert "stage saves and Word output keep submitted sentences untouched" in contract
 
 
-def test_readme_reports_25_tools_antigravity_and_handoff() -> None:
-    """README reports 25 writer tools, links Antigravity setup, and documents essay_handoff."""
+def test_readme_reports_27_tools_antigravity_and_handoff() -> None:
+    """README reports 27 writer tools, links Antigravity setup, and documents handoff, voice profile, and writing sheet."""
     readme = _read("README.md")
-    assert "25 tools" in readme
+    assert "27 tools" in readme
+    assert "25 tools" not in readme
     assert "24 tools" not in readme
     assert "docs/antigravity-setup.md" in readme
     assert (ROOT / "docs/antigravity-setup.md").is_file()
     assert "essay_handoff" in readme
+    assert "essay_voice_profile" in readme
+    assert "essay_writing_sheet" in readme
 
 
 def test_workflow_docs_cover_handoff_and_antigravity() -> None:

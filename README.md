@@ -10,7 +10,7 @@ Essay Writer is a confirm-gated MCP server that helps students research a univer
 
 ## What this is
 
-- **One MCP server for the full essay workflow.** Its 25 tools guide a single assignment from brief to `.docx`: task analysis, research, planning, annotated bibliography, critical review, first draft, read-through, feedback, editing, Harvard referencing, final Word output, and portable sequence handoff (`essay_handoff`) between Grok Bot and Antigravity App.
+- **One MCP server for the full essay workflow.** Its 27 tools guide a single assignment from brief to `.docx`: task analysis, research, planning, annotated bibliography, critical review, student voice ceiling (`essay_voice_profile`), 1-page Microsoft Word writing sheet (`essay_writing_sheet`), first draft, read-through, feedback, editing, Harvard referencing, final Word output, and portable sequence handoff (`essay_handoff`) between Grok Bot and Antigravity App.
 - **A separate independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`. The main writer refuses to produce the Word file at stage 6 and stage 9 until that separate review returns `PASS`.
 - **Confirm-gated and local.** Saves, stage advances, and deliverable writes require a matching draft already stored on disk:
   - A stage preview writes the draft ledger (`.drafts/`), the tracking note, and the stage progress record, and the Confirm step re-derives the same argument digest and verifies the on-disk file fingerprint.

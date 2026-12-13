@@ -15,7 +15,7 @@ When a mark scheme is present, judge the highest band, the top descriptors, not 
 When that Word file also has a copy under Documents, open the copy as well. The findings note names each place that was opened. The findings Word file is the place the tool returns, in the project folder, not the stage 10 folder. When Documents is not mounted, do not invent that file.
 Out of scope
 Do not draft the essay and do not gather sources.
-Review facts, structure, citation completeness, and what the brief asks. Do not polish voice, elegance, or parallelism. Keep the student's voice and the writer's voice.
+Review facts, structure, citation completeness, and what the brief asks. Do not polish voice, elegance, or parallelism. Keep the student's voice and the writer's voice. Keep plain or second-language student English intact, and do not flag clear plain prose as weak style.
 Stop and ask if
 Do not treat e.g. or the fragment g. as a sentence copied from an opened paper without quotation marks. A full sentence copied from an opened paper without quotation marks is still refused, and nothing is recorded.
 A first refusal does not end the job, does not mark the last step done, and does not replace a good first-draft Word file. The writer may amend and request this review again. The last step stays closed while this review is still open. One refusal does not ban the run.
@@ -28,7 +28,7 @@ The findings note may also name a leftover chatbot habit, an overconfident claim
 The findings note may name a weighted section the draft does not carry, and a heading the brief does not weight. Naming either is not a score and does not fail the review by itself. Do not invent a band descriptor, a criterion, or a weight the brief or the mark scheme does not print.
 
 ## review_limit
-Review facts, structure, citation completeness, and what the brief asks. Do not polish voice, elegance, or parallelism. Keep the student's voice and the writer's voice.
+Review facts, structure, citation completeness, and what the brief asks. Do not polish voice, elegance, or parallelism. Keep the student's voice and the writer's voice. Keep plain or second-language student English intact, and do not flag clear plain prose as weak style.
 
 ## north_star
 Overall judgement
