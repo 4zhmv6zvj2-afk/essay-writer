@@ -468,7 +468,7 @@ def real_4a_bibliography(essay_id: str) -> bool:
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
-    from essay_writer.citations.not_in_sources import read_gathered_text
+    from essay_writer.citations.cite_open import read_gathered_text
 
     texts: dict[str, str] = {}
     for source in sources:

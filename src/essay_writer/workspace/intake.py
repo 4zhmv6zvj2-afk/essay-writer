@@ -466,7 +466,7 @@ def _extract_brief_text(path: Path) -> str:
             data = path.read_bytes()
         except OSError:
             return ""
-        pages = cite_open._page_texts(data)
+        pages = cite_open.extract_pdf_pages(data)
         cleaned = [page.replace("\r\n", "\n").replace("\r", "\n").strip() for page in pages]
         return "\n\n".join(page for page in cleaned if page)
     return ""

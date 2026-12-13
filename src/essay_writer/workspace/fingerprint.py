@@ -21,3 +21,9 @@ def file_sha256(path: Any) -> str:
         while chunk := handle.read(65536):
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def file_stat_stamp(path: Any) -> tuple[int, int]:
+    """Return ``(mtime_ns, size)`` for sidecar cache freshness checks."""
+    stat = path.stat()
+    return stat.st_mtime_ns, stat.st_size

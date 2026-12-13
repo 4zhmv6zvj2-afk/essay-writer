@@ -9,7 +9,7 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.citations import cite_open
-from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.word.gates import unquoted_exact
 
 # Pre-built AES-128 (ISO 32000-1 V=4/R=4) owner-locked PDF with an empty user password
@@ -421,13 +421,13 @@ def test_page_and_char_caps_and_corrupted_bytes_are_bounded(tmp_path: Path, monk
     )
 
     monkeypatch.setattr(cite_open, "MAX_PDF_PAGES", 3)
-    pages = cite_open._page_texts(pdf_path.read_bytes())
+    pages = cite_open.extract_pdf_pages(pdf_path.read_bytes())
     assert len(pages) == 3
     assert "Page 3" in pages[2]
 
     monkeypatch.setattr(cite_open, "MAX_PDF_PAGES", 512)
     monkeypatch.setattr(cite_open, "MAX_DOC_TEXT_CHARS", 25)
-    capped_pages = cite_open._page_texts(pdf_path.read_bytes())
+    capped_pages = cite_open.extract_pdf_pages(pdf_path.read_bytes())
     assert sum(len(page) for page in capped_pages) <= 25
 
     corrupt_path = tmp_path / "corrupt.pdf"
