@@ -22,8 +22,8 @@ RELEASE = WORKFLOWS / "release.yml"
 REPRODUCE = WORKFLOWS / "reproduce.yml"
 
 PINNED_RUNNER = "ubuntu-24.04"
-COSIGN_RELEASE = "v3.1.4"
-COSIGN_INSTALLER_ACTION = "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
+COSIGN_RELEASE = "v3.1.5"
+COSIGN_INSTALLER_ACTION = "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"
 CERTIFICATE_IDENTITY = (
     "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main"
 )
