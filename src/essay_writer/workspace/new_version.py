@@ -137,9 +137,14 @@ def _park_finals(folder: Path) -> list[str]:
             continue
         dest = reference / path.name
         refuse_repo_write(dest)
-        if dest.exists():
+        if dest.exists() or dest.is_symlink():
             dest = reference / f"{path.stem}-earlier{path.suffix}"
             refuse_repo_write(dest)
+            number = 2
+            while dest.exists() or dest.is_symlink():
+                dest = reference / f"{path.stem}-earlier-{number}{path.suffix}"
+                refuse_repo_write(dest)
+                number += 1
         reference.mkdir(parents=True, exist_ok=True)
         os.replace(path, dest)
         parked.append(dest.name)
@@ -485,6 +490,21 @@ def apply_cloned_start_stage(
     for rel, text in kept_notes.items():
         replace_text(folder / rel, text, mkdir=True)
     write_cloned_pointer(folder, module, child, start_stage, carried)
+    existing_roll = read_roll_record(folder)
+    if isinstance(existing_roll, dict) and isinstance(existing_roll.get("inherited_locks"), list):
+        carried_set = frozenset(carried)
+        remaining = [
+            row
+            for row in existing_roll["inherited_locks"]
+            if not (isinstance(row, dict) and row.get("stage") in carried_set)
+        ]
+        if len(remaining) != len(existing_roll["inherited_locks"]):
+            updated_roll = dict(existing_roll)
+            if remaining:
+                updated_roll["inherited_locks"] = remaining
+            else:
+                updated_roll.pop("inherited_locks", None)
+            write_roll_record(folder, updated_roll)
     if review_drafts:
         review_dir = folder / ".drafts" / "essay_review"
         for name, text in review_drafts.items():

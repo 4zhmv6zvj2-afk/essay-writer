@@ -9,6 +9,7 @@ and no handoff folder is configured.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Any
@@ -422,6 +423,9 @@ def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
 def _pack_from_citation_fields(
     essay_id: str,
     source: Path,
+    *,
+    document: Any | None = None,
+    reference_lines: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str], str] | None:
     """Recover an essay pack through ``read_citation_fields``."""
     from essay_writer.word.docx_primitives import (
@@ -432,10 +436,11 @@ def _pack_from_citation_fields(
     )
     from essay_writer.word.word import read_citation_fields
 
-    try:
-        document = open_docx_safe(source)
-    except DOCX_OPEN_ERRORS:
-        return None
+    if document is None:
+        try:
+            document = open_docx_safe(source)
+        except DOCX_OPEN_ERRORS:
+            return None
     style_names = docx_style_names(document)
     saved_sources = _saved_sources_for_citation_fields(essay_id)
     field_read = read_citation_fields(document, saved_sources)
@@ -462,11 +467,15 @@ def _pack_from_citation_fields(
             if not copied.get("id"):
                 copied["id"] = canon
             matched_sources.append(copied)
-    reference_lines = _reference_lines_from_docx(document)
+    ref_lines = (
+        list(reference_lines)
+        if reference_lines is not None
+        else _reference_lines_from_docx(document)
+    )
     pack["recovered_from_docx"] = True
     pack["sources"] = matched_sources
-    if reference_lines:
-        pack["references_markdown"] = "\n".join(reference_lines)
+    if ref_lines:
+        pack["references_markdown"] = "\n".join(ref_lines)
     pack = word_pack(essay_id, pack)
     if _host_accepted_length(essay_id):
         pack["word_count_acknowledged"] = True
@@ -515,7 +524,8 @@ def copy_final_word(
             "reason": "missing-source",
         }
     folder = work_dir(essay_id)
-    digest = file_sha256(source_path)
+    data = source_path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
     if digest not in stored_review_word_hashes(folder):
         return {
             "ok": False,
@@ -539,7 +549,6 @@ def copy_final_word(
         destinations.append(student_final)
     for dest in destinations:
         refuse_repo_write(dest)
-    data = source_path.read_bytes()
     for dest in destinations:
         dest.parent.mkdir(parents=True, exist_ok=True)
         replace_bytes(dest, data)
@@ -657,14 +666,25 @@ def _stage10_pack_sha(pack: dict[str, Any]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _remember_stage10(source: Path, pack: dict[str, Any], body: dict[str, Any]) -> None:
+def _remember_stage10(
+    source: Path,
+    pack: dict[str, Any],
+    body: dict[str, Any],
+    *,
+    source_sha256: str | None = None,
+) -> None:
     import json
 
     from essay_writer.workspace.fingerprint import file_sha256
 
+    digest = (
+        source_sha256
+        if isinstance(source_sha256, str) and source_sha256
+        else (file_sha256(source) if source.is_file() else "")
+    )
     record = {
         "pack_sha256": _stage10_pack_sha(pack),
-        "source_sha256": file_sha256(source) if source.is_file() else "",
+        "source_sha256": digest,
         "copied": body.get("copied") is True,
         "place": body.get("place") or "",
         "comments_place": body.get("comments_place") or "",
@@ -677,7 +697,11 @@ def _remember_stage10(source: Path, pack: dict[str, Any], body: dict[str, Any]) 
 
 
 def _reuse_stage10(
-    source: Path, pack: dict[str, Any], body: dict[str, Any]
+    source: Path,
+    pack: dict[str, Any],
+    body: dict[str, Any],
+    *,
+    source_sha256: str | None = None,
 ) -> dict[str, Any] | None:
     """Return the previous stage 10 result when this pack was already written.
 
@@ -696,9 +720,12 @@ def _reuse_stage10(
         return None
     recorded_source = record.get("source_sha256")
     if isinstance(recorded_source, str) and recorded_source:
-        from essay_writer.workspace.fingerprint import file_sha256
+        actual_sha = source_sha256
+        if not (isinstance(actual_sha, str) and actual_sha):
+            from essay_writer.workspace.fingerprint import file_sha256
 
-        if file_sha256(source) != recorded_source:
+            actual_sha = file_sha256(source)
+        if actual_sha != recorded_source:
             return None
     if record.get("sequence_written") is not True:
         return None
@@ -750,10 +777,28 @@ def _stage10_body(
     }
 
 
+def _read_stage10_source(source: Path) -> tuple[Any | None, list[str], str]:
+    """Open an unmodified sequence Word file once for reference lines and sha256."""
+    if not source.is_file():
+        return None, [], ""
+    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    source_sha256 = file_sha256(source)
+    try:
+        document = open_docx_safe(source)
+    except DOCX_OPEN_ERRORS:
+        return None, [], source_sha256
+    return document, _reference_lines_from_docx(document), source_sha256
+
+
 def _load_stage10_pack(
     essay_id: str,
     source: Path,
     body: dict[str, Any],
+    *,
+    source_doc: Any | None = None,
+    source_ref_lines: list[str] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str, int]:
     """Finish reads the saved draft when it is present, otherwise the working Word file.
 
@@ -768,9 +813,18 @@ def _load_stage10_pack(
             saved_pack = None
     pack_path = "saved_pack" if saved_pack is not None else "missing"
     pack = saved_pack
-    existing_ref_lines = _reference_lines_in_docx(source) if source.is_file() else 0
+    existing_ref_lines = (
+        len(source_ref_lines)
+        if source_ref_lines is not None
+        else (_reference_lines_in_docx(source) if source.is_file() else 0)
+    )
     if pack is None and source.is_file():
-        field_recovery = _pack_from_citation_fields(essay_id, source)
+        field_recovery = _pack_from_citation_fields(
+            essay_id,
+            source,
+            document=source_doc,
+            reference_lines=source_ref_lines,
+        )
         if field_recovery is not None:
             pack, plain_citations, unmatched_fields, pack_path = field_recovery
             body["plain_citations"] = plain_citations
@@ -962,6 +1016,8 @@ def _stage10_manifest(
     pack_path: str,
     saved_pack_state: str,
     existing_ref_lines: int,
+    source_ref_lines: list[str] | None = None,
+    source_sha256: str = "",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
     from essay_writer.word.word import word_manifest
@@ -1007,20 +1063,30 @@ def _stage10_manifest(
             "refs_count": refs_count,
             "sources_count": sources_count,
             "cover": cover,
+            "source_ref_lines": source_ref_lines,
+            "source_sha256": source_sha256,
         },
         None,
     )
 
 
-def _docx_reference_words(source: Path, *, exclude_citations: bool) -> int:
+def _docx_reference_words(
+    source: Path,
+    *,
+    exclude_citations: bool,
+    reference_lines: list[str] | None = None,
+) -> int:
     """Count words printed in the existing sequence Word file's References section."""
-    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    if reference_lines is not None:
+        lines = reference_lines
+    else:
+        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
-    try:
-        document = open_docx_safe(source)
-    except DOCX_OPEN_ERRORS:
-        return 0
-    lines = _reference_lines_from_docx(document)
+        try:
+            document = open_docx_safe(source)
+        except DOCX_OPEN_ERRORS:
+            return 0
+        lines = _reference_lines_from_docx(document)
     if not lines:
         return 0
     return essay_textutil.count_words("\n".join(lines), exclude_citations=exclude_citations)
@@ -1031,6 +1097,8 @@ def _recovered_word_count_reason(
     source: Path,
     pack: dict[str, Any],
     report: dict[str, Any],
+    *,
+    reference_lines: list[str] | None = None,
 ) -> str | None:
     """Word-count stop for a pack recovered from source, including its reference-line words."""
     raw_count = report.get("word_count")
@@ -1045,7 +1113,11 @@ def _recovered_word_count_reason(
 
     rules = essay_brief_checks.word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
-    total = counted + _docx_reference_words(source, exclude_citations=exclude_cites)
+    total = counted + _docx_reference_words(
+        source,
+        exclude_citations=exclude_cites,
+        reference_lines=reference_lines,
+    )
     verdict = evaluate_word_band(
         {"min": low, "max": high, "exclude_in_text_citations": exclude_cites},
         counted=total,
@@ -1081,11 +1153,14 @@ def _stage10_gate(
         body["reason"] = f"The saved draft belongs to {pack_id.strip()}, not {essay_id}."
         return None, body
     pack["essay_id"] = essay_id
+    prepared["pack"] = pack
     report = prepared["report"]
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
     sources_count = prepared["sources_count"]
     cover = prepared["cover"]
+    source_ref_lines = prepared.get("source_ref_lines")
+    source_sha256 = prepared.get("source_sha256")
     blocked = word_contract_refusal(essay_id, pack, report)
     if blocked:
         body["ok"] = False
@@ -1111,7 +1186,13 @@ def _stage10_gate(
             "read_citation_fields",
             "read_paragraphs",
         }:
-            reason = _recovered_word_count_reason(essay_id, source, pack, report)
+            reason = _recovered_word_count_reason(
+                essay_id,
+                source,
+                pack,
+                report,
+                reference_lines=source_ref_lines if isinstance(source_ref_lines, list) else None,
+            )
         else:
             blockers = report.get("blockers")
             if isinstance(blockers, list):
@@ -1139,11 +1220,9 @@ def _stage10_gate(
             return None, body
     from essay_writer.word.reference_gates import stage10_reference_block
 
-    checked_pack = dict(pack)
-    checked_pack["essay_id"] = essay_id
     blocked_refs = stage10_reference_block(
         report.get("sources") or [],
-        checked_pack,
+        pack,
         list(report.get("sections") or []),
         essay_id=essay_id,
     )
@@ -1164,7 +1243,12 @@ def _stage10_gate(
             reason=str(blocked_refs.get("reason") or ""),
         )
         return None, body
-    reused = _reuse_stage10(source, pack, body)
+    reused = _reuse_stage10(
+        source,
+        pack,
+        body,
+        source_sha256=source_sha256 if isinstance(source_sha256, str) else None,
+    )
     if reused is not None:
         return None, reused
     return prepared, None
@@ -1205,20 +1289,7 @@ def _write_stage10_sequence(
     """
     from essay_writer.word.word import empty_footer_refusal
 
-    pack = dict(prepared["pack"])
-    pack_id = pack.get("essay_id")
-    if (
-        isinstance(pack_id, str)
-        and pack_id.strip()
-        and pack_id.strip() not in {essay_id, module_code(essay_id)}
-    ):
-        body["ok"] = False
-        body["copied"] = False
-        body["sequence_written"] = False
-        body["refused"] = "cross-essay"
-        body["reason"] = f"The saved draft belongs to {pack_id.strip()}, not {essay_id}."
-        return None, body
-    pack["essay_id"] = essay_id
+    pack = prepared["pack"]
     report = prepared["report"]
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
@@ -1249,7 +1320,13 @@ def _write_stage10_sequence(
             refused=str(empty.get("refused") or "footer"),
             reason=str(empty.get("reason") or ""),
         )
-    if _reference_lines_in_docx(source) == 0:
+    cached_ref_lines = prepared.get("source_ref_lines")
+    ref_line_count = (
+        len(cached_ref_lines)
+        if isinstance(cached_ref_lines, list)
+        else _reference_lines_in_docx(source)
+    )
+    if ref_line_count == 0:
         reason = (
             "The References section has no entries. Add reference lines before this step can close."
         )
@@ -1427,9 +1504,11 @@ def _remember_stage10_result(
     source: Path,
     pack: dict[str, Any],
     body: dict[str, Any],
+    *,
+    source_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Record the delivered pack, then point the ML event log at the new file."""
-    _remember_stage10(source, pack, body)
+    _remember_stage10(source, pack, body, source_sha256=source_sha256)
     from essay_writer.diagnostics.operator_event import note_stage10_sha
 
     note_stage10_sha(essay_id)
@@ -1462,10 +1541,13 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         body["sequence_written"] = False
         body["reason"] = waiting
         return body
+    source_doc, source_ref_lines, source_sha256 = _read_stage10_source(source)
     pack, pack_path, saved_pack_state, existing_ref_lines = _load_stage10_pack(
         essay_id,
         source,
         body,
+        source_doc=source_doc,
+        source_ref_lines=source_ref_lines,
     )
     if pack is None:
         drafted = _pack_from_saved_draft(essay_id)
@@ -1486,6 +1568,8 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         pack_path=pack_path,
         saved_pack_state=saved_pack_state,
         existing_ref_lines=existing_ref_lines,
+        source_ref_lines=source_ref_lines,
+        source_sha256=source_sha256,
     )
     if prepared is None:
         if stopped is None:
@@ -1521,7 +1605,13 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         documents=documents,
     )
     if body.get("ok") is True and body.get("sequence_written") is True:
-        return _remember_stage10_result(essay_id, source, written["pack"], body)
+        return _remember_stage10_result(
+            essay_id,
+            source,
+            written["pack"],
+            body,
+            source_sha256=source_sha256,
+        )
     return body
 
 

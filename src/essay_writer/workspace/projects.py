@@ -1636,44 +1636,84 @@ def essay_project_delete(
     return speak(body)
 
 
-def _rewrite(value: Any, old: str, new: str) -> Any:
+def _replace_tokens(text: str, replacements: list[tuple[str, str]]) -> str:
+    updated = text
+    for old, new in replacements:
+        updated = _replace_token(updated, old, new)
+    return updated
+
+
+def _rewrite_value(value: Any, replacements: list[tuple[str, str]]) -> Any:
     if isinstance(value, str):
-        return _replace_token(value, old, new)
+        return _replace_tokens(value, replacements)
     if isinstance(value, list):
-        return [_rewrite(item, old, new) for item in value]
+        return [_rewrite_value(item, replacements) for item in value]
     if isinstance(value, dict):
-        return {key: _rewrite(item, old, new) for key, item in value.items()}
+        return {
+            (_replace_tokens(key, replacements) if isinstance(key, str) else key): _rewrite_value(
+                item, replacements
+            )
+            for key, item in value.items()
+        }
     return value
 
 
-def _rewrite_tree(root: Path, old: str, new: str) -> None:
-    if not root.is_dir():
+def _rewrite(value: Any, old: str, new: str) -> Any:
+    return _rewrite_value(value, [(old, new)])
+
+
+def _rewrite_tree(
+    root: Path,
+    old: str | list[tuple[str, str]],
+    new: str = "",
+) -> None:
+    """Rewrite sequence id and version path tokens across JSON, text, docx, and filenames in one pass."""
+    replacements = old if isinstance(old, list) else [(old, new)]
+    if not root.is_dir() or not replacements:
         return
     text_suffixes = {".md", ".txt", ".csv", ".html", ".htm"}
-    files = [path for path in root.rglob("*") if path.is_file()]
+    files = [path for path in root.rglob("*") if not path.is_symlink() and path.is_file()]
     for path in files:
         suffix = path.suffix.lower()
         if suffix == ".json":
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                text = _replace_token(path.read_text(encoding="utf-8"), old, new)
-                replace_text(path, text)
-            else:
-                replace_text(
-                    path,
-                    json.dumps(_rewrite(data, old, new), indent=2, ensure_ascii=False) + "\n",
-                )
+                raw_text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                raw_text = None
+            if raw_text is not None:
+                try:
+                    data = json.loads(raw_text)
+                except json.JSONDecodeError:
+                    updated_raw = _replace_tokens(raw_text, replacements)
+                    if updated_raw != raw_text:
+                        replace_text(path, updated_raw)
+                else:
+                    rewritten = _rewrite_value(data, replacements)
+                    if rewritten != data:
+                        replace_text(
+                            path,
+                            json.dumps(rewritten, indent=2, ensure_ascii=False) + "\n",
+                        )
         elif suffix in text_suffixes:
-            text = path.read_text(encoding="utf-8")
-            updated = _replace_token(text, old, new)
-            if updated != text:
-                replace_text(path, updated)
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+            if text is not None:
+                updated = _replace_tokens(text, replacements)
+                if updated != text:
+                    replace_text(path, updated)
         elif suffix == ".docx":
-            rewrite_docx_token(path, old, new)
-        renamed = _replace_token(path.name, old, new)
+            for src_tok, dst_tok in replacements:
+                rewrite_docx_token(path, src_tok, dst_tok)
+        renamed = _replace_tokens(path.name, replacements)
         if renamed != path.name:
             path.rename(path.with_name(renamed))
+
+
+def rewrite_sequence_tree(root: Path, replacements: list[tuple[str, str]]) -> None:
+    """Public alias for single-pass sequence tree token rewriting."""
+    _rewrite_tree(root, replacements)
 
 
 class SequenceCloneError(Exception):
@@ -1892,13 +1932,13 @@ def clone_sequence(
                 )
         else:
             staging.mkdir(parents=True)
-        _rewrite_tree(staging, old, new)
-        _rewrite_tree(staging, f"versions/{parent}", f"versions/{child}")
+        replacements = [(old, new), (f"versions/{parent}", f"versions/{child}")]
+        _rewrite_tree(staging, replacements)
         copy_kb1 = kb1_source.is_dir() and not kb1_target.exists()
         if copy_kb1:
             kb1_target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(kb1_source, kb1_staging)
-            _rewrite_tree(kb1_staging, old, new)
+            _rewrite_tree(kb1_staging, replacements)
 
         kept_notes: dict[str, str] = {}
         carried_eqr: dict[str, Any] = {}
@@ -1923,7 +1963,7 @@ def clone_sequence(
             start_stage=start_stage,
             carried_eqr=carried_eqr or None,
         )
-        snapshot_inherited_locks(staging, old)
+        snapshot_inherited_locks(staging, old, start_stage=start_stage)
         init_cloned_sequence_pointer(staging)
         if start_stage != "1":
             apply_cloned_start_stage(

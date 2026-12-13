@@ -263,18 +263,18 @@ def note_edits(
         return _stage7_block(NEED_ANSWERS)
     no_change = answers_mean_no_change(answers) or answers_mean_skip(answers)
     kept = edited if isinstance(edited, str) else ""
-    if not kept.strip():
-        if no_change:
-            # Nothing new was written. Keep the stage 6 draft that is already there.
-            kept = draft_text(essay_id)
-        else:
-            return _stage7_block(NEED_EDIT)
+    if not kept.strip() and not no_change:
+        return _stage7_block(NEED_EDIT)
     if web_check is None and no_change:
         # "No changes" is the light check: currency and tone already stand.
         web_check = {"currency": True, "tone": True, "clarity": True}
     if not web_check_ready(web_check):
         return _stage7_block(NEED_CHECK)
-    delta = claim_delta(draft_text(essay_id), kept)
+    existing_draft = draft_text(essay_id)
+    if not kept.strip():
+        # Nothing new was written. Keep the stage 6 draft that is already there.
+        kept = existing_draft
+    delta = claim_delta(existing_draft, kept)
     record["edited"] = True
     record["answers"] = answers.strip()
     record["delta"] = delta
@@ -292,7 +292,7 @@ def note_edits(
         "edited": kept,
         "webCheck": web_check,
         "questions": record.get("questions") or [],
-        "draft_read": bool(draft_text(essay_id)),
+        "draft_read": bool(existing_draft),
         "file_work": "chat",
         "delta": delta,
     }

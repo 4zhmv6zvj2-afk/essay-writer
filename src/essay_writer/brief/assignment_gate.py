@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from essay_writer.brief import brief_io as _brief_io
@@ -59,22 +62,10 @@ from essay_writer.citations.textutil import (
     word_band_from_brief_text,
 )
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.paths import essay_dir, module_code, workspace_root
+from essay_writer.workspace.paths import SCHEME_NAMES, essay_dir, module_code, workspace_root
 from essay_writer.workspace.state import load_state
 
-_SCHEME_NAMES = (
-    "mark-scheme.md",
-    "mark-scheme.txt",
-    "mark-scheme.docx",
-    "marking-guideline.md",
-    "marking-guideline.txt",
-    "marking-guideline.docx",
-    "rubric.md",
-    "rubric.txt",
-    "rubric.docx",
-    "marking-table.md",
-    "marking-table.txt",
-)
+_SCHEME_NAMES = SCHEME_NAMES
 _SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
 _WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
 _TABLE_HEADING = re.compile(
@@ -810,8 +801,41 @@ def _line_is_ambiguous_format(line: str) -> bool:
     return False
 
 
+def _read_regular_utf8_nofollow(path: Path) -> str:
+    """Read a regular non-symlink UTF-8 file using O_NOFOLLOW; return '' on symlink or error."""
+    if path.is_symlink() or path.parent.is_symlink():
+        return ""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return ""
+    chunks: list[bytes] = []
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return ""
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+    try:
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+
+
 def extract_marking_table(essay_id: str) -> str:
-    """Copy a brief-only mark table to marking-table.md. Return that copy."""
+    """Copy a brief-only mark table to marking-table.md. Return that copy.
+
+    Refuses symlinks so a symlinked ``marking-table.md`` (or parent folder) is
+    never read or overwritten.
+    """
     from essay_writer.workspace.durable import refuse_repo_write, replace_text
 
     span = marking_table_span(_brief_io.module_brief_text(essay_id))
@@ -819,10 +843,12 @@ def extract_marking_table(essay_id: str) -> str:
         return ""
     folder = essay_dir(module_code(essay_id))
     path = folder / "marking-table.md"
+    if folder.is_symlink() or path.is_symlink():
+        return ""
+    refuse_repo_write(path)
     if not path.is_file():
-        refuse_repo_write(path)
         replace_text(path, span, mkdir=True)
-    return path.read_text(encoding="utf-8")
+    return _read_regular_utf8_nofollow(path)
 
 
 def top_column_quote(scheme: str, label: str) -> str:
@@ -1218,7 +1244,7 @@ def covers_words(text: str, words: list[str]) -> bool:
 
 
 def mark_scheme_text(essay_id: str) -> str:
-    """Mark scheme file, a scheme section, or a table copied out of the brief."""
+    """Mark scheme file, a scheme section, or a table extracted in memory from the brief."""
     filed = _scheme_file(essay_id)
     if filed:
         return filed
@@ -1226,8 +1252,7 @@ def mark_scheme_text(essay_id: str) -> str:
     inline = _scheme_in_brief(brief)
     if inline:
         return inline
-
-    return extract_marking_table(essay_id)
+    return marking_table_span(brief)
 
 
 def assignment_requirements(essay_id: str) -> dict[str, Any]:

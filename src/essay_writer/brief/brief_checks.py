@@ -201,8 +201,35 @@ _GENERAL = re.compile(
 )
 _SIMULATION = re.compile(r"(?i)\bsimulation events?\b|\bsimulation\b")
 _GROUP = re.compile(r"(?i)\bgroup (?:assessment|coursework|project|report|assignment)\b")
-_INDIVIDUAL = re.compile(r"(?i)\bindividual\b")
+_INDIVIDUAL_WORK = re.compile(
+    r"(?i)(?:"
+    r"\bindividual\s+(?:assessment|coursework|project|report|essay|assignment|submission|work|piece|diary)\b"
+    r"|\b(?:is|are)\s+(?:also\s+)?(?:an?\s+)?individual(?:\s*[.,;!?]|\s*$)"
+    r"|\b(?:assessed|marked|submitted|completed|written)\s+individually\b"
+    r")"
+)
+_HARVARD_APA_SLASH = re.compile(r"(?i)\b(?:harvard\s*/\s*apa|apa\s*/\s*harvard)\b")
 _HARVARD_APA = re.compile(r"(?i)harvard\s*/\s*apa|\bharvard\b.*\bapa\b|\bapa\b.*\bharvard\b")
+_NEG_APA = re.compile(
+    r"(?i)(?:"
+    r"\b(?:not|no|never|avoid|without|rather\s+than|instead\s+of|do\s+not\s+use|don['’]t\s+use)\s+"
+    r"(?:use\s+)?apa\b"
+    r"|\bapa\s+(?:is\s+not|must\s+not|should\s+not|not\s+(?:accepted|allowed|permitted|used))\b"
+    r")"
+)
+_NEG_HARVARD = re.compile(
+    r"(?i)(?:"
+    r"\b(?:not|no|never|avoid|without|rather\s+than|instead\s+of|do\s+not\s+use|don['’]t\s+use)\s+"
+    r"(?:use\s+)?harvard\b"
+    r"|\bharvard\s+(?:is\s+not|must\s+not|should\s+not|not\s+(?:accepted|allowed|permitted|used))\b"
+    r")"
+)
+_TOTAL_100 = re.compile(
+    r"(?i)(?:"
+    r"\|\s*(?:total|overall|sum)\b[^|\n]*\|\s*100\s*%\s*\|?"
+    r"|\b(?:total|overall|sum)\s*(?:\||:|=|-|is|of)?\s*100\s*%"
+    r")"
+)
 _COUNTED = re.compile(r"(\d{2,5})\s*(?:words?\b)?")
 _RANGE_FOLLOWS = re.compile(r"^\s*(?:[-–—]|to\s+\d)")
 
@@ -444,17 +471,33 @@ def section_budget_issues(
     return rows, issues
 
 
+def _has_harvard_apa_clash(text: str) -> bool:
+    """True when the brief positively asks for both Harvard and APA without excluding one."""
+    if _HARVARD_APA_SLASH.search(text):
+        return True
+    for line in text.splitlines():
+        if _HARVARD_APA.search(line) is None:
+            continue
+        neg_apa = _NEG_APA.search(line) is not None
+        neg_harvard = _NEG_HARVARD.search(line) is not None
+        if neg_apa != neg_harvard:
+            continue
+        return True
+    return False
+
+
 def brief_contradictions(text: str) -> list[str]:
     """Contradictions the brief states. The safe default is not chosen from the clash."""
     if not isinstance(text, str) or not text.strip():
         return []
     found: list[str] = []
-    if _GROUP.search(text) and _INDIVIDUAL.search(text):
+    if _GROUP.search(text) and _INDIVIDUAL_WORK.search(text):
         found.append("The brief says the work is both a group assessment and individual.")
     without_band_ranges = re.sub(r"\b\d{1,3}\s*[-–—]\s*100\s*%", " ", text)
-    if "50%" in without_band_ranges and "100%" in without_band_ranges:
+    without_totals = _TOTAL_100.sub(" ", without_band_ranges)
+    if re.search(r"(?<!\d)50\s*%", without_totals) and re.search(r"(?<!\d)100\s*%", without_totals):
         found.append("The brief states both 50% and 100%.")
-    if _HARVARD_APA.search(text):
+    if _has_harvard_apa_clash(text):
         found.append('The brief names both Harvard and APA ("Harvard/APA" when written that way).')
     outcomes = re.search(
         r"(?is)learning outcomes?\s*:?\s*(.+?)(?:\n\s*\n|rubric\b|section budgets?\b|$)",
