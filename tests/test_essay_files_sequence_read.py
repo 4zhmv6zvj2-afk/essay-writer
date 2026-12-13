@@ -135,3 +135,79 @@ def test_sequence_read_refuses_internal_files_escapes_symlinks_and_module_ids(
     assert in_sym["ok"] is False
     assert in_sym["refused"] == "files"
     assert in_sym.get("next")
+
+
+def test_essay_files_list_to_read_locator_roundtrip_and_containment(workspace: Path) -> None:
+    """Locators returned by essay_files(list) round-trip into essay_files(read) without relaxing containment."""
+    seq1 = open_sequence(MODULE)
+    vdir1 = _plant_sequence_artifacts(seq1)
+    upload_dir = workspace / "uploads" / MODULE
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    (upload_dir / "paper.md").write_text("Uploaded paper note.", encoding="utf-8")
+    brief_path = workspace / "Essay-writer" / MODULE / "brief.md"
+    brief_path.write_text("# Brief\nWrite 1000 words.", encoding="utf-8")
+
+    # 1. Sequence list -> read roundtrip using both name=locator and locator=locator.
+    seq_listed = essay_originals(seq1, action="list", kind="sequence")
+    assert seq_listed["ok"] is True
+    for item in seq_listed["sequence_files"]:
+        loc = item["locator"]
+        assert loc.startswith(f"Essay-writer/{MODULE}/versions/1/")
+        by_name = essay_originals(seq1, action="read", name=loc, kind="sequence")
+        assert by_name["ok"] is True, (loc, by_name)
+        assert by_name["locator"] == loc
+        by_locator = essay_originals(seq1, action="read", locator=loc, kind="sequence")
+        assert by_locator["ok"] is True, (loc, by_locator)
+        assert by_locator["text"] == by_name["text"]
+
+    # 2. Upload and brief list -> read roundtrip using both name=locator and locator=locator.
+    listed = essay_originals(seq1, action="list")
+    assert listed["ok"] is True
+    up_item = next(item for item in listed["uploads"] if item["name"] == "paper.md")
+    assert up_item["locator"] == f"uploads/{MODULE}/paper.md"
+    up_by_name = essay_originals(seq1, action="read", name=up_item["locator"], kind="upload")
+    assert up_by_name["ok"] is True and "Uploaded paper note." in str(up_by_name["text"])
+    up_by_loc = essay_originals(seq1, action="read", locator=up_item["locator"], kind="upload")
+    assert up_by_loc["ok"] is True and up_by_loc["text"] == up_by_name["text"]
+
+    brief_item = next(item for item in listed["brief"] if item["name"] == "brief.md")
+    brief_by_loc = essay_originals(seq1, action="read", locator=brief_item["locator"], kind="brief")
+    assert brief_by_loc["ok"] is True and "Write 1000 words." in str(brief_by_loc["text"])
+
+    # 3. Cross-module, cross-sequence, traversal, disallowed file, and symlink refusals hold.
+    for bad_seq_loc in (
+        f"Essay-writer/{MODULE}/versions/2/sources.json",
+        "Essay-writer/MOD9999/versions/1/sources.json",
+        f"Essay-writer/{MODULE}/versions/1/state.json",
+        f"Essay-writer/{MODULE}/versions/1/../../state.json",
+    ):
+        res = essay_originals(seq1, action="read", locator=bad_seq_loc, kind="sequence")
+        assert res["ok"] is False, (bad_seq_loc, res)
+
+    for bad_up_loc in (
+        "uploads/MOD9999/paper.md",
+        f"uploads/{MODULE}/../MOD9999/paper.md",
+    ):
+        res = essay_originals(seq1, action="read", locator=bad_up_loc, kind="upload")
+        assert res["ok"] is False, (bad_up_loc, res)
+        assert res["refused"] == "cross-essay"
+
+    outside = workspace / "outside-secret.md"
+    outside.write_text("secret", encoding="utf-8")
+    (vdir1 / "tracking" / "8.md").symlink_to(outside)
+    sym_seq = essay_originals(
+        seq1,
+        action="read",
+        locator=f"Essay-writer/{MODULE}/versions/1/tracking/8.md",
+        kind="sequence",
+    )
+    assert sym_seq["ok"] is False
+
+    (upload_dir / "sym.md").symlink_to(outside)
+    sym_up = essay_originals(
+        seq1,
+        action="read",
+        locator=f"uploads/{MODULE}/sym.md",
+        kind="upload",
+    )
+    assert sym_up["ok"] is False
