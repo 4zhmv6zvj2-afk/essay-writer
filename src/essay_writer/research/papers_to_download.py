@@ -226,9 +226,9 @@ def _question_text(essay_id: str) -> str:
 
 def _plan_text(essay_id: str) -> str:
     """The saved stage 3 plan. A draft note is not a saved plan."""
-    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.stages.stage_state import saved_note_look
 
-    return (note_look(essay_id, "3", final_only=True) or "").strip()
+    return (saved_note_look(essay_id, "3") or "").strip()
 
 
 def _argument_overlap(work: dict[str, Any], question: str, plan: str) -> int:

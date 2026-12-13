@@ -907,7 +907,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.stages.stage_state import _pointer_path, blank_pointer, note_path
+    from essay_writer.stages.stage_state import blank_pointer, note_path, pointer_path
     from essay_writer.word.word import write_first_draft_word
 
     seq, _srcs = _setup_pack_seq(
@@ -997,7 +997,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
     )
     pointer = blank_pointer()
     pointer["saved"] = ["5"]
-    _pointer_path(seq).write_text(json.dumps(pointer), encoding="utf-8")
+    pointer_path(seq).write_text(json.dumps(pointer), encoding="utf-8")
     written = write_first_draft_word(seq)
     assert written["wrote"] is True, written
     assert written["counted_words"] == 18

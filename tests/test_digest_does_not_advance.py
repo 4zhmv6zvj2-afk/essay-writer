@@ -13,7 +13,7 @@ from essay_writer.brief.assignment_gate import north_star_gate
 from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stages import stage_run
+from essay_writer.stages import stage_state
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
@@ -22,7 +22,7 @@ from essay_writer.stages.stage_llm import (
     stage_uses_confirm_card,
 )
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.stages.stage_state import _commit_pointer, load_pointer
+from essay_writer.stages.stage_state import commit_pointer, load_pointer
 from essay_writer.word.draft_from_review import argument_blockers, notes_shaped
 from essay_writer.workspace.paths import essay_dir, work_dir
 
@@ -275,7 +275,7 @@ def test_stage5_store_keeps_the_room_grant(workspace):
     granted = dict(pointer)
     granted["room_grant"] = "6"
     granted["room_lock"] = False
-    assert _commit_pointer(seq, pointer, granted) is not None
+    assert commit_pointer(seq, pointer, granted) is not None
     done = essay_stage(seq, "5", "preview", _ready(seq))
     assert done["stored"] is True, done
     assert done["current"] == "6"
@@ -296,10 +296,10 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
     def lose_the_save(essay_id, base, proposed, *, note=None, note_text=None):
         fresh = load_pointer(essay_id)
         if fresh.get("revision") == base.get("revision"):
-            _commit_pointer(essay_id, fresh, dict(fresh))
-        return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
+            commit_pointer(essay_id, fresh, dict(fresh))
+        return commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
-    monkeypatch.setattr(stage_run, "_commit_pointer", lose_the_save)
+    monkeypatch.setattr(stage_state, "commit_pointer", lose_the_save)
     lost = essay_stage(seq, "5", "preview", _ready(seq))
     assert lost["ok"] is False, lost
     assert lost["refused"] == "pointer"

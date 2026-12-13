@@ -27,8 +27,8 @@ from essay_writer.stages.stage_launch import (
     start_stage_mid,
 )
 from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.stages.stage_run import _commit_pointer, essay_stage
-from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import commit_pointer, load_pointer
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import load_state, save_state
 
@@ -83,7 +83,7 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
     plant_stage9_pass(seq)
     _park(seq)
     seen = {"before_close": False}
-    real = _commit_pointer
+    real = commit_pointer
 
     def watching(essay_id, base, proposed, *, note=None, note_text=None):
         if proposed.get("closed") is True:
@@ -94,13 +94,13 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
             seen["before_close"] = True
         return real(essay_id, base, proposed, note=note, note_text=note_text)
 
-    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", watching)
+    monkeypatch.setattr("essay_writer.stages.stage_state.commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
     saved = essay_stage(seq, "10", "save", **picked(draft))
     assert seen["before_close"] is True
-    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", real)
+    monkeypatch.setattr("essay_writer.stages.stage_state.commit_pointer", real)
     return seq, saved
 
 

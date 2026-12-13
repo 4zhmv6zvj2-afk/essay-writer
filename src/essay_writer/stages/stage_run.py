@@ -70,6 +70,7 @@ from essay_writer.specialists.grok_bot import (
     typed_save_word,
 )
 from essay_writer.specialists.writer import finish_first_draft, first_draft_unreadable
+from essay_writer.stages import stage_state
 from essay_writer.stages.follow_up import answer_encourage, attach_plan_encourage, student_facts
 from essay_writer.stages.late_chain import (
     MISSING_FINAL_WORD,
@@ -126,17 +127,23 @@ from essay_writer.stages.stage_state import (
     DamagedStageCommit,
     Pointer,
     StageResult,
-    _commit_pointer,
-    _grant_room,
-    _payload,
-    _revisit_window,
-    _room_after_card_save,
-    _room_blocks,
-    _room_state,
-    _saved_after_confirm,
-    _waiting_digest,
+    advance_pointer,
+    attach_inherited_lock_ask,
+    clear_waiting_card,
+    grant_room,
+    inherited_lock_pending,
     load_pointer,
+    lock_choice_refusal,
+    merge_inherited_look,
     note_path,
+    prior_saved_lock_ask,
+    record_waiting_card,
+    resolve_inherited_lock,
+    revisit_save_pointer,
+    revisit_window,
+    room_blocks,
+    stage_payload,
+    waiting_digest,
 )
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
@@ -372,8 +379,6 @@ def _validate_stage_call(
     args: StageArgs, *, minting: bool, open_card: bool
 ) -> _ValidatedStageCall | dict[str, Any]:
     """Validate stage inputs, load pointer state, and enforce stage order."""
-    from essay_writer.chat_rules import inherited_lock_pending, lock_choice_refusal
-
     essay_id = args.essay_id
     stage = args.stage
     step = args.step
@@ -430,8 +435,6 @@ def _resolve_inherited_lock(
     inherited_keep: bool,
 ) -> tuple[StageArgs, str] | dict[str, Any]:
     """Resolve keep, revise, relock, or ask against an inherited parent lock."""
-    from essay_writer.chat_rules import prior_saved_lock_ask
-
     essay_id = args.essay_id
     stage = args.stage
     step = args.step
@@ -450,11 +453,7 @@ def _resolve_inherited_lock(
         )
     if lock_choice in {"revise", "relock"} and pending_lock is not None:
         inherited = str(pending_lock.get("look") or "").strip()
-        if inherited:
-            if not text.strip():
-                text = inherited
-            elif inherited.casefold() not in text.casefold():
-                text = f"{inherited}\n{text}".strip()
+        text = merge_inherited_look(inherited, text)
         # The card assigned before this choice does not carry the parent look.
         # Revise and re-lock open Confirm. They do not save that older card.
         if step == SAVE and inherited:
@@ -531,18 +530,18 @@ def _pre_confirm_gate(
         # ok, or Confirm on a waiting card saves that card's draft. The card
         # path stays preferred, and a later stage is still its own card.
         if typed_save_word(look):
-            waiting_digest = _waiting_digest(pointer, stage)
-            if not waiting_digest:
+            waiting_card = waiting_digest(pointer, stage)
+            if not waiting_card:
                 waiting = latest_draft(essay_id, TOOL, stage=stage)
-                waiting_digest = waiting.get("digest") if isinstance(waiting, dict) else None
-            if isinstance(waiting_digest, str) and waiting_digest:
+                waiting_card = waiting.get("digest") if isinstance(waiting, dict) else None
+            if isinstance(waiting_card, str) and waiting_card:
                 card_action = CARD_CONFIRM
-                preview_fingerprint = waiting_digest
+                preview_fingerprint = waiting_card
     if (
         step == SAVE
         and not auto_next
         and not minting
-        and _waiting_digest(pointer, stage) is None
+        and waiting_digest(pointer, stage) is None
         and latest_draft(essay_id, TOOL, stage=stage) is None
     ):
         if (
@@ -603,10 +602,8 @@ def _mark_pending_lock_resolved(
         and result.get("ok") is not False
         and pending_lock is not None
     ):
-        from essay_writer.chat_rules import _mark_lock_resolved
-
         try:
-            _mark_lock_resolved(essay_id, stage)
+            resolve_inherited_lock(essay_id, stage)
         except OSError:
             result["notice"] = (
                 "This stage was saved. The inherited lock could not be marked resolved."
@@ -844,7 +841,7 @@ def _stage_body_fields(
     essay_id = args.essay_id
     stage = args.stage
     item = stage_settings(stage, genre)
-    payload = _payload(essay_id, stage, text)
+    payload = stage_payload(essay_id, stage, text)
     for key, value in (
         ("master", args.master),
         ("namedFolder", args.namedFolder),
@@ -1216,7 +1213,7 @@ def _check_stage_body_gates(
         if basics_seeded:
             blocked_save["basics_seeded"] = True
         return blocked_save, stage5_gate, False
-    revisit = _revisit_window(pointer) and stage in {"2", "3"}
+    revisit = revisit_window(pointer) and stage in {"2", "3"}
     if revisit and not text:
         return (
             refuse(
@@ -1302,22 +1299,12 @@ def _build_stage_body(
     if isinstance(extended, dict):
         return extended
     answers, edited, web_check, real_bib = extended
+    resolved_args = replace(args, answers=answers, edited=edited, webCheck=web_check)
     return StageContext(
-        args=args,
-        essay_id=essay_id,
-        stage=stage,
+        args=resolved_args,
         genre=genre,
         pointer=pointer,
-        step=step,
         text=text,
-        look=look,
-        master=args.master,
-        namedFolder=args.namedFolder,
-        answers=answers,
-        edited=edited,
-        webCheck=web_check,
-        heldFile=args.heldFile,
-        card_only=args.card_only,
         minting=minting,
         auto_next=auto_next,
         revisit=revisit,
@@ -1375,7 +1362,7 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
     namedFolder = context.namedFolder
     card_only = context.card_only
     if context.step == PREVIEW:
-        waiting_same = None if minting or auto_next else _waiting_digest(pointer, stage)
+        waiting_same = None if minting or auto_next else waiting_digest(pointer, stage)
         if (
             waiting_same is not None
             and waiting_same == payload_digest(payload)
@@ -1399,17 +1386,12 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
             note_text = render_tracking(
                 stage, status="draft", look=text, genre=genre, essay_id=essay_id
             )
-            proposed: Pointer = {**pointer}
-            proposed["waiting_stage"] = stage
-            proposed["waiting_digest"] = body["digest"]
-            if revisit:
-                proposed["revisit_open"] = stage
-                if stage == "2":
-                    proposed["revisit_after_lock"] = True
-            stored = _commit_pointer(
+            stored = record_waiting_card(
                 essay_id,
                 pointer,
-                proposed,
+                stage,
+                body["digest"],
+                revisit=revisit,
                 note=note,
                 note_text=note_text,
             )
@@ -1688,22 +1670,9 @@ def _save_confirm(
         if blocked is not None:
             return blocked
     note_text = render_tracking(stage, status="final", look=text, genre=genre, essay_id=essay_id)
-    saved = _saved_after_confirm(pointer, stage)
-    room = _room_after_card_save(pointer, stage)
-    files = dict(pointer["files"])
-    files[stage] = relative(note)
+    note_rel = relative(note)
     if context.revisit:
-        revisit_pointer: Pointer = {
-            "current": "5",
-            "saved": saved,
-            "files": files,
-            "closed": False,
-            "revisit_open": None,
-            "revisit_after_lock": stage == "2",
-            "waiting_stage": None,
-            "waiting_digest": None,
-            **room,
-        }
+        revisit_pointer = revisit_save_pointer(pointer, stage, note_rel)
         return _commit_revisit_save(
             context,
             revisit_pointer,
@@ -1711,15 +1680,7 @@ def _save_confirm(
             digest=ready["digest"],
         )
     following = next_stage(stage)
-    updated: Pointer = {
-        "current": following if following else stage,
-        "saved": saved,
-        "files": files,
-        "closed": following is None,
-        "revisit_open": None,
-        "revisit_after_lock": False,
-        **room,
-    }
+    updated = advance_pointer(pointer, stage, following, note_rel, card_save=True)
     if stage == "1":
         body["sequence_mac_folder"] = ensure_sequence_mac_folder(essay_id)
     committed_reply = _commit_with_next_card(
@@ -1799,7 +1760,7 @@ def _commit_saved_stage(
     cache_look: str | None = None,
 ) -> _SavedStage:
     """Commit the note and progress record. A lost progress record returns the refusal."""
-    stored = _commit_pointer(essay_id, pointer, updated, note=note, note_text=note_text)
+    stored = stage_state.commit_pointer(essay_id, pointer, updated, note=note, note_text=note_text)
     if stored is None:
         lost = _pointer_lost(essay_id, stage, genre, open_card=open_card)
         return _SavedStage(None, lost)
@@ -1829,22 +1790,8 @@ def _store_stage(
 ) -> dict[str, object]:
     """Store one stage that has no card between it and the next."""
     note_text = render_tracking(stage, status="final", look=text, genre=genre, essay_id=essay_id)
-    rel = relative(note)
-    saved = _saved_after_confirm(pointer, stage)
-    files = dict(pointer["files"])
-    files[stage] = rel
     following = next_stage(stage)
-    updated: Pointer = {
-        "current": following if following else stage,
-        "saved": saved,
-        "files": files,
-        "closed": following is None,
-        "revisit_open": None,
-        "revisit_after_lock": False,
-        "waiting_stage": None,
-        "waiting_digest": None,
-        **_room_state(pointer),
-    }
+    updated = advance_pointer(pointer, stage, following, relative(note), card_save=False)
     committed = _commit_saved_stage(
         body,
         essay_id,
@@ -2015,13 +1962,7 @@ def _inherited_lock_keep(
     text = str(row.get("look") or "").strip()
     if not text:
         return refuse("lock-choice", "The inherited lock is empty. Revise instead.")
-    if pointer.get("waiting_stage") == stage:
-        cleared: Pointer = {**pointer}
-        cleared["waiting_stage"] = None
-        cleared["waiting_digest"] = None
-        refreshed = _commit_pointer(essay_id, pointer, cleared, note=None, note_text=None)
-        if refreshed is not None:
-            pointer = refreshed
+    pointer = clear_waiting_card(essay_id, pointer, stage)
     blocked_save, _stage5_gate = _collect_stage_misses(
         essay_id,
         stage,
@@ -2032,7 +1973,7 @@ def _inherited_lock_keep(
     )
     if blocked_save is not None:
         return blocked_save
-    payload = _payload(essay_id, stage, text)
+    payload = stage_payload(essay_id, stage, text)
     fingerprint = {"stage": stage, "inherited_keep": True}
     digest = save_draft(essay_id, TOOL, payload, fingerprint)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
@@ -2104,7 +2045,7 @@ def _check_card_pick_and_room(
     granted_here: bool,
 ) -> dict[str, Any] | None:
     """Refuse a save when cardAction is invalid or a room press blocks this stage."""
-    if card_matches and not (_room_blocks(pointer, args.stage) and not granted_here):
+    if card_matches and not (room_blocks(pointer, args.stage) and not granted_here):
         return None
     essay_id = args.essay_id
     stage = args.stage
@@ -2123,7 +2064,7 @@ def _check_card_pick_and_room(
                     or "Open the Confirm card in this reply to save this step."
                 ),
             )
-    if _room_blocks(pointer, stage):
+    if room_blocks(pointer, stage):
         return _reoffer_confirm(
             essay_id,
             stage,
@@ -2175,7 +2116,7 @@ def _validate_save_card(
     granted_here = False
     if press_target == stage and card_matches:
         # One press plus the waiting card saves this stage only.
-        stored_room = _grant_room(essay_id, pointer, stage)
+        stored_room = grant_room(essay_id, pointer, stage)
         if stored_room is None:
             return _pointer_lost(essay_id, stage, genre, open_card=open_card)
         pointer = stored_room
@@ -2183,7 +2124,7 @@ def _validate_save_card(
         text = ""
         granted_here = True
     elif press_target == stage:
-        stored_room = _grant_room(essay_id, pointer, stage)
+        stored_room = grant_room(essay_id, pointer, stage)
         if stored_room is None:
             return _pointer_lost(essay_id, stage, genre, open_card=open_card)
         return _reoffer_confirm(
@@ -2528,38 +2469,6 @@ def _draft_next_card(essay_id: str, following: str) -> dict[str, object]:
     )
 
 
-def _pending_inherited(essay_id: str, stage: str | None) -> dict[str, object] | None:
-    """Parent save still waiting on a copied stage 2 or 3."""
-    if not stage:
-        return None
-    from essay_writer.chat_rules import inherited_lock_pending
-
-    return inherited_lock_pending(essay_id, stage)
-
-
-def _name_inherited_lock(
-    body: dict[str, object],
-    essay_id: str,
-    stage: str,
-    row: dict[str, object],
-) -> dict[str, object]:
-    """Name the parent save. This reply does not carry a Confirm card."""
-    from essay_writer.chat_rules import prior_saved_lock_ask
-
-    ask = prior_saved_lock_ask(essay_id, stage, row)
-    body.pop("card", None)
-    body.pop("cardAction", None)
-    body.pop("previewFingerprint", None)
-    body.pop("explicit_end", None)
-    inherited = ask.get("next")
-    write_stage_next(body, inherited if isinstance(inherited, str) else "")
-    body["prior_saved_lock"] = ask["prior_saved_lock"]
-    body["inherited_lock_preview"] = ask["inherited_lock_preview"]
-    body["lock_choices"] = ask["lock_choices"]
-    body["waiting_confirm"] = False
-    return body
-
-
 def _expects_next_card(following: str | None) -> bool:
     """True when this advance must carry the next stage's Confirm card."""
     return bool(following) and stage_uses_confirm_card(following or "")
@@ -2739,10 +2648,7 @@ def _commit_with_next_card(
         held = _render_stage10_before_close(body, essay_id, stage, genre, pointer, card_digest)
         if held is not None:
             return held
-    pending_next = _pending_inherited(essay_id, following)
-    # A copied stage 2 or 3 names the parent save. Confirm waits for revise or re-lock.
-    updated["waiting_stage"] = None
-    updated["waiting_digest"] = None
+    pending_next = inherited_lock_pending(essay_id, following)
     cache_look = approved_look if isinstance(approved_look, str) and approved_look.strip() else None
     committed = _commit_saved_stage(
         body,
@@ -2774,7 +2680,7 @@ def _commit_with_next_card(
     ):
         write_critical_reviews_next(finished)
     if pending_next is not None and following:
-        finished = _name_inherited_lock(finished, essay_id, following, pending_next)
+        finished = attach_inherited_lock_ask(finished, essay_id, following, pending_next)
     elif not _expects_next_card(following):
         finished = _mark_explicit_end(finished)
     else:
@@ -2805,7 +2711,7 @@ def _replay_confirm_card(
     """The waiting Confirm card. Typed Confirm, yes, or ok shows it again."""
     record = _card_record(essay_id, stage, card_digest)
     if record is None:
-        record = _card_record(essay_id, stage, _waiting_digest(pointer, stage))
+        record = _card_record(essay_id, stage, waiting_digest(pointer, stage))
     if record is None:
         record = latest_draft(essay_id, TOOL, stage=stage)
     if record is None:
@@ -2813,7 +2719,7 @@ def _replay_confirm_card(
     digest = record.get("digest")
     if not isinstance(digest, str) or not digest:
         return None
-    revisit = _revisit_window(pointer) and stage in {"2", "3"}
+    revisit = revisit_window(pointer) and stage in {"2", "3"}
     line = _confirm_line(stage, genre, revisit=revisit)
     title = stage_title(stage, genre)
     card = confirm_card(
@@ -2953,7 +2859,7 @@ def _superseded_card(
     if record is None:
         return False
     card = record.get("digest")
-    waiting = _waiting_digest(pointer, stage)
+    waiting = waiting_digest(pointer, stage)
     if waiting is not None:
         return card != waiting
     payload = record.get("payload")
@@ -2995,7 +2901,7 @@ def _stale_confirm_body(
     look_text: str,
 ) -> bool:
     """True unless this confirm is the waiting draft and that draft's look."""
-    waiting = _waiting_digest(pointer, stage)
+    waiting = waiting_digest(pointer, stage)
     if waiting is not None:
         if digest != waiting:
             return True
@@ -3034,7 +2940,7 @@ def _stage_refusal(
             "The last stage is already saved. Ask me to show the finished step. "
             "This tool does not submit.",
         )
-    window = _revisit_window(pointer)
+    window = revisit_window(pointer)
     if window and stage in {"2", "3"}:
         if stage == "3" and pointer.get("revisit_open") == "2":
             if genre == "report":

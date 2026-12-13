@@ -1146,6 +1146,47 @@ class _DeleteTarget(NamedTuple):
     reused: bool
 
 
+def module_mac_deliverables_may_exist(module: str) -> bool:
+    """True when stored or default Mac handoff paths may exist for this module."""
+    from essay_writer.install.first_run import mac_deliverables_record, sequence_mac_candidates
+
+    for number in sequence_numbers(module):
+        essay_id = sequence_id(module, number)
+        if mac_deliverables_record(essay_id).is_file():
+            return True
+        if sequence_mac_candidates(essay_id):
+            return True
+    return False
+
+
+def delete_where_gate(
+    module: str,
+    where: object,
+    *,
+    version: str | None,
+) -> str | dict[str, Any]:
+    """Refuse a silent workspace-only delete when Mac copies may still exist."""
+    if isinstance(where, str):
+        text = where.strip()
+        if text:
+            return text  # caller still validates choices
+    if version is not None:
+        parsed = parse_sequence_id(version) if isinstance(version, str) else None
+        if parsed is not None and parsed[0] == module:
+            return WHERE_GROKBOT
+    if module_mac_deliverables_may_exist(module):
+        return refuse(
+            "delete",
+            "Ask whether to delete the cloud workspace only, Mac-local copies only, or both. "
+            "Say grokbot, local, or both. Nothing was removed.",
+            needs_where_choice=True,
+            where_choices=sorted(WHERE_CHOICES),
+            where_labels=WHERE_LABELS,
+            guessed=False,
+        )
+    return WHERE_GROKBOT
+
+
 def _resolve_delete_target(
     module: str,
     step: str | None,
@@ -1160,8 +1201,6 @@ def _resolve_delete_target(
     phase = phase_refusal(step)
     if phase:
         return phase
-    from essay_writer.chat_rules import delete_where_gate
-
     gated = delete_where_gate(module, where, version=version)
     if isinstance(gated, dict):
         return gated
@@ -1491,6 +1530,7 @@ def clone_sequence(
         DamagedStageCommit,
         init_cloned_sequence_pointer,
         rebind_cloned_confirms,
+        snapshot_inherited_locks,
         stage_lock,
     )
 
@@ -1559,8 +1599,6 @@ def clone_sequence(
             start_stage=start_stage,
             carried_eqr=carried_eqr or None,
         )
-        from essay_writer.chat_rules import snapshot_inherited_locks
-
         snapshot_inherited_locks(staging, old)
         init_cloned_sequence_pointer(staging)
         if start_stage != "1":
