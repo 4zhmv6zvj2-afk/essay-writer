@@ -496,8 +496,39 @@ def writing_sheet_to_outline_markdown(extracted: Mapping[str, Any]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+_WRITING_SHEET_MARKERS = frozenset(
+    {
+        INSTRUCTIONS_START_MARKER,
+        INSTRUCTIONS_END_MARKER,
+        GUIDE_START_MARKER,
+        GUIDE_END_MARKER,
+        DRAFT_LABEL,
+        DRAFT_PLACEHOLDER,
+    }
+)
+
+
 def _is_heading_one(style_name: str) -> bool:
     return style_name.casefold().replace(" ", "") == "heading1"
+
+
+def _is_sheet_marker(text: str) -> bool:
+    return text in _WRITING_SHEET_MARKERS or text.startswith(DRAFT_LABEL)
+
+
+def _fallback_heading_indices(entries: Sequence[tuple[str, str]]) -> set[int]:
+    """Identify non-empty, non-marker paragraphs immediately preceding ``[Section guide]``."""
+    indices: set[int] = set()
+    prev_non_empty: int | None = None
+    for idx, (text, _style_name) in enumerate(entries):
+        if not text:
+            continue
+        if text == GUIDE_START_MARKER and prev_non_empty is not None:
+            prev_text, prev_style = entries[prev_non_empty]
+            if not _is_heading_one(prev_style) and not _is_sheet_marker(prev_text):
+                indices.add(prev_non_empty)
+        prev_non_empty = idx
+    return indices
 
 
 def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
@@ -513,23 +544,25 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
         raise ValueError(f"Word document could not be opened: {exc}") from exc
 
     style_names = docx_style_names(document)
-    visible_title = ""
-    in_instructions = False
-    in_guide = False
-    awaiting_draft_start = False
+    entries: list[tuple[str, str]] = []
     total_chars = 0
-    sections: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-
     for para in document.paragraphs:
         raw_text = para.text or ""
         total_chars += len(raw_text)
         if total_chars > MAX_DOCX_TEXT_CHARS:
             raise ValueError("Word document text exceeds size limit.")
-        text = raw_text.strip()
-        style_name = paragraph_style_name(para, style_names)
+        entries.append((raw_text.strip(), paragraph_style_name(para, style_names)))
 
-        if _is_heading_one(style_name):
+    fallback_headings = _fallback_heading_indices(entries)
+    visible_title = ""
+    in_instructions = False
+    in_guide = False
+    awaiting_draft_start = False
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+
+    for idx, (text, style_name) in enumerate(entries):
+        if _is_heading_one(style_name) or idx in fallback_headings:
             in_instructions = False
             in_guide = False
             if text:
