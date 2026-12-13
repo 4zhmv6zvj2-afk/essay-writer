@@ -16,7 +16,6 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 import threading
 import urllib.parse
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from essay_writer.brief.cover_spec import cover_stored_title, real_title
 from essay_writer.student_voice import speak
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write
+from essay_writer.workspace.known_paths import RepoSaveRefused
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -468,29 +467,9 @@ def _write_debug_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     """Deflate every member whole. Callers verify the archive against these bytes."""
     import zipfile
 
-    refuse_repo_write(path)
-    if path.is_symlink():
-        raise OSError("refusing symlink destination")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".debug-", suffix=".zip.tmp", dir=str(path.parent))
-    temporary = Path(tmp_name)
-    try:
-        try:
-            os.fchmod(fd, 0o600)
-        except Exception:
-            os.close(fd)
-            raise
-        with os.fdopen(fd, "wb") as handle:
-            with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                for name, payload in members:
-                    archive.writestr(name, payload)
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.is_symlink() or temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    from essay_writer.diagnostics.incident import write_private_zip
+
+    write_private_zip(path, members, compression=zipfile.ZIP_DEFLATED)
 
 
 def _zip_matches(path: Path, members: list[tuple[str, bytes]]) -> bool:

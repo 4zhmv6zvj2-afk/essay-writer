@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 import threading
 import zipfile
 from collections.abc import Iterator, Mapping
@@ -396,31 +397,46 @@ def _hash_row(module: str, state: Path) -> tuple[float, dict[str, str]] | None:
     return mtime, row
 
 
-def _write_zip(dest: Path, members: list[tuple[str, bytes]]) -> None:
+def write_private_zip(
+    dest: Path,
+    members: list[tuple[str, bytes]],
+    *,
+    compression: int = zipfile.ZIP_DEFLATED,
+) -> None:
+    """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
+    from essay_writer.workspace.known_paths import refuse_repo_write
+
+    refuse_repo_write(dest)
     if dest.is_symlink():
         raise OSError("refusing symlink destination")
-    partial = dest.with_name(dest.name + ".partial")
-    if partial.is_symlink():
-        partial.unlink()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dest.name}-",
+        suffix=".tmp",
+        dir=str(dest.parent),
+    )
+    temporary = Path(tmp_name)
     try:
-        fd = os.open(partial, flags, 0o600)
         try:
             os.fchmod(fd, 0o600)
-        except OSError:
-            pass
+        except Exception:
+            os.close(fd)
+            raise
         with os.fdopen(fd, "wb") as handle:
-            with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            with zipfile.ZipFile(handle, "w", compression=compression) as archive:
                 for name, payload in members:
                     archive.writestr(name, payload)
-        os.replace(partial, dest)
-    except Exception:
+        os.replace(temporary, dest)
+    finally:
         try:
-            if partial.is_file() or partial.is_symlink():
-                partial.unlink()
+            if temporary.is_symlink() or temporary.exists():
+                temporary.unlink()
         except OSError:
             pass
-        raise
+
+
+def _write_zip(dest: Path, members: list[tuple[str, bytes]]) -> None:
+    write_private_zip(dest, members)
 
 
 def _build() -> str:
