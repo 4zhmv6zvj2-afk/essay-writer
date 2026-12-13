@@ -1,0 +1,559 @@
+"""Unit tests for the 1-page Microsoft Word writing-sheet generator and extractor."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+from docx.oxml.ns import qn
+from openxml_audit import OpenXmlValidator
+
+from essay_writer.brief.outline_primary import outline_primary, read_outline
+from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES, open_docx_safe
+from essay_writer.word.writing_sheet import (
+    DRAFT_LABEL,
+    DRAFT_PLACEHOLDER,
+    GUIDE_END_MARKER,
+    GUIDE_START_MARKER,
+    WRITING_SHEET_NAME,
+    build_writing_sheet,
+    extract_writing_sheet,
+    write_writing_sheet,
+    writing_sheet_to_outline_markdown,
+)
+from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.paths import work_dir
+
+
+def _essay_sections() -> list[dict[str, Any]]:
+    return [
+        {
+            "heading": "Introduction",
+            "word_target": 200,
+            "bullets": [
+                "Define urban heat islands and why municipal policy matters.",
+                "State thesis: cool roofs and tree canopy work best together.",
+            ],
+            "facts": ['"Urban canopy reduced peak street temperature by 2.4 C" (@S1).'],
+            "sources": ["S1", "@S2"],
+        },
+        {
+            "heading": "Reflective roof mandates",
+            "word_target": "350 words",
+            "bullets": [
+                "Compare municipal retrofit costs against cooling energy savings.",
+                "Note limits in older winter-heating climates.",
+            ],
+            "facts": ["Commercial flat roofs cut summer cooling loads by 18% (@S2)."],
+            "sources": ["@S2", "@S3"],
+        },
+        {
+            "heading": "Street tree canopy expansion",
+            "word_target": 350,
+            "bullets": [
+                "Weigh long-term shade benefits against maintenance budgets.",
+                "Discuss unequal distribution across lower-income wards.",
+            ],
+            "facts": ["Maintenance funding often lapses after year three (@S4)."],
+            "sources": ["@S1", "@S4"],
+        },
+        {
+            "heading": "Policy integration and funding",
+            "word_target": 300,
+            "bullets": [
+                "Show how zoning incentives pair private roofs with public street planting.",
+            ],
+            "facts": ["Joint municipal grants raised uptake by 31% (@S5)."],
+            "sources": ["@S5"],
+        },
+        {
+            "heading": "Conclusion",
+            "word_target": 150,
+            "bullets": [
+                "Synthesize the trade-offs without adding new evidence.",
+            ],
+            "sources": ["@S1", "@S5"],
+        },
+    ]
+
+
+def _report_sections() -> list[dict[str, Any]]:
+    return [
+        {
+            "heading": "1. Executive Summary",
+            "word_target": 150,
+            "bullets": ["Summarise the operational audit scope and core recommendation."],
+            "sources": ["@S1"],
+        },
+        {
+            "heading": "2. Supply Chain Bottlenecks",
+            "word_target": 400,
+            "bullets": ["Identify port customs delays and safety-stock gaps."],
+            "facts": ["Average customs clearance rose from 18 to 41 hours (@S2)."],
+            "sources": ["@S1", "@S2"],
+        },
+        {
+            "heading": "3. Recommendations",
+            "word_target": 300,
+            "bullets": ["Propose dual-sourcing and regional buffer hubs."],
+            "sources": ["@S3"],
+        },
+        {
+            "heading": "4. Conclusion",
+            "word_target": 120,
+            "bullets": ["Restate implementation priorities and review window."],
+            "sources": ["@S2", "@S3"],
+        },
+    ]
+
+
+def _simulate_student_draft(
+    raw_docx: bytes,
+    drafts_by_heading: dict[str, list[str]],
+    *,
+    delete_draft_label_for: set[str] | None = None,
+    inline_label_for: set[str] | None = None,
+    clear_placeholder_for: set[str] | None = None,
+    delete_guide_end_for: set[str] | None = None,
+) -> bytes:
+    """Edit a generated writing sheet in python-docx the way a student types or dictates."""
+    delete_label = delete_draft_label_for or set()
+    inline_label = inline_label_for or set()
+    clear_placeholder = clear_placeholder_for or set()
+    delete_guide_end = delete_guide_end_for or set()
+
+    doc = Document(io.BytesIO(raw_docx))
+    current_heading = ""
+    paragraphs = list(doc.paragraphs)
+    for para in paragraphs:
+        style_name = para.style.name if para.style is not None else ""
+        text = para.text.strip()
+        if style_name == "Heading 1":
+            current_heading = text
+            continue
+        if text == GUIDE_END_MARKER and current_heading in delete_guide_end:
+            para._element.getparent().remove(para._element)
+            continue
+        if text == DRAFT_LABEL:
+            if current_heading in delete_label:
+                para._element.getparent().remove(para._element)
+            elif current_heading in inline_label and drafts_by_heading.get(current_heading):
+                para.text = f"{DRAFT_LABEL} {drafts_by_heading[current_heading][0]}"
+            continue
+        if text == DRAFT_PLACEHOLDER:
+            if current_heading in clear_placeholder:
+                para.text = ""
+                continue
+            student_paras = drafts_by_heading.get(current_heading)
+            if not student_paras:
+                continue
+            start_idx = 1 if current_heading in inline_label else 0
+            remaining = student_paras[start_idx:]
+            if not remaining:
+                para._element.getparent().remove(para._element)
+                continue
+            para.text = remaining[0]
+            anchor = para._element
+            for extra in remaining[1:]:
+                new_p = doc.add_paragraph(extra)
+                anchor.addnext(new_p._element)
+                anchor = new_p._element
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()
+
+
+def test_build_writing_sheet_structure_styling_and_ooxml_validity(tmp_path: Path) -> None:
+    """Generated writing sheet has Dictate note, shaded italic guides, draft slots, and valid OOXML."""
+    assert WRITING_SHEET_NAME == "writing-sheet.docx"
+    data = build_writing_sheet(
+        title="Urban Heat Mitigation Strategies",
+        sections=_essay_sections(),
+        word_target="1,350 words",
+        voice_hint="Plain, direct academic sentences in your own words.",
+    )
+    out_path = tmp_path / WRITING_SHEET_NAME
+    out_path.write_bytes(data)
+
+    with zipfile.ZipFile(out_path) as zf:
+        assert not any("stylesWithEffects" in name for name in zf.namelist())
+    validation = OpenXmlValidator().validate(str(out_path))
+    assert validation.is_valid, [str(err) for err in validation.errors]
+
+    doc = open_docx_safe(out_path)
+    full_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Dictate" in full_text
+    assert "1,350 words" in full_text
+    assert "Plain, direct academic sentences in your own words." in full_text
+    assert "@S1" in full_text
+    assert "@S5" in full_text
+
+    headings = [p.text.strip() for p in doc.paragraphs if p.style and p.style.name == "Heading 1"]
+    assert headings == [
+        "Introduction",
+        "Reflective roof mandates",
+        "Street tree canopy expansion",
+        "Policy integration and funding",
+        "Conclusion",
+    ]
+
+    guide_starts = [p for p in doc.paragraphs if p.text.strip() == GUIDE_START_MARKER]
+    guide_ends = [p for p in doc.paragraphs if p.text.strip() == GUIDE_END_MARKER]
+    draft_labels = [p for p in doc.paragraphs if p.text.strip() == DRAFT_LABEL]
+    placeholders = [p for p in doc.paragraphs if p.text.strip() == DRAFT_PLACEHOLDER]
+    assert len(guide_starts) == 5
+    assert len(guide_ends) == 5
+    assert len(draft_labels) == 5
+    assert len(placeholders) == 5
+
+    # Every guide marker paragraph carries OOXML shading and italic styling.
+    for para in guide_starts:
+        p_pr = para._p.find(qn("w:pPr"))
+        assert p_pr is not None
+        assert p_pr.find(qn("w:shd")) is not None
+        assert any(run.italic for run in para.runs)
+
+
+def test_essay_round_trip_strips_guides_and_preserves_student_prose() -> None:
+    """Essay round-trip strips all guides/placeholders and preserves exact paragraphs and word counts."""
+    sections = _essay_sections()
+    raw = build_writing_sheet(
+        title="Urban Heat Mitigation Strategies",
+        sections=sections,
+        word_target="1,350 words",
+    )
+    drafts = {
+        "Introduction": [
+            "Cities warm faster than surrounding farmland because asphalt holds heat overnight.",
+            "This essay argues that cool roofs and street trees work best when funded together.",
+        ],
+        "Reflective roof mandates": [
+            "Reflective membranes lower summer peak demand quickly on wide commercial buildings.",
+        ],
+        "Street tree canopy expansion": [
+            "Street trees cool sidewalks directly, yet young saplings often fail without watering budgets.",
+            "Lower-income wards still receive fewer new plantings than wealthy districts.",
+        ],
+        "Policy integration and funding": [
+            "Pairing zoning rebates with multi-year maintenance grants closes both gaps.",
+        ],
+        "Conclusion": [
+            "Combined roof and canopy programmes deliver faster and fairer urban cooling.",
+        ],
+    }
+    edited = _simulate_student_draft(raw, drafts)
+    extracted = extract_writing_sheet(edited)
+
+    assert extracted["title"] == "Urban Heat Mitigation Strategies"
+    assert extracted["empty_sections"] == []
+    assert [s["heading"] for s in extracted["sections"]] == [s["heading"] for s in sections]
+
+    expected_total = 0
+    for sec in extracted["sections"]:
+        expected_paras = drafts[sec["heading"]]
+        expected_words = sum(len(p.split()) for p in expected_paras)
+        expected_total += expected_words
+        assert sec["paragraphs"] == expected_paras
+        assert sec["words"] == expected_words
+    assert extracted["total_words"] == expected_total
+
+    # Guide text and boilerplate never leak into extracted output or markdown.
+    md = extracted["markdown"]
+    assert md == writing_sheet_to_outline_markdown(extracted)
+    for forbidden in (
+        GUIDE_START_MARKER,
+        GUIDE_END_MARKER,
+        DRAFT_LABEL,
+        DRAFT_PLACEHOLDER,
+        "Define urban heat islands",
+        "Commercial flat roofs cut summer cooling loads",
+        "Dictate",
+    ):
+        assert forbidden not in md
+
+
+def test_report_round_trip_and_outline_primary_compatibility(workspace: Path) -> None:
+    """Headed report extracts cleanly and parses through essay_writer.brief.outline_primary."""
+    essay_id = "RPT2001AA"
+    raw = build_writing_sheet(
+        title="Regional Logistics Audit Report",
+        sections=_report_sections(),
+        word_target="970 words",
+    )
+    drafts = {
+        "1. Executive Summary": [
+            "This report reviews port clearance delays across three regional depots.",
+        ],
+        "2. Supply Chain Bottlenecks": [
+            "Customs queues doubled after new inspection forms were introduced.",
+            "Regional warehouses lacked buffer inventory to absorb two-day delays.",
+        ],
+        "3. Recommendations": [
+            "Management should split volume across two ports and hold five days of buffer stock.",
+        ],
+        "4. Conclusion": [
+            "Acting on both recommendations before Q3 lowers stockout risk.",
+        ],
+    }
+    edited = _simulate_student_draft(raw, drafts)
+    extracted = extract_writing_sheet(edited)
+
+    assert extracted["title"] == "Regional Logistics Audit Report"
+    assert extracted["empty_sections"] == []
+    assert [s["heading"] for s in extracted["sections"]] == [
+        "1. Executive Summary",
+        "2. Supply Chain Bottlenecks",
+        "3. Recommendations",
+        "4. Conclusion",
+    ]
+
+    md = writing_sheet_to_outline_markdown(extracted)
+    folder = work_dir(essay_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "student-outline.md").write_text(md, encoding="utf-8")
+
+    assert outline_primary(essay_id) is True
+    parsed = read_outline(essay_id)
+    assert parsed is not None
+    assert parsed["headings"] == [
+        "1. Executive Summary",
+        "2. Supply Chain Bottlenecks",
+        "3. Recommendations",
+        "4. Conclusion",
+    ]
+    assert parsed["words"] == extracted["total_words"]
+    for paras in drafts.values():
+        for para in paras:
+            assert para in parsed["prose"]
+
+
+def test_resilience_when_draft_label_deleted_or_typed_inline_or_guide_end_removed() -> None:
+    """Prose is captured even when the student deletes Your draft:, types on it, or drops End guide."""
+    raw = build_writing_sheet(
+        title="Resilience Test Essay",
+        sections=_essay_sections()[:3],
+    )
+    drafts = {
+        "Introduction": [
+            "Student deleted the draft label completely and dictated straight under the guide.",
+        ],
+        "Reflective roof mandates": [
+            "Student clicked right after the colon on the label line.",
+            "Second paragraph follows normally underneath.",
+        ],
+        "Street tree canopy expansion": [
+            "Student deleted the end-guide marker line but kept the draft label.",
+        ],
+    }
+    edited = _simulate_student_draft(
+        raw,
+        drafts,
+        delete_draft_label_for={"Introduction"},
+        inline_label_for={"Reflective roof mandates"},
+        delete_guide_end_for={"Street tree canopy expansion"},
+    )
+    extracted = extract_writing_sheet(edited)
+
+    assert extracted["empty_sections"] == []
+    by_heading = {s["heading"]: s["paragraphs"] for s in extracted["sections"]}
+    assert by_heading["Introduction"] == drafts["Introduction"]
+    assert by_heading["Reflective roof mandates"] == drafts["Reflective roof mandates"]
+    assert by_heading["Street tree canopy expansion"] == drafts["Street tree canopy expansion"]
+
+
+def test_negative_context_guards_preserve_student_prose_with_marker_words() -> None:
+    """Student prose mentioning guide, draft, dictate, mid-sentence Your draft:, or @S1 stays intact."""
+    raw = build_writing_sheet(
+        title="Negative Context Guard Essay",
+        sections=_essay_sections()[:2],
+    )
+    drafts = {
+        "Introduction": [
+            "A local policy guide cannot dictate how residents maintain private rooftops.",
+            'The reviewer wrote "Your draft: check the baseline year" in the margin of the draft.',
+            "Earlier field measurements in @S1 confirm that shade cools streets faster than paint.",
+        ],
+        "Reflective roof mandates": [
+            "Draft regulations should guide landlords rather than dictate one brand of coating [@S2].",
+        ],
+    }
+    edited = _simulate_student_draft(raw, drafts)
+    extracted = extract_writing_sheet(edited)
+
+    assert extracted["empty_sections"] == []
+    by_heading = {s["heading"]: s["paragraphs"] for s in extracted["sections"]}
+    assert by_heading["Introduction"] == drafts["Introduction"]
+    assert by_heading["Reflective roof mandates"] == drafts["Reflective roof mandates"]
+
+
+def test_empty_section_detection_for_untouched_placeholder_and_blank_slot() -> None:
+    """Sections left with untouched placeholders or cleared blank slots appear in empty_sections."""
+    raw = build_writing_sheet(
+        title="Partial Draft Essay",
+        sections=_essay_sections()[:4],
+    )
+    drafts = {
+        "Introduction": ["Only the introduction and policy section have student prose so far."],
+        "Policy integration and funding": ["Municipal matching grants simplify landlord uptake."],
+    }
+    # Reflective roof mandates: untouched placeholder; Street tree canopy expansion: cleared blank.
+    edited = _simulate_student_draft(
+        raw,
+        drafts,
+        clear_placeholder_for={"Street tree canopy expansion"},
+    )
+    extracted = extract_writing_sheet(edited)
+
+    assert extracted["empty_sections"] == [
+        "Reflective roof mandates",
+        "Street tree canopy expansion",
+    ]
+    by_heading = {s["heading"]: s for s in extracted["sections"]}
+    assert by_heading["Reflective roof mandates"]["paragraphs"] == []
+    assert by_heading["Reflective roof mandates"]["words"] == 0
+    assert by_heading["Street tree canopy expansion"]["paragraphs"] == []
+    assert by_heading["Street tree canopy expansion"]["words"] == 0
+    assert by_heading["Introduction"]["words"] == 11
+    assert by_heading["Policy integration and funding"]["words"] == 6
+    assert extracted["total_words"] == 17
+
+
+def test_write_writing_sheet_atomic_path_and_repo_write_refusal(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """write_writing_sheet writes to work_dir(essay_id)/writing-sheet.docx and refuses repo writes."""
+    essay_id = "MOD1004AA-1"
+    written = write_writing_sheet(
+        essay_id,
+        title="Coastal Flood Finance",
+        sections=_essay_sections()[:2],
+        word_target="550 words",
+    )
+    assert written == work_dir(essay_id) / WRITING_SHEET_NAME
+    assert written.is_file()
+    extracted = extract_writing_sheet(written)
+    assert extracted["title"] == "Coastal Flood Finance"
+    assert extracted["empty_sections"] == ["Introduction", "Reflective roof mandates"]
+
+    # Refuse writing inside the code checkout.
+    monkeypatch.setattr(
+        "essay_writer.word.writing_sheet.work_dir",
+        lambda _essay_id: repo_root() / "src",
+    )
+    with pytest.raises(RepoSaveRefused):
+        write_writing_sheet(
+            essay_id,
+            title="Blocked Repo Save",
+            sections=_essay_sections()[:1],
+        )
+
+
+def test_security_refuses_symlinks_oversized_and_corrupt_archives(tmp_path: Path) -> None:
+    """extract_writing_sheet refuses symlinks, oversized bytes, zip bombs, and corrupt files."""
+    valid_bytes = build_writing_sheet(
+        title="Security Check",
+        sections=_essay_sections()[:1],
+    )
+    real_docx = tmp_path / "real.docx"
+    real_docx.write_bytes(valid_bytes)
+    link_docx = tmp_path / "link.docx"
+    link_docx.symlink_to(real_docx)
+
+    with pytest.raises(ValueError, match="symlink"):
+        extract_writing_sheet(link_docx)
+
+    corrupt = tmp_path / "corrupt.docx"
+    corrupt.write_bytes(b"not a zip archive at all")
+    with pytest.raises(ValueError):
+        extract_writing_sheet(corrupt)
+    with pytest.raises(ValueError):
+        extract_writing_sheet(b"not a zip archive")
+
+    # Oversized compressed payload.
+    with pytest.raises(ValueError, match="size limit"):
+        extract_writing_sheet(bytearray(MAX_DOCX_FILE_BYTES + 1))
+
+    # Zip bomb: small compressed archive expanding beyond MAX_DOCX_MEMBER_BYTES (20 MiB).
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", b"a" * (21 * 1024 * 1024))
+    with pytest.raises(ValueError, match="oversized|limit"):
+        extract_writing_sheet(bomb_buf.getvalue())
+
+
+def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> None:
+    """Generated .docx carries no student identity, internal tool names, or banned detector names."""
+    dirty_sections = [
+        {
+            "heading": "Introduction essay_stage",
+            "word_target": 200,
+            "bullets": [
+                "Use essay_draft_validate and Grok Bot without mentioning GPTZero or Turnitin.",
+                "Avoid ZeroGPT, Grammarly, humanizer, detector %, and ai-score phrasing.",
+            ],
+            "facts": ["Grok Build checked /Users/alice/private/notes.txt (@S1)."],
+            "sources": ["@S1"],
+        },
+    ]
+    data = build_writing_sheet(
+        title="Clean Title Turnitin essay_review",
+        sections=dirty_sections,
+        voice_hint="Do not mention GPTZero or essay_stage.",
+    )
+    doc = open_docx_safe(data)
+    assert doc.core_properties.author == ""
+    assert doc.core_properties.last_modified_by == ""
+    assert doc.core_properties.comments == ""
+    assert doc.core_properties.category == ""
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        all_xml = "\n".join(
+            zf.read(name).decode("utf-8", errors="ignore")
+            for name in zf.namelist()
+            if name.endswith(".xml")
+        )
+    lowered = all_xml.casefold()
+    for banned in (
+        "essay_stage",
+        "essay_draft_validate",
+        "essay_review",
+        "grok bot",
+        "grok build",
+        "gptzero",
+        "turnitin",
+        "zerogpt",
+        "grammarly",
+        "humanizer",
+        "detector %",
+        "ai-score",
+        "/users/alice",
+    ):
+        assert banned not in lowered, banned
+    assert "@s1" in lowered
+
+
+def test_build_writing_sheet_validates_sections_input() -> None:
+    """Empty sections list or blank heading raises ValueError; markdown hashes normalize to Heading 1."""
+    with pytest.raises(ValueError, match="section"):
+        build_writing_sheet(title="Empty", sections=[])
+    with pytest.raises(ValueError, match="heading"):
+        build_writing_sheet(title="Blank heading", sections=[{"heading": "   "}])
+
+    data = build_writing_sheet(
+        title="Markdown Heading Normalization",
+        sections=[{"heading": "## Introduction", "bullets": ["Set up the question."]}],
+    )
+    edited = _simulate_student_draft(data, {"Introduction": ["Normalized heading works."]})
+    extracted = extract_writing_sheet(edited)
+    assert extracted["sections"] == [
+        {
+            "heading": "Introduction",
+            "paragraphs": ["Normalized heading works."],
+            "words": 3,
+        }
+    ]
