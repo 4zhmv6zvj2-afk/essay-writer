@@ -154,12 +154,17 @@ def test_ac3_stage8_tone_and_stage7_vague_lines_question():
     assert "Tone is formal, objective, and evidence-based" in tone
     assert CRAFT_REVISE in tone
     questions = questions_for("MOD1004AA-1")
-    assert questions[-1] == STAGE7_QUESTION
+    assert 2 <= len(questions) <= 4
+    assert STAGE7_QUESTION not in questions
     assert OLD_STAGE7_QUESTION not in questions
-    assert len(questions) == 5
-    assert STAGE7_QUESTION in (REPO / "src" / "essay_writer" / "stages" / "stage7.py").read_text(
+    assert "MOD1004AA-1" in " ".join(questions)
+    import essay_writer.stages.stage7 as stage7_mod
+
+    stage7_source = (REPO / "src" / "essay_writer" / "stages" / "stage7.py").read_text(
         encoding="utf-8"
     )
+    assert not hasattr(stage7_mod, "_QUESTIONS")
+    assert STAGE7_QUESTION not in stage7_source
 
 
 def test_ac4_review_may_name_stock_lines_without_a_new_fail():

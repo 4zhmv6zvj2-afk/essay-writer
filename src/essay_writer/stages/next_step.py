@@ -361,14 +361,6 @@ def write_blocked_card_next(
     return write_stage_next(body, missing_confirm_next(stage, title))
 
 
-def write_stage7_skip_next(
-    body: dict[str, Any], *, reason: str, questions: list[str], title: str
-) -> dict[str, Any]:
-    """A skipped stage 7 ask is said again. It does not save."""
-    lead = stage7_lead(questions, title)
-    return write_stage_next(body, say(f"{reason} {lead}"))
-
-
 def write_reoffer_next(
     body: dict[str, Any],
     *,

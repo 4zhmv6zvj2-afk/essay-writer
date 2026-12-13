@@ -103,7 +103,7 @@ def test_mid_tips_only_when_mid_path_signals(workspace):
 
 
 def test_ac3_stale_only_on_long_silent_jobs_no_fixed_heartbeat_on_short(workspace, monkeypatch):
-    """AC3. Stale-only ~5 min when silent on long jobs; no fixed heartbeat on short jobs."""
+    """AC3. Stale-only ~90s when silent on long jobs; no fixed heartbeat on short jobs."""
     clock = {"t": 0.0}
     monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     seq = open_sequence()

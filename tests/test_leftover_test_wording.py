@@ -84,11 +84,9 @@ def test_a_partial_leftover_update_leaves_the_product_alone(case_id, workspace):
 
     node = _function_source(TESTS / "test_confirm_card_save.py", AC4_NODE)
     for locked in (
-        'assert skipped["ok"] is False, skipped',
-        'assert skipped["refused"] == "stage"',
-        'assert skipped["stored"] is not True',
-        'assert "Skipping the questions does not save" in skipped["reason"]',
-        'assert "Please answer these questions" in skipped["next"]',
+        'assert skipped["ok"] is True, skipped',
+        'assert skipped["stored"] is False',
+        'assert skipped["next"].startswith("Open the Confirm card to save Ask for feedback")',
         'assert "Status: draft" in _stage_note(seq, "7")',
         'assert "7" not in load_pointer(seq)["saved"]',
         'assert opened["stored"] is False',

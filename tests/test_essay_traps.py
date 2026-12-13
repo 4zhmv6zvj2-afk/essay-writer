@@ -33,7 +33,7 @@ from essay_writer.stages.next_step import (
     saved_next,
     stage7_lead,
 )
-from essay_writer.stages.stage7 import _QUESTIONS, answers_mean_no_change
+from essay_writer.stages.stage7 import answers_mean_no_change, questions_for
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
     advances_without_confirm,
@@ -71,7 +71,7 @@ ORDER = (
     "We work through the stages in order. Tell me where you are up to and we will carry "
     "on from the next one. If nothing is done yet, we start at the beginning."
 )
-ALL_FINE = "If the draft is fine as it is, say all fine."
+ALL_FINE = "If the draft is fine as it is, say all fine or skip."
 TITLE = "Named chains through the corridor"
 QUESTION = "How do chokepoints constrain the corridor?"
 NAME = "Ada Example"
@@ -391,18 +391,15 @@ def test_near_misses_stay_quiet_and_the_old_asks_do_not_save(case_id, workspace)
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-traps-c1", id="essay-traps-c1")])
 def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
-    """essay-traps-c1: If the draft is fine, say all fine. That answer does not itself save."""
+    """essay-traps-c1: If the draft is fine, say all fine or skip. Neither answer itself saves."""
     assert case_id == "essay-traps-c1"
     assert ALL_FINE in STAGE7_LINE
     assert "all fine saves" not in STAGE7_LINE.casefold()
-    assert len(_QUESTIONS) == 5
-    lead = stage7_lead(list(_QUESTIONS), "Ask for feedback")
-    assert lead.startswith(STAGE7_LINE + " ")
-    for question in _QUESTIONS:
-        assert question in lead
     assert answers_mean_no_change("all fine") is True
     assert answers_mean_no_change("no changes") is True
     assert answers_mean_no_change("none") is True
+    assert answers_mean_no_change("skip") is True
+    assert answers_mean_no_change("skip the questions") is True
     seq = open_sequence("TRP1501AA")
     _through(seq, "7")
     path = work_dir(seq) / "output" / f"{seq}.docx"
@@ -412,7 +409,14 @@ def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
     document.save(str(path))
     asked = essay_stage(seq, "7", "preview", SENTENCE)
     assert asked["ok"] is True, asked
-    assert asked["questions"] == list(_QUESTIONS)
+    expected_questions = questions_for(seq)
+    assert 2 <= len(expected_questions) <= 4
+    assert asked["questions"] == expected_questions
+    assert "The firm cut emissions in 2024." in " ".join(asked["questions"])
+    lead = stage7_lead(expected_questions, "Ask for feedback")
+    assert lead.startswith(STAGE7_LINE + " ")
+    for question in expected_questions:
+        assert question in lead
     assert ALL_FINE in asked["next"]
     assert "Please answer these questions" in asked["next"]
     assert "all fine saves" not in asked["next"].casefold()
@@ -424,9 +428,9 @@ def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
         cardAction=asked["cardAction"],
         previewFingerprint=asked["previewFingerprint"],
     )
-    assert skipped["ok"] is False, skipped
-    assert skipped["stored"] is not True
-    assert "Skipping the questions does not save" in skipped["reason"]
+    assert skipped["ok"] is True, skipped
+    assert skipped["stored"] is False
+    assert skipped["card"]["kind"] == "confirm"
     assert "7" not in load_pointer(seq)["saved"]
     opened = essay_stage(seq, "7", "save", "all fine")
     assert opened["ok"] is True, opened

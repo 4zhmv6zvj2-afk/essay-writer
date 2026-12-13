@@ -414,12 +414,44 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
+    if args[:1] == ["--clear-key"]:
+        from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, clear_saved_key
+
+        usage = "usage: essay-writer --clear-key openalex|unpaywall|consensus"
+        if len(args) != 2 or args[1] not in VALID_KEY_CHOICES:
+            sys.stderr.write(f"{usage}\n")
+            raise SystemExit(2)
+        payload = clear_saved_key(args[1])
+        json.dump(payload, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        if payload.get("ok") is not True:
+            raise SystemExit(1)
+        return
+    if args[:1] == ["--test-keys"]:
+        from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, test_saved_keys
+
+        usage = "usage: essay-writer --test-keys [--key openalex|unpaywall|consensus]"
+        if len(args) == 1:
+            test_only: str | None = None
+        elif len(args) == 3 and args[1] == "--key" and args[2] in VALID_KEY_CHOICES:
+            test_only = args[2]
+        else:
+            sys.stderr.write(f"{usage}\n")
+            raise SystemExit(2)
+        payload = test_saved_keys(only=test_only)
+        json.dump(payload, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        if payload.get("ok") is not True:
+            raise SystemExit(1)
+        return
     if args:
         raise SystemExit(
             "usage: essay-writer [--health | --check-update | --update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --stage-launch STAGE | "
             "--read-photo PATH | --set-keys [--key openalex|unpaywall|consensus] | "
+            "--clear-key openalex|unpaywall|consensus | "
+            "--test-keys [--key openalex|unpaywall|consensus] | "
             "--install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "

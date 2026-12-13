@@ -46,6 +46,7 @@ class StageArgs:
     lockChoice: str | None = None
     formatAnswer: str | None = None
     questionAnswer: str | None = None
+    questions: list[str] | None = None
 
 
 @dataclass(slots=True)

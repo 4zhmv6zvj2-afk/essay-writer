@@ -27,7 +27,7 @@ from essay_writer.diagnostics.build_status import (
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage7 import questions_for
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_tool_description
 from essay_writer.stages.stage_run import essay_stage
@@ -38,8 +38,8 @@ from essay_writer.workspace.paths import work_dir
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "10d74008f04790fffe889dfd6a637b66afdbb7b9963db11c525a98282409394c"
-TIP_SHEET_SHA = "fc436c203ae808d982ace75635f480e15313e273cc215812bf3cf3f0a6e7f090"
+MID_BUILD_STATUS_SHA = "b37284590d2242071598a47b8a34fc5478a72943c18e6b6860a00d93cc77eead"
+TIP_SHEET_SHA = "41bf6696fce85f859c33149e87fa23ae15d1c7dff9b383358d429e627ed66a12"
 
 
 def _through(seq: str, stop: str) -> None:
@@ -75,7 +75,7 @@ def _ask_stage7(seq: str) -> dict:
     asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["questions"]
-    assert "If the draft is fine as it is, say all fine." in asked["next"]
+    assert "If the draft is fine as it is, say all fine or skip." in asked["next"]
     assert "all fine saves" not in asked["next"].casefold()
     assert "Please answer these questions" in asked["next"]
     return asked
@@ -265,7 +265,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
-    assert HEARTBEAT_SECONDS == 300
+    assert HEARTBEAT_SECONDS == 90
     digest = hashlib.sha256(MID_BUILD_STATUS.encode("utf-8")).hexdigest()
     assert digest == MID_BUILD_STATUS_SHA
     sheet_bytes = TIP_SHEET.read_text(encoding="utf-8")
@@ -275,6 +275,8 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert "stage 1 to 10" in MID_BUILD_STATUS
     assert "Never invent a band." in MID_BUILD_STATUS
     assert "no file-work path is running" in MID_BUILD_STATUS
+    assert "90 seconds" in MID_BUILD_STATUS
+    assert "90-second" in MID_BUILD_STATUS
     assert "fixed clock" in MID_BUILD_STATUS
     assert MID_BUILD_STATUS in INSTRUCTIONS
     assert MID_BUILD_DOOR not in stage_tool_description()
@@ -291,6 +293,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
         assert "stage 1 to 10" in doc
         assert "Never invent a band." in doc
         assert "no file-work path is running" in doc
+        assert "90 seconds" in doc
         assert "fixed clock" in doc
         assert "docs/templates/mid-status.md" in doc
     loaded = tip_sheet()
@@ -386,11 +389,12 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
 
 def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
-    """AC4: skip is refused in-path. All fine opens Confirm and stays Status draft."""
+    """AC4: skip and all fine both open Confirm without auto-saving and stay Status draft."""
     seq = open_sequence()
     asked = _ask_stage7(seq)
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
+    assert asked["questions"] == questions_for(seq)
 
     skipped = front_office_call(
         "essay_stage",
@@ -403,23 +407,22 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
             "previewFingerprint": asked["previewFingerprint"],
         },
     )
-    assert skipped["ok"] is False, skipped
-    assert skipped["refused"] == "stage"
-    assert skipped["stored"] is not True
-    assert "Skipping the questions does not save" in skipped["reason"]
-    assert "Please answer these questions" in skipped["next"]
-    for question in _QUESTIONS:
-        assert question in skipped["next"]
+    assert skipped["ok"] is True, skipped
+    assert skipped["stored"] is False
+    assert skipped["delta"] == []
+    assert skipped["cardAction"] == "save"
+    assert skipped["previewFingerprint"] == skipped["digest"]
+    assert skipped["next"].startswith("Open the Confirm card to save Ask for feedback")
+    assert "Please answer these questions" not in skipped["next"]
     assert "Status: draft" in _stage_note(seq, "7")
     assert "Status: final" not in _stage_note(seq, "7")
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
 
     probe = essay_stage(seq, "7", "preview", "Skip.")
-    assert probe["ok"] is False, probe
-    assert probe["stored"] is not True
-    assert "Please answer these questions" in probe["next"]
-    assert "Skipping the questions does not save" in probe["next"]
+    assert probe["ok"] is True, probe
+    assert probe["stored"] is False
+    assert probe["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert load_pointer(seq)["current"] == "7"
 
     opened = front_office_call(

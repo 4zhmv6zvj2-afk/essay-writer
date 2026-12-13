@@ -24,7 +24,7 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.stages.follow_up import DEPTH_PROMPT
 from essay_writer.stages.next_step import STAGE5_SAVE_LINE, saved_next
-from essay_writer.stages.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
+from essay_writer.stages.stage7 import ASK_FIRST, answers_mean_no_change, note_edits, questions_for
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
     advances_without_confirm,
@@ -105,7 +105,7 @@ ORDER = (
     "We work through the stages in order. Tell me where you are up to and we will carry "
     "on from the next one. If nothing is done yet, we start at the beginning."
 )
-ALL_FINE = "If the draft is fine as it is, say all fine."
+ALL_FINE = "If the draft is fine as it is, say all fine or skip."
 SENTENCE = "The corridor depends on one narrow strait."
 TITLE = "Named chains through the corridor"
 QUESTION = "How do chokepoints constrain the corridor?"
@@ -482,6 +482,7 @@ def _assert_all_fine(tag: str) -> None:
     assert ALL_FINE in STAGE7_LINE
     assert "all fine saves" not in STAGE7_LINE.casefold()
     assert answers_mean_no_change("all fine") is True
+    assert answers_mean_no_change("skip") is True
     seq = open_sequence(_module(tag, 4))
     _through(seq, "7")
     path = work_dir(seq) / "output" / f"{seq}.docx"
@@ -492,7 +493,8 @@ def _assert_all_fine(tag: str) -> None:
     asked = essay_stage(seq, "7", "preview", SENTENCE)
     assert asked["ok"] is True, asked
     assert ALL_FINE in asked["next"]
-    assert asked["questions"] == list(_QUESTIONS)
+    assert asked["questions"] == questions_for(seq)
+    assert "The firm cut emissions in 2024." in " ".join(asked["questions"])
     opened = essay_stage(seq, "7", "save", "all fine")
     assert opened["ok"] is True, opened
     assert opened["stored"] is False

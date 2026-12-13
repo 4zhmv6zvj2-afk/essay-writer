@@ -1,4 +1,4 @@
-"""Mid-build progress: a start, a finished step, and a line about every five minutes."""
+"""Mid-build progress: a start, a finished step, and a line after about 90 seconds."""
 
 import json
 from pathlib import Path
@@ -57,7 +57,7 @@ def _plain(line: str) -> None:
     assert "watch" not in folded
 
 
-def test_clock_posts_a_start_then_a_line_every_five_minutes(monkeypatch):
+def test_clock_posts_a_start_then_a_line_after_90_seconds(monkeypatch):
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     started = begin_mid_build("MOD1004AA-2", "gathering", subject="the Inditex question")
@@ -79,7 +79,7 @@ def test_clock_posts_a_start_then_a_line_every_five_minutes(monkeypatch):
     assert due_lines("MOD1004AA-2") == []
 
 
-def test_a_finished_step_resets_the_five_minute_gap(monkeypatch):
+def test_a_finished_step_resets_the_90_second_gap(monkeypatch):
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     begin_mid_build("MOD1004AA-2", "gathering", subject="the Inditex question")
@@ -184,7 +184,7 @@ def test_host_and_build_share_the_same_sentences(workspace):
     )
 
 
-def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monkeypatch):
+def test_front_office_posts_start_milestone_and_90_second_line(workspace, monkeypatch):
     def _started(command):
         return {"started": True, "reason": "", "pid": 5, "command": list(command)}
 

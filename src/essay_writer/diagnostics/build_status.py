@@ -5,7 +5,7 @@ lines. It does not invent a phase. There is no watch link.
 
 A job starts with one start line when the mid path actually starts. A mid
 tip is said only when that path signals a phase. If the path stays silent
-for about five minutes, one calm still-working line is delivered without
+for about 90 seconds, one calm still-working line is delivered without
 another door reply, then the next line is a tip or the ready line. A short
 job does not get that ping. No mid path means no working line. The session
 ends when the process or the job ends.
@@ -32,8 +32,8 @@ from essay_writer.student_voice import say
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import RepoSaveRefused
 
-# About five minutes of silence, once. Not a line on a fixed repeating clock.
-HEARTBEAT_SECONDS = 300
+# About 90 seconds of silence, once. Not a line on a fixed repeating clock.
+HEARTBEAT_SECONDS = 90
 
 # Operator text. The front office says these lines for every mid-office path.
 # The door copy does not name a shell. Door text stays free of those names.
@@ -645,7 +645,7 @@ def note_milestone(
 
 
 def due_lines(essay_id: str) -> list[str]:
-    """One calm line after about five minutes of silence. Not again until a tip or a start."""
+    """One calm line after about 90 seconds of silence. Not again until a tip or a start."""
     _ensure(essay_id)
     with _lock:
         session = _sessions.get(essay_id)
@@ -751,7 +751,7 @@ def take_idle(essay_id: str) -> list[str]:
 
 
 def arm_idle_clock(*, start: bool = True) -> bool:
-    """Wake the five-minute line while chat is idle.
+    """Wake the 90-second line while chat is idle.
 
     The loop thread is a daemon, so a server or test process can exit
     without waiting for it. Pass ``start=False`` to record the clock as

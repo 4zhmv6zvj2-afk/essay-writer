@@ -36,5 +36,5 @@ def test_held_runner_is_not_in_this_layer():
     assert advances_without_confirm("1") is None
     assert stage_uses_confirm_card("5") is False
     assert stage_uses_confirm_card("1") is True
-    assert HEARTBEAT_SECONDS == 300
+    assert HEARTBEAT_SECONDS == 90
     assert callable(front_office_call) and callable(invoke_tool)
