@@ -8,16 +8,10 @@ from conversations.shell import FakeShell
 from helpers import ESSAY, open_sequence
 
 from essay_writer.brief.basics_opening import read_basics_opening
-from essay_writer.diagnostics.debug_log import (
-    debug_enabled,
-    debug_log_path,
-    essay_debug_export,
-    ml_events_path,
-    note_call,
-    support_bundle,
-)
+from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, support_bundle
 from essay_writer.diagnostics.incident import incident_path, note, rotated_path
 from essay_writer.diagnostics.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
+from essay_writer.diagnostics.redaction import debug_enabled, debug_log_path, ml_events_path
 from essay_writer.server import main
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.paths import essay_dir

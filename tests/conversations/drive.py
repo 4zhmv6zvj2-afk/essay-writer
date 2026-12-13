@@ -30,7 +30,7 @@ from conversations.fixtures import (
     YEAR,
 )
 from conversations.shell import FakeShell
-from essay_writer.specialists.writer import UNREADABLE_DRAFT
+from essay_writer.word.draft_record import UNREADABLE_DRAFT
 from essay_writer.workspace.paths import module_code, work_dir
 
 

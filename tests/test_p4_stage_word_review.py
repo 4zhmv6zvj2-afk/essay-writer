@@ -10,20 +10,17 @@ from test_first_draft_word import _first_draft_word, _save_intact, note_path
 
 from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.citations.harvard import HarvardCatalog
-from essay_writer.specialists.writer import (
+from essay_writer.stages.late_chain import _write_comments
+from essay_writer.word.docx_primitives import document_title
+from essay_writer.word.draft_length import MODEL_LINE, student_review_text
+from essay_writer.word.draft_record import (
     UNREADABLE_DRAFT,
     finish_first_draft,
     first_draft_unreadable,
 )
-from essay_writer.stages.late_chain import _write_comments
-from essay_writer.word.docx_primitives import document_title
-from essay_writer.word.draft_length import MODEL_LINE, student_review_text
 from essay_writer.word.review import eqr_record, eqr_verdict, essay_review, student_findings_text
-from essay_writer.word.word import (
-    _cover_without_opening,
-    _word_document_title,
-    saved_first_draft_text,
-)
+from essay_writer.word.saved_draft import saved_first_draft_text
+from essay_writer.word.word import _cover_without_opening, _word_document_title
 from essay_writer.workspace.new_version import has_critical_note
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 from essay_writer.workspace.state import load_state, save_state

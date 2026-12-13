@@ -29,7 +29,8 @@ from essay_writer.diagnostics.build_status import (
     start_sentence,
     student_inbox,
 )
-from essay_writer.diagnostics.debug_log import debug_log_path, note_mid_office
+from essay_writer.diagnostics.debug_log import note_mid_office
+from essay_writer.diagnostics.redaction import debug_log_path
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_launch import spawn_grok, start_stage_mid

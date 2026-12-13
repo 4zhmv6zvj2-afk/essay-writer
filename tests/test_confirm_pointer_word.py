@@ -17,11 +17,10 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.assignment_gate import read_assignment, sequence_registration
 from essay_writer.brief.brief_contract import (
     MAPPED_TYPE_OVERLAY,
     register_mapping,
-    sequence_registration,
     unregister_mapping,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD

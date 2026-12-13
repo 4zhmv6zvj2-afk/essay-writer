@@ -14,11 +14,10 @@ import inspect
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.brief.assignment_gate import assignment_gate, read_assignment
+from essay_writer.brief.assignment_gate import assignment_gate, document_word_band, read_assignment
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.diary import named_entries
 from essay_writer.citations.textutil import count_words
-from essay_writer.specialists.writer import document_word_band
 from essay_writer.word.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.workspace.paths import essay_dir, work_dir
 from essay_writer.workspace.state import load_state

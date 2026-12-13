@@ -25,7 +25,7 @@ from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.saved_sources import _source_lookup, stored_authors
-from essay_writer.specialists.writer import finish_first_draft
+from essay_writer.word.draft_record import finish_first_draft
 from essay_writer.word.gates import evaluate_gates
 from essay_writer.word.word import render_word
 

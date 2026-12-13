@@ -15,9 +15,9 @@ from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.word import docx_primitives
 from essay_writer.workspace import projects
+from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
-from essay_writer.workspace.known_paths import repo_root
 from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,

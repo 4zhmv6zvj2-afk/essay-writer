@@ -84,7 +84,7 @@ def quiet_word_step(body: dict[str, Any], pack: dict[str, Any] | None) -> dict[s
         prose = draft_prose(pack)
         essay_id = body.get("essay_id")
         if isinstance(essay_id, str) and essay_id.strip():
-            from essay_writer.specialists.writer import first_draft_below_minimum
+            from essay_writer.word.draft_record import first_draft_below_minimum
 
             short = first_draft_below_minimum(essay_id, prose)
             if short is not None:

@@ -24,9 +24,10 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from essay_writer.student_voice import speak
+from essay_writer.workspace import durable
+from essay_writer.workspace.durable import write_json
 from essay_writer.workspace.fingerprint import digest, dump
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.records import write_json
 
 PREVIEW = "preview"
 SAVE = "save"
@@ -411,3 +412,18 @@ def confirm_ready(
         if refused is not None:
             return refused
     return cast(Any, record)
+
+
+def guard_write_door(*paths: object) -> dict[str, object] | None:
+    """Refuse a write door whose destination is the code checkout."""
+    for raw in paths:
+        if raw is None:
+            continue
+        path = raw if isinstance(raw, Path) else Path(str(raw))
+        if durable.repo_save_refused(path):
+            return refuse(
+                "repo-not-save",
+                "The code checkout is not a student save.",
+                next="Save this in the essay folder, not in the code checkout.",
+            )
+    return None

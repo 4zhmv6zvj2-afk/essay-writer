@@ -30,16 +30,16 @@ from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.textutil import count_words
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.specialists.writer import (
+from essay_writer.stages.late_chain import STAGE6_OPEN
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.draft_record import (
     UNREADABLE_DRAFT,
     finish_first_draft,
     first_draft_below_minimum,
     first_draft_unreadable,
 )
-from essay_writer.stages.late_chain import STAGE6_OPEN
-from essay_writer.stages.stage_launch import stage_launch
-from essay_writer.stages.stage_notes import note_look
-from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.review import essay_review, writer_clears_left
 from essay_writer.word.word_log import FIRST_DRAFT_READY
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
@@ -153,7 +153,7 @@ def _install(monkeypatch) -> dict[str, list[str]]:
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "person@example.com")
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
 
     def fake(url, headers=None):  # noqa: ARG001
         host = (urlparse(str(url)).hostname or "").casefold()

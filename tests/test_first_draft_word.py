@@ -40,25 +40,25 @@ import essay_writer.shells as shells
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.textutil import count_words
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
-from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look, render_tracking
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, note_path, pointer_path
 from essay_writer.word import word as word_mod
-from essay_writer.word.draft_record import record_from_pack, resolve_saved_sources
+from essay_writer.word.draft_record import (
+    draft_word_count,
+    first_draft_unreadable,
+    record_from_pack,
+    resolve_saved_sources,
+)
 from essay_writer.word.review import (
     FIRST_DRAFT_WORD_LINE,
     PERSON_BLOCK,
     essay_review,
     writer_clears_left,
 )
-from essay_writer.word.word import (
-    intact_saved_first_draft,
-    render_word,
-    saved_first_draft_text,
-    write_first_draft_word,
-)
+from essay_writer.word.saved_draft import intact_saved_first_draft, saved_first_draft_text
+from essay_writer.word.word import render_word, write_first_draft_word
 from essay_writer.workspace.paths import essay_dir, module_code, relative, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
@@ -524,7 +524,7 @@ def test_write_first_draft_word_enriches_registration_and_assignment_title_for_s
     workspace,
 ) -> None:
     """Stage 6 first-draft Word includes stored registration and brief assignment title for Stage 9."""
-    from essay_writer.brief.brief_contract import remember_registration
+    from essay_writer.brief.assignment_gate import remember_registration
     from essay_writer.word.review import essay_review, opened_word_gate
 
     module = "ENR7010AA"

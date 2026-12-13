@@ -363,7 +363,7 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     del workspace
     opener = _function(PACKAGE / "stages" / "stage_run.py", "_opening_look")
     findings = _function(PACKAGE / "word" / "review.py", "build_findings")
-    clears = _function(PACKAGE / "word" / "review.py", "findings_note_clears")
+    clears = _function(PACKAGE / "word" / "review_state.py", "findings_note_clears")
     status = _function(PACKAGE / "diagnostics" / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

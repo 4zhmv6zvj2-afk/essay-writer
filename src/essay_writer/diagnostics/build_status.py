@@ -29,8 +29,7 @@ from typing import Any
 from essay_writer.prompt_loader import text
 from essay_writer.runtime_data import TIP_SHEET
 from essay_writer.student_voice import say
-from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import RepoSaveRefused
+from essay_writer.workspace.durable import RepoSaveRefused, replace_text
 
 # About 90 seconds of silence, once. Not a line on a fixed repeating clock.
 HEARTBEAT_SECONDS = 90

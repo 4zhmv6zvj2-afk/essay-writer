@@ -39,7 +39,7 @@ from essay_writer.install.first_run import (
     package_root,
 )
 from essay_writer.server import first_run_request
-from essay_writer.workspace.known_paths import repo_root
+from essay_writer.workspace.durable import repo_root
 
 INSTALLER_PAYLOAD = b"#!/bin/sh\necho fake-grok-install\n"
 INSTALLER_SHA = hashlib.sha256(INSTALLER_PAYLOAD).hexdigest()
@@ -463,7 +463,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
     """The secret helper passes 0600 at creation and tightens an existing file."""
-    from essay_writer.install.setup import write_secret_text
+    from essay_writer.workspace.setup_store import write_secret_text
 
     target = tmp_path / "setup.secrets.json"
     modes: list[int] = []

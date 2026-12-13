@@ -13,16 +13,17 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from essay_writer.diagnostics.debug_log import record_requests_debug
+from essay_writer.diagnostics.redaction import record_requests_debug
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.student_voice import speak
+from essay_writer.workspace import durable as essay_durable
 from essay_writer.workspace import known_paths as essay_known_paths
 from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace import setup_store
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -34,6 +35,13 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.paths import recommended_paths
+from essay_writer.workspace.setup_store import (
+    is_valid_api_key,
+    read_secret_dict,
+    safe_beside_mirror_dir,
+    secrets_path,
+    write_secret_text,
+)
 
 TOOL = "essay_setup"
 SHELL_GROK_BUILD = "grok_build"
@@ -130,100 +138,6 @@ def _file_work_report(where: str) -> dict[str, object]:
     }
 
 
-def secrets_path(record_path: Path) -> Path:
-    return record_path.parent / "setup.secrets.json"
-
-
-def read_secret_dict(path: Path) -> dict[str, str]:
-    """Secrets already on disk. A missing, damaged, or non-object file keeps none."""
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {
-        key: value
-        for key, value in data.items()
-        if isinstance(key, str) and isinstance(value, str) and value.strip()
-    }
-
-
-def is_valid_api_key(value: str) -> bool:
-    """True when an API key is non-empty printable ASCII without whitespace or control chars."""
-    if not isinstance(value, str) or not value:
-        return False
-    return all(not ch.isspace() and 32 <= ord(ch) < 127 for ch in value)
-
-
-def write_secret_text(path: Path, text: str) -> None:
-    """Create or replace a secret file atomically with mode 0600 before any content exists.
-
-    tempfile.mkstemp creates the temp file at mode 0600 in the target folder,
-    fchmod tightens it, bytes are fsynced, and os.replace swaps it in atomically.
-    The caller owns mkdir and maps OSError onto its existing failure message.
-    """
-    essay_known_paths.refuse_repo_write(path)
-    if path.is_symlink():
-        raise OSError("refusing symlink secret path")
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        try:
-            os.fchmod(fd, 0o600)
-        except AttributeError:
-            pass
-        handle = os.fdopen(fd, "w", encoding="utf-8")
-        fd = -1
-        with handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if path.is_symlink():
-            raise OSError("refusing symlink secret path")
-        os.replace(tmp_path, path)
-    except BaseException:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def read_setup_secret(name: str) -> str | None:
-    """Local setup secret. Never returned from a door reply.
-
-    When ESSAY_WRITER_ROOT is set, this still reads the file confirm wrote
-    beside the chosen app folder, including when the cloud workspace is missing.
-    """
-    if os.environ.get("ESSAY_WRITER_ROOT"):
-        record = essay_paths.setup_record_for_run()
-    else:
-        record = essay_paths.resolve_setup_record()
-    if record is None:
-        return None
-    path = secrets_path(record)
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    value = data.get(name)
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip()
-
-
 def _mkdir(path: Path) -> str | None:
     try:
         path.mkdir(parents=True, exist_ok=True)
@@ -313,56 +227,6 @@ def _check_path(path: Path) -> str | None:
     return None
 
 
-def safe_beside_mirror_dir(app_parent: Path) -> bool:
-    """True only when mirroring setup files into app_parent stays off shared, home, or workspace trees."""
-    if (
-        app_parent.is_symlink()
-        or (app_parent / "setup.json").is_symlink()
-        or (app_parent / "setup.secrets.json").is_symlink()
-    ):
-        return False
-    try:
-        resolved = app_parent.expanduser().resolve()
-    except OSError:
-        return False
-    if (
-        essay_known_paths.repo_save_refused(resolved / "setup.secrets.json")
-        or essay_known_paths.is_roam_root(resolved)
-        or essay_paths.refuse_internal_volume(resolved)
-    ):
-        return False
-    if resolved in {
-        Path(tempfile.gettempdir()).resolve(),
-        Path("/", "tmp").resolve(),
-        Path("/", "var", "tmp").resolve(),
-    }:
-        return False
-    try:
-        docs_root = (Path.home() / "Documents").resolve()
-        if resolved == docs_root or resolved.is_relative_to(docs_root):
-            return False
-    except OSError:
-        return False
-    try:
-        if essay_paths.CLOUD_WORKSPACE.is_dir() and resolved.is_relative_to(
-            essay_paths.CLOUD_WORKSPACE.resolve()
-        ):
-            return False
-    except OSError:
-        return False
-    if resolved.name.casefold() in {"essay-writer", "uploads", "kb1", "loose"}:
-        return False
-    try:
-        ws = essay_paths.workspace_root().resolve()
-        if resolved.is_relative_to(ws) and resolved != ws:
-            rel = resolved.relative_to(ws).parts
-            if rel and rel[0].casefold() in {"essay-writer", "uploads", "kb1", "loose"}:
-                return False
-    except OSError:
-        return False
-    return True
-
-
 def _door_dirs(app: Path, kb1: Path) -> list[Path]:
     return [app, app / "Essay-writer", app / "uploads", app / "loose", kb1]
 
@@ -448,7 +312,7 @@ def _resolve_save_folders(
         )
 
     for path in (app, kb1):
-        if essay_known_paths.repo_save_refused(path):
+        if essay_durable.repo_save_refused(path):
             return refuse(
                 "repo-not-save",
                 "The code checkout is not a student save.",
@@ -678,18 +542,17 @@ def _build_setup_draft(
         body["skipped_searches"] = ctx.skipped
     if ctx.key and ctx.paid is None:
         body["needs_consensus_plan"] = True
-    from essay_writer.research.search import consensus_api_key as stored_consensus_key
-    from essay_writer.research.search import consensus_paid_flag, consensus_status_for
-
     # The preview follows what essay_search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.
-    preview = consensus_status_for(stored_consensus_key() is not None or bool(ctx.key))
+    preview = setup_store.consensus_status_for(
+        setup_store.consensus_api_key() is not None or bool(ctx.key)
+    )
     body["consensus"] = {
         "switch": preview["switch"],
         "enabled": preview["enabled"],
         "key_present": preview["key_present"],
         "remind": preview["remind"],
-        "paid": ctx.paid if ctx.paid else consensus_paid_flag(),
+        "paid": ctx.paid if ctx.paid else setup_store.consensus_paid_flag(),
     }
     if ctx.will_mirror:
         body["beside_setup"] = str(ctx.beside)
@@ -796,7 +659,7 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
             wrote=False,
             next="Allow file access, then try setup again.",
         )
-    except essay_known_paths.RepoSaveRefused:
+    except essay_durable.RepoSaveRefused:
         rollback()
         return refuse(
             "setup",
@@ -838,7 +701,7 @@ def _store_setup_secrets_and_mirror(ctx: _SetupContext) -> dict[str, Any] | None
             secret_src = secrets_path(ctx.record_path)
             if secret_src.is_file():
                 write_secret_text(secrets_path(ctx.beside), secret_src.read_text(encoding="utf-8"))
-        except (OSError, essay_known_paths.RepoSaveRefused):
+        except (OSError, essay_durable.RepoSaveRefused):
             return refuse(
                 "setup",
                 "The tool folders exist, but the setup copy beside the folder could not be written.",

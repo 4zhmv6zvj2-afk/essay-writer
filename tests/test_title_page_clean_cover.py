@@ -12,8 +12,12 @@ from pathlib import Path
 from docx import Document
 from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_references
 
-from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
-from essay_writer.brief.cover_spec import title_page_cover_lines, title_page_spec
+from essay_writer.brief.assignment_gate import (
+    pack_with_registration,
+    remember_registration,
+    title_page_cover_lines,
+)
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.diary import named_entries
 from essay_writer.shells import front_office_call
 from essay_writer.stages.late_chain import write_stage10

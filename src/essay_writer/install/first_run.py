@@ -251,7 +251,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
 
 def _record_copy_handoff(copy_path: str | None, result: dict[str, Any]) -> None:
     """One ml-events row for --copy-to-mac. The stream stays off when debug is off."""
-    from essay_writer.diagnostics.ml_events import (
+    from essay_writer.diagnostics.operator_event import (
         handoff_outcome,
         handoff_refuse_reason,
         note_cli_handoff,

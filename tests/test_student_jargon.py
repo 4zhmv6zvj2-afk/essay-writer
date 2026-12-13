@@ -586,14 +586,14 @@ def test_code_names_docstrings_setup_blocks_and_test_names() -> None:
         if "__pycache__" in path.parts or "_vendor" in path.parts:
             continue
         rel = path.relative_to(PACKAGE).as_posix()
-        if rel in {"word/word.py", "specialists/writer.py"}:
+        if rel in {"word/word.py", "word/draft_record.py"}:
             docs_by_file[rel] = _fn_docstrings(ast.parse(path.read_text(encoding="utf-8")))
         comment_doc_blob = _all_comments_and_docstrings(path)
         assert "Build covered" not in comment_doc_blob, rel
 
     assert "Word count" in docs_by_file["word/word.py"]["_cover_counted_words"]
-    assert "Word count" in docs_by_file["specialists/writer.py"]["draft_word_count"]
-    assert "Counted words" not in docs_by_file["specialists/writer.py"]["draft_word_count"]
+    assert "Word count" in docs_by_file["word/draft_record.py"]["draft_word_count"]
+    assert "Counted words" not in docs_by_file["word/draft_record.py"]["draft_word_count"]
     assert word._cover_counted_words(_docx_bytes(["Title", "Counted words: 77", "Body"])) == 77
 
     confirm_block = prompt_loader.text("chat/confirm.md", "stage_confirm_each")

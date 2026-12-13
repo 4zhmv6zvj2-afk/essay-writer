@@ -6,8 +6,8 @@ import copy
 import re
 from typing import Any
 
+from essay_writer.brief.assignment_gate import blocked_identity_keys
 from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
-from essay_writer.brief.cover_spec import blocked_identity_keys
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.cite_open import apply_opened_citation, page_printed_for_id
 from essay_writer.citations.harvard import format_reference
@@ -31,6 +31,7 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     latest_draft,
     load_draft_by_digest,
     now,
@@ -39,7 +40,6 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.fingerprint import digest
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import module_code, sequence_write_error
 from essay_writer.workspace.paths import work_dir as _work_dir
 from essay_writer.workspace.state import (
@@ -456,8 +456,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             blockers.append({"code": "draft", "reason": f"sections[{index}].body must be text"})
             section_body = ""
         clean_sections.append({"heading": heading.strip(), "body": section_body})
-    from essay_writer.brief.brief_contract import named_heading_issues
-
     for reason in named_heading_issues(
         essay_id,
         [section["heading"] for section in clean_sections],
@@ -605,8 +603,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         default_tolerance=0.10,
     )
     word_count = _word_gate(pack, word_verdict, blockers, notes, rules)
-    from essay_writer.brief.brief_contract import missing_title_fields
-
     cover_report = {
         "title": pack.get("title") or pack.get("assessment"),
         "word_count": word_count,
@@ -1091,7 +1087,7 @@ def essay_pack_validate(
                 **extra,
             )
         )
-    from essay_writer.specialists.writer import accept_draft
+    from essay_writer.brief.assignment_gate import accept_draft
 
     blocked_gate = accept_draft(essay_id, pack_assignment_text(draft))
     if blocked_gate:
@@ -1212,3 +1208,125 @@ def essay_pack_validate(
         else "Validation is recorded as not passed. Word will not be written until the blockers are gone."
     )
     return speak(body)
+
+
+def missing_title_fields(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any] | None = None,
+) -> list[str]:
+    """Required title-page fields the pack does not carry. Nothing is invented."""
+    from essay_writer.brief.assignment_gate import missing_cover_fields
+
+    if report is None:
+        report = {
+            "title": pack.get("title") or pack.get("assessment"),
+            "word_count": {},
+        }
+    return missing_cover_fields(essay_id, pack, report)
+
+
+def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
+    """Word headings against the names on the assignment record."""
+    from essay_writer.brief.assignment_gate import mark_scheme_text, read_assignment
+    from essay_writer.brief.brief_contract import (
+        GENERIC_HEADING_RE,
+        REPORT_HEADING_PREFIX_RE,
+    )
+    from essay_writer.brief.diary import clean_part_name
+    from essay_writer.word.draft_from_review import scheme_section_titles
+
+    if scheme_section_titles(mark_scheme_text(essay_id)):
+        return []
+    record = read_assignment(essay_id)
+    if record.get("mapped") is False:
+        return []
+    names = [
+        cleaned
+        for name in (record.get("named_entries") or [])
+        if isinstance(name, str) and (cleaned := clean_part_name(name))
+    ]
+    if not names:
+        return []
+    clean = [
+        heading.strip() for heading in headings if isinstance(heading, str) and heading.strip()
+    ]
+    is_report = record.get("named_parts_source") == "report"
+    comparable = (
+        [REPORT_HEADING_PREFIX_RE.sub("", heading).strip() for heading in clean]
+        if is_report
+        else clean
+    )
+    shown = "; ".join(names)
+    if any(GENERIC_HEADING_RE.fullmatch(heading) for heading in comparable):
+        if is_report:
+            return [
+                f"The brief names these parts: {shown}. Use those report section names instead."
+            ]
+        return [f"The brief names these parts: {shown}. Entry numbers are not those names."]
+    if [heading.casefold() for heading in comparable] != [name.casefold() for name in names]:
+        if is_report:
+            return [
+                f"The report headings are the sections the brief names, in that order: {shown}."
+            ]
+        return [f"The headings are the parts the brief names, in that order: {shown}."]
+    return []
+
+
+def word_contract_refusal(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Word refuses a missing required field, generic headings, or an unmapped type."""
+    from essay_writer.brief.assignment_gate import read_assignment
+    from essay_writer.brief.brief_contract import UNMAPPED_REASON
+
+    record = read_assignment(essay_id)
+    if record.get("active") is True and record.get("mapped") is False:
+        return refuse(
+            "brief-mapping",
+            str(record.get("reason") or UNMAPPED_REASON),
+            next="Check the assignment brief format or ask to map this task type, then try again.",
+            wrote=False,
+        )
+    if report is None:
+        report = inspect_pack(essay_id, pack)
+    missing = missing_title_fields(essay_id, pack, report)
+    if missing:
+        if len(missing) == 1:
+            reason = (
+                f"The title page is missing the {missing[0]}. Supply it. "
+                "It is not invented and it is not taken from a sample."
+            )
+        else:
+            shown = ", ".join(missing)
+            reason = (
+                f"The title page is missing the {shown}. Supply them. "
+                "They are not invented and they are not taken from a sample."
+            )
+        return refuse(
+            "title-page",
+            reason,
+            next="Provide the missing title-page details in this chat, then try again.",
+            missing_fields=missing,
+            wrote=False,
+        )
+    headings: list[str] = []
+    sections = pack.get("sections")
+    if isinstance(sections, list):
+        for section in sections:
+            if isinstance(section, dict) and isinstance(section.get("heading"), str):
+                headings.append(section["heading"])
+    issues = named_heading_issues(essay_id, headings)
+    if issues:
+        return refuse(
+            "named-parts",
+            issues[0],
+            next=(
+                "Match the section headings to the parts named in the assignment brief, "
+                "then try again."
+            ),
+            wrote=False,
+        )
+    return None

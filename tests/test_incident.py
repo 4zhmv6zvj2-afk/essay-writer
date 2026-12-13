@@ -522,7 +522,7 @@ def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+    from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
     outside = tmp_path / "outside-target.txt"
     outside.write_text("ORIGINAL-OUTSIDE-DATA\n", encoding="utf-8")
@@ -546,7 +546,8 @@ def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
 
     link_path.unlink()
     rot_link.unlink()
-    monkeypatch.setattr(incident, "incident_path", lambda: repo_root() / FILENAME)
+    probe = repo_root() / "_probe_incident.jsonl"
+    monkeypatch.setattr(incident, "incident_path", lambda: probe)
     with pytest.raises(RepoSaveRefused):
         incident._commit('{"code":"repo"}\n', "repo", "word", "", dedupe_file=False)
-    assert not (repo_root() / FILENAME).exists()
+    assert not probe.exists()

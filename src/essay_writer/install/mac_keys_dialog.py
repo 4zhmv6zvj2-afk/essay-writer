@@ -13,14 +13,10 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from essay_writer.install import setup
 from essay_writer.research import safe_url
 from essay_writer.workspace import paths as essay_paths
-from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import (
-    RepoSaveRefused,
-    refuse_repo_write,
-)
+from essay_writer.workspace import setup_store
+from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
 
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
 OSASCRIPT_PATH = "/usr/bin/osascript"
@@ -245,7 +241,7 @@ def _restore_file_bytes(path: Path, prior: bytes | None, *, secret: bool) -> Non
         if prior is None:
             path.unlink(missing_ok=True)
         elif secret:
-            setup.write_secret_text(path, prior.decode("utf-8"))
+            setup_store.write_secret_text(path, prior.decode("utf-8"))
         else:
             replace_text(path, prior.decode("utf-8"))
 
@@ -271,7 +267,7 @@ def _persist_updates(
     )
 
     secret_text = json.dumps(merged, indent=2) + "\n"
-    setup.write_secret_text(secret_path, secret_text)
+    setup_store.write_secret_text(secret_path, secret_text)
 
     present = _secrets_present(merged)
     try:
@@ -290,7 +286,7 @@ def _persist_updates(
     if (
         beside_record.is_symlink()
         or not beside_record.is_file()
-        or not setup.safe_beside_mirror_dir(app_parent)
+        or not setup_store.safe_beside_mirror_dir(app_parent)
     ):
         return False
 
@@ -304,7 +300,7 @@ def _persist_updates(
     try:
         if _paths_differ(beside_secret, secret_path):
             beside_secret.parent.mkdir(parents=True, exist_ok=True)
-            setup.write_secret_text(beside_secret, secret_text)
+            setup_store.write_secret_text(beside_secret, secret_text)
             mirrored = True
 
         if _paths_differ(beside_record, record_path):
@@ -399,8 +395,8 @@ def set_keys_via_mac_dialog(
         }
 
     record_path = _resolve_record_path()
-    secret_path = setup.secrets_path(record_path)
-    existing_secrets = setup.read_secret_dict(secret_path)
+    secret_path = setup_store.secrets_path(record_path)
+    existing_secrets = setup_store.read_secret_dict(secret_path)
     exec_runner = runner if runner is not None else subprocess.run
 
     if only is None:
@@ -440,7 +436,7 @@ def set_keys_via_mac_dialog(
             raw_value = _strip_osascript_newline(detail)
             if not raw_value.strip():
                 continue
-            if not setup.is_valid_api_key(raw_value):
+            if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
                     "OpenAlex API key",
                     record_path,
@@ -480,7 +476,7 @@ def set_keys_via_mac_dialog(
             raw_value = _strip_osascript_newline(detail)
             if not raw_value.strip():
                 continue
-            if not setup.is_valid_api_key(raw_value):
+            if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
                     "Consensus API key",
                     record_path,
@@ -545,8 +541,8 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
         }
 
     record_path = _resolve_record_path()
-    secret_path = setup.secrets_path(record_path)
-    existing_secrets = setup.read_secret_dict(secret_path)
+    secret_path = setup_store.secrets_path(record_path)
+    existing_secrets = setup_store.read_secret_dict(secret_path)
     target_keys = _CHOICE_ENV_KEYS[choice]
 
     if not any(key in existing_secrets for key in target_keys):
@@ -721,8 +717,8 @@ def test_saved_keys(
         }
 
     record_path = _resolve_record_path()
-    secret_path = setup.secrets_path(record_path)
-    existing_secrets = setup.read_secret_dict(secret_path)
+    secret_path = setup_store.secrets_path(record_path)
+    existing_secrets = setup_store.read_secret_dict(secret_path)
     probe_fetch = fetcher if fetcher is not None else safe_url.open_url
     targets = (only,) if only is not None else VALID_KEY_CHOICES
 

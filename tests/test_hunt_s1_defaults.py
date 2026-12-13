@@ -19,11 +19,12 @@ from essay_writer.install.first_run_install import install_uploaded_copy
 from essay_writer.install.first_run_mac import choose_mac_handoff, copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup, mid_office, persisted_shell
 from essay_writer.research.resolvers import enrich_sources, unpaywall_email
-from essay_writer.research.search import consensus_api_key, essay_dig
+from essay_writer.research.search import essay_dig
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.word.word_log import completed_draft_chat
 from essay_writer.workspace.paths import student_chat_path
+from essay_writer.workspace.setup_store import consensus_api_key
 from essay_writer.workspace.user_place import chat_place
 
 KEY = "dummy-consensus-key"

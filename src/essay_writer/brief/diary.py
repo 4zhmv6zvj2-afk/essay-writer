@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.brief import brief_io as essay_brief_io
 from essay_writer.citations.textutil import (
     section_word_band,
     unmarked_labels,
@@ -334,38 +333,3 @@ def section_word_plan(
         "named_by_brief": bool(names),
         "unnamed_note": unnamed_note,
     }
-
-
-def section_plan_for(essay_id: str) -> dict[str, Any]:
-    """Section lengths from the assignment record, not a second parse."""
-    from essay_writer.brief.assignment_gate import assignment_requirements
-
-    record = assignment_requirements(essay_id)
-    if record.get("mapped") is False:
-        return {
-            "ok": False,
-            "mapped": False,
-            "reason": record.get("reason"),
-            "sections": [],
-            "total": None,
-            "plan_not_brief_rule": False,
-            "clash": None,
-            "named_by_brief": False,
-            "unnamed_note": None,
-        }
-    stored = record.get("named_entries")
-    names = stored if isinstance(stored, list) else []
-    if record.get("lock") in {"thesis", "purpose_and_scope"}:
-        names = []
-        count = 0
-    elif isinstance(record.get("part_count"), int):
-        count = record["part_count"]
-    else:
-        count = len(names)
-    plan = section_word_plan(
-        essay_brief_io.module_brief_text(essay_id), names=names, part_count=count
-    )
-    plan["unnamed_note"] = record.get("unnamed_note")
-    plan["named_by_brief"] = record.get("named_by_brief") is True
-    plan["mapped"] = True
-    return plan

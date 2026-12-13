@@ -27,8 +27,7 @@ from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_notes import note_path as note_path
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.roll_forward import (
     load_roll_record,

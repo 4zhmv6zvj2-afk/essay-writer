@@ -251,12 +251,14 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
         if path.name != "draft_record.py" and pattern.search(path.read_text(encoding="utf-8"))
     }
     assert hits == {
-        "specialists/writer.py",
         "stages/late_chain.py",
+        "stages/stage_run.py",
         "word/gates.py",
         "word/review.py",
+        "word/saved_draft.py",
         "word/validate.py",
         "word/word.py",
+        "word/word_log.py",
     }
     harvard_files = sorted((root / "citations" / "harvard").glob("*.py"))
     assert harvard_files

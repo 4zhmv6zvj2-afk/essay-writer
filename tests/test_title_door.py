@@ -18,7 +18,7 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.prompt_loader import text as prompt_text

@@ -9,8 +9,8 @@ from unittest.mock import patch
 from docx import Document
 from helpers import write_upload
 
-from essay_writer.brief.assignment_gate import assignment_gate
-from essay_writer.brief.cover_spec import cover_field_rows, print_cover_row
+from essay_writer.brief.assignment_gate import assignment_gate, cover_field_rows
+from essay_writer.brief.cover_spec import print_cover_row
 from essay_writer.citations.cite_open import OpenedPaper, apply_opened_citation
 from essay_writer.research.saved_sources import receive_sources
 from essay_writer.stages.stage_state import advance_pointer, blank_pointer, commit_pointer

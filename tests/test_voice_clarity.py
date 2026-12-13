@@ -11,11 +11,11 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.student_voice import for_word, say, strip_word_labels
+from essay_writer.word.draft_record import finish_first_draft
 
 _CRAFT = prompt_sections("craft/voice.md")
 PLAIN_WORDS = _CRAFT["plain_words"]

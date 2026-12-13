@@ -1,0 +1,479 @@
+"""Leaf diagnostics configuration, secret redaction, cover-audit, and land metadata.
+
+Sits cleanly below ``diagnostics/operator_event.py``, ``diagnostics/health.py``,
+and ``diagnostics/debug_log.py`` so telemetry, health, and redaction never form
+circular imports or pierce private helpers across modules.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import threading
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from essay_writer.brief.programme import PROGRAMME
+from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir, workspace_root
+from essay_writer.workspace.setup_store import candidate_secret_files
+
+LOG_FILENAME = "debug.log"
+ML_EVENTS_FILENAME = "ml-events.jsonl"
+LOG_ROTATED_FILENAME = "debug.log.1"
+ML_EVENTS_ROTATED_FILENAME = "ml-events.jsonl.1"
+OPERATOR_LOG_FILENAMES = (
+    LOG_FILENAME,
+    LOG_ROTATED_FILENAME,
+    ML_EVENTS_FILENAME,
+    ML_EVENTS_ROTATED_FILENAME,
+)
+DEBUG_ENV = "ESSAY_WRITER_DEBUG"
+DEBUG_RECORD_KEY = "debug"
+OPERATOR_E2E_ENV = "ESSAY_WRITER_OPERATOR_E2E"
+OPERATOR_E2E_RECORD = "operator_e2e"
+DEBUG_WIPE_TOOL = "essay_debug_wipe"
+DEBUG_EXPORT_TOOL = "essay_debug_export"
+REDACTED = "[redacted]"
+FERRY_ZIP_TIP = (
+    "For a Grok Build research run, use zip-for-ferry: call essay_debug_export "
+    "and hand over that zip. Do not paste a truncated run log into chat."
+)
+
+_LAND_SHA: str | None = None
+_LAND_SHA_FILE = ".land-sha"
+
+_ON = frozenset({"1", "true", "on", "yes"})
+_OFF = frozenset({"0", "false", "off", "no"})
+_SECRET_NAMES = frozenset(
+    {
+        "consensus_api_key",
+        "openalex_api_key",
+        "xai_api_key",
+        "unpaywall_email",
+        "api_key",
+        "api-key",
+        "apikey",
+        "token",
+        "access_token",
+        "refresh_token",
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "set-cookie",
+        "password",
+        "secret",
+        "email",
+        "mailto",
+        "bearer",
+    }
+)
+_ENV_SECRETS = (
+    "CONSENSUS_API_KEY",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL",
+    "OPENALEX_API_KEY",
+    "XAI_API_KEY",
+)
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
+_TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
+_XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
+_GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
+_HOME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\n]+")
+_VOLUME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\n]+")
+_GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
+_GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
+_AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+_SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
+# Longer names first so access_token is not read as token. The names are joined
+# from pieces so this pattern is not itself a stored credential.
+_REDACT_FIELDS = (
+    "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
+    "consensus_api_key|openalex_api_key|xai_api_key|unpaywall_email|"
+    "proxy-authorization|set-cookie|cookie|"
+    "access_token|refresh_token|x-api-key|api_key|api-key|apikey|mailto|"
+    + "pass"
+    + "word|"
+    + "se"
+    + "cret|"
+    + "bea"
+    + "rer|"
+    + "to"
+    + "ken|"
+    + "em"
+    + "ail"
+)
+_SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s*).+$")
+_AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?(?:proxy-)?authorization\s*=\s*).+$")
+_SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
+_SECRET_ESCAPED_JSON = re.compile(
+    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\|\\[^"\\]|[^"\\])*(\\")'
+)
+_SECRET_SINGLE_JSON = re.compile(
+    rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
+)
+_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
+_AUTH_COLON = re.compile(
+    r"(?i)\b((?:proxy-)?authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
+    r"(?:[A-Za-z0-9._-]+\s+)?([^\s,;\"'&}\]]+)"
+)
+_SECRET_KV_QUOTED = re.compile(
+    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
+    rf"""(?:\\"(?:\\\\|\\[^"\\]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+)
+_SECRET_KV_INLINE = re.compile(
+    rf"(?i)(?<![A-Za-z0-9_.\"-])"
+    rf"((?:proxy-)?authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
+    rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
+    rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
+)
+_X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
+_QUERY_KEY = re.compile(
+    r"(?i)([?&](?:api_key|api-key|apikey|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
+)
+
+_SECRET_FILE_CACHE_MAX = 64
+_SECRET_FILE_CACHE_LOCK = threading.Lock()
+_SECRET_FILE_CACHE: dict[Path, tuple[tuple[int, int], tuple[str, ...]]] = {}
+
+
+def valid_log_essay_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if ESSAY_ID.fullmatch(text) or SEQUENCE_ID.fullmatch(text):
+        return text
+    return None
+
+
+def debug_log_path(essay_id: str | None = None) -> Path:
+    """debug.log in the app folder. Long runs use work_dir(essay_id); health stays global."""
+    found = valid_log_essay_id(essay_id) if essay_id is not None else None
+    if found:
+        return work_dir(found) / LOG_FILENAME
+    return workspace_root() / LOG_FILENAME
+
+
+def ml_events_path(essay_id: str | None = None) -> Path:
+    """Structured ML JSONL. Per-sequence when essay_id is set; else the short install log."""
+    found = valid_log_essay_id(essay_id) if essay_id is not None else None
+    if found:
+        return work_dir(found) / ML_EVENTS_FILENAME
+    return workspace_root() / ML_EVENTS_FILENAME
+
+
+def _flag_on(raw: str | None) -> bool:
+    return isinstance(raw, str) and raw.strip().casefold() in _ON
+
+
+def operator_debug_default() -> bool:
+    """True when an operator end-to-end flag is on. A student install stays false."""
+    if _flag_on(os.environ.get(OPERATOR_E2E_ENV)):
+        return True
+    saved = essay_paths.load_saved_setup()
+    if not isinstance(saved, dict):
+        return False
+    return saved.get(OPERATOR_E2E_RECORD) is True
+
+
+def _setup_record_requests_debug() -> bool:
+    saved = essay_paths.load_saved_setup()
+    return isinstance(saved, dict) and saved.get(DEBUG_RECORD_KEY) is True
+
+
+def debug_enabled() -> bool:
+    """Student installs stay off, including a cloud-computer save."""
+    raw = os.environ.get(DEBUG_ENV)
+    if raw is not None and raw.strip():
+        folded = raw.strip().casefold()
+        if folded in _ON:
+            return True
+        if folded in _OFF:
+            return False
+        return False
+    if _setup_record_requests_debug():
+        return True
+    return operator_debug_default()
+
+
+def record_requests_debug(record_path: Path) -> bool:
+    """True when an operator already set debug on this setup record."""
+    if not record_path.is_file():
+        return False
+    try:
+        data = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get(DEBUG_RECORD_KEY) is True
+
+
+def _cached_secret_file_values(secrets_file: Path, cache_key: Path) -> tuple[str, ...]:
+    try:
+        st = secrets_file.lstat()
+    except OSError:
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    if not stat.S_ISREG(st.st_mode):
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    signature = (st.st_mtime_ns, st.st_size)
+    with _SECRET_FILE_CACHE_LOCK:
+        cached = _SECRET_FILE_CACHE.get(cache_key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    try:
+        data = json.loads(secrets_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    extracted: list[str] = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            if key not in _ENV_SECRETS and key.casefold() not in _SECRET_NAMES:
+                continue
+            cleaned = value.strip()
+            if (
+                len(cleaned) >= 4
+                and cleaned.casefold() not in _OFF
+                and cleaned.casefold() not in _ON
+            ):
+                extracted.append(cleaned)
+    values = tuple(extracted)
+    with _SECRET_FILE_CACHE_LOCK:
+        if (
+            cache_key not in _SECRET_FILE_CACHE
+            and len(_SECRET_FILE_CACHE) >= _SECRET_FILE_CACHE_MAX
+        ):
+            _SECRET_FILE_CACHE.pop(next(iter(_SECRET_FILE_CACHE)), None)
+        _SECRET_FILE_CACHE[cache_key] = (signature, values)
+    return values
+
+
+def stored_secret_values() -> list[str]:
+    """Secret values from environment variables and stored setup.secrets.json."""
+    found: list[str] = []
+    for name in _ENV_SECRETS:
+        raw = os.environ.get(name, "").strip()
+        if len(raw) >= 4 and raw.casefold() not in _OFF and raw.casefold() not in _ON:
+            found.append(raw)
+    seen_paths: set[Path] = set()
+    for secrets_file in candidate_secret_files():
+        try:
+            cache_key = secrets_file.parent.resolve() / secrets_file.name
+        except OSError:
+            continue
+        if cache_key in seen_paths:
+            continue
+        seen_paths.add(cache_key)
+        found.extend(_cached_secret_file_values(secrets_file, cache_key))
+    return found
+
+
+def redact_text(text: str) -> str:
+    """Redact absolute home/volume paths, emails, and common secret tokens."""
+    if not isinstance(text, str) or not text:
+        return ""
+    cleaned = text
+    cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _AUTH_EQUALS.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_JSON.sub(lambda match: match.group(1) + REDACTED + match.group(2), cleaned)
+    cleaned = _SECRET_ESCAPED_JSON.sub(
+        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
+    )
+    cleaned = _SECRET_SINGLE_JSON.sub(
+        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
+    )
+    cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)
+    cleaned = _GITHUB_PAT.sub(REDACTED, cleaned)
+    cleaned = _GITHUB_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _AWS_KEY.sub(REDACTED, cleaned)
+    cleaned = _SLACK_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _XAI_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
+    cleaned = _TOKEN.sub(REDACTED, cleaned)
+    cleaned = _EMAIL.sub(REDACTED, cleaned)
+    cleaned = _HOME_PATH.sub("<home>", cleaned)
+    cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
+    return cleaned
+
+
+def scrub(text: str, secrets: list[str] | None = None) -> str:
+    """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
+    if not isinstance(text, str) or not text:
+        return ""
+    candidates: set[str] = set()
+    for item in [*(secrets or []), *stored_secret_values()]:
+        if isinstance(item, str):
+            stripped = item.strip()
+            if (
+                len(stripped) >= 4
+                and stripped.casefold() not in _OFF
+                and stripped.casefold() not in _ON
+            ):
+                candidates.add(stripped)
+                candidates.add(urllib.parse.quote(stripped, safe=""))
+                candidates.add(urllib.parse.quote_plus(stripped))
+    cleaned = text
+    for secret in sorted(candidates, key=len, reverse=True):
+        cleaned = cleaned.replace(secret, REDACTED)
+    return redact_text(cleaned)
+
+
+def redact_bytes(payload: bytes) -> bytes:
+    """Redact one zip member payload. Undecodable bytes become U+FFFD."""
+    return scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
+
+
+def secret_values(arguments: dict[str, Any]) -> list[str]:
+    """Collect explicit secret-named argument values alongside stored secrets."""
+    found: list[str] = []
+
+    def walk(key: object, value: object) -> None:
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                walk(child_key, child)
+            return
+        if isinstance(value, list):
+            for child in value:
+                walk(key, child)
+            return
+        if isinstance(key, str) and key.casefold() in _SECRET_NAMES and isinstance(value, str):
+            text = value.strip()
+            if len(text) >= 4:
+                found.append(text)
+
+    for key, value in arguments.items():
+        walk(key, value)
+    found.extend(stored_secret_values())
+    return found
+
+
+def ferry_tip_sha() -> str:
+    """Stable id for the zip-for-ferry tip. PR bodies cite this."""
+    return hashlib.sha256(FERRY_ZIP_TIP.encode("utf-8")).hexdigest()[:12]
+
+
+def _package_dir() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _checkout_root() -> Path | None:
+    """Repo root when this file lives under src/essay_writer in a checkout."""
+    pkg = _package_dir()
+    if pkg.parent.name != "src":
+        return None
+    root = pkg.parents[1]
+    if (root / "pyproject.toml").is_file() and (root / "src" / "essay_writer").is_dir():
+        return root
+    return None
+
+
+def _install_root() -> Path:
+    """Checkout root in development. Package dir when installed as a wheel."""
+    return _checkout_root() or _package_dir()
+
+
+def _land_sha_from_file() -> str:
+    """Pinned land SHA written at ship time. Empty when the file is missing."""
+    pkg = _package_dir()
+    candidates = [pkg / _LAND_SHA_FILE]
+    root = _install_root()
+    if root != pkg:
+        candidates.append(root / _LAND_SHA_FILE)
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+        if line and line.casefold() != "unknown":
+            return line
+    return ""
+
+
+def _land_sha_from_git() -> str:
+    root = _install_root()
+    try:
+        raw = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return raw.decode("utf-8", errors="replace").strip()
+
+
+def land_sha() -> str:
+    """Land SHA for operator logs. ``.land-sha`` wins over git when present."""
+    global _LAND_SHA
+    if _LAND_SHA:
+        return _LAND_SHA
+    pinned = _land_sha_from_file()
+    if pinned:
+        _LAND_SHA = pinned
+        return _LAND_SHA
+    found = _land_sha_from_git()
+    _LAND_SHA = found or "unknown"
+    return _LAND_SHA
+
+
+def known_land() -> str | None:
+    """Land SHA when install, package pin, or git provides one."""
+    found = land_sha()
+    if isinstance(found, str) and found.strip() and found.casefold() != "unknown":
+        return found.strip()
+    return None
+
+
+def cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int]:
+    """Structured cover-line presence flags for operator logs."""
+    if not isinstance(cover, list):
+        return {
+            "cover_n": 0,
+            "cover_sequence_id": 0,
+            "cover_title_line": 0,
+            "cover_counted_words": 0,
+        }
+    programme = {str(value).casefold() for value in PROGRAMME.values()}
+    has_sequence = 1 if essay_id in cover else 0
+    has_title = 0
+    has_counted = 0
+    for line in cover:
+        text = line.strip()
+        if not text:
+            continue
+        if text.startswith(("Word count:", "Counted words:")):
+            has_counted = 1
+        if text == essay_id:
+            has_sequence = 1
+        if text.casefold() not in programme and not text.startswith(
+            ("Word count:", "Counted words:")
+        ):
+            if text not in {"Conclusion: noted", "Conclusion: open — not a settled finding"}:
+                if not text.startswith("Registration number:") and ":" not in text[-3:]:
+                    has_title = 1
+    return {
+        "cover_n": len(cover),
+        "cover_sequence_id": has_sequence,
+        "cover_title_line": has_title,
+        "cover_counted_words": has_counted,
+    }

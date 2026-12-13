@@ -17,9 +17,9 @@ from essay_writer.citations.cite_open import page_printed_for_id
 from essay_writer.citations.not_in_sources import file_sha256
 from essay_writer.model_contract import StripReport
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.word.draft_record import (
     check_record_citations,
+    finish_first_draft,
     prepare_draft,
     record_from_pack,
 )
@@ -761,12 +761,9 @@ def test_version_unchanged_from_base() -> None:
 
 def test_word_band_follows_requirements_record_across_all_gates(workspace: Path) -> None:
     """Gate 8, pack validation, document_word_band, and first-draft checks follow requirements."""
+    from essay_writer.brief.assignment_gate import document_word_band
     from essay_writer.brief.brief_checks import word_rules_for
-    from essay_writer.specialists.writer import (
-        document_word_band,
-        draft_word_count,
-        first_draft_below_minimum,
-    )
+    from essay_writer.word.draft_record import draft_word_count, first_draft_below_minimum
 
     src_spec = [
         {
@@ -905,11 +902,8 @@ def test_word_band_follows_requirements_record_across_all_gates(workspace: Path)
 
 def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: Path) -> None:
     """First-draft word counts render source markers accurately without mutating prose."""
-    from essay_writer.specialists.writer import (
-        draft_word_count,
-        first_draft_below_minimum,
-    )
     from essay_writer.stages.stage_state import blank_pointer, note_path, pointer_path
+    from essay_writer.word.draft_record import draft_word_count, first_draft_below_minimum
     from essay_writer.word.word import write_first_draft_word
 
     seq, _srcs = _setup_pack_seq(
@@ -1210,12 +1204,9 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
     workspace: Path,
 ) -> None:
     """Scheme stating both a band and a citation rule overrides brief and pack across all doors."""
+    from essay_writer.brief.assignment_gate import document_word_band
     from essay_writer.brief.brief_checks import word_rules_for
-    from essay_writer.specialists.writer import (
-        document_word_band,
-        draft_word_count,
-        first_draft_below_minimum,
-    )
+    from essay_writer.word.draft_record import draft_word_count, first_draft_below_minimum
 
     src_spec = [
         {
@@ -1384,12 +1375,9 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
 
 def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path) -> None:
     """When documents state a band without a citation-count flag, document band stays and only boolean pack flag applies."""
+    from essay_writer.brief.assignment_gate import document_word_band
     from essay_writer.brief.brief_checks import word_rules_for
-    from essay_writer.specialists.writer import (
-        document_word_band,
-        draft_word_count,
-        first_draft_below_minimum,
-    )
+    from essay_writer.word.draft_record import draft_word_count, first_draft_below_minimum
 
     src_spec = [
         {

@@ -92,22 +92,22 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
 
 
 def unpaywall_email() -> str | None:
+    from essay_writer.workspace import setup_store
+
     raw = os.environ.get("ESSAY_WRITER_UNPAYWALL_EMAIL", "").strip()
     if raw:
         return raw
-    from essay_writer.install.setup import read_setup_secret
-
-    return read_setup_secret("ESSAY_WRITER_UNPAYWALL_EMAIL")
+    return setup_store.read_setup_secret("ESSAY_WRITER_UNPAYWALL_EMAIL")
 
 
 def openalex_api_key() -> str | None:
     """OpenAlex key. Keyless use shares a small daily budget for the network IP."""
+    from essay_writer.workspace import setup_store
+
     raw = os.environ.get("OPENALEX_API_KEY", "").strip()
     if raw:
         return raw
-    from essay_writer.install.setup import read_setup_secret
-
-    return read_setup_secret("OPENALEX_API_KEY")
+    return setup_store.read_setup_secret("OPENALEX_API_KEY")
 
 
 def _paid_name(text: str) -> str | None:

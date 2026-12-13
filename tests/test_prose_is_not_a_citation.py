@@ -62,9 +62,11 @@ def _write_docx(path: Path, paragraphs: list[str], *, citation_field: bool = Fal
 
 
 def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
+    from essay_writer.word import review_state
+
     targets = (
         (eqr, "essay_review"),
-        (eqr, "read_submit_word"),
+        (review_state, "read_submit_word"),
         (validate, "_cited_sentences"),
         (validate, "inspect_pack"),
         (revise, "essay_revise"),

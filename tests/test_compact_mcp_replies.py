@@ -28,8 +28,8 @@ from helpers import (
     plant_stage9_pass,
 )
 
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.brief.basics_opening import basics_pass_lines
-from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.research import downloads, search
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig

@@ -66,12 +66,11 @@ def test_writer_doors_match_the_handler_map_and_exclude_the_reviewer():
         mount_handler("essay_review")
 
 
-def test_tool_catalogue_is_the_handler_map():
-    exported = {handler.__name__ for handler in HANDLERS.values()}
-    assert set(tool_catalogue.__all__) == exported
-    for handler in HANDLERS.values():
-        assert getattr(tool_catalogue, handler.__name__) is handler
-    assert not hasattr(tool_catalogue, "essay_review")
+def test_tool_catalogue_matches_handler_map():
+    door_names = {door["tool"] for door in tool_catalogue.DOORS}
+    assert set(HANDLERS) == door_names
+    assert "essay_review" not in HANDLERS
+    assert "essay_review" not in door_names
 
 
 def test_mount_refuses_a_second_handler_map():

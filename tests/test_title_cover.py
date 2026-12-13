@@ -16,18 +16,19 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.brief.brief_contract import (
+from essay_writer.brief.assignment_gate import (
     pack_with_registration,
     remember_registration,
-    word_contract_refusal,
+    title_page_cover_lines,
 )
-from essay_writer.brief.cover_spec import title_page_cover_lines, title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.validate import word_contract_refusal
 from essay_writer.word.word import write_docx
 from essay_writer.workspace.paths import essay_dir, work_dir
 from essay_writer.workspace.state import load_state, save_state
@@ -488,7 +489,7 @@ def test_student_name_required_cover_renders_placeholder_without_pii_and_passes_
     """A brief requiring student name renders Name: without PII and passes Stage 9 cover checks."""
     from docx import Document
 
-    from essay_writer.brief.cover_spec import missing_cover_fields
+    from essay_writer.brief.assignment_gate import missing_cover_fields
     from essay_writer.word.review import essay_review, opened_word_gate
     from essay_writer.word.word import render_word
     from essay_writer.workspace.paths import work_dir

@@ -472,7 +472,7 @@ def test_repo_checkout_targets_are_refused(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
     (checkout / "src" / "essay_writer").mkdir(parents=True)
     (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: checkout)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: checkout)
     good_zip = _build_handoff_zip(
         tmp_path / "good.zip",
         {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}'},

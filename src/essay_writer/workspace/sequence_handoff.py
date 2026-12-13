@@ -31,6 +31,7 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     now,
     phase_refusal,
     refuse,
@@ -38,7 +39,6 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.fingerprint import digest, file_sha256
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     SEQUENCE_ID,
@@ -57,6 +57,7 @@ from essay_writer.workspace.paths import (
     write_last_saved,
 )
 from essay_writer.workspace.projects import stage_name
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_BASENAMES
 from essay_writer.workspace.state import (
     DamagedState,
     guard_damaged_records,
@@ -73,7 +74,7 @@ MAX_ARCHIVE_FILES = 2_000
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 _ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
-_EXCLUDED_BASENAMES = frozenset({"setup.json", "setup.secrets.json"})
+
 _RESERVED_MODULE_ITEMS = frozenset({"versions", "archived.json", "last-saved.json", "backups"})
 _EMBEDDED_PATH_KEYS = frozenset({"path", "locator", "file", "note"})
 _JSON_PATH_CHECK_ENTRIES = frozenset(

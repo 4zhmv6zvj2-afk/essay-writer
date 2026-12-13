@@ -4,7 +4,6 @@ text of this essay contains it. Sample reference-list lines are not sources.
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 from typing import Any
@@ -36,7 +35,7 @@ from essay_writer.research.sources import (
     structured_authors,
 )
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import locator_target, work_dir
+from essay_writer.workspace.paths import locator_target
 from essay_writer.workspace.state import load_state, research_index
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
@@ -266,44 +265,9 @@ def _reconcilable_personal_author(claimed: str, remembered: str) -> bool:
 
 def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> str | None:
     """Stored lookup author for a canonical DOI that is verified in the gathered text."""
-    target = canonical_doi(raw_doi)
-    if not essay_id or not target:
-        return None
-    if target not in folded_text and re.sub(r"\s+", "", target) not in re.sub(
-        r"\s+", "", folded_text
-    ):
-        return None
-    path = work_dir(essay_id) / "search-results.json"
-    if path.is_file():
-        try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            stored = None
-        if isinstance(stored, dict):
-            for key in ("pdf_files", "abstract_files"):
-                rows = stored.get(key)
-                if not isinstance(rows, list):
-                    continue
-                for row in rows:
-                    if not isinstance(row, dict):
-                        continue
-                    if canonical_doi(row.get("doi")) != target:
-                        continue
-                    author = _as_text(row.get("author"))
-                    if author:
-                        return author
-    allowed, _digests = research_index(load_state(essay_id))
-    for prior in allowed.values():
-        if not isinstance(prior, dict):
-            continue
-        if canonical_doi(prior.get("doi")) != target:
-            continue
-        provenance = prior.get("field_sources")
-        if isinstance(provenance, dict) and provenance.get("author") == LOOKUP:
-            author = _as_text(prior.get("author"))
-            if author:
-                return author
-    return None
+    from essay_writer.research.search_state import verified_doi_lookup_field
+
+    return verified_doi_lookup_field(essay_id, raw_doi, folded_text, "author")
 
 
 def lookup_kept(essay_id: str, locator: str) -> dict[str, str]:

@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.research.sources import token_overlap
+from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.records import read_json, write_json
 
 RECORD = "roll-forward.json"
 

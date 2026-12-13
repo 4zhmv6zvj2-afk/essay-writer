@@ -22,9 +22,9 @@ from helpers import (
     with_word_references,
 )
 
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.brief.basics_opening import basics_pass_lines
-from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.diagnostics.debug_log import LOG_FILENAME, debug_log_path
+from essay_writer.diagnostics.redaction import LOG_FILENAME, debug_log_path
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import stage_launch

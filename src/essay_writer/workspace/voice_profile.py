@@ -36,24 +36,25 @@ from essay_writer.workspace.confirm import (
     card_digest,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import (
+from essay_writer.workspace.durable import (
     RepoSaveRefused,
-    guard_write_door,
-    is_roam_root,
     refuse_repo_write,
+    replace_text,
     repo_save_refused,
 )
+from essay_writer.workspace.known_paths import is_roam_root
 from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
 from essay_writer.workspace.user_place import documents_root
 
 VOICE_PROFILE_TOOL = "essay_voice_profile"
 _VOICE_LEDGER_ID = "voice-profile"
-_SENSITIVE_FILENAMES = frozenset({"setup.json", "setup.secrets.json"})
+
 _HARD_SYSTEM_PREFIXES = (
     "/etc",
     "/private/etc",

@@ -21,13 +21,14 @@ from essay_writer.install.host_env import RESIDUALS, internal_volume, under
 from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
 from essay_writer.workspace import paths as essay_paths
-from essay_writer.workspace.durable import replace_bytes, replace_text
-from essay_writer.workspace.known_paths import (
+from essay_writer.workspace.durable import (
     RepoSaveRefused,
-    is_roam_root,
     refuse_repo_write,
+    replace_bytes,
+    replace_text,
     repo_save_refused,
 )
+from essay_writer.workspace.known_paths import is_roam_root
 from essay_writer.workspace.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 
 MAC_DIRNAME = "Essay-writer-deliverables"
@@ -232,7 +233,7 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
 
 
 def _mac_handoff_store_path() -> Path | None:
-    from essay_writer.install.setup import secrets_path
+    from essay_writer.workspace.setup_store import secrets_path
 
     record = essay_paths.saved_setup_path()
     if record is not None:
@@ -250,9 +251,9 @@ def read_mac_handoff_dir() -> Path | None:
         if not text or text.casefold() == "open":
             return None
         return Path(text).expanduser()
-    from essay_writer.install.setup import read_setup_secret
+    from essay_writer.workspace import setup_store
 
-    stored = read_setup_secret(MAC_HANDOFF_SECRET)
+    stored = setup_store.read_setup_secret(MAC_HANDOFF_SECRET)
     if stored:
         return Path(stored).expanduser()
     return None
@@ -462,7 +463,7 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
                     if isinstance(key, str) and isinstance(value, str) and value.strip()
                 }
         existing[MAC_HANDOFF_SECRET] = resolved
-        from essay_writer.install.setup import write_secret_text
+        from essay_writer.workspace.setup_store import write_secret_text
 
         try:
             store.parent.mkdir(parents=True, exist_ok=True)

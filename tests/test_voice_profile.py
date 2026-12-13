@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.voice_profile import (
     PRESETS,
     VOICE_PROFILE_NAME,

@@ -165,7 +165,7 @@ def _rules(
 def _voice_ceiling_for_stage(stage: str) -> str:
     if stage not in {"5", "6", "7", "8"}:
         return ""
-    from essay_writer.workspace.known_paths import RepoSaveRefused
+    from essay_writer.workspace.durable import RepoSaveRefused
     from essay_writer.workspace.voice_profile import (
         load_voice_profile,
         render_voice_ceiling_block,

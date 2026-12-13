@@ -34,18 +34,18 @@ from typing import Annotated, Any, NamedTuple
 
 from pydantic import Field
 
-from essay_writer.brief.assignment_gate import north_star_gate
+from essay_writer.brief.assignment_gate import (
+    assignment_silence_gaps,
+    north_star_gate,
+    opening_card_lines,
+    stage_contract_refusal,
+)
 from essay_writer.brief.basics_opening import (
     BasicsOpening,
     attach_basics_pass,
     cached_approved_look,
     confirm_gate,
     remember_approved_look,
-)
-from essay_writer.brief.brief_contract import (
-    assignment_silence_gaps,
-    opening_card_lines,
-    stage_contract_refusal,
 )
 from essay_writer.brief.brief_io import begin_brief_ask, end_brief_ask
 from essay_writer.brief.outline_primary import outline_speech, read_outline
@@ -71,7 +71,6 @@ from essay_writer.specialists.grok_bot import (
     press_confirm_stage,
     typed_save_word,
 )
-from essay_writer.specialists.writer import finish_first_draft, first_draft_unreadable
 from essay_writer.stages import stage_state
 from essay_writer.stages.follow_up import answer_encourage, attach_plan_encourage, student_facts
 from essay_writer.stages.late_chain import (
@@ -150,25 +149,28 @@ from essay_writer.stages.stage_state import (
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
 from essay_writer.word.draft_from_review import stage5_draft_blockers
+from essay_writer.word.draft_record import finish_first_draft, first_draft_unreadable
 from essay_writer.word.essay_draft import (
     deliver_critical_reviews,
     real_4a_bibliography,
 )
-from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
+from essay_writer.word.review import PERSON_BLOCK, writer_clears_left
+from essay_writer.word.review_state import eqr_verdict
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     latest_draft,
     load_draft_by_digest,
     phase_refusal,
     refuse,
     save_draft,
 )
+from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.fingerprint import digest as payload_digest
-from essay_writer.workspace.known_paths import RepoSaveRefused, guard_write_door
 from essay_writer.workspace.new_version import (
     attach_stage_roll,
     choose_paper,
@@ -1219,7 +1221,7 @@ def _apply_stage_body_extensions(
                 writer_clears_left=writer_clears_left(),
             )
     if stage == "10" and step == SAVE:
-        from essay_writer.word.review import final_review
+        from essay_writer.word.review_state import final_review
 
         eqr_blocked, verdict = final_review(essay_id)
         if eqr_blocked:

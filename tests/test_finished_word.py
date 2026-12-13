@@ -138,7 +138,7 @@ def _store(seq: str, sentence: str) -> dict:
 def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, tmp_path) -> None:
     """AC-ew-word-1: stage 10 checks the existing sequence Word file, then copies byte-for-byte."""
     assert case_id == "AC-ew-word-1"
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     _brief()
     saved_seq = open_sequence()
     saved_pack = _store(saved_seq, SAVED_SENTENCE)
@@ -227,7 +227,7 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
 ) -> None:
     """AC-ew-word-2: failed check leaves previous files and stage 10 unsaved."""
     assert case_id == "AC-ew-word-2"
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()

@@ -44,7 +44,7 @@ from test_word_references_4a import (
 )
 
 from essay_writer import __version__
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import _write_comments, write_stage10
@@ -229,7 +229,7 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     assert len(OPENING) == 620
     assert len(OPENING) > LIMIT
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)

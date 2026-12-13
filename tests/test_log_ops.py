@@ -13,14 +13,16 @@ from helpers import mac_handoff_sequence_dir, open_sequence
 from essay_writer.diagnostics.debug_log import (
     EXPORT_FILENAME,
     FERRY_FILENAME,
+    SNAPSHOT_FILENAME,
+    essay_debug_export,
+)
+from essay_writer.diagnostics.operator_event import handoff_outcome
+from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
-    SNAPSHOT_FILENAME,
     debug_log_path,
-    essay_debug_export,
     ml_events_path,
 )
-from essay_writer.diagnostics.ml_events import handoff_outcome
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
@@ -45,7 +47,7 @@ def _rows(essay_id: str | None = None) -> list[dict]:
 def test_ac5_debug_export_zips_present_logs(workspace, monkeypatch, capsys):
     """AC5. With debug on, one export packs debug.log, ml-events.jsonl, and the land snapshot."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: LAND)
+    monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: LAND)
     front_office_call("essay_health", {})
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
@@ -88,7 +90,7 @@ def test_ac5_debug_export_zips_present_logs(workspace, monkeypatch, capsys):
 
     debug_log_path().unlink()
     archive_path.unlink()
-    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: "unknown")
+    monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: "unknown")
     with pytest.raises(SystemExit) as caught:
         server_main(["--debug-export"])
     assert caught.value.code == 1
@@ -150,7 +152,7 @@ def test_ac8_build_covered_debug_export_cli_and_mcp():
 def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
     """AC9. Each Grok Bot and Grok Build start row records that launch's stage settings."""
     from essay_writer.diagnostics.build_status import finish_mid_process, reset_status
-    from essay_writer.diagnostics.debug_log import debug_enabled, debug_log_path
+    from essay_writer.diagnostics.redaction import debug_enabled, debug_log_path
     from essay_writer.stages.stage_launch import start_stage_mid
     from essay_writer.stages.stage_llm import stage_settings
 

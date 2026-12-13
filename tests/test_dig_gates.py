@@ -27,7 +27,6 @@ from essay_writer.research.search import (
     _card_markdown,
     _dig_reply,
     consensus_search,
-    consensus_status,
     essay_dig,
     openalex_search,
 )
@@ -39,6 +38,7 @@ from essay_writer.word.gates import essay_gates
 from essay_writer.word.review import essay_review
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.setup_store import consensus_status
 from essay_writer.workspace.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
@@ -271,7 +271,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     _lookup(monkeypatch, calls)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.research.search.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     draft = essay_dig(seq, "ports", "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
@@ -302,7 +302,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
 
 def test_health_reports_whether_an_openalex_key_is_stored(monkeypatch):
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     assert essay_health()["openalex"] == {"key_present": False}
     monkeypatch.setenv("OPENALEX_API_KEY", "oa-key-not-echoed")
     health = essay_health()
@@ -323,7 +323,7 @@ def test_an_openalex_key_is_sent_only_when_one_is_stored(monkeypatch):
     openalex_search("chokepoints")
     assert "api_key=oa-key-not-echoed" in seen["url"]
     monkeypatch.delenv("OPENALEX_API_KEY")
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     openalex_search("chokepoints")
     assert "api_key" not in seen["url"]
     assert "oa-key-not-echoed" not in json.dumps(seen)
@@ -509,7 +509,7 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
                 found.setdefault(node.name, []).append(path.name)
     assert found["essay_dig"] == ["search.py"]
     assert found["consensus_search"] == ["search.py"]
-    assert found["consensus_status_for"] == ["search.py"]
+    assert found["consensus_status_for"] == ["setup_store.py"]
 
 
 def test_consensus_kill_switch_skips_the_call_and_reminds(workspace, monkeypatch):

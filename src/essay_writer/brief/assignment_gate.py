@@ -24,14 +24,43 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief import brief_io as _brief_io
+from essay_writer.brief.brief_contract import (
+    CONTRACT_STAGES,
+    GENERIC_ENTRY_RE,
+    UNMAPPED_REASON,
+    contract_for,
+    contract_question,
+    finalize_contract_title_page,
+    genre_from_brief_text,
+    writing_type_of,
+)
+from essay_writer.brief.brief_io import (
+    marking_table_bounds,
+    marking_table_span,
+)
+from essay_writer.brief.cover_spec import (
+    CoverFieldRow,
+    ResolvedCoverSpec,
+    blocked_identity_keys_from_record,
+    cover_field_rows_from_resolved,
+    cover_lines_from_record,
+    ensure_house_cover_lines_from_resolved,
+    layout_spec,
+    missing_cover_fields_from_resolved,
+    resolve_cover_spec_from_record,
+    stated_alignment,
+)
+from essay_writer.brief.diary import section_word_plan
 from essay_writer.citations.textutil import (
     citations_excluded_from_text,
     content_words,
     unmarked_labels,
     word_band_from_brief_text,
 )
+from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.paths import essay_dir, module_code, workspace_root
+from essay_writer.workspace.state import load_state, save_state
 
 _SCHEME_NAMES = (
     "mark-scheme.md",
@@ -659,7 +688,7 @@ def _read(path, essay_id: str | None = None) -> str:
 
 def _brief_text(essay_id: str) -> str:
 
-    return module_brief_text(essay_id).strip()
+    return _brief_io.module_brief_text(essay_id).strip()
 
 
 def _scheme_file(essay_id: str) -> str:
@@ -781,102 +810,11 @@ def _line_is_ambiguous_format(line: str) -> bool:
     return False
 
 
-def _rubric_band_count(text: str) -> int:
-    """Count grade-band columns on a candidate rubric header line."""
-    ranges = _BAND_RANGE_TOKEN.findall(text)
-    if len(ranges) >= 2:
-        return len(ranges)
-    if _TABULAR_SEP.search(text):
-        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)))
-    return 0
-
-
-def _is_rubric_header(lines: list[str], index: int) -> bool:
-    """True when a rubric table opens with a criterion lead and multiple grade-band columns."""
-    raw = unmarked_labels(lines[index]).strip()
-    if not raw or not _RUBRIC_LEAD.match(raw):
-        return False
-    if _rubric_band_count(raw) >= 2:
-        return True
-    if index + 1 < len(lines):
-        nxt = unmarked_labels(lines[index + 1]).strip()
-        if nxt and len(_BAND_RANGE_TOKEN.findall(f"{raw} {nxt}")) >= 2:
-            return True
-    return False
-
-
-def _heading_reaches_band(lines: list[str], start: int) -> bool:
-    """True when a table heading reaches a grade band in its first block."""
-    if _HAS_BAND.search(lines[start]):
-        return True
-    seen_content = False
-    for line in lines[start + 1 :]:
-        stripped = line.strip()
-        if not stripped:
-            if seen_content:
-                return False
-            continue
-        if _FORM_FIELD.match(stripped) or _RUBRIC_STOP_LABEL.match(stripped):
-            return False
-        if stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
-            return False
-        seen_content = True
-        if _HAS_BAND.search(stripped):
-            return True
-    return False
-
-
-def marking_table_bounds(brief: str) -> tuple[int, int] | None:
-    """Line-index bounds (start, end) of the brief's marking table, or None."""
-    if not isinstance(brief, str) or not brief.strip():
-        return None
-    lines = brief.splitlines()
-    start: int | None = None
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if _KNOWN_SCHEME.match(stripped):
-            continue
-        if _TABLE_HEADING.match(stripped) and _heading_reaches_band(lines, index):
-            start = index
-            break
-        if _is_rubric_header(lines, index):
-            start = index
-            break
-    if start is None:
-        return None
-    end = start
-    for index in range(start, len(lines)):
-        stripped = lines[index].strip()
-        if index > start and _FORM_FIELD.match(stripped):
-            break
-        if index > start and stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
-            break
-        if index > start and _RUBRIC_STOP_LABEL.match(stripped):
-            break
-        end = index + 1
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-    text = "\n".join(lines[start:end]).strip()
-    if not text or not _HAS_BAND.search(text):
-        return None
-    return start, end
-
-
-def marking_table_span(brief: str) -> str:
-    """The mark table printed in the brief, without the marker's form fields."""
-    bounds = marking_table_bounds(brief)
-    if bounds is None:
-        return ""
-    start, end = bounds
-    lines = brief.splitlines()[start:end]
-    return "\n".join(lines).strip() + "\n"
-
-
 def extract_marking_table(essay_id: str) -> str:
     """Copy a brief-only mark table to marking-table.md. Return that copy."""
     from essay_writer.workspace.durable import replace_text
 
-    span = marking_table_span(module_brief_text(essay_id))
+    span = marking_table_span(_brief_io.module_brief_text(essay_id))
     if not span:
         return ""
     folder = essay_dir(module_code(essay_id))
@@ -923,8 +861,6 @@ def top_column_quote(scheme: str, label: str) -> str:
 def _format_of(text: str) -> str | None:
     if not text:
         return None
-    from essay_writer.brief.brief_contract import genre_from_brief_text
-
     plain = unmarked_labels(text)
     genre = genre_from_brief_text(text)
     if genre == "diary":
@@ -1305,10 +1241,19 @@ def study_defaults_allowed(essay_id: str) -> bool:
 
 
 def assignment_silence_gaps(essay_id: str) -> list[str]:
-    """Gap sentences when the brief or scheme is active but silent on a requirement."""
-    from essay_writer.brief.brief_contract import assignment_silence_gaps as _gaps
-
-    return _gaps(essay_id)
+    """Gap sentences when a brief or scheme is on the module but silent on a requirement."""
+    record = read_assignment(essay_id)
+    if record.get("active") is not True:
+        return []
+    gaps: list[str] = []
+    if not record.get("format"):
+        gaps.append(format_gap_line(essay_id, record.get("format")))
+    if not record.get("question"):
+        gaps.append(question_gap_line(essay_id, record.get("question")))
+    band = record.get("word_band")
+    if not (isinstance(band, dict) and band):
+        gaps.append("Word band: the brief does not name one.")
+    return gaps
 
 
 _BRIEF_META = "brief-meta.json"
@@ -1458,7 +1403,7 @@ def _publish_brief_meta(path, record: dict[str, Any]) -> None:
     A symlink is refused before any read, so the link's target is not opened.
     A folder that is itself a link is refused the same way.
     """
-    from essay_writer.workspace.records import write_json
+    from essay_writer.workspace.durable import write_json
 
     if _linked_answer_path(path):
         raise OSError("the answer file is a link")
@@ -1696,12 +1641,6 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
     saved_answer = _accepted_brief_meta(essay_id, brief) if prescribed is None else None
     if prescribed is None and saved_answer is not None:
         prescribed = _allowed_format(saved_answer.get("format"))
-    from essay_writer.brief.brief_contract import (
-        contract_for,
-        contract_question,
-        finalize_contract_title_page,
-        writing_type_of,
-    )
 
     if (
         brief_format == "reflective diary"
@@ -1937,8 +1876,6 @@ def confirmed_question(essay_id: str) -> str:
     if not question:
         record = read_assignment(essay_id)
         if record.get("format") == "reflective diary":
-            from essay_writer.brief.brief_contract import contract_question
-
             question = contract_question("diary", brief_body)
     if not question:
         saved = _accepted_brief_meta(essay_id, brief)
@@ -1949,3 +1886,275 @@ def confirmed_question(essay_id: str) -> str:
     if isinstance(question, str) and question.strip():
         return " ".join(question.split())
     return ""
+
+
+def document_word_band(essay_id: str) -> dict[str, Any]:
+    """Word band the documents state. The mark scheme wins. Nothing is invented."""
+    band = assignment_requirements(essay_id).get("word_band")
+    return dict(band) if isinstance(band, dict) else {}
+
+
+def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
+    """Refuse a draft that misses the assignment requirements. Daily use returns None."""
+    report = assignment_gate(essay_id, text, seat="writer")
+    if report.get("ok") is True:
+        return None
+    return refuse(
+        "assignment-gate",
+        str(report.get("reason") or ""),
+        next=str(report.get("next") or "Fix the assignment issues noted above, then try again."),
+        assignment=report,
+    )
+
+
+def opening_card_lines(essay_id: str, stage: str) -> list[str]:
+    """Part names and the top band a next-stage Confirm note has to carry."""
+    record = read_assignment(essay_id)
+    lines: list[str] = []
+    if stage in CONTRACT_STAGES:
+        for name in record.get("named_entries") or []:
+            if isinstance(name, str) and name.strip():
+                lines.append(name.strip())
+    band = record.get("highest_band")
+    if isinstance(band, str) and band.strip():
+        lines.append(band.strip())
+    return lines
+
+
+def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, Any] | None:
+    """Refuse an unmapped type, and Entry N when the brief named the parts."""
+    record = read_assignment(essay_id)
+    if record.get("active") is not True:
+        return None
+    if record.get("mapped") is False:
+        return refuse(
+            "brief-mapping",
+            str(record.get("reason") or UNMAPPED_REASON),
+            next="Check the assignment brief format or ask to map this task type, then try again.",
+        )
+    if stage not in CONTRACT_STAGES:
+        return None
+    if stage == "2" and record.get("named_parts_source") == "report":
+        return None
+    names = [
+        name
+        for name in (record.get("named_entries") or [])
+        if isinstance(name, str) and name.strip()
+    ]
+    if not names:
+        return None
+    body = text or ""
+    missing = [name for name in names if name.casefold() not in body.casefold()]
+    generic = GENERIC_ENTRY_RE.search(body) is not None
+    if not missing and not generic:
+        return None
+    shown = "; ".join(names)
+    if record.get("named_parts_source") == "report":
+        reason = f"The brief names these parts: {shown}. Use those report section names instead."
+    else:
+        reason = f"The brief names these parts: {shown}. Entry numbers are not those names."
+    return refuse(
+        "named-parts",
+        reason,
+        next="Use the exact part names from the assignment brief, then try this step again.",
+        named_entries=names,
+    )
+
+
+def sequence_registration(essay_id: str) -> str | None:
+    """The registration number stored once on this sequence. Nothing is invented."""
+    number = load_state(essay_id).get("registration_number")
+    if isinstance(number, str) and number.strip():
+        return number.strip()
+    return None
+
+
+def remember_registration(essay_id: str, number: object) -> str | None:
+    """Store the first non-empty number. A later call reuses that value."""
+    stored = sequence_registration(essay_id)
+    if stored:
+        return stored
+    if not isinstance(number, str) or not number.strip():
+        return None
+    state = load_state(essay_id)
+    state["registration_number"] = number.strip()
+    save_state(essay_id, state)
+    return number.strip()
+
+
+def pack_with_registration(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
+    """Copy the stored number onto a pack when the assignment record requires it."""
+    record = read_assignment(essay_id)
+    spec = record.get("title_page")
+    if not isinstance(spec, dict) or not spec.get("registration"):
+        return pack
+    filled = dict(pack)
+    stored = sequence_registration(essay_id)
+    supplied = filled.get("registration_number")
+    if supplied in (None, "", False):
+        supplied = filled.get("student_number")
+    if stored:
+        filled["registration_number"] = stored
+        return filled
+    kept = remember_registration(essay_id, supplied)
+    if kept:
+        filled["registration_number"] = kept
+    return filled
+
+
+def student_fields_label(essay_id: str, pack: dict[str, Any]) -> str:
+    """Present title-page fields the brief required. Omitted when none are present."""
+    record = read_assignment(essay_id)
+    spec = record.get("title_page")
+    if not isinstance(spec, dict):
+        return "omitted"
+    present: list[str] = []
+    number = pack.get("registration_number")
+    if number in (None, "", False):
+        number = pack.get("student_number")
+    if spec.get("registration") and number not in (None, "", False):
+        present.append("registration")
+    student = pack.get("student_name")
+    if spec.get("name") == "required" and isinstance(student, str) and student.strip():
+        present.append("name")
+    if not present:
+        return "omitted"
+    return ",".join(present)
+
+
+def section_plan_for(essay_id: str) -> dict[str, Any]:
+    """Section lengths from the assignment record, not a second parse."""
+    record = assignment_requirements(essay_id)
+    if record.get("mapped") is False:
+        return {
+            "ok": False,
+            "mapped": False,
+            "reason": record.get("reason"),
+            "sections": [],
+            "total": None,
+            "plan_not_brief_rule": False,
+            "clash": None,
+            "named_by_brief": False,
+            "unnamed_note": None,
+        }
+    stored = record.get("named_entries")
+    names = stored if isinstance(stored, list) else []
+    if record.get("lock") in {"thesis", "purpose_and_scope"}:
+        names = []
+        count = 0
+    elif isinstance(record.get("part_count"), int):
+        count = record["part_count"]
+    else:
+        count = len(names)
+    plan = section_word_plan(_brief_io.module_brief_text(essay_id), names=names, part_count=count)
+    plan["unnamed_note"] = record.get("unnamed_note")
+    plan["named_by_brief"] = record.get("named_by_brief") is True
+    plan["mapped"] = True
+    return plan
+
+
+def resolve_cover_spec(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+    *,
+    fallback_to_brief_spec: bool = True,
+) -> ResolvedCoverSpec:
+    """Resolve brief, assignment record, cover spec, and stored field values once."""
+    return resolve_cover_spec_from_record(
+        essay_id,
+        read_assignment(essay_id),
+        _brief_io.module_brief_text(essay_id),
+        pack,
+        report,
+        fallback_to_brief_spec=fallback_to_brief_spec,
+    )
+
+
+def cover_field_rows(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+    *,
+    essay: bool,
+) -> list[CoverFieldRow]:
+    """Brief plus marking table -> ordered cover rows."""
+    return cover_field_rows_from_resolved(
+        resolve_cover_spec(essay_id, pack, report),
+        pack,
+        report,
+        essay=essay,
+    )
+
+
+def cover_lines_from_field_rows(
+    essay_id: str,
+    pack: dict[str, Any],
+    rows: list[CoverFieldRow],
+) -> list[str]:
+    """Print cover rows. Registration is ordered before counted words when stored."""
+    return cover_lines_from_record(
+        read_assignment(essay_id),
+        _brief_io.module_brief_text(essay_id),
+        pack,
+        rows,
+    )
+
+
+def ensure_house_cover_lines(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+    lines: list[str],
+) -> list[str]:
+    """Module or sequence id, assignment title, and report word count when the brief stayed silent."""
+    return ensure_house_cover_lines_from_resolved(
+        resolve_cover_spec(essay_id, pack, report),
+        lines,
+    )
+
+
+def layout_for(essay_id: str) -> dict[str, Any]:
+    """Page layout on the assignment record. The brief is read once into that record."""
+    stored = read_assignment(essay_id).get("page_layout")
+    if isinstance(stored, dict):
+        return dict(stored)
+    return layout_spec(_brief_io.module_brief_text(essay_id))
+
+
+def body_is_justified(essay_id: str) -> bool:
+    """Left is the house default. A stated alignment on the mark scheme wins, then the brief."""
+    scheme = stated_alignment(mark_scheme_text(essay_id))
+    if scheme == "justify":
+        return True
+    if scheme == "left":
+        return False
+    if layout_for(essay_id).get("justify") is True:
+        return True
+    return stated_alignment(_brief_io.module_brief_text(essay_id)) == "justify"
+
+
+def title_page_cover_lines(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+) -> list[str]:
+    """Title-page lines the brief asks for. A missing value stays a blank label."""
+    rows = cover_field_rows(essay_id, pack, report, essay=False)
+    return cover_lines_from_field_rows(essay_id, pack, rows)
+
+
+def missing_cover_fields(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+) -> list[str]:
+    """Required cover fields with no stored value. Custom labels use title_page_fields."""
+    return missing_cover_fields_from_resolved(
+        resolve_cover_spec(essay_id, pack, report, fallback_to_brief_spec=False)
+    )
+
+
+def blocked_identity_keys(essay_id: str, pack: dict[str, Any]) -> list[str]:
+    """Student fields the file must not carry."""
+    return blocked_identity_keys_from_record(read_assignment(essay_id), pack)

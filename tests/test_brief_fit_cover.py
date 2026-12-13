@@ -10,7 +10,8 @@ from pathlib import Path
 
 from helpers import ESSAY
 
-from essay_writer.brief.cover_spec import missing_cover_fields, title_page_spec
+from essay_writer.brief.assignment_gate import missing_cover_fields
+from essay_writer.brief.cover_spec import title_page_spec
 
 BRIEF = (
     "Genre: report\n"

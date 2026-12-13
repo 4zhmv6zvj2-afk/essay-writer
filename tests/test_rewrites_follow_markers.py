@@ -11,7 +11,7 @@ from helpers import open_sequence
 import essay_writer.citations.citation_limits as cite_fit
 import essay_writer.citations.shorter_citations as shorter_citations
 import essay_writer.citations.textutil as textutil
-import essay_writer.specialists.writer as writer
+import essay_writer.word.draft_record as writer
 from essay_writer.citations.citation_limits import (
     _bare,
     _claim_words,

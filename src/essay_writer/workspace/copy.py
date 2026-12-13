@@ -12,13 +12,14 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     now,
     phase_refusal,
     refuse,
     save_draft,
 )
+from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     module_code,
     relative,
@@ -26,7 +27,6 @@ from essay_writer.workspace.paths import (
     sequence_write_error,
     work_dir,
 )
-from essay_writer.workspace.records import read_json, write_json
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
 PUT = "essay_copy_save"

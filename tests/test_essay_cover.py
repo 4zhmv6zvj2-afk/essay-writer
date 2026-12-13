@@ -30,11 +30,8 @@ from helpers import (
 
 from essay_writer import __version__
 from essay_writer.brief import cover_spec
-from essay_writer.brief.cover_spec import (
-    cover_field_rows,
-    cover_lines_from_field_rows,
-    title_page_spec,
-)
+from essay_writer.brief.assignment_gate import cover_field_rows, cover_lines_from_field_rows
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.programme import PROGRAMME
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.research.research import essay_research_summary
@@ -644,7 +641,9 @@ def test_resolved_cover_spec_and_public_title_helpers(workspace) -> None:
     seq = open_sequence("RPT5001AA")
     pack_data = {"essay_id": seq, "title": "Draft", "registration_number": "778899"}
     report_data = {"title": "Draft", "word_count": {"counted": 1200}}
-    resolved = cover_spec.resolve_cover_spec(seq, pack_data, report_data)
+    from essay_writer.brief import assignment_gate
+
+    resolved = assignment_gate.resolve_cover_spec(seq, pack_data, report_data)
     assert resolved.module_title == "Corridor Practice"
     assert resolved.module_code == "RPT5001AA"
     assert resolved.sequence_label == seq
@@ -652,8 +651,8 @@ def test_resolved_cover_spec_and_public_title_helpers(workspace) -> None:
     assert resolved.registration_number == "778899"
     assert resolved.counted_words == 1200
     assert resolved.custom_fields == (("Seminar group", ""),)
-    assert cover_spec.missing_cover_fields(seq, pack_data, report_data) == ["seminar group"]
-    house = cover_spec.ensure_house_cover_lines(seq, pack_data, report_data, [])
+    assert assignment_gate.missing_cover_fields(seq, pack_data, report_data) == ["seminar group"]
+    house = assignment_gate.ensure_house_cover_lines(seq, pack_data, report_data, [])
     assert seq in house
     assert "Corridor Operations Analysis" in house
     assert "Word count: 1200" in house

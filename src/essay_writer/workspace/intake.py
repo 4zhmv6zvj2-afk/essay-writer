@@ -36,6 +36,7 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     load_draft,
     phase_refusal,
     refuse,
@@ -43,7 +44,6 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.fingerprint import digest, dump, file_sha256
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
@@ -67,6 +67,7 @@ from essay_writer.workspace.projects import (
     sequence_id,
     sequence_numbers,
 )
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_LOOSE
 from essay_writer.workspace.state import (
     guard_damaged_records,
     load_state,
@@ -134,7 +135,7 @@ UNIDENTIFIED_CONFIRM = (
 
 
 _README_NAMES = frozenset({"readme", "readme.md", "readme.txt"})
-_EXCLUDED_LOOSE = frozenset({"setup.json", "setup.secrets.json"})
+
 COLLECT = "essay_files_sort"
 
 

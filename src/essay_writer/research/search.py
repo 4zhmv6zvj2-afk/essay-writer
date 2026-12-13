@@ -15,7 +15,6 @@ import html
 import http.client
 import json
 import logging
-import os
 import re
 import threading
 import urllib.error
@@ -25,8 +24,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from essay_writer.diagnostics import debug_log
-from essay_writer.install.setup import read_setup_secret
+from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
@@ -35,6 +33,11 @@ from essay_writer.research.resolvers import (
     resolver_mode,
     unpaywall_doi_url,
     unpaywall_email,
+)
+from essay_writer.research.search_state import (
+    load_prior_pdf_files,
+    load_search_card,
+    save_search_card,
 )
 from essay_writer.research.sources import (
     ABSTRACT_FIELDS,
@@ -46,18 +49,19 @@ from essay_writer.research.sources import (
     is_retracted_source,
 )
 from essay_writer.student_voice import say
+from essay_writer.workspace import setup_store
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
     SAVE,
     card_digest,
     confirm_ready,
+    guard_write_door,
     phase_refusal,
     refuse,
     save_draft,
 )
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     bind_workspace_root,
     bound_workspace_root,
@@ -132,70 +136,6 @@ class LookupRefused(Exception):
         return {"status": self.status, "detail": self.detail}
 
 
-def consensus_api_key() -> str | None:
-    raw = os.environ.get("CONSENSUS_API_KEY", "").strip()
-    if raw:
-        return raw
-    return read_setup_secret("CONSENSUS_API_KEY")
-
-
-def consensus_paid_flag() -> str | None:
-    """ESSAY_WRITER_CONSENSUS_PAID: 0 free, 1 paid. The key is not included."""
-    raw = os.environ.get("ESSAY_WRITER_CONSENSUS_PAID", "").strip()
-    if raw in {"0", "1"}:
-        return raw
-    stored = read_setup_secret("ESSAY_WRITER_CONSENSUS_PAID")
-    if stored in {"0", "1"}:
-        return stored
-    return None
-
-
-def consensus_status_for(key_present: bool) -> dict[str, Any]:
-    """Whether dig calls Consensus. The key itself is never included.
-
-    A key turns Consensus on for the search. No key leaves Consensus off and the search stays
-    on OpenAlex. ESSAY_WRITER_CONSENSUS=0 turns Consensus off. ESSAY_WRITER_CONSENSUS=1
-    turns it on when a key is present. Any other value leaves Consensus off.
-    """
-    switch = os.environ.get("ESSAY_WRITER_CONSENSUS", "").strip()
-    if switch == "0":
-        remind = (
-            "Consensus is off (ESSAY_WRITER_CONSENSUS=0). "
-            "Dig still uses OpenAlex. Set ESSAY_WRITER_CONSENSUS=1 to allow Consensus when a key is present."
-        )
-        return {"switch": "0", "enabled": False, "key_present": key_present, "remind": remind}
-    if switch == "1":
-        if key_present:
-            remind = "Consensus is on (ESSAY_WRITER_CONSENSUS=1) and a key is present. Set 0 to turn it off."
-            return {"switch": "1", "enabled": True, "key_present": True, "remind": remind}
-        remind = (
-            "ESSAY_WRITER_CONSENSUS=1 but no Consensus key is stored. "
-            "Consensus is off. OpenAlex still runs. Set 0 to turn the reminder off."
-        )
-        return {"switch": "1", "enabled": False, "key_present": False, "remind": remind}
-    if switch:
-        remind = "ESSAY_WRITER_CONSENSUS must be 0 or 1. Consensus is off until it is."
-        return {"switch": switch, "enabled": False, "key_present": key_present, "remind": remind}
-    if key_present:
-        remind = (
-            "Consensus is on for dig because a key is present. "
-            "ESSAY_WRITER_CONSENSUS=0 turns it off."
-        )
-        return {"switch": "unset", "enabled": True, "key_present": True, "remind": remind}
-    remind = (
-        "No Consensus key. Consensus is off. Dig uses OpenAlex. "
-        "A stored key turns Consensus on. ESSAY_WRITER_CONSENSUS=0 keeps it off."
-    )
-    return {"switch": "unset", "enabled": False, "key_present": False, "remind": remind}
-
-
-def consensus_status() -> dict[str, Any]:
-    """Kill switch for dig and health. The key itself is never included."""
-    body = consensus_status_for(consensus_api_key() is not None)
-    body["paid"] = consensus_paid_flag()
-    return body
-
-
 def openalex_status() -> dict[str, Any]:
     """Whether OpenAlex sends a key. The key itself is never included."""
     return {"key_present": openalex_api_key() is not None}
@@ -204,7 +144,7 @@ def openalex_status() -> dict[str, Any]:
 def _redact_remote_detail(text: str) -> str:
     secrets = [
         value
-        for value in (openalex_api_key(), consensus_api_key(), unpaywall_email())
+        for value in (openalex_api_key(), setup_store.consensus_api_key(), unpaywall_email())
         if isinstance(value, str) and value.strip()
     ]
     return debug_log.scrub(text, secrets)
@@ -493,12 +433,12 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
 
 
 def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
-    status = consensus_status()
+    status = setup_store.consensus_status()
     if not status["enabled"]:
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
     if resolver_mode() == "off":
         return {"called": False, "tier": None, "hits": [], "skipped": "resolvers-off"}
-    key = consensus_api_key()
+    key = setup_store.consensus_api_key()
     if not key:
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
     params: dict[str, Any] = {"query": query}
@@ -565,7 +505,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     if ended or not has_next:
         return body
     # A later page is asked only when the stored plan allows it.
-    if consensus_paid_flag() == "1":
+    if setup_store.consensus_paid_flag() == "1":
         body["next_page"] = next_page
         return body
     if full or has_next:
@@ -1050,19 +990,7 @@ def _normalize_locator(value: object) -> str:
 
 def _load_prior_pdf_files(essay_id: str) -> list[dict[str, Any]]:
     """Prior pdf_files lookup metadata saved on search-results.json, if any."""
-    path = work_dir(essay_id) / "search-results.json"
-    if not path.is_file():
-        return []
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(stored, dict):
-        return []
-    raw = stored.get("pdf_files")
-    if not isinstance(raw, list):
-        return []
-    return [item for item in raw if isinstance(item, dict)]
+    return load_prior_pdf_files(essay_id)
 
 
 def _merge_pdf_record(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
@@ -1498,14 +1426,8 @@ def _upload_count(essay_id: str) -> int:
 
 def _resume_cursor(essay_id: str, question: str) -> str | None:
     """The OpenAlex cursor saved when the page budget stopped the previous gather."""
-    path = work_dir(essay_id) / "search-results.json"
-    if not path.is_file():
-        return None
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(stored, dict):
+    stored = load_search_card(essay_id)
+    if not stored:
         return None
     saved_question = stored.get("question")
     if not isinstance(saved_question, str) or not _same_question(saved_question, question):
@@ -1618,7 +1540,7 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
     searches = accept_smaller_questions(question, reply)
     if not searches:
         searches = [question]
-    status = consensus_status()
+    status = setup_store.consensus_status()
     slots = [
         _new_question_slot(text, "confirmed" if _same_question(text, question) else "split")
         for text in searches
@@ -1817,14 +1739,8 @@ def _dig_lookup_body(card: dict[str, Any]) -> dict[str, Any]:
 
 def _dig_already_confirmed(essay_id: str, query: str, digest: str, card: dict[str, Any]) -> bool:
     """True when this query and this look-up card are already the file on disk."""
-    path = work_dir(essay_id) / "search-results.json"
-    if not path.is_file():
-        return False
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(stored, dict):
+    stored = load_search_card(essay_id)
+    if not stored:
         return False
     if stored.get("query") != query or stored.get("digest") != digest:
         return False
@@ -2071,10 +1987,7 @@ def essay_dig(
     to_write = dict(card)
     to_write["digest"] = ready["digest"]
     replace_text(folder / "search-results.md", _card_markdown(query, essay_id, card))
-    replace_text(
-        folder / "search-results.json",
-        json.dumps(to_write, indent=2, ensure_ascii=False) + "\n",
-    )
+    save_search_card(essay_id, to_write)
     body["wrote"] = True
     body["stored"] = True
     body["json"] = f"{essay_id}/search-results.json"

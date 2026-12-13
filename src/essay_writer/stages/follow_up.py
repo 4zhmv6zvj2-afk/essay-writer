@@ -15,8 +15,8 @@ from typing import Any
 
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.student_voice import say
+from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.records import read_json, write_json
 from essay_writer.workspace.state import load_state
 
 DEPTH = "depth"

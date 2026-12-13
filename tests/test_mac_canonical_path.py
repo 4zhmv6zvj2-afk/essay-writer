@@ -140,7 +140,7 @@ def test_the_upgrade_marker_is_written_inside_a_checkout(tmp_path, monkeypatch):
     root = tmp_path / "checkout"
     (root / "src" / "essay_writer").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "essay-writer"\n', encoding="utf-8")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: root)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: root)
     body = attach_friend_upgrade_fo_card({"ok": True}, root=root)
     assert body["fo_card"] == UPGRADE_REREAD_SPEECH
     marker = root / UPGRADE_REREAD_MARKER

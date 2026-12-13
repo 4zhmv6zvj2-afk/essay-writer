@@ -27,12 +27,12 @@ from essay_writer.brief.assignment_gate import (
     QUESTION_NAMED_ONE,
     QUESTION_UNREAD,
     assignment_requirements,
+    document_word_band,
     percentage_weights_only,
     read_assignment,
 )
 from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_title
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.workspace.paths import essay_dir

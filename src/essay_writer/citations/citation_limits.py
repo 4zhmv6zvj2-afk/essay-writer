@@ -26,8 +26,8 @@ from essay_writer.citations.textutil import (
 )
 from essay_writer.model_contract import StripReport, prose_of
 from essay_writer.research.sources import family_token
+from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.records import read_json, write_json
 from essay_writer.workspace.state import load_state, research_index
 
 BODY_CITE_STAGES = frozenset({"5", "6", "7", "8"})

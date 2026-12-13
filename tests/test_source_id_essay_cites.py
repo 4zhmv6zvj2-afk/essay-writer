@@ -46,11 +46,11 @@ from essay_writer.research.saved_sources import (
 from essay_writer.research.sources import stable_source_id
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
-from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_state import load_pointer, note_path
+from essay_writer.word.draft_record import finish_first_draft
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
@@ -464,7 +464,7 @@ def _shared_rows() -> list[dict[str, str]]:
 
 
 def _plant_close(seq: str, body: str, rows: list[dict[str, str]]) -> None:
-    from essay_writer.brief.brief_contract import remember_registration
+    from essay_writer.brief.assignment_gate import remember_registration
 
     _library(seq, rows)
     _brief()

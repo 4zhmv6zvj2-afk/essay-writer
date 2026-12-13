@@ -312,7 +312,7 @@ def _assemble_stage_overlay(
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the four-heading handoff."""
     if stage == "eqr":
-        from essay_writer.word.review import REVIEW_PROMPT
+        from essay_writer.prompt_content import REVIEW_PROMPT
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
@@ -400,7 +400,7 @@ def stage_llm_note() -> str:
 
 def first_draft_note() -> str:
     """Writer specialist text. Stage settings do not keep a second copy."""
-    from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
+    from essay_writer.prompt_content import FIRST_DRAFT_NOTE
 
     return FIRST_DRAFT_NOTE
 

@@ -44,13 +44,9 @@ from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, write_docx
 from essay_writer.workspace.copy import essay_shelf_get, essay_shelf_put
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root, repo_save_refused
 from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
-from essay_writer.workspace.known_paths import (
-    RepoSaveRefused,
-    repo_root,
-    repo_save_refused,
-    research_file,
-)
+from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.projects import (
     essay_project_archive,
     essay_project_unarchive,
@@ -314,7 +310,7 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
         write_docx(seq, {}, report, bad)
     assert not bad.exists()
 
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_save_refused", lambda _path: True)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_save_refused", lambda _path: True)
     doors = [
         essay_research_summary(seq, TOPIC, "preview"),
         essay_research_full(seq, TOPIC, "preview"),

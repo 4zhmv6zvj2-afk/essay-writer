@@ -16,8 +16,8 @@ from essay_writer.stages.late_chain import (
     write_stage10,
 )
 from essay_writer.word.word import render_word, write_docx
+from essay_writer.workspace.durable import write_json
 from essay_writer.workspace.paths import essay_dir, work_dir
-from essay_writer.workspace.records import write_json
 from essay_writer.workspace.state import load_state, save_state
 
 
@@ -262,7 +262,7 @@ def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_om
     seq = open_sequence(ESSAY)
     _clear_saved_pack(seq)
 
-    from essay_writer.brief.brief_contract import remember_registration
+    from essay_writer.brief.assignment_gate import remember_registration
 
     remember_registration(seq, "123456")
 
@@ -303,7 +303,7 @@ def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_om
     assert source_path.read_bytes() == before
 
     monkeypatch.setattr(
-        "essay_writer.word.word.saved_first_draft_text", lambda _eid: "First draft body."
+        "essay_writer.word.saved_draft.saved_first_draft_text", lambda _eid: "First draft body."
     )
     saved_draft_pack = _pack_from_saved_draft(seq)
     assert saved_draft_pack is not None

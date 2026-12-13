@@ -33,7 +33,7 @@ from essay_writer.word.essay_draft import (
     ship_4a,
     ship_4b,
 )
-from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"

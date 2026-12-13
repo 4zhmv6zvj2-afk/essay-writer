@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from essay_writer.prompt_loader import bullets, sections
+from essay_writer.prompt_loader import text as prompt_text
+
+HIGHEST_BAND = prompt_text("craft/draft.md", "writer_highest_band")
+FIRST_DRAFT_NOTE = prompt_text("craft/draft.md", "first_draft_note")
+REVIEW_PROMPT = prompt_text("reviewer/review.md", "review_prompt")
 
 _CRAFT = sections("craft/voice.md")
 

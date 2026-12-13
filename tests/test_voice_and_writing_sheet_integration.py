@@ -29,7 +29,7 @@ from essay_writer.word.writing_sheet import (
     WRITING_SHEET_NAME,
     essay_writing_sheet,
 )
-from essay_writer.workspace.known_paths import repo_root
+from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.workspace.state import load_state
 from essay_writer.workspace.voice_profile import (
