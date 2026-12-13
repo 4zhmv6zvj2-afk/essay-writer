@@ -25,12 +25,12 @@ from essay_writer.research.saved_sources import (
     student_list_text,
 )
 from essay_writer.research.search import _open_candidates, _save_lookup_pdfs
-from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.word.draft_record import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.reference_gates import (
     resolve_sequence_references,

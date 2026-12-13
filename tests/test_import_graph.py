@@ -37,33 +37,10 @@ PACKAGE_NAME = "essay_writer"
 
 # Directed (importer, imported). Hoisting any pair to module level cycles the
 # load graph. Includes the map-only specialists.researcher → research.research edge.
-CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("brief.assignment_gate", "brief.brief_contract"),
-        ("diagnostics.debug_log", "diagnostics.health"),
-        ("diagnostics.debug_log", "diagnostics.ml_events"),
-        ("diagnostics.debug_log", "diagnostics.operator_event"),
-        ("install.setup", "research.search"),
-        ("tools", "server"),
-        ("workspace.durable", "workspace.known_paths"),
-        ("workspace.known_paths", "workspace.confirm"),
-    }
-)
+CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset()
 
 # Undirected pairs, stored sorted. load and defer both count.
-MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("brief.assignment_gate", "brief.brief_contract"),
-        ("brief.brief_contract", "word.validate"),
-        ("diagnostics.debug_log", "diagnostics.health"),
-        ("diagnostics.debug_log", "diagnostics.ml_events"),
-        ("diagnostics.debug_log", "diagnostics.operator_event"),
-        ("diagnostics.pack_backup", "word.validate"),
-        ("install.setup", "research.search"),
-        ("server", "tools"),
-        ("word.review", "word.word"),
-    }
-)
+MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset()
 
 STAGE_LAYERS = frozenset(
     {
@@ -637,3 +614,74 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
     }
     assert "research_index" in state_defs
     assert "research_index" not in validate_defs
+
+
+def test_durable_storage_is_a_pure_leaf_and_records_is_retired() -> None:
+    """workspace/records.py is folded into workspace/durable.py, which imports no internal module."""
+    assert not (PACKAGE / "workspace" / "records.py").exists()
+    graph = import_graph()
+    durable_edges = {
+        target
+        for source, target in (graph.load_edges | graph.deferred_edges)
+        if source == "workspace.durable"
+    }
+    assert durable_edges == set()
+
+
+def test_diagnostics_redaction_leaf_and_ml_events_retired() -> None:
+    """ml_events.py is folded into operator_event.py; redaction.py never imports higher diagnostics."""
+    assert not (PACKAGE / "diagnostics" / "ml_events.py").exists()
+    graph = import_graph()
+    redaction_edges = {
+        target
+        for source, target in (graph.load_edges | graph.deferred_edges)
+        if source == "diagnostics.redaction"
+    }
+    assert "diagnostics.debug_log" not in redaction_edges
+    assert "diagnostics.health" not in redaction_edges
+    assert "diagnostics.operator_event" not in redaction_edges
+
+
+def test_search_results_json_is_owned_by_search_state() -> None:
+    """Only research/search_state.py directly opens search-results.json on disk."""
+    for rel in (
+        "research/search.py",
+        "research/research.py",
+        "research/saved_sources.py",
+        "research/downloads.py",
+        "research/min_sources.py",
+        "citations/not_in_sources.py",
+    ):
+        source = (PACKAGE / rel).read_text(encoding="utf-8")
+        assert '/ "search-results.json"' not in source, rel
+
+
+def test_specialists_writer_is_retired() -> None:
+    """specialists/writer.py is folded into word/draft_record.py, brief/cover_spec.py, and brief/assignment_gate.py."""
+    assert not (PACKAGE / "specialists" / "writer.py").exists()
+
+
+def test_brief_never_imports_word_and_pure_brief_leaves_stay_below_assignment_gate() -> None:
+    """brief/ stays strictly below word/, and brief leaves never import assignment_gate."""
+    graph = import_graph()
+    all_edges = graph.load_edges | graph.deferred_edges
+    brief_to_word = [
+        edge
+        for edge in sorted(all_edges)
+        if edge[0].startswith("brief.") and edge[1].startswith("word.")
+    ]
+    assert brief_to_word == []
+    for leaf in ("brief.brief_io", "brief.diary", "brief.cover_spec", "brief.brief_contract"):
+        leaf_targets = {target for source, target in all_edges if source == leaf}
+        assert "brief.assignment_gate" not in leaf_targets, leaf
+
+
+def test_word_review_state_and_saved_draft_break_word_review_cycle() -> None:
+    """word.word never imports word.review; review_state and saved_draft sit cleanly below both."""
+    graph = import_graph()
+    all_edges = graph.load_edges | graph.deferred_edges
+    assert ("word.word", "word.review") not in all_edges
+    for leaf in ("word.review_state", "word.saved_draft"):
+        targets = {target for source, target in all_edges if source == leaf}
+        assert "word.word" not in targets, leaf
+        assert "word.review" not in targets, leaf

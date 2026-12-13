@@ -15,7 +15,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
@@ -403,7 +403,7 @@ def test_openalex_biblio_fields_saved_on_pdfs_and_abstracts_and_accepted_by_gath
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda _name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
     monkeypatch.setattr(
         "essay_writer.research.search._get_json", lambda _url, _headers=None: payload
     )

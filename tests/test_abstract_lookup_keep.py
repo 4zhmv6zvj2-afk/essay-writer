@@ -381,7 +381,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" not in str(refused_opener)
 
     from essay_writer.research.saved_sources import load_citation_list
-    from essay_writer.specialists.writer import exact_draft_word_count
+    from essay_writer.word.draft_record import exact_draft_word_count
     from essay_writer.workspace.state import load_state
 
     kept_entry = load_citation_list(seq)["entries"][0]

@@ -17,9 +17,9 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.assignment_gate import body_is_justified
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.writer import body_is_justified
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import write_annotation_docx
 from essay_writer.word.review import NORTH_STAR, write_findings_note

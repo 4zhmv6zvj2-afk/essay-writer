@@ -14,13 +14,8 @@ from typing import Any
 
 import pytest
 
-from essay_writer.diagnostics.debug_log import (
-    EXPORT_FILENAME,
-    debug_log_path,
-    essay_debug_export,
-    note_call,
-    redact_text,
-)
+from essay_writer.diagnostics.debug_log import EXPORT_FILENAME, essay_debug_export, note_call
+from essay_writer.diagnostics.redaction import debug_log_path, redact_text
 from essay_writer.research import safe_url
 
 PUBLIC = "93.184.216.34"
@@ -69,7 +64,7 @@ def test_loopback_private_link_local_and_metadata_addresses_are_blocked(url: str
 def test_trusted_egress_is_honored_only_when_opted_in(monkeypatch) -> None:
     """A trusted CIDR allows its range only after the opt-in. Other private ranges stay blocked."""
     monkeypatch.delenv(safe_url.TRUSTED_EGRESS_ENV, raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     monkeypatch.setattr(
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )

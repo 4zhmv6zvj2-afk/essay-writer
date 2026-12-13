@@ -323,7 +323,7 @@ def _assert_matches_schema(payload: dict[str, object], schema: type) -> None:
 
 def test_review_record_typed_dicts_match_runtime_outputs(workspace, monkeypatch, tmp_path):
     """Exported review TypedDict schemas match the exact keys returned at runtime."""
-    from essay_writer.word import review
+    from essay_writer.word import review, review_state
     from essay_writer.word.review import (
         CopyShaEntry,
         EqrStageRecord,
@@ -331,12 +331,13 @@ def test_review_record_typed_dicts_match_runtime_outputs(workspace, monkeypatch,
         OpenedWordCopy,
         OpenedWordReport,
         SubmitUnlockReport,
-        _read_docx,
         eqr_record,
         open_finished_word,
         read_submit_word,
         submit_pass_unlocked,
     )
+
+    _read_docx = review_state.read_docx_report
 
     for name in (
         "CopyShaEntry",
@@ -560,8 +561,10 @@ def test_review_reads_tables_sdt_ins_textboxes_skips_del_and_isolates_secondary_
     dele.append(del_r)
     p_ins._p.append(dele)
 
+    from essay_writer.word import review_state
+
     doc.save(str(docx_path))
-    parsed = review_mod._read_docx(docx_path)
+    parsed = review_state.read_docx_report(docx_path)
     assert "Normal line." in parsed["text"]
     assert "Table cell line." in parsed["text"]
     assert "SDT hidden line." in parsed["text"]

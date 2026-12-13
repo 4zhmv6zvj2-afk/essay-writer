@@ -17,8 +17,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.assignment_gate import assignment_requirements
-from essay_writer.brief.cover_spec import title_page_cover_lines
+from essay_writer.brief.assignment_gate import assignment_requirements, title_page_cover_lines
 from essay_writer.research.research import essay_research_full
 from essay_writer.research.saved_sources import list_written
 from essay_writer.server import build_server

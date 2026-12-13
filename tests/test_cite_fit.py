@@ -15,7 +15,7 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_stage6_pass_record
 
-import essay_writer.specialists.writer as writer
+import essay_writer.word.draft_record as writer
 from essay_writer.citations.citation_limits import (
     BODY_CITE_STAGES,
     apply_body_cites,

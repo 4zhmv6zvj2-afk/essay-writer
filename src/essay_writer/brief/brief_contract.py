@@ -1,11 +1,8 @@
-"""Brief to assignment record.
+"""Pure Brief-to-assignment-contract mapping.
 
-One read fills the parts, the title page, and the findings-opening label.
-Stage 2, stage 3, stage 5, and Word read that record. A writing type with
-no mapping does not use the essay or report contract.
-
-The findings-opening label selects the shared standard sentence.
-findings_note_clears and the mid-status basis both read that sentence.
+Sits cleanly below ``brief/assignment_gate.py`` with zero imports from
+``assignment_gate`` or ``word/``. Maps brief text and writing types onto
+named parts, title-page specs, page layouts, and findings-opening labels.
 """
 
 from __future__ import annotations
@@ -14,11 +11,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.brief import assignment_gate as essay_assignment_gate
-from essay_writer.brief.assignment_gate import mark_scheme_text
 from essay_writer.brief.cover_spec import (
     layout_spec,
-    missing_cover_fields,
     module_id_from_brief,
     module_title_from_brief,
     scrub_title_page_labels,
@@ -34,9 +28,7 @@ from essay_writer.brief.diary import (
     named_entries,
 )
 from essay_writer.citations.textutil import unmarked_labels
-from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.paths import module_code
-from essay_writer.workspace.state import load_state, save_state
 
 FINDINGS_HOW_TO_SCORE_HIGH = "how_to_score_high"
 FINDINGS_MARK_SCHEME = "mark_scheme"
@@ -62,22 +54,23 @@ REQUIRED_MAPPING_KEYS = (
 
 CONTRACT_STAGES = frozenset({"2", "3", "5"})
 
-_GENERIC_ENTRY = re.compile(r"(?i)\bentry\s+\d+\b")
-_GENERIC_HEADING = re.compile(r"(?i)^entry\s+\d+$")
+GENERIC_ENTRY_RE = re.compile(r"(?i)\bentry\s+\d+\b")
+GENERIC_HEADING_RE = re.compile(r"(?i)^entry\s+\d+$")
+REPORT_HEADING_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
 _BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
 _PROGRAMME_LINE = re.compile(r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$")
+_REPORT_LIST_HEAD = re.compile(
+    r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
+    r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
+)
+_REPORT_LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
 
 Mapper = Callable[..., dict[str, Any]]
 _MAPPERS: dict[str, Mapper] = {}
 
 
 def genre_from_brief_text(text: str) -> str | None:
-    """Genre the brief names. Nothing is guessed from the module code.
-
-    A reflective diary of entries is chosen before a missing essay or report
-    label is treated as no format. An explicit essay or report line still wins
-    when the assignment is that kind of writing.
-    """
+    """Genre the brief names. Nothing is guessed from the module code."""
     if not isinstance(text, str) or not text.strip():
         return None
     if diary_signals(text):
@@ -158,7 +151,6 @@ def unregister_mapping(writing_type: str) -> None:
 
 
 def _parts(text: str, *, use_list: bool) -> dict[str, Any]:
-
     names = named_entries(text) if use_list else []
     count = entry_count(text) if use_list else None
     if use_list and not names and count:
@@ -188,19 +180,8 @@ def _map_essay(text: str, *, has_scheme: bool) -> dict[str, Any]:
     }
 
 
-_REPORT_LIST_HEAD = re.compile(
-    r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
-    r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
-)
-_REPORT_LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
-_REPORT_HEADING_PREFIX = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
-
-
 def report_section_names(text: str) -> list[str]:
-    """Section names a report brief or mark scheme lists under a sections heading.
-
-    A workshop list, an entry list, or prose is not this list. Nothing is added.
-    """
+    """Section names a report brief or mark scheme lists under a sections heading."""
     if not isinstance(text, str) or not text.strip():
         return []
     names: list[str] = []
@@ -229,10 +210,7 @@ def report_section_names(text: str) -> list[str]:
 
 
 def _map_report(text: str, *, has_scheme: bool, scheme: str = "") -> dict[str, Any]:
-    """A report keeps the sections the brief or the mark scheme names.
-
-    The list is read, never widened: a brief that names no section adds none.
-    """
+    """A report keeps the sections the brief or the mark scheme names."""
     names = report_section_names(text) or report_section_names(scheme)
     parts = {
         "named_entries": names,
@@ -301,7 +279,6 @@ def contract_for(
     scheme: str = "",
 ) -> dict[str, Any]:
     """The brief fields for this writing type. An unknown type fails closed."""
-
     if not writing_type:
         filled = _unlabeled(text, has_scheme=has_scheme)
         filled["page_layout"] = layout_spec(text)
@@ -325,271 +302,3 @@ def contract_for(
     filled["mapped"] = True
     filled["writing_type"] = writing_type
     return filled
-
-
-def _record(essay_id: str) -> dict[str, Any]:
-
-    return essay_assignment_gate.read_assignment(essay_id)
-
-
-def assignment_silence_gaps(essay_id: str) -> list[str]:
-    """Gap sentences when a brief or scheme is on the module but silent on a requirement.
-
-    Stage 1 and stage 3 doors attach these beside the Basics pass so the chat names
-    what is missing without filling samples-study defaults. The format and
-    question sentences are the same ones the Basics pass speaks: a brief whose
-    prose shows a signal says the read failed, not that the brief is silent.
-    """
-    record = _record(essay_id)
-    if record.get("active") is not True:
-        return []
-    gaps: list[str] = []
-    if not record.get("format"):
-        gaps.append(essay_assignment_gate.format_gap_line(essay_id, record.get("format")))
-    if not record.get("question"):
-        gaps.append(essay_assignment_gate.question_gap_line(essay_id, record.get("question")))
-    from essay_writer.specialists.writer import document_word_band
-
-    if not document_word_band(essay_id):
-        gaps.append("Word band: the brief does not name one.")
-    return gaps
-
-
-def opening_card_lines(essay_id: str, stage: str) -> list[str]:
-    """Part names and the top band a next-stage Confirm note has to carry."""
-    record = _record(essay_id)
-    lines: list[str] = []
-    if stage in CONTRACT_STAGES:
-        for name in record.get("named_entries") or []:
-            if isinstance(name, str) and name.strip():
-                lines.append(name.strip())
-    band = record.get("highest_band")
-    if isinstance(band, str) and band.strip():
-        lines.append(band.strip())
-    return lines
-
-
-def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, Any] | None:
-    """Refuse an unmapped type, and Entry N when the brief named the parts."""
-
-    record = _record(essay_id)
-    if record.get("active") is not True:
-        return None
-    if record.get("mapped") is False:
-        return refuse(
-            "brief-mapping",
-            str(record.get("reason") or UNMAPPED_REASON),
-            next="Check the assignment brief format or ask to map this task type, then try again.",
-        )
-    if stage not in CONTRACT_STAGES:
-        return None
-    if stage == "2" and record.get("named_parts_source") == "report":
-        # A report's named sections belong to the draft headings, not the
-        # purpose-and-scope lock, so stage 2 is not refused on them.
-        return None
-    names = [
-        name
-        for name in (record.get("named_entries") or [])
-        if isinstance(name, str) and name.strip()
-    ]
-    if not names:
-        return None
-    body = text or ""
-    missing = [name for name in names if name.casefold() not in body.casefold()]
-    generic = _GENERIC_ENTRY.search(body) is not None
-    if not missing and not generic:
-        return None
-    shown = "; ".join(names)
-    if record.get("named_parts_source") == "report":
-        reason = f"The brief names these parts: {shown}. Use those report section names instead."
-    else:
-        reason = f"The brief names these parts: {shown}. Entry numbers are not those names."
-    return refuse(
-        "named-parts",
-        reason,
-        next="Use the exact part names from the assignment brief, then try this step again.",
-        named_entries=names,
-    )
-
-
-def missing_title_fields(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any] | None = None,
-) -> list[str]:
-    """Required title-page fields the pack does not carry. Nothing is invented.
-
-    A forbidden or silent name is not missing. An asked label with no stored
-    value is left blank on the cover and blocks Word until it is supplied.
-    """
-
-    if report is None:
-        report = {
-            "title": pack.get("title") or pack.get("assessment"),
-            "word_count": {},
-        }
-    return missing_cover_fields(essay_id, pack, report)
-
-
-def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
-    """Word headings against the names on the assignment record."""
-    from essay_writer.word.draft_from_review import scheme_section_titles
-
-    if scheme_section_titles(mark_scheme_text(essay_id)):
-        # Mark-scheme section titles are already the heading check. They win.
-        return []
-    record = _record(essay_id)
-    if record.get("mapped") is False:
-        return []
-    names = [
-        cleaned
-        for name in (record.get("named_entries") or [])
-        if isinstance(name, str) and (cleaned := _clean_part_name(name))
-    ]
-    if not names:
-        return []
-    clean = [
-        heading.strip() for heading in headings if isinstance(heading, str) and heading.strip()
-    ]
-    is_report = record.get("named_parts_source") == "report"
-    comparable = (
-        [_REPORT_HEADING_PREFIX.sub("", heading).strip() for heading in clean]
-        if is_report
-        else clean
-    )
-    shown = "; ".join(names)
-    if any(_GENERIC_HEADING.fullmatch(heading) for heading in comparable):
-        if is_report:
-            return [
-                f"The brief names these parts: {shown}. Use those report section names instead."
-            ]
-        return [f"The brief names these parts: {shown}. Entry numbers are not those names."]
-    if [heading.casefold() for heading in comparable] != [name.casefold() for name in names]:
-        if is_report:
-            return [
-                f"The report headings are the sections the brief names, in that order: {shown}."
-            ]
-        return [f"The headings are the parts the brief names, in that order: {shown}."]
-    return []
-
-
-def word_contract_refusal(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    """Word refuses a missing required field, generic headings, or an unmapped type."""
-
-    record = _record(essay_id)
-    if record.get("active") is True and record.get("mapped") is False:
-        return refuse(
-            "brief-mapping",
-            str(record.get("reason") or UNMAPPED_REASON),
-            next="Check the assignment brief format or ask to map this task type, then try again.",
-            wrote=False,
-        )
-    if report is None:
-        from essay_writer.word.validate import inspect_pack
-
-        report = inspect_pack(essay_id, pack)
-    missing = missing_title_fields(essay_id, pack, report)
-    if missing:
-        if len(missing) == 1:
-            reason = (
-                f"The title page is missing the {missing[0]}. Supply it. "
-                "It is not invented and it is not taken from a sample."
-            )
-        else:
-            shown = ", ".join(missing)
-            reason = (
-                f"The title page is missing the {shown}. Supply them. "
-                "They are not invented and they are not taken from a sample."
-            )
-        return refuse(
-            "title-page",
-            reason,
-            next="Provide the missing title-page details in this chat, then try again.",
-            missing_fields=missing,
-            wrote=False,
-        )
-    headings: list[str] = []
-    sections = pack.get("sections")
-    if isinstance(sections, list):
-        for section in sections:
-            if isinstance(section, dict) and isinstance(section.get("heading"), str):
-                headings.append(section["heading"])
-    issues = named_heading_issues(essay_id, headings)
-    if issues:
-        return refuse(
-            "named-parts",
-            issues[0],
-            next=(
-                "Match the section headings to the parts named in the assignment brief, "
-                "then try again."
-            ),
-            wrote=False,
-        )
-    return None
-
-
-def sequence_registration(essay_id: str) -> str | None:
-    """The registration number stored once on this sequence. Nothing is invented."""
-
-    number = load_state(essay_id).get("registration_number")
-    if isinstance(number, str) and number.strip():
-        return number.strip()
-    return None
-
-
-def remember_registration(essay_id: str, number: object) -> str | None:
-    """Store the first non-empty number. A later call reuses that value."""
-
-    stored = sequence_registration(essay_id)
-    if stored:
-        return stored
-    if not isinstance(number, str) or not number.strip():
-        return None
-    state = load_state(essay_id)
-    state["registration_number"] = number.strip()
-    save_state(essay_id, state)
-    return number.strip()
-
-
-def pack_with_registration(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Copy the stored number onto a pack when the assignment record requires it."""
-    record = _record(essay_id)
-    spec = record.get("title_page")
-    if not isinstance(spec, dict) or not spec.get("registration"):
-        return pack
-    filled = dict(pack)
-    stored = sequence_registration(essay_id)
-    supplied = filled.get("registration_number")
-    if supplied in (None, "", False):
-        supplied = filled.get("student_number")
-    if stored:
-        filled["registration_number"] = stored
-        return filled
-    kept = remember_registration(essay_id, supplied)
-    if kept:
-        filled["registration_number"] = kept
-    return filled
-
-
-def student_fields_label(essay_id: str, pack: dict[str, Any]) -> str:
-    """Present title-page fields the brief required. Omitted when none are present."""
-    record = _record(essay_id)
-    spec = record.get("title_page")
-    if not isinstance(spec, dict):
-        return "omitted"
-    present: list[str] = []
-    number = pack.get("registration_number")
-    if number in (None, "", False):
-        number = pack.get("student_number")
-    if spec.get("registration") and number not in (None, "", False):
-        present.append("registration")
-    student = pack.get("student_name")
-    if spec.get("name") == "required" and isinstance(student, str) and student.strip():
-        present.append("name")
-    if not present:
-        return "omitted"
-    return ",".join(present)

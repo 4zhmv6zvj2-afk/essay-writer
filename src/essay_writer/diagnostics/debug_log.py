@@ -1,9 +1,7 @@
-"""Opt-in run log for the shells.
+"""Opt-in operator run-log export, wipe, support bundle, and call tracing.
 
-Essay Bot, Grok Bot, and Grok Build read this file when they diagnose a run.
-Students do not. The door reply does not mention it, and Word does not
-contain it. It stays off until ESSAY_WRITER_DEBUG is set or the setup
-record has debug true. A cloud-computer where does not turn it on.
+Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
+``diagnostics/health.py`` with strictly downward dependencies.
 """
 
 from __future__ import annotations
@@ -15,135 +13,47 @@ import json
 import os
 import re
 import stat
-import subprocess
-import threading
-import urllib.parse
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.cover_spec import cover_stored_title, real_title
-from essay_writer.student_voice import speak
-from essay_writer.workspace import paths as essay_paths
-from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.known_paths import RepoSaveRefused
-from essay_writer.workspace.paths import (
-    ESSAY_ID,
-    SEQUENCE_ID,
-    SETUP_DIRNAME,
-    relative,
-    work_dir,
-    workspace_root,
-)
-
-LOG_FILENAME = "debug.log"
-ML_EVENTS_FILENAME = "ml-events.jsonl"
-LOG_ROTATED_FILENAME = "debug.log.1"
-ML_EVENTS_ROTATED_FILENAME = "ml-events.jsonl.1"
-OPERATOR_LOG_FILENAMES = (
+from essay_writer.diagnostics import health as diagnostics_health
+from essay_writer.diagnostics import incident as diagnostics_incident
+from essay_writer.diagnostics import operator_event, redaction
+from essay_writer.diagnostics.redaction import (
+    DEBUG_WIPE_TOOL,
+    FERRY_ZIP_TIP,
     LOG_FILENAME,
     LOG_ROTATED_FILENAME,
     ML_EVENTS_FILENAME,
     ML_EVENTS_ROTATED_FILENAME,
+    OPERATOR_LOG_FILENAMES,
+    cover_audit_fields,
+    debug_enabled,
+    debug_log_path,
+    ferry_tip_sha,
+    ml_events_path,
+    redact_bytes,
+    scrub,
+    valid_log_essay_id,
 )
-DEBUG_ENV = "ESSAY_WRITER_DEBUG"
-DEBUG_RECORD_KEY = "debug"
-OPERATOR_E2E_ENV = "ESSAY_WRITER_OPERATOR_E2E"
-OPERATOR_E2E_RECORD = "operator_e2e"
-_LAND_SHA: str | None = None
-_LAND_SHA_FILE = ".land-sha"
+from essay_writer.student_voice import speak
+from essay_writer.tools import DOORS
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.durable import RepoSaveRefused
+from essay_writer.workspace.paths import SETUP_DIRNAME, relative, work_dir, workspace_root
 
-_ON = frozenset({"1", "true", "on", "yes"})
-_OFF = frozenset({"0", "false", "off", "no"})
-_SECRET_NAMES = frozenset(
-    {
-        "consensus_api_key",
-        "openalex_api_key",
-        "xai_api_key",
-        "unpaywall_email",
-        "api_key",
-        "api-key",
-        "apikey",
-        "token",
-        "access_token",
-        "refresh_token",
-        "authorization",
-        "proxy-authorization",
-        "cookie",
-        "set-cookie",
-        "password",
-        "secret",
-        "email",
-        "mailto",
-        "bearer",
-    }
-)
-_ENV_SECRETS = (
-    "CONSENSUS_API_KEY",
-    "ESSAY_WRITER_UNPAYWALL_EMAIL",
-    "OPENALEX_API_KEY",
-    "XAI_API_KEY",
-)
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
-_TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
-_XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
-_GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
-# Redaction before a zip is written. The key names stay; the values go.
-REDACTED = "[redacted]"
-_HOME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\n]+")
-_VOLUME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\n]+")
-_GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
-_GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
-_AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
-_SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
-# Longer names first so access_token is not read as token. The names are joined
-# from pieces so this pattern is not itself a stored credential.
-_REDACT_FIELDS = (
-    "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
-    "consensus_api_key|openalex_api_key|xai_api_key|unpaywall_email|"
-    "proxy-authorization|set-cookie|cookie|"
-    "access_token|refresh_token|x-api-key|api_key|api-key|apikey|mailto|"
-    + "pass"
-    + "word|"
-    + "se"
-    + "cret|"
-    + "bea"
-    + "rer|"
-    + "to"
-    + "ken|"
-    + "em"
-    + "ail"
-)
-_SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s*).+$")
-# An Authorization header keeps the Bearer/Basic/Token label. An assignment does not keep the value.
-_AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?(?:proxy-)?authorization\s*=\s*).+$")
-_SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
-_SECRET_ESCAPED_JSON = re.compile(
-    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\|\\[^"\\]|[^"\\])*(\\")'
-)
-_SECRET_SINGLE_JSON = re.compile(
-    rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
-)
-_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
-_AUTH_COLON = re.compile(
-    r"(?i)\b((?:proxy-)?authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
-    r"(?:[A-Za-z0-9._-]+\s+)?([^\s,;\"'&}\]]+)"
-)
-_SECRET_KV_QUOTED = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
-    rf"""(?:\\"(?:\\\\|\\[^"\\]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
-)
-_SECRET_KV_INLINE = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_.\"-])"
-    rf"((?:proxy-)?authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
-    rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
-    rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
-)
-_X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
-_QUERY_KEY = re.compile(
-    r"(?i)([?&](?:api_key|api-key|apikey|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
-)
+EXPORT_FILENAME = "debug.zip"
+SNAPSHOT_FILENAME = "health-land.json"
+FERRY_FILENAME = "ferry.json"
+# Chat paste truncates near this size. Zip members are never sliced to it.
+CHAT_PASTE_CEILING = 32 * 1024
+EMPTY_EXPORT_REASON = "Nothing to export. The run logs are not on disk."
+INCOMPLETE_EXPORT_REASON = "The export was incomplete. The zip was not kept."
+COLLIDING_EXPORT_REASON = "The export names collided. The zip was not kept."
+
 _DEBUG_WIPE_SPEECH = re.compile(
     r"^(?:please\s+)?(?:"
     r"delete\s+(?:the\s+)?(?:debug\s+)?logs?"
@@ -155,35 +65,22 @@ _DEBUG_WIPE_SPEECH = re.compile(
     r")\s*[.!]?$",
     re.IGNORECASE,
 )
-DEBUG_WIPE_TOOL = "essay_debug_wipe"
-DEBUG_EXPORT_TOOL = "essay_debug_export"
-EXPORT_FILENAME = "debug.zip"
-SNAPSHOT_FILENAME = "health-land.json"
-FERRY_FILENAME = "ferry.json"
-# Chat paste truncates near this size. Zip members are never sliced to it.
-CHAT_PASTE_CEILING = 32 * 1024
-FERRY_ZIP_TIP = (
-    "For a Grok Build research run, use zip-for-ferry: call essay_debug_export "
-    "and hand over that zip. Do not paste a truncated run log into chat."
-)
-EMPTY_EXPORT_REASON = "Nothing to export. The run logs are not on disk."
-INCOMPLETE_EXPORT_REASON = "The export was incomplete. The zip was not kept."
-COLLIDING_EXPORT_REASON = "The export names collided. The zip was not kept."
 _KV_ESSAY = re.compile(r"\b(?:essay_id|sequence_id)=([A-Za-z0-9-]+)")
 _JSON_ESSAY = re.compile(r'"(?:essay_id|sequence_id)"\s*:\s*"([^"]+)"')
 _FOR_ESSAY = re.compile(r"\bfor ([A-Za-z0-9-]+)\b")
 _KV_PACK = re.compile(r"\bpack_path=(\S+)")
 _JSON_PACK = re.compile(r'"pack_path"\s*:\s*"([^"]+)"')
 _PROSE_PACK = re.compile(r"Pack path ([^.]+)\.")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def _valid_log_essay_id(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-
-    if ESSAY_ID.fullmatch(text) or SEQUENCE_ID.fullmatch(text):
-        return text
+def _body(result: Any) -> dict[str, Any] | None:
+    if isinstance(result, dict):
+        return result
+    if isinstance(result, list):
+        for item in result:
+            if isinstance(item, dict):
+                return item
     return None
 
 
@@ -194,33 +91,15 @@ def call_essay_id(
     """Sequence id for per-essay operator logs. None keeps the short install log."""
     args = arguments if isinstance(arguments, dict) else {}
     for key in ("essay_id", "version_id"):
-        found = _valid_log_essay_id(args.get(key))
+        found = valid_log_essay_id(args.get(key))
         if found:
             return found
     body = _body(result)
     if isinstance(body, dict):
-        return _valid_log_essay_id(body.get("essay_id")) or _valid_log_essay_id(
+        return valid_log_essay_id(body.get("essay_id")) or valid_log_essay_id(
             body.get("version_id")
         )
     return None
-
-
-def debug_log_path(essay_id: str | None = None) -> Path:
-    """debug.log in the app folder. Long runs use work_dir(essay_id); health stays global."""
-
-    found = _valid_log_essay_id(essay_id) if essay_id is not None else None
-    if found:
-        return work_dir(found) / LOG_FILENAME
-    return workspace_root() / LOG_FILENAME
-
-
-def ml_events_path(essay_id: str | None = None) -> Path:
-    """Structured ML JSONL. Per-sequence when essay_id is set; else the short install log."""
-
-    found = _valid_log_essay_id(essay_id) if essay_id is not None else None
-    if found:
-        return work_dir(found) / ML_EVENTS_FILENAME
-    return workspace_root() / ML_EVENTS_FILENAME
 
 
 def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
@@ -234,7 +113,6 @@ def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
 
 
 def _sequence_operator_log_paths() -> list[Path]:
-
     root = workspace_root()
     essay_root = root / SETUP_DIRNAME
     if essay_root.is_symlink() or not essay_root.is_dir():
@@ -271,7 +149,6 @@ def operator_log_paths() -> tuple[Path, ...]:
 
 
 def _export_archive_name(path: Path) -> str:
-
     if path.parent.resolve() == workspace_root().resolve():
         return path.name
     return relative(path)
@@ -308,28 +185,23 @@ def wipe_debug_log_file() -> bool:
     return wipe_operator_log_files().get(LOG_FILENAME, False)
 
 
+def _tool_count() -> int:
+    return len(DOORS)
+
+
 def _health_land_snapshot() -> bytes | None:
     """Short alive and land record. None when land is unknown or health is down."""
-    land = land_sha()
+    land = redaction.land_sha()
     if not isinstance(land, str) or not land.strip() or land.strip().casefold() == "unknown":
         return None
     try:
-        from essay_writer.diagnostics.health import essay_health
-
-        health = essay_health()
+        health = diagnostics_health.essay_health()
     except Exception:
         return None
     if not isinstance(health, dict) or health.get("alive") is not True:
         return None
-    import json
-
     payload = {"alive": True, "land": land.strip(), "tools": _tool_count()}
     return (json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-
-
-def ferry_tip_sha() -> str:
-    """Stable id for the zip-for-ferry tip. PR bodies cite this."""
-    return hashlib.sha256(FERRY_ZIP_TIP.encode("utf-8")).hexdigest()[:12]
 
 
 def _clean_export_token(value: str) -> str:
@@ -340,7 +212,7 @@ def _essay_ids_in_text(text: str) -> set[str]:
     found: set[str] = set()
     for pattern in (_KV_ESSAY, _JSON_ESSAY, _FOR_ESSAY):
         for match in pattern.finditer(text):
-            valid = _valid_log_essay_id(_clean_export_token(match.group(1)))
+            valid = valid_log_essay_id(_clean_export_token(match.group(1)))
             if valid:
                 found.add(valid)
     return found
@@ -360,7 +232,6 @@ def _pack_paths_in_text(text: str) -> set[str]:
 
 
 def _disk_pack_paths(essay_ids: set[str]) -> set[str]:
-
     found: set[str] = set()
     for essay_id in essay_ids:
         path = work_dir(essay_id) / "pack.json"
@@ -375,9 +246,7 @@ def _disk_pack_paths(essay_ids: set[str]) -> set[str]:
 def _health_run_ids() -> tuple[set[str], set[str]]:
     """Essay and pack ids already on the health record. Empty when health is down."""
     try:
-        from essay_writer.diagnostics.health import essay_health
-
-        health = essay_health()
+        health = diagnostics_health.essay_health()
     except Exception:
         return set(), set()
     if not isinstance(health, dict) or health.get("alive") is not True:
@@ -388,13 +257,13 @@ def _health_run_ids() -> tuple[set[str], set[str]]:
         if not isinstance(item, dict):
             continue
         for key in ("essay_id", "version_id", "last_sequential_id"):
-            valid = _valid_log_essay_id(item.get(key))
+            valid = valid_log_essay_id(item.get(key))
             if valid:
                 essay_ids.add(valid)
     for item in health.get("local_packs") or []:
         if not isinstance(item, dict):
             continue
-        valid = _valid_log_essay_id(item.get("essay_id"))
+        valid = valid_log_essay_id(item.get("essay_id"))
         if valid:
             essay_ids.add(valid)
         name = item.get("name")
@@ -423,8 +292,6 @@ def _ids_from_members(members: list[tuple[str, bytes]]) -> tuple[list[str], list
 
 def _ferry_manifest(members: list[tuple[str, bytes]]) -> tuple[bytes, list[str], list[str]]:
     """Ids and member hashes. The manifest does not include its own bytes."""
-    import json
-
     essay_ids, pack_paths = _ids_from_members(members)
     records = [
         {
@@ -465,17 +332,11 @@ def _read_bytes_nofollow(path: Path) -> bytes:
 
 def _write_debug_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     """Deflate every member whole. Callers verify the archive against these bytes."""
-    import zipfile
-
-    from essay_writer.diagnostics.incident import write_private_zip
-
-    write_private_zip(path, members, compression=zipfile.ZIP_DEFLATED)
+    diagnostics_incident.write_private_zip(path, members, compression=zipfile.ZIP_DEFLATED)
 
 
 def _zip_matches(path: Path, members: list[tuple[str, bytes]]) -> bool:
     """True when every stored member equals the bytes that were packed."""
-    import zipfile
-
     try:
         with zipfile.ZipFile(path) as archive:
             if archive.namelist() != [name for name, _payload in members]:
@@ -491,62 +352,8 @@ def _zip_matches(path: Path, members: list[tuple[str, bytes]]) -> bool:
     return True
 
 
-def redact_text(text: str) -> str:
-    """Redact absolute home/volume paths, emails, and common secret tokens.
-
-    The zip export writes only this redacted text. Local paths lose their root
-    but keep the rest of the path: a home path under Documents/x becomes
-    <home>/Documents/x. Key names stay in a key: value line; the value goes.
-    """
-    if not isinstance(text, str) or not text:
-        return ""
-    cleaned = text
-    cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _AUTH_EQUALS.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _SECRET_JSON.sub(lambda match: match.group(1) + REDACTED + match.group(2), cleaned)
-    cleaned = _SECRET_ESCAPED_JSON.sub(
-        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
-    )
-    cleaned = _SECRET_SINGLE_JSON.sub(
-        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
-    )
-    cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)
-    cleaned = _GITHUB_PAT.sub(REDACTED, cleaned)
-    cleaned = _GITHUB_TOKEN.sub(REDACTED, cleaned)
-    cleaned = _AWS_KEY.sub(REDACTED, cleaned)
-    cleaned = _SLACK_TOKEN.sub(REDACTED, cleaned)
-    cleaned = _XAI_TOKEN.sub(REDACTED, cleaned)
-    cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
-    cleaned = _TOKEN.sub(REDACTED, cleaned)
-    cleaned = _EMAIL.sub(REDACTED, cleaned)
-    cleaned = _HOME_PATH.sub("<home>", cleaned)
-    cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
-    return cleaned
-
-
-def redact_bytes(payload: bytes) -> bytes:
-    """Redact one zip member payload. Undecodable bytes become U+FFFD."""
-    return scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
-
-
 def essay_debug_export() -> dict[str, Any]:
-    """Pack operator logs that are already on disk into one debug.zip.
-
-    Every member is redacted before it is zipped: absolute home and volume
-    paths, email addresses, and common secret tokens are replaced. The key
-    names stay so a diagnosis still reads. A missing log stays missing. The
-    zip is refused when it would be empty. Members are deflated whole. They
-    are not sliced to the chat paste ceiling. A zip that does not match those
-    bytes is deleted and refused. Grok Bot, Grok Build, and the essay-writer
-    CLI call this function.
-    """
-
+    """Pack operator logs that are already on disk into one debug.zip."""
     members: list[tuple[str, bytes]] = []
     seen: set[str] = set()
     for path in operator_log_paths():
@@ -641,7 +448,6 @@ def essay_debug_export() -> dict[str, Any]:
 
 def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
     """Wipe app-folder operator logs when speech matches. One path for every shell."""
-
     if not debug_log_wipe_speech(speech or ""):
         if not isinstance(speech, str) or not speech.strip():
             return refuse(
@@ -654,12 +460,14 @@ def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
             "That request does not clear the run log.",
             next="Ask again with delete the logs, or clear debug log.",
         )
-    from essay_writer.diagnostics.incident import incident_path, rotated_path, wipe_incident_files
 
     removed = wipe_operator_log_files()
-    cleared_incident = wipe_incident_files()
+    cleared_incident = diagnostics_incident.wipe_incident_files()
     cleared = any(removed.values()) or cleared_incident
-    left = incident_path().is_file() or rotated_path().is_file()
+    left = (
+        diagnostics_incident.incident_path().is_file()
+        or diagnostics_incident.rotated_path().is_file()
+    )
     if left:
         next_line = "The incident record is still there. Ask me to clear the logs again."
     elif cleared:
@@ -681,18 +489,16 @@ def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
 
 def support_bundle() -> dict[str, Any]:
     """Write support.zip in the app folder. A failure does not raise."""
-    from essay_writer.diagnostics.incident import (
-        BUNDLE_NAME,
-        incident_path,
-        locked_incident_files,
-        pack_support_zip,
-    )
-
     try:
-        # Debug logs stay out of the zip. They can hold the essay and paths,
-        # and redaction does not remove either.
-        redacted = [(name, redact_bytes(payload)) for name, payload in locked_incident_files()]
-        entries = pack_support_zip(incident_path().parent / BUNDLE_NAME, redacted, [])
+        redacted = [
+            (name, redact_bytes(payload))
+            for name, payload in diagnostics_incident.locked_incident_files()
+        ]
+        entries = diagnostics_incident.pack_support_zip(
+            diagnostics_incident.incident_path().parent / diagnostics_incident.BUNDLE_NAME,
+            redacted,
+            [],
+        )
     except Exception:
         return speak(
             {
@@ -707,7 +513,7 @@ def support_bundle() -> dict[str, Any]:
         {
             "ok": True,
             "wrote": True,
-            "name": BUNDLE_NAME,
+            "name": diagnostics_incident.BUNDLE_NAME,
             "entries": entries,
             "complete": True,
             "next": "Wrote the support bundle.",
@@ -715,344 +521,13 @@ def support_bundle() -> dict[str, Any]:
     )
 
 
-def _flag_on(raw: str | None) -> bool:
-    return isinstance(raw, str) and raw.strip().casefold() in _ON
-
-
-def operator_debug_default() -> bool:
-    """True when an operator end-to-end flag is on. A student install stays false.
-
-    Setup `where` grokbot-cloud-computer does not turn the log on.
-    `where` user-local does not either. ESSAY_WRITER_DEBUG and setup
-    `debug` true are read in debug_enabled.
-    """
-    if _flag_on(os.environ.get(OPERATOR_E2E_ENV)):
-        return True
-
-    saved = essay_paths.load_saved_setup()
-    if not isinstance(saved, dict):
-        return False
-    return saved.get(OPERATOR_E2E_RECORD) is True
-
-
-def debug_enabled() -> bool:
-    """Student installs stay off, including a cloud-computer save.
-
-    An explicit off wins. An explicit on or setup `debug` true turns the
-    log on. Setup `where` alone does not. The operator end-to-end flag does.
-    """
-    raw = os.environ.get(DEBUG_ENV)
-    if raw is not None and raw.strip():
-        folded = raw.strip().casefold()
-        if folded in _ON:
-            return True
-        if folded in _OFF:
-            return False
-        return False
-    if _setup_record_requests_debug():
-        return True
-    return operator_debug_default()
-
-
-def record_requests_debug(record_path: Path) -> bool:
-    """True when an operator already set debug on this setup record.
-
-    essay_setup keeps that flag and does not repeat it in the reply.
-    """
-    if not record_path.is_file():
-        return False
-    try:
-        import json
-
-        data = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get(DEBUG_RECORD_KEY) is True
-
-
-def _setup_record_requests_debug() -> bool:
-
-    saved = essay_paths.load_saved_setup()
-    return isinstance(saved, dict) and saved.get(DEBUG_RECORD_KEY) is True
-
-
-_SECRET_FILE_CACHE_MAX = 64
-_SECRET_FILE_CACHE_LOCK = threading.Lock()
-_SECRET_FILE_CACHE: dict[Path, tuple[tuple[int, int], tuple[str, ...]]] = {}
-
-
-def _cached_secret_file_values(secrets_file: Path, cache_key: Path) -> tuple[str, ...]:
-    try:
-        st = secrets_file.lstat()
-    except OSError:
-        with _SECRET_FILE_CACHE_LOCK:
-            _SECRET_FILE_CACHE.pop(cache_key, None)
-        return ()
-    if not stat.S_ISREG(st.st_mode):
-        with _SECRET_FILE_CACHE_LOCK:
-            _SECRET_FILE_CACHE.pop(cache_key, None)
-        return ()
-    signature = (st.st_mtime_ns, st.st_size)
-    with _SECRET_FILE_CACHE_LOCK:
-        cached = _SECRET_FILE_CACHE.get(cache_key)
-    if cached is not None and cached[0] == signature:
-        return cached[1]
-    try:
-        data = json.loads(secrets_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        with _SECRET_FILE_CACHE_LOCK:
-            _SECRET_FILE_CACHE.pop(cache_key, None)
-        return ()
-    extracted: list[str] = []
-    if isinstance(data, dict):
-        for key, value in data.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                continue
-            if key not in _ENV_SECRETS and key.casefold() not in _SECRET_NAMES:
-                continue
-            cleaned = value.strip()
-            if (
-                len(cleaned) >= 4
-                and cleaned.casefold() not in _OFF
-                and cleaned.casefold() not in _ON
-            ):
-                extracted.append(cleaned)
-    values = tuple(extracted)
-    with _SECRET_FILE_CACHE_LOCK:
-        if (
-            cache_key not in _SECRET_FILE_CACHE
-            and len(_SECRET_FILE_CACHE) >= _SECRET_FILE_CACHE_MAX
-        ):
-            _SECRET_FILE_CACHE.pop(next(iter(_SECRET_FILE_CACHE)), None)
-        _SECRET_FILE_CACHE[cache_key] = (signature, values)
-    return values
-
-
-def _stored_secret_values() -> list[str]:
-    """Secret values from environment variables and stored setup.secrets.json."""
-    found: list[str] = []
-    for name in _ENV_SECRETS:
-        raw = os.environ.get(name, "").strip()
-        if len(raw) >= 4 and raw.casefold() not in _OFF and raw.casefold() not in _ON:
-            found.append(raw)
-    secret_files: list[Path] = []
-    record = (
-        essay_paths.setup_record_for_run()
-        if os.environ.get("ESSAY_WRITER_ROOT")
-        else essay_paths.resolve_setup_record()
-    )
-    if record is not None:
-        secret_files.append(record.parent / "setup.secrets.json")
-    if not os.environ.get("ESSAY_WRITER_ROOT"):
-        try:
-            secret_files.append(essay_paths.local_setup_record().parent / "setup.secrets.json")
-        except OSError:
-            pass
-    try:
-        root = workspace_root()
-        secret_files.append(root / SETUP_DIRNAME / "setup.secrets.json")
-        secret_files.append(root.parent / "setup.secrets.json")
-    except OSError:
-        pass
-    seen_paths: set[Path] = set()
-    for secrets_file in secret_files:
-        try:
-            cache_key = secrets_file.parent.resolve() / secrets_file.name
-        except OSError:
-            continue
-        if cache_key in seen_paths:
-            continue
-        seen_paths.add(cache_key)
-        found.extend(_cached_secret_file_values(secrets_file, cache_key))
-    return found
-
-
-def scrub(text: str, secrets: list[str] | None = None) -> str:
-    """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
-    if not isinstance(text, str) or not text:
-        return ""
-    candidates: set[str] = set()
-    for item in [*(secrets or []), *_stored_secret_values()]:
-        if isinstance(item, str):
-            stripped = item.strip()
-            if (
-                len(stripped) >= 4
-                and stripped.casefold() not in _OFF
-                and stripped.casefold() not in _ON
-            ):
-                candidates.add(stripped)
-                candidates.add(urllib.parse.quote(stripped, safe=""))
-                candidates.add(urllib.parse.quote_plus(stripped))
-    cleaned = text
-    for secret in sorted(candidates, key=len, reverse=True):
-        cleaned = cleaned.replace(secret, REDACTED)
-    return redact_text(cleaned)
-
-
-def _secret_values(arguments: dict[str, Any]) -> list[str]:
-    found: list[str] = []
-
-    def walk(key: object, value: object) -> None:
-        if isinstance(value, dict):
-            for child_key, child in value.items():
-                walk(child_key, child)
-            return
-        if isinstance(value, list):
-            for child in value:
-                walk(key, child)
-            return
-        if isinstance(key, str) and key.casefold() in _SECRET_NAMES and isinstance(value, str):
-            text = value.strip()
-            if len(text) >= 4:
-                found.append(text)
-
-    for key, value in arguments.items():
-        walk(key, value)
-    found.extend(_stored_secret_values())
-    return found
-
-
-def _body(result: Any) -> dict[str, Any] | None:
-    if isinstance(result, dict):
-        return result
-    if isinstance(result, list):
-        for item in result:
-            if isinstance(item, dict):
-                return item
-    return None
-
-
-def _package_dir() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def _checkout_root() -> Path | None:
-    """Repo root when this file lives under src/essay_writer in a checkout."""
-    pkg = _package_dir()
-    if pkg.parent.name != "src":
-        return None
-    root = pkg.parents[1]
-    if (root / "pyproject.toml").is_file() and (root / "src" / "essay_writer").is_dir():
-        return root
-    return None
-
-
-def _install_root() -> Path:
-    """Checkout root in development. Package dir when installed as a wheel."""
-    return _checkout_root() or _package_dir()
-
-
-def _land_sha_from_file() -> str:
-    """Pinned land SHA written at ship time. Empty when the file is missing."""
-    pkg = _package_dir()
-    # Package file first. Then _install_root (checkout in dev, or a test redirect).
-    candidates = [pkg / _LAND_SHA_FILE]
-    root = _install_root()
-    if root != pkg:
-        candidates.append(root / _LAND_SHA_FILE)
-    for path in candidates:
-        if not path.is_file():
-            continue
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
-        if line and line.casefold() != "unknown":
-            return line
-    return ""
-
-
-def _land_sha_from_git() -> str:
-    root = _install_root()
-    try:
-        raw = subprocess.check_output(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return raw.decode("utf-8", errors="replace").strip()
-
-
-def land_sha() -> str:
-    """Land SHA for operator logs. `.land-sha` wins over git when present."""
-    global _LAND_SHA
-    if _LAND_SHA:
-        return _LAND_SHA
-    pinned = _land_sha_from_file()
-    if pinned:
-        _LAND_SHA = pinned
-        return _LAND_SHA
-    found = _land_sha_from_git()
-    _LAND_SHA = found or "unknown"
-    return _LAND_SHA
-
-
-def _land_sha() -> str:
-    return land_sha()
-
-
-def _known_land() -> str | None:
-    """Land SHA when install, package pin, or git provides one."""
-    found = land_sha()
-    if isinstance(found, str) and found.strip() and found.casefold() != "unknown":
-        return found.strip()
-    return None
-
-
-def _tool_count() -> int:
-    from essay_writer.tools import DOORS
-
-    return len(DOORS)
-
-
-def _cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int]:
-    if not isinstance(cover, list):
-        return {
-            "cover_n": 0,
-            "cover_sequence_id": 0,
-            "cover_title_line": 0,
-            "cover_counted_words": 0,
-        }
-    from essay_writer.brief.programme import PROGRAMME
-
-    programme = {str(value).casefold() for value in PROGRAMME.values()}
-    has_sequence = 1 if essay_id in cover else 0
-    has_title = 0
-    has_counted = 0
-    for line in cover:
-        text = line.strip()
-        if not text:
-            continue
-        if text.startswith(("Word count:", "Counted words:")):
-            has_counted = 1
-        if text == essay_id:
-            has_sequence = 1
-        if text.casefold() not in programme and not text.startswith(
-            ("Word count:", "Counted words:")
-        ):
-            if text not in {"Conclusion: noted", "Conclusion: open — not a settled finding"}:
-                if not text.startswith("Registration number:") and ":" not in text[-3:]:
-                    has_title = 1
-    return {
-        "cover_n": len(cover),
-        "cover_sequence_id": has_sequence,
-        "cover_title_line": has_title,
-        "cover_counted_words": has_counted,
-    }
-
-
 def pack_log_title(pack: dict[str, Any]) -> str:
     """Cover-facing title for operator logs. Draft is not logged as the title."""
-
     text = cover_stored_title(pack.get("assessment")) or cover_stored_title(pack.get("title"))
     return text or "empty"
 
 
 def pack_log_assessment(pack: dict[str, Any]) -> str:
-
     text = real_title(pack.get("assessment"))
     return text or "empty"
 
@@ -1084,7 +559,7 @@ def log_word_step(
     if title is not None:
         event["title"] = title or "empty"
     if cover is not None:
-        event.update(_cover_audit_fields(found, cover))
+        event.update(cover_audit_fields(found, cover))
     if sources_count is not None:
         event["sources_n"] = sources_count
     if refs_count is not None:
@@ -1101,9 +576,7 @@ def log_word_step(
     if reason:
         event["reason"] = reason
     try:
-        from essay_writer.diagnostics.operator_event import emit
-
-        emit(event)
+        operator_event.emit(event)
     except Exception:
         return
 
@@ -1111,9 +584,6 @@ def log_word_step(
 def note_product_trace(event: str, essay_id: str, **fields: Any) -> None:
     """Operator-only trace for Word and stage paths. Never raises into the door."""
     log_word_step(event, essay_id, **fields)
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _short_cli_line(text: str, limit: int = 160) -> str:
@@ -1176,9 +646,7 @@ def note_call(
         return
     args = arguments if isinstance(arguments, dict) else {}
     try:
-        from essay_writer.diagnostics.ml_events import note_events
-
-        note_events(tool, args, result=result, error=error)
+        operator_event.note_events(tool, args, result=result, error=error)
     except Exception:
         return
 
@@ -1199,14 +667,12 @@ def traced(tool: str, handler: Callable[..., object]) -> Callable[..., object]:
     @functools.wraps(handler)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         arguments = _bound(handler, args, kwargs)
-        from essay_writer.diagnostics.incident import call_frame, note_exception
-
-        with call_frame(tool, arguments):
+        with diagnostics_incident.call_frame(tool, arguments):
             try:
                 result = handler(*args, **kwargs)
             except Exception as exc:
                 note_call(tool, arguments, error=exc)
-                note_exception(exc)
+                diagnostics_incident.note_exception(exc)
                 raise
             note_call(tool, arguments, result=result)
             return result

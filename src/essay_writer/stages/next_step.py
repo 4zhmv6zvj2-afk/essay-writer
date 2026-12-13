@@ -393,8 +393,10 @@ def apply_finished_stage_next(
     stage: str,
     *,
     place: str,
+    blocked_text: str | None = None,
 ) -> dict[str, Any]:
     """The finish-path sentence. The caller has already stored the other fields."""
+    del essay_id
     if body.get("stored") and stage in {"7", "8", "9"}:
         run = body.get("next_run")
         blocked = bool(run.get("blocked")) if isinstance(run, dict) else False
@@ -420,9 +422,6 @@ def apply_finished_stage_next(
                 say(f"Open {final['place']} and keep a copy.{note} This tool does not submit."),
             )
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.word.review import final_review
-
-        blocked_text, _verdict = final_review(essay_id)
         if blocked_text:
             write_stage_next(body, say(blocked_text))
     if stage == "9" and body.get("stored"):

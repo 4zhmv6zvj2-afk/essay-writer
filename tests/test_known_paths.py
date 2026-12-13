@@ -11,15 +11,15 @@ from essay_writer.research.saved_sources import _file_digest, _resolve_note, att
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b, ship_4b
-from essay_writer.workspace import known_paths, new_version, paths, user_place
+from essay_writer.workspace import durable, known_paths, new_version, paths, user_place
+from essay_writer.workspace.confirm import guard_write_door
+from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.known_paths import (
     KNOWN_PATHS_LINE,
     RESEARCH_STAGES,
     allow_research_path,
-    guard_write_door,
     is_roam_root,
     known_recorded_paths,
-    repo_root,
 )
 
 REPO = Path(__file__).resolve().parents[1]
@@ -319,7 +319,7 @@ def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
     hidden_ws.mkdir()
     sym_ws = workspace / "sym-folder"
     sym_ws.symlink_to(workspace / "Essay-writer" / ESSAY)
-    assert user_place._folder(str(known_paths.repo_root() / "src")) is None
+    assert user_place._folder(str(durable.repo_root() / "src")) is None
     assert user_place._folder(str(hidden_ws)) is None
     assert user_place._folder(str(sym_ws)) is None
     assert user_place._folder(str(workspace / "Essay-writer" / ESSAY)) is not None
@@ -346,7 +346,7 @@ def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(
     (fake_repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
     (fake_repo / "src" / "essay_writer").mkdir(parents=True, exist_ok=True)
     (fake_repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
-    monkeypatch.setattr(known_paths, "repo_root", lambda: fake_repo)
+    monkeypatch.setattr(durable, "repo_root", lambda: fake_repo)
 
     assert known_paths.allow_research_path(seq1, str(fake_repo / ".env"))["allowed"] is False
     assert (

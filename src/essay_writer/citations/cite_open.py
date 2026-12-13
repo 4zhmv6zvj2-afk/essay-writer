@@ -30,9 +30,14 @@ import pypdfium2 as pdfium
 
 from essay_writer.citations.harvard import normalize_author, page_value_kind
 from essay_writer.research.sources import AUTHOR_PARTICLES
-from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.durable import (
+    RepoSaveRefused,
+    refuse_repo_write,
+    replace_bytes,
+    replace_text,
+)
 from essay_writer.workspace.fingerprint import file_stat_stamp
-from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, research_file
+from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,

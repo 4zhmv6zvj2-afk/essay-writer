@@ -134,7 +134,7 @@ def _install(monkeypatch, *, pdf_url: str | None = None) -> dict[str, list[str]]
     monkeypatch.setenv("CONSENSUS_API_KEY", "fixture-key-not-echoed")
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "person@example.com")
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
 
     def fake(url, headers=None):
         host = (urlparse(str(url)).hostname or "").casefold()

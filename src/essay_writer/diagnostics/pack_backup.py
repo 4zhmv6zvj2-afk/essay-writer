@@ -26,12 +26,13 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     load_draft_by_digest,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
+from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
@@ -165,7 +166,7 @@ def _now() -> str:
 
 
 def _pack_for_stage(essay_id: str, stage: str, look: str) -> dict[str, Any]:
-    durable = _durable_pack(essay_id)
+    durable = durable_pack(essay_id)
     if durable is None:
         pack: dict[str, Any] = {"essay_id": essay_id, "stage": stage, "look": look}
     else:
@@ -173,7 +174,10 @@ def _pack_for_stage(essay_id: str, stage: str, look: str) -> dict[str, Any]:
     return _embed_reviews(essay_id, pack)
 
 
-def _durable_pack(essay_id: str) -> dict[str, Any] | None:
+VALIDATE_TOOL = "essay_draft_validate"
+
+
+def durable_pack(essay_id: str) -> dict[str, Any] | None:
 
     state = load_state(essay_id)
     saved = state.get("saved_pack")
@@ -199,8 +203,6 @@ def _durable_pack(essay_id: str) -> dict[str, Any] | None:
             best_digest = digest
     if not best_digest:
         return None
-    from essay_writer.word.validate import TOOL as VALIDATE_TOOL
-
     record = load_draft_by_digest(essay_id, VALIDATE_TOOL, best_digest)
     if not isinstance(record, dict):
         return None

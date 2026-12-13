@@ -6,13 +6,12 @@ AC2: RPT5001AA-style diary cover prints the brief assignment title when the pack
 
 from helpers import pack
 
-from essay_writer.brief.cover_spec import (
-    assignment_on_cover,
+from essay_writer.brief.assignment_gate import (
     cover_field_rows,
     cover_lines_from_field_rows,
-    gate_tip_cover_title,
     title_page_cover_lines,
 )
+from essay_writer.brief.cover_spec import assignment_on_cover, gate_tip_cover_title
 
 MODULE = "RPT5001AA"
 SEQ = f"{MODULE}-1"

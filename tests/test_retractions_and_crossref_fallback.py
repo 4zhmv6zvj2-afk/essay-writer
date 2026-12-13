@@ -20,7 +20,7 @@ def test_openalex_search_marks_retracted_and_excludes_from_downloads_and_abstrac
 ) -> None:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     monkeypatch.setattr(
         search,
         "_get_json",
@@ -95,7 +95,7 @@ def test_crossref_lookup_falls_back_to_books_and_reports_on_journal_miss(
     seen_urls: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
 
     def fake_lookup(url: str) -> dict[str, Any]:
         seen_urls.append(url)
@@ -135,7 +135,7 @@ def test_crossref_doi_lookup_catches_retraction_watch_notice_in_lookup_chain(
 ) -> None:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
 
     def fake_lookup(url: str) -> dict[str, Any] | None:
         if "api.crossref.org/works/10.5555%2Fretracted-doi" in url:

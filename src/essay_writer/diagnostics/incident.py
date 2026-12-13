@@ -217,7 +217,7 @@ def _commit(
     *,
     dedupe_file: bool,
 ) -> bool:
-    from essay_writer.workspace.known_paths import refuse_repo_write
+    from essay_writer.workspace.durable import refuse_repo_write
 
     with _LOCK:
         path = incident_path()
@@ -404,7 +404,7 @@ def write_private_zip(
     compression: int = zipfile.ZIP_DEFLATED,
 ) -> None:
     """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
-    from essay_writer.workspace.known_paths import refuse_repo_write
+    from essay_writer.workspace.durable import refuse_repo_write
 
     refuse_repo_write(dest)
     if dest.is_symlink():

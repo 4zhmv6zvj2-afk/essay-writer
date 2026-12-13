@@ -44,8 +44,8 @@ from essay_writer.research.sources import (
     title_text,
     year_text,
 )
-from essay_writer.specialists.writer import first_draft_unreadable
 from essay_writer.word.docx_primitives import document_title
+from essay_writer.word.draft_record import first_draft_unreadable
 from essay_writer.workspace.paths import essay_dir
 
 

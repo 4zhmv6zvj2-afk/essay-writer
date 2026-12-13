@@ -13,10 +13,11 @@ from essay_writer.brief.programme import (
     STYLE_ID,
     referencing_record,
 )
+from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research.search import consensus_status
 from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
 from essay_writer.tools import DOORS
+from essay_writer.workspace import setup_store
 from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.paths import (
     ESSAY_ID,
@@ -166,7 +167,6 @@ def essay_health() -> dict[str, Any]:
                 )
             continue
         packs.append(_pack(essay_id, inspection.state, sequence))
-    from essay_writer.diagnostics.debug_log import FERRY_ZIP_TIP, _known_land, ferry_tip_sha
     from essay_writer.research.resolvers import unpaywall_email
     from essay_writer.research.search import openalex_status
 
@@ -203,7 +203,7 @@ def essay_health() -> dict[str, Any]:
         "word": "docx-only",
         "slack": "out",
         "resolvers": "free-only",
-        "consensus": consensus_status(),
+        "consensus": setup_store.consensus_status(),
         "openalex": openalex_status(),
         "unpaywall": {"email_present": unpaywall_email() is not None},
         "invent_forbid": True,
@@ -222,7 +222,7 @@ def essay_health() -> dict[str, Any]:
             "essay_copy_save",
         ],
     }
-    land = _known_land()
+    land = known_land()
     if land:
         body["land"] = land
     body["ferry_tip"] = FERRY_ZIP_TIP

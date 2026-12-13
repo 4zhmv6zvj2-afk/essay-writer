@@ -24,7 +24,7 @@ from essay_writer.word.word import (
     render_word,
     save_draft_word_pair,
 )
-from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

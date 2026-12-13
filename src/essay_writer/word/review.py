@@ -15,10 +15,9 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any
 
 from docx import Document
-from docx.oxml.ns import qn
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import (
@@ -26,17 +25,14 @@ from essay_writer.brief.assignment_gate import (
     BAND_RANK,
     assignment_gate,
     assignment_requirements,
+    cover_field_rows,
+    cover_lines_from_field_rows,
     covers_words,
     gate_content_words,
     mark_scheme_text,
     numeric_band,
 )
-from essay_writer.brief.cover_spec import (
-    cover_field_rows,
-    cover_lines_from_field_rows,
-    cover_residue_line,
-    cover_stored_title,
-)
+from essay_writer.brief.cover_spec import cover_residue_line, cover_stored_title
 from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import has_markers
@@ -46,22 +42,16 @@ from essay_writer.model_contract import (
     CLAIM_CHECKS,
     NORTH_STAR,
     ContractRefusal,
-    findings_shape_clears,
-    parse_draft_tie,
-    parse_findings,
     parse_verdict,
 )
+from essay_writer.prompt_content import REVIEW_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.student_voice import say
+from essay_writer.word import saved_draft as _saved_draft
 from essay_writer.word.docx_primitives import (
-    DOCX_OPEN_ERRORS,
-    MAX_DOCX_TEXT_CHARS,
     WORD_TITLE_LIMIT,
     add_heading,
     document_title,
-    docx_style_names,
-    open_docx_safe,
-    paragraph_style_name,
     save_docx,
     style_document,
 )
@@ -70,6 +60,27 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.word.draft_record import evaluate_word_band
 from essay_writer.word.reference_gates import clear_review_references
+from essay_writer.word.review_state import (
+    TOOL,
+    CopyShaEntry,
+    EqrStageRecord,
+    OpenedDocxRead,
+    OpenedWordCopy,
+    OpenedWordReport,
+    SubmitUnlockReport,
+    eqr_record,
+    eqr_verdict,
+    essay_record_fingerprint,
+    final_review,
+    findings_note_clears,
+    finished_word_path,
+    open_finished_word,
+    read_submit_word,
+    stored_review_record_hash,
+    stored_review_word_hashes,
+    submit_pass_unlocked,
+    submit_word_path,
+)
 from essay_writer.workspace.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -83,7 +94,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
     writer_clears_left,
 )
-from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import module_code, sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
@@ -91,18 +102,14 @@ from essay_writer.workspace.user_place import (
     FINDINGS_UNMOUNTED,
     documents_root,
     findings_place,
-    finished_word_copies,
 )
 
-TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})
 FIRST_DRAFT_WORD_LINE = "The first-draft Word file is saved from the draft that was reviewed."
 _WORD_NOT_SAVED = "The finished Word file is not saved yet."
 
 HIGHEST_BAND = prompt_text("reviewer/review.md", "highest_band")
 
-# Stage prompt for the independent review. No house labels.
-REVIEW_PROMPT = prompt_text("reviewer/review.md", "review_prompt")
 BOTH_PLACES = prompt_text("reviewer/review.md", "both_places")
 
 # Operator briefing. The stage prompt is REVIEW_PROMPT. This tail is not that prompt.
@@ -110,96 +117,6 @@ REVIEW_INSTRUCTIONS = (
     REVIEW_PROMPT
     + "\nEssay Bot may relay your verdict to the user. Grok Build does not own this chat."
 )
-
-
-class CopyShaEntry(TypedDict):
-    """Role and SHA-256 digest for one opened Word copy."""
-
-    role: str
-    sha256: str | None
-
-
-class _OpenedDocxReadRequired(TypedDict):
-    exists: bool
-    opened: bool
-    text: str
-    paragraphs: int
-    sha256: str | None
-    excerpt: str
-    unreadable: bool
-    has_citation_fields: bool
-
-
-class OpenedDocxRead(_OpenedDocxReadRequired, total=False):
-    """Result of opening one Word file (with optional citation check)."""
-
-    citations: bool
-    word_band_text: str
-    word_band_text_no_citations: str
-
-
-class OpenedWordCopy(TypedDict, total=False):
-    """One opened copy (student or Documents) of the finished Word file."""
-
-    role: str
-    place: str
-    text: str
-    paragraphs: int
-    sha256: str | None
-    excerpt: str
-    has_citation_fields: bool
-    word_band_text: str
-    word_band_text_no_citations: str
-
-
-class _OpenedWordReportRequired(TypedDict):
-    exists: bool
-    opened: bool
-    text: str
-    paragraphs: int
-    sha256: str | None
-    excerpt: str
-    places: list[str]
-    copies: list[OpenedWordCopy]
-    has_citation_fields: bool
-
-
-class OpenedWordReport(_OpenedWordReportRequired, total=False):
-    """Combined result of opening the student and Documents Word copies."""
-
-    unreadable: bool
-    copies_sha256: list[CopyShaEntry]
-    word_band_text: str
-    word_band_text_no_citations: str
-
-
-class SubmitUnlockReport(TypedDict):
-    """Whether a stored stage 9 pass unlocks the current submit Word file."""
-
-    unlocked: bool
-    reason: str
-    eqr: str
-    remarked: bool
-    freeflow: bool
-    gap_fill: bool
-
-
-class EqrStageRecord(TypedDict, total=False):
-    """Stored independent-review record for one review stage (6 or 9)."""
-
-    verdict: str
-    seat: str
-    stage: str
-    at: str
-    word_opened: bool
-    submit_sha256: str
-    findings: str
-    findings_place: str
-    opened_places: list[str]
-    draft_text: str
-    record_sha256: str
-    top_band: dict[str, object]
-
 
 __all__ = [
     "BOTH_PLACES",
@@ -247,339 +164,6 @@ __all__ = [
     "write_findings_note",
     "writer_clears_left",
 ]
-
-
-def finished_word_path(essay_id: str) -> Path:
-    """The Word file the student receives for this sequence, when it has been saved."""
-    return work_dir(essay_id) / "output" / f"{essay_id}.docx"
-
-
-def _has_citation_fields(document: Any) -> bool:
-    """True when any paragraph carries a Word CITATION field."""
-    for paragraph in document.paragraphs:
-        in_field = False
-        instr: list[str] = []
-        for run in paragraph._p.findall(qn("w:r")):
-            fc = run.find(qn("w:fldChar"))
-            if fc is not None:
-                kind = fc.get(qn("w:fldCharType"))
-                if kind == "begin":
-                    in_field = True
-                    instr = []
-                elif kind in {"separate", "end"}:
-                    if in_field and "CITATION" in "".join(instr):
-                        return True
-                    in_field = False
-            elif in_field:
-                el = run.find(qn("w:instrText"))
-                if el is not None and el.text:
-                    instr.append(el.text)
-    return False
-
-
-def _paragraph_visible_text(p_el: Any, *, exclude_citation_fields: bool = False) -> str:
-    """Visible paragraph text omitting deleted runs, field codes, and nested text-box paragraphs."""
-    w_t = qn("w:t")
-    w_p = qn("w:p")
-    w_tab = qn("w:tab")
-    w_br = qn("w:br")
-    w_cr = qn("w:cr")
-    w_fld_char = qn("w:fldChar")
-    w_fld_simple = qn("w:fldSimple")
-    w_instr = qn("w:instrText")
-    skip_tags = frozenset({qn("w:del"), qn("w:delText"), w_instr})
-    chunks: list[str] = []
-
-    if not exclude_citation_fields:
-
-        def _walk(node: Any) -> None:
-            tag = getattr(node, "tag", None)
-            if tag in skip_tags or (tag == w_p and node is not p_el):
-                return
-            if tag == w_t:
-                if node.text:
-                    chunks.append(node.text)
-                return
-            if tag in (w_tab, w_br, w_cr):
-                chunks.append("\t" if tag == w_tab else "\n")
-                return
-            for child in node:
-                _walk(child)
-
-        _walk(p_el)
-        return "".join(chunks).strip()
-
-    depth = 0
-    in_result = False
-    instr_parts: list[str] = []
-    result_parts: list[str] = []
-
-    def _walk_no_cite(node: Any) -> None:
-        nonlocal depth, in_result
-        tag = getattr(node, "tag", None)
-        if tag in {qn("w:del"), qn("w:delText")} or (tag == w_p and node is not p_el):
-            return
-        if tag == w_fld_simple:
-            instr = str(node.get(qn("w:instr")) or "")
-            if "CITATION" in instr.upper():
-                if depth == 0:
-                    chunks.append(" ")
-                return
-            for child in node:
-                _walk_no_cite(child)
-            return
-        if tag == w_fld_char:
-            kind = node.get(qn("w:fldCharType"))
-            if kind == "begin":
-                if depth == 0:
-                    instr_parts.clear()
-                    result_parts.clear()
-                    in_result = False
-                depth += 1
-            elif kind == "separate" and depth == 1:
-                in_result = True
-            elif kind == "end" and depth > 0:
-                depth -= 1
-                if depth == 0:
-                    if "CITATION" in "".join(instr_parts).upper():
-                        chunks.append(" ")
-                    else:
-                        chunks.extend(result_parts)
-                    instr_parts.clear()
-                    result_parts.clear()
-                    in_result = False
-            return
-        if tag == w_instr:
-            if depth == 1 and not in_result and node.text:
-                instr_parts.append(node.text)
-            return
-        if tag == w_t:
-            if node.text:
-                if depth > 0:
-                    if in_result:
-                        result_parts.append(node.text)
-                else:
-                    chunks.append(node.text)
-            return
-        if tag in (w_tab, w_br, w_cr):
-            piece = "\t" if tag == w_tab else "\n"
-            if depth > 0:
-                if in_result:
-                    result_parts.append(piece)
-            else:
-                chunks.append(piece)
-            return
-        for child in node:
-            _walk_no_cite(child)
-
-    _walk_no_cite(p_el)
-    if depth > 0 and result_parts and "CITATION" not in "".join(instr_parts).upper():
-        chunks.extend(result_parts)
-    return "".join(chunks).strip()
-
-
-def _is_page_break_paragraph(p_el: Any) -> bool:
-    """True when a paragraph is an empty cover page break (w:br w:type='page')."""
-    if _paragraph_visible_text(p_el):
-        return False
-    w_br = qn("w:br")
-    w_type = qn("w:type")
-    return any(br.get(w_type) == "page" for br in p_el.iter(w_br))
-
-
-def _docx_word_band_texts(document: Any) -> tuple[str, str]:
-    """Body-prose text for word-band checks (with and without Word CITATION fields).
-
-    Cover lines (before the cover page break or up through Word count: N),
-    Heading-styled paragraphs, tables, and the References section stay out so
-    Stage 9 matches render_word and pre-Word gates.
-    """
-    style_names = docx_style_names(document)
-    paras = list(document.paragraphs)
-    start = 0
-    non_empty_seen = 0
-    for idx, para in enumerate(paras):
-        if _is_page_break_paragraph(para._p):
-            start = idx + 1
-            break
-        visible = _paragraph_visible_text(para._p)
-        if not visible:
-            continue
-        style_name = paragraph_style_name(para, style_names)
-        if style_name.startswith("Heading") or visible.casefold() == "references":
-            break
-        non_empty_seen += 1
-        if non_empty_seen >= 25:
-            break
-    if start == 0:
-        non_empty_idx = 0
-        for idx, para in enumerate(paras):
-            visible = _paragraph_visible_text(para._p)
-            if not visible:
-                continue
-            if _COVER_WORD_COUNT.match(visible):
-                start = idx + 1
-                break
-            non_empty_idx += 1
-            if non_empty_idx >= 10:
-                break
-
-    with_cites: list[str] = []
-    without_cites: list[str] = []
-    for para in paras[start:]:
-        visible = _paragraph_visible_text(para._p)
-        if not visible:
-            continue
-        if visible.casefold() == "references":
-            break
-        style_name = paragraph_style_name(para, style_names)
-        if style_name.startswith("Heading"):
-            continue
-        if cover_residue_line(visible):
-            continue
-        with_cites.append(visible)
-        no_cite = _paragraph_visible_text(para._p, exclude_citation_fields=True)
-        if no_cite:
-            without_cites.append(no_cite)
-    return "\n".join(with_cites), "\n".join(without_cites)
-
-
-def _read_docx(path: Path) -> OpenedDocxRead:
-    """Open one Word file. A missing file is not invented."""
-    if not path.is_file():
-        return {
-            "exists": False,
-            "opened": False,
-            "text": "",
-            "paragraphs": 0,
-            "sha256": None,
-            "excerpt": "",
-            "unreadable": False,
-            "has_citation_fields": False,
-        }
-    try:
-        document = open_docx_safe(path)
-        body = document.element.body
-        texts: list[str] = []
-        total_chars = 0
-        w_p = qn("w:p")
-        for p_el in body.iter(w_p):
-            visible = _paragraph_visible_text(p_el)
-            if not visible:
-                continue
-            remaining = MAX_DOCX_TEXT_CHARS - total_chars
-            if remaining <= 0:
-                break
-            piece = visible[:remaining]
-            texts.append(piece)
-            total_chars += len(piece)
-        has_fields = _has_citation_fields(document)
-        word_band_text, word_band_text_no_citations = _docx_word_band_texts(document)
-    except DOCX_OPEN_ERRORS:
-        return {
-            "exists": True,
-            "opened": False,
-            "text": "",
-            "paragraphs": 0,
-            "sha256": None,
-            "excerpt": "",
-            "unreadable": True,
-            "has_citation_fields": False,
-        }
-    return {
-        "exists": True,
-        "opened": True,
-        "text": "\n".join(texts),
-        "paragraphs": len(texts),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "excerpt": texts[0][:240] if texts else "",
-        "unreadable": False,
-        "has_citation_fields": has_fields,
-        "word_band_text": word_band_text,
-        "word_band_text_no_citations": word_band_text_no_citations,
-    }
-
-
-def open_finished_word(essay_id: str, *, documents: Path | None = None) -> OpenedWordReport:
-    """Open the Word file the student receives, and the Documents copy when it exists."""
-    absent: OpenedWordReport = {
-        "exists": False,
-        "opened": False,
-        "text": "",
-        "paragraphs": 0,
-        "sha256": None,
-        "excerpt": "",
-        "places": [],
-        "copies": [],
-        "has_citation_fields": False,
-    }
-    copies = finished_word_copies(essay_id, documents=documents)
-    if not copies:
-        return absent
-    opened_copies: list[OpenedWordCopy] = []
-    for copy in copies:
-        copy_path = copy["path"]
-        role = copy["role"]
-        place = copy["place"]
-        if (
-            not isinstance(copy_path, Path)
-            or not isinstance(role, str)
-            or not isinstance(place, str)
-        ):
-            continue
-        read = _read_docx(copy_path)
-        if read.get("unreadable"):
-            return {
-                "exists": True,
-                "opened": False,
-                "text": "",
-                "paragraphs": 0,
-                "sha256": None,
-                "excerpt": "",
-                "unreadable": True,
-                "places": [],
-                "copies": [],
-                "has_citation_fields": False,
-            }
-        if not read.get("opened"):
-            continue
-        entry: OpenedWordCopy = {
-            "role": role,
-            "place": place,
-            "text": read["text"],
-            "paragraphs": read["paragraphs"],
-            "sha256": read["sha256"],
-            "excerpt": read["excerpt"],
-            "has_citation_fields": bool(read.get("has_citation_fields")),
-        }
-        if isinstance(read.get("word_band_text"), str):
-            entry["word_band_text"] = read["word_band_text"]
-        if isinstance(read.get("word_band_text_no_citations"), str):
-            entry["word_band_text_no_citations"] = read["word_band_text_no_citations"]
-        opened_copies.append(entry)
-    if not opened_copies:
-        return absent
-    primary = next((item for item in opened_copies if item["role"] == "student"), opened_copies[0])
-    report: OpenedWordReport = {
-        "exists": True,
-        "opened": True,
-        "text": primary["text"],
-        "paragraphs": primary["paragraphs"],
-        "sha256": primary["sha256"],
-        "excerpt": primary["excerpt"],
-        "unreadable": False,
-        "places": [item["place"] for item in opened_copies],
-        "copies": opened_copies,
-        "copies_sha256": [
-            {"role": item["role"], "sha256": item["sha256"]} for item in opened_copies
-        ],
-        "has_citation_fields": bool(primary.get("has_citation_fields")),
-    }
-    if isinstance(primary.get("word_band_text"), str):
-        report["word_band_text"] = primary["word_band_text"]
-    if isinstance(primary.get("word_band_text_no_citations"), str):
-        report["word_band_text_no_citations"] = primary["word_band_text_no_citations"]
-    return report
 
 
 def _body_without_references(text: str) -> str:
@@ -699,24 +283,6 @@ def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any
         else:
             lines.append("No unquoted gathered sentence was found in the opened Word file.")
     return with_opened_places("\n".join(lines), opened)
-
-
-def findings_note_clears(findings: object, essay_id: str | None = None) -> bool:
-    """A pass clears Word only when the note opens on the shared standard line.
-
-    With an assignment id, that line is standard_opening for this record:
-    How to score high and the printed column for a diary table, what the
-    mark scheme scores for an essay or a report, and the no-scheme line
-    when there is none. A later type uses that same function. The format
-    line, the assignment line, and the claim checks stay required.
-    A one-line verdict, or a pass with no findings note, does not clear.
-    """
-    expected_opening: str | None = None
-    if isinstance(essay_id, str) and essay_id.strip():
-        from essay_writer.brief.basics_opening import standard_opening
-
-        expected_opening = standard_opening(essay_id)
-    return findings_shape_clears(findings, expected_opening)
 
 
 def with_opened_places(findings: str, opened: OpenedWordReport) -> str:
@@ -880,98 +446,6 @@ def answers_assignment_question(essay_id: str, text: str) -> bool:
         return True
     body_text = text if isinstance(text, str) else ""
     return covers_words(body_text, gate_content_words(question))
-
-
-def submit_word_path(essay_id: str) -> Path:
-    """The sequence Word file a later pass has to match."""
-    return work_dir(essay_id) / "output" / f"{essay_id}.docx"
-
-
-def read_submit_word(essay_id: str) -> OpenedDocxRead:
-    """Open the submit Word file and say whether it already has citations."""
-    read = _read_docx(submit_word_path(essay_id))
-    text_raw = read.get("text")
-    text = text_raw if isinstance(text_raw, str) else ""
-    read["citations"] = bool(has_markers(text) or read.get("has_citation_fields"))
-    return read
-
-
-def _locked(reason: str, eqr: str = "missing") -> SubmitUnlockReport:
-    return {
-        "unlocked": False,
-        "reason": reason,
-        "eqr": eqr,
-        "remarked": False,
-        "freeflow": False,
-        "gap_fill": False,
-    }
-
-
-def submit_pass_unlocked(essay_id: str) -> SubmitUnlockReport:
-    """Whether a stage 9 pass clears the current submit Word file.
-
-    A pass with no file, or a pass whose file hash no longer matches, does not
-    clear. Citations have to be on that file. This does not mark again.
-    """
-    record = eqr_record(essay_id, "9")
-    if not isinstance(record, dict):
-        return _locked("missing")
-    verdict = record.get("verdict")
-    if verdict == "FAIL":
-        return _locked("fail", "FAIL")
-    if verdict != "PASS":
-        return _locked("missing")
-    if not findings_note_clears(record.get("findings"), essay_id):
-        return _locked("missing")
-    stored = record.get("submit_sha256")
-    if record.get("word_opened") is not True or not isinstance(stored, str) or not stored:
-        return _locked("false")
-    current = read_submit_word(essay_id)
-    if current.get("opened") is not True or current.get("sha256") != stored:
-        return _locked("stale")
-    if current.get("citations") is not True:
-        return _locked("citations")
-    stored_record = record.get("record_sha256")
-    if isinstance(stored_record, str) and stored_record:
-        if essay_record_fingerprint(work_dir(essay_id)) != stored_record:
-            return _locked("record-changed")
-    return {
-        "unlocked": True,
-        "reason": "pass",
-        "eqr": "PASS",
-        "remarked": False,
-        "freeflow": False,
-        "gap_fill": False,
-    }
-
-
-def _submit_file_has_no_citations(essay_id: str) -> bool:
-    opened = read_submit_word(essay_id)
-    return opened.get("opened") is True and opened.get("citations") is not True
-
-
-def final_review(essay_id: str) -> tuple[str | None, str]:
-    """One read of the stage 9 review. The message is empty when it passed.
-
-    The pass is the submit-file unlock. This read does not mark again.
-    """
-    report = submit_pass_unlocked(essay_id)
-    if report.get("unlocked") is True:
-        return None, "PASS"
-    if report.get("reason") == "fail":
-        return (
-            "The independent review did not pass. That block is shown before the final Word.",
-            "FAIL",
-        )
-    if report.get("reason") == "citations" or _submit_file_has_no_citations(essay_id):
-        return (
-            "The Word file has no citations. That block is shown before the final Word.",
-            "citations",
-        )
-    return (
-        "The independent review is still open. That block is shown before the final Word.",
-        "missing",
-    )
 
 
 _ROW_ORDER = ("argument", "evidence", "critical thinking")
@@ -1481,59 +955,6 @@ def opened_word_gate(
     )
 
 
-def eqr_record(essay_id: str, stage: str) -> EqrStageRecord | None:
-    state = load_state(essay_id)
-    record = (state.get("eqr") or {}).get(stage)
-    if not isinstance(record, dict) or record.get("seat") != "reviewer":
-        return None
-    return cast(EqrStageRecord, record)
-
-
-def eqr_verdict(essay_id: str, stage: str) -> str | None:
-    record = eqr_record(essay_id, stage)
-    if record is None:
-        return None
-    verdict = record.get("verdict")
-    if verdict not in {"PASS", "FAIL"}:
-        return None
-    if verdict == "PASS":
-        from essay_writer.brief.basics_opening import standard_opening
-
-        expected_opening = (
-            standard_opening(essay_id) if isinstance(essay_id, str) and essay_id.strip() else None
-        )
-        if isinstance(parse_findings(record.get("findings"), expected_opening), ContractRefusal):
-            return None
-        if stage == "9" and submit_pass_unlocked(essay_id).get("unlocked") is not True:
-            return None
-        if stage == "6":
-            if record.get("word_opened") is True:
-                stored_sha = record.get("submit_sha256")
-                if not isinstance(stored_sha, str) or not stored_sha:
-                    return None
-                current = read_submit_word(essay_id)
-                if current.get("opened") is not True or current.get("sha256") != stored_sha:
-                    return None
-                if "draft_text" in record:
-                    from essay_writer.word.word import saved_first_draft_text
-
-                    tied = parse_draft_tie(
-                        saved_first_draft_text(essay_id), record.get("draft_text")
-                    )
-                    if isinstance(tied, ContractRefusal):
-                        return None
-            else:
-                from essay_writer.word.word import saved_first_draft_text
-
-                draft_text = record.get("draft_text")
-                if not isinstance(draft_text, str) or not draft_text.strip():
-                    return None
-                tied = parse_draft_tie(saved_first_draft_text(essay_id), draft_text)
-                if isinstance(tied, ContractRefusal):
-                    return None
-    return verdict
-
-
 def _validate_review_request(
     essay_id: str,
     stage: str,
@@ -1585,9 +1006,7 @@ def _open_review_subject(
             isinstance(v, dict) and not v.get("inherited") for v in word_map.values()
         )
         if state.get("branched_from") and not has_own_word:
-            from essay_writer.word.word import saved_first_draft_text
-
-            candidate_look = saved_first_draft_text(essay_id)
+            candidate_look = _saved_draft.saved_first_draft_text(essay_id)
             if isinstance(candidate_look, str) and candidate_look.strip():
                 saved_look = candidate_look
                 skip_stale_clone_word = True
@@ -1619,9 +1038,7 @@ def _open_review_subject(
             next="Ask me to open the finished Word file.",
         )
     if stage == "6" and not opened.get("opened") and saved_look is None:
-        from essay_writer.word.word import saved_first_draft_text
-
-        saved_look = saved_first_draft_text(essay_id)
+        saved_look = _saved_draft.saved_first_draft_text(essay_id)
     claim_text = opened.get("text") or ""
     if isinstance(saved_look, str) and not opened.get("opened"):
         claim_text = saved_look
@@ -1667,11 +1084,11 @@ def _check_stage6_question_gate(
     judged_word: str,
     saved_look: str | None,
 ) -> dict[str, object] | None:
-    from essay_writer.word.word import intact_saved_first_draft
-
     if opened.get("opened"):
         judged = judged_word
-    elif isinstance(saved_look, str) and intact_saved_first_draft(essay_id) is not None:
+    elif (
+        isinstance(saved_look, str) and _saved_draft.intact_saved_first_draft(essay_id) is not None
+    ):
         judged = saved_look
     else:
         return refuse(
@@ -1809,9 +1226,9 @@ def _write_stage6_first_draft_word(
     findings: str,
     body: dict[str, object],
 ) -> tuple[str, dict[str, object], str] | dict[str, object]:
-    from essay_writer.word.word import intact_saved_first_draft, write_first_draft_word
+    from essay_writer.word.word import write_first_draft_word
 
-    saved_draft = intact_saved_first_draft(essay_id)
+    saved_draft = _saved_draft.intact_saved_first_draft(essay_id)
     if not isinstance(saved_draft, str) or not saved_draft.strip():
         return refuse(
             "review",
@@ -2093,65 +1510,3 @@ def place_findings_note(essay_id: str, *, documents: Path | None = None) -> dict
             state["eqr"] = eqr
             save_state(essay_id, state)
     return written
-
-
-def _review_word(fingerprint: object) -> str | None:
-    if not isinstance(fingerprint, dict) or fingerprint.get("seat") != "reviewer":
-        return None
-    word = fingerprint.get("word")
-    if isinstance(word, str) and word not in {"", "absent"}:
-        return word
-    return None
-
-
-def essay_record_fingerprint(folder: Path) -> str:
-    """One SHA-256 fingerprint of work-folder draft.json and sources.json."""
-    parts: dict[str, str] = {}
-    for name in ("draft.json", "sources.json"):
-        path = folder / name
-        parts[name] = file_sha256(path) if path.is_file() else "absent"
-    return digest(parts)
-
-
-def stored_review_record_hash(folder: Path, word_sha256: str) -> str | None:
-    """Stored draft and sources fingerprint for a stage 9 pass matching word_sha256."""
-    state_path = folder / "state.json"
-    if not state_path.is_file():
-        return None
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(state, dict):
-        return None
-    eqr = state.get("eqr")
-    if not isinstance(eqr, dict):
-        return None
-    record = eqr.get("9")
-    if not isinstance(record, dict) or record.get("seat") != "reviewer":
-        return None
-    if record.get("verdict") != "PASS" or record.get("submit_sha256") != word_sha256:
-        return None
-    stored = record.get("record_sha256")
-    if isinstance(stored, str) and stored:
-        return stored
-    return None
-
-
-def stored_review_word_hashes(folder: Path) -> set[str]:
-    """Word hashes stored for the independent review on this sequence."""
-    found: set[str] = set()
-    drafts = folder / ".drafts" / TOOL
-    if not drafts.is_dir():
-        return found
-    for path in drafts.glob("*.json"):
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        word = _review_word(record.get("fingerprint"))
-        if word is not None:
-            found.add(word)
-    return found

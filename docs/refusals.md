@@ -9,9 +9,11 @@ The where column is a file name. The test owns the codes.
 | --- | --- | --- | --- | --- |
 | no-brief | (built at the tool) | refuse | Add the assignment brief, then answer the format or the question. | assignment_gate.py |
 | answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | assignment_gate.py |
-| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | brief_contract.py |
-| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | brief_contract.py |
-| title-page | (built at the tool) | refuse | The reason sentence names the next step. | brief_contract.py |
+| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | assignment_gate.py |
+| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | validate.py |
+| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | assignment_gate.py |
+| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | validate.py |
+| title-page | (built at the tool) | refuse | The reason sentence names the next step. | validate.py |
 | saved-sources | (built at the tool) | refuse | The reason sentence names the next step. | saved_sources.py |
 | saved-sources | That source is not in the saved sources. Nothing was written. | refuse | Add that source to the saved sources, then try this step again. | saved_sources.py |
 | saved-sources | That saved-sources entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | saved_sources.py |
@@ -48,7 +50,7 @@ The where column is a file name. The test owns the codes.
 | intake | Show the words from this photo first. Nothing was filed. | refuse | The reason sentence names the next step. | intake.py |
 | intake | I couldn't file this photo. It is still waiting, and nothing was saved. | refuse | The reason sentence names the next step. | intake.py |
 | version | I couldn't finish the new sequence, so I didn't keep a partial copy. Say if you want me to try again. | refuse | The reason sentence names the next step. | intake.py |
-| repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | known_paths.py |
+| repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | confirm.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | files.py |
 | files | action must be list, read, or page_image | refuse | Send action as list, read, or page_image. | files.py |
 | files | kind must be upload, brief, or sequence | refuse | Ask for uploaded files, the assignment brief, or sequence files, then try again. | files.py |
@@ -154,10 +156,10 @@ The where column is a file name. The test owns the codes.
 | basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
 | confirm-card | Not yet leaves this step unsaved. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
-| word-band | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |
-| citation-cap | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |
-| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |
-| draft | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |
+| word-band | (built at the tool) | refuse | The reason sentence names the next step. | word/draft_record.py |
+| citation-cap | (built at the tool) | refuse | The reason sentence names the next step. | word/draft_record.py |
+| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
+| draft | (built at the tool) | refuse | The reason sentence names the next step. | word/draft_record.py |
 | guidance-only | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | Write what changed, or that the plan still holds, and which gathered source shows it. | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |

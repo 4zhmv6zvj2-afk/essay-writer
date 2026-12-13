@@ -34,12 +34,12 @@ from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.prompt_content import CHECKLISTS
 from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.draft_length import MODEL_LINE, student_review_text
+from essay_writer.word.draft_record import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.word.reference_gates import stage10_reference_block
 from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
@@ -139,7 +139,7 @@ def _final_file(seq: str) -> Path:
 
 def _close_pack(seq: str, *, references: str, body: str) -> dict:
     _brief()
-    from essay_writer.brief.brief_contract import remember_registration
+    from essay_writer.brief.assignment_gate import remember_registration
 
     remember_registration(seq, NUMBER)
     _park_stage10(seq)

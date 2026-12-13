@@ -40,9 +40,9 @@ from essay_writer.diagnostics.build_status import (
     student_inbox,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
+from essay_writer.prompt_content import FIRST_DRAFT_NOTE
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import open_mid_child, spawn_grok, start_stage_mid
 from essay_writer.stages.stage_state import load_pointer

@@ -14,8 +14,8 @@ from essay_writer.stages.late_chain import (
     copy_final_word,
 )
 from essay_writer.word.word import write_docx
+from essay_writer.workspace.durable import write_json
 from essay_writer.workspace.paths import essay_dir, work_dir
-from essay_writer.workspace.records import write_json
 from essay_writer.workspace.state import load_state, save_state
 
 LINE = "Smith, A. (2020) Corridor evidence."

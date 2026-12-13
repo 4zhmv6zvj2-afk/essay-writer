@@ -12,15 +12,14 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.diagnostics.debug_log import (
+from essay_writer.diagnostics.debug_log import debug_log_wipe_speech, essay_debug_wipe
+from essay_writer.diagnostics.operator_event import events_enabled, note_events
+from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,
-    debug_log_wipe_speech,
-    essay_debug_wipe,
     ml_events_path,
 )
-from essay_writer.diagnostics.ml_events import events_enabled, note_events
 from essay_writer.install.setup import essay_setup
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call

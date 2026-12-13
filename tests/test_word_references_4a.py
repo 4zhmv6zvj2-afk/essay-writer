@@ -19,7 +19,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
@@ -208,7 +208,7 @@ def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path
 def test_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
     """AC2. Heading-only References cannot close, and a cite missing from the list cannot close."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
@@ -294,7 +294,7 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
 def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_path):
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     for stage in ("annotated-bibliography", "10"):
         build = stage_launch(stage)
         assert build["settings"]["fast"] is False

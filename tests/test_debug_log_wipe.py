@@ -6,12 +6,11 @@ import json
 from helpers import open_sequence
 
 from essay_writer.diagnostics.debug_log import (
-    LOG_FILENAME,
-    ML_EVENTS_FILENAME,
     debug_log_wipe_speech,
     essay_debug_wipe,
     wipe_operator_log_files,
 )
+from essay_writer.diagnostics.redaction import LOG_FILENAME, ML_EVENTS_FILENAME
 from essay_writer.install.setup import essay_setup
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call

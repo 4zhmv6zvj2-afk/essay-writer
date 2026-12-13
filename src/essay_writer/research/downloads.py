@@ -24,7 +24,6 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import http.client
-import json
 import re
 import threading
 import urllib.error
@@ -68,12 +67,13 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     phase_refusal,
     refuse,
     save_draft,
 )
 from essay_writer.workspace.durable import replace_bytes
-from essay_writer.workspace.known_paths import guard_write_door, research_file
+from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     bind_workspace_root,
     bound_workspace_root,
@@ -966,16 +966,10 @@ def _save_pdf(
 
 def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
+    from essay_writer.research.search_state import load_search_card
+
     state = load_download_state(essay_id)
-    card_path = work_dir(essay_id) / "search-results.json"
-    card: dict[str, Any] = {}
-    if card_path.is_file():
-        try:
-            loaded = json.loads(card_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            loaded = {}
-        if isinstance(loaded, dict):
-            card = loaded
+    card = load_search_card(essay_id)
 
     saved_index = SavedPdfIndex.for_sequence(essay_id, state=state, card=card)
     found: list[dict[str, str]] = []

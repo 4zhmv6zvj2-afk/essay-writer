@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.workspace.known_paths import RepoSaveRefused
-from essay_writer.workspace.records import read_json, write_json
+from essay_writer.workspace.durable import RepoSaveRefused, read_json, write_json
 
 REPO = Path(__file__).resolve().parents[1]
 

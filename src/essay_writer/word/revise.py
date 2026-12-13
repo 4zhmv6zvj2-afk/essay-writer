@@ -9,12 +9,12 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     now,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
 

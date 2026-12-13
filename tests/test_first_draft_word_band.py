@@ -6,15 +6,12 @@ The hyphen acceptance ids for this file live in the docstrings below.
 from helpers import open_sequence, plant_gathered_source, write_upload
 
 from essay_writer.citations.textutil import count_words
-from essay_writer.specialists.writer import (
-    draft_word_count,
-    first_draft_below_minimum,
-)
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.draft_record import draft_word_count, first_draft_below_minimum
 from essay_writer.word.review import essay_review, writer_clears_left
 from essay_writer.word.word_log import FIRST_DRAFT_READY
 from essay_writer.workspace.paths import essay_dir, module_code

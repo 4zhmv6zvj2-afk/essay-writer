@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 from essay_writer.research.download_state import load_download_state
+from essay_writer.workspace import durable as _durable
 from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
@@ -23,6 +24,7 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
 
 RESEARCH_STAGES = ("annotated-bibliography", "critical-review")
 
@@ -41,7 +43,7 @@ KNOWN_PATHS_LINE = "\n".join(
 )
 
 _PATH_KEYS = frozenset({"path", "locator", "file"})
-_SENSITIVE_NAMES = frozenset({"setup.json", "setup.secrets.json"})
+
 _LOG_FILENAMES = frozenset(
     {"incident.jsonl", "debug.log", "ml-events.jsonl", "debug.zip", "support.zip"}
 )
@@ -113,15 +115,6 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
                 if root_resolved == kb1_ew_root and not _is_under(path, allowed_kb1_ew):
                     return True
     return False
-
-
-def repo_root() -> Path:
-    """The code checkout. Not a student save location."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        if (parent / "pyproject.toml").is_file() and (parent / "src" / "essay_writer").is_dir():
-            return parent
-    return here.parents[3]
 
 
 def is_roam_root(path: Path) -> bool:
@@ -197,7 +190,7 @@ def _collect_paths(value: object, found: set[Path], essay_id: str) -> None:
                     continue
                 if _is_cross_essay_product_path(essay_id, resolved):
                     continue
-                if repo_save_refused(resolved):
+                if _durable.repo_save_refused(resolved):
                     continue
                 found.add(resolved)
             elif isinstance(item, (dict, list)):
@@ -284,7 +277,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "reason": "Do not search the home folder, whole Documents, or whole Volumes.",
             "path": path.as_posix(),
         }
-    if save and repo_save_refused(path):
+    if save and _durable.repo_save_refused(path):
         return {
             "allowed": False,
             "kind": "repo-not-save",
@@ -296,7 +289,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
         return {"allowed": True, "kind": kind, "reason": "", "path": path.as_posix()}
     if not save and path in known_recorded_paths(essay_id):
         return {"allowed": True, "kind": "listed", "reason": "", "path": path.as_posix()}
-    if _is_under(path, repo_root()):
+    if _is_under(path, _durable.repo_root()):
         if save:
             return {
                 "allowed": False,
@@ -305,7 +298,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
                 "path": path.as_posix(),
             }
         try:
-            repo_parts = path.resolve().relative_to(repo_root().resolve()).parts
+            repo_parts = path.resolve().relative_to(_durable.repo_root().resolve()).parts
         except (OSError, ValueError):
             repo_parts = ()
         ws = workspace_root()
@@ -342,63 +335,3 @@ def research_file(essay_id: str, raw: object, *, save: bool = False) -> Path | N
     if not isinstance(text, str) or not text:
         return None
     return Path(text)
-
-
-_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "loose", "KB1"})
-_CODE_ROOTS = frozenset({"src", "tests", "docs"})
-
-
-class RepoSaveRefused(Exception):
-    """A student save landed in the code checkout."""
-
-
-def repo_save_refused(path: Path) -> bool:
-    """True when a student save would land in the code checkout.
-
-    Product folders (Essay-writer, uploads, unassigned, KB1) stay allowed,
-    including when the cloud computer keeps them beside the checkout.
-    A save under src, tests, docs, or any other checkout file is refused.
-    """
-    try:
-        resolved = path.expanduser().resolve()
-    except OSError:
-        resolved = Path(path)
-    root = repo_root().resolve()
-    if resolved == root:
-        return True
-    if not _is_under(resolved, root):
-        return False
-    try:
-        parts = resolved.relative_to(root).parts
-    except ValueError:
-        return False
-    if not parts:
-        return True
-    if parts[0] in _CODE_ROOTS or parts[0].startswith("."):
-        return True
-    if parts[0] in _PRODUCT_ROOTS:
-        return False
-    return True
-
-
-def guard_write_door(*paths: object) -> dict[str, object] | None:
-    """Refuse a write door whose destination is the code checkout."""
-    from essay_writer.workspace.confirm import refuse
-
-    for raw in paths:
-        if raw is None:
-            continue
-        path = raw if isinstance(raw, Path) else Path(str(raw))
-        if repo_save_refused(path):
-            return refuse(
-                "repo-not-save",
-                "The code checkout is not a student save.",
-                next="Save this in the essay folder, not in the code checkout.",
-            )
-    return None
-
-
-def refuse_repo_write(path: Path) -> None:
-    """Backstop for writers that do not return a door reply."""
-    if repo_save_refused(path):
-        raise RepoSaveRefused("The code checkout is not a student save.")

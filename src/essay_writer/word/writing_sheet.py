@@ -53,12 +53,17 @@ from essay_writer.workspace.confirm import (
     card_digest,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_bytes, replace_text
-from essay_writer.workspace.known_paths import RepoSaveRefused, guard_write_door, refuse_repo_write
+from essay_writer.workspace.durable import (
+    RepoSaveRefused,
+    refuse_repo_write,
+    replace_bytes,
+    replace_text,
+)
 from essay_writer.workspace.paths import (
     relative,
     sequence_write_error,

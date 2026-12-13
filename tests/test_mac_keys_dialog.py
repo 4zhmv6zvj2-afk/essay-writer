@@ -25,7 +25,7 @@ from essay_writer.install.mac_keys_dialog import (
 )
 from essay_writer.research import safe_url
 from essay_writer.server import main as server_main
-from essay_writer.workspace import known_paths
+from essay_writer.workspace import durable
 from essay_writer.workspace import paths as essay_paths
 
 JARGON_RE = re.compile(
@@ -615,7 +615,7 @@ def test_mac_keys_dialog_does_not_mirror_into_uploads_or_essay(workspace: Path) 
 
 
 def test_mac_keys_dialog_refuses_repo_mkdir(tmp_path: Path) -> None:
-    target_dir = known_paths.repo_root() / "src" / "essay_writer" / "nonexistent_keys_dir"
+    target_dir = durable.repo_root() / "src" / "essay_writer" / "nonexistent_keys_dir"
     assert not target_dir.exists()
     with pytest.raises(mac_keys_dialog.RepoSaveRefused):
         mac_keys_dialog._persist_updates(
@@ -1707,14 +1707,14 @@ def test_persist_updates_rolls_back_primary_on_mirror_write_failure(
         sp.write_text(initial_secret_text, encoding="utf-8")
         sp.chmod(0o600)
 
-    real_write = mac_keys_dialog.setup.write_secret_text
+    real_write = mac_keys_dialog.setup_store.write_secret_text
 
     def _fail_on_mirror(path: Path, text: str) -> None:
         if path.resolve() == beside_secret.resolve():
             raise OSError("mirror read-only")
         real_write(path, text)
 
-    monkeypatch.setattr(mac_keys_dialog.setup, "write_secret_text", _fail_on_mirror)
+    monkeypatch.setattr(mac_keys_dialog.setup_store, "write_secret_text", _fail_on_mirror)
 
     runner = _ScriptedRunner(["con-new-secret\n", "Free\n"])
     result = set_keys_via_mac_dialog(only="consensus", runner=runner, platform="darwin")

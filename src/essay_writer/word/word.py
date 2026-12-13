@@ -19,20 +19,20 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
 
-from essay_writer.brief.assignment_gate import assignment_requirements, gate_content_words
-from essay_writer.brief.brief_contract import (
-    pack_with_registration,
-    sequence_registration,
-    student_fields_label,
-    word_contract_refusal,
-)
-from essay_writer.brief.cover_spec import (
+from essay_writer.brief.assignment_gate import (
+    accept_draft,
+    assignment_requirements,
+    body_is_justified,
     cover_field_rows,
     cover_lines_from_field_rows,
-    cover_stored_title,
+    gate_content_words,
     layout_for,
+    pack_with_registration,
     resolve_cover_spec,
+    sequence_registration,
+    student_fields_label,
 )
+from essay_writer.brief.cover_spec import cover_stored_title
 from essay_writer.brief.outline_primary import apply_outline_primary
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.citation_limits import withhold_body_cites
@@ -52,12 +52,6 @@ from essay_writer.research.saved_sources import (
     list_written,
     load_citation_list,
     writer_sources_lines,
-)
-from essay_writer.specialists.writer import (
-    accept_draft,
-    body_is_justified,
-    first_draft_below_minimum,
-    first_draft_unreadable,
 )
 from essay_writer.stages.stage7 import rewrite_first_draft_md, stage7_edited
 from essay_writer.student_voice import (
@@ -104,6 +98,7 @@ from essay_writer.word.validate import (
     inspect_pack,
     pack_assignment_text,
     pack_identity,
+    word_contract_refusal,
 )
 from essay_writer.word.word_log import (
     log_word_docx_written,
@@ -118,6 +113,7 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     latest_draft,
     load_draft_by_digest,
     now,
@@ -126,9 +122,8 @@ from essay_writer.workspace.confirm import (
     save_draft,
     writer_clears_left,
 )
-from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.fingerprint import digest
-from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
 from essay_writer.workspace.paths import (
     module_code,
     relative,
@@ -595,42 +590,6 @@ def write_docx(
     log_word_docx_written(essay_id, pack, report, lines, path, product_log=product_log)
 
 
-def saved_first_draft_text(essay_id: str) -> str | None:
-    """Final stage 5 look, when that stage was saved. A working note is not saved."""
-    from essay_writer.stages.stage_notes import note_look
-    from essay_writer.stages.stage_state import load_pointer, note_path
-
-    pointer = load_pointer(essay_id)
-    if "5" not in (pointer.get("saved") or []):
-        return None
-    try:
-        path = note_path(essay_id, "5")
-    except KeyError:
-        return None
-    if not path.is_file():
-        return None
-    raw = path.read_text(encoding="utf-8")
-    status_head = raw.split("## ", 1)[0]
-    if "Status: final" not in status_head or "## Final look\n\n" not in raw:
-        return None
-    look = note_look(essay_id, "5")
-    if not isinstance(look, str) or not look.strip():
-        return None
-    return look
-
-
-def intact_saved_first_draft(essay_id: str) -> str | None:
-    """Saved stage 5 look that is still readable and inside a stated word band."""
-    look = saved_first_draft_text(essay_id)
-    if look is None:
-        return None
-    if first_draft_unreadable(look) is not None:
-        return None
-    if first_draft_below_minimum(essay_id, look) is not None:
-        return None
-    return look
-
-
 def _cover_counted_words(docx_bytes: bytes) -> int:
     """Read the Word count cover line written by render_word (or a saved Counted words line)."""
     try:
@@ -652,6 +611,8 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     A later rewrite is not read. A missing, broken, or short draft writes nothing.
     An existing file is left as it is.
     """
+    from essay_writer.word.saved_draft import intact_saved_first_draft
+
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     if text is None:
@@ -707,7 +668,7 @@ def _reviewer_holds_word(
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
         from essay_writer.tool_reply import attach_eqr_first_run_speech
-        from essay_writer.word.review import eqr_record, eqr_verdict
+        from essay_writer.word.review_state import eqr_record, eqr_verdict
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
@@ -1166,7 +1127,7 @@ def _evaluate_word_gates(
     if stage not in {"6", "7"}:
         return None, None
     import essay_writer.word.gates as gates
-    from essay_writer.word.review import eqr_verdict
+    from essay_writer.word.review_state import eqr_verdict
 
     gate_report = gates.evaluate_gates(essay_id, validated_pack)
     body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}

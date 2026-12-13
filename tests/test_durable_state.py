@@ -186,7 +186,7 @@ def test_mid_status_in_a_checkout_returns_a_line(tmp_path, monkeypatch):
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(install))
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: install)
     reset_status()
     work_dir("MOD1004AA-1").mkdir(parents=True)
     lines = begin_mid_build("MOD1004AA-1", "work")
@@ -196,13 +196,12 @@ def test_mid_status_in_a_checkout_returns_a_line(tmp_path, monkeypatch):
 
 
 def test_a_refused_text_write_does_not_create_the_directory(tmp_path, monkeypatch):
-    from essay_writer.workspace.durable import replace_text
-    from essay_writer.workspace.known_paths import RepoSaveRefused
+    from essay_writer.workspace.durable import RepoSaveRefused, replace_text
 
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: install)
     target = install / "src" / "p92-probe-dir" / "note.json"
     with pytest.raises(RepoSaveRefused):
         replace_text(target, "{}\n", mkdir=True)
@@ -210,12 +209,12 @@ def test_a_refused_text_write_does_not_create_the_directory(tmp_path, monkeypatc
 
 
 def test_replace_bytes_refuses_a_checkout_path(tmp_path, monkeypatch):
-    from essay_writer.workspace.known_paths import RepoSaveRefused
+    from essay_writer.workspace.durable import RepoSaveRefused
 
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: install)
     target = install / "src" / "essay_writer" / "probe.json"
     with pytest.raises(RepoSaveRefused):
         replace_bytes(target, b"{}\n")
@@ -228,7 +227,7 @@ def test_host_config_inside_the_install_is_written(tmp_path, monkeypatch):
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: install)
     path = install / ".cursor" / "mcp.json"
     _write_json(path, {"mcpServers": {}})
     assert path.read_text(encoding="utf-8").startswith("{")

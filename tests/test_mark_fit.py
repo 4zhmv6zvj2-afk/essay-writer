@@ -247,7 +247,7 @@ def _with_gathered_source(workspace, seq):
 
 def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspace):
     """AC10 (Target A). word_manifest keeps submitted sections and does not lift missing ones."""
-    import essay_writer.specialists.writer as writer
+    import essay_writer.word.draft_record as writer
     from essay_writer.word.word import word_manifest
 
     assert not hasattr(writer, "lift_missing_sections")

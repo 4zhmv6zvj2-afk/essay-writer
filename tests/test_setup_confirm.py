@@ -11,7 +11,7 @@ from helpers import ESSAY
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.install import setup
 from essay_writer.install.setup import essay_setup, write_secret_text
-from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.paths import CLOUD_WORKSPACE
 
 
@@ -21,7 +21,7 @@ def test_a_setup_record_in_the_checkout_is_a_refusal(tmp_path, monkeypatch):
     (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing")
-    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: checkout)
+    monkeypatch.setattr("essay_writer.workspace.durable.repo_root", lambda: checkout)
     app = checkout / "Essay-writer"
     kb1 = tmp_path / "KB1"
     kwargs = {
@@ -298,8 +298,8 @@ def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
 
 def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_path, monkeypatch):
     """A named folder still writes the record where later tools read it."""
-    from essay_writer.install.setup import read_setup_secret
     from essay_writer.workspace.paths import load_saved_setup
+    from essay_writer.workspace.setup_store import read_setup_secret
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     cloud = tmp_path / "cloud"
@@ -390,8 +390,8 @@ def test_a_test_root_does_not_write_the_host_cloud_setup(tmp_path, monkeypatch):
 
 def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypatch):
     """With no cloud computer, later tools read the home copy of a named save."""
-    from essay_writer.install.setup import read_setup_secret
     from essay_writer.workspace.paths import load_saved_setup
+    from essay_writer.workspace.setup_store import read_setup_secret
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
@@ -429,8 +429,8 @@ def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypa
 
 def test_a_beside_app_record_is_read_when_the_home_record_is_missing(tmp_path, monkeypatch):
     """A record left beside the app by an older confirm is copied home and then read."""
-    from essay_writer.install.setup import read_setup_secret
     from essay_writer.workspace.paths import load_saved_setup, workspace_root
+    from essay_writer.workspace.setup_store import read_setup_secret
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
@@ -492,7 +492,7 @@ def test_health_reports_whether_a_unpaywall_email_is_stored(monkeypatch):
     from essay_writer.diagnostics.health import essay_health
 
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
     assert essay_health()["unpaywall"] == {"email_present": False}
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
     report = essay_health()

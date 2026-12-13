@@ -6,7 +6,6 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief import brief_io as essay_brief_io
 from essay_writer.brief.programme import PROGRAMME, STUDENT_KEYS
 from essay_writer.citations.textutil import unmarked_labels
@@ -381,7 +380,7 @@ def _has_label(blob: str, label: str) -> bool:
 
 def _marking_title_asks(labels: str) -> str:
     """Title-page asks written in the marking table. Other rows are not fields."""
-    span = essay_assignment_gate.marking_table_span(labels)
+    span = essay_brief_io.marking_table_span(labels)
     if not span:
         return ""
     found: list[str] = []
@@ -903,16 +902,16 @@ class ResolvedCoverSpec:
     programme: str = ""
 
 
-def resolve_cover_spec(
+def resolve_cover_spec_from_record(
     essay_id: str,
+    record: dict[str, Any],
+    brief: str,
     pack: dict[str, Any],
     report: dict[str, Any],
     *,
     fallback_to_brief_spec: bool = True,
 ) -> ResolvedCoverSpec:
-    """Resolve brief, assignment record, cover spec, and stored field values once."""
-    brief = essay_brief_io.module_brief_text(essay_id)
-    record = essay_assignment_gate.read_assignment(essay_id)
+    """Resolve cover spec and stored field values from an already-loaded assignment record."""
     stored = record.get("title_page")
     if fallback_to_brief_spec:
         spec = (
@@ -1051,19 +1050,14 @@ def _looks_like_name_line(line: str, pack: dict[str, Any]) -> bool:
     return False
 
 
-def cover_field_rows(
-    essay_id: str,
+def cover_field_rows_from_resolved(
+    resolved: ResolvedCoverSpec,
     pack: dict[str, Any],
     report: dict[str, Any],
     *,
     essay: bool,
 ) -> list[CoverFieldRow]:
-    """Brief plus marking table → ordered cover rows.
-
-    Programme rows print only when the brief asks. A diary cover and an essay
-    cover use that same rule. A real stored title is the first line.
-    """
-    resolved = resolve_cover_spec(essay_id, pack, report)
+    """Brief plus marking table → ordered cover rows from a resolved cover spec."""
     spec = resolved.spec
     record = resolved.record
     rows: list[CoverFieldRow] = []
@@ -1150,15 +1144,14 @@ def cover_field_rows(
     return _put_stored_title_first(rows, pack, report)
 
 
-def cover_lines_from_field_rows(
-    essay_id: str,
+def cover_lines_from_record(
+    record: dict[str, Any],
+    brief: str,
     pack: dict[str, Any],
     rows: list[CoverFieldRow],
 ) -> list[str]:
     """Print cover rows. Registration is ordered before counted words when stored."""
-    seen = essay_assignment_gate.read_assignment(essay_id)
-    stored = seen.get("title_page")
-    brief = essay_brief_io.module_brief_text(essay_id)
+    stored = record.get("title_page")
     spec = stored if isinstance(stored, dict) and stored.get("fields") else title_page_spec(brief)
     lines = [print_cover_row(row) for row in rows]
     lines = [line for line in lines if line]
@@ -1167,14 +1160,11 @@ def cover_lines_from_field_rows(
     return with_registration_line(lines, spec, pack)
 
 
-def ensure_house_cover_lines(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
+def ensure_house_cover_lines_from_resolved(
+    resolved: ResolvedCoverSpec,
     lines: list[str],
 ) -> list[str]:
     """Module or sequence id, assignment title, and report word count when the brief stayed silent."""
-    resolved = resolve_cover_spec(essay_id, pack, report)
     record = resolved.record
     if record.get("active") is True and record.get("mapped") is False:
         return lines
@@ -1241,35 +1231,22 @@ def layout_spec(text: str) -> dict[str, Any]:
     return spec
 
 
-def layout_for(essay_id: str) -> dict[str, Any]:
-    """Page layout on the assignment record. The brief is read once into that record."""
-    stored = essay_assignment_gate.read_assignment(essay_id).get("page_layout")
-    if isinstance(stored, dict):
-        return dict(stored)
-    return layout_spec(essay_brief_io.module_brief_text(essay_id))
+_JUSTIFIED = re.compile(r"(?im)^[ \t]*(?:alignment|body alignment|body)\s*:\s*justif")
+_LEFT = re.compile(r"(?im)^[ \t]*(?:alignment|body alignment|body)\s*:\s*left\b")
 
 
-def title_page_cover_lines(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-) -> list[str]:
-    """Title-page lines the brief asks for. A missing value stays a blank label.
-
-    Programme rows print only when the brief asks. House sequence and
-    word-count rows are not added on this path.
-    """
-    rows = cover_field_rows(essay_id, pack, report, essay=False)
-    return cover_lines_from_field_rows(essay_id, pack, rows)
+def stated_alignment(text: str) -> str | None:
+    if not text:
+        return None
+    if _JUSTIFIED.search(text):
+        return "justify"
+    if _LEFT.search(text):
+        return "left"
+    return None
 
 
-def missing_cover_fields(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-) -> list[str]:
+def missing_cover_fields_from_resolved(resolved: ResolvedCoverSpec) -> list[str]:
     """Required cover fields with no stored value. Custom labels use title_page_fields."""
-    resolved = resolve_cover_spec(essay_id, pack, report, fallback_to_brief_spec=False)
     if resolved.record.get("mapped") is False or not isinstance(
         resolved.record.get("title_page"), dict
     ):
@@ -1292,14 +1269,11 @@ def missing_cover_fields(
     return missing
 
 
-def blocked_identity_keys(essay_id: str, pack: dict[str, Any]) -> list[str]:
-    """Student fields the file must not carry.
-
-    The title page on the assignment record decides. A registration number
-    is allowed when the brief asks, and a name only when the brief asks.
-    An unmapped writing type blocks every student field.
-    """
-    record = essay_assignment_gate.read_assignment(essay_id)
+def blocked_identity_keys_from_record(
+    record: dict[str, Any],
+    pack: dict[str, Any],
+) -> list[str]:
+    """Student fields the file must not carry, computed from the assignment record."""
     stored = record.get("title_page")
     spec = stored if record.get("mapped") is not False and isinstance(stored, dict) else None
     blocked: list[str] = []

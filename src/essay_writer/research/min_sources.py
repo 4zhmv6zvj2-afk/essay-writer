@@ -337,21 +337,9 @@ def exhaustion_sentence(essay_id: str) -> str:
 
 def load_gather(essay_id: str) -> dict[str, Any] | None:
     """The gather record on the saved source card. None when the card has none."""
-    from essay_writer.workspace.paths import work_dir
+    from essay_writer.research.search_state import load_gather_record
 
-    path = work_dir(essay_id) / "search-results.json"
-    if not path.is_file():
-        return None
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(stored, dict):
-        return None
-    gather = stored.get("gather")
-    if not isinstance(gather, dict):
-        return None
-    return gather
+    return load_gather_record(essay_id)
 
 
 def question_lines(questions: list[dict[str, Any]]) -> list[str]:
@@ -649,7 +637,7 @@ def _all_empty(questions: list[dict[str, Any]]) -> bool:
 
 
 def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
-    from essay_writer.diagnostics import debug_log
+    from essay_writer.diagnostics import redaction as debug_log
 
     lines: list[str] = []
     for item in questions:

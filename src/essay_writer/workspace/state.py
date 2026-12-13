@@ -19,9 +19,8 @@ except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess t
     fcntl = None  # type: ignore[assignment]
 
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.durable import refuse_repo_write, write_json
 from essay_writer.workspace.paths import module_code, sequence_number, work_dir, write_last_saved
-from essay_writer.workspace.records import write_json
 
 STATE_DAMAGED = "The state file is damaged."
 STAGE_COMMIT = "tracking/.stage.commit"

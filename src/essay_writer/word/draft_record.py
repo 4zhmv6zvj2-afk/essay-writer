@@ -20,10 +20,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
+from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.citations.cite_open import page_printed_for_id, source_by_short_id
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import count_words
-from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
+from essay_writer.citations.writer_markers import (
+    MarkerScan,
+    MarkerSpan,
+    has_markers,
+    parse_markers,
+)
 from essay_writer.student_voice import prose_for_surface
 from essay_writer.word.docx_primitives import HASH_HEADING, heading_parts
 
@@ -176,7 +182,7 @@ def _known_headings(
             if isinstance(heading, str) and heading.strip():
                 names.add(_key(heading))
     try:
-        from essay_writer.brief.diary import section_plan_for
+        from essay_writer.brief.assignment_gate import section_plan_for
 
         plan = section_plan_for(essay_id)
     except (OSError, ValueError):
@@ -286,7 +292,7 @@ def _waived_invented_sections(
     """Invented per-section caps the opened Word section already exceeds."""
     if not essay_id or not baseline_sections:
         return []
-    from essay_writer.brief.diary import section_plan_for
+    from essay_writer.brief.assignment_gate import section_plan_for
 
     plan = section_plan_for(essay_id)
     if not isinstance(plan, dict):
@@ -1419,4 +1425,270 @@ def check_record_citations(
         "cap_exceeded": evaluation.cap_exceeded,
         "below_minimum": evaluation.below_minimum,
         "has_valid_cited_authors": evaluation.has_valid_cited_authors,
+    }
+
+
+_LOWER_LEAD = frozenset({"e.g", "i.e", "etc", "cf", "vs"})
+_BARE_VERBS = frozenset(
+    {
+        "add",
+        "adds",
+        "argue",
+        "argues",
+        "compare",
+        "compares",
+        "describe",
+        "describes",
+        "explain",
+        "explains",
+        "find",
+        "finds",
+        "give",
+        "gives",
+        "report",
+        "reports",
+        "say",
+        "says",
+        "show",
+        "shows",
+        "suggest",
+        "suggests",
+        "tie",
+        "ties",
+        "treat",
+        "treats",
+        "write",
+        "writes",
+        "review",
+        "reviews",
+        "count",
+        "counts",
+        "is",
+        "are",
+        "was",
+        "were",
+        "has",
+        "have",
+        "had",
+    }
+)
+_PREP_BARE = re.compile(
+    r"(?im)^[ \t]*(?:for|in|on|at|after|before|during|within|without|under|over|"
+    r"from|by|with|across|through|about|into)\b[^.\n]{0,160}?,\s+"
+    r"(?:counts?|treats?|reviews?|adds?|reports?|finds?|argues?|compares?|describes?|"
+    r"shows?|says?|suggests?|writes?|gives?|explains?|ties?)"
+    r"\s+(?:the|a|an|this|that|these|those|its|their|his|her)\b"
+)
+_PREP_MODAL = re.compile(
+    r"\b(?:in|on|at|for|from|with|by|of|to)\s+(?:may|might|could|would|should|must|shall|can)\b"
+)
+_BARE_AFTER = re.compile(
+    r"\b(?:because|although|while|whereas|if|when)\s+(?:ties|treat|finds|argue|compares|adds)\b"
+)
+UNREADABLE_DRAFT = "This first draft is not readable. It is not the finished first draft."
+
+
+def _exclude_citations_from_requirements(
+    reqs: Mapping[str, Any],
+    band: Mapping[str, Any],
+) -> bool:
+    req_exclude = reqs.get("exclude_in_text_citations")
+    if isinstance(req_exclude, bool):
+        return req_exclude
+    if "exclude_in_text_citations" in band:
+        return bool(band["exclude_in_text_citations"])
+    return False
+
+
+def _draft_exclude_citations(essay_id: str) -> bool:
+    reqs = essay_assignment_gate.assignment_requirements(essay_id)
+    band = reqs.get("word_band")
+    return _exclude_citations_from_requirements(reqs, band if isinstance(band, dict) else {})
+
+
+def exact_draft_word_count(essay_id: str, text: str) -> int:
+    """Exact word count for a draft, counting markers as their rendered citations."""
+    body = text or ""
+    exclude = _draft_exclude_citations(essay_id)
+    if has_markers(body):
+        return prepare_draft(None, body, essay_id=essay_id, exclude_citations=exclude).word_count
+    return count_words(body, exclude_citations=exclude)
+
+
+def draft_word_count(essay_id: str, text: str) -> int | None:
+    """Word count of a first draft when the brief states a word band."""
+    band = essay_assignment_gate.document_word_band(essay_id)
+    low, high = band_edges(band)
+    if low is None or high is None:
+        return None
+    return exact_draft_word_count(essay_id, text)
+
+
+def _below_minimum_refusal(counted: int, low: int, high: int) -> dict[str, Any]:
+    from essay_writer.workspace.confirm import refuse
+
+    return refuse(
+        "word-band",
+        (
+            f"This first draft is {counted} words. "
+            f"The brief asks for {low}–{high}. "
+            "It is not the finished first draft."
+        ),
+        next=f"Expand the first draft so it sits within {low}–{high} words, then try again.",
+        counted=counted,
+        minimum=low,
+        maximum=high,
+    )
+
+
+def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None:
+    """Fail a first draft that would be saved or shown below the brief's minimum.
+
+    Both ends of the band count as inside. A draft with no stated band is left alone.
+    """
+    reqs = essay_assignment_gate.assignment_requirements(essay_id)
+    band = reqs.get("word_band")
+    band_dict = band if isinstance(band, dict) else {}
+    low, high = band_edges(band_dict)
+    if low is None or high is None:
+        return None
+    body = text or ""
+    exclude = _exclude_citations_from_requirements(reqs, band_dict)
+    counted = (
+        prepare_draft(None, body, essay_id=essay_id, exclude_citations=exclude).word_count
+        if has_markers(body)
+        else count_words(body, exclude_citations=exclude)
+    )
+    if counted >= low:
+        return None
+    return _below_minimum_refusal(counted, low, high)
+
+
+def _glued_period_comma(text: str) -> bool:
+    """A full stop glued to a comma, except the stop that closes an abbreviation."""
+    from essay_writer.citations.textutil import abbreviation_before
+
+    start = 0
+    while True:
+        found = text.find(".,", start)
+        if found < 0:
+            return False
+        if not abbreviation_before(text, found):
+            return True
+        start = found + 2
+
+
+def _opening_is_bare_verb(text: str) -> bool:
+    """True when this sentence or line starts with the verb a removed name left behind."""
+    piece = text.lstrip(" \t\"'“”‘’(")
+    if not piece or not piece[0].islower():
+        return False
+    head = piece.split(None, 1)[0].strip(".,;:").casefold()
+    if head in _LOWER_LEAD:
+        return False
+    return head in _BARE_VERBS
+
+
+def _lowercase_sentence(text: str) -> bool:
+    from essay_writer.citations.textutil import sentences
+
+    return any(_opening_is_bare_verb(sentence) for sentence in sentences(text))
+
+
+def _bare_verb_line(text: str) -> bool:
+    """A heading with no full stop does not hide the next line's missing subject."""
+    return any(_opening_is_bare_verb(line) for line in text.splitlines())
+
+
+def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
+    """Refuse an unreadable first draft."""
+    from essay_writer.model_contract import StripReport
+    from essay_writer.workspace.confirm import refuse
+
+    if isinstance(text, StripReport):
+        gap = text.subject_gap
+        body = text.text
+    elif isinstance(text, str):
+        gap = False
+        body = text
+    else:
+        return None
+    if not body.strip():
+        return None
+    if gap:
+        return refuse(
+            "draft",
+            UNREADABLE_DRAFT,
+            next="Repair the unreadable draft text and try saving again.",
+            readable=False,
+        )
+    if (
+        ",," in body
+        or _glued_period_comma(body)
+        or _lowercase_sentence(body)
+        or _bare_verb_line(body)
+        or _PREP_BARE.search(body) is not None
+        or _PREP_MODAL.search(body) is not None
+        or _BARE_AFTER.search(body) is not None
+    ):
+        return refuse(
+            "draft",
+            UNREADABLE_DRAFT,
+            next="Fix the broken wording in the draft and try saving again.",
+            readable=False,
+        )
+    return None
+
+
+def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
+    """Keep the submitted first draft as written, or refuse it.
+
+    Evaluates the draft in a single pass through ``prepare_draft`` so citation
+    caps and word-band floors share one parse and one requirements lookup.
+    """
+    from essay_writer.citations.citation_limits import carry_subject_gap
+    from essay_writer.model_contract import StripReport, prose_of
+    from essay_writer.workspace.confirm import refuse
+
+    gap = isinstance(text, StripReport) and text.subject_gap
+    text = carry_subject_gap(text, gap)
+    broken = first_draft_unreadable(text)
+    prose = prose_of(text)
+    if broken is not None:
+        return {"ready": False, "text": prose, "block": broken}
+    reqs = essay_assignment_gate.assignment_requirements(essay_id)
+    band = reqs.get("word_band")
+    band_dict = band if isinstance(band, dict) else {}
+    low, high = band_edges(band_dict)
+    exclude_cites = _exclude_citations_from_requirements(reqs, band_dict)
+    prepared: PreparedDraft | None = None
+    if prose.strip():
+        prepared = prepare_draft(
+            None,
+            prose,
+            essay_id=essay_id,
+            exclude_citations=exclude_cites,
+        )
+        evaluation = prepared.evaluate(check_floor=False, check_cap=True)
+        if evaluation.cap_exceeded:
+            cap_issue = next(issue for issue in evaluation.issues if issue.kind == "over-cap")
+            return {
+                "ready": False,
+                "text": prose,
+                "block": refuse(
+                    "citation-cap",
+                    cap_issue.reason,
+                    next="Keep citations within the per-paragraph cap, then try saving again.",
+                    paragraphs=list(evaluation.cited_paragraphs),
+                ),
+            }
+    if low is None or high is None:
+        return {"ready": True, "text": prose}
+    counted = prepared.word_count if prepared is not None else 0
+    if counted >= low:
+        return {"ready": True, "text": prose}
+    return {
+        "ready": False,
+        "text": prose,
+        "block": _below_minimum_refusal(counted, low, high),
     }

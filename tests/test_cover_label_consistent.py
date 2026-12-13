@@ -11,10 +11,10 @@ Grok Build delegate to assignment_gate.assignment_requirements.
 
 from helpers import open_sequence
 
-from essay_writer.brief.assignment_gate import assignment_requirements, read_assignment
-from essay_writer.brief.brief_contract import (
-    missing_title_fields,
+from essay_writer.brief.assignment_gate import (
+    assignment_requirements,
     pack_with_registration,
+    read_assignment,
     remember_registration,
 )
 from essay_writer.brief.cover_spec import (
@@ -22,6 +22,7 @@ from essay_writer.brief.cover_spec import (
     scrub_title_page_labels,
     title_page_spec,
 )
+from essay_writer.word.validate import missing_title_fields
 from essay_writer.word.word import cover_lines
 from essay_writer.workspace.paths import essay_dir
 

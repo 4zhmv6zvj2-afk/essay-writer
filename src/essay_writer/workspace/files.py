@@ -15,10 +15,10 @@ from essay_writer.citations.cite_open import (
     cached_pdf_text_path,
     read_gathered_text,
 )
-from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.confirm import guard_write_door, refuse
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.known_paths import guard_write_door, research_file
+from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
@@ -31,9 +31,10 @@ from essay_writer.workspace.paths import (
     uploads_dir,
     work_dir,
 )
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_FILES
 
 READ_CHAR_CAP = 200_000
-_EXCLUDED_FILES = frozenset({"setup.json", "setup.secrets.json"})
+
 _SEQUENCE_TOP_ALLOWLIST = frozenset({"sources.json", "first-draft.md", "draft.json"})
 _SEQUENCE_JSON_ALLOWLIST = frozenset({"sources.json", "draft.json"})
 _SEQUENCE_READ_MAX_BYTES = 10 * 1024 * 1024

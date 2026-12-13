@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import essay_writer.brief.brief_checks as brief_checks
-from essay_writer.brief.cover_spec import blocked_identity_keys
+from essay_writer.brief.assignment_gate import blocked_identity_keys
 from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.research.min_sources import gate_block
@@ -28,7 +28,6 @@ from essay_writer.word.draft_record import (
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
-    essay_dir,
     locator_target,
     module_code,
     sequence_write_error,
@@ -41,12 +40,9 @@ def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:
 
 
 def _brief_path(module: str) -> Path | None:
-    folder = essay_dir(module)
-    for name in ("brief.md", "brief.txt", "brief.docx"):
-        path = folder / name
-        if path.is_file() and path.stat().st_size > 0:
-            return path
-    return None
+    from essay_writer.brief.brief_io import brief_path
+
+    return brief_path(module)
 
 
 def _genre(pack: dict[str, Any]) -> str | None:

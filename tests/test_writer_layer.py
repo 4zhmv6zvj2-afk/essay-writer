@@ -12,13 +12,10 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.assignment_gate import body_is_justified, document_word_band
 from essay_writer.brief.brief_checks import word_rules_for
+from essay_writer.prompt_content import HIGHEST_BAND
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.writer import (
-    HIGHEST_BAND,
-    body_is_justified,
-    document_word_band,
-)
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
 from essay_writer.workspace.paths import essay_dir

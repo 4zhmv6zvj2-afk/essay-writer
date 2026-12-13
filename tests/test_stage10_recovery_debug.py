@@ -25,7 +25,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
+from essay_writer.diagnostics.debug_log import log_word_step
+from essay_writer.diagnostics.redaction import debug_log_path, ml_events_path
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.validate import essay_pack_validate, inspect_pack

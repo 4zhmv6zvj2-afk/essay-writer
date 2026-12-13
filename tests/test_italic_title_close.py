@@ -27,7 +27,7 @@ from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 
 from essay_writer import __version__
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
 from essay_writer.citations.textutil import count_words
 from essay_writer.research.min_sources import rate_for_words

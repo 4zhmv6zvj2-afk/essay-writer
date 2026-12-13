@@ -11,7 +11,12 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, pack, picked
 
-from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.assignment_gate import (
+    blocked_identity_keys,
+    read_assignment,
+    section_plan_for,
+    stage_contract_refusal,
+)
 from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import (
     CONTRACT_STAGES,
@@ -24,19 +29,10 @@ from essay_writer.brief.brief_contract import (
     UNNAMED_NOTE,
     genre_from_brief_text,
     register_mapping,
-    stage_contract_refusal,
     unregister_mapping,
 )
-from essay_writer.brief.cover_spec import (
-    blocked_identity_keys,
-    title_page_spec,
-)
-from essay_writer.brief.diary import (
-    entry_count,
-    named_entries,
-    section_plan_for,
-    section_word_plan,
-)
+from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.brief.diary import entry_count, named_entries, section_word_plan
 from essay_writer.stages.late_chain import (
     _deliver_stage10,
     _stage10_gate,

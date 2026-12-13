@@ -40,8 +40,7 @@ from essay_writer.word.word_log import (
     quiet_word_step as quiet_word_step,
 )
 from essay_writer.workspace import user_place as essay_user_place
-from essay_writer.workspace.durable import replace_bytes, replace_text
-from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
 from essay_writer.workspace.paths import module_code, work_dir
 from essay_writer.workspace.state import load_state
 from essay_writer.workspace.user_place import (
@@ -62,7 +61,7 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
     if stage == "8":
         return {"stage": "9", "run": "references", "separate": True, "runs_in_this_step": 1}
     if stage == "9":
-        from essay_writer.word.review import final_review
+        from essay_writer.word.review_state import final_review
 
         text, verdict = final_review(essay_id)
         if text:
@@ -111,12 +110,12 @@ def stage5_chat_line(text: str, fallback: str) -> str:
 
 def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
     """Ready line for a draft inside the band. A short or unreadable draft is not announced as finished."""
-    from essay_writer.specialists.writer import (
+    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.word.draft_record import (
         draft_word_count,
         first_draft_below_minimum,
         first_draft_unreadable,
     )
-    from essay_writer.stages.stage_notes import note_look
 
     saved = note_look(essay_id, "5")
     if not isinstance(saved, str) or not saved.strip():
@@ -500,7 +499,7 @@ def copy_final_word(
     documents: Path | None = None,
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
-    from essay_writer.word.review import (
+    from essay_writer.word.review_state import (
         essay_record_fingerprint,
         stored_review_record_hash,
         stored_review_word_hashes,
@@ -867,7 +866,7 @@ def _host_accepted_length(essay_id: str) -> bool:
     essay_draft_validate, including a call that did not store. This tool does
     not set the field and does not store it.
     """
-    from essay_writer.diagnostics.pack_backup import _durable_pack
+    from essay_writer.diagnostics.pack_backup import durable_pack
     from essay_writer.word.validate import TOOL as VALIDATE_TOOL
     from essay_writer.workspace.confirm import latest_draft
 
@@ -876,7 +875,7 @@ def _host_accepted_length(essay_id: str) -> bool:
         payload = record.get("payload")
         pack = payload.get("pack") if isinstance(payload, dict) else None
         return _pack_accepts_length(pack)
-    return _pack_accepts_length(_durable_pack(essay_id))
+    return _pack_accepts_length(durable_pack(essay_id))
 
 
 def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
@@ -886,7 +885,7 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     folder is not a reason to skip it. word.py calls back into this module,
     so the draft reader stays local to this function.
     """
-    from essay_writer.word.word import saved_first_draft_text
+    from essay_writer.word.saved_draft import saved_first_draft_text
 
     text = saved_first_draft_text(essay_id)
     if not isinstance(text, str) or not text.strip():
@@ -1066,7 +1065,7 @@ def _stage10_gate(
     prepared: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The contract, word-count, reference, and repeat-run gates."""
-    from essay_writer.brief.brief_contract import word_contract_refusal
+    from essay_writer.word.validate import word_contract_refusal
 
     pack = dict(prepared["pack"])
     pack_id = pack.get("essay_id")
@@ -1431,7 +1430,7 @@ def _remember_stage10_result(
 ) -> dict[str, Any]:
     """Record the delivered pack, then point the ML event log at the new file."""
     _remember_stage10(source, pack, body)
-    from essay_writer.diagnostics.ml_events import note_stage10_sha
+    from essay_writer.diagnostics.operator_event import note_stage10_sha
 
     note_stage10_sha(essay_id)
     return body
@@ -1586,7 +1585,8 @@ def _write_comments(essay_id: str, path: Path) -> None:
         save_docx,
         style_document,
     )
-    from essay_writer.word.review import eqr_record, eqr_verdict, student_findings_text
+    from essay_writer.word.review import student_findings_text
+    from essay_writer.word.review_state import eqr_record, eqr_verdict
 
     document = Document()
     style_document(document)
@@ -1637,7 +1637,7 @@ def stage7_fields(essay_id: str) -> dict[str, Any]:
 
 def front_office_stage9(essay_id: str) -> dict[str, object]:
     """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
-    from essay_writer.word.review import submit_pass_unlocked
+    from essay_writer.word.review_state import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     unlocked = report.get("unlocked") is True
@@ -1683,6 +1683,7 @@ def finish_stage_reply(
             if blocked:
                 body["blocked"] = True
                 body["eqr"] = run.get("eqr") or "missing"
+    blocked_text: str | None = None
     if stage == "10" and body.get("stored"):
         final = body.get("final_word")
         source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
@@ -1729,7 +1730,7 @@ def finish_stage_reply(
             body["place"] = final["place"]
             body["final_word"] = final
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.word.review import final_review
+        from essay_writer.word.review_state import final_review
 
         blocked_text, verdict = final_review(essay_id)
         if blocked_text:
@@ -1742,6 +1743,7 @@ def finish_stage_reply(
         essay_id,
         stage,
         place=final_place(essay_id),
+        blocked_text=blocked_text,
     )
     from essay_writer.citations.citation_limits import in_line, speak_cite_ask
 

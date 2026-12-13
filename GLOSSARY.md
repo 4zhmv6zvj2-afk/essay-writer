@@ -56,6 +56,10 @@ _Avoid_: Cover config, title metadata, front-page schema
 The persisted sequence record of attempted source links, saved open-access PDFs, and unresolved candidate items carried into the leftover download list.
 _Avoid_: Fetch cache, link manifest, download ledger
 
+**Search Record**:
+The persisted sequence record of academic search queries, returned source metadata, gather-floor status, and lookup fields available for source verification.
+_Avoid_: Search cache, query dump, results JSON
+
 **Harvard Referencing**:
 The Cite Them Right author-date citation and reference-list system enforced across in-text formatting, italicised reference runs, A–Z ordering, year-letter disambiguation, and final Word compliance verification.
 _Avoid_: Bibliography style, citation formatting, ref style

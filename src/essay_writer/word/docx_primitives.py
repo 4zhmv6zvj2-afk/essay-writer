@@ -320,7 +320,7 @@ def style_document(
     if page_layout is not None:
         layout = dict(page_layout)
     elif essay_id:
-        from essay_writer.brief.cover_spec import layout_for
+        from essay_writer.brief.assignment_gate import layout_for
 
         layout = layout_for(essay_id)
     else:
@@ -389,7 +389,7 @@ def drop_stale_styles_with_effects(document) -> None:
 
 def save_docx(path: Path, document) -> None:
     """Serialize a Word file in memory, then atomically replace the destination."""
-    from essay_writer.workspace.known_paths import refuse_repo_write
+    from essay_writer.workspace.durable import refuse_repo_write
 
     destination = Path(path)
     refuse_repo_write(destination)

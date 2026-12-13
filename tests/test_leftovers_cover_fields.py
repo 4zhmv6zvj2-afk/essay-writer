@@ -14,6 +14,7 @@ from helpers import open_sequence, pack, picked, write_upload
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     assignment_silence_gaps,
+    section_plan_for,
     study_defaults_allowed,
 )
 from essay_writer.brief.basics_opening import basics_pass_lines
@@ -24,7 +25,6 @@ from essay_writer.brief.brief_checks import (
     word_rules_for,
 )
 from essay_writer.brief.cover_spec import title_page_spec
-from essay_writer.brief.diary import section_plan_for
 from essay_writer.stages.stage_llm import brief_genre
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.word import essay_pack_render_word

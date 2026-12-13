@@ -176,12 +176,12 @@ def _trusted_networks() -> tuple[ipaddress.IPv4Network, ...]:
     raw = os.environ.get(TRUSTED_EGRESS_ENV, "").strip()
     if not raw:
         try:
-            from essay_writer.install.setup import read_setup_secret
+            from essay_writer.workspace import setup_store
         except ImportError:
             raw = ""
         else:
             try:
-                raw = (read_setup_secret(TRUSTED_EGRESS_ENV) or "").strip()
+                raw = (setup_store.read_setup_secret(TRUSTED_EGRESS_ENV) or "").strip()
             except Exception:  # noqa: BLE001 - a missing setting is not fatal
                 raw = ""
     if not raw:

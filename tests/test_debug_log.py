@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence, store_confirmed_question
 
-from essay_writer.diagnostics import debug_log, operator_event
-from essay_writer.diagnostics.debug_log import (
+from essay_writer.diagnostics import debug_log, operator_event, redaction
+from essay_writer.diagnostics.debug_log import traced
+from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     REDACTED,
     debug_enabled,
     debug_log_path,
     redact_text,
-    traced,
 )
 from essay_writer.install.setup import essay_setup
 from essay_writer.research import min_sources, search
@@ -95,7 +95,7 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
         },
     )
     assert prepared["wrote"] is False
-    from essay_writer.diagnostics.debug_log import debug_log_path
+    from essay_writer.diagnostics.redaction import debug_log_path
 
     global_text = debug_log_path().read_text(encoding="utf-8") if debug_log_path().is_file() else ""
     seq_text = (
@@ -335,18 +335,18 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
 
 def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tmp_path):
     """AC5. essay_health names the pinned land SHA when .land-sha is present."""
-    from essay_writer.diagnostics import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     pinned = "deadbeef" * 5
-    monkeypatch.setattr(debug_log, "_install_root", lambda: tmp_path)
-    monkeypatch.setattr(debug_log, "_land_sha_from_git", lambda: "")
+    monkeypatch.setattr(redaction, "_install_root", lambda: tmp_path)
+    monkeypatch.setattr(redaction, "_land_sha_from_git", lambda: "")
     (tmp_path / ".land-sha").write_text(f"{pinned}\n", encoding="utf-8")
-    prior = debug_log._LAND_SHA
-    debug_log._LAND_SHA = None
+    prior = redaction._LAND_SHA
+    redaction._LAND_SHA = None
     try:
         front_office_call("essay_health", {})
-        from essay_writer.diagnostics.debug_log import debug_log_path, note_call
+        from essay_writer.diagnostics.debug_log import note_call
+        from essay_writer.diagnostics.redaction import debug_log_path
 
         note_call(
             "essay_search",
@@ -359,16 +359,14 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
         assert "Land unknown" not in text
         assert f"Land {pinned} pid" not in _log(workspace).read_text(encoding="utf-8")
     finally:
-        debug_log._LAND_SHA = prior
+        redaction._LAND_SHA = prior
 
 
 def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypatch):
     """Health names land, pid, and tool count. Confirm names the card beside what would be posted."""
     import subprocess
 
-    from essay_writer.diagnostics import debug_log
-
-    debug_log._LAND_SHA = None
+    redaction._LAND_SHA = None
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
     front_office_call("essay_health", {})
@@ -393,7 +391,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         },
     )
     assert saved["stored"] is True, saved
-    from essay_writer.diagnostics.debug_log import debug_log_path
+    from essay_writer.diagnostics.redaction import debug_log_path
 
     seq_text = (
         debug_log_path(sequence).read_text(encoding="utf-8")
@@ -418,7 +416,8 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
 def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, monkeypatch):
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
     from essay_writer.diagnostics.build_status import begin_mid_build, bind_job, finish_mid_process
-    from essay_writer.diagnostics.debug_log import debug_log_path, note_mid_office
+    from essay_writer.diagnostics.debug_log import note_mid_office
+    from essay_writer.diagnostics.redaction import debug_log_path
     from essay_writer.stages.stage_launch import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -722,31 +721,32 @@ def test_scrub_handles_symlink_and_unreadable_secret_file_without_stale_cache(
 
 
 def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_line() -> None:
+
     escaped = r"{\"api_key\":\"secret-escaped-1\",\"x-api-key\":\"secret-xapi-2\"}"
-    red_escaped = debug_log.redact_text(escaped)
+    red_escaped = redaction.redact_text(escaped)
     assert "secret-escaped-1" not in red_escaped
     assert "secret-xapi-2" not in red_escaped
 
     single_quoted = "{'api_key': 'secret-single-3', 'x-api-key': 'secret-xapi-4'}"
-    red_single = debug_log.redact_text(single_quoted)
+    red_single = redaction.redact_text(single_quoted)
     assert "secret-single-3" not in red_single
     assert "secret-xapi-4" not in red_single
 
     quoted_mid = (
         "err api_key=\"secret-q5\" token=\\'secret-q6\\' authorization=Basic secret-b7 done"
     )
-    red_mid = debug_log.redact_text(quoted_mid)
+    red_mid = redaction.redact_text(quoted_mid)
     assert "secret-q5" not in red_mid
     assert "secret-b7" not in red_mid
 
     hdr_multi = "Authorization: ApiKey multi-secret-tail"
-    red_hdr = debug_log.redact_text(hdr_multi)
+    red_hdr = redaction.redact_text(hdr_multi)
     assert "multi-secret-tail" not in red_hdr
 
     long_tail = ("x " * 100) + "token=topsecret999"
     short = debug_log._short_cli_line(long_tail)
     assert "topsecret999" not in short
-    assert debug_log.REDACTED in short
+    assert redaction.REDACTED in short
 
 
 def test_escaped_json_and_kv_quoted_resist_backslash_redos_and_still_redact() -> None:
@@ -755,12 +755,12 @@ def test_escaped_json_and_kv_quoted_resist_backslash_redos_and_still_redact() ->
     payload_json = r"\"token\":\"" + "\\" * 60 + "!"
     payload_kv = r"token=\"" + "\\" * 60 + "!"
     started = time.perf_counter()
-    assert debug_log._SECRET_ESCAPED_JSON.search(payload_json) is None
-    assert debug_log._SECRET_KV_QUOTED.search(payload_kv) is None
+    assert redaction._SECRET_ESCAPED_JSON.search(payload_json) is None
+    assert redaction._SECRET_KV_QUOTED.search(payload_kv) is None
     assert time.perf_counter() - started < 0.05
 
     escaped_with_bs = r"{\"token\":\"abc\\def\nghi\",\"ok\":true}"
-    redacted = debug_log.redact_text(escaped_with_bs)
+    redacted = redaction.redact_text(escaped_with_bs)
     assert "abc" not in redacted
     assert "ghi" not in redacted
     assert r"\"token\":\"[redacted]\"" in redacted
@@ -895,7 +895,8 @@ def test_scrub_strips_url_encoded_secrets_and_extended_patterns(
         "The cookie policy and mailto guide mention xai-cli and AIza123 "
         "beside /private/tmp/notes.txt and foo/private/Users/alice/notes.txt"
     )
-    assert debug_log.redact_text(benign) == benign
+
+    assert redaction.redact_text(benign) == benign
 
 
 def test_debug_zip_hardening_mode_0600_repo_guard_and_symlink_rejection(
@@ -903,7 +904,7 @@ def test_debug_zip_hardening_mode_0600_repo_guard_and_symlink_rejection(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+    from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
     # Repo-write guard blocks writing into the checkout.
     with pytest.raises(RepoSaveRefused):
@@ -940,7 +941,7 @@ def test_debug_zip_hardening_mode_0600_repo_guard_and_symlink_rejection(
     assert log_link not in paths_found
     assert seq_link not in paths_found
 
-    monkeypatch.setattr(debug_log, "land_sha", lambda: "unknown")
+    monkeypatch.setattr(redaction, "land_sha", lambda: "unknown")
     refused = debug_log.essay_debug_export()
     assert refused["ok"] is False
     assert refused["refused"] == "debug-export"

@@ -27,14 +27,15 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.assignment_gate import document_word_band
 from essay_writer.citations import textutil
 from essay_writer.citations.harvard import HarvardCatalog
-from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
-from essay_writer.diagnostics.ml_events import handoff_outcome, handoff_refuse_reason
+from essay_writer.diagnostics.debug_log import log_word_step
+from essay_writer.diagnostics.operator_event import handoff_outcome, handoff_refuse_reason
+from essay_writer.diagnostics.redaction import debug_log_path, ml_events_path
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages import stage_launch as stage_launch_mod
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch

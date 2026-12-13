@@ -26,7 +26,7 @@ from conversations.drive import (
 from conversations.fixtures import DRAFT, FINAL_SENTENCE, SHORT
 from conversations.shell import FakeShell
 from essay_writer.research.min_sources import ASK_QUESTION
-from essay_writer.specialists.writer import UNREADABLE_DRAFT
+from essay_writer.word.draft_record import UNREADABLE_DRAFT
 
 
 def test_gather_writes_the_citation_list_and_a_word_note(workspace: Path) -> None:

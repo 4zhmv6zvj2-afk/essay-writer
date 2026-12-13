@@ -16,16 +16,12 @@ from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.diary import diary_ask
 from essay_writer.citations.textutil import sentences
 from essay_writer.word.docx_primitives import (
-    DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
-    docx_style_names,
     open_docx_safe,
-    paragraph_style_name,
     paragraph_text,
 )
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import read_json, replace_text, write_json
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.records import read_json, write_json
 
 _GLOSSARY = re.compile(r"\b(means|stands for|short for|that is)\b", re.IGNORECASE)
 _LOCATOR = re.compile(r"\b(available at|doi:|pp?\.\s*\d+)\b", re.IGNORECASE)
@@ -342,31 +338,9 @@ def _read_bounded_markdown(path: Path, max_bytes: int = MAX_DOCX_TEXT_CHARS) -> 
 
 def draft_text(essay_id: str) -> str:
     """Text of the saved draft Word file, or first-draft.md when no Word file exists."""
-    path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if path.is_file() and not path.is_symlink():
-        try:
-            document = open_docx_safe(path)
-        except DOCX_OPEN_ERRORS:
-            document = None
-        if document is not None:
-            lines: list[str] = []
-            total_chars = 0
-            for paragraph in document.paragraphs:
-                line = paragraph_text(paragraph).strip()
-                if not line:
-                    continue
-                total_chars += len(line)
-                if total_chars > MAX_DOCX_TEXT_CHARS:
-                    break
-                lines.append(line)
-            if lines:
-                return "\n".join(lines)
-    md_path = work_dir(essay_id) / "first-draft.md"
-    if md_path.is_file() and not md_path.is_symlink():
-        text = _read_bounded_markdown(md_path).strip()
-        if text:
-            return text
-    return ""
+    from essay_writer.word.saved_draft import saved_draft_text
+
+    return saved_draft_text(essay_id)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -377,105 +351,11 @@ def _clip(text: str, limit: int) -> str:
     return f"{cut or cleaned[: limit - 1]}…"
 
 
-def _is_cover_line(line: str, essay_id: str) -> bool:
-    stripped = line.strip()
-    if not stripped:
-        return True
-    if stripped.casefold() == essay_id.casefold():
-        return True
-    return bool(_COVER_META.match(stripped))
-
-
 def _draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[str]]:
     """Extract section headings and body paragraphs from the saved .docx, first-draft.md, or draft.json."""
-    headings: list[str] = []
-    paragraphs: list[str] = []
-    docx_path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if docx_path.is_file() and not docx_path.is_symlink():
-        try:
-            document = open_docx_safe(docx_path)
-        except DOCX_OPEN_ERRORS:
-            document = None
-        if document is not None:
-            style_names = docx_style_names(document)
-            total_chars = 0
-            for paragraph in document.paragraphs:
-                raw_para = paragraph_text(paragraph)
-                total_chars += len(raw_para)
-                if total_chars > MAX_DOCX_TEXT_CHARS:
-                    break
-                line = re.sub(r"\s+", " ", raw_para).strip()
-                if not line or _is_cover_line(line, essay_id):
-                    continue
-                if line.casefold() in _REFERENCE_HEADINGS:
-                    break
-                style_name = paragraph_style_name(paragraph, style_names)
-                if style_name.casefold().startswith("heading"):
-                    headings.append(line)
-                else:
-                    paragraphs.append(line)
-            if headings or paragraphs:
-                return headings, paragraphs
+    from essay_writer.word.saved_draft import saved_draft_headings_and_paragraphs
 
-    md_path = work_dir(essay_id) / "first-draft.md"
-    if md_path.is_file() and not md_path.is_symlink():
-        raw_md = _read_bounded_markdown(md_path)
-        for raw_line in raw_md.splitlines():
-            stripped = raw_line.strip()
-            if not stripped or stripped == "---" or _is_cover_line(stripped, essay_id):
-                continue
-            if stripped.startswith("#"):
-                heading = re.sub(r"\s+", " ", stripped.lstrip("#").strip())
-                if heading.casefold() in _REFERENCE_HEADINGS:
-                    break
-                if heading:
-                    headings.append(heading)
-            else:
-                if stripped.casefold() in _REFERENCE_HEADINGS:
-                    break
-                paragraphs.append(re.sub(r"\s+", " ", stripped))
-        if headings or paragraphs:
-            return headings, paragraphs
-
-    draft_data = read_json(work_dir(essay_id) / "draft.json")
-    if isinstance(draft_data, dict):
-        sections = draft_data.get("sections")
-        if isinstance(sections, list):
-            for section in sections:
-                if not isinstance(section, dict):
-                    continue
-                heading_val = section.get("heading")
-                if isinstance(heading_val, str) and heading_val.strip():
-                    heading_clean = re.sub(r"\s+", " ", heading_val).strip()
-                    if heading_clean.casefold() in _REFERENCE_HEADINGS:
-                        continue
-                    headings.append(heading_clean)
-                body_val = section.get("body")
-                if isinstance(body_val, str) and body_val.strip():
-                    for raw_line in body_val.splitlines():
-                        line = re.sub(r"\s+", " ", raw_line).strip()
-                        if (
-                            not line
-                            or _is_cover_line(line, essay_id)
-                            or line.casefold() in _REFERENCE_HEADINGS
-                        ):
-                            continue
-                        paragraphs.append(line)
-                paras_val = section.get("paragraphs")
-                if isinstance(paras_val, list):
-                    for para in paras_val:
-                        if not isinstance(para, str) or not para.strip():
-                            continue
-                        for raw_line in para.splitlines():
-                            line = re.sub(r"\s+", " ", raw_line).strip()
-                            if (
-                                not line
-                                or _is_cover_line(line, essay_id)
-                                or line.casefold() in _REFERENCE_HEADINGS
-                            ):
-                                continue
-                            paragraphs.append(line)
-    return headings, paragraphs
+    return saved_draft_headings_and_paragraphs(essay_id)
 
 
 def _brief_question(essay_id: str) -> str:

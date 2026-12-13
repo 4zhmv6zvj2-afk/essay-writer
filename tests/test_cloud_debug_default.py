@@ -16,18 +16,16 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.diagnostics.build_status import finish_mid_process, reset_status
-from essay_writer.diagnostics.debug_log import (
+from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, note_mid_office
+from essay_writer.diagnostics.operator_event import events_enabled
+from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,
     debug_log_path,
-    essay_debug_export,
     ml_events_path,
-    note_call,
-    note_mid_office,
     operator_debug_default,
 )
-from essay_writer.diagnostics.ml_events import events_enabled
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_launch import start_stage_mid
@@ -152,7 +150,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(mac))
     first_run_main(["--copy-to-mac", str(out)])
     capsys.readouterr()
-    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: "unknown")
+    monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: "unknown")
     refused = essay_debug_export()
     assert refused["ok"] is False
     _assert_operator_logs_absent(workspace)
@@ -221,7 +219,7 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert '"Build"' in start_src
         assert "note_call" in inspect.getsource(note_mid_office)
         assert "debug_enabled()" in inspect.getsource(note_call)
-        assert "return debug_enabled()" in inspect.getsource(events_enabled)
+        assert "return redaction.debug_enabled()" in inspect.getsource(events_enabled)
         launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
             encoding="utf-8"
         )

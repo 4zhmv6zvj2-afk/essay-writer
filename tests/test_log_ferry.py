@@ -23,20 +23,22 @@ from essay_writer.diagnostics.debug_log import (
     CHAT_PASTE_CEILING,
     EXPORT_FILENAME,
     FERRY_FILENAME,
-    FERRY_ZIP_TIP,
     INCOMPLETE_EXPORT_REASON,
+    essay_debug_export,
+    log_word_step,
+    note_call,
+)
+from essay_writer.diagnostics.health import essay_health
+from essay_writer.diagnostics.redaction import (
+    FERRY_ZIP_TIP,
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,
     debug_log_path,
-    essay_debug_export,
     ferry_tip_sha,
-    log_word_step,
     ml_events_path,
-    note_call,
     operator_debug_default,
 )
-from essay_writer.diagnostics.health import essay_health
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import start_stage_mid
@@ -222,7 +224,7 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     assert report["ferry_tip"] == FERRY_ZIP_TIP
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
-    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: "unknown")
+    monkeypatch.setattr("essay_writer.diagnostics.redaction.land_sha", lambda: "unknown")
     refused = essay_debug_export()
     assert refused["ok"] is False
     assert refused["refused"] == "debug-export"
@@ -454,7 +456,9 @@ def test_redact_text_handles_each_source_kind():
         "https://api.openalex.org/works?search=x&api_key=url-key-value\n"
         "OPENALEX_API_KEY=env-openalex-value\n"
     )
-    cleaned = debug_log.redact_text(text)
+    from essay_writer.diagnostics import redaction
+
+    cleaned = redaction.redact_text(text)
     assert "/Users/alice" not in cleaned
     assert "/home/bob" not in cleaned
     assert "/Volumes/Data" not in cleaned
@@ -471,4 +475,4 @@ def test_redact_text_handles_each_source_kind():
     assert '"ESSAY_WRITER_UNPAYWALL_EMAIL": "[redacted]"' in cleaned
     assert "Bearer [redacted]" in cleaned
     assert "<home>/x" in cleaned
-    assert debug_log.redact_text(cleaned) == cleaned
+    assert redaction.redact_text(cleaned) == cleaned

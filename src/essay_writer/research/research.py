@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 from typing import Any
@@ -31,6 +30,7 @@ from essay_writer.workspace.confirm import (
     card_digest,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     load_draft_by_digest,
     now,
     phase_refusal,
@@ -39,7 +39,6 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.fingerprint import digest, file_sha256
-from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     confine,
     local_pack_names,
@@ -134,9 +133,8 @@ def _reconcilable_title(claimed: str, remembered: str) -> bool:
 
 def _doi_lookup_title(essay_id: str, raw_doi: str | None, locator: str) -> str | None:
     """Stored lookup title for a canonical DOI verified in the gathered file text."""
-    target = canonical_doi(raw_doi)
-    if not essay_id or not target:
-        return None
+    from essay_writer.research.search_state import verified_doi_lookup_field
+
     try:
         _kind, path = locator_target(essay_id, locator)
     except ValueError:
@@ -147,44 +145,7 @@ def _doi_lookup_title(essay_id: str, raw_doi: str | None, locator: str) -> str |
         folded_text = read_gathered_text(path, essay_id).casefold()
     except ValueError:
         return None
-    if target not in folded_text:
-        return None
-    search_path = work_dir(essay_id) / "search-results.json"
-    if search_path.is_file():
-        try:
-            stored = json.loads(search_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            stored = None
-        if isinstance(stored, dict):
-            for key in ("pdf_files", "abstract_files"):
-                rows = stored.get(key)
-                if not isinstance(rows, list):
-                    continue
-                for row in rows:
-                    if not isinstance(row, dict):
-                        continue
-                    if canonical_doi(row.get("doi")) != target:
-                        continue
-                    title = row.get("title")
-                    if isinstance(title, str) and title.strip():
-                        return title.strip()
-    research_state = load_state(essay_id).get("research") or {}
-    if isinstance(research_state, dict):
-        for depth in ("full", "summary"):
-            record = research_state.get(depth)
-            if not isinstance(record, dict):
-                continue
-            for prior in record.get("sources") or ():
-                if not isinstance(prior, dict):
-                    continue
-                if canonical_doi(prior.get("doi")) != target:
-                    continue
-                provenance = prior.get("field_sources")
-                if isinstance(provenance, dict) and provenance.get("title") == "lookup":
-                    title = prior.get("title")
-                    if isinstance(title, str) and title.strip():
-                        return title.strip()
-    return None
+    return verified_doi_lookup_field(essay_id, raw_doi, folded_text, "title")
 
 
 def _reconcile_verified_lookup_sources(

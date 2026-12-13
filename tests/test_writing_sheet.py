@@ -27,7 +27,7 @@ from essay_writer.word.writing_sheet import (
     write_writing_sheet,
     writing_sheet_to_outline_markdown,
 )
-from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.paths import work_dir
 
 

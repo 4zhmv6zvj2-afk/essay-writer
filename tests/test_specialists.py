@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from essay_writer.install.first_run import package_root
+from essay_writer.prompt_content import FIRST_DRAFT_NOTE
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
@@ -13,7 +14,6 @@ from essay_writer.shells import (
 )
 from essay_writer.specialists import ROLES
 from essay_writer.specialists.grok_bot import LANGUAGE
-from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages import late_chain, stage_launch, stage_run
 from essay_writer.stages.stage_llm import first_draft_note
 from essay_writer.stages.stage_run import essay_stage as stage_run_stage

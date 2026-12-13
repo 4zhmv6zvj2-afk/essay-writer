@@ -6,11 +6,8 @@ AC2: sequence id and Counted words still print (no regression).
 
 from helpers import ESSAY, pack
 
-from essay_writer.brief.cover_spec import (
-    assignment_on_cover,
-    cover_field_rows,
-    cover_lines_from_field_rows,
-)
+from essay_writer.brief.assignment_gate import cover_field_rows, cover_lines_from_field_rows
+from essay_writer.brief.cover_spec import assignment_on_cover
 
 MODULE = ESSAY
 SEQ = f"{MODULE}-1"

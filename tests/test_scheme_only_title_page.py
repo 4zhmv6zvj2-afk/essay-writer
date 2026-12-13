@@ -2,8 +2,12 @@
 
 from helpers import open_sequence
 
-from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
-from essay_writer.brief.cover_spec import cover_field_rows, print_cover_row, title_page_spec
+from essay_writer.brief.assignment_gate import (
+    cover_field_rows,
+    pack_with_registration,
+    remember_registration,
+)
+from essay_writer.brief.cover_spec import print_cover_row, title_page_spec
 from essay_writer.word.word import cover_lines
 from essay_writer.workspace.paths import essay_dir
 

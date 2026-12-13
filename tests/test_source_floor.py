@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_upload
 
-import essay_writer.specialists.writer as writer
+import essay_writer.word.draft_record as writer
 from essay_writer import shells
 from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.research.min_sources import (
@@ -865,7 +865,7 @@ def test_an_empty_catalog_does_not_write_a_sourced_essay(workspace, monkeypatch)
     """AC-floor-14. An empty honest gather names the catalogs and writes no sourced essay."""
     seq = open_sequence()
     _question_brief(seq, "The assignment is 1,000 words.\n")
-    monkeypatch.setattr("essay_writer.research.search.consensus_api_key", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.consensus_api_key", lambda: None)
     monkeypatch.setattr("essay_writer.research.search.unpaywall_email", lambda: None)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
@@ -1011,7 +1011,7 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
     assert not hasattr(writer, "_source_texts_with_cite")
     assert stored_in_text(seq, pack["sources"][0]) is None
     source = (
-        Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "specialists" / "writer.py"
+        Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "word" / "draft_record.py"
     ).read_text(encoding="utf-8")
     assert 'f"({family_name' not in source
     delivered = ship_4b(seq, pack["sources"], None)
@@ -1110,7 +1110,7 @@ def test_uploaded_files_do_not_meet_the_official_floor(workspace, monkeypatch):
         name="harbour.md",
         text="Smith, J. (2020) 'Harbour capacity and trade'.\nThe harbour handles a large share.\n",
     )
-    monkeypatch.setattr("essay_writer.research.search.consensus_api_key", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.consensus_api_key", lambda: None)
     _install(
         monkeypatch,
         {

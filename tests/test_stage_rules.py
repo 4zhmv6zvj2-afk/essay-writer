@@ -564,10 +564,10 @@ def test_workflow_records_tracking_notes_for_both_shells():
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
     assert "tracking/" not in bot
-    dig = (REPO_DOCS / "src" / "essay_writer" / "research" / "search.py").read_text(
-        encoding="utf-8"
-    )
-    assert "ESSAY_WRITER_CONSENSUS" in dig
+    setup_store_src = (
+        REPO_DOCS / "src" / "essay_writer" / "workspace" / "setup_store.py"
+    ).read_text(encoding="utf-8")
+    assert "ESSAY_WRITER_CONSENSUS" in setup_store_src
     root = REPO_DOCS / "src" / "essay_writer"
     found: dict[str, list[str]] = {}
     for path in root.rglob("*.py"):

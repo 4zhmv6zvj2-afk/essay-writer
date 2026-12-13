@@ -15,9 +15,9 @@ from helpers import (
 from essay_writer.brief.assignment_gate import read_assignment
 from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.diagnostics.build_status import subject_for
+from essay_writer.prompt_content import FIRST_DRAFT_NOTE
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer

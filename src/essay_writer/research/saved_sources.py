@@ -49,9 +49,9 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     text as _source_text,
 )
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import read_json, replace_text, write_json
 from essay_writer.workspace.paths import work_dir, workspace_root
-from essay_writer.workspace.records import read_json, write_json
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 # Fields the Harvard line is built from. The list keeps them so a later check
 # reads the same journal, report, or plan the line was printed from.
@@ -240,7 +240,7 @@ def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
     rel_parts = resolved.relative_to(base).parts
     if not rel_parts or any(part.startswith(".") for part in rel_parts):
         return None
-    if resolved.name.casefold() in {"setup.json", "setup.secrets.json"}:
+    if resolved.name.casefold() in SETUP_SENSITIVE_FILES:
         return None
     return resolved
 
@@ -1771,19 +1771,13 @@ def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
     A saved abstract and a kept PDF use the same record. Only fields the
     look-up returned are present. Nothing is invented.
     """
-    import json
+    from essay_writer.research.search_state import load_search_card
 
     if not isinstance(locator, str) or not locator.strip():
         return {}
     wanted = locator.strip().replace("\\", "/")
-    path = work_dir(essay_id) / "search-results.json"
-    if not path.is_file():
-        return {}
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(stored, dict):
+    stored = load_search_card(essay_id)
+    if not stored:
         return {}
     for key in ("abstract_files", "pdf_files"):
         matched = _matching_lookup_row(stored.get(key), wanted)

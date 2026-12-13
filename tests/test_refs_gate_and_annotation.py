@@ -21,7 +21,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.citations.annotation_prose import prose_issues
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
@@ -169,7 +169,7 @@ def _advance_to_stage10(seq: str) -> None:
 def test_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
     """AC1. No sources and no references_markdown: stage 10 does not close or write heading-only refs."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review_state.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)

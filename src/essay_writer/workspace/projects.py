@@ -41,14 +41,14 @@ from essay_writer.workspace.confirm import (
     SAVE,
     confirm_ready,
     consume_draft,
+    guard_write_door,
     now,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import replace_text, repo_save_refused
 from essay_writer.workspace.fingerprint import digest, file_sha256
-from essay_writer.workspace.known_paths import guard_write_door, repo_save_refused
 from essay_writer.workspace.new_version import (
     apply_cloned_start_stage,
     inspect_parent_start_options,
@@ -1776,7 +1776,7 @@ def _extract_carried_eqr(
     parent_stage9_word_sha: str,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Build carried-forward review records without weakening Stage 6 or Stage 9/10 gates."""
-    from essay_writer.word.review import essay_record_fingerprint
+    from essay_writer.word.review_state import essay_record_fingerprint
 
     carried: dict[str, Any] = {}
     review_drafts: dict[str, str] = {}
@@ -1874,7 +1874,7 @@ def clone_sequence(
         if start_stage != "1":
             start_idx = STAGE_ORDER.index(start_stage)
             if start_idx >= STAGE_ORDER.index("7"):
-                from essay_writer.word.review import eqr_verdict
+                from essay_writer.word.review_state import eqr_verdict
 
                 parent_stage6_passed = eqr_verdict(old, "6") == "PASS"
             if start_stage == "10":
