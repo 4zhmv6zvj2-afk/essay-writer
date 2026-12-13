@@ -17,6 +17,7 @@ import re
 import stat
 import subprocess
 import threading
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from essay_writer.brief.cover_spec import cover_stored_title, real_title
 from essay_writer.student_voice import speak
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.known_paths import RepoSaveRefused
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -57,27 +59,40 @@ _SECRET_NAMES = frozenset(
     {
         "consensus_api_key",
         "openalex_api_key",
+        "xai_api_key",
         "unpaywall_email",
         "api_key",
+        "api-key",
         "apikey",
         "token",
         "access_token",
         "refresh_token",
         "authorization",
+        "proxy-authorization",
+        "cookie",
+        "set-cookie",
         "password",
         "secret",
         "email",
+        "mailto",
         "bearer",
     }
 )
-_ENV_SECRETS = ("CONSENSUS_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL", "OPENALEX_API_KEY")
+_ENV_SECRETS = (
+    "CONSENSUS_API_KEY",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL",
+    "OPENALEX_API_KEY",
+    "XAI_API_KEY",
+)
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
+_XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
+_GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
 # Redaction before a zip is written. The key names stay; the values go.
 REDACTED = "[redacted]"
-_HOME_PATH = re.compile(r"(?<![A-Za-z0-9._-])/(?:Users|home)/[^/\n]+")
-_VOLUME_PATH = re.compile(r"(?<![A-Za-z0-9._-])/Volumes/[^/\n]+")
+_HOME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\n]+")
+_VOLUME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\n]+")
 _GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
 _GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
 _AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
@@ -85,9 +100,10 @@ _SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 # Longer names first so access_token is not read as token. The names are joined
 # from pieces so this pattern is not itself a stored credential.
 _REDACT_FIELDS = (
-    "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|"
-    "consensus_api_key|openalex_api_key|unpaywall_email|"
-    "access_token|refresh_token|api_key|apikey|x-api-key|"
+    "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
+    "consensus_api_key|openalex_api_key|xai_api_key|unpaywall_email|"
+    "proxy-authorization|set-cookie|cookie|"
+    "access_token|refresh_token|x-api-key|api_key|api-key|apikey|mailto|"
     + "pass"
     + "word|"
     + "se"
@@ -101,31 +117,33 @@ _REDACT_FIELDS = (
 )
 _SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s*).+$")
 # An Authorization header keeps the Bearer/Basic/Token label. An assignment does not keep the value.
-_AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?authorization\s*=\s*).+$")
+_AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?(?:proxy-)?authorization\s*=\s*).+$")
 _SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
 _SECRET_ESCAPED_JSON = re.compile(
-    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\.|\\[^"]|[^"\\])*(\\")'
+    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\|\\[^"\\]|[^"\\])*(\\")'
 )
 _SECRET_SINGLE_JSON = re.compile(
     rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
 )
-_AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
+_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
 _AUTH_COLON = re.compile(
-    r"(?i)\b(authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
+    r"(?i)\b((?:proxy-)?authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
     r"(?:[A-Za-z0-9._-]+\s+)?([^\s,;\"'&}\]]+)"
 )
 _SECRET_KV_QUOTED = re.compile(
     rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
-    rf"""(?:\\"(?:\\\\.|\\[^"]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+    rf"""(?:\\"(?:\\\\|\\[^"\\]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
 )
 _SECRET_KV_INLINE = re.compile(
     rf"(?i)(?<![A-Za-z0-9_.\"-])"
-    rf"(authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
+    rf"((?:proxy-)?authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
     rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
     rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
 )
 _X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
-_QUERY_KEY = re.compile(r"(?i)([?&](?:api_key|apikey)=)[^&\s#]+")
+_QUERY_KEY = re.compile(
+    r"(?i)([?&](?:api_key|api-key|apikey|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
+)
 _DEBUG_WIPE_SPEECH = re.compile(
     r"^(?:please\s+)?(?:"
     r"delete\s+(?:the\s+)?(?:debug\s+)?logs?"
@@ -205,15 +223,27 @@ def ml_events_path(essay_id: str | None = None) -> Path:
     return workspace_root() / ML_EVENTS_FILENAME
 
 
+def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
+    current = path
+    while True:
+        if current.is_symlink():
+            return True
+        if current == stop_at or current.parent == current:
+            return False
+        current = current.parent
+
+
 def _sequence_operator_log_paths() -> list[Path]:
 
     root = workspace_root()
     essay_root = root / SETUP_DIRNAME
-    if not essay_root.is_dir():
+    if essay_root.is_symlink() or not essay_root.is_dir():
         return []
     found: list[Path] = []
     for name in OPERATOR_LOG_FILENAMES:
         for path in essay_root.rglob(name):
+            if _has_symlink_ancestor(path, essay_root):
+                continue
             if path.is_file():
                 found.append(path)
     return found
@@ -230,6 +260,8 @@ def operator_log_paths() -> tuple[Path, ...]:
         ml_events_path().with_name(ML_EVENTS_ROTATED_FILENAME),
     )
     for path in (*app, *_sequence_operator_log_paths()):
+        if path.is_symlink():
+            continue
         key = path.resolve()
         if key in seen:
             continue
@@ -416,20 +448,28 @@ def _ferry_manifest(members: list[tuple[str, bytes]]) -> tuple[bytes, list[str],
     return raw, essay_ids, pack_paths
 
 
+def _read_bytes_nofollow(path: Path) -> bytes:
+    """Read a regular file without following symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def _write_debug_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     """Deflate every member whole. Callers verify the archive against these bytes."""
     import zipfile
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".zip.tmp")
-    try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, payload in members:
-                archive.writestr(name, payload)
-        os.replace(temporary, path)
-    finally:
-        if temporary.is_file():
-            temporary.unlink()
+    from essay_writer.diagnostics.incident import write_private_zip
+
+    write_private_zip(path, members, compression=zipfile.ZIP_DEFLATED)
 
 
 def _zip_matches(path: Path, members: list[tuple[str, bytes]]) -> bool:
@@ -473,14 +513,16 @@ def redact_text(text: str) -> str:
     cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)
     cleaned = _GITHUB_PAT.sub(REDACTED, cleaned)
     cleaned = _GITHUB_TOKEN.sub(REDACTED, cleaned)
     cleaned = _AWS_KEY.sub(REDACTED, cleaned)
     cleaned = _SLACK_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _XAI_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
     cleaned = _EMAIL.sub(REDACTED, cleaned)
     cleaned = _HOME_PATH.sub("<home>", cleaned)
@@ -490,7 +532,7 @@ def redact_text(text: str) -> str:
 
 def redact_bytes(payload: bytes) -> bytes:
     """Redact one zip member payload. Undecodable bytes become U+FFFD."""
-    return redact_text(payload.decode("utf-8", errors="replace")).encode("utf-8")
+    return scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
 
 
 def essay_debug_export() -> dict[str, Any]:
@@ -508,6 +550,12 @@ def essay_debug_export() -> dict[str, Any]:
     members: list[tuple[str, bytes]] = []
     seen: set[str] = set()
     for path in operator_log_paths():
+        if path.is_symlink():
+            return refuse(
+                "debug-export",
+                "The export could not be written.",
+                next="Ask me to export the log again.",
+            )
         if not path.is_file():
             continue
         name = _export_archive_name(path)
@@ -519,7 +567,7 @@ def essay_debug_export() -> dict[str, Any]:
             )
         seen.add(name)
         try:
-            payload = redact_bytes(path.read_bytes())
+            payload = redact_bytes(_read_bytes_nofollow(path))
         except OSError:
             return refuse(
                 "debug-export",
@@ -553,7 +601,7 @@ def essay_debug_export() -> dict[str, Any]:
     dest = debug_log_path().parent / EXPORT_FILENAME
     try:
         _write_debug_zip(dest, members)
-    except OSError:
+    except (OSError, RepoSaveRefused):
         return refuse(
             "debug-export",
             "The export could not be written.",
@@ -823,7 +871,7 @@ def scrub(text: str, secrets: list[str] | None = None) -> str:
     """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
     if not isinstance(text, str) or not text:
         return ""
-    combined: list[str] = []
+    candidates: set[str] = set()
     for item in [*(secrets or []), *_stored_secret_values()]:
         if isinstance(item, str):
             stripped = item.strip()
@@ -832,9 +880,11 @@ def scrub(text: str, secrets: list[str] | None = None) -> str:
                 and stripped.casefold() not in _OFF
                 and stripped.casefold() not in _ON
             ):
-                combined.append(stripped)
+                candidates.add(stripped)
+                candidates.add(urllib.parse.quote(stripped, safe=""))
+                candidates.add(urllib.parse.quote_plus(stripped))
     cleaned = text
-    for secret in sorted(set(combined), key=len, reverse=True):
+    for secret in sorted(candidates, key=len, reverse=True):
         cleaned = cleaned.replace(secret, REDACTED)
     return redact_text(cleaned)
 
@@ -1070,7 +1120,7 @@ def _short_cli_line(text: str, limit: int = 160) -> str:
     """One short CLI outcome line. Redacted before slicing the tail."""
     cleaned = _ANSI.sub("", text)
     cleaned = "".join(ch if ch.isprintable() else " " for ch in cleaned)
-    cleaned = redact_text(" ".join(cleaned.split()))
+    cleaned = scrub(" ".join(cleaned.split()))
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[-limit:]
@@ -1099,7 +1149,7 @@ def note_mid_office(
     if exit_code is not None and not isinstance(exit_code, bool):
         payload["mid_exit_code"] = int(exit_code)
     if isinstance(stderr_line, str) and stderr_line.strip():
-        short = _short_cli_line(redact_text(stderr_line))
+        short = _short_cli_line(scrub(stderr_line))
         if short:
             payload["mid_stderr"] = short
     note_call(

@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import re
+import stat
+import tempfile
 import threading
 import zipfile
 from collections.abc import Iterator, Mapping
@@ -193,6 +195,20 @@ def pack_support_zip(
     return [name for name, _payload in members]
 
 
+def _read_regular_bytes(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def _commit(
     line: str,
     code: str,
@@ -201,14 +217,21 @@ def _commit(
     *,
     dedupe_file: bool,
 ) -> bool:
+    from essay_writer.workspace.known_paths import refuse_repo_write
+
     with _LOCK:
         path = incident_path()
+        refuse_repo_write(path)
+        if path.is_symlink():
+            raise OSError("refusing symlink incident file")
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing = path.read_bytes() if path.is_file() else b""
+        existing = _read_regular_bytes(path) if path.exists() else b""
         if dedupe_file and _last_matches(existing, code, tool, sequence):
             return False
         if _over_cap(existing):
             rotated = path.with_name(ROTATED_NAME)
+            if rotated.is_symlink():
+                raise OSError("refusing symlink rotated incident file")
             os.replace(path, rotated)
             try:
                 os.chmod(rotated, MODE)
@@ -248,8 +271,13 @@ def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
 
 
 def _append_bytes(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, MODE)
+    if path.is_symlink():
+        raise OSError("refusing symlink incident file")
+    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, MODE)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
         try:
             os.fchmod(fd, MODE)
         except OSError:
@@ -267,9 +295,11 @@ def _append_bytes(path: Path, data: bytes) -> None:
 def _read_pair() -> list[tuple[str, bytes]]:
     found: list[tuple[str, bytes]] = []
     for name, path in ((FILENAME, incident_path()), (ROTATED_NAME, rotated_path())):
+        if path.is_symlink():
+            continue
         try:
             if path.is_file():
-                found.append((name, path.read_bytes()))
+                found.append((name, _read_regular_bytes(path)))
         except OSError:
             continue
     return found
@@ -367,31 +397,46 @@ def _hash_row(module: str, state: Path) -> tuple[float, dict[str, str]] | None:
     return mtime, row
 
 
-def _write_zip(dest: Path, members: list[tuple[str, bytes]]) -> None:
+def write_private_zip(
+    dest: Path,
+    members: list[tuple[str, bytes]],
+    *,
+    compression: int = zipfile.ZIP_DEFLATED,
+) -> None:
+    """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
+    from essay_writer.workspace.known_paths import refuse_repo_write
+
+    refuse_repo_write(dest)
     if dest.is_symlink():
         raise OSError("refusing symlink destination")
-    partial = dest.with_name(dest.name + ".partial")
-    if partial.is_symlink():
-        partial.unlink()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dest.name}-",
+        suffix=".tmp",
+        dir=str(dest.parent),
+    )
+    temporary = Path(tmp_name)
     try:
-        fd = os.open(partial, flags, 0o600)
         try:
             os.fchmod(fd, 0o600)
-        except OSError:
-            pass
+        except Exception:
+            os.close(fd)
+            raise
         with os.fdopen(fd, "wb") as handle:
-            with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            with zipfile.ZipFile(handle, "w", compression=compression) as archive:
                 for name, payload in members:
                     archive.writestr(name, payload)
-        os.replace(partial, dest)
-    except Exception:
+        os.replace(temporary, dest)
+    finally:
         try:
-            if partial.is_file() or partial.is_symlink():
-                partial.unlink()
+            if temporary.is_symlink() or temporary.exists():
+                temporary.unlink()
         except OSError:
             pass
-        raise
+
+
+def _write_zip(dest: Path, members: list[tuple[str, bytes]]) -> None:
+    write_private_zip(dest, members)
 
 
 def _build() -> str:
