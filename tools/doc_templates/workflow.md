@@ -55,7 +55,7 @@ When Grok Build or any other file-work path runs across stage 1 to 10 (not only 
 
 - Say one short start line when the reply reports a started job, using the status sentences from the reply in that same turn (do not wait for another prompt, and do not treat a log notification as a chat line).
 - Post a mid-status line only when the path signals a phase from the status sheet (`docs/templates/mid-status.md`), and do not invent a phase.
-- If a long job stays silent for roughly five minutes, post one calm update that work is still running and wait for a phase signal or completion; do not repeat it on a fixed clock, and skip it for short jobs or when no file-work path is running.
+- If a long job stays silent for roughly 90 seconds, post one calm update that work is still running and wait for a phase signal or completion; do not repeat it on a fixed clock, and skip it for short jobs or when no file-work path is running.
 - When work stops early or exits with an error, post the short exit line from the status sheet instead of going quiet.
 - When a tip names a grading standard, reuse the opening already printed for the assignment (for a diary with a table, use "How to score high" and the printed top column; for an essay or report with a scheme, use what the mark scheme scores; otherwise use the assignment and the prompt). Never invent a band. Do not rename a diary column to "mark scheme".
 - Name the Confirm card only when that stage's card is present in the latest tool result and the artifact is ready to lock. Do not add watch links or warn about a later stage's card while work is still running. A status line never saves a stage or replaces the Confirm card.

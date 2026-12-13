@@ -40,7 +40,7 @@ Do not keep a second copy of a tool.
 Grok Build is the file-work host.
 It does the file work and does not own this chat.
 When a reply includes status, say each status sentence to the student in order.
-Those sentences are the progress update from the mid-status tip sheet: work has started, the mid path signaled a phase, the path has been quiet for about five minutes, or the step is ready.
+Those sentences are the progress update from the mid-status tip sheet: work has started, the mid path signaled a phase, the path has been quiet for about 90 seconds, or the step is ready.
 Do not invent a phase.
 Do not add a link or a card for that work.
 If no mid path is running, do not say that work is still going.

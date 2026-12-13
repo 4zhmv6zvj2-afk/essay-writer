@@ -169,7 +169,7 @@ def _watch(monkeypatch):
             "runner": "test",
             "command": ["test"],
             "reason": "",
-            "heartbeat_seconds": 300,
+            "heartbeat_seconds": 90,
         }
 
     monkeypatch.setattr("essay_writer.stages.stage_launch.start_stage_mid", fake)

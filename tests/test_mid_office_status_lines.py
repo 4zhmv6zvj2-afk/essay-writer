@@ -1,6 +1,6 @@
 """Mid-office status lines. Stable ids: AC1–AC6.
 
-Live Grok Build can signal a phase. A five-minute silence
+Live Grok Build can signal a phase. A 90-second silence
 delivers one still-working line without another tool call. Mid-office stages
 arm when the job starts. A failed start leaves no session. Stored confirm
 does not ask for the Confirm card. Copy-to-mac does not invent phases.
@@ -146,7 +146,7 @@ def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspac
 
 
 def test_stale_line_is_delivered_without_a_tool_poke(monkeypatch):
-    """AC2: after about five minutes, the still-working line is pushed with no door call."""
+    """AC2: after about 90 seconds, the still-working line is pushed with no door call."""
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     heard: list[tuple[str, list[str]]] = []

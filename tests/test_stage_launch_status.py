@@ -242,7 +242,7 @@ def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
 
 
 def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch):
-    """Start, a real milestone, and the five-minute line. No watch card."""
+    """Start, a real milestone, and the 90-second line. No watch card."""
 
     def _started(command):
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
@@ -255,8 +255,8 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     run = start_stage_mid(seq, "annotated-bibliography")
-    assert HEARTBEAT_SECONDS == 300
-    assert run["heartbeat_seconds"] == 300
+    assert HEARTBEAT_SECONDS == 90
+    assert run["heartbeat_seconds"] == 90
     assert run["status"] == [start_sentence("gathering", "your report")]
     for line in run["status"]:
         _plain(line)
