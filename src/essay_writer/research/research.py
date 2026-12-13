@@ -48,7 +48,7 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
 
 SUMMARY = "essay_research_summary"
 FULL = "essay_research_full"
@@ -468,14 +468,14 @@ def _door_options(
     ):
         return None, refuse(
             "packs",
-            "Drafts must be a list of local draft names. Do not invent one.",
-            next="Send the local draft names.",
+            "Reference sets must be a list of local reference set names. Do not invent one.",
+            next="Send the local reference set names.",
         )
     elif len(packs) > 2:
         return None, refuse(
             "packs",
-            "At most two local drafts. Do not invent extras.",
-            next="Keep at most two local drafts.",
+            "At most two local reference sets. Do not invent extras.",
+            next="Keep at most two local reference sets.",
         )
     else:
         allowed = set(local_pack_names(essay_id))
@@ -485,8 +485,8 @@ def _door_options(
             if name not in allowed:
                 return None, refuse(
                     "packs",
-                    f"{name} is not a local draft for this essay. I do not invent one.",
-                    next="Choose a local draft file that already exists for this essay, then try again.",
+                    f"{name} is not a local reference set for this essay. I do not invent one.",
+                    next="Choose a local reference set that already exists for this essay, then try again.",
                 )
             names.append(name)
     if exclude_section_ids is None:
@@ -1188,7 +1188,6 @@ def _run(
     body.update(shown["preview"])
     body["sources"] = shown["sources"]
     body["research_pack"] = shown["research_pack"]
-    state = load_state(essay_id)
     record = {
         "digest": ready["digest"],
         "topic": effective_topic,
@@ -1215,8 +1214,10 @@ def _run(
             delivery["step"] = SAVE
             delivery["stored"] = False
             return delivery
-    state["research"][depth] = record
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        state["research"][depth] = record
+        save_state(essay_id, state)
     body["stored"] = True
     body["digest"] = ready["digest"]
     body["confirmed_at"] = record["confirmed_at"]

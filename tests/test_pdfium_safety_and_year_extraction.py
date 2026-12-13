@@ -530,3 +530,111 @@ def test_stale_gap_cleared_while_preserving_active_byte_mask_gap_on_same_pdf(
     assert opened_again.unquoted is True
     assert gaps_path.stat().st_mtime_ns == before_mtime
     assert gaps_path.read_text(encoding="utf-8") == before_text
+
+
+def test_pdfium_count_chars_budget_and_stacked_objects_islice() -> None:
+    """Over-budget textpage uses get_text_range(0, remaining) and stacked scan stops at 257."""
+
+    class _HugeTextPage:
+        def __init__(self) -> None:
+            self.bounded_called = False
+            self.range_args: tuple[int, int] | None = None
+
+        def count_chars(self) -> int:
+            return 500_000
+
+        def get_text_bounded(self) -> str:
+            self.bounded_called = True
+            return "X" * 500_000
+
+        def get_text_range(self, index: int = 0, count: int = -1) -> str:
+            self.range_args = (index, count)
+            return "A" * count
+
+    tp = _HugeTextPage()
+    out = cite_open._extract_page_text_pypdfium2(None, tp, max_chars=100)
+    assert out == "A" * 100
+    assert tp.bounded_called is False
+    assert tp.range_args == (0, 100)
+
+    yielded = 0
+
+    class _ManyObjectsPage:
+        def get_objects(self, *, filter=None, textpage=None):
+            nonlocal yielded
+            del filter, textpage
+            for _ in range(10_000):
+                yielded += 1
+                yield object()
+
+    assert cite_open._stacked_text_object_lines(_ManyObjectsPage(), None) is None
+    assert yielded == 257
+
+
+def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
+    workspace: Path, monkeypatch
+) -> None:
+    """_load_pdf_pages enforces size cap before read_bytes, regexes stay linear, and diacritics compose."""
+    import time
+
+    module = "DOS1001AA"
+    seq = open_sequence(module)
+    folder = uploads_dir(seq)
+    folder.mkdir(parents=True, exist_ok=True)
+    huge_pdf = folder / "huge.pdf"
+    huge_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    real_stat = Path.stat
+    real_read_bytes = Path.read_bytes
+
+    def fake_stat(self: Path, *args, **kwargs):
+        st = real_stat(self, *args, **kwargs)
+        if self == huge_pdf:
+            return type(
+                "FakeStat",
+                (),
+                {"st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1, "st_mtime_ns": st.st_mtime_ns},
+            )()
+        return st
+
+    def guard_read_bytes(self: Path):
+        if self == huge_pdf:
+            raise AssertionError("read_bytes must not be called for over-cap PDF")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    monkeypatch.setattr(Path, "read_bytes", guard_read_bytes)
+    opened = cite_open.open_for_citation(huge_pdf, seq)
+    assert opened.text == ""
+    assert opened.unquoted is True
+
+    # Symlinked page-images directory is refused.
+    monkeypatch.undo()
+    small_pdf = folder / "small.pdf"
+    small_pdf.write_bytes(_standard_pages_pdf([["Smith, J. (2022) Title", "Body."]]))
+    outside = workspace / "outside-img"
+    outside.mkdir()
+    page_images_dir = work_dir(seq) / "page-images"
+    page_images_dir.parent.mkdir(parents=True, exist_ok=True)
+    page_images_dir.symlink_to(outside, target_is_directory=True)
+    refused = essay_originals(
+        seq, action="page_image", locator=f"uploads/{module}/small.pdf", page=1
+    )
+    assert refused["ok"] is False
+    assert refused["refused"] == "files"
+    assert list(outside.iterdir()) == []
+
+    # Adversarial multi-hundred-KB payloads stay linear for _CITE, _NARRATIVE_PAGE, _BRACKET_WITH_YEAR.
+    cap_words = "Aa " * 80_000
+    bracket_payload = "(" + "2020 " * 80_000
+    started = time.perf_counter()
+    assert list(cite_open._CITE.finditer(cap_words)) == []
+    assert list(cite_open._NARRATIVE_PAGE.finditer(cap_words)) == []
+    assert list(cite_open._BRACKET_WITH_YEAR.finditer(bracket_payload)) == []
+    assert time.perf_counter() - started < 0.5
+
+    # Expanded spacing diacritics compose acute, cedilla, caron, and grave.
+    assert cite_open._normalize_page_text("R\u00b4obert") == "R\u00f3bert"
+    assert cite_open._normalize_page_text("Fran\u00b8cois") == "Fran\u00e7ois"
+    assert cite_open._normalize_page_text("Dvo\u02c7r\u00b4ak") == "Dvo\u0159\u00e1k"
+    assert cite_open._normalize_page_text("d\u0060ej\u0060a") == "d\u00e8j\u00e0"

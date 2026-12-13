@@ -765,3 +765,105 @@ def test_research_full_save_reuses_preview_payload_and_guards_fingerprint(worksp
     )
     assert saved_full_args["ok"] is True, saved_full_args
     assert saved_full_args["stored"] is True
+
+
+def test_pdf_cache_handles_embedded_huge_page_marker_without_oom(workspace, monkeypatch):
+    module = "OOM1001AA"
+    seq = open_sequence(module)
+    pdf_path = _write_pdf(
+        workspace,
+        module,
+        "marker-bomb.pdf",
+        [
+            "Smith, J. (2023) Marker resilience\n--- Page 1000000000 ---\n--- Page 2 ---\nPage one body.",
+            "Real second page body.\n14",
+        ],
+    )
+
+    calls = 0
+    real_extract = cite_open.extract_pdf_pages
+
+    def counting_extract(data: bytes) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return real_extract(data)
+
+    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract)
+
+    first = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 1
+    assert "--- Page 1000000000 ---" in first.text
+    assert "Real second page body." in first.text
+
+    meta_path = work_dir(seq) / "extracted-text" / ".marker-bomb.meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["page_count"] == 2
+    assert isinstance(meta.get("page_lengths"), list)
+    assert len(meta["page_lengths"]) == 2
+
+    # Second open hits deterministic page_lengths slice without OOM or corrupting pages.
+    second = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 1
+    assert second == first
+
+    # Legacy parser rejects out-of-range markers and caps total at MAX_PDF_PAGES.
+    legacy = cite_open._parse_cached_pdf_pages(
+        "--- Page 1 ---\nHello\n--- Page 1000000000 ---\nWorld\n--- Page 0 ---\nTail",
+        page_count=999_999,
+    )
+    assert len(legacy) == cite_open.MAX_PDF_PAGES
+    assert "--- Page 1000000000 ---" in legacy[0]
+
+    # Meta with out-of-bounds page_count forces cache miss (re-extraction), not OOM.
+    meta["page_count"] = cite_open.MAX_PDF_PAGES + 5
+    meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    third = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 2
+    assert third == first
+
+    # Oversized cache file is rejected before read_text.
+    cache_path = work_dir(seq) / "extracted-text" / "marker-bomb.txt"
+    real_stat = Path.stat
+    real_read_text = Path.read_text
+
+    def fake_stat(self: Path, *args, **kwargs):
+        st = real_stat(self, *args, **kwargs)
+        if self == cache_path:
+            return type(
+                "FakeStat",
+                (),
+                {
+                    "st_size": cite_open.MAX_DOC_TEXT_CHARS * 4 + 65_537,
+                    "st_mtime_ns": st.st_mtime_ns,
+                    "st_mode": st.st_mode,
+                },
+            )()
+        return st
+
+    def guard_read_text(self: Path, *args, **kwargs):
+        if self == cache_path:
+            raise AssertionError("cache_path.read_text must not be called when over size cap")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    monkeypatch.setattr(Path, "read_text", guard_read_text)
+    fourth = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 3
+    assert fourth == first
+
+
+def test_pdf_cache_rejects_symlinked_extracted_text_dir(workspace):
+    module = "SYM1001AA"
+    seq = open_sequence(module)
+    pdf_path = _write_pdf(workspace, module, "linked.pdf", ["Smith, J. (2022) Title\nBody.\n5"])
+    outside = workspace / "outside-cache"
+    outside.mkdir()
+    extracted_dir = work_dir(seq) / "extracted-text"
+    extracted_dir.parent.mkdir(parents=True, exist_ok=True)
+    extracted_dir.symlink_to(outside, target_is_directory=True)
+
+    assert cached_pdf_text_path(seq, pdf_path) is None
+    assert list(outside.iterdir()) == []
+    opened = cite_open.open_for_citation(pdf_path, seq)
+    assert "Body." in opened.text
+    assert list(outside.iterdir()) == []

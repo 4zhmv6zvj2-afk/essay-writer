@@ -104,11 +104,11 @@ The where column is a file name. The test owns the codes.
 | industry | industry must be an object when it is sent. It is not evidence. | refuse | The reason sentence names the next step. | research.py |
 | exclude | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | clarify | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
-| packs | packs must be a list of local pack names from essay_health. Do not invent one. | refuse | The reason sentence names the next step. | research.py |
+| packs | Reference sets must be a list of local reference set names. Do not invent one. | refuse | Send the local reference set names. | research.py |
 | exclude | exclude_section_ids must be the section ids a person chose to leave closed. | refuse | Send the section ids you chose to leave closed. | research.py |
 | host_voice | That extra field is not stored evidence. Leave it off this save. | refuse | The reason sentence names the next step. | research.py |
-| packs | At most two local packs. Do not invent extras. | refuse | Keep at most two local packs. | research.py |
-| packs | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
+| packs | At most two local reference sets. Do not invent extras. | refuse | Keep at most two local reference sets. | research.py |
+| packs | (built at the tool) | refuse | Choose a local reference set that already exists for this essay, then try again. | research.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | review | independent review stage is 6 (first Word) or 9 (final Word). | refuse | Send stage 6 or stage 9. | review.py |

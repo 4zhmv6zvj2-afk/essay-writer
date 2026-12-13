@@ -103,3 +103,66 @@ def test_industry_change_needs_a_fresh_draft(workspace):
     )
     assert moved["refused"] == "preview"
     assert moved["stored"] is False
+
+
+def test_packs_refusal_uses_local_reference_sets_and_research_save_locks_state_outside_ship_4a(
+    workspace, monkeypatch
+):
+    from essay_writer.research import research as research_mod
+    from essay_writer.workspace.state import _held_locks, load_state, save_state, state_lock
+
+    write_upload(workspace)
+    first = _note(workspace, "one.md")
+    second = _note(workspace, "two.md")
+    third = _note(workspace, "three.md")
+    seq = open_sequence()
+
+    # Non-list / blank packs refusal.
+    bad_type = essay_research_summary(seq, TOPIC, "preview", [source()], packs=[""])
+    assert bad_type["refused"] == "packs"
+    assert "local reference set" in bad_type["reason"].casefold()
+    assert "local draft" not in bad_type["reason"].casefold()
+
+    # Over-limit packs refusal.
+    too_many = essay_research_summary(
+        seq, TOPIC, "preview", [source()], packs=[first, second, third]
+    )
+    assert too_many["refused"] == "packs"
+    assert "local reference sets" in too_many["reason"].casefold()
+    assert "local draft" not in too_many["reason"].casefold()
+
+    # Unknown pack refusal.
+    unknown = essay_research_summary(seq, TOPIC, "preview", [source()], packs=["missing.md"])
+    assert unknown["refused"] == "packs"
+    assert "local reference set" in unknown["reason"].casefold()
+    assert "local draft" not in unknown["reason"].casefold()
+
+    # research save runs ship_4a outside state_lock and preserves sibling state updates made during ship_4a.
+    preview = essay_research_summary(seq, TOPIC, "preview", [source()])
+    assert preview["ok"] is True
+
+    real_ship_4a = research_mod.ship_4a
+    lock_held_during_ship: list[bool] = []
+
+    def spying_ship_4a(essay_id, sources, notes):
+        lock_held_during_ship.append(essay_id in _held_locks())
+        with state_lock(essay_id):
+            cur = load_state(essay_id)
+            cur["shelf"]["concurrent_marker"] = "preserved"
+            save_state(essay_id, cur)
+        return real_ship_4a(essay_id, sources, notes)
+
+    monkeypatch.setattr(research_mod, "ship_4a", spying_ship_4a)
+    saved = essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
+    )
+    assert saved["ok"] is True
+    assert saved["stored"] is True
+    assert lock_held_during_ship == [False]
+    final_state = load_state(seq)
+    assert final_state["research"]["summary"] is not None
+    assert final_state["shelf"]["concurrent_marker"] == "preserved"

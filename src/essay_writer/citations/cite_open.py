@@ -15,6 +15,7 @@ number stays in the article-number slot.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import threading
@@ -56,15 +57,17 @@ MAX_PDF_STREAMS = 5_000
 MAX_BLANK_PAGE_GAPS = 64
 MAX_TOTAL_GAPS = 256
 MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
+MAX_PAGE_IMAGE_PDF_BYTES = 100 * 1024 * 1024
+MAX_PDF_CACHE_BYTES = MAX_DOC_TEXT_CHARS * 4 + 65_536
 
 # PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
 PDFIUM_LOCK = threading.Lock()
 
 _YEAR = r"1[6-9]\d{2}|20\d{2}"
-_WORD = r"[A-Z][A-Za-z'’\-]+"
-_NAME = rf"{_WORD}(?:\s+{_WORD})*"
-_NAMES = rf"{_NAME}(?:\s+(?:and|&)\s+{_NAME})*"
-_INITIALS = r"[A-Z](?:\.\s*[A-Z])*\.?"
+_WORD = r"[A-Z][A-Za-z'’\-]{1,60}"
+_NAME = rf"{_WORD}(?:[ \t]++{_WORD}){{0,6}}"
+_NAMES = rf"{_NAME}(?:[ \t]++(?:and|&)[ \t]++{_NAME}){{0,4}}"
+_INITIALS = r"[A-Z](?:\.[ \t]*+[A-Z]){0,5}\.?"
 _PLEASE = re.compile(
     r"please\s+cite(?:\s+this\s+article)?\s+as:\s*",
     re.IGNORECASE,
@@ -81,9 +84,9 @@ _BYLINE = re.compile(r"^([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,6})$"
 _YEAR_BYLINE = re.compile(rf"^{_NAME}$")
 _CITE = re.compile(
     rf"(?<![A-Za-z'’\-])(?P<who>{_NAMES})"
-    rf"(?:,\s*(?P<initials>{_INITIALS}))?"
-    rf"\s*\((?P<year>{_YEAR})[a-z]?(?P<close>\))?"
-    rf"(?P<after>\s*[A-Za-z][A-Za-z'’\-]*)?"
+    rf"(?:,[ \t]*+(?P<initials>{_INITIALS}))?"
+    rf"[ \t]*+\((?P<year>{_YEAR})[a-z]?(?P<close>\))?"
+    rf"(?P<after>[ \t]*+[A-Za-z][A-Za-z'’\-]*)?"
 )
 _PAREN_YEAR = re.compile(rf"\(({_YEAR})[a-z]?\)?")
 _AND = re.compile(r"\s+and\s+|\s*&\s*", re.IGNORECASE)
@@ -160,12 +163,12 @@ _ARTICLE = re.compile(
 _NARRATIVE_PAGE = re.compile(
     # A joint label ("Smith and Jones") or an et al. label names every
     # author the page check has to look at, not only the last one.
-    r"\b([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)*"
-    r"(?:\s+(?:and|&)\s+[A-Z][A-Za-z'’\-]+)?"
-    r"(?:\s+et\s+al\.?)?)\s+\(\s*\d{4}[a-z]?,\s*pp?\.\s*([0-9]+(?:\s*[–-]\s*[0-9]+)?)\)"
+    r"\b([A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,5}"
+    r"(?:[ \t]++(?:and|&)[ \t]++[A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,3})?"
+    r"(?:[ \t]++et[ \t]++al\.?)?)\s++\(\s*+\d{4}[a-z]?,\s*+pp?\.\s*+([0-9]+(?:\s*+[–-]\s*+[0-9]+)?)\)"
 )
 _YEAR_TOKEN = re.compile(r"^(?:1[6-9]\d{2}|20\d{2})$")
-_BRACKET_WITH_YEAR = re.compile(r"\(([^()\n]*\d{4}[^()\n]*)\)")
+_BRACKET_WITH_YEAR = re.compile(r"\(((?:[^()\n\d]++|\d(?!\d{3}))*+\d{4}[^()\n]*+)\)")
 _PAGE_ITEM = re.compile(r"\s*([^,;()\n]+),\s*(\d{4}[a-z]?),\s*pp?\.\s*(\d+(?:\s*[–-]\s*\d+)?)\s*")
 _ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
@@ -235,33 +238,43 @@ def readable_pdf(data: bytes) -> bool:
     return b"%%EOF" in tail
 
 
-def _concatenated(data: bytes, *, max_parts: int = MAX_CHOP_PARTS) -> tuple[list[bytes], bool]:
-    parts: list[bytes] = []
+def _concatenated(
+    data: bytes, *, max_parts: int = MAX_CHOP_PARTS
+) -> tuple[list[tuple[int, bytes]], bool]:
+    parts: list[tuple[int, bytes]] = []
     start = 0
+    search_from = 0
+    size = len(data)
     overflowed = False
-    while start < len(data):
+    while start < size:
         if len(parts) >= max_parts:
             if data[start:].strip():
                 overflowed = True
             break
-        eof = data.find(b"%%EOF", start)
+        eof = data.find(b"%%EOF", search_from)
         if eof < 0:
             remainder = data[start:]
             if remainder.strip():
-                parts.append(remainder)
+                parts.append((start, remainder))
             break
         end = eof + len(b"%%EOF")
-        while end < len(data) and data[end : end + 1] in (b"\n", b"\r", b" "):
+        while end < size and data[end : end + 1] in (b"\n", b"\r", b" ", b"\t", b"\x0c"):
             end += 1
+        if end < size:
+            after_bom = end + 3 if data.startswith(b"\xef\xbb\xbf", end) else end
+            if not data.startswith(b"%PDF-", after_bom):
+                search_from = end
+                continue
         chunk = data[start:end]
         if chunk.strip():
-            parts.append(chunk)
+            parts.append((start, chunk))
         start = end
-    return (parts or [data]), overflowed
+        search_from = end
+    return (parts or [(0, data)]), overflowed
 
 
 def _load_gaps(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
         return []
     try:
         if path.stat().st_size > MAX_GAPS_FILE_BYTES:
@@ -287,7 +300,7 @@ def clear_read_gaps(folder: Path, source_name: str) -> bool:
     the file is not rewritten when nothing changes.
     """
     path = Path(folder) / GAPS_NAME
-    if not path.is_file() or path.is_symlink():
+    if Path(folder).is_symlink() or not path.is_file() or path.is_symlink():
         return False
     existing = _load_gaps(path)
     remaining = [
@@ -313,6 +326,8 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
     if not gaps:
         return None
     path = folder / GAPS_NAME
+    if folder.is_symlink() or path.is_symlink():
+        raise OSError(f"{path.name} cannot be a symlink.")
     refuse_repo_write(path)
     folder.mkdir(parents=True, exist_ok=True)
     merged: list[dict[str, Any]] = []
@@ -349,6 +364,10 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
     """
     target = Path(path)
     try:
+        if target.is_symlink():
+            raise OSError(f"{target.name} cannot be a symlink.")
+        if target.stat().st_size > MAX_PAGE_IMAGE_PDF_BYTES:
+            raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
         data = target.read_bytes()
     except OSError as exc:
         gap = {
@@ -371,7 +390,7 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
     single_fit = (
         not overflowed
         and len(pieces) == 1
-        and pieces[0] == data
+        and pieces[0] == (0, data)
         and len(data) <= limit
         and readable_pdf(data)
     )
@@ -384,12 +403,39 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
             "gaps_path": None,
         }
     folder = target.parent / f"{target.stem}-read-parts"
+    if folder.is_symlink():
+        gap = {
+            "source": target.name,
+            "part": 1,
+            "reason": "unreadable",
+            "detail": f"{folder.name} cannot be a symlink.",
+            "bytes_on_machine": target.is_file(),
+        }
+        return {
+            "ok": False,
+            "bytes_leave_machine": False,
+            "parts": [],
+            "gaps": [gap],
+            "gaps_path": None,
+        }
     index = 0
-    for piece in pieces[:MAX_CHOP_PARTS]:
+    for offset, piece in pieces[:MAX_CHOP_PARTS]:
         index += 1
         if readable_pdf(piece) and len(piece) <= limit:
             folder.mkdir(parents=True, exist_ok=True)
             dest = folder / f"part-{index}.pdf"
+            if dest.is_symlink():
+                gaps.append(
+                    {
+                        "source": target.name,
+                        "part": index,
+                        "reason": "unreadable",
+                        "bytes_on_machine": target.is_file(),
+                        "offset": offset,
+                        "length": len(piece),
+                    }
+                )
+                continue
             replace_bytes(dest, piece)
             parts.append({"name": dest.name, "path": str(dest), "readable": True})
             continue
@@ -400,7 +446,7 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
                     "part": index,
                     "reason": "read past 20MB is not a separate readable PDF",
                     "bytes_on_machine": True,
-                    "offset": limit,
+                    "offset": offset + limit,
                     "length": len(piece) - limit,
                 }
             )
@@ -411,19 +457,20 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
                 "part": index,
                 "reason": "unreadable",
                 "bytes_on_machine": target.is_file(),
-                "offset": 0,
+                "offset": offset,
                 "length": len(piece),
             }
         )
     if overflowed:
+        overflow_offset = pieces[-1][0] + len(pieces[-1][1]) if pieces else 0
         gaps.append(
             {
                 "source": target.name,
                 "part": len(pieces) + 1,
                 "reason": f"too many PDF parts (over {MAX_CHOP_PARTS})",
                 "bytes_on_machine": target.is_file(),
-                "offset": 0,
-                "length": 0,
+                "offset": overflow_offset,
+                "length": max(0, len(data) - overflow_offset),
             }
         )
     gaps_path = record_read_gaps(target.parent, gaps)
@@ -807,10 +854,16 @@ _LIGATURE_AND_CONTROL_TABLE = str.maketrans(
         "\ufffe": None,
     }
 )
-_SPACING_DIACRITIC = re.compile(r"(?P<mark>[\u00a8\u02c6\u02da\u02dc])(?P<base>[A-Za-z])")
+_SPACING_DIACRITIC = re.compile(
+    r"(?P<mark>[\u0060\u00a8\u00b4\u00b8\u02c6\u02c7\u02da\u02dc])(?P<base>[A-Za-z])"
+)
 _SPACING_TO_COMBINING = {
+    "\u0060": "\u0300",
     "\u00a8": "\u0308",
+    "\u00b4": "\u0301",
+    "\u00b8": "\u0327",
     "\u02c6": "\u0302",
+    "\u02c7": "\u030c",
     "\u02da": "\u030a",
     "\u02dc": "\u0303",
 }
@@ -835,7 +888,12 @@ def _normalize_page_text(text: str) -> str:
 
 def _stacked_text_object_lines(page: Any, textpage: Any) -> list[str] | None:
     """Recover line breaks when separate text objects overprint on the same baseline."""
-    objs = list(page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_TEXT], textpage=textpage))
+    objs = list(
+        itertools.islice(
+            page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_TEXT], textpage=textpage),
+            257,
+        )
+    )
     if len(objs) < 2 or len(objs) > 256:
         return None
     bounds = [obj.get_bounds() for obj in objs]
@@ -859,9 +917,16 @@ def _stacked_text_object_lines(page: Any, textpage: Any) -> list[str] | None:
     return lines or None
 
 
-def _extract_page_text_pypdfium2(page: Any, textpage: Any) -> str:
+def _extract_page_text_pypdfium2(
+    page: Any, textpage: Any, *, max_chars: int = MAX_DOC_TEXT_CHARS
+) -> str:
+    char_count = textpage.count_chars()
+    if char_count <= 0:
+        return ""
+    if char_count > max_chars:
+        return textpage.get_text_range(0, max_chars)
     raw = textpage.get_text_bounded()
-    if not raw and textpage.count_chars() > 0:
+    if not raw and char_count > 0:
         raw = textpage.get_text_range()
     if raw and "\n" not in raw and "\r" not in raw:
         stacked_lines = _stacked_text_object_lines(page, textpage)
@@ -899,10 +964,13 @@ def _extract_pages_pypdfium2(data: bytes) -> list[str] | None:
                 except pdfium.PdfiumError:
                     pages.append("")
                     continue
+                remaining_chars = MAX_DOC_TEXT_CHARS - total_chars
                 try:
                     textpage = page.get_textpage()
                     try:
-                        raw = _extract_page_text_pypdfium2(page, textpage)
+                        raw = _extract_page_text_pypdfium2(
+                            page, textpage, max_chars=remaining_chars
+                        )
                     finally:
                         textpage.close()
                 except pdfium.PdfiumError:
@@ -910,7 +978,6 @@ def _extract_pages_pypdfium2(data: bytes) -> list[str] | None:
                 finally:
                     page.close()
                 page_text = _normalize_page_text(raw)
-                remaining_chars = MAX_DOC_TEXT_CHARS - total_chars
                 if len(page_text) > remaining_chars:
                     page_text = page_text[:remaining_chars]
                 total_chars += len(page_text)
@@ -957,6 +1024,7 @@ def _page_texts_fallback(data: bytes) -> list[str]:
                 continue
             contents = re.findall(rb"/Contents\s+(\d+)\s+0\s+R", body)
             page_chunks: list[str] = []
+            page_chars = 0
             for content_id in contents:
                 cid = int(content_id)
                 cached = content_text_cache.get(cid)
@@ -970,7 +1038,8 @@ def _page_texts_fallback(data: bytes) -> list[str]:
                     content_text_cache[cid] = cached
                 if cached:
                     page_chunks.append(cached)
-                    if sum(len(chunk) for chunk in page_chunks) + total_chars >= MAX_DOC_TEXT_CHARS:
+                    page_chars += len(cached)
+                    if page_chars + total_chars >= MAX_DOC_TEXT_CHARS:
                         break
             if not page_chunks and not contents:
                 streams = _streams(body, budget=budget)
@@ -1021,23 +1090,207 @@ def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
 
 
 _PAGE_OF = re.compile(r"^\s*page\s+(\d{1,4})\s+of\s+\d{1,4}\s*$", re.IGNORECASE)
+_EDGE_PAGE_OF = re.compile(
+    r"(?:^|\s{2,}|\t|\s*[|·•—–-]\s*)(?:page\s+)?([1-9]\d{0,3})\s+of\s+[1-9]\d{0,3}\s*$",
+    re.IGNORECASE,
+)
+_EDGE_PAGE_LABEL = re.compile(
+    r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
+    re.IGNORECASE,
+)
+_EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}|\t|\s*[|·•—–]\s*)\S")
+_EDGE_TRAILING_DELIM = re.compile(
+    r"(?P<before>\S[^\n]{0,200}?)(?:\s{2,}|\t|\s*[|·•—–]\s*)(?P<num>[1-9]\d{0,3})$"
+)
+_EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z][A-Za-z'’\-]+)\b")
+_EDGE_TRAILING_SPACE = re.compile(r"(?P<prev>[A-Za-z][A-Za-z'’.\-]*)\s+(?P<num>[1-9]\d{0,3})$")
+_MONTH_WORDS = frozenset(
+    {
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+_NON_FOLIO_BEFORE = _MONTH_WORDS | frozenset(
+    {
+        "vol",
+        "volume",
+        "no",
+        "nr",
+        "issue",
+        "table",
+        "fig",
+        "figure",
+        "section",
+        "chapter",
+        "part",
+        "paper",
+        "article",
+        "study",
+        "case",
+        "model",
+        "group",
+        "stage",
+        "step",
+        "phase",
+        "level",
+        "type",
+        "tier",
+        "grade",
+        "item",
+        "test",
+        "run",
+        "version",
+        "v",
+        "eq",
+        "equation",
+        "appendix",
+        "note",
+        "box",
+        "panel",
+        "exhibit",
+        "chart",
+        "map",
+        "graph",
+        "copyright",
+        "©",
+        "issn",
+        "isbn",
+        "doi",
+        "pp",
+        "p",
+    }
+)
+_NON_FOLIO_AFTER = _MONTH_WORDS | frozenset(
+    {
+        "introduction",
+        "abstract",
+        "background",
+        "methods",
+        "methodology",
+        "results",
+        "discussion",
+        "conclusion",
+        "conclusions",
+        "references",
+        "acknowledgements",
+        "acknowledgments",
+        "appendix",
+        "summary",
+        "overview",
+        "table",
+        "figure",
+        "fig",
+        "section",
+        "chapter",
+        "part",
+    }
+)
+
+
+def _edge_folio_tokens(line: str) -> list[str]:
+    """Extract folio candidates from a page's top/bottom header or footer edge line."""
+    tokens: list[str] = []
+    page_of = _EDGE_PAGE_OF.search(line)
+    if page_of is not None:
+        tokens.append(page_of.group(1))
+        return tokens
+    labeled = _EDGE_PAGE_LABEL.fullmatch(line)
+    if labeled is not None:
+        tokens.append(labeled.group(1))
+        return tokens
+    lead_delim = _EDGE_LEADING_DELIM.match(line)
+    if lead_delim is not None:
+        tokens.append(lead_delim.group(1))
+    else:
+        lead_space = _EDGE_LEADING_SPACE.match(line)
+        if lead_space is not None and lead_space.group(2).casefold() not in _NON_FOLIO_AFTER:
+            tokens.append(lead_space.group(1))
+    trail_delim = _EDGE_TRAILING_DELIM.fullmatch(line)
+    if trail_delim is not None:
+        before_tokens = trail_delim.group("before").split()
+        prev_word = before_tokens[-1].rstrip(".,:;").casefold() if before_tokens else ""
+        if prev_word not in _NON_FOLIO_BEFORE and not prev_word.endswith(("©", "(c)")):
+            tokens.append(trail_delim.group("num"))
+    else:
+        trail_space = _EDGE_TRAILING_SPACE.search(line)
+        if trail_space is not None:
+            prev = trail_space.group("prev")
+            prev_clean = prev.rstrip(".").casefold()
+            is_running_head = prev[0].isupper() or prev.casefold() == "al."
+            if is_running_head and prev_clean not in _NON_FOLIO_BEFORE:
+                tokens.append(trail_space.group("num"))
+    return tokens
 
 
 def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[str, ...]:
-    found: list[str] = []
+    page_candidates: list[list[str]] = []
     for text in page_texts:
-        for line in text.splitlines():
-            token = line.strip()
-            if not re.fullmatch(r"\d{1,4}", token):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        seen_on_page: set[str] = set()
+        candidates: list[str] = []
+        edge_indices = {0, 1, len(lines) - 2, len(lines) - 1} if lines else set()
+        for line_idx, token in enumerate(lines):
+            extracted: list[str] = []
+            if re.fullmatch(r"\d{1,4}", token):
+                extracted.append(token)
+            else:
                 # A Word export prints its folio as "Page 32 of 40". That
                 # leading number is the page the file prints.
                 page_of = _PAGE_OF.match(token)
-                if page_of is None:
-                    continue
-                token = page_of.group(1)
-            if _YEAR_TOKEN.fullmatch(token):
-                continue
+                if page_of is not None:
+                    extracted.append(page_of.group(1))
+                elif line_idx in edge_indices:
+                    extracted.extend(_edge_folio_tokens(token))
+            for item in extracted:
+                if item not in seen_on_page:
+                    seen_on_page.add(item)
+                    candidates.append(item)
+        page_candidates.append(candidates)
+
+    page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
+    total_pages = len(page_nums)
+
+    def _is_sequential_year_folio(page_idx: int, value: int) -> bool:
+        if page_idx > 0 and (value - 1) in page_nums[page_idx - 1]:
+            return True
+        if page_idx + 1 < total_pages and (value + 1) in page_nums[page_idx + 1]:
+            return True
+        if page_idx > 1 and not page_nums[page_idx - 1] and (value - 2) in page_nums[page_idx - 2]:
+            return True
+        return (
+            page_idx + 2 < total_pages
+            and not page_nums[page_idx + 1]
+            and (value + 2) in page_nums[page_idx + 2]
+        )
+
+    found: list[str] = []
+    for page_idx, candidates in enumerate(page_candidates):
+        for token in candidates:
             if article_number and token == article_number:
+                continue
+            if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_year_folio(page_idx, int(token)):
                 continue
             found.append(token)
     return tuple(found)
@@ -1261,30 +1514,69 @@ def _format_pdf_pages(page_texts: list[str]) -> str:
     return "\n\n".join(chunks)
 
 
+def _slice_cached_pdf_pages(text: str, page_lengths: list[int]) -> list[str] | None:
+    """Deterministically slice cached PDF text using exact recorded per-page lengths."""
+    if not page_lengths or len(page_lengths) > MAX_PDF_PAGES:
+        return None
+    pos = 0
+    emitted = 0
+    total_len = len(text)
+    pages: list[str] = []
+    for index, length in enumerate(page_lengths, start=1):
+        if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+            return None
+        if length > MAX_DOC_TEXT_CHARS:
+            return None
+        if length == 0:
+            pages.append("")
+            continue
+        if emitted > 0:
+            if text[pos : pos + 2] != "\n\n":
+                return None
+            pos += 2
+        header = f"--- Page {index} ---\n"
+        if not text.startswith(header, pos):
+            return None
+        pos += len(header)
+        if pos + length > total_len:
+            return None
+        pages.append(text[pos : pos + length])
+        pos += length
+        emitted += 1
+    if pos != total_len:
+        return None
+    return pages
+
+
 def _parse_cached_pdf_pages(text: str, *, page_count: int | None = None) -> list[str]:
     """Recover per-page text list (preserving blank-page indices) from a cached sidecar."""
+    capped_count = min(page_count, MAX_PDF_PAGES) if page_count and page_count > 0 else 0
     if not text:
-        return [""] * page_count if page_count and page_count > 0 else []
+        return [""] * capped_count if capped_count > 0 else []
     by_page: dict[int, str] = {}
     current_page: int | None = None
     current_lines: list[str] = []
     for line in text.split("\n"):
         match = _PAGE_MARKER.fullmatch(line)
         if match is not None:
-            if current_page is not None:
-                if current_lines and current_lines[-1] == "":
-                    current_lines.pop()
-                by_page[current_page] = "\n".join(current_lines)
-                current_lines = []
-            current_page = int(match.group(1))
-            continue
+            digits = match.group(1)
+            if len(digits) <= 6:
+                page_num = int(digits)
+                if 1 <= page_num <= MAX_PDF_PAGES:
+                    if current_page is not None:
+                        if current_lines and current_lines[-1] == "":
+                            current_lines.pop()
+                        by_page[current_page] = "\n".join(current_lines)
+                        current_lines = []
+                    current_page = page_num
+                    continue
         if current_page is not None:
             current_lines.append(line)
     if current_page is not None:
         by_page[current_page] = "\n".join(current_lines)
     if not by_page:
         return [text]
-    total = max(page_count or 0, max(by_page))
+    total = min(MAX_PDF_PAGES, max(capped_count, max(by_page)))
     return [by_page.get(index, "") for index in range(1, total + 1)]
 
 
@@ -1317,6 +1609,11 @@ def _load_pdf_pages(
             can_cache = False
     if can_cache and stamp is not None and essay_id is not None:
         cache_path, meta_path = _pdf_cache_paths(essay_id, target)
+        if cache_path.parent.is_symlink():
+            can_cache = False
+            cache_path = None
+            meta_path = None
+    if can_cache and stamp is not None and cache_path is not None and meta_path is not None:
         expected_key = {
             "source": relative(target),
             "mtime_ns": stamp[0],
@@ -1330,32 +1627,63 @@ def _load_pdf_pages(
             and not meta_path.is_symlink()
         ):
             try:
-                stored = json.loads(meta_path.read_text(encoding="utf-8"))
-                page_count = stored.get("page_count") if isinstance(stored, dict) else None
                 if (
-                    isinstance(stored, dict)
-                    and all(stored.get(key) == value for key, value in expected_key.items())
-                    and isinstance(page_count, int)
-                    and not isinstance(page_count, bool)
-                    and page_count >= 1
+                    meta_path.stat().st_size <= MAX_GAPS_FILE_BYTES
+                    and cache_path.stat().st_size <= MAX_PDF_CACHE_BYTES
                 ):
-                    cached_text = cache_path.read_text(encoding="utf-8")
-                    page_texts = _parse_cached_pdf_pages(cached_text, page_count=page_count)
-                    if page_texts:
-                        return _LoadedPdfPages(
-                            page_texts=page_texts,
-                            source_gaps=source_gaps,
-                            fresh_blank_gaps=[],
-                            cache_path=cache_path,
-                        )
+                    stored = json.loads(meta_path.read_text(encoding="utf-8"))
+                    page_count = stored.get("page_count") if isinstance(stored, dict) else None
+                    if (
+                        isinstance(stored, dict)
+                        and all(stored.get(key) == value for key, value in expected_key.items())
+                        and isinstance(page_count, int)
+                        and not isinstance(page_count, bool)
+                        and 1 <= page_count <= MAX_PDF_PAGES
+                    ):
+                        cached_text = cache_path.read_text(encoding="utf-8")
+                        raw_lengths = stored.get("page_lengths")
+                        page_texts: list[str] | None = None
+                        if raw_lengths is not None:
+                            if (
+                                isinstance(raw_lengths, list)
+                                and len(raw_lengths) == page_count
+                                and all(
+                                    isinstance(item, int)
+                                    and not isinstance(item, bool)
+                                    and 0 <= item <= MAX_DOC_TEXT_CHARS
+                                    for item in raw_lengths
+                                )
+                                and sum(raw_lengths) <= MAX_DOC_TEXT_CHARS
+                            ):
+                                page_texts = _slice_cached_pdf_pages(cached_text, raw_lengths)
+                        else:
+                            page_texts = _parse_cached_pdf_pages(cached_text, page_count=page_count)
+                        if page_texts:
+                            return _LoadedPdfPages(
+                                page_texts=page_texts,
+                                source_gaps=source_gaps,
+                                fresh_blank_gaps=[],
+                                cache_path=cache_path,
+                            )
             except (OSError, json.JSONDecodeError):
                 pass
 
+    file_size = stamp[1] if stamp is not None else target.stat().st_size
+    if file_size > MAX_PAGE_IMAGE_PDF_BYTES:
+        raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
     data = target.read_bytes()
     page_texts = extract_pdf_pages(_mask_gaps(data, source_gaps))
     fresh = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
     written_cache: Path | None = None
-    if can_cache and stamp is not None and cache_path is not None and meta_path is not None:
+    if (
+        can_cache
+        and stamp is not None
+        and cache_path is not None
+        and meta_path is not None
+        and not cache_path.parent.is_symlink()
+        and not cache_path.is_symlink()
+        and not meta_path.is_symlink()
+    ):
         formatted = _format_pdf_pages(page_texts)
         if not formatted.strip():
             cache_path.unlink(missing_ok=True)
@@ -1367,6 +1695,7 @@ def _load_pdf_pages(
                 "size": stamp[1],
                 "gaps": _pdf_gaps_sig(target),
                 "page_count": len(page_texts),
+                "page_lengths": [len(page) if page.strip() else 0 for page in page_texts],
             }
             try:
                 replace_text(cache_path, formatted, mkdir=True)
@@ -1729,9 +2058,16 @@ def lookup_page_covers(source: dict[str, Any], claimed: str) -> bool:
     if stored_text == claimed_text:
         return True
     span = re.fullmatch(r"(\d+)[-–—](\d+)", stored_text)
-    if span is None or not claimed_text.isdigit():
+    if span is None:
         return False
-    return int(span.group(1)) <= int(claimed_text) <= int(span.group(2))
+    lo, hi = int(span.group(1)), int(span.group(2))
+    if claimed_text.isdigit():
+        return lo <= int(claimed_text) <= hi
+    claimed_span = re.fullmatch(r"(\d+)[-–—](\d+)", claimed_text)
+    if claimed_span is None:
+        return False
+    c_lo, c_hi = int(claimed_span.group(1)), int(claimed_span.group(2))
+    return lo <= c_lo <= c_hi <= hi
 
 
 def promote_lookup_article_page(source: dict[str, Any]) -> dict[str, object]:
