@@ -181,13 +181,22 @@ def doi_label(value: object) -> str | None:
     text = clean_text(value)
     if text is None:
         return None
-    stripped = re.sub(
-        r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/|doi:\s*)",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    ).strip()
-    return stripped or text
+    raw = text
+    while raw:
+        updated = (
+            re.sub(
+                r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/|doi:\s*)",
+                "",
+                raw,
+                flags=re.IGNORECASE,
+            )
+            .strip()
+            .rstrip(".")
+        )
+        if updated == raw:
+            break
+        raw = updated
+    return raw or text
 
 
 def _locator(doi: str | None, url: str | None, accessed: str | None, *, web: bool) -> str:
