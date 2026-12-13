@@ -12,7 +12,8 @@ import os
 import re
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Required, TypedDict
@@ -29,6 +30,7 @@ from essay_writer.diagnostics.redaction import (
     scrub,
     secret_values,
 )
+from essay_writer.workspace.durable import file_lock
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 MAX_LINES = 200
@@ -42,8 +44,18 @@ WIPE_TOOL = DEBUG_WIPE_TOOL
 LAND_TOOL = "essay-writer.land"
 LOG_ROTATED = LOG_ROTATED_FILENAME
 EVENTS_ROTATED = ML_EVENTS_ROTATED_FILENAME
+OPERATOR_LOG_LOCK = ".operator-logs.lock"
 
 _LOCK = threading.Lock()
+
+
+@contextmanager
+def operator_log_lock(folder: Path) -> Iterator[None]:
+    """Cross-process exclusive lock covering debug.log and ml-events.jsonl in ``folder``."""
+    with _LOCK, file_lock(Path(folder) / OPERATOR_LOG_LOCK, file_mode=0o600):
+        yield
+
+
 _STAGE_IDS = frozenset(
     {
         "1",
@@ -318,6 +330,8 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
             continue
         rotated = LOG_ROTATED if live.name == LOG_FILENAME else EVENTS_ROTATED
         rotated_path = live.with_name(rotated)
+        if rotated_path.is_symlink():
+            return False
         try:
             os.replace(live, rotated_path)
             try:
@@ -408,8 +422,9 @@ def emit(event: Mapping[str, object]) -> None:
             and not work_dir(target_id).is_dir()
         ):
             target_id = None
-        with _LOCK:
-            _append(redaction.debug_log_path(target_id).parent, record, target_id)
+        folder = redaction.debug_log_path(target_id).parent
+        with operator_log_lock(folder):
+            _append(folder, record, target_id)
     except Exception:
         return
 

@@ -23,10 +23,22 @@ from essay_writer.research.download_state import (
     STATE_NAME as DOWNLOAD_STATE_NAME,
 )
 from essay_writer.research.download_state import (
+    download_state_lock,
     load_download_state,
     save_download_state,
 )
+from essay_writer.research.saved_sources import (
+    has_sources_file,
+    prune_dropped_source,
+    read_sources_entries,
+)
 from essay_writer.research.sources import TOKEN_MIN, canonical_doi, same_source
+from essay_writer.stages.stage_state import (
+    DamagedStageCommit,
+    blank_pointer,
+    load_pointer,
+    write_cloned_pointer,
+)
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import refuse
@@ -43,6 +55,7 @@ from essay_writer.workspace.roll_forward import (
     as_source,
     keepers,
     read_roll_record,
+    roll_forward_lock,
     roll_record_path,
     same_paper,
     write_roll_record,
@@ -53,6 +66,7 @@ from essay_writer.workspace.roll_forward import (
 from essay_writer.workspace.roll_forward import (
     save_roll_record as save_record,
 )
+from essay_writer.workspace.state import read_folder_state, state_path, update_state
 
 REFERENCE = "reference"
 _CHOICES = frozenset({"keep", "drop", "replace"})
@@ -121,11 +135,12 @@ def _park_finals(folder: Path) -> list[str]:
     for path in sorted(output.glob("*-10/*-final.docx")):
         if not path.is_file():
             continue
-        reference.mkdir(parents=True, exist_ok=True)
         dest = reference / path.name
         refuse_repo_write(dest)
         if dest.exists():
             dest = reference / f"{path.stem}-earlier{path.suffix}"
+            refuse_repo_write(dest)
+        reference.mkdir(parents=True, exist_ok=True)
         os.replace(path, dest)
         parked.append(dest.name)
     return parked
@@ -141,7 +156,9 @@ def _drop_parent_mac_record(
     if not keep_stage7:
         targets.append(folder / "tracking" / "stage7.json")
     if not keep_draft:
-        targets.append(folder / "draft.json")
+        from essay_writer.word.saved_draft import draft_json_in
+
+        targets.append(draft_json_in(folder))
         targets.append(folder / "first-draft.md")
     for target in targets:
         if target.is_symlink() or target.is_file():
@@ -154,7 +171,6 @@ def _park_earlier_word(folder: Path, essay_id: str) -> str | None:
     if source.is_symlink() or not source.is_file():
         return None
     reference = folder / REFERENCE
-    reference.mkdir(parents=True, exist_ok=True)
     dest = reference / f"{essay_id}-earlier.docx"
     refuse_repo_write(dest)
     number = 2
@@ -162,6 +178,7 @@ def _park_earlier_word(folder: Path, essay_id: str) -> str | None:
         dest = reference / f"{essay_id}-earlier-{number}.docx"
         refuse_repo_write(dest)
         number += 1
+    reference.mkdir(parents=True, exist_ok=True)
     os.replace(source, dest)
     return dest.name
 
@@ -321,7 +338,10 @@ def inspect_parent_start_options(
 
     parent_id = f"{module}-{parent_number}"
     parent_folder = sequence_dir(module, parent_number)
-    pointer = _read_json_dict(parent_folder / "tracking" / "stage.json")
+    try:
+        pointer = load_pointer(parent_id)
+    except DamagedStageCommit:
+        pointer = blank_pointer()
     raw_saved = pointer.get("saved")
     parent_saved_list = (
         [item for item in raw_saved if isinstance(item, str) and item in STAGE_ORDER]
@@ -330,7 +350,7 @@ def inspect_parent_start_options(
     )
     parent_saved_set = set(parent_saved_list)
 
-    state = _read_json_dict(parent_folder / "state.json")
+    state = read_folder_state(parent_folder) or {}
     raw_research = state.get("research")
     research: dict[str, Any] = raw_research if isinstance(raw_research, dict) else {}
     raw_eqr = state.get("eqr")
@@ -338,22 +358,25 @@ def inspect_parent_start_options(
     raw_eqr6 = eqr.get("6")
     eqr6: dict[str, Any] = raw_eqr6 if isinstance(raw_eqr6, dict) else {}
 
+    has_sources = has_sources_file(parent_folder)
     has_summary = bool(
         research.get("summary")
         or research.get("full")
-        or (parent_folder / "sources.json").is_file()
+        or has_sources
         or (parent_folder / DOWNLOAD_STATE_NAME).is_file()
         or (parent_folder / "tracking" / "annotated-bibliography.md").is_file()
     )
     has_full = bool(
         research.get("full")
         or research.get("summary")
-        or (parent_folder / "sources.json").is_file()
+        or has_sources
         or (parent_folder / "tracking" / "critical-review.md").is_file()
     )
-    has_draft = (parent_folder / "draft.json").is_file() or (
-        parent_folder / "tracking" / "5.md"
-    ).is_file()
+    from essay_writer.word.saved_draft import draft_json_in
+
+    has_draft = (
+        draft_json_in(parent_folder).is_file() or (parent_folder / "tracking" / "5.md").is_file()
+    )
     word_path = parent_folder / "output" / f"{parent_id}.docx"
     has_word = word_path.is_file() and not word_path.is_symlink()
     has_stage7 = (parent_folder / "tracking" / "stage7.json").is_file() or (
@@ -457,28 +480,11 @@ def apply_cloned_start_stage(
     review_drafts: dict[str, str] | None = None,
 ) -> None:
     """Carry forward earlier stage notes and open the child pointer at start_stage."""
-    from essay_writer.stages.stage_llm import POINTER_FILE, tracking_file
-    from essay_writer.stages.stage_state import blank_pointer
-
     start_idx = STAGE_ORDER.index(start_stage)
     carried = list(STAGE_ORDER[:start_idx])
     for rel, text in kept_notes.items():
         replace_text(folder / rel, text, mkdir=True)
-    files_map: dict[str, object] = {}
-    for stage in carried:
-        stage_rel = tracking_file(stage)
-        if isinstance(stage_rel, str) and (folder / stage_rel).is_file():
-            files_map[stage] = f"Essay-writer/{module}/versions/{child}/{stage_rel}"
-    pointer = blank_pointer()
-    pointer["current"] = start_stage
-    pointer["saved"] = carried
-    pointer["files"] = files_map
-    pointer["closed"] = False
-    replace_text(
-        folder / POINTER_FILE,
-        json.dumps(pointer, indent=2, ensure_ascii=False) + "\n",
-        mkdir=True,
-    )
+    write_cloned_pointer(folder, module, child, start_stage, carried)
     if review_drafts:
         review_dir = folder / ".drafts" / "essay_review"
         for name, text in review_drafts.items():
@@ -580,10 +586,8 @@ def _source_matches_paper(row: dict[str, Any], paper: dict[str, Any]) -> bool:
 
 def _prune_research_state(essay_id: str, paper: dict[str, Any]) -> None:
     """Remove the dropped or replaced paper from this sequence's state.json research lists."""
-    state_path = work_dir(essay_id) / "state.json"
-    if not state_path.is_file():
+    if not state_path(essay_id).is_file():
         return
-    from essay_writer.workspace.state import update_state
 
     paper_loc = _norm_locator(paper.get("path") or paper.get("locator"))
 
@@ -626,15 +630,14 @@ def _prune_research_state(essay_id: str, paper: dict[str, Any]) -> None:
 
 def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
     """Take the paper off the child sequence's lists. Do not delete the shared PDF."""
-    from essay_writer.research.saved_sources import prune_dropped_source
-
-    state = load_download_state(essay_id)
-    state["papers"] = [
-        item
-        for item in state.get("papers") or []
-        if isinstance(item, dict) and not same_paper(item, paper)
-    ]
-    save_download_state(essay_id, state)
+    with download_state_lock(essay_id):
+        state = load_download_state(essay_id)
+        state["papers"] = [
+            item
+            for item in state.get("papers") or []
+            if isinstance(item, dict) and not same_paper(item, paper)
+        ]
+        save_download_state(essay_id, state)
     prune_dropped_source(essay_id, paper)
     _prune_research_state(essay_id, paper)
 
@@ -660,15 +663,12 @@ def _file_still_there(paper: dict[str, Any]) -> bool:
 
 def _saved_source_papers(essay_id: str) -> list[dict[str, Any]]:
     """Convert saved entries in sources.json into roll-forward paper rows."""
-    data = _read_json_dict(work_dir(essay_id) / "sources.json")
-    entries = data.get("entries")
-    if not isinstance(entries, list):
+    entries = read_sources_entries(work_dir(essay_id))
+    if not entries:
         return []
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw in entries:
-        if not isinstance(raw, dict):
-            continue
         row: dict[str, Any] = dict(raw)
         if not row.get("path") and isinstance(row.get("locator"), str):
             row["path"] = row["locator"]
@@ -690,7 +690,6 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
             id_error,
             next="Choose an existing essay ID, then try updating your papers again.",
         )
-    from essay_writer.stages.stage_state import load_pointer
     from essay_writer.workspace.confirm import guard_write_door
     from essay_writer.workspace.state import record_damage_refusal
 
@@ -718,42 +717,44 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
             "papers", "choice must be keep, drop, or replace.", next="Send keep, drop, or replace."
         )
     which = choice.get("paper") or choice.get("id") or choice.get("doi") or choice.get("url")
-    record = load_record(essay_id)
-    saved_papers = _saved_source_papers(essay_id)
-    if record is None and not saved_papers:
-        return refuse(
-            "papers",
-            "This sequence has no saved papers to keep, drop, or replace.",
-            next="Gather or upload sources first, or continue without choosing papers to keep, drop, or replace.",
-        )
-    if record is None:
-        record = {"essay_id": essay_id, "papers": []}
-    else:
-        record.setdefault("essay_id", essay_id)
-    papers = [item for item in record.get("papers") or [] if isinstance(item, dict)]
-    paper = _match_paper(papers, which)
-    if paper is None and saved_papers:
-        matched_source = _match_paper(saved_papers, which)
-        if matched_source is not None:
-            papers.append(matched_source)
-            paper = matched_source
-    if paper is None:
-        return refuse(
-            "papers",
-            "That paper is not on this sequence.",
-            next="Choose a paper that is on this sequence.",
-        )
-    before = {key: paper.get(key) for key in ("doi", "title", "url", "path")}
-    paper["choice"] = decision
-    if decision in {"drop", "replace"}:
-        _unlist(essay_id, paper)
-    for key, value in before.items():
-        if value is None:
-            paper.pop(key, None)
+    with roll_forward_lock(essay_id):
+        record = load_record(essay_id)
+        saved_papers = _saved_source_papers(essay_id)
+        if record is None and not saved_papers:
+            return refuse(
+                "papers",
+                "This sequence has no saved papers to keep, drop, or replace.",
+                next="Gather or upload sources first, or continue without choosing papers to keep, drop, or replace.",
+            )
+        if record is None:
+            record = {"essay_id": essay_id, "papers": []}
         else:
-            paper[key] = value
-    record["papers"] = papers
-    save_record(essay_id, record)
+            record.setdefault("essay_id", essay_id)
+        papers = [item for item in record.get("papers") or [] if isinstance(item, dict)]
+        paper = _match_paper(papers, which)
+        if paper is None and saved_papers:
+            matched_source = _match_paper(saved_papers, which)
+            if matched_source is not None:
+                papers.append(matched_source)
+                paper = matched_source
+        if paper is None:
+            return refuse(
+                "papers",
+                "That paper is not on this sequence.",
+                next="Choose a paper that is on this sequence.",
+            )
+        before = {key: paper.get(key) for key in ("doi", "title", "url", "path")}
+        paper["choice"] = decision
+        if decision in {"drop", "replace"}:
+            _unlist(essay_id, paper)
+        for key, value in before.items():
+            if value is None:
+                paper.pop(key, None)
+            else:
+                paper[key] = value
+        record["papers"] = papers
+        save_record(essay_id, record)
+        public = public_papers(record)
     return {
         "ok": True,
         "essay_id": essay_id,
@@ -768,7 +769,7 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
             "path": paper.get("path"),
             "choice": decision,
         },
-        "papers": public_papers(record),
+        "papers": public,
     }
 
 

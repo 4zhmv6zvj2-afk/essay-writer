@@ -11,6 +11,8 @@ import contextlib
 import json
 import os
 import tempfile
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ from essay_writer.workspace import durable as _durable
 from essay_writer.workspace import paths as _paths
 
 SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
+_SETUP_LOCK = ".setup.lock"
 
 
 def _is_roam_root(path: Path) -> bool:
@@ -36,6 +39,54 @@ def _is_roam_root(path: Path) -> bool:
 
 def secrets_path(record_path: Path) -> Path:
     return record_path.parent / "setup.secrets.json"
+
+
+def canonical_record_path() -> Path:
+    """Resolve canonical setup.json path across saved setup, ESSAY_WRITER_ROOT, cloud, and home."""
+    record = _paths.saved_setup_path()
+    if record is not None:
+        return record
+    run_record = _paths.setup_record_for_run()
+    if run_record is not None:
+        return run_record
+    env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
+    if _paths.CLOUD_WORKSPACE.is_dir():
+        return _paths.CLOUD_WORKSPACE / _paths.SETUP_DIRNAME / "setup.json"
+    return _paths.local_setup_record()
+
+
+def ensure_setup_dir(parent: Path) -> None:
+    """Create setup directory after repo-write guard, enforcing 0700 on new .essay-writer."""
+    _durable.refuse_repo_write(parent / "setup.secrets.json")
+    existed = parent.exists()
+    parent.mkdir(parents=True, exist_ok=True)
+    if not existed and parent.name == ".essay-writer":
+        with contextlib.suppress(OSError):
+            os.chmod(parent, 0o700)
+
+
+@contextmanager
+def setup_lock(record_path: Path) -> Iterator[None]:
+    """Cross-process exclusive lock for setup.json and setup.secrets.json in ``record_path.parent``."""
+    parent = Path(record_path).parent
+    dir_mode = 0o700 if (not parent.exists() and parent.name == ".essay-writer") else None
+    with _durable.file_lock(
+        parent / _SETUP_LOCK,
+        dir_mode=dir_mode,
+        file_mode=0o600,
+    ):
+        yield
+
+
+def secrets_present(secrets: Mapping[str, str]) -> dict[str, bool]:
+    """Non-secret presence booleans for search credentials."""
+    return {
+        "openalex": bool(secrets.get("OPENALEX_API_KEY")),
+        "unpaywall": bool(secrets.get("ESSAY_WRITER_UNPAYWALL_EMAIL")),
+        "consensus": bool(secrets.get("CONSENSUS_API_KEY")),
+    }
 
 
 def read_secret_dict(path: Path) -> dict[str, str]:
@@ -63,42 +114,145 @@ def is_valid_api_key(value: str) -> bool:
 
 
 def write_secret_text(path: Path, text: str) -> None:
-    """Create or replace a secret file atomically with mode 0600 before any content exists.
+    """Create or replace a secret file atomically with mode 0600 before any content exists."""
+    _durable.replace_secret_text(path, text)
 
-    ``tempfile.mkstemp`` creates the temp file at mode 0600 in the target folder,
-    ``fchmod`` tightens it, bytes are fsynced, and ``os.replace`` swaps it in
-    atomically. The caller owns mkdir and maps OSError onto its failure message.
-    """
-    _durable.refuse_repo_write(path)
-    if path.is_symlink():
-        raise OSError("refusing symlink secret path")
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-    )
-    tmp_path = Path(tmp_name)
+
+def _paths_differ(first: Path, second: Path) -> bool:
     try:
+        return first.resolve() != second.resolve()
+    except OSError:
+        return True
+
+
+def restore_file_bytes(path: Path, prior: bytes | None, *, secret: bool) -> None:
+    """Best-effort rollback of a secret or setup record file to its prior bytes."""
+    with contextlib.suppress(OSError, _durable.RepoSaveRefused):
+        if prior is None:
+            path.unlink(missing_ok=True)
+        elif secret:
+            _durable.replace_secret_bytes(path, prior)
+        else:
+            _durable.replace_bytes(path, prior)
+
+
+def _sync_record_booleans(record_path: Path, present: Mapping[str, bool]) -> dict[str, Any] | None:
+    if not record_path.is_file():
+        return None
+    loaded = _durable.read_json(record_path)
+    if not isinstance(loaded, dict):
+        return None
+    loaded["openalex_key"] = bool(present["openalex"])
+    loaded["unpaywall_email"] = bool(present["unpaywall"])
+    loaded["consensus_key"] = bool(present["consensus"])
+    _durable.replace_text(record_path, json.dumps(loaded, indent=2) + "\n")
+    return loaded
+
+
+def _beside_mirror_paths(
+    record_path: Path, record_data: Mapping[str, Any] | None
+) -> tuple[Path, Path] | None:
+    if not isinstance(record_data, Mapping):
+        return None
+    app_raw = record_data.get("app_path") or record_data.get("app")
+    if not isinstance(app_raw, str) or not app_raw.strip():
+        return None
+    app_parent = Path(app_raw).expanduser().parent
+    beside_record = app_parent / "setup.json"
+    if (
+        beside_record.is_symlink()
+        or not beside_record.is_file()
+        or not safe_beside_mirror_dir(app_parent)
+    ):
+        return None
+    return beside_record, app_parent / "setup.secrets.json"
+
+
+def update_setup_secrets(
+    mutator: Callable[[dict[str, str]], dict[str, str] | None],
+    *,
+    record_path: Path | None = None,
+    secret_path: Path | None = None,
+    sync_record_booleans: bool = True,
+    mirror_beside: bool = True,
+    secret_writer: Callable[[Path, str], None] | None = None,
+) -> tuple[dict[str, str], bool]:
+    """Atomically read-modify-write setup.secrets.json under ``setup_lock``.
+
+    Re-reads disk state inside the lock immediately before calling ``mutator``,
+    updates search-key booleans on ``record_path`` when requested, mirrors to
+    a safe beside-app folder when present, and rolls back primary writes if a
+    subsequent record or mirror write fails.
+
+    When ``mutator`` returns ``None``, nothing is written and ``(current, False)``
+    is returned.
+    """
+    target_record = Path(record_path) if record_path is not None else canonical_record_path()
+    target_secret = Path(secret_path) if secret_path is not None else secrets_path(target_record)
+    writer = secret_writer if secret_writer is not None else write_secret_text
+
+    _durable.refuse_repo_write(target_secret)
+    with setup_lock(target_record):
+        ensure_setup_dir(target_secret.parent)
+        current = read_secret_dict(target_secret)
+        updated = mutator(dict(current))
+        if updated is None:
+            return current, False
+
+        prior_secret = (
+            target_secret.read_bytes()
+            if target_secret.is_file() and not target_secret.is_symlink()
+            else None
+        )
+        prior_record = (
+            target_record.read_bytes()
+            if target_record.is_file() and not target_record.is_symlink()
+            else None
+        )
+
+        secret_text = json.dumps(updated, indent=2) + "\n"
+        writer(target_secret, secret_text)
+
+        present = secrets_present(updated)
+        record_data: dict[str, Any] | None
+        if sync_record_booleans:
+            try:
+                record_data = _sync_record_booleans(target_record, present)
+            except (OSError, _durable.RepoSaveRefused):
+                restore_file_bytes(target_secret, prior_secret, secret=True)
+                raise
+        else:
+            record_data = _durable.read_json(target_record)
+
+        if not mirror_beside:
+            return updated, False
+
+        beside = _beside_mirror_paths(target_record, record_data)
+        if beside is None:
+            return updated, False
+
+        beside_record, beside_secret = beside
+        mirrored = False
+        prior_beside_secret = (
+            beside_secret.read_bytes()
+            if beside_secret.is_file() and not beside_secret.is_symlink()
+            else None
+        )
         try:
-            os.fchmod(fd, 0o600)
-        except AttributeError:
-            pass
-        handle = os.fdopen(fd, "w", encoding="utf-8")
-        fd = -1
-        with handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if path.is_symlink():
-            raise OSError("refusing symlink secret path")
-        os.replace(tmp_path, path)
-    except BaseException:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
-        raise
+            if _paths_differ(beside_secret, target_secret):
+                beside_secret.parent.mkdir(parents=True, exist_ok=True)
+                writer(beside_secret, secret_text)
+                mirrored = True
+            if sync_record_booleans and _paths_differ(beside_record, target_record):
+                _sync_record_booleans(beside_record, present)
+        except (OSError, _durable.RepoSaveRefused):
+            if mirrored:
+                restore_file_bytes(beside_secret, prior_beside_secret, secret=True)
+            restore_file_bytes(target_secret, prior_secret, secret=True)
+            if sync_record_booleans:
+                restore_file_bytes(target_record, prior_record, secret=False)
+            raise
+        return updated, mirrored
 
 
 def read_setup_secret(name: str) -> str | None:
@@ -107,8 +261,11 @@ def read_setup_secret(name: str) -> str | None:
     When ESSAY_WRITER_ROOT is set, this still reads the file confirm wrote
     beside the chosen app folder, including when the cloud workspace is missing.
     """
-    if os.environ.get("ESSAY_WRITER_ROOT"):
+    env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
+    if env_root:
         record = _paths.setup_record_for_run()
+        if record is None:
+            record = Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     else:
         record = _paths.resolve_setup_record()
     if record is None:

@@ -3,30 +3,26 @@
 from __future__ import annotations
 
 import json
-import sys
-import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
-# File locks are POSIX-only. Importing the package on Windows must succeed;
-# only taking a lock refuses, and the refusal names the platform.
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test
-    fcntl = None  # type: ignore[assignment]
-
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.workspace.durable import refuse_repo_write, write_json
-from essay_writer.workspace.paths import module_code, sequence_number, work_dir, write_last_saved
+from essay_writer.workspace.durable import file_lock, read_json, write_json
+from essay_writer.workspace.paths import (
+    STATE_FILENAME,
+    module_code,
+    sequence_number,
+    work_dir,
+    write_last_saved,
+)
 
 STATE_DAMAGED = "The state file is damaged."
 STAGE_COMMIT = "tracking/.stage.commit"
 DAMAGED_COMMIT = "The last confirm record was damaged and was not applied."
 _STAGE_NOTE_RELS = frozenset(f"tracking/{stage}.md" for stage in STAGE_ORDER)
-_UNSET = object()
 
 # Keys the 0.9.14 through 0.9.19 writers stored on state.json, plus the empty record.
 # A key outside this set is kept and recorded. It is not dropped on load.
@@ -124,35 +120,15 @@ def raise_if_journal_damaged(root: Path) -> None:
 
 
 _STATE_LOCK = "state.json.lock"
-_LOCKS = threading.local()
 
 
-def _held_locks() -> set[str]:
-    held = getattr(_LOCKS, "held", None)
-    if held is None:
-        held = set()
-        _LOCKS.held = held
-    return held
-
-
-def require_fcntl(module: Any = _UNSET) -> Any:
-    """The POSIX ``fcntl`` module, or a clear unsupported-platform refusal.
-
-    This module imports on every platform. Only a caller that actually takes a
-    lock needs fcntl, and only then is the platform named.
-    """
-    resolved = fcntl if module is _UNSET else module
-    if resolved is None:
-        raise RuntimeError(
-            "Cross-process file locking needs POSIX fcntl, which this platform "
-            f"({sys.platform}) does not provide. Run the essay writer on macOS or Linux; "
-            "Windows is not supported."
-        )
-    return resolved
+def state_lock_path(essay_id: str) -> Path:
+    """Path to the sibling POSIX lockfile for this sequence's state.json."""
+    return state_path(essay_id).with_name(_STATE_LOCK)
 
 
 @contextmanager
-def state_lock(essay_id: str):
+def state_lock(essay_id: str) -> Iterator[None]:
     """Exclusive cross-process lock for this sequence's state.json.
 
     The lock is the sibling ``state.json.lock`` and is shared by every thread
@@ -162,25 +138,8 @@ def state_lock(essay_id: str):
     the write alone cannot see an update made after the caller's read. The
     same thread may re-enter.
     """
-    held = _held_locks()
-    if essay_id in held:
+    with file_lock(state_lock_path(essay_id)):
         yield
-        return
-    module = require_fcntl()
-    path = state_path(essay_id).with_name(_STATE_LOCK)
-    refuse_repo_write(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+")
-    try:
-        module.flock(handle.fileno(), module.LOCK_EX)
-        held.add(essay_id)
-        try:
-            yield
-        finally:
-            held.discard(essay_id)
-    finally:
-        module.flock(handle.fileno(), module.LOCK_UN)
-        handle.close()
 
 
 def empty_state(essay_id: str) -> dict[str, Any]:
@@ -194,8 +153,21 @@ def empty_state(essay_id: str) -> dict[str, Any]:
     }
 
 
-def state_path(essay_id: str):
-    return work_dir(essay_id) / "state.json"
+def state_path(essay_id: str) -> Path:
+    return work_dir(essay_id) / STATE_FILENAME
+
+
+def folder_state_path(folder: Path) -> Path:
+    """Path to ``state.json`` inside a sequence or staging folder."""
+    return Path(folder) / STATE_FILENAME
+
+
+def read_folder_state(folder: Path) -> dict[str, Any] | None:
+    """Read ``state.json`` inside a folder without telemetry or symlink traversal."""
+    path = folder_state_path(folder)
+    if path.is_symlink():
+        return None
+    return read_json(path)
 
 
 def _note_state(code: str, *, disposition: str, severity: str = "info") -> None:

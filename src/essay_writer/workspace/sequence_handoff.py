@@ -24,7 +24,7 @@ from typing import Any
 
 from essay_writer import __version__
 from essay_writer.install.first_run_mac import copy_deliverable_to_mac
-from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.stage_state import has_pointer_or_commit, load_pointer
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import (
     PREVIEW,
@@ -45,6 +45,7 @@ from essay_writer.workspace.paths import (
     confine,
     essay_dir,
     essay_id_error,
+    is_archived,
     kb1_module_dir,
     module_code,
     relative,
@@ -93,8 +94,7 @@ _CHUNK_BYTES = 65_536
 
 
 def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
-    stage_file = work_dir(essay_id) / "tracking" / "stage.json"
-    if stage_file.is_file():
+    if has_pointer_or_commit(essay_id):
         current = load_pointer(essay_id).get("current")
         if isinstance(current, str) and current.strip():
             return current.strip()
@@ -899,7 +899,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     if blocked is not None:
         return blocked
 
-    if (mod_dir / "archived.json").is_file():
+    if is_archived(module, folder=mod_dir):
         return refuse(
             "handoff",
             f"{module} is archived. Unarchive it before importing.",

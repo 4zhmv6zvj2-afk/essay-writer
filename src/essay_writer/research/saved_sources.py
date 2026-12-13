@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     text as _source_text,
 )
-from essay_writer.workspace.durable import read_json, replace_text, write_json
+from essay_writer.workspace.durable import file_lock, read_json, replace_text, write_json
 from essay_writer.workspace.paths import work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
@@ -96,8 +97,103 @@ NOTE_UNLISTED = (
 ALREADY = "This source was already on the citation list: {label}."
 
 
+_SOURCES_LOCK = "sources.json.lock"
+SOURCES_NAME = "sources.json"
+NO_PAPERS = (
+    "The catalogs returned no papers for the confirmed question, "
+    "so no sourced essay will be written."
+)
+UNFINISHED = "The gather is not finished."
+
+
+def sources_path(essay_id: str) -> Path:
+    """Path to a sequence's sources.json file."""
+    return work_dir(essay_id) / SOURCES_NAME
+
+
+def sources_path_in(folder: Path) -> Path:
+    """Path to sources.json inside a sequence or staging folder."""
+    return Path(folder) / SOURCES_NAME
+
+
+def has_sources_file(folder: Path) -> bool:
+    """True when ``folder`` holds a regular sources.json file."""
+    path = sources_path_in(folder)
+    return path.is_file() and not path.is_symlink()
+
+
+def read_sources_entries(folder: Path) -> list[dict[str, Any]]:
+    """Read raw dict entries from ``folder/sources.json`` without refresh."""
+    path = sources_path_in(folder)
+    if path.is_symlink():
+        return []
+    data = read_json(path)
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [dict(item) for item in entries if isinstance(item, dict)]
+
+
 def _path(essay_id: str) -> Path:
-    return work_dir(essay_id) / "sources.json"
+    return sources_path(essay_id)
+
+
+@contextmanager
+def sources_lock(essay_id: str) -> Iterator[None]:
+    """Exclusive cross-process lock for this sequence's sources.json."""
+    with file_lock(_path(essay_id).with_name(_SOURCES_LOCK)):
+        yield
+
+
+def saved_research_works(essay_id: str) -> bool:
+    """True when a gathered source, a source record, or a citation entry exists."""
+    from essay_writer.workspace.state import load_state
+
+    state = load_state(essay_id)
+    research = state.get("research") if isinstance(state, dict) else None
+    if isinstance(research, dict):
+        for depth in ("summary", "full"):
+            record = research.get(depth)
+            sources = record.get("sources") if isinstance(record, dict) else None
+            if isinstance(sources, list) and any(isinstance(item, dict) for item in sources):
+                return True
+    folder = work_dir(essay_id) / "output" / "source-records"
+    if folder.is_dir() and any(path.is_file() for path in folder.glob("*.record.json")):
+        return True
+    entries = read_sources_entries(work_dir(essay_id))
+    return bool(entries)
+
+
+def empty_saved_gather(essay_id: str) -> bool:
+    """True when sources.json is on disk and no work was saved."""
+    path = sources_path(essay_id)
+    if path.is_symlink() or read_json(path) is None:
+        return False
+    return not saved_research_works(essay_id)
+
+
+def record_empty_gather(essay_id: str) -> None:
+    """Remember an empty gather without writing a sourced saved sources."""
+    path = sources_path(essay_id)
+    with sources_lock(essay_id):
+        if path.is_file():
+            return
+        write_json(path, _blank(), mkdir=True)
+
+
+def draft_block_reason(essay_id: str) -> str | None:
+    """Why a sourced list or a sourced draft must wait. None when it may proceed."""
+    from essay_writer.research.search_state import load_gather_record
+
+    gather = load_gather_record(essay_id)
+    if isinstance(gather, dict) and gather.get("blocked") is True:
+        note = gather.get("note")
+        if isinstance(note, str) and note.strip():
+            return note.strip()
+        return UNFINISHED
+    if empty_saved_gather(essay_id):
+        return NO_PAPERS
+    return None
 
 
 def _blank() -> dict[str, Any]:
@@ -144,26 +240,27 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
     is handed. An entry's authors come from its own look-up fields, and the
     issue count never goes backwards.
     """
-    previous = _raw(essay_id)
-    issued = _issued_count(previous.get("short_ids_issued"))
-    issued = max(issued, _issued_count(record.get("short_ids_issued")))
-    prepared: list[dict[str, Any]] = []
-    for item in record.get("entries") or []:
-        if not isinstance(item, dict):
-            continue
-        entry = dict(item)
-        entry["authors"] = stored_authors(entry, _source_lookup(entry))
-        prepared.append(entry)
-    entries, issued = assign_short_ids(prepared, issued)
-    stored: dict[str, Any] = {
-        "written": record.get("written") is True,
-        "entries": entries,
-    }
-    gap = record.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        stored["gap"] = gap.strip()
-    stored["short_ids_issued"] = issued
-    write_json(_path(essay_id), stored, mkdir=True)
+    with sources_lock(essay_id):
+        previous = _raw(essay_id)
+        issued = _issued_count(previous.get("short_ids_issued"))
+        issued = max(issued, _issued_count(record.get("short_ids_issued")))
+        prepared: list[dict[str, Any]] = []
+        for item in record.get("entries") or []:
+            if not isinstance(item, dict):
+                continue
+            entry = dict(item)
+            entry["authors"] = stored_authors(entry, _source_lookup(entry))
+            prepared.append(entry)
+        entries, issued = assign_short_ids(prepared, issued)
+        stored: dict[str, Any] = {
+            "written": record.get("written") is True,
+            "entries": entries,
+        }
+        gap = record.get("gap")
+        if isinstance(gap, str) and gap.strip():
+            stored["gap"] = gap.strip()
+        stored["short_ids_issued"] = issued
+        write_json(_path(essay_id), stored, mkdir=True)
 
 
 def list_written(essay_id: str) -> bool:
@@ -458,42 +555,43 @@ def _store_list_official(
     from that author and a stored list is kept. The opened gathered source
     keeps no authors list, so structured names are not read here.
     """
-    record = _raw(essay_id)
-    entries = [dict(item) for item in record.get("entries") or []]
-    source_id = _text(entry.get("source_id"))
-    previous_locator = _text(entry.get("locator"))
-    found = None
-    for item in entries:
-        if source_id and _text(item.get("source_id")) == source_id:
-            found = item
-            break
-    if found is None:
+    with sources_lock(essay_id):
+        record = _raw(essay_id)
+        entries = [dict(item) for item in record.get("entries") or []]
+        source_id = _text(entry.get("source_id"))
+        previous_locator = _text(entry.get("locator"))
+        found = None
         for item in entries:
-            if previous_locator and _text(item.get("locator")) == previous_locator:
+            if source_id and _text(item.get("source_id")) == source_id:
                 found = item
                 break
-    if found is None:
-        return None
-    for key in _OFFICIAL:
-        found[key] = official[key]
-    if locator:
-        found["locator"] = locator
-    found["in_text"] = short_in_text(official["author"], official["year"])
-    basis = dict(opened)
-    basis["id"] = official["source_id"]
-    for key in _OFFICIAL:
-        if key != "source_id":
-            basis[key] = official[key]
-    found["reference"] = full_reference(basis)
-    for key in _PRINT_FIELDS:
-        found[key] = _text(opened.get(key))
-    record["entries"] = entries
-    _save(essay_id, record)
-    stored = {key: _text(found.get(key)) for key in _OFFICIAL}
-    stored["in_text"] = _text(found.get("in_text"))
-    stored["reference"] = _text(found.get("reference"))
-    stored["locator"] = _text(found.get("locator"))
-    return stored
+        if found is None:
+            for item in entries:
+                if previous_locator and _text(item.get("locator")) == previous_locator:
+                    found = item
+                    break
+        if found is None:
+            return None
+        for key in _OFFICIAL:
+            found[key] = official[key]
+        if locator:
+            found["locator"] = locator
+        found["in_text"] = short_in_text(official["author"], official["year"])
+        basis = dict(opened)
+        basis["id"] = official["source_id"]
+        for key in _OFFICIAL:
+            if key != "source_id":
+                basis[key] = official[key]
+        found["reference"] = full_reference(basis)
+        for key in _PRINT_FIELDS:
+            found[key] = _text(opened.get(key))
+        record["entries"] = entries
+        _save(essay_id, record)
+        stored = {key: _text(found.get(key)) for key in _OFFICIAL}
+        stored["in_text"] = _text(found.get("in_text"))
+        stored["reference"] = _text(found.get("reference"))
+        stored["locator"] = _text(found.get("locator"))
+        return stored
 
 
 def _refresh_source_record(
@@ -987,26 +1085,27 @@ def prune_dropped_source(essay_id: str, paper: Mapping[str, Any]) -> bool:
     """
     if not _path(essay_id).is_file():
         return False
-    record = _raw(essay_id)
-    entries = list(record.get("entries") or [])
-    kept: list[dict[str, Any]] = []
-    removed: list[dict[str, Any]] = []
-    for entry in entries:
-        if _paper_matches_entry(entry, paper):
-            removed.append(entry)
-        else:
-            kept.append(entry)
-    if not removed:
-        return False
-    updated: dict[str, Any] = {
-        "written": record.get("written") is True,
-        "entries": kept,
-        "short_ids_issued": record.get("short_ids_issued"),
-    }
-    gap = record.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        updated["gap"] = gap.strip()
-    _save(essay_id, updated)
+    with sources_lock(essay_id):
+        record = _raw(essay_id)
+        entries = list(record.get("entries") or [])
+        kept: list[dict[str, Any]] = []
+        removed: list[dict[str, Any]] = []
+        for entry in entries:
+            if _paper_matches_entry(entry, paper):
+                removed.append(entry)
+            else:
+                kept.append(entry)
+        if not removed:
+            return False
+        updated: dict[str, Any] = {
+            "written": record.get("written") is True,
+            "entries": kept,
+            "short_ids_issued": record.get("short_ids_issued"),
+        }
+        gap = record.get("gap")
+        if isinstance(gap, str) and gap.strip():
+            updated["gap"] = gap.strip()
+        _save(essay_id, updated)
     kept_notes = {
         resolved
         for item in kept
@@ -1054,51 +1153,52 @@ def receive_sources(
     ``notes`` maps a source id to the research-note path written for this supply.
     An empty supply still records the list, with the gap visible.
     """
-    record = _raw(essay_id)
-    entries: list[dict[str, Any]] = [dict(item) for item in record.get("entries") or []]
-    already: list[str] = []
-    enriched_records: list[tuple[dict[str, Any], dict[str, str]]] = []
-    incoming_rows = [item for item in sources if isinstance(item, dict)]
-    for source in incoming_rows:
-        previous = _match(entries, source)
-        note = notes.get(_text(source.get("id")), "")
-        if previous is not None:
-            kept_note = _text(previous.get("note")) or note
-            replacement, enriched_official = _enrich_frozen(previous, kept_note, source)
-            author_basis = replacement if "author" in enriched_official else previous
-            replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
-            index = entries.index(previous)
-            entries[index] = replacement
-            if enriched_official:
-                enriched_records.append((replacement, enriched_official))
-            already.append(ALREADY.format(label=_label(replacement)))
-            continue
-        ident = _text(source.get("id"))
-        added = _entry_from_source(source, notes.get(ident, ""))
-        added["authors"] = stored_authors(added, _source_lookup(source))
-        entries.append(added)
-    gathered_rows = all_gathered(essay_id)
-    for source in gathered_rows:
-        if _match(entries, source) is not None:
-            continue
-        if _is_bare_placeholder(source) or (incoming_rows and _is_stale_summary_stub(source)):
-            continue
-        ident = _text(source.get("id"))
-        added = _entry_from_source(source, notes.get(ident, ""))
-        added["authors"] = stored_authors(added, _source_lookup(source))
-        entries.append(added)
-    remembered: list[dict[str, Any]] = [*incoming_rows, *gathered_rows]
-    for source in remembered:
-        _ensure_source_record(essay_id, source)
-    for entry in entries:
-        _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry), essay_id)
-    for entry, enriched_official in enriched_records:
-        _sync_empty_official_records(essay_id, entry, enriched_official)
-    gap = ""
-    if not entries:
-        gap = EMPTY_GAP
-    saved = {"written": True, "entries": entries, "gap": gap}
-    _save(essay_id, saved)
+    with sources_lock(essay_id):
+        record = _raw(essay_id)
+        entries: list[dict[str, Any]] = [dict(item) for item in record.get("entries") or []]
+        already: list[str] = []
+        enriched_records: list[tuple[dict[str, Any], dict[str, str]]] = []
+        incoming_rows = [item for item in sources if isinstance(item, dict)]
+        for source in incoming_rows:
+            previous = _match(entries, source)
+            note = notes.get(_text(source.get("id")), "")
+            if previous is not None:
+                kept_note = _text(previous.get("note")) or note
+                replacement, enriched_official = _enrich_frozen(previous, kept_note, source)
+                author_basis = replacement if "author" in enriched_official else previous
+                replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
+                index = entries.index(previous)
+                entries[index] = replacement
+                if enriched_official:
+                    enriched_records.append((replacement, enriched_official))
+                already.append(ALREADY.format(label=_label(replacement)))
+                continue
+            ident = _text(source.get("id"))
+            added = _entry_from_source(source, notes.get(ident, ""))
+            added["authors"] = stored_authors(added, _source_lookup(source))
+            entries.append(added)
+        gathered_rows = all_gathered(essay_id)
+        for source in gathered_rows:
+            if _match(entries, source) is not None:
+                continue
+            if _is_bare_placeholder(source) or (incoming_rows and _is_stale_summary_stub(source)):
+                continue
+            ident = _text(source.get("id"))
+            added = _entry_from_source(source, notes.get(ident, ""))
+            added["authors"] = stored_authors(added, _source_lookup(source))
+            entries.append(added)
+        remembered: list[dict[str, Any]] = [*incoming_rows, *gathered_rows]
+        for source in remembered:
+            _ensure_source_record(essay_id, source)
+        for entry in entries:
+            _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry), essay_id)
+        for entry, enriched_official in enriched_records:
+            _sync_empty_official_records(essay_id, entry, enriched_official)
+        gap = ""
+        if not entries:
+            gap = EMPTY_GAP
+        saved = {"written": True, "entries": entries, "gap": gap}
+        _save(essay_id, saved)
     presented = load_citation_list(essay_id)
     presented["already"] = already
     return presented
@@ -1131,10 +1231,9 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
     stopped because a look-up was refused, also waits. A finished short gather
     does not.
     """
-    from essay_writer.research.min_sources import draft_block
     from essay_writer.workspace.confirm import refuse
 
-    waiting = draft_block(essay_id)
+    waiting = draft_block_reason(essay_id)
     if waiting:
         return refuse(
             "saved-sources",
@@ -1402,45 +1501,46 @@ def research_note_for(essay_id: str, source_id: str, *, seat: str) -> dict[str, 
 
 def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
     """Point the existing entry at a note the caller wrote. Author and year stay as stored."""
-    record = _raw(essay_id)
-    entries = [dict(item) for item in record.get("entries") or []]
-    target = None
-    for entry in entries:
-        if _text(entry.get("source_id")) == source_id.strip():
-            target = entry
-            break
-    if target is None:
-        from essay_writer.workspace.confirm import refuse
+    with sources_lock(essay_id):
+        record = _raw(essay_id)
+        entries = [dict(item) for item in record.get("entries") or []]
+        target = None
+        for entry in entries:
+            if _text(entry.get("source_id")) == source_id.strip():
+                target = entry
+                break
+        if target is None:
+            from essay_writer.workspace.confirm import refuse
 
-        return refuse(
-            "saved-sources",
-            "That source is not in the saved sources. Nothing was written.",
-            wrote=False,
-            next="Add that source to the saved sources, then try this step again.",
-        )
-    note = _text(target.get("note"))
-    if not note:
-        from essay_writer.workspace.confirm import refuse
+            return refuse(
+                "saved-sources",
+                "That source is not in the saved sources. Nothing was written.",
+                wrote=False,
+                next="Add that source to the saved sources, then try this step again.",
+            )
+        note = _text(target.get("note"))
+        if not note:
+            from essay_writer.workspace.confirm import refuse
 
-        return refuse(
-            "saved-sources",
-            "That saved-sources entry has no research note to point at. Nothing was written.",
-            wrote=False,
-            next="Add a research note for that source, then try again.",
-        )
-    path = _resolve_note(note, essay_id)
-    if path is None:
-        from essay_writer.workspace.confirm import refuse
+            return refuse(
+                "saved-sources",
+                "That saved-sources entry has no research note to point at. Nothing was written.",
+                wrote=False,
+                next="Add a research note for that source, then try again.",
+            )
+        path = _resolve_note(note, essay_id)
+        if path is None:
+            from essay_writer.workspace.confirm import refuse
 
-        return refuse(
-            "saved-sources",
-            "That saved-sources entry points outside this essay's reviews folder. Nothing was written.",
-            wrote=False,
-            next="Use a research note inside this essay's reviews folder.",
-        )
-    replace_text(path, prose if prose.endswith("\n") else prose + "\n", mkdir=True)
-    _ensure_note_record(note, _official_from_entry(target), essay_id)
-    _save(essay_id, {"written": True, "entries": entries, "gap": record.get("gap") or ""})
+            return refuse(
+                "saved-sources",
+                "That saved-sources entry points outside this essay's reviews folder. Nothing was written.",
+                wrote=False,
+                next="Use a research note inside this essay's reviews folder.",
+            )
+        replace_text(path, prose if prose.endswith("\n") else prose + "\n", mkdir=True)
+        _ensure_note_record(note, _official_from_entry(target), essay_id)
+        _save(essay_id, {"written": True, "entries": entries, "gap": record.get("gap") or ""})
     shown = load_citation_list(essay_id)
     shown["wrote"] = True
     shown["invented"] = False

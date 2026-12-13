@@ -38,13 +38,40 @@ _COVER_META = re.compile(
 )
 
 
+DRAFT_JSON_NAME = "draft.json"
+
+
 def draft_json_path(essay_id: str) -> Path:
-    return work_dir(essay_id) / "draft.json"
+    return work_dir(essay_id) / DRAFT_JSON_NAME
 
 
-def load_draft_json(essay_id: str) -> dict[str, Any] | None:
-    """Read persisted ``draft.json`` for a sequence, or None when absent/invalid."""
-    return read_json(draft_json_path(essay_id))
+def draft_json_in(folder: Path) -> Path:
+    """Path to ``draft.json`` inside a sequence or staging folder."""
+    return Path(folder) / DRAFT_JSON_NAME
+
+
+def load_draft_json(
+    essay_id: str | None = None,
+    *,
+    folder: Path | None = None,
+    max_bytes: int | None = None,
+) -> dict[str, Any] | None:
+    """Read persisted ``draft.json`` for a sequence or folder, or None when absent/invalid."""
+    if folder is not None:
+        path = draft_json_in(folder)
+    elif essay_id is not None:
+        path = draft_json_path(essay_id)
+    else:
+        return None
+    if path.is_symlink() or not path.is_file():
+        return None
+    if max_bytes is not None:
+        try:
+            if path.stat().st_size > max_bytes:
+                return None
+        except OSError:
+            return None
+    return read_json(path)
 
 
 def saved_first_draft_text(essay_id: str) -> str | None:

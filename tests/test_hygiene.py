@@ -39,10 +39,11 @@ def test_stage_state_imports_without_fcntl_and_names_the_platform():
 import sys
 sys.modules["fcntl"] = None
 from essay_writer.stages import stage_state
+from essay_writer.workspace import durable
 
-assert stage_state.fcntl is None
+assert durable.fcntl is None
 try:
-    stage_state.require_fcntl()
+    durable.require_fcntl()
 except RuntimeError as exc:
     text = str(exc)
     assert "fcntl" in text
@@ -66,12 +67,13 @@ print("ok")
 
 def test_stage_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
     from essay_writer.stages import stage_state
+    from essay_writer.workspace import durable
 
-    monkeypatch.setattr(stage_state, "fcntl", None)
+    monkeypatch.setattr(durable, "fcntl", None)
     # A fresh sequence has no pointer or journal, so reading it takes no lock.
     assert stage_state.load_pointer("MOD1004AA")["current"] == "1"
     with pytest.raises(RuntimeError, match="fcntl"):
-        stage_state.require_fcntl()
+        durable.require_fcntl()
     with pytest.raises(RuntimeError, match="fcntl"):
         with stage_state.stage_lock("MOD1004AA"):
             pass
@@ -114,11 +116,11 @@ class _RecordingFcntl:
 
 
 def test_save_state_takes_the_lock_and_writes_one_atomic_record(workspace, monkeypatch):
-    from essay_writer.workspace import state as workspace_state
+    from essay_writer.workspace import durable
     from essay_writer.workspace.state import load_state, save_state, state_lock
 
     recorder = _RecordingFcntl()
-    monkeypatch.setattr(workspace_state, "fcntl", recorder)
+    monkeypatch.setattr(durable, "fcntl", recorder)
     state = {"essay_id": "MOD1004AA", "shelf": {"kept": True}}
     save_state("MOD1004AA", state)
 

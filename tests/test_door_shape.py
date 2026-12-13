@@ -109,7 +109,8 @@ def test_packs_refusal_uses_local_reference_sets_and_research_save_locks_state_o
     workspace, monkeypatch
 ):
     from essay_writer.research import research as research_mod
-    from essay_writer.workspace.state import _held_locks, load_state, save_state, state_lock
+    from essay_writer.workspace.durable import is_lock_held
+    from essay_writer.workspace.state import load_state, save_state, state_lock, state_lock_path
 
     write_upload(workspace)
     first = _note(workspace, "one.md")
@@ -145,7 +146,7 @@ def test_packs_refusal_uses_local_reference_sets_and_research_save_locks_state_o
     lock_held_during_ship: list[bool] = []
 
     def spying_ship_4a(essay_id, sources, notes):
-        lock_held_during_ship.append(essay_id in _held_locks())
+        lock_held_during_ship.append(is_lock_held(state_lock_path(essay_id)))
         with state_lock(essay_id):
             cur = load_state(essay_id)
             cur["shelf"]["concurrent_marker"] = "preserved"

@@ -91,6 +91,7 @@ from essay_writer.word.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.word.reference_gates import resolve_sequence_references
+from essay_writer.word.saved_draft import draft_json_in, load_draft_json
 from essay_writer.word.validate import (
     TOOL as VALIDATE_TOOL,
 )
@@ -849,18 +850,13 @@ def _load_latest_validated_draft(
     saved_pack = state.get("saved_pack")
     if isinstance(saved_pack, dict) and pack_identity(essay_id, saved_pack) == best_digest:
         return copy.deepcopy(saved_pack), None
-    draft_path = work_dir(essay_id) / "draft.json"
-    if draft_path.is_file() and not draft_path.is_symlink():
-        try:
-            candidate = json.loads(draft_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            candidate = None
-        if isinstance(candidate, dict):
-            if pack_identity(essay_id, candidate) == best_digest:
-                return copy.deepcopy(candidate), None
-            normalized = pack_with_registration(essay_id, word_pack(essay_id, candidate))
-            if pack_identity(essay_id, normalized) == best_digest:
-                return copy.deepcopy(candidate), None
+    candidate = load_draft_json(essay_id)
+    if isinstance(candidate, dict):
+        if pack_identity(essay_id, candidate) == best_digest:
+            return copy.deepcopy(candidate), None
+        normalized = pack_with_registration(essay_id, word_pack(essay_id, candidate))
+        if pack_identity(essay_id, normalized) == best_digest:
+            return copy.deepcopy(candidate), None
     return None, refuse(
         "validate",
         "No saved validated draft matching the latest validation was found on disk.",
@@ -1519,14 +1515,15 @@ def essay_pack_render_word(
     held = _reviewer_holds_word(essay_id, stage, planned, identity, draft_record=draft_record)
     if held is not None:
         return held
-    write_refusal = _write_word_pair(
-        essay_id, draft_record, report, planned, written=written, pack=pack
-    )
-    if write_refusal is not None:
-        return write_refusal
-    return _finalize_word_save(
-        essay_id, pack, report, stage, identity, target, confirmed.digest, payload, body
-    )
+    with state_lock(essay_id):
+        write_refusal = _write_word_pair(
+            essay_id, draft_record, report, planned, written=written, pack=pack
+        )
+        if write_refusal is not None:
+            return write_refusal
+        return _finalize_word_save(
+            essay_id, pack, report, stage, identity, target, confirmed.digest, payload, body
+        )
 
 
 def _clean_text(v: object) -> str:
@@ -1943,7 +1940,7 @@ def save_draft_word_pair(
 ) -> bytes:
     """Save draft.json and output/<essay_id>.docx in the work folder as one pair."""
     folder = work_dir(essay_id)
-    draft_path = folder / "draft.json"
+    draft_path = draft_json_in(folder)
     word_path = folder / "output" / f"{essay_id}.docx"
     refuse_repo_write(draft_path)
     refuse_repo_write(word_path)

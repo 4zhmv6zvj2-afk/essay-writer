@@ -12,7 +12,6 @@ already parsed from the brief, the marking table, or the diary.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,7 @@ from essay_writer.model_contract import (
 )
 from essay_writer.prompt_content import REVIEW_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.saved_sources import sources_path
 from essay_writer.student_voice import say
 from essay_writer.word import saved_draft as _saved_draft
 from essay_writer.word.docx_primitives import (
@@ -749,17 +749,12 @@ def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]
                 stored_title = real_assessment
                 cover_pack["assessment"] = real_assessment
     if not stored_title:
-        draft_path = work_dir(essay_id) / "draft.json"
-        if draft_path.is_file():
-            try:
-                draft_obj = json.loads(draft_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                draft_obj = None
-            if isinstance(draft_obj, dict):
-                real_title = cover_stored_title(draft_obj.get("title"))
-                if real_title:
-                    stored_title = real_title
-                    cover_pack["title"] = real_title
+        draft_obj = _saved_draft.load_draft_json(essay_id)
+        if isinstance(draft_obj, dict):
+            real_title = cover_stored_title(draft_obj.get("title"))
+            if real_title:
+                stored_title = real_title
+                cover_pack["title"] = real_title
     return cover_pack, {"title": stored_title, "word_count": {}}
 
 
@@ -1168,7 +1163,7 @@ def _build_review_envelope(
         "places": list(opened.get("places") or []),
     }
     if stage == "6":
-        sources_file = work_dir(essay_id) / "sources.json"
+        sources_file = sources_path(essay_id)
         fingerprint["saved_draft"] = (
             hashlib.sha256(saved_look.encode("utf-8")).hexdigest()
             if isinstance(saved_look, str)
@@ -1501,12 +1496,13 @@ def place_findings_note(essay_id: str, *, documents: Path | None = None) -> dict
     text = with_opened_places(findings, opened)
     written = write_findings_note(essay_id, text, documents=documents)
     if written.get("wrote") and isinstance(record, dict) and text != findings:
-        state = load_state(essay_id)
-        eqr = state.get("eqr")
-        if isinstance(eqr, dict) and isinstance(eqr.get("9"), dict):
-            eqr["9"]["findings"] = text
-            eqr["9"]["findings_place"] = written.get("place") or ""
-            eqr["9"]["opened_places"] = list(opened.get("places") or [])
-            state["eqr"] = eqr
-            save_state(essay_id, state)
+        with state_lock(essay_id):
+            state = load_state(essay_id)
+            eqr = state.get("eqr")
+            if isinstance(eqr, dict) and isinstance(eqr.get("9"), dict):
+                eqr["9"]["findings"] = text
+                eqr["9"]["findings_place"] = written.get("place") or ""
+                eqr["9"]["opened_places"] = list(opened.get("places") or [])
+                state["eqr"] = eqr
+                save_state(essay_id, state)
     return written

@@ -58,8 +58,10 @@ from essay_writer.workspace.new_version import (
 )
 from essay_writer.workspace.paths import (
     ESSAY_ID,
+    archived_path,
     essay_dir,
     essay_id_error,
+    is_archived,
     kb1_module_dir,
     kb1_root,
     kb1_sequence_dir,
@@ -76,6 +78,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.state import (
     DamagedState,
     empty_state,
+    folder_state_path,
     guard_damaged_records,
     inspect_state,
     load_state,
@@ -156,14 +159,6 @@ def strip_duplicate_card_ids(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(version, str) and version == essay_id:
         row.pop("version_id", None)
     return row
-
-
-def archived_path(module: str) -> Path:
-    return essay_dir(module) / "archived.json"
-
-
-def is_archived(module: str) -> bool:
-    return archived_path(module).is_file()
 
 
 def modules_on_disk() -> list[str]:
@@ -342,17 +337,13 @@ def _brief_continue_title(module: str) -> str:
 
 def _continue_title(module: str, saved: int, state: dict[str, Any]) -> str:
     """Stored title from sequence draft.json, state.json, or module brief."""
-    draft_path = sequence_dir(module, saved) / "draft.json"
-    if draft_path.is_file():
-        try:
-            if draft_path.stat().st_size <= _MAX_DRAFT_JSON_BYTES:
-                draft_obj = json.loads(draft_path.read_text(encoding="utf-8"))
-                if isinstance(draft_obj, dict):
-                    found = _clean_continue_title(draft_obj.get("title"), module=module)
-                    if found:
-                        return found
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
+    from essay_writer.word.saved_draft import load_draft_json
+
+    draft_obj = load_draft_json(folder=sequence_dir(module, saved), max_bytes=_MAX_DRAFT_JSON_BYTES)
+    if isinstance(draft_obj, dict):
+        found = _clean_continue_title(draft_obj.get("title"), module=module)
+        if found:
+            return found
 
     saved_pack = state.get("saved_pack")
     if isinstance(saved_pack, dict):
@@ -381,16 +372,17 @@ def _continue_title(module: str, saved: int, state: dict[str, Any]) -> str:
 
 def _continue_writing_stage(module: str, saved: int, saved_id: str) -> tuple[str, str] | None:
     """Read current writing stage and human-readable label from tracking/stage.json."""
-    from essay_writer.stages.stage_llm import POINTER_FILE, STAGE_TITLES, brief_genre, stage_title
+    from essay_writer.stages.stage_llm import STAGE_TITLES, brief_genre, stage_title
+    from essay_writer.stages.stage_state import (
+        DamagedStageCommit,
+        read_valid_pointer,
+    )
 
-    stage_path = sequence_dir(module, saved) / POINTER_FILE
-    if not stage_path.is_file():
-        return None
     try:
-        data = json.loads(stage_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = read_valid_pointer(saved_id)
+    except (DamagedStageCommit, OSError):
         return None
-    if not isinstance(data, dict):
+    if data is None:
         return None
     current = data.get("current")
     if not isinstance(current, str) or current not in STAGE_ORDER:
@@ -409,7 +401,7 @@ def _continue_writing_stage(module: str, saved: int, saved_id: str) -> tuple[str
 def _continue_updated_at(module: str, saved: int) -> str | None:
     """ISO-8601 UTC timestamp from the newest existing state/tracking file mtime."""
     folder = sequence_dir(module, saved)
-    candidates: list[Path] = [folder / "state.json"]
+    candidates: list[Path] = [folder_state_path(folder)]
     tracking = folder / "tracking"
     if tracking.is_dir():
         try:
@@ -1535,6 +1527,10 @@ def _resolve_delete_target(
     )
     if pin_error:
         return pin_error
+    if workspace_scope:
+        blocked = guard_write_door(essay_dir(module), uploads_dir(module), kb1_module_dir(module))
+        if blocked is not None:
+            return blocked
     if workspace_scope and module not in modules_on_disk():
         if chosen == WHERE_BOTH:
             return refuse(
@@ -1705,7 +1701,7 @@ def _prepare_cloned_state(
     carried_eqr: dict[str, Any] | None = None,
 ) -> None:
     state = empty_sequence_state(module, child, parent=old, reason=reason)
-    copied = load_state(new, path=folder / "state.json")
+    copied = load_state(new, path=folder_state_path(folder))
     state.update(copied)
     state["essay_id"] = new
     state["sequence"] = child
@@ -1781,7 +1777,7 @@ def _extract_carried_eqr(
     carried: dict[str, Any] = {}
     review_drafts: dict[str, str] = {}
     start_idx = STAGE_ORDER.index(start_stage)
-    inspection = inspect_state(new, path=staging / "state.json")
+    inspection = inspect_state(new, path=folder_state_path(staging))
     raw_state: dict[str, Any] = {} if inspection.damaged else inspection.state
     raw_eqr_val = raw_state.get("eqr")
     raw_eqr: dict[str, Any] = raw_eqr_val if isinstance(raw_eqr_val, dict) else {}
@@ -1892,7 +1888,7 @@ def clone_sequence(
                 shutil.copytree(
                     source,
                     staging,
-                    ignore=shutil.ignore_patterns("state.json.lock"),
+                    ignore=shutil.ignore_patterns("*.lock"),
                 )
         else:
             staging.mkdir(parents=True)

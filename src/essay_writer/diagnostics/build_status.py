@@ -29,7 +29,7 @@ from typing import Any
 from essay_writer.prompt_loader import text
 from essay_writer.runtime_data import TIP_SHEET
 from essay_writer.student_voice import say
-from essay_writer.workspace.durable import RepoSaveRefused, replace_text
+from essay_writer.workspace.durable import RepoSaveRefused, file_lock, replace_text
 
 # About 90 seconds of silence, once. Not a line on a fixed repeating clock.
 HEARTBEAT_SECONDS = 90
@@ -85,6 +85,9 @@ _sheet: dict[str, dict[str, str]] | None = None
 _TIP_SECTIONS = ("sources", "deep_read", "draft", "quality", "ask_edit", "word_final", "phases")
 _INDEX_NAME = "mid-sessions.json"
 _SESSION_NAME = "mid-session.json"
+_MAX_DELIVERED_SEQUENCES = 64
+_MAX_DELIVERED_LINES = 200
+_MAX_OUTBOX = 256
 
 
 def tip_sheet() -> dict[str, dict[str, str]]:
@@ -369,7 +372,7 @@ def subject_for(essay_id: str) -> str:
         found = record.get("question")
         if isinstance(found, str):
             question = found.strip()
-    except Exception:
+    except (OSError, ValueError):
         question = ""
     if question and _is_full_sentence(question):
         return _short_status_subject(essay_id, record)
@@ -391,7 +394,7 @@ def basis_for(essay_id: str) -> str:
         from essay_writer.brief.brief_contract import FINDINGS_NONE
 
         record = read_assignment(essay_id)
-    except Exception:
+    except (OSError, ValueError):
         return "the brief and the assignment ask"
     kind = record.get("findings_opening") if isinstance(record, dict) else None
     if kind not in (None, FINDINGS_NONE, ""):
@@ -660,14 +663,34 @@ def due_lines(essay_id: str) -> list[str]:
     return [heartbeat_sentence("", subject)]
 
 
+def _prune_delivered_locked(*, keep: str | None = None) -> None:
+    while len(_delivered) > _MAX_DELIVERED_SEQUENCES:
+        victim = next(
+            (key for key in _delivered if key != keep and key not in _sessions),
+            None,
+        )
+        if victim is None:
+            victim = next((key for key in _delivered if key != keep), None)
+        if victim is None:
+            break
+        _delivered.pop(victim, None)
+
+
 def deliver_student(essay_id: str, lines: list[str]) -> list[str]:
     """Push lines to the student. A later door reply is not required."""
     fresh = [line for line in lines if isinstance(line, str) and line]
     if not fresh:
         return []
     with _lock:
-        _delivered.setdefault(essay_id, []).extend(fresh)
+        existing = _delivered.pop(essay_id, [])
+        existing.extend(fresh)
+        if len(existing) > _MAX_DELIVERED_LINES:
+            existing = existing[-_MAX_DELIVERED_LINES:]
+        _delivered[essay_id] = existing
+        _prune_delivered_locked(keep=essay_id)
         _outbox.append((essay_id, list(fresh)))
+        if len(_outbox) > _MAX_OUTBOX:
+            del _outbox[: len(_outbox) - _MAX_OUTBOX]
         hooks = list(_hooks)
     for hook in hooks:
         try:
@@ -858,6 +881,7 @@ def _mark_closed(essay_id: str, *, reader_token: Any = _READER_UNOWNED) -> bool:
         _sessions.pop(essay_id, None)
         _pending.pop(essay_id, None)
         _closed.add(essay_id)
+        _prune_delivered_locked(keep=essay_id)
     _persist(essay_id)
     return True
 
@@ -1186,9 +1210,13 @@ def follow_mid_process(
                 # Best effort: the thread ends here either way.
                 pass
             bind_workspace_root(None)
+            current = threading.current_thread()
+            with _lock:
+                _readers[:] = [item for item in _readers if item is not current and item.is_alive()]
 
     thread = threading.Thread(target=_run, name="essay-writer-mid", daemon=True)
     with _lock:
+        _readers[:] = [item for item in _readers if item.is_alive()]
         _readers.append(thread)
     thread.start()
     return thread
@@ -1199,6 +1227,8 @@ def join_mid_readers(timeout: float = 2.0) -> None:
         readers = list(_readers)
     for thread in readers:
         thread.join(timeout)
+    with _lock:
+        _readers[:] = [item for item in _readers if item.is_alive()]
 
 
 def forget_process_memory() -> None:
@@ -1352,7 +1382,7 @@ def _index_path() -> Path | None:
         from essay_writer.workspace.paths import workspace_root
 
         root = workspace_root()
-    except Exception:
+    except (OSError, ValueError):
         return None
     if not root.is_dir():
         return None
@@ -1364,7 +1394,7 @@ def _session_path(essay_id: str) -> Path | None:
         from essay_writer.workspace.paths import work_dir
 
         folder = work_dir(essay_id)
-    except Exception:
+    except (OSError, ValueError):
         return None
     if not folder.is_dir():
         return None
@@ -1398,40 +1428,54 @@ def _write_index(index: dict[str, str]) -> None:
 
 def _persist(essay_id: str) -> None:
     path = _session_path(essay_id)
-    with _lock:
-        session = _sessions.get(essay_id)
     if path is None:
         return
-    if session is None:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        index = _read_index()
-        if essay_id in index:
-            index.pop(essay_id, None)
-            _write_index(index)
-        return
-    payload = {
-        "activity": session.get("activity"),
-        "subject": session.get("subject"),
-        "wall": session.get("wall"),
-        "done": sorted(session.get("done") or []),
-        "started": bool(session.get("started")),
-        "stale_said": bool(session.get("stale_said")),
-        "pid": session.get("pid"),
-        "stage": session.get("stage") or "",
-        "shell": session.get("shell") or "",
-    }
+    index_path = _index_path()
+    lock_target = (
+        index_path.with_name(f".{_INDEX_NAME}.lock")
+        if index_path is not None
+        else path.with_name(f".{_SESSION_NAME}.lock")
+    )
     try:
-        replace_text(path, json.dumps(payload, indent=2) + "\n")
-    except (OSError, RepoSaveRefused):
+        with file_lock(lock_target):
+            with _lock:
+                session = _sessions.get(essay_id)
+                snapshot = (
+                    {
+                        "activity": session.get("activity"),
+                        "subject": session.get("subject"),
+                        "wall": session.get("wall"),
+                        "done": sorted(session.get("done") or []),
+                        "started": bool(session.get("started")),
+                        "stale_said": bool(session.get("stale_said")),
+                        "pid": session.get("pid"),
+                        "stage": session.get("stage") or "",
+                        "shell": session.get("shell") or "",
+                    }
+                    if session is not None
+                    else None
+                )
+            if snapshot is None:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                index = _read_index()
+                if essay_id in index:
+                    index.pop(essay_id, None)
+                    _write_index(index)
+                return
+            try:
+                replace_text(path, json.dumps(snapshot, indent=2) + "\n")
+            except (OSError, RepoSaveRefused):
+                return
+            with _lock:
+                _persisted.add(path)
+            index = _read_index()
+            index[essay_id] = str(path)
+            _write_index(index)
+    except (OSError, RepoSaveRefused, RuntimeError):
         return
-    with _lock:
-        _persisted.add(path)
-    index = _read_index()
-    index[essay_id] = str(path)
-    _write_index(index)
 
 
 def _valid_session_file(path: Path) -> bool:

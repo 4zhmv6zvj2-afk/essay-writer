@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import http.client
-import json
-import os
 import subprocess
 import sys
 import urllib.error
@@ -14,9 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.research import safe_url
-from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace import setup_store
-from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
+from essay_writer.workspace.durable import RepoSaveRefused
 
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
 OSASCRIPT_PATH = "/usr/bin/osascript"
@@ -110,13 +106,7 @@ def _fail_result(
 
 def _resolve_record_path() -> Path:
     """Resolve setup.json path, honoring saved setup, ESSAY_WRITER_ROOT, and Path.home()."""
-    record = essay_paths.saved_setup_path()
-    if record is not None:
-        return record
-    run_record = essay_paths.setup_record_for_run()
-    if run_record is not None:
-        return run_record
-    return essay_paths.local_setup_record()
+    return setup_store.canonical_record_path()
 
 
 def _run_osascript(
@@ -211,107 +201,44 @@ def _is_valid_unpaywall_email(email: str) -> bool:
     return bool(sep and local and domain and "@" not in domain)
 
 
-def _sync_record_booleans(record_path: Path, present: dict[str, bool]) -> dict[str, Any] | None:
-    """Update search-key boolean fields in an existing setup.json via durable.replace_text."""
-    if not record_path.is_file():
-        return None
-    try:
-        loaded = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(loaded, dict):
-        return None
-    loaded["openalex_key"] = present["openalex"]
-    loaded["unpaywall_email"] = present["unpaywall"]
-    loaded["consensus_key"] = present["consensus"]
-    replace_text(record_path, json.dumps(loaded, indent=2) + "\n")
-    return loaded
-
-
-def _paths_differ(first: Path, second: Path) -> bool:
-    try:
-        return first.resolve() != second.resolve()
-    except OSError:
-        return True
-
-
-def _restore_file_bytes(path: Path, prior: bytes | None, *, secret: bool) -> None:
-    """Best-effort rollback of a secret or record file to its prior bytes."""
-    with contextlib.suppress(OSError, RepoSaveRefused):
-        if prior is None:
-            path.unlink(missing_ok=True)
-        elif secret:
-            setup_store.write_secret_text(path, prior.decode("utf-8"))
-        else:
-            replace_text(path, prior.decode("utf-8"))
-
-
 def _persist_updates(
     record_path: Path,
     secret_path: Path,
     merged: dict[str, str],
 ) -> bool:
     """Write setup.secrets.json (0600) and sync an existing beside-app setup.json if safe."""
-    refuse_repo_write(secret_path)
-    parent_existed = secret_path.parent.exists()
-    secret_path.parent.mkdir(parents=True, exist_ok=True)
-    if not parent_existed and secret_path.parent.name == ".essay-writer":
-        with contextlib.suppress(OSError):
-            os.chmod(secret_path.parent, 0o700)
-
-    prior_secret = (
-        secret_path.read_bytes() if secret_path.is_file() and not secret_path.is_symlink() else None
+    _saved, mirrored = setup_store.update_setup_secrets(
+        lambda _current: dict(merged),
+        record_path=record_path,
+        secret_path=secret_path,
+        sync_record_booleans=True,
+        mirror_beside=True,
     )
-    prior_record = (
-        record_path.read_bytes() if record_path.is_file() and not record_path.is_symlink() else None
-    )
-
-    secret_text = json.dumps(merged, indent=2) + "\n"
-    setup_store.write_secret_text(secret_path, secret_text)
-
-    present = _secrets_present(merged)
-    try:
-        record_data = _sync_record_booleans(record_path, present)
-    except (OSError, RepoSaveRefused):
-        _restore_file_bytes(secret_path, prior_secret, secret=True)
-        raise
-    if not isinstance(record_data, dict):
-        return False
-
-    app_raw = record_data.get("app_path") or record_data.get("app")
-    if not isinstance(app_raw, str) or not app_raw.strip():
-        return False
-    app_parent = Path(app_raw).expanduser().parent
-    beside_record = app_parent / "setup.json"
-    if (
-        beside_record.is_symlink()
-        or not beside_record.is_file()
-        or not setup_store.safe_beside_mirror_dir(app_parent)
-    ):
-        return False
-
-    mirrored = False
-    beside_secret = app_parent / "setup.secrets.json"
-    prior_beside_secret = (
-        beside_secret.read_bytes()
-        if beside_secret.is_file() and not beside_secret.is_symlink()
-        else None
-    )
-    try:
-        if _paths_differ(beside_secret, secret_path):
-            beside_secret.parent.mkdir(parents=True, exist_ok=True)
-            setup_store.write_secret_text(beside_secret, secret_text)
-            mirrored = True
-
-        if _paths_differ(beside_record, record_path):
-            _sync_record_booleans(beside_record, present)
-    except (OSError, RepoSaveRefused):
-        if mirrored:
-            _restore_file_bytes(beside_secret, prior_beside_secret, secret=True)
-        _restore_file_bytes(secret_path, prior_secret, secret=True)
-        _restore_file_bytes(record_path, prior_record, secret=False)
-        raise
     return mirrored
+
+
+def _apply_secret_delta(
+    record_path: Path,
+    secret_path: Path,
+    *,
+    updates: dict[str, str] | None = None,
+    remove: tuple[str, ...] = (),
+) -> tuple[dict[str, str], bool, bool]:
+    """Re-read disk secrets inside setup_lock, apply delta, and persist atomically.
+
+    Returns ``(final_secrets, wrote, mirrored)``.
+    """
+    if remove and not updates and not secret_path.is_file():
+        return {}, False, False
+    with setup_store.setup_lock(record_path):
+        current = setup_store.read_secret_dict(secret_path)
+        if remove and not updates and not any(key in current for key in remove):
+            return current, False, False
+        merged = {k: v for k, v in current.items() if k not in remove}
+        if updates:
+            merged.update(updates)
+        mirrored = _persist_updates(record_path, secret_path, merged)
+        return merged, True, mirrored
 
 
 def _strip_osascript_newline(raw: str | None) -> str:
@@ -334,16 +261,18 @@ def _invalid_entry_reply(
     if not saved:
         return _fail_result(
             f"The entered {label} is not valid. Nothing was saved.",
-            existing_secrets,
+            setup_store.read_secret_dict(secret_path),
         )
-    partial_merged = dict(existing_secrets)
-    partial_merged.update(updates)
     try:
-        partial_mirrored = _persist_updates(record_path, secret_path, partial_merged)
+        partial_merged, _wrote, partial_mirrored = _apply_secret_delta(
+            record_path,
+            secret_path,
+            updates=updates,
+        )
     except (OSError, RepoSaveRefused):
         return _fail_result(
             f"The entered {label} is not valid, and could not write the local search-keys file.",
-            existing_secrets,
+            setup_store.read_secret_dict(secret_path),
         )
     saved_note = (
         "Your other entered key was saved."
@@ -502,20 +431,26 @@ def set_keys_via_mac_dialog(
             saved.append("consensus")
 
     if not saved:
+        latest = setup_store.read_secret_dict(secret_path)
         return {
             "ok": True,
             "canceled": True,
             "saved": [],
             "secret_file_written": False,
-            "secrets_present": _secrets_present(existing_secrets),
+            "secrets_present": _secrets_present(latest),
         }
 
-    merged = dict(existing_secrets)
-    merged.update(updates)
     try:
-        mirrored = _persist_updates(record_path, secret_path, merged)
+        merged, _wrote, mirrored = _apply_secret_delta(
+            record_path,
+            secret_path,
+            updates=updates,
+        )
     except (OSError, RepoSaveRefused):
-        return _fail_result("Could not write the local search-keys file.", existing_secrets)
+        return _fail_result(
+            "Could not write the local search-keys file.",
+            setup_store.read_secret_dict(secret_path),
+        )
 
     reply: dict[str, Any] = {
         "ok": True,
@@ -542,27 +477,29 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
 
     record_path = _resolve_record_path()
     secret_path = setup_store.secrets_path(record_path)
-    existing_secrets = setup_store.read_secret_dict(secret_path)
     target_keys = _CHOICE_ENV_KEYS[choice]
 
-    if not any(key in existing_secrets for key in target_keys):
-        return {
-            "ok": True,
-            "cleared": [],
-            "secret_file_written": False,
-            "secrets_present": _secrets_present(existing_secrets),
-        }
-
-    updated = {k: v for k, v in existing_secrets.items() if k not in target_keys}
     try:
-        mirrored = _persist_updates(record_path, secret_path, updated)
+        updated, wrote, mirrored = _apply_secret_delta(
+            record_path,
+            secret_path,
+            remove=target_keys,
+        )
     except (OSError, RepoSaveRefused):
         return {
             "ok": False,
             "cleared": [],
             "secret_file_written": False,
-            "secrets_present": _secrets_present(existing_secrets),
+            "secrets_present": _secrets_present(setup_store.read_secret_dict(secret_path)),
             "reason": "Could not write the local search-keys file.",
+        }
+
+    if not wrote:
+        return {
+            "ok": True,
+            "cleared": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(updated),
         }
 
     reply: dict[str, Any] = {

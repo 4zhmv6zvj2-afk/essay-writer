@@ -24,6 +24,7 @@ from essay_writer.model_contract import (
     parse_draft_tie,
     parse_findings,
 )
+from essay_writer.research import saved_sources
 from essay_writer.word import saved_draft
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -34,7 +35,7 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.state import load_state
+from essay_writer.workspace.state import load_state, read_folder_state
 from essay_writer.workspace.user_place import finished_word_copies
 
 TOOL = "essay_review"
@@ -493,9 +494,12 @@ def _locked(reason: str, eqr: str = "missing") -> SubmitUnlockReport:
 
 def essay_record_fingerprint(folder: Path) -> str:
     """One SHA-256 fingerprint of work-folder draft.json and sources.json."""
+    targets = (
+        (saved_draft.DRAFT_JSON_NAME, saved_draft.draft_json_in(folder)),
+        (saved_sources.SOURCES_NAME, saved_sources.sources_path_in(folder)),
+    )
     parts: dict[str, str] = {}
-    for name in ("draft.json", "sources.json"):
-        path = folder / name
+    for name, path in targets:
         parts[name] = file_sha256(path) if path.is_file() else "absent"
     return digest(parts)
 
@@ -618,13 +622,7 @@ def _review_word(fingerprint: object) -> str | None:
 
 def stored_review_record_hash(folder: Path, word_sha256: str) -> str | None:
     """Stored draft and sources fingerprint for a stage 9 pass matching word_sha256."""
-    state_path = folder / "state.json"
-    if not state_path.is_file():
-        return None
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return None
+    state = read_folder_state(folder)
     if not isinstance(state, dict):
         return None
     eqr = state.get("eqr")
