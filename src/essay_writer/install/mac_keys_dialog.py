@@ -32,32 +32,28 @@ _PICKER_LABELS: tuple[tuple[str, str], ...] = (
     ("Unpaywall email (free PDFs)", "unpaywall"),
     ("Consensus API key (optional)", "consensus"),
 )
-
-_PICKER_SCRIPT = """\
-set chosen to choose from list {"OpenAlex API key (free)", "Unpaywall email (free PDFs)", "Consensus API key (optional)"} with title "Essay Writer — Search Keys" with prompt "These optional helpers find more academic papers and free PDFs for your essay — pick any to add or update, or click Cancel to skip for now:" with multiple selections allowed
-if chosen is false then
-    return "false"
-end if
-set AppleScript's text item delimiters to linefeed
-return chosen as text
-"""
+_PICKER_SAVED_SUFFIX = " — saved"
 
 _OPENALEX_DIALOG_SCRIPT = """\
+activate
 set reply to display dialog "A free OpenAlex key gives you a higher daily search limit for academic papers, and it is completely optional (leave blank or click Skip to use OpenAlex without a key):" with title "Essay Writer — OpenAlex" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
 return text returned of reply
 """
 
 _UNPAYWALL_DIALOG_SCRIPT = """\
+activate
 set reply to display dialog "Unpaywall uses your email address to unlock free legal PDF copies of journal articles, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Unpaywall" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
 return text returned of reply
 """
 
 _CONSENSUS_DIALOG_SCRIPT = """\
+activate
 set reply to display dialog "A Consensus key adds an extra evidence-focused academic search alongside OpenAlex, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Consensus" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
 return text returned of reply
 """
 
 _CONSENSUS_PLAN_SCRIPT = """\
+activate
 set reply to display dialog "Choose your Consensus plan so Essay Writer stays within your account's search limits (optional — click Cancel to skip saving this key):" with title "Essay Writer — Consensus Plan" buttons {"Cancel", "Free", "Pro / Paid"} default button "Free" cancel button "Cancel"
 return button returned of reply
 """
@@ -141,6 +137,27 @@ def _run_osascript(
     return "ok", stdout
 
 
+def _build_picker_script(existing_secrets: dict[str, str]) -> str:
+    """Build the StandardAdditions picker script with non-secret saved indicators."""
+    present = _secrets_present(existing_secrets)
+    items = ", ".join(
+        f'"{label}{_PICKER_SAVED_SUFFIX if present.get(choice) else ""}"'
+        for label, choice in _PICKER_LABELS
+    )
+    return (
+        "activate\n"
+        f"set chosen to choose from list {{{items}}} "
+        'with title "Essay Writer — Search Keys" '
+        'with prompt "These optional helpers find more academic papers and free PDFs for your essay — pick any to add or update, or click Cancel to skip for now:" '
+        "with multiple selections allowed\n"
+        "if chosen is false then\n"
+        '    return "false"\n'
+        "end if\n"
+        "set AppleScript's text item delimiters to linefeed\n"
+        "return chosen as text\n"
+    )
+
+
 def _parse_picker_selection(raw_output: str) -> list[str] | None:
     """Parse StandardAdditions choose-from-list output into ordered key choices."""
     cleaned = raw_output.strip()
@@ -151,7 +168,11 @@ def _parse_picker_selection(raw_output: str) -> list[str] | None:
     else:
         tokens = [part.strip() for part in cleaned.split(",") if part.strip()]
     token_set = set(tokens)
-    selected = [choice for label, choice in _PICKER_LABELS if label in token_set]
+    selected = [
+        choice
+        for label, choice in _PICKER_LABELS
+        if label in token_set or f"{label}{_PICKER_SAVED_SUFFIX}" in token_set
+    ]
     return selected or None
 
 
@@ -271,7 +292,7 @@ def set_keys_via_mac_dialog(
     exec_runner = runner if runner is not None else subprocess.run
 
     if only is None:
-        status, detail = _run_osascript(_PICKER_SCRIPT, exec_runner)
+        status, detail = _run_osascript(_build_picker_script(existing_secrets), exec_runner)
         if status == "error":
             return _fail_result(detail or "Dialog failed.", existing_secrets)
         if status == "canceled":
@@ -318,10 +339,39 @@ def set_keys_via_mac_dialog(
             if not email:
                 continue
             if not _is_valid_unpaywall_email(email):
-                return _fail_result(
-                    "The entered Unpaywall email address is not valid. Nothing was saved.",
-                    existing_secrets,
+                if not saved:
+                    return _fail_result(
+                        "The entered Unpaywall email address is not valid. Nothing was saved.",
+                        existing_secrets,
+                    )
+                partial_merged = dict(existing_secrets)
+                partial_merged.update(updates)
+                try:
+                    partial_mirrored = _persist_updates(record_path, secret_path, partial_merged)
+                except (OSError, RepoSaveRefused):
+                    return _fail_result(
+                        "The entered Unpaywall email address is not valid, and could not write the local search-keys file.",
+                        existing_secrets,
+                    )
+                saved_note = (
+                    "Your other entered key was saved."
+                    if len(saved) == 1
+                    else "Your other entered keys were saved."
                 )
+                partial_reply: dict[str, Any] = {
+                    "ok": False,
+                    "canceled": False,
+                    "saved": saved,
+                    "secret_file_written": True,
+                    "secrets_present": _secrets_present(partial_merged),
+                    "reason": (
+                        "The entered Unpaywall email address is not valid and was not saved. "
+                        f"{saved_note}"
+                    ),
+                }
+                if partial_mirrored:
+                    partial_reply["mirrored_beside_app"] = True
+                return partial_reply
             updates[_ENV_UNPAYWALL] = email
             saved.append("unpaywall")
         elif choice == "consensus":
