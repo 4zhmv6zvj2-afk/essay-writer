@@ -31,12 +31,16 @@ from essay_writer.runtime_data import handbook_text as packaged_handbook_text
 
 _PP = re.compile(
     r"\b(p{1,2})\.\s*"
-    r"([0-9]+(?:\s*[-–—]\s*[0-9]+)?(?:\s*,\s*[0-9]+(?:\s*[-–—]\s*[0-9]+)?)*)"
+    r"((?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?)"
+    r"(?:\s*,\s*(?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?))*)"
 )
-_DOI = re.compile(r"\bdoi:\s*(\S+)", re.IGNORECASE)
+_DOI = re.compile(r"(?:\bdoi:\s*|https?://(?:dx\.)?doi\.org/)(\S+)", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
 _ACCESSED = re.compile(r"\(Accessed:\s*([^)]*)\)", re.IGNORECASE)
-_ARTICLE_IN_PAGES = re.compile(r"\bpp?\.\s*([A-Za-z]\d{2,8}|\d{5,8})\b", re.IGNORECASE)
+_ARTICLE_IN_PAGES = re.compile(
+    r"\bpp?\.\s*([A-Za-z]\d{2,8}|\d{5,8})\b(?!\s*[-–—]\s*[A-Za-z]?\d+)",
+    re.IGNORECASE,
+)
 _INITIAL_GAP = re.compile(r"(?<=\b[^\W\d_]\.)\s+(?=[^\W\d_]\.)")
 
 
@@ -90,10 +94,6 @@ def _dois_in(text: str) -> list[str]:
 
 def _norm_span(value: str) -> str:
     return re.sub(r"\s+", "", value).replace("–", "-").replace("—", "-")
-
-
-def _norm_doi(value: str) -> str:
-    return value.strip().rstrip(".,;)").casefold()
 
 
 def _norm_url(value: str) -> str:
@@ -451,7 +451,7 @@ def _source_misses(
                     detail=f"Reference for {label} should show {publisher}.",
                 )
             )
-    found_dois = [_norm_doi(item) for item in _DOI.findall(text)]
+    found_dois = _dois_in(text)
     doi = canonical_doi(source.get("doi")).rstrip(".,;)")
     if doi:
         if doi not in found_dois:
@@ -529,9 +529,12 @@ def verify_references(
             )
         )
     elif references:
+        matched_ids: set[int] = set()
+        missing_count = 0
         for source in active_sources:
             paragraph = _match_paragraph(references, source)
             if paragraph is None:
+                missing_count += 1
                 author = clean_str(source.get("author")) or structured_author_text(source)
                 year = clean_str(source.get("year"))
                 family = lead_surname(author)
@@ -550,5 +553,17 @@ def verify_references(
                     )
                 )
                 continue
+            matched_ids.add(id(paragraph))
             misses.extend(_source_misses(paragraph, source))
+        if not accounted_only and active_sources:
+            unmatched_refs = [para for para in references if id(para) not in matched_ids]
+            if len(unmatched_refs) > missing_count:
+                for extra_para in unmatched_refs:
+                    snippet = re.sub(r"\s+", " ", extra_para.text).strip()[:120]
+                    misses.append(
+                        ComplianceMiss(
+                            code="extra-reference",
+                            detail=f"Reference line does not match any saved source: {snippet}",
+                        )
+                    )
     return ComplianceReport(ok=not misses, misses=tuple(misses), handbook=HANDBOOK_NAME)
