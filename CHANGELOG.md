@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added a standalone per-student voice-profile store (`<app_root>/voice-profile.json`) and Confirm-gated MCP tool `essay_voice_profile` (`read`, `save`, and `clear`) supporting presets such as `Plain & Direct (ESL-friendly)` and scrubbed past-essay samples.
+- Added a 1-page Microsoft Word writing-sheet generator, extractor, and Confirm-gated MCP tool `essay_writing_sheet` (`create` writes `writing-sheet.docx` for typing or Microsoft Word Dictate with Mac deliverable mirroring and chat delivery; `import` extracts completed student prose into `student-outline/writing-sheet-draft.md`).
+- Wired runtime Voice Ceiling injection across Stages 5–8, extended student-outline heading and prose protection across Stages 3–8, added preserve-voice minimal editing rules at Stage 8, and updated Antigravity and student-chat guidance for scannable presentation, set-once Voice Profile onboarding, and the Stage 5 writing-sheet vs. first-draft choice.
+- Fixed narrative author-year scanning in `citations/writer_markers.py` to stay linear-time on drafts with many repeated bracketed years.
+
 ## 0.11.0 — 2026-12-12
 
 - Added Antigravity App macOS plugin attachment (`--attach-antigravity`), on-demand student skill (`skills/essay-writer/SKILL.md`), zero-GitHub single-paste onboarding (`docs/antigravity-setup.md` and `README.md`), and zero-terminal update support (`essay-writer --check-update` / `--update`, which automatically refreshes `~/.gemini/config/plugins/essay-writer` when installed).
