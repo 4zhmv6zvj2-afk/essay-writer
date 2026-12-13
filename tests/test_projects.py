@@ -1,5 +1,7 @@
 import json
+import os
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -680,3 +682,174 @@ def test_projects_and_intake_honour_state_lock(workspace, monkeypatch) -> None:
     assert filed["essay_id"] == f"{MODULE}-3"
     assert f"{MODULE}-2" in locked_ids
     assert f"{MODULE}-3" in locked_ids
+
+
+def test_continue_row_includes_writing_stage_title_and_updated_at(workspace) -> None:
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    seq_folder = sequence_dir(MODULE, 1)
+    tracking_dir = seq_folder / "tracking"
+    tracking_dir.mkdir(parents=True, exist_ok=True)
+    stage_path = tracking_dir / "stage.json"
+    stage_path.write_text(
+        json.dumps(
+            {
+                "current": "critical-review",
+                "saved": ["1", "2", "3", "annotated-bibliography"],
+                "closed": False,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (seq_folder / "draft.json").write_text(
+        json.dumps({"title": "Maritime Port Decarbonisation in Europe", "sections": []}) + "\n",
+        encoding="utf-8",
+    )
+
+    older = datetime(2026, 12, 12, 9, 30, 0, tzinfo=UTC).timestamp()
+    newer = datetime(2026, 12, 13, 12, 0, 0, tzinfo=UTC).timestamp()
+    os.utime(seq_folder / "state.json", (older, older))
+    os.utime(stage_path, (newer, newer))
+
+    row = essay_projects("continue")["rows"][0]
+    assert row["essay_id"] == f"{MODULE}-1"
+    assert "module" not in row
+    assert "version_id" not in row
+    assert row["version"] == 1
+    assert row["stage"] == "open"
+    assert row["writing_stage"] == "critical-review"
+    assert row["stage_title"] == "Critical review"
+    assert row["title"] == "Maritime Port Decarbonisation in Europe"
+    assert row["updated_at"] == "2026-12-13T12:00:00+00:00"
+    assert row["roll_forward_ask"] is True
+
+
+def test_continue_row_stage_title_neutral_and_genre_aware(workspace) -> None:
+    neutral_mod = "TST2022AA"
+    assert essay_sequence_new(neutral_mod, "preview")["ok"] is True
+    assert essay_sequence_new(neutral_mod, "save")["version_id"] == f"{neutral_mod}-1"
+    tracking = sequence_dir(neutral_mod, 1) / "tracking"
+    tracking.mkdir(parents=True, exist_ok=True)
+    (tracking / "stage.json").write_text(
+        json.dumps({"current": "3", "saved": ["1", "2"], "closed": False}) + "\n",
+        encoding="utf-8",
+    )
+
+    row = essay_projects("continue")["rows"][0]
+    assert row["writing_stage"] == "3"
+    assert row["stage_title"] == "Write the plan"
+    assert "title" not in row
+
+    (essay_dir(neutral_mod) / "brief.md").write_text(
+        "# Assignment Brief\nFormat: report\nTitle: Cold-Chain Resilience in Coastal Logistics\n",
+        encoding="utf-8",
+    )
+    report_row = essay_projects("continue")["rows"][0]
+    assert report_row["writing_stage"] == "3"
+    assert report_row["stage_title"] == "Write a report plan"
+    assert report_row["title"] == "Cold-Chain Resilience in Coastal Logistics"
+
+
+def test_continue_row_title_fallbacks_scrubbing_and_bounding(workspace) -> None:
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    seq_folder = sequence_dir(MODULE, 1)
+    state_path = seq_folder / "state.json"
+
+    # 1. brief.txt Title line (including markdown bold label) when draft/state have no title
+    brief_txt = essay_dir(MODULE) / "brief.txt"
+    brief_txt.write_text(
+        "Module Overview\n**Title:** *Green Ammonia Bunkering*\n", encoding="utf-8"
+    )
+    assert essay_projects("continue")["rows"][0]["title"] == "Green Ammonia Bunkering"
+    brief_txt.unlink()
+
+    # 2. brief.md heading fallback (skipping bare placeholder headings)
+    brief_md = essay_dir(MODULE) / "brief.md"
+    brief_md.write_text("# Assignment Brief\n## Port Electrification Strategy\n", encoding="utf-8")
+    assert essay_projects("continue")["rows"][0]["title"] == "Port Electrification Strategy"
+
+    # 3. state.json research topic wins over brief.md
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["research"]["summary"] = {"topic": "Container Terminal Automation"}
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert essay_projects("continue")["rows"][0]["title"] == "Container Terminal Automation"
+
+    # 4. draft.json title wins over state.json topic and brief.md, and is scrubbed & bounded
+    messy_title = (
+        "Maritime\tDecarbonisation\nStudy from /Users/student/private/notes.md "
+        "with EQR review " + ("analysis " * 20)
+    )
+    (seq_folder / "draft.json").write_text(
+        json.dumps({"title": messy_title, "sections": []}) + "\n",
+        encoding="utf-8",
+    )
+    scrubbed = essay_projects("continue")["rows"][0]["title"]
+    assert "\n" not in scrubbed
+    assert "\t" not in scrubbed
+    assert "/Users/student" not in scrubbed
+    assert "EQR" not in scrubbed
+    assert len(scrubbed) <= 120
+    assert scrubbed.startswith("Maritime Decarbonisation Study")
+
+    # 5. Placeholder or empty titles are omitted
+    brief_md.write_text("# Assignment Brief\n", encoding="utf-8")
+    state["research"]["summary"] = {"topic": "   "}
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    (seq_folder / "draft.json").write_text(
+        json.dumps({"title": "Draft", "sections": []}) + "\n",
+        encoding="utf-8",
+    )
+    assert "title" not in essay_projects("continue")["rows"][0]
+
+
+def test_continue_row_handles_corrupt_stage_and_draft_json_safely(workspace) -> None:
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    seq_folder = sequence_dir(MODULE, 1)
+    tracking = seq_folder / "tracking"
+    tracking.mkdir(parents=True, exist_ok=True)
+    stage_path = tracking / "stage.json"
+    (seq_folder / "draft.json").write_text("{not valid json", encoding="utf-8")
+
+    for bad_stage in ("{corrupt", "[]\n", json.dumps({"current": "unknown-stage"})):
+        stage_path.write_text(bad_stage, encoding="utf-8")
+        row = essay_projects("continue")["rows"][0]
+        assert row["essay_id"] == f"{MODULE}-1"
+        assert row["stage"] == "open"
+        assert "writing_stage" not in row
+        assert "stage_title" not in row
+        assert "title" not in row
+        assert "updated_at" in row
+
+    # Damaged state.json stays unreadable and does not attach progress metadata
+    (seq_folder / "state.json").write_text("{corrupt", encoding="utf-8")
+    damaged = essay_projects("continue")["rows"][0]
+    assert damaged["state"] == "unreadable"
+    assert "stage" not in damaged
+    assert "writing_stage" not in damaged
+    assert "stage_title" not in damaged
+    assert "title" not in damaged
+    assert "updated_at" not in damaged
+
+
+def test_continue_row_updated_at_picks_newest_state_or_tracking_mtime(workspace) -> None:
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    seq_folder = sequence_dir(MODULE, 1)
+    tracking = seq_folder / "tracking"
+    tracking.mkdir(parents=True, exist_ok=True)
+    stage_path = tracking / "stage.json"
+    stage_path.write_text(json.dumps({"current": "2"}) + "\n", encoding="utf-8")
+    note_path = tracking / "2.md"
+    note_path.write_text("# Stage 2\n", encoding="utf-8")
+
+    t1 = datetime(2026, 12, 10, 8, 0, 0, tzinfo=UTC).timestamp()
+    t2 = datetime(2026, 12, 11, 10, 15, 0, tzinfo=UTC).timestamp()
+    t3 = datetime(2026, 12, 12, 14, 45, 0, tzinfo=UTC).timestamp()
+    os.utime(seq_folder / "state.json", (t1, t1))
+    os.utime(stage_path, (t2, t2))
+    os.utime(note_path, (t3, t3))
+
+    assert essay_projects("continue")["rows"][0]["updated_at"] == "2026-12-12T14:45:00+00:00"
+
+    t4 = datetime(2026, 12, 13, 18, 0, 0, tzinfo=UTC).timestamp()
+    os.utime(seq_folder / "state.json", (t4, t4))
+    assert essay_projects("continue")["rows"][0]["updated_at"] == "2026-12-13T18:00:00+00:00"
