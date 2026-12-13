@@ -51,7 +51,8 @@ The where column is a file name. The test owns the codes.
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | known_paths.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | files.py |
 | files | action must be list, read, or page_image | refuse | Send action as list, read, or page_image. | files.py |
-| files | kind must be upload or brief | refuse | The reason sentence names the next step. | files.py |
+| files | kind must be upload, brief, or sequence | refuse | Ask for uploaded files, the assignment brief, or sequence files, then try again. | files.py |
+| files | sequence read needs a numbered sequence id, such as MOD1011AA-1 | refuse | Send a numbered essay ID such as MOD1011AA-1, then try again. | files.py |
 | files | read needs the file name inside this essay | refuse | The reason sentence names the next step. | files.py |
 | files | brief read only opens brief.md, brief.txt, or brief.docx | refuse | The reason sentence names the next step. | files.py |
 | files | that file is not in this essay | refuse | The reason sentence names the next step. | files.py |
