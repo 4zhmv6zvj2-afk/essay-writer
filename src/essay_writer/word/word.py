@@ -99,7 +99,6 @@ from essay_writer.word.validate import (
     inspect_pack,
     pack_assignment_text,
     pack_identity,
-    research_index,
 )
 from essay_writer.word.word_log import (
     log_word_docx_written,
@@ -132,7 +131,12 @@ from essay_writer.workspace.paths import (
     sequence_write_error,
     work_dir,
 )
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import (
+    guard_damaged_records,
+    load_state,
+    research_index,
+    save_state,
+)
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType

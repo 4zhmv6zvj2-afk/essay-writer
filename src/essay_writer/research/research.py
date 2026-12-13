@@ -10,12 +10,12 @@ from typing import Any
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import ask_content_words, ask_word_in_text
 from essay_writer.citations.annotation_prose import annotation_notes, review_markdowns
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.not_in_sources import (
-    _lookup_kept,
     check_claims,
     gather_sources,
     load_text_for,
-    read_gathered_text,
+    lookup_kept,
 )
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
@@ -149,11 +149,11 @@ def _reconcile_verified_lookup_sources(
             reconciled.append(raw)
             continue
         locator_key = locator.strip().replace("\\", "/")
-        lookup_kept = _lookup_kept(essay_id, locator)
+        remembered_lookup = lookup_kept(essay_id, locator)
         abstract_kept = abstract_lookup_fields(essay_id, locator_key)
         raw_doi = raw.get("doi")
         raw_doi_text = raw_doi.strip() if isinstance(raw_doi, str) and raw_doi.strip() else None
-        remembered_doi = lookup_kept.get("doi") or abstract_kept.get("doi")
+        remembered_doi = remembered_lookup.get("doi") or abstract_kept.get("doi")
         doi_conflict = bool(
             raw_doi_text
             and remembered_doi
@@ -162,7 +162,7 @@ def _reconcile_verified_lookup_sources(
         if doi_conflict:
             reconciled.append(raw)
             continue
-        remembered_title = lookup_kept.get("title") or abstract_kept.get("title")
+        remembered_title = remembered_lookup.get("title") or abstract_kept.get("title")
         if remembered_title is None and raw_doi_text:
             remembered_title = _doi_lookup_title(essay_id, raw_doi_text, locator_key)
         if (

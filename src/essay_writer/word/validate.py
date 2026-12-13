@@ -42,29 +42,18 @@ from essay_writer.workspace.fingerprint import digest
 from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import module_code, sequence_write_error
 from essay_writer.workspace.paths import work_dir as _work_dir
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import (
+    guard_damaged_records,
+    load_state,
+    research_index,
+    save_state,
+)
 
 TOOL = "essay_draft_validate"
 
 
 def pack_identity(essay_id: str, pack: dict[str, Any]) -> str:
     return digest({"essay_id": essay_id, "pack": pack})
-
-
-def research_index(
-    state: dict[str, Any],
-) -> tuple[dict[str, dict[str, Any]], dict[str, str | None]]:
-    allowed: dict[str, dict[str, Any]] = {}
-    digests: dict[str, str | None] = {"summary": None, "full": None}
-    for depth in ("summary", "full"):
-        record = (state.get("research") or {}).get(depth)
-        if not isinstance(record, dict):
-            continue
-        digests[depth] = record.get("digest")
-        for source in record.get("sources") or []:
-            if isinstance(source, dict) and source.get("locator"):
-                allowed[source["locator"]] = source
-    return allowed, digests
 
 
 def _body_text(sections: list[dict[str, str]]) -> str:

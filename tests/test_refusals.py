@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.citations.cite_open import _record_blank_pages
+from essay_writer.citations.cite_open import open_for_citation
 from essay_writer.diagnostics.incident import incident_path, note
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.word.docx_primitives import WORD_TITLE_SPARE, document_title
@@ -207,8 +207,19 @@ def test_an_unwritten_gap_keeps_the_pages(workspace, monkeypatch) -> None:
 
     monkeypatch.setattr("essay_writer.citations.cite_open.record_read_gaps", fail)
     paper = workspace / "paper.pdf"
-    fresh = _record_blank_pages(paper, ["", "kept"], [])
-    assert fresh and fresh[0]["part"] == 1
+    paper.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n"
+        b"4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n"
+        b"5 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>\nendobj\n"
+        b"6 0 obj\n<< /Length 26 >>\nstream\nBT /F1 12 Tf (kept) Tj ET\nendstream\nendobj\n"
+        b"%%EOF\n"
+    )
+    opened = open_for_citation(paper)
+    assert "kept" in opened.text
+    assert opened.unquoted is True
     codes = [
         json.loads(line)["code"]
         for line in incident_path().read_text(encoding="utf-8").splitlines()

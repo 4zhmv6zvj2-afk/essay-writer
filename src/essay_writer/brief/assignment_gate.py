@@ -649,7 +649,7 @@ def percentage_weights_only(essay_id: str) -> bool:
 
 
 def _read(path, essay_id: str | None = None) -> str:
-    from essay_writer.citations.not_in_sources import read_gathered_text
+    from essay_writer.citations.cite_open import read_gathered_text
 
     try:
         return read_gathered_text(path, essay_id)

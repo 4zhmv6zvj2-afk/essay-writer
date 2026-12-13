@@ -9,11 +9,11 @@ from pathlib import Path
 from helpers import CLARIFY_OPEN, TOPIC, open_sequence, store_confirmed_question, write_upload
 
 from essay_writer.citations import cite_open
-from essay_writer.citations.not_in_sources import (
+from essay_writer.citations.cite_open import (
     cached_pdf_text_path,
-    gather_source,
     read_gathered_text,
 )
+from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.research import essay_research_full
 from essay_writer.word.gates import unquoted_exact
 from essay_writer.workspace.files import essay_originals
@@ -91,14 +91,14 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     write_upload(workspace, essay_id=module, name="notes.md", text="Plain markdown note.\n")
 
     calls = 0
-    real_page_texts = cite_open._page_texts
+    real_extract_pages = cite_open.extract_pdf_pages
 
-    def counting_page_texts(data: bytes) -> list[str]:
+    def counting_extract_pages(data: bytes) -> list[str]:
         nonlocal calls
         calls += 1
-        return real_page_texts(data)
+        return real_extract_pages(data)
 
-    monkeypatch.setattr(cite_open, "_page_texts", counting_page_texts)
+    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract_pages)
 
     cached = cached_pdf_text_path(seq, pdf_path)
     assert cached is not None
@@ -127,8 +127,12 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     assert cached_pdf_text_path(seq, pdf_path) == expected_path
     assert calls == 1
     assert first_sentence in unquoted_exact(first_sentence, [plain_text])
-    assert plain_text == cite_open.open_for_citation(pdf_path, seq).text
-    assert calls == 2
+    opened = cite_open.open_for_citation(pdf_path, seq)
+    assert plain_text == opened.text
+    assert opened.printed_pages == ("32", "33")
+    assert opened.year == "2020"
+    assert opened.unquoted is False
+    assert calls == 1
 
     # essay_files surfaces a safe relative extracted_text path for PDFs on sequences only.
     listed = essay_originals(seq, "list")
@@ -144,7 +148,7 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     assert "/Users/" not in pdf_item["extracted_text"]
     assert "/Volumes/" not in pdf_item["extracted_text"]
     assert "extracted_text" not in uploads_by_name["notes.md"]
-    assert calls == 2
+    assert calls == 1
 
     # Bare module listing does not write work-dir caches or leak host paths.
     module_list = essay_originals(module, "list")
@@ -162,7 +166,7 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     )
     refreshed = cached_pdf_text_path(seq, pdf_path)
     assert refreshed == expected_path
-    assert calls == 3
+    assert calls == 2
     refreshed_text = refreshed.read_text(encoding="utf-8")
     assert "--- Page 1 ---" in refreshed_text
     assert "Updated throughput measurement." in refreshed_text
@@ -171,7 +175,137 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     assert "--- Page 1 ---" not in refreshed_plain
     assert "Updated throughput measurement." in refreshed_plain
     assert "Regional rerouting raises freight costs." not in refreshed_plain
+    assert cite_open.open_for_citation(pdf_path, seq).text == refreshed_plain
+    assert calls == 2
+
+
+def test_open_for_citation_reuses_cache_and_invalidates_on_gaps_or_pdf_change(
+    workspace, monkeypatch
+):
+    module = "CAC1002AA"
+    seq = open_sequence(module)
+    marker = "MASKED-TAIL-SEGMENT"
+    pdf_path = _write_pdf(
+        workspace,
+        module,
+        "masked.pdf",
+        [
+            f"Smith, J. (2023) Corridor throughput\nVisible body line.\n{marker}\n12",
+            "Second page body.\n13",
+        ],
+    )
+    trailing_blank_path = _write_pdf(
+        workspace,
+        module,
+        "trailing-blank.pdf",
+        [
+            "Jones, K. (2021) Trailing scan\nReadable first page.\n4",
+            "",
+        ],
+    )
+    leading_blank_path = _write_pdf(
+        workspace,
+        module,
+        "leading-blank.pdf",
+        [
+            "",
+            "Lee, C. (2019) Second page cite\nReadable second page.\n9",
+        ],
+    )
+
+    calls = 0
+    real_extract_pages = cite_open.extract_pdf_pages
+
+    def counting_extract_pages(data: bytes) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return real_extract_pages(data)
+
+    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract_pages)
+
+    # First open populates extracted-text/ cache; second open and read_gathered_text hit cache.
+    first = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 1
+    assert marker in first.text
+    assert first.unquoted is False
+    assert first.year == "2023"
+    assert first.printed_pages == ("12", "13")
+    assert (work_dir(seq) / "extracted-text" / "masked.txt").is_file()
+
+    second = cite_open.open_for_citation(pdf_path, seq)
+    assert second == first
+    assert read_gathered_text(pdf_path, seq) == first.text
+    assert calls == 1
+
+    # Adding a byte-mask gap in pdf-read-gaps.json invalidates the cache automatically.
+    raw_bytes = pdf_path.read_bytes()
+    offset = raw_bytes.find(marker.encode("ascii"))
+    assert offset > 0
+    gaps_path = cite_open.record_read_gaps(
+        pdf_path.parent,
+        [
+            {
+                "source": "masked.pdf",
+                "part": 2,
+                "reason": "read past 20MB is not a separate readable PDF",
+                "bytes_on_machine": True,
+                "offset": offset,
+                "length": len(marker),
+            }
+        ],
+    )
+    assert gaps_path is not None
+
+    masked = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 2
+    assert "Visible body line." in masked.text
+    assert marker not in masked.text
+    assert masked.unquoted is True
+    assert cite_open.open_for_citation(pdf_path, seq) == masked
+    assert read_gathered_text(pdf_path, seq) == masked.text
+    assert calls == 2
+
+    # Removing pdf-read-gaps.json invalidates the cache again and restores full text.
+    gaps_path.unlink()
+    restored = cite_open.open_for_citation(pdf_path, seq)
     assert calls == 3
+    assert restored == first
+    assert calls == 3
+
+    # Updating PDF bytes invalidates the cache for open_for_citation.
+    pdf_path.write_bytes(
+        _pdf_pages(
+            [
+                "Smith, J. (2024) Corridor throughput\nRevised measurement.\n22",
+            ]
+        )
+    )
+    updated = cite_open.open_for_citation(pdf_path, seq)
+    assert calls == 4
+    assert "Revised measurement." in updated.text
+    assert updated.year == "2024"
+    assert updated.printed_pages == ("22",)
+    assert cite_open.open_for_citation(pdf_path, seq) == updated
+    assert calls == 4
+
+    # Blank pages (trailing or leading) preserve unquoted=True and first_page year on cache hits.
+    t_first = cite_open.open_for_citation(trailing_blank_path, seq)
+    assert calls == 5
+    assert t_first.unquoted is True
+    assert t_first.year == "2021"
+    assert t_first.printed_pages == ("4",)
+    t_second = cite_open.open_for_citation(trailing_blank_path, seq)
+    assert t_second == t_first
+    assert calls == 5
+
+    l_first = cite_open.open_for_citation(leading_blank_path, seq)
+    assert calls == 6
+    assert l_first.unquoted is True
+    assert l_first.year is None
+    assert l_first.printed_pages == ("9",)
+    l_second = cite_open.open_for_citation(leading_blank_path, seq)
+    assert l_second == l_first
+    assert calls == 6
 
 
 # ---------------------------------------------------------------- 2. Author reconciliation

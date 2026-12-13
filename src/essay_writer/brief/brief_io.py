@@ -59,8 +59,8 @@ def module_brief_text(essay_id: str) -> str:
 
 def _read_module_brief(essay_id: str) -> str:
     # Lazy import keeps setup/debug_log/diary free of a top-level load path into
-    # not_in_sources -> resolvers/safe_url.
-    from essay_writer.citations.not_in_sources import read_gathered_text
+    # cite_open/pypdfium2.
+    from essay_writer.citations.cite_open import read_gathered_text
 
     folder = essay_dir(essay_id)
     if not folder.is_dir():

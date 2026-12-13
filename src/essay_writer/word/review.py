@@ -36,7 +36,7 @@ from essay_writer.brief.cover_spec import (
     cover_stored_title,
     title_page_cover_lines,
 )
-from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import has_markers
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
