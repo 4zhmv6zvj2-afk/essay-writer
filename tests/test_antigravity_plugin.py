@@ -172,6 +172,8 @@ def test_render_plugin_rules_covers_daily_student_ux_flows():
 
     # 5b. Stage 5 auto-save exception.
     assert "stage 5" in lowered and "no confirm card" in lowered
+    assert "without skipping any confirm gate or auto-saving:" not in lowered
+    assert "stage 5's preview-save exception" in lowered
 
     # 6. 1-click Stage 10 finish card.
     assert "stage 10" in lowered
