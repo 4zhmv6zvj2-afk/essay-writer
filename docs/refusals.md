@@ -37,9 +37,9 @@ The where column is a file name. The test owns the codes.
 | intake | (built at the tool) | refuse | The reason sentence names the next step. | intake.py |
 | intake | This is a photo, not a Word draft. Name the module and I'll file the words for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | intake.py |
-| intake | Say whether this is a new module or a new version from the edited file onto a module you already have. | refuse | The reason sentence names the next step. | intake.py |
+| intake | Say whether this is a new module or a roll-forward onto a module you already have. | refuse | Choose either a new module or a roll-forward onto an existing module, then try again. | intake.py |
 | intake | create is yes or no. | refuse | Send create as yes or no. | intake.py |
-| intake | new version from the edited file is yes or no. | refuse | Send new version from the edited file as yes or no. | intake.py |
+| intake | rollForward is yes or no. | refuse | Send rollForward as yes or no. | intake.py |
 | intake | Name the module. I roll this forward onto that module's next sequence. | refuse | The reason sentence names the next step. | intake.py |
 | intake | That file isn't a Word draft, so I can't roll it forward. Name the module if you want it filed for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | intake | Name the module code for the new essay, such as MOD1008AA. | refuse | The reason sentence names the next step. | intake.py |
@@ -65,7 +65,7 @@ The where column is a file name. The test owns the codes.
 | delete | Choose where to delete: essay workspace only, copies on your computer only, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | projects | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
-| projects | view must be continue, new version from the edited file, archive, delete, or unarchive. | refuse | Send view as continue, new version from the edited file, archive, delete, or unarchive. | projects.py |
+| projects | view must be continue, roll-forward, archive, delete, or unarchive. | refuse | Send view as continue, roll-forward, archive, delete, or unarchive. | projects.py |
 | archive | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | unarchive | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name each Word file or zip on your computer as a path. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
@@ -84,7 +84,7 @@ The where column is a file name. The test owns the codes.
 | delete | The confirm did not say the files on your computer will be removed. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | confirm-card | That card does not match this list. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
 | version | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
-| projects | Name the module code for new version from the edited file. | refuse | The reason sentence names the next step. | projects.py |
+| projects | Name the module code for roll-forward. | refuse | Give the module code you want to roll forward, then try again. | projects.py |
 | delete | That file changed after the draft, or this computer can no longer see it. Nothing was removed. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name the sequence id, such as MOD1004AA-2. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name a sequence of this module, such as MOD1004AA-2. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
@@ -101,7 +101,7 @@ The where column is a file name. The test owns the codes.
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | topic | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | preview | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
-| industry | industry must be an object when it is sent. It is not evidence. | refuse | The reason sentence names the next step. | research.py |
+| industry | Industry was not sent in a form I can read. It is not evidence. | refuse | Send industry in a form I can read, or leave it off. | research.py |
 | exclude | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | clarify | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | packs | Reference sets must be a list of local reference set names. Do not invent one. | refuse | Send the local reference set names. | research.py |
@@ -111,7 +111,7 @@ The where column is a file name. The test owns the codes.
 | packs | (built at the tool) | refuse | Choose a local reference set that already exists for this essay, then try again. | research.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
-| review | independent review stage is 6 (first Word) or 9 (final Word). | refuse | Send stage 6 or stage 9. | review.py |
+| review | The independent review stage is 6 (first Word) or 9 (final Word). | refuse | Send stage 6 or stage 9. | review.py |
 | review | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | review | The saved Word file could not be opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The finished Word file is saved and was not opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
@@ -119,7 +119,7 @@ The where column is a file name. The test owns the codes.
 | review | Only a draft that answers the assignment question can pass this check. Nothing was recorded. | refuse | Revise the draft so it directly answers the assignment question, then run the independent review again. | review.py |
 | review | The opened Word file has no citations. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved draft is not intact. Ask me to show this step again. | refuse | The reason sentence names the next step. | review.py |
-| review | The saved first draft is not intact. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
+| review | The saved draft is not intact. Ask me to show this step again. | refuse | Save an intact first draft first, then ask me to show this review step again. | review.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | revise.py |
 | revise | message says what to change. I do not invent the revision. | refuse | The reason sentence names the next step. | revise.py |
 | revise | Nothing is confirmed yet. Confirm research, or Word, before revise. | refuse | The reason sentence names the next step. | revise.py |
@@ -138,7 +138,7 @@ The where column is a file name. The test owns the codes.
 | setup | This computer has no cloud workspace. Name both app_path and kb1_path to save on this computer. Documents is not used, and it is not labelled as the cloud computer. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Give both app_path and kb1_path, or omit both to use the cloud computer. | refuse | The reason sentence names the next step. | setup.py |
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | setup.py |
-| setup | Could not create the folders. Allow file access, then call essay_setup again. | refuse | The reason sentence names the next step. | setup.py |
+| setup | Could not create the folders. Allow file access, then try setup again. | refuse | Allow file access, then try setup again. | setup.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | copy.py |
 | draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | copy.py |
 | copy | That id has characters the saved copy will not store. | refuse | Use an id this saved copy can store. | copy.py |
@@ -167,7 +167,7 @@ The where column is a file name. The test owns the codes.
 | word-band | This first draft is not inside the brief's word band. Change the draft so it fits the brief, then save again. | refuse | The reason sentence names the next step. | stage_run.py |
 | pointer | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
-| stage | The last stage is already saved. This tool does not submit. | refuse | The reason sentence names the next step. | stage_run.py |
+| stage | The last stage is already saved. Ask me to show the finished step. This tool does not submit. | refuse | Ask me to show the finished step, or start a new sequence. | stage_run.py |
 | stage | Save the plan note first. The first draft waits until that save. | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | Save the plan again before the first draft. The earlier kept decision changed. | refuse | The reason sentence names the next step. | stage_run.py |
 | word | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |

@@ -124,9 +124,9 @@ def test_stage_files_do_not_inline_a_shared_stage_rule():
             assert section not in body, (stage, key)
 
 
-def test_precedence_names_brief_then_rubric_then_the_shared_rules():
-    assert "the brief comes first" in PRECEDENCE
-    assert "rubric or mark scheme" in PRECEDENCE
+def test_precedence_names_mark_scheme_then_brief_then_the_shared_rules():
+    assert "mark scheme or rubric comes first" in PRECEDENCE
+    assert "then the brief" in PRECEDENCE
     assert "these shared rules" in PRECEDENCE
 
 

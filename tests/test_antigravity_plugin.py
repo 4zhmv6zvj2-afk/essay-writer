@@ -102,7 +102,10 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "inherit" in lowered
     assert "essay_files" in rules
     assert "essay_gates" in rules
-    assert "essay_copy_open" in rules
+    assert "essay_projects" in rules
+    assert 'essay_voice_profile(action="read")' in rules
+    assert "essay_copy_open" not in rules
+    assert "essay_stage(read)" not in rules
     assert "essay_research_full" in rules
     assert "essay_draft_validate" in rules
     assert "failed_gates" in rules
@@ -154,15 +157,21 @@ def test_render_plugin_rules_covers_daily_student_ux_flows():
 
     # 4. Stage 4a paywall choice card.
     assert "stage 4a" in lowered
+    assert "download leftovers first" in lowered
+    assert "essay_download_remaining" in rules
     assert "university library" in lowered
     assert "open-access" in lowered
     assert "clickable" in lowered and "link" in lowered
 
     # 5. Guided resume across chats.
-    assert "essay_projects" in rules
-    assert "essay_gates" in rules
+    assert 'essay_projects(view="continue")' in rules
+    assert "essay_health" in rules
+    assert "essay_gates(essay_id=" in rules
     assert "essay_version_new" in rules
     assert "switch" in lowered and "fresh version" in lowered
+
+    # 5b. Stage 5 auto-save exception.
+    assert "stage 5" in lowered and "no confirm card" in lowered
 
     # 6. 1-click Stage 10 finish card.
     assert "stage 10" in lowered
@@ -238,6 +247,7 @@ def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering
         assert "argumentative tension" in lowered
         assert "never by word count" in lowered
         assert "student-outline.md" in content
+        assert "student-outline/" in content
         assert "reflective diar" in lowered and "descriptive report" in lowered
         assert "advocate" in lowered
         assert "challenger" in lowered

@@ -214,7 +214,7 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - Cite saved sources with source markers only, using the short ids from `sources.json` shown as `S3 · Author (Year) · N authors · what it supports · printed pages`. Write `[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3` when the author is the subject.
 - Do not type author-year citations in the draft and do not supply a reference list or reference lines. If author-year text or a reference line is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
 - Cite only a saved source id on `sources.json`, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
-- Opposing views only from gathered material. Do not invent sources. Approve the draft before treating it as locked for Word.
+- Opposing views only from gathered material. Do not invent sources. Stage 5 saves on preview and starts Stage 6 (no Confirm card); validate and confirm before Word export.
 - Do not write an independent re-review or mark your own essay passed. Only the separate reviewer records a pass.
 - Chat for this step stays quiet.
 - Do not paste this checklist into the chat.
@@ -318,7 +318,7 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 **Guideline:** Academic skills, Editing your writing, plus the helper the brief picked.
 
 **Stage checklist:**
-- Clarity: say the idea outright. Do not leave it to assumed knowledge. Tone is formal, objective, and evidence-based, and it keeps the commitment the writer means. Academic style is the list in docs/academic-writing-helpers.md.
+- Clarity: say the idea outright. Do not leave it to assumed knowledge. Tone is formal, objective, and evidence-based on essays and reports while keeping the voice the brief names (including first-person reflective voice on a diary), and it keeps the commitment the writer means. Academic style is the list in docs/academic-writing-helpers.md.
 - Paragraphs are in a logical order. Transitions vary. Grammar, spelling, tense, and punctuation are clean. No biased language.
 - Preserve the student's voice and saved voice ceiling: make minimal targeted fixes for genuine grammar or clarity slips, citations, unsupported claims, and word-band fit without upgrading vocabulary or rewriting readable student sentences.
 - Do not invent a word budget.

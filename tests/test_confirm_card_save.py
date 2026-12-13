@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
 MID_BUILD_STATUS_SHA = "b37284590d2242071598a47b8a34fc5478a72943c18e6b6860a00d93cc77eead"
-TIP_SHEET_SHA = "41bf6696fce85f859c33149e87fa23ae15d1c7dff9b383358d429e627ed66a12"
+TIP_SHEET_SHA = "dd14ec0806d5b639f5ba38687220c46e4e3321381f056c8087333cd2729fe206"
 
 
 def _through(seq: str, stop: str) -> None:

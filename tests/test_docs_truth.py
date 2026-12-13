@@ -434,3 +434,37 @@ def test_threat_model_records_n9_plugin_ux_tradeoff() -> None:
     threat_model = (ROOT / "THREAT-MODEL.md").read_text(encoding="utf-8")
     assert "- N9 " in threat_model
     assert "essay-reviewer" in threat_model
+
+
+def test_workflow_stage6_vs_stage9_top_band_mid_status_and_tools_schema() -> None:
+    """Workflow docs, mid-status, and tools.json agree with live stage/schema behavior."""
+    import json
+
+    for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
+        wf = _read(rel)
+        stage6_line = next(line for line in wf.splitlines() if "**Stage 6 review:**" in line)
+        stage9_line = next(line for line in wf.splitlines() if "**Stage 9 review:**" in line)
+        assert "does not mark top-band mark-scheme rows" in stage6_line, rel
+        assert "Stage 9 marks that row at the top band" in stage9_line, rel
+        assert "omitting `critical_reviews` when Stage 4b notes are already saved on disk" in wf, (
+            rel
+        )
+
+    mid_status = _read("src/essay_writer/runtime/mid-status.md")
+    assert mid_status == _read("docs/templates/mid-status.md")
+    draft_section = mid_status.split("## draft", 1)[1].split("## quality", 1)[0]
+    assert "Open the Confirm card" not in draft_section
+
+    tools_data = json.loads(_read("src/essay_writer/prompts/chat/tools.json"))
+    by_tool = {entry["tool"]: entry for entry in tools_data}
+    render_word = by_tool["essay_draft_render_word"]
+    assert "stage" in render_word["requires"]
+    assert "stage" not in render_word.get("optional", [])
+
+    voice_desc = by_tool["essay_voice_profile"]["description"]
+    for token in ("mode", "preset", "sample", "esl_plain", "standard"):
+        assert token in voice_desc, token
+
+    sheet_desc = by_tool["essay_writing_sheet"]["description"]
+    for token in ("create", "title", "sections", "heading"):
+        assert token in sheet_desc, token

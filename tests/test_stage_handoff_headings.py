@@ -132,7 +132,7 @@ def test_stage_rules_briefing_hoists_standing_stops_once_and_keeps_headings() ->
             next_title = stage_title(STAGE_ORDER[index + 1])
             end = briefing.index(f"{next_title}. Tracking file:")
         else:
-            end = briefing.index("Independent review. Apply these rules.")
+            end = briefing.index("Independent review. Runs on the separate essay-reviewer server")
         section = briefing[start:end]
         assert _headings_in(section) == _expected_headings(stage, for_briefing=True), stage
 
