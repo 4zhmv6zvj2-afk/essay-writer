@@ -809,3 +809,42 @@ def test_apply_update_reports_antigravity_plugin_refresh_success_and_failure(
     assert fail_body["environment_changed"] is True
     assert fail_body["rolled_back"] is False
     assert fail_body["antigravity_plugin"] == {"ok": False, "reason": "disk full"}
+
+
+def test_release_tar_safe_extract_enforces_member_and_byte_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    many_tar = tmp_path / "many.tar.gz"
+    with tarfile.open(many_tar, "w:gz") as bundle:
+        for i in range(6):
+            data = b"ok"
+            info = tarfile.TarInfo(f"essay_writer-9.9.9/f{i}.txt")
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+
+    monkeypatch.setattr(update, "MAX_ARCHIVE_MEMBERS", 5)
+    out_many = tmp_path / "out-many"
+    out_many.mkdir()
+    with pytest.raises(update.UpdateError, match="too many"):
+        with tarfile.open(many_tar, "r:gz") as bundle:
+            update._safe_extract(bundle, out_many)
+    assert list(out_many.iterdir()) == []
+
+    big_tar = tmp_path / "big.tar.gz"
+    with tarfile.open(big_tar, "w:gz") as bundle:
+        for name in ("a.txt", "b.txt"):
+            data = b"x" * 20
+            info = tarfile.TarInfo(f"essay_writer-9.9.9/{name}")
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+
+    monkeypatch.setattr(update, "MAX_ARCHIVE_MEMBERS", 100)
+    monkeypatch.setattr(update, "MAX_ARCHIVE_UNPACKED_BYTES", 32)
+    out_big = tmp_path / "out-big"
+    out_big.mkdir()
+    with pytest.raises(update.UpdateError, match="size"):
+        with tarfile.open(big_tar, "r:gz") as bundle:
+            update._safe_extract(bundle, out_big)
+    assert list(out_big.iterdir()) == []

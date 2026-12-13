@@ -24,6 +24,7 @@ import errno
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -42,7 +43,9 @@ MAX_REDIRECTS = 3
 MAX_URL_LENGTH = 4096
 DEFAULT_TIMEOUT = 20.0
 READ_ATTEMPTS = 3
+MAX_RETRY_AFTER = 5.0
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 TIMEOUT_COPY = "The look-up timed out. Try this look-up again."
 RATE_COPY = "The look-up is busy. Try this look-up again."
 SERVER_COPY = "The look-up service failed. Try this look-up again."
@@ -243,6 +246,7 @@ def _public_address(
         address.is_private
         or address.is_loopback
         or address.is_link_local
+        or (isinstance(address, ipaddress.IPv6Address) and address.is_site_local)
         or address.is_reserved
         or address.is_multicast
         or address.is_unspecified
@@ -268,7 +272,7 @@ def _pause(clock: Clock, attempt: int) -> None:
 
 def _retryable(exc: BaseException) -> bool:
     """True for a timeout, a DNS error, or a dropped connection. A refusal is not."""
-    if isinstance(exc, Refused):
+    if isinstance(exc, (Refused, ssl.SSLCertVerificationError)):
         return False
     if isinstance(exc, (TimeoutError, socket.timeout, socket.gaierror, http.client.HTTPException)):
         return True
@@ -404,7 +408,11 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             target = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
         except ValueError:
             raise BlockedURL("the redirect target could not be parsed") from None
-        if target.scheme.casefold() != base.scheme.casefold():
+        base_scheme = base.scheme.casefold()
+        target_scheme = target.scheme.casefold()
+        if target_scheme != base_scheme and not (
+            base_scheme == "http" and target_scheme == "https"
+        ):
             raise BlockedURL("a cross-scheme redirect is not allowed")
         clean, addresses = _checked_url(urllib.parse.urlunsplit(target))
         new = super().redirect_request(req, fp, code, msg, headers, clean)
@@ -683,14 +691,19 @@ class _PinningHTTPSHandler(urllib.request.HTTPSHandler):
 
 
 def _opener() -> urllib.request.OpenerDirector:
-    """One private opener with the guarded redirect handler. Tests patch this."""
+    """One private opener with only HTTP/HTTPS pinning handlers and no proxy/file/ftp/data."""
     global _DEFAULT_OPENER
     if _DEFAULT_OPENER is None:
-        _DEFAULT_OPENER = urllib.request.build_opener(
+        opener = urllib.request.OpenerDirector()
+        for handler in (
             _GuardedRedirectHandler(),
             _PinningHTTPHandler(),
             _PinningHTTPSHandler(context=_ssl_context()),
-        )
+            urllib.request.HTTPDefaultErrorHandler(),
+            urllib.request.HTTPErrorProcessor(),
+        ):
+            opener.add_handler(handler)
+        _DEFAULT_OPENER = opener
     return _DEFAULT_OPENER
 
 
@@ -780,8 +793,44 @@ def _close(raw: Any) -> None:
             pass
 
 
+def _validate_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    """Validate HTTP request header names and values without echoing invalid values."""
+    if not headers:
+        return {}
+    cleaned: dict[str, str] = {}
+    for name, value in headers.items():
+        if not isinstance(name, str) or not _HEADER_NAME_RE.fullmatch(name):
+            raise BlockedURL("invalid request header")
+        if not isinstance(value, str) or any(ord(ch) < 32 or ord(ch) >= 127 for ch in value):
+            raise BlockedURL("invalid request header")
+        cleaned[name] = value
+    return cleaned
+
+
+def _retry_after_seconds(headers: Any) -> float | None:
+    """Parse a numeric Retry-After header and cap it to MAX_RETRY_AFTER."""
+    raw = _header(headers, "Retry-After")
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        delay = float(stripped)
+    except ValueError:
+        return None
+    if not math.isfinite(delay) or delay < 0.0:
+        return None
+    return min(delay, MAX_RETRY_AFTER)
+
+
 def _status_action(
-    status: int, attempt: int, attempts: int, timer: Clock, body: Any
+    status: int,
+    attempt: int,
+    attempts: int,
+    timer: Clock,
+    body: Any,
+    headers: Any = None,
 ) -> Literal["retry", "gave_up", "keep"]:
     """Close and classify one retryable HTTP status. Other statuses stay open."""
     if status not in _RETRY_STATUSES:
@@ -789,7 +838,11 @@ def _status_action(
     _close(body)
     if attempt + 1 < attempts:
         _note_read("read-retry", disposition="retry")
-        _pause(timer, attempt)
+        delay = _retry_after_seconds(headers) if status in {429, 503} else None
+        if delay is not None:
+            timer.sleep(delay)
+        else:
+            _pause(timer, attempt)
         return "retry"
     _note_read("read-fallback", disposition="fallback")
     return "gave_up"
@@ -831,11 +884,15 @@ def open_url(
     read_budget = max(60.0, float(read) * 6.0)
     error_budget = max(30.0, float(read) * 2.0)
     clean, addresses = _checked_url(url, timer)
-    request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
-        clean,
-        headers=dict(headers or {}),
-        method=verb,
-    )
+    safe_headers = _validate_headers(headers)
+    try:
+        request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
+            clean,
+            headers=safe_headers,
+            method=verb,
+        )
+    except ValueError:
+        raise BlockedURL("invalid request header") from None
     request._safe_url_addresses = addresses  # type: ignore[attr-defined]
     request._connect_timeout = connect  # type: ignore[attr-defined]
     request._read_timeout = read  # type: ignore[attr-defined]
@@ -845,6 +902,8 @@ def open_url(
         try:
             try:
                 raw = opener(request, connect)
+            except ValueError:
+                raise BlockedURL("invalid request header") from None
             except urllib.error.HTTPError as exc:
                 status = int(exc.code or 0)
                 if status == 429:
@@ -853,13 +912,13 @@ def open_url(
                     )
                     if is_quota_cap_body(error_body):
                         return Response(status, exc.headers, error_body)
-                    action = _status_action(status, attempt, attempts, timer, exc)
+                    action = _status_action(status, attempt, attempts, timer, exc, exc.headers)
                     if action == "retry":
                         continue
                     if action == "gave_up":
                         raise GaveUp(_status_copy(status)) from None
                     return Response(status, exc.headers, error_body)
-                action = _status_action(status, attempt, attempts, timer, exc)
+                action = _status_action(status, attempt, attempts, timer, exc, exc.headers)
                 if action == "retry":
                     continue
                 if action == "gave_up":
@@ -871,14 +930,14 @@ def open_url(
                 )
             status = int(getattr(raw, "status", 200) or 200)
             last_status = status
+            response_headers = getattr(raw, "headers", None)
             if status == 429:
-                response_headers = getattr(raw, "headers", None)
                 body = _read_capped(
                     raw, response_headers, max_bytes, clock=timer, read_budget=error_budget
                 )
                 if is_quota_cap_body(body):
                     return Response(status, response_headers, body)
-                action = _status_action(status, attempt, attempts, timer, raw)
+                action = _status_action(status, attempt, attempts, timer, raw, response_headers)
                 if action == "retry":
                     raw = None
                     continue
@@ -886,14 +945,13 @@ def open_url(
                     raw = None
                     raise GaveUp(_status_copy(status)) from None
                 return Response(status, response_headers, body)
-            action = _status_action(status, attempt, attempts, timer, raw)
+            action = _status_action(status, attempt, attempts, timer, raw, response_headers)
             if action == "retry":
                 raw = None
                 continue
             if action == "gave_up":
                 raw = None
                 raise GaveUp(_status_copy(status)) from None
-            response_headers = getattr(raw, "headers", None)
             body = _read_capped(
                 raw, response_headers, max_bytes, clock=timer, read_budget=read_budget
             )

@@ -45,6 +45,9 @@ RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
 # explain it, and so the wording lives in one place.
 UPLOAD_CHECKSUM_OMITTED = "SHA256SUMS (no entry for this zip)"
 MAX_GROK_INSTALLER_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_MEMBERS = 2000
+MAX_UPLOAD_BYTES = 128 * 1024 * 1024
+_EXTRACT_CHUNK_BYTES = 64 * 1024
 # Grok Build CLI install. Consent (--install-grok / env) authorises the download
 # only. The URL is downloaded to a file and hashed; nothing runs until the
 # operator also supplies the expected SHA-256 (--grok-sha256 / env). A match
@@ -81,18 +84,36 @@ def _member_target(dest: Path, name: str) -> Path:
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
+    infos = archive.infolist()
+    if len(infos) > MAX_UPLOAD_MEMBERS:
+        raise ValueError("upload archive has too many entries")
     planned: list[tuple[zipfile.ZipInfo, Path]] = []
     root = dest.resolve()
-    for info in archive.infolist():
+    declared_bytes = 0
+    for info in infos:
         filename = info.filename
         if not filename or filename.endswith("/"):
             continue
         if _is_symlink(info):
             raise ValueError(filename)
+        if info.file_size < 0:
+            raise ValueError("upload archive has an invalid entry size")
+        declared_bytes += info.file_size
+        if declared_bytes > MAX_UPLOAD_BYTES:
+            raise ValueError("upload archive exceeds decompressed size limit")
         planned.append((info, _member_target(root, filename)))
+    extracted_bytes = 0
     for info, target in planned:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(archive.read(info))
+        with archive.open(info, "r") as src, target.open("wb") as dst:
+            while True:
+                chunk = src.read(_EXTRACT_CHUNK_BYTES)
+                if not chunk:
+                    break
+                extracted_bytes += len(chunk)
+                if extracted_bytes > MAX_UPLOAD_BYTES:
+                    raise ValueError("upload archive exceeds decompressed size limit")
+                dst.write(chunk)
 
 
 def _declares_essay_writer(text: str) -> bool:
@@ -128,14 +149,21 @@ def _archive_project_root(source: Path, dest: Path) -> Path | None:
     """
     candidates: list[tuple[Path, bool]] = []
     with zipfile.ZipFile(source) as archive:
-        for info in archive.infolist():
+        infos = archive.infolist()
+        if len(infos) > MAX_UPLOAD_MEMBERS:
+            raise ValueError("upload archive has too many entries")
+        for info in infos:
             if not info.filename or info.filename.endswith("/") or _is_symlink(info):
                 continue
             target = _member_target(dest, info.filename)
             if target.name != "pyproject.toml":
                 continue
             try:
-                text = archive.read(info).decode("utf-8")
+                with archive.open(info, "r") as handle:
+                    raw_pyproject = handle.read(1024 * 1024 + 1)
+                if len(raw_pyproject) > 1024 * 1024:
+                    raise ValueError("upload archive exceeds decompressed size limit")
+                text = raw_pyproject.decode("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
             candidates.append((target.parent, _declares_essay_writer(text)))
@@ -412,8 +440,8 @@ def _download_grok_installer() -> dict[str, Any]:
         completed = subprocess.run(
             [
                 curl,
-                "-fsS",
                 "-q",
+                "-fsS",
                 "--proto",
                 "=https",
                 "--proto-redir",

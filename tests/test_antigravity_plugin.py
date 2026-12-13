@@ -615,3 +615,71 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "customization://essay-writer" in doc
     assert "acknowledge_skipped_searches=true" in doc
     assert "right before stage 5" in doc.casefold()
+
+
+def test_attach_antigravity_plugin_rejects_symlinks_and_preserves_symlinked_rules_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import antigravity_plugin
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    script = tmp_path / "bin" / "essay-writer"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # 1. Symlinked rules/ must NOT unlink AGENTS.md in the symlink target.
+    outside_rules = tmp_path / "outside-rules"
+    outside_rules.mkdir()
+    outside_agents = outside_rules / "AGENTS.md"
+    outside_agents.write_text("keep outside rules\n", encoding="utf-8")
+
+    target_rules_link = tmp_path / "plugin-with-rules-link"
+    target_rules_link.mkdir()
+    (target_rules_link / "rules").symlink_to(outside_rules)
+
+    antigravity_plugin._remove_legacy_agents_rules(target_rules_link)
+    assert outside_agents.is_file()
+    assert outside_agents.read_text(encoding="utf-8") == "keep outside rules\n"
+
+    attach_res = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=target_rules_link, which=lambda _name: str(script)
+    )
+    assert attach_res["ok"] is True
+    assert outside_agents.is_file()
+
+    # 2. Symlinked target dir is rejected.
+    real_target = tmp_path / "real-plugin"
+    real_target.mkdir()
+    sym_target = tmp_path / "sym-plugin"
+    sym_target.symlink_to(real_target)
+    res_target = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=sym_target, which=lambda _name: str(script)
+    )
+    assert res_target["ok"] is False
+    assert list(real_target.iterdir()) == []
+
+    # 3. Symlinked skills/ dir is rejected.
+    outside_skills = tmp_path / "outside-skills"
+    outside_skills.mkdir()
+    target_sym_skills = tmp_path / "plugin-sym-skills"
+    target_sym_skills.mkdir()
+    (target_sym_skills / "skills").symlink_to(outside_skills)
+    res_skills = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=target_sym_skills, which=lambda _name: str(script)
+    )
+    assert res_skills["ok"] is False
+    assert list(outside_skills.iterdir()) == []
+
+    # 4. Symlinked skills/essay-writer/ dir is rejected.
+    outside_ew = tmp_path / "outside-ew"
+    outside_ew.mkdir()
+    target_sym_ew = tmp_path / "plugin-sym-ew"
+    (target_sym_ew / "skills").mkdir(parents=True)
+    (target_sym_ew / "skills" / "essay-writer").symlink_to(outside_ew)
+    res_ew = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=target_sym_ew, which=lambda _name: str(script)
+    )
+    assert res_ew["ok"] is False
+    assert list(outside_ew.iterdir()) == []

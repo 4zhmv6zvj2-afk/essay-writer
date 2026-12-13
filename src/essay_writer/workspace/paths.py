@@ -667,10 +667,17 @@ _INTERNAL_VOLUME_PARTS = frozenset({"researchdrive", "backupdrive", "archivedriv
 def refuse_internal_volume(path: Path) -> bool:
     """True for ResearchDrive, BackupDrive, and ArchiveDrive path parts.
 
-    Hyphens, underscores, and spaces in that one part are ignored, so
-    Backup-Drive and Archive-Drive are the same drives.
+    Checks both unresolved path parts and resolved target parts so a symlink
+    cannot hide an internal volume. Hyphens, underscores, and spaces in that
+    one part are ignored, so Backup-Drive and Archive-Drive are the same drives.
     """
-    return any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in path.parts)
+    if any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in path.parts):
+        return True
+    try:
+        resolved = path.expanduser().resolve()
+    except (OSError, ValueError):
+        return False
+    return any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in resolved.parts)
 
 
 def student_chat_path(raw: object) -> str:

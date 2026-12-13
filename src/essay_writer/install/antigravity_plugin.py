@@ -110,10 +110,12 @@ def render_plugin_skill() -> str:
 def _remove_legacy_agents_rules(target: Path) -> None:
     """Remove legacy rules/AGENTS.md (and empty rules/ dir) from older installs."""
     rules_dir = target / "rules"
+    if rules_dir.is_symlink() or not rules_dir.is_dir():
+        return
     legacy_agents = rules_dir / "AGENTS.md"
     if legacy_agents.is_file() or legacy_agents.is_symlink():
         legacy_agents.unlink()
-    if rules_dir.is_dir() and not rules_dir.is_symlink() and not any(rules_dir.iterdir()):
+    if not any(rules_dir.iterdir()):
         rules_dir.rmdir()
 
 
@@ -134,6 +136,15 @@ def attach_antigravity_plugin(
         if plugin_dir is not None
         else default_antigravity_plugin_dir()
     )
+    skills_dir = target / "skills"
+    plugin_skill_dir = skills_dir / PLUGIN_NAME
+    for candidate in (target, skills_dir, plugin_skill_dir):
+        if candidate.is_symlink():
+            return {
+                "ok": False,
+                "host": "antigravity",
+                "reason": "Antigravity plugin path cannot be a symbolic link.",
+            }
     try:
         mcp_config = render_plugin_mcp_config(reviewer=reviewer, which=which)
     except ValueError as exc:

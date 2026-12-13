@@ -239,6 +239,17 @@ def _paths_differ(first: Path, second: Path) -> bool:
         return True
 
 
+def _restore_file_bytes(path: Path, prior: bytes | None, *, secret: bool) -> None:
+    """Best-effort rollback of a secret or record file to its prior bytes."""
+    with contextlib.suppress(OSError, RepoSaveRefused):
+        if prior is None:
+            path.unlink(missing_ok=True)
+        elif secret:
+            setup.write_secret_text(path, prior.decode("utf-8"))
+        else:
+            replace_text(path, prior.decode("utf-8"))
+
+
 def _persist_updates(
     record_path: Path,
     secret_path: Path,
@@ -252,11 +263,22 @@ def _persist_updates(
         with contextlib.suppress(OSError):
             os.chmod(secret_path.parent, 0o700)
 
+    prior_secret = (
+        secret_path.read_bytes() if secret_path.is_file() and not secret_path.is_symlink() else None
+    )
+    prior_record = (
+        record_path.read_bytes() if record_path.is_file() and not record_path.is_symlink() else None
+    )
+
     secret_text = json.dumps(merged, indent=2) + "\n"
     setup.write_secret_text(secret_path, secret_text)
 
     present = _secrets_present(merged)
-    record_data = _sync_record_booleans(record_path, present)
+    try:
+        record_data = _sync_record_booleans(record_path, present)
+    except (OSError, RepoSaveRefused):
+        _restore_file_bytes(secret_path, prior_secret, secret=True)
+        raise
     if not isinstance(record_data, dict):
         return False
 
@@ -274,14 +296,75 @@ def _persist_updates(
 
     mirrored = False
     beside_secret = app_parent / "setup.secrets.json"
-    if _paths_differ(beside_secret, secret_path):
-        beside_secret.parent.mkdir(parents=True, exist_ok=True)
-        setup.write_secret_text(beside_secret, secret_text)
-        mirrored = True
+    prior_beside_secret = (
+        beside_secret.read_bytes()
+        if beside_secret.is_file() and not beside_secret.is_symlink()
+        else None
+    )
+    try:
+        if _paths_differ(beside_secret, secret_path):
+            beside_secret.parent.mkdir(parents=True, exist_ok=True)
+            setup.write_secret_text(beside_secret, secret_text)
+            mirrored = True
 
-    if _paths_differ(beside_record, record_path):
-        _sync_record_booleans(beside_record, present)
+        if _paths_differ(beside_record, record_path):
+            _sync_record_booleans(beside_record, present)
+    except (OSError, RepoSaveRefused):
+        if mirrored:
+            _restore_file_bytes(beside_secret, prior_beside_secret, secret=True)
+        _restore_file_bytes(secret_path, prior_secret, secret=True)
+        _restore_file_bytes(record_path, prior_record, secret=False)
+        raise
     return mirrored
+
+
+def _strip_osascript_newline(raw: str | None) -> str:
+    text = raw or ""
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith(("\n", "\r")):
+        return text[:-1]
+    return text
+
+
+def _invalid_entry_reply(
+    label: str,
+    record_path: Path,
+    secret_path: Path,
+    existing_secrets: dict[str, str],
+    updates: dict[str, str],
+    saved: list[str],
+) -> dict[str, Any]:
+    if not saved:
+        return _fail_result(
+            f"The entered {label} is not valid. Nothing was saved.",
+            existing_secrets,
+        )
+    partial_merged = dict(existing_secrets)
+    partial_merged.update(updates)
+    try:
+        partial_mirrored = _persist_updates(record_path, secret_path, partial_merged)
+    except (OSError, RepoSaveRefused):
+        return _fail_result(
+            f"The entered {label} is not valid, and could not write the local search-keys file.",
+            existing_secrets,
+        )
+    saved_note = (
+        "Your other entered key was saved."
+        if len(saved) == 1
+        else "Your other entered keys were saved."
+    )
+    partial_reply: dict[str, Any] = {
+        "ok": False,
+        "canceled": False,
+        "saved": saved,
+        "secret_file_written": True,
+        "secrets_present": _secrets_present(partial_merged),
+        "reason": f"The entered {label} is not valid and was not saved. {saved_note}",
+    }
+    if partial_mirrored:
+        partial_reply["mirrored_beside_app"] = True
+    return partial_reply
 
 
 def set_keys_via_mac_dialog(
@@ -354,10 +437,20 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            value = (detail or "").rstrip("\r\n").strip()
-            if value:
-                updates[_ENV_OPENALEX] = value
-                saved.append("openalex")
+            raw_value = _strip_osascript_newline(detail)
+            if not raw_value.strip():
+                continue
+            if not setup.is_valid_api_key(raw_value):
+                return _invalid_entry_reply(
+                    "OpenAlex API key",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
+            updates[_ENV_OPENALEX] = raw_value
+            saved.append("openalex")
         elif choice == "unpaywall":
             status, detail = _run_osascript(_UNPAYWALL_DIALOG_SCRIPT, exec_runner)
             if status == "error":
@@ -368,39 +461,14 @@ def set_keys_via_mac_dialog(
             if not email:
                 continue
             if not _is_valid_unpaywall_email(email):
-                if not saved:
-                    return _fail_result(
-                        "The entered Unpaywall email address is not valid. Nothing was saved.",
-                        existing_secrets,
-                    )
-                partial_merged = dict(existing_secrets)
-                partial_merged.update(updates)
-                try:
-                    partial_mirrored = _persist_updates(record_path, secret_path, partial_merged)
-                except (OSError, RepoSaveRefused):
-                    return _fail_result(
-                        "The entered Unpaywall email address is not valid, and could not write the local search-keys file.",
-                        existing_secrets,
-                    )
-                saved_note = (
-                    "Your other entered key was saved."
-                    if len(saved) == 1
-                    else "Your other entered keys were saved."
+                return _invalid_entry_reply(
+                    "Unpaywall email address",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
                 )
-                partial_reply: dict[str, Any] = {
-                    "ok": False,
-                    "canceled": False,
-                    "saved": saved,
-                    "secret_file_written": True,
-                    "secrets_present": _secrets_present(partial_merged),
-                    "reason": (
-                        "The entered Unpaywall email address is not valid and was not saved. "
-                        f"{saved_note}"
-                    ),
-                }
-                if partial_mirrored:
-                    partial_reply["mirrored_beside_app"] = True
-                return partial_reply
             updates[_ENV_UNPAYWALL] = email
             saved.append("unpaywall")
         elif choice == "consensus":
@@ -409,9 +477,18 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            value = (detail or "").rstrip("\r\n").strip()
-            if not value:
+            raw_value = _strip_osascript_newline(detail)
+            if not raw_value.strip():
                 continue
+            if not setup.is_valid_api_key(raw_value):
+                return _invalid_entry_reply(
+                    "Consensus API key",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
             plan_status, plan_detail = _run_osascript(_CONSENSUS_PLAN_SCRIPT, exec_runner)
             if plan_status == "error":
                 return _fail_result(plan_detail or "Dialog failed.", existing_secrets)
@@ -424,7 +501,7 @@ def set_keys_via_mac_dialog(
                 paid_flag = "1"
             else:
                 continue
-            updates[_ENV_CONSENSUS] = value
+            updates[_ENV_CONSENSUS] = raw_value
             updates[_ENV_CONSENSUS_PAID] = paid_flag
             saved.append("consensus")
 
@@ -603,6 +680,7 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
         urllib.error.URLError,
         http.client.HTTPException,
         OSError,
+        ValueError,
     ) as exc:
         if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
             return {
