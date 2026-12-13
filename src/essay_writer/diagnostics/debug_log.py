@@ -163,12 +163,26 @@ def wipe_operator_log_files() -> dict[str, bool]:
         ML_EVENTS_FILENAME: ML_EVENTS_FILENAME,
         ML_EVENTS_ROTATED_FILENAME: ML_EVENTS_FILENAME,
     }
+    by_folder: dict[Path, list[Path]] = {}
     for path in operator_log_paths():
-        if path.is_file():
-            path.unlink()
-            key = live_name.get(path.name)
-            if key is not None:
-                removed[key] = True
+        by_folder.setdefault(path.parent, []).append(path)
+    for folder, paths in by_folder.items():
+        if not any(path.is_file() for path in paths):
+            continue
+        try:
+            with operator_event.operator_log_lock(folder):
+                for path in paths:
+                    if not path.is_file():
+                        continue
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        continue
+                    key = live_name.get(path.name)
+                    if key is not None:
+                        removed[key] = True
+        except (OSError, RepoSaveRefused):
+            continue
     return removed
 
 

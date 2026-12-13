@@ -12,19 +12,16 @@ import json
 import re
 from typing import Any
 
+from essay_writer.research.saved_sources import NO_PAPERS as NO_PAPERS
+from essay_writer.research.saved_sources import UNFINISHED as UNFINISHED
+from essay_writer.research.saved_sources import draft_block_reason
 from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
-from essay_writer.workspace.durable import replace_text
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
     "Found {found} sources. This assignment's floor is {floor}. "
     "The catalogs returned no further records."
 )
-NO_PAPERS = (
-    "The catalogs returned no papers for the confirmed question, "
-    "so no sourced essay will be written."
-)
-UNFINISHED = "The gather is not finished."
 ASK_QUESTION = "Name the essay question. An empty question is not searched."
 PLAN_PAGE = "This plan does not return another page."
 QUESTION_GAP = "This question returned no records."
@@ -310,15 +307,7 @@ def decide_gather(
 
 def draft_block(essay_id: str) -> str | None:
     """Why a sourced list or a sourced draft must wait. None when it may proceed."""
-    gather = load_gather(essay_id)
-    if isinstance(gather, dict) and gather.get("blocked") is True:
-        note = gather.get("note")
-        if isinstance(note, str) and note.strip():
-            return note.strip()
-        return UNFINISHED
-    if empty_saved_gather(essay_id):
-        return NO_PAPERS
-    return None
+    return draft_block_reason(essay_id)
 
 
 def gate_block(essay_id: str) -> str | None:
@@ -718,55 +707,3 @@ def _upload_header(text: str) -> dict[str, str] | None:
             return None
         return {"author": author, "year": match.group("year"), "title": title}
     return None
-
-
-def _citation_path(essay_id: str):
-    from essay_writer.workspace.paths import work_dir
-
-    return work_dir(essay_id) / "sources.json"
-
-
-def _read_json(path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def saved_research_works(essay_id: str) -> bool:
-    """True when a gathered source, a source record, or a citation entry exists."""
-    from essay_writer.workspace.paths import work_dir
-    from essay_writer.workspace.state import load_state
-
-    state = load_state(essay_id)
-    research = state.get("research") if isinstance(state, dict) else None
-    if isinstance(research, dict):
-        for depth in ("summary", "full"):
-            record = research.get(depth)
-            sources = record.get("sources") if isinstance(record, dict) else None
-            if isinstance(sources, list) and any(isinstance(item, dict) for item in sources):
-                return True
-    folder = work_dir(essay_id) / "output" / "source-records"
-    if folder.is_dir() and any(path.is_file() for path in folder.glob("*.record.json")):
-        return True
-    data = _read_json(_citation_path(essay_id))
-    entries = data.get("entries") if isinstance(data, dict) else None
-    return isinstance(entries, list) and any(isinstance(item, dict) for item in entries)
-
-
-def empty_saved_gather(essay_id: str) -> bool:
-    """True when the saved sources is on disk and no work was saved."""
-    if _read_json(_citation_path(essay_id)) is None:
-        return False
-    return not saved_research_works(essay_id)
-
-
-def record_empty_gather(essay_id: str) -> None:
-    """Remember an empty gather without writing a sourced saved sources."""
-    path = _citation_path(essay_id)
-    if path.is_file():
-        return
-    replace_text(path, json.dumps({"written": False, "entries": []}) + "\n", mkdir=True)

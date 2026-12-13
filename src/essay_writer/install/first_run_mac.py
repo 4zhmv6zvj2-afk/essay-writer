@@ -232,15 +232,16 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
     return folder, None
 
 
-def _mac_handoff_store_path() -> Path | None:
+def _mac_handoff_record_path() -> Path:
+    from essay_writer.workspace.setup_store import canonical_record_path
+
+    return canonical_record_path()
+
+
+def _mac_handoff_store_path() -> Path:
     from essay_writer.workspace.setup_store import secrets_path
 
-    record = essay_paths.saved_setup_path()
-    if record is not None:
-        return secrets_path(record)
-    if essay_paths.CLOUD_WORKSPACE.is_dir():
-        return essay_paths.CLOUD_WORKSPACE / SETUP_DIRNAME / "setup.secrets.json"
-    return None
+    return secrets_path(_mac_handoff_record_path())
 
 
 def read_mac_handoff_dir() -> Path | None:
@@ -448,28 +449,18 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
     if not folder.is_dir():
         return {"ok": False, "reason": "The Mac handoff path is not a folder."}
     resolved = str(folder.resolve())
-    store = _mac_handoff_store_path()
-    if store is not None:
-        existing: dict[str, str] = {}
-        if store.is_file():
-            try:
-                data = json.loads(store.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                data = {}
-            if isinstance(data, dict):
-                existing = {
-                    key: value
-                    for key, value in data.items()
-                    if isinstance(key, str) and isinstance(value, str) and value.strip()
-                }
-        existing[MAC_HANDOFF_SECRET] = resolved
-        from essay_writer.workspace.setup_store import write_secret_text
+    record_path = _mac_handoff_record_path()
+    from essay_writer.workspace.setup_store import update_setup_secrets
 
-        try:
-            store.parent.mkdir(parents=True, exist_ok=True)
-            write_secret_text(store, json.dumps(existing, indent=2) + "\n")
-        except OSError as exc:
-            return {"ok": False, "reason": str(exc), "path": resolved}
+    try:
+        update_setup_secrets(
+            lambda current: {**current, MAC_HANDOFF_SECRET: resolved},
+            record_path=record_path,
+            sync_record_booleans=False,
+            mirror_beside=True,
+        )
+    except (OSError, RepoSaveRefused) as exc:
+        return {"ok": False, "reason": str(exc), "path": resolved}
     return {"ok": True, "path": resolved}
 
 

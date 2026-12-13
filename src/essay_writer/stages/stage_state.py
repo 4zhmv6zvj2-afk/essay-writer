@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, Never, TypedDict
@@ -27,11 +27,17 @@ from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_notes import note_path as note_path
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.durable import refuse_repo_write, replace_text
+from essay_writer.workspace.durable import (
+    file_lock,
+    is_lock_held,
+    refuse_repo_write,
+    replace_text,
+)
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.roll_forward import (
     load_roll_record,
     read_roll_record,
+    roll_forward_lock,
     write_roll_record,
 )
 from essay_writer.workspace.state import (
@@ -39,7 +45,6 @@ from essay_writer.workspace.state import (
 )
 from essay_writer.workspace.state import (
     STAGE_COMMIT,
-    fcntl,
 )
 from essay_writer.workspace.state import (
     DamagedStageCommit as DamagedStageCommit,
@@ -52,9 +57,6 @@ from essay_writer.workspace.state import (
 )
 from essay_writer.workspace.state import (
     raise_if_journal_damaged as _raise_if_journal_damaged,
-)
-from essay_writer.workspace.state import (
-    require_fcntl as _require_fcntl,
 )
 
 TOOL = "essay_stage"
@@ -78,7 +80,6 @@ def _atomic(path, text: str) -> None:
 
 # One file. The note body and the progress record that names it land together.
 _STAGE_NOTE_RELS = frozenset(tracking_file(stage) for stage in STAGE_ORDER)
-_LOCKS = threading.local()
 _CRASH_RECOVERED: set[str] = set()
 _CRASH_RECOVERED_LOCK = threading.Lock()
 _COMMIT_FILE_NAME = STAGE_COMMIT.rpartition("/")[2]
@@ -94,7 +95,35 @@ def _commit_path(essay_id: str) -> Path:
     return work_dir(essay_id) / STAGE_COMMIT
 
 
-def _pointer_text(body: dict[str, object]) -> str:
+def has_pointer_or_commit(essay_id: str) -> bool:
+    """True when a sequence has a live tracking/stage.json or pending .stage.commit."""
+    return pointer_path(essay_id).is_file() or _commit_path(essay_id).is_file()
+
+
+def write_cloned_pointer(
+    folder: Path,
+    module: str,
+    child: int,
+    start_stage: str,
+    carried: Sequence[str],
+) -> Pointer:
+    """Write an initialized tracking/stage.json inside a cloned sequence staging folder."""
+    carried_list = [stage for stage in carried if stage in STAGE_ORDER]
+    files_map: dict[str, object] = {}
+    for stage in carried_list:
+        stage_rel = tracking_file(stage)
+        if isinstance(stage_rel, str) and (folder / stage_rel).is_file():
+            files_map[stage] = f"Essay-writer/{module}/versions/{child}/{stage_rel}"
+    pointer = blank_pointer()
+    pointer["current"] = start_stage
+    pointer["saved"] = carried_list
+    pointer["files"] = files_map
+    pointer["closed"] = False
+    _atomic(folder / POINTER_FILE, _pointer_text(pointer))
+    return pointer
+
+
+def _pointer_text(body: Mapping[str, Any]) -> str:
     # A save log record is a mapping, not a Progress record. The on-disk JSON is unchanged.
     return json.dumps(body, indent=2, ensure_ascii=False) + "\n"
 
@@ -317,7 +346,7 @@ def _read_pointer_data(essay_id: str) -> dict[str, object] | None:
     return _read_pointer_data_at(pointer_path(essay_id))
 
 
-def _load_folder_pointer(folder: Path) -> Pointer:
+def load_folder_pointer(folder: Path) -> Pointer:
     """Replay any valid commit journal on a folder, stopping on damage, then load its pointer."""
     _raise_if_journal_damaged(folder)
     _replay_commit(folder)
@@ -325,6 +354,10 @@ def _load_folder_pointer(folder: Path) -> Pointer:
     if data is None:
         return blank_pointer()
     return _normalize_pointer(data)
+
+
+def _load_folder_pointer(folder: Path) -> Pointer:
+    return load_folder_pointer(folder)
 
 
 def _is_commit_temp(name: str) -> bool:
@@ -399,6 +432,17 @@ def load_pointer(essay_id: str) -> Pointer:
         data = _read_pointer_data(essay_id)
         if data is None:
             return blank_pointer()
+        return _normalize_pointer(data)
+
+
+def read_valid_pointer(essay_id: str) -> Pointer | None:
+    """Replay any valid commit journal and return the pointer only when valid on disk."""
+    if not has_pointer_or_commit(essay_id):
+        return None
+    with _pointer_lock(essay_id):
+        data = _read_pointer_data(essay_id)
+        if data is None or data.get("current") not in STAGE_ORDER:
+            return None
         return _normalize_pointer(data)
 
 
@@ -575,42 +619,17 @@ def _revision(pointer: Mapping[str, Any]) -> int:
     return value
 
 
-def _held_locks() -> set[str]:
-    held = getattr(_LOCKS, "held", None)
-    if held is None:
-        held = set()
-        _LOCKS.held = held
-    return held
-
-
-def require_fcntl() -> Any:
-    """The POSIX ``fcntl`` module, or a clear unsupported-platform refusal."""
-    return _require_fcntl(fcntl)
-
-
 @contextmanager
 def _pointer_lock(essay_id: str):
     """One exclusive lock for the note and progress record on this sequence."""
-    held = _held_locks()
-    if essay_id in held:
+    lock_path = _stage_lock_path(essay_id)
+    if is_lock_held(lock_path):
         _raise_if_journal_damaged(work_dir(essay_id))
         yield
         return
-    module = require_fcntl()
-    folder = work_dir(essay_id) / "tracking"
-    folder.mkdir(parents=True, exist_ok=True)
-    handle = (folder / ".stage.lock").open("a+")
-    try:
-        module.flock(handle.fileno(), module.LOCK_EX)
-        held.add(essay_id)
-        try:
-            _settle_stage_commit(essay_id)
-            yield
-        finally:
-            held.discard(essay_id)
-    finally:
-        module.flock(handle.fileno(), module.LOCK_UN)
-        handle.close()
+    with file_lock(lock_path):
+        _settle_stage_commit(essay_id)
+        yield
 
 
 def stage_lock(essay_id: str):
@@ -849,14 +868,15 @@ def inherited_lock_pending(essay_id: str, stage: str | None) -> dict[str, Any] |
 def resolve_inherited_lock(essay_id: str, stage: str) -> None:
     """Mark an inherited lock row resolved on the sequence's roll-forward record."""
     folder = work_dir(essay_id)
-    record = read_roll_record(folder) or {}
-    rows = record.get("inherited_locks")
-    if not isinstance(rows, list):
-        return
-    for row in rows:
-        if isinstance(row, dict) and row.get("stage") == stage:
-            row["resolved"] = True
-    write_roll_record(folder, record)
+    with roll_forward_lock(essay_id):
+        record = read_roll_record(folder) or {}
+        rows = record.get("inherited_locks")
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if isinstance(row, dict) and row.get("stage") == stage:
+                row["resolved"] = True
+        write_roll_record(folder, record)
 
 
 def prior_saved_lock_line(row: dict[str, Any]) -> str:

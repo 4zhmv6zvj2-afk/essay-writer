@@ -7,13 +7,24 @@ temp files. Append-only logs and directory renames stay outside this module.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
+import sys
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+# File locks are POSIX-only. Importing the package on Windows must succeed;
+# only taking a lock refuses, and the refusal names the platform.
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test
+    fcntl = None  # type: ignore[assignment]
 
 # A new file is readable by the student. mkstemp creates the temp as 0600,
 # and that mode is replaced before the rename. An existing file keeps its mode.
@@ -21,6 +32,8 @@ NEW_FILE_MODE = 0o644
 
 _PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "loose", "KB1"})
 _CODE_ROOTS = frozenset({"src", "tests", "docs"})
+_UNSET = object()
+_LOCKS = threading.local()
 
 
 class RepoSaveRefused(Exception):
@@ -77,6 +90,115 @@ def refuse_repo_write(path: Path) -> None:
     """Backstop for writers that do not return a door reply."""
     if repo_save_refused(path):
         raise RepoSaveRefused("The code checkout is not a student save.")
+
+
+def require_fcntl(module: Any = _UNSET) -> Any:
+    """The POSIX ``fcntl`` module, or a clear unsupported-platform refusal.
+
+    This module imports on every platform. Only a caller that actually takes a
+    lock needs fcntl, and only then is the platform named.
+    """
+    resolved = fcntl if module is _UNSET else module
+    if resolved is None:
+        raise RuntimeError(
+            "Cross-process file locking needs POSIX fcntl, which this platform "
+            f"({sys.platform}) does not provide. Run the essay writer on macOS or Linux; "
+            "Windows is not supported."
+        )
+    return resolved
+
+
+def _held_locks() -> set[str]:
+    held = getattr(_LOCKS, "held", None)
+    if held is None:
+        held = set()
+        _LOCKS.held = held
+    return held
+
+
+def _lock_key(path: Path) -> str:
+    try:
+        return str(path.expanduser().resolve())
+    except OSError:
+        return os.path.abspath(str(path.expanduser()))
+
+
+def is_lock_held(lock_path: Path | str) -> bool:
+    """True when the current thread already holds ``file_lock`` for ``lock_path``."""
+    return _lock_key(Path(lock_path)) in _held_locks()
+
+
+def _refuse_symlink_lock(target: Path) -> None:
+    if target.is_symlink():
+        raise OSError(f"{target.name} cannot be a symlink.")
+    current = target.parent
+    while True:
+        if current.is_symlink():
+            raise OSError(f"{target.name} cannot live under a symlink.")
+        if current.exists() or current.parent == current:
+            break
+        current = current.parent
+
+
+@contextmanager
+def file_lock(
+    lock_path: Path | str,
+    *,
+    allow_host_config: bool = False,
+    dir_mode: int | None = None,
+    file_mode: int | None = None,
+) -> Iterator[None]:
+    """Exclusive, thread-reentrant cross-process POSIX lock on ``lock_path``.
+
+    Enforces ``require_fcntl()``, checkout-write refusal before any ``mkdir``,
+    symlink rejection on ``lock_path`` and its parent chain plus ``O_NOFOLLOW``,
+    and thread-local re-entrancy keyed on the resolved lockfile path.
+    """
+    target = Path(lock_path)
+    _refuse_symlink_lock(target)
+    held = _held_locks()
+    key = _lock_key(target)
+    if key in held:
+        yield
+        return
+    module = require_fcntl()
+    if not allow_host_config:
+        refuse_repo_write(target)
+    if dir_mode is not None:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=dir_mode)
+        try:
+            os.chmod(target.parent, dir_mode)
+        except OSError:
+            pass
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    open_mode = NEW_FILE_MODE if file_mode is None else file_mode
+    fd = os.open(target, flags, open_mode)
+    locked = False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{target.name} must be a regular file.")
+        if file_mode is not None:
+            try:
+                os.fchmod(fd, file_mode)
+            except (AttributeError, OSError):
+                pass
+        module.flock(fd, module.LOCK_EX)
+        locked = True
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+    finally:
+        try:
+            if locked:
+                module.flock(fd, module.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -155,6 +277,51 @@ def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None
     if not host_config:
         refuse_repo_write(target)
     _publish_bytes(target, data)
+
+
+def replace_secret_bytes(path: Path, data: bytes) -> None:
+    """Create or replace a secret file atomically with mode 0600 before any content exists.
+
+    Refuses checkout paths and symlinks. Uses ``tempfile.mkstemp`` (mode 0600)
+    in the target directory, tightens with ``fchmod``, fsyncs bytes, and swaps
+    into place with ``os.replace``.
+    """
+    target = Path(path)
+    refuse_repo_write(target)
+    if target.is_symlink():
+        raise OSError("refusing symlink secret path")
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except AttributeError:
+            pass
+        handle = os.fdopen(fd, "wb")
+        fd = -1
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.is_symlink():
+            raise OSError("refusing symlink secret path")
+        os.replace(tmp_path, target)
+    except BaseException:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def replace_secret_text(path: Path, text: str) -> None:
+    """Create or replace a UTF-8 secret file atomically with mode 0600."""
+    replace_secret_bytes(path, text.encode("utf-8"))
 
 
 def replace_text(

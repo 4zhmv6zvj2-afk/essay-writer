@@ -68,6 +68,14 @@ def rotated_path() -> Path:
 
 
 @contextmanager
+def _incident_lock() -> Iterator[None]:
+    from essay_writer.workspace.durable import file_lock
+
+    with _LOCK, file_lock(incident_path().with_name(f".{FILENAME}.lock"), file_mode=MODE):
+        yield
+
+
+@contextmanager
 def call_frame(tool: str, arguments: Mapping[str, Any] | None) -> Iterator[None]:
     """One door call. The same code is written once inside this frame."""
     args = dict(arguments) if isinstance(arguments, Mapping) else {}
@@ -147,13 +155,15 @@ def wipe_incident_files() -> bool:
     """Remove the live record and the rotated file. Missing files stay missing."""
     removed = False
     try:
-        with _LOCK:
-            root = incident_path().parent
+        root = incident_path().parent
+        if not any((root / name).exists() for name in (FILENAME, ROTATED_NAME)):
+            return False
+        with _incident_lock():
             for name in (FILENAME, ROTATED_NAME):
                 path = root / name
                 try:
                     if path.is_file():
-                        path.unlink()
+                        path.unlink(missing_ok=True)
                         removed = True
                 except OSError:
                     pass
@@ -164,7 +174,10 @@ def wipe_incident_files() -> bool:
 
 def locked_incident_files() -> list[tuple[str, bytes]]:
     """Live and rotated records. The lock covers the read."""
-    with _LOCK:
+    root = incident_path().parent
+    if not any((root / name).exists() for name in (FILENAME, ROTATED_NAME)):
+        return []
+    with _incident_lock():
         return _read_pair()
 
 
@@ -219,7 +232,7 @@ def _commit(
 ) -> bool:
     from essay_writer.workspace.durable import refuse_repo_write
 
-    with _LOCK:
+    with _incident_lock():
         path = incident_path()
         refuse_repo_write(path)
         if path.is_symlink():
@@ -342,7 +355,13 @@ def _health() -> dict[str, Any]:
 
 
 def _file_hashes() -> list[dict[str, str]]:
-    from essay_writer.workspace.paths import ESSAY_ID, SETUP_DIRNAME, workspace_root
+    from essay_writer.workspace.paths import (
+        ESSAY_ID,
+        SETUP_DIRNAME,
+        STAGE_POINTER_REL,
+        STATE_FILENAME,
+        workspace_root,
+    )
 
     root = workspace_root() / SETUP_DIRNAME
     found: list[tuple[float, dict[str, str]]] = []
@@ -355,7 +374,7 @@ def _file_hashes() -> list[dict[str, str]]:
     for module in modules:
         if not module.is_dir() or ESSAY_ID.fullmatch(module.name) is None:
             continue
-        states = [module / "state.json"]
+        states = [module / STATE_FILENAME]
         seq_root = module / "versions"
         if seq_root.is_dir():
             try:
@@ -364,9 +383,9 @@ def _file_hashes() -> list[dict[str, str]]:
                 numbers = []
             for number in numbers:
                 if number.is_dir() and number.name.isdigit():
-                    states.append(number / "state.json")
+                    states.append(number / STATE_FILENAME)
         for state in states:
-            row = _hash_row(module.name, state)
+            row = _hash_row(module.name, state, pointer_rel=STAGE_POINTER_REL)
             if row is None:
                 continue
             found.append(row)
@@ -374,7 +393,12 @@ def _file_hashes() -> list[dict[str, str]]:
     return [row for _mtime, row in found[:5]]
 
 
-def _hash_row(module: str, state: Path) -> tuple[float, dict[str, str]] | None:
+def _hash_row(
+    module: str,
+    state: Path,
+    *,
+    pointer_rel: str = "tracking/stage.json",
+) -> tuple[float, dict[str, str]] | None:
     if not state.is_file():
         return None
     try:
@@ -382,12 +406,8 @@ def _hash_row(module: str, state: Path) -> tuple[float, dict[str, str]] | None:
         mtime = state.stat().st_mtime
     except OSError:
         return None
-    if state.parent.name == module:
-        sequence = module
-        pointer = state.parent / "tracking" / "stage.json"
-    else:
-        sequence = f"{module}-{state.parent.name}"
-        pointer = state.parent / "tracking" / "stage.json"
+    sequence = module if state.parent.name == module else f"{module}-{state.parent.name}"
+    pointer = state.parent / pointer_rel
     row = {"sequence": sequence, "state_sha256": hashlib.sha256(data).hexdigest()}
     try:
         if pointer.is_file():

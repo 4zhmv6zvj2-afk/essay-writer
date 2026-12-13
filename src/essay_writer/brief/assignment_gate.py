@@ -60,7 +60,7 @@ from essay_writer.citations.textutil import (
 )
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.paths import essay_dir, module_code, workspace_root
-from essay_writer.workspace.state import load_state, save_state
+from essay_writer.workspace.state import load_state
 
 _SCHEME_NAMES = (
     "mark-scheme.md",
@@ -812,16 +812,16 @@ def _line_is_ambiguous_format(line: str) -> bool:
 
 def extract_marking_table(essay_id: str) -> str:
     """Copy a brief-only mark table to marking-table.md. Return that copy."""
-    from essay_writer.workspace.durable import replace_text
+    from essay_writer.workspace.durable import refuse_repo_write, replace_text
 
     span = marking_table_span(_brief_io.module_brief_text(essay_id))
     if not span:
         return ""
     folder = essay_dir(module_code(essay_id))
-    folder.mkdir(parents=True, exist_ok=True)
     path = folder / "marking-table.md"
     if not path.is_file():
-        replace_text(path, span)
+        refuse_repo_write(path)
+        replace_text(path, span, mkdir=True)
     return path.read_text(encoding="utf-8")
 
 
@@ -1452,6 +1452,8 @@ def store_brief_answer(
     removed. A symlink is not followed, including a linked folder that would
     hold the file. The brief file is not opened for writing.
     """
+    if _linked_answer_path(_brief_meta_path(essay_id)):
+        return _store_refusal()
     if _no_assignment_document(essay_id):
         return _no_brief_refusal()
     if question_answer is not None:
@@ -1971,15 +1973,26 @@ def sequence_registration(essay_id: str) -> str | None:
 
 def remember_registration(essay_id: str, number: object) -> str | None:
     """Store the first non-empty number. A later call reuses that value."""
+    from essay_writer.workspace.state import update_state
+
     stored = sequence_registration(essay_id)
     if stored:
         return stored
     if not isinstance(number, str) or not number.strip():
         return None
-    state = load_state(essay_id)
-    state["registration_number"] = number.strip()
-    save_state(essay_id, state)
-    return number.strip()
+    cleaned = number.strip()
+    kept: list[str] = [cleaned]
+
+    def _store(state: dict[str, Any]) -> bool:
+        existing = state.get("registration_number")
+        if isinstance(existing, str) and existing.strip():
+            kept[0] = existing.strip()
+            return False
+        state["registration_number"] = cleaned
+        return True
+
+    update_state(essay_id, _store)
+    return kept[0]
 
 
 def pack_with_registration(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:

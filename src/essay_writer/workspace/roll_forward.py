@@ -2,20 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from essay_writer.research.sources import token_overlap
-from essay_writer.workspace.durable import read_json, write_json
+from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.paths import work_dir
 
 RECORD = "roll-forward.json"
+_RECORD_LOCK = "roll-forward.json.lock"
 
 
 def roll_record_path(folder: Path) -> Path:
     """Path to roll-forward.json inside a sequence or staging folder."""
     return folder / RECORD
+
+
+@contextmanager
+def roll_forward_lock(essay_id: str) -> Iterator[None]:
+    """Exclusive cross-process lock for this sequence's roll-forward.json."""
+    with file_lock(roll_record_path(work_dir(essay_id)).with_name(_RECORD_LOCK)):
+        yield
 
 
 def valid_roll_record(data: Mapping[str, object]) -> bool:
@@ -42,8 +51,9 @@ def write_roll_record(folder: Path, record: dict[str, Any]) -> None:
 
 
 def save_roll_record(essay_id: str, record: dict[str, Any]) -> None:
-    """Write one sequence's roll-forward.json atomically."""
-    write_roll_record(work_dir(essay_id), record)
+    """Write one sequence's roll-forward.json atomically under its lock."""
+    with roll_forward_lock(essay_id):
+        write_roll_record(work_dir(essay_id), record)
 
 
 def as_source(row: Mapping[str, object]) -> dict[str, Any]:

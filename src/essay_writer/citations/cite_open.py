@@ -32,6 +32,7 @@ from essay_writer.citations.harvard import normalize_author, page_value_kind
 from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
+    file_lock,
     refuse_repo_write,
     replace_bytes,
     replace_text,
@@ -304,25 +305,31 @@ def clear_read_gaps(folder: Path, source_name: str) -> bool:
     Active byte-mask entries and entries for other PDFs stay untouched, and
     the file is not rewritten when nothing changes.
     """
-    path = Path(folder) / GAPS_NAME
-    if Path(folder).is_symlink() or not path.is_file() or path.is_symlink():
-        return False
-    existing = _load_gaps(path)
-    remaining = [
-        item for item in existing if item.get("source") != source_name or _is_byte_mask_gap(item)
-    ]
-    if len(remaining) == len(existing):
+    target_dir = Path(folder)
+    path = target_dir / GAPS_NAME
+    if target_dir.is_symlink() or not path.is_file() or path.is_symlink():
         return False
     refuse_repo_write(path)
-    payload = {
-        "bytes_leave_machine": False,
-        "gaps": remaining,
-    }
-    replace_text(
-        path,
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        mkdir=False,
-    )
+    with file_lock(path.with_name(f".{GAPS_NAME}.lock")):
+        if not path.is_file() or path.is_symlink():
+            return False
+        existing = _load_gaps(path)
+        remaining = [
+            item
+            for item in existing
+            if item.get("source") != source_name or _is_byte_mask_gap(item)
+        ]
+        if len(remaining) == len(existing):
+            return False
+        payload = {
+            "bytes_leave_machine": False,
+            "gaps": remaining,
+        }
+        replace_text(
+            path,
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            mkdir=False,
+        )
     return True
 
 
@@ -330,32 +337,34 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
     """Append missing parts. The later citation pass reads this file."""
     if not gaps:
         return None
-    path = folder / GAPS_NAME
-    if folder.is_symlink() or path.is_symlink():
+    target_dir = Path(folder)
+    path = target_dir / GAPS_NAME
+    if target_dir.is_symlink() or path.is_symlink():
         raise OSError(f"{path.name} cannot be a symlink.")
     refuse_repo_write(path)
-    folder.mkdir(parents=True, exist_ok=True)
-    merged: list[dict[str, Any]] = []
-    seen: set[tuple[object, ...]] = set()
-    for item in [*_load_gaps(path), *gaps]:
-        if not isinstance(item, dict):
-            continue
-        key = _gap_key(item)
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(item)
-        if len(merged) >= MAX_TOTAL_GAPS:
-            break
-    payload = {
-        "bytes_leave_machine": False,
-        "gaps": merged,
-    }
-    replace_text(
-        path,
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        mkdir=True,
-    )
+    with file_lock(path.with_name(f".{GAPS_NAME}.lock")):
+        target_dir.mkdir(parents=True, exist_ok=True)
+        merged: list[dict[str, Any]] = []
+        seen: set[tuple[object, ...]] = set()
+        for item in [*_load_gaps(path), *gaps]:
+            if not isinstance(item, dict):
+                continue
+            key = _gap_key(item)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+            if len(merged) >= MAX_TOTAL_GAPS:
+                break
+        payload = {
+            "bytes_leave_machine": False,
+            "gaps": merged,
+        }
+        replace_text(
+            path,
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            mkdir=True,
+        )
     return path
 
 

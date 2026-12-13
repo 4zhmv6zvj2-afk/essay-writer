@@ -20,8 +20,6 @@ ALLOWED = {
     "diagnostics/pack_backup.py": "bytes inside a staging directory published by rename",
     "workspace/intake.py": "a photo or upload is moved into place, and the note waits for the photo",
     "workspace/durable.py": "the replace helper writes its temp with os.write, then renames",
-    "workspace/paths.py": "a secret file is created at 0600 in place",
-    "workspace/setup_store.py": "a secret file is created at 0600 in place",
     "diagnostics/incident.py": "append-only incident metadata, created at 0600",
     "diagnostics/operator_event.py": "append-only operator debug logs, created at 0600",
 }

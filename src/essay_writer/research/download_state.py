@@ -4,27 +4,19 @@ from __future__ import annotations
 
 import json
 import re
-import sys
-import threading
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Required, TypedDict, cast
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - exercised by no-fcntl environments
-    fcntl = None  # type: ignore[assignment]
-
 from essay_writer.research.sources import TOKEN_MIN, canonical_doi, slug, token_overlap
 from essay_writer.student_voice import say
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import file_lock, replace_text
 from essay_writer.workspace.paths import uploads_dir, work_dir
 
 STATE_NAME = "download-run.json"
 _STATE_LOCK = "download-run.json.lock"
-_LOCKS = threading.local()
 
 BUCKET_LABELS = {
     "html-abstract": "HTML abstract page",
@@ -128,42 +120,11 @@ def download_state_path(essay_id: str) -> Path:
     return work_dir(essay_id) / STATE_NAME
 
 
-def _held_locks() -> set[str]:
-    held = getattr(_LOCKS, "held", None)
-    if held is None:
-        held = set()
-        _LOCKS.held = held
-    return held
-
-
 @contextmanager
-def download_state_lock(essay_id: str):
+def download_state_lock(essay_id: str) -> Iterator[None]:
     """Exclusive cross-process lock for this sequence's download-run.json."""
-    held = _held_locks()
-    if essay_id in held:
+    with file_lock(download_state_path(essay_id).with_name(_STATE_LOCK)):
         yield
-        return
-    if fcntl is None:
-        raise RuntimeError(
-            "Cross-process file locking needs POSIX fcntl, which this platform "
-            f"({sys.platform}) does not provide. Run the essay writer on macOS or Linux; "
-            "Windows is not supported."
-        )
-    path = download_state_path(essay_id).with_name(_STATE_LOCK)
-    if path.parent.is_symlink() or path.is_symlink():
-        raise OSError(f"{path.name} cannot be a symlink.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        held.add(essay_id)
-        try:
-            yield
-        finally:
-            held.discard(essay_id)
-    finally:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
 
 
 def load_download_state(

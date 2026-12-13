@@ -11,9 +11,11 @@ word dig is not written into them.
 from __future__ import annotations
 
 import base64
+import io
 import os
 import posixpath
 import re
+import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -51,7 +53,12 @@ from essay_writer.word.docx_primitives import (
     style_document,
 )
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.durable import (
+    NEW_FILE_MODE,
+    refuse_repo_write,
+    replace_bytes,
+    replace_text,
+)
 from essay_writer.workspace.known_paths import (
     allow_research_path,
     is_roam_root,
@@ -273,12 +280,31 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
             suffix += 1
         taken.add(name)
         members.append((name, candidate))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, candidate in members:
-            archive.write(candidate, arcname=name)
-    os.replace(temporary, path)
+    target = Path(path)
+    refuse_repo_write(target)
+    if target.is_symlink():
+        raise OSError(f"{target.name} cannot be a symlink.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    os.close(fd)
+    temporary = Path(tmp_name)
+    replaced = False
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, candidate in members:
+                archive.write(candidate, arcname=name)
+        with temporary.open("rb") as written:
+            os.fsync(written.fileno())
+        os.chmod(temporary, NEW_FILE_MODE)
+        os.replace(temporary, target)
+        replaced = True
+    finally:
+        if not replaced:
+            temporary.unlink(missing_ok=True)
     return [name for name, _candidate in members]
 
 
@@ -471,12 +497,16 @@ def write_download_deliverables(
 
 
 def _write_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    target = Path(path)
+    refuse_repo_write(target)
+    if target.is_symlink():
+        raise OSError(f"{target.name} cannot be a symlink.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, payload in members:
             archive.writestr(name, payload)
-    os.replace(temporary, path)
+    replace_bytes(target, buffer.getvalue())
 
 
 def _matches_failure(source: dict[str, Any], row: dict[str, Any]) -> bool:
@@ -925,14 +955,14 @@ def ship_4b(
         NO_PAPERS,
         draft_block,
         exhaustion_sentence,
-        record_empty_gather,
-        saved_research_works,
     )
     from essay_writer.research.saved_sources import (
         entry_among,
         matching_entry,
         note_file,
         receive_sources,
+        record_empty_gather,
+        saved_research_works,
         student_list_text,
         writer_sources_lines,
     )

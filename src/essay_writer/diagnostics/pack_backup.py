@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.durable import file_lock, refuse_repo_write
 from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
@@ -305,22 +306,37 @@ def _unique_id(root: Path, reason: str, stage: str | None) -> str:
     return candidate
 
 
-def _write_tree(dest: Path, files: dict[str, bytes]) -> None:
+def _fsync_path(path: Path) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
 
+
+def _write_tree(dest: Path, files: dict[str, bytes]) -> None:
     refuse_repo_write(dest)
-    temporary = dest.parent / f".{dest.name}.tmp"
-    if temporary.exists():
-        shutil.rmtree(temporary)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
+    renamed = False
     try:
         for rel, data in files.items():
             path = temporary / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        dest.parent.mkdir(parents=True, exist_ok=True)
+            _fsync_path(path)
+        _fsync_path(temporary)
         os.rename(temporary, dest)
-    except Exception:
-        shutil.rmtree(temporary, ignore_errors=True)
-        raise
+        renamed = True
+        _fsync_path(dest.parent)
+    finally:
+        if not renamed:
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _write_snapshot(
@@ -331,32 +347,34 @@ def _write_snapshot(
     pack: dict[str, Any],
 ) -> dict[str, Any]:
     root = backups_dir(essay_id)
-    snapshot_id = _unique_id(root, reason, stage)
-    reviews = _review_files(essay_id)
-    annotation = _annotation_bytes(essay_id)
-    created = _now()
-    manifest: dict[str, Any] = {
-        "essay_id": essay_id,
-        "snapshot_id": snapshot_id,
-        "reason": reason,
-        "stage": stage,
-        "created_at": created,
-        "pack": "pack.json",
-        "annotation_report": None if annotation is None else annotation[0],
-        "reviews": [rel for rel, _data in reviews],
-    }
-    files: dict[str, bytes] = {
-        "pack.json": (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
-        "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode(
-            "utf-8"
-        ),
-    }
-    for rel, data in reviews:
-        files[rel] = data
-    if annotation is not None:
-        files[annotation[0]] = annotation[1]
-    dest = root / snapshot_id
-    _write_tree(dest, files)
+    refuse_repo_write(root / "snapshot")
+    with file_lock(root / ".backups.lock"):
+        snapshot_id = _unique_id(root, reason, stage)
+        reviews = _review_files(essay_id)
+        annotation = _annotation_bytes(essay_id)
+        created = _now()
+        manifest: dict[str, Any] = {
+            "essay_id": essay_id,
+            "snapshot_id": snapshot_id,
+            "reason": reason,
+            "stage": stage,
+            "created_at": created,
+            "pack": "pack.json",
+            "annotation_report": None if annotation is None else annotation[0],
+            "reviews": [rel for rel, _data in reviews],
+        }
+        files: dict[str, bytes] = {
+            "pack.json": (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+            "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode(
+                "utf-8"
+            ),
+        }
+        for rel, data in reviews:
+            files[rel] = data
+        if annotation is not None:
+            files[annotation[0]] = annotation[1]
+        dest = root / snapshot_id
+        _write_tree(dest, files)
     return {"ok": True, "snapshot_id": snapshot_id, "reason": reason}
 
 

@@ -7,7 +7,6 @@ A path the user did not name is refused. Documents is not a fallback and is neve
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -623,34 +622,8 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
                 next="Allow file access, then try setup again.",
             )
 
-    record: dict[str, object] = {
-        "app_path": str(ctx.app.resolve()),
-        "app": str(ctx.app.resolve()),
-        "kb1": str(ctx.kb1.resolve()),
-        "grokbuild": "grok",
-        "where": ctx.where,
-        "consensus_key": ctx.has_key,
-        "unpaywall_email": ctx.has_email,
-        "openalex_key": ctx.has_openalex,
-    }
-    record_parent_existed = ctx.record_path.parent.exists()
     try:
-        ctx.record_path.parent.mkdir(parents=True, exist_ok=True)
-        if not record_parent_existed and ctx.record_path.parent.name == ".essay-writer":
-            with contextlib.suppress(OSError):
-                os.chmod(ctx.record_path.parent, 0o700)
-    except OSError:
-        rollback()
-        return refuse(
-            "setup",
-            "Folders were not kept because the setup record could not be written.",
-            wrote=False,
-            next="Allow file access, then try setup again.",
-        )
-    if record_requests_debug(ctx.record_path):
-        record["debug"] = True
-    try:
-        replace_text(ctx.record_path, json.dumps(record, indent=2) + "\n")
+        setup_store.ensure_setup_dir(ctx.record_path.parent)
     except OSError:
         rollback()
         return refuse(
@@ -668,46 +641,110 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
             next="Choose a folder outside the code checkout, then run setup again.",
             wrote=False,
         )
-    return None
 
+    with setup_store.setup_lock(ctx.record_path):
+        prior_record = (
+            ctx.record_path.read_bytes()
+            if ctx.record_path.is_file() and not ctx.record_path.is_symlink()
+            else None
+        )
+        prior_secret = (
+            ctx.secret_path.read_bytes()
+            if ctx.secret_path.is_file() and not ctx.secret_path.is_symlink()
+            else None
+        )
+        prior_beside_record = (
+            ctx.beside.read_bytes()
+            if ctx.will_mirror and ctx.beside.is_file() and not ctx.beside.is_symlink()
+            else None
+        )
+        beside_secret = secrets_path(ctx.beside)
+        prior_beside_secret = (
+            beside_secret.read_bytes()
+            if ctx.will_mirror and beside_secret.is_file() and not beside_secret.is_symlink()
+            else None
+        )
 
-def _store_setup_secrets_and_mirror(ctx: _SetupContext) -> dict[str, Any] | None:
-    if ctx.key or ctx.email or ctx.oa:
-        # A later setup for one secret keeps the other stored secrets: the
-        # Mac handoff folder, the Unpaywall email, the Consensus key, and the
-        # OpenAlex key.
-        secrets = dict(ctx.existing_secrets)
-        if ctx.key:
-            secrets["CONSENSUS_API_KEY"] = ctx.key
-            secrets["ESSAY_WRITER_CONSENSUS_PAID"] = ctx.paid or "0"
-        if ctx.email:
-            secrets["ESSAY_WRITER_UNPAYWALL_EMAIL"] = ctx.email
-        if ctx.oa:
-            secrets["OPENALEX_API_KEY"] = ctx.oa
+        # Re-read disk secrets inside the lock so concurrent updates survive.
+        current_secrets = read_secret_dict(ctx.secret_path)
+        updated_secrets = dict(current_secrets)
+        writing_secrets = bool(ctx.key or ctx.email or ctx.oa)
+        if writing_secrets:
+            if ctx.key:
+                updated_secrets["CONSENSUS_API_KEY"] = ctx.key
+                updated_secrets["ESSAY_WRITER_CONSENSUS_PAID"] = ctx.paid or "0"
+            if ctx.email:
+                updated_secrets["ESSAY_WRITER_UNPAYWALL_EMAIL"] = ctx.email
+            if ctx.oa:
+                updated_secrets["OPENALEX_API_KEY"] = ctx.oa
+            try:
+                write_secret_text(ctx.secret_path, json.dumps(updated_secrets, indent=2) + "\n")
+            except (OSError, essay_durable.RepoSaveRefused):
+                setup_store.restore_file_bytes(ctx.secret_path, prior_secret, secret=True)
+                return refuse(
+                    "setup",
+                    "The tool folders exist, but the optional key could not be stored.",
+                    wrote=False,
+                    next="Check file access, then try setup again.",
+                )
+
+        record: dict[str, object] = {
+            "app_path": str(ctx.app.resolve()),
+            "app": str(ctx.app.resolve()),
+            "kb1": str(ctx.kb1.resolve()),
+            "grokbuild": "grok",
+            "where": ctx.where,
+            "consensus_key": ctx.has_key or bool(updated_secrets.get("CONSENSUS_API_KEY")),
+            "unpaywall_email": ctx.has_email
+            or bool(updated_secrets.get("ESSAY_WRITER_UNPAYWALL_EMAIL")),
+            "openalex_key": ctx.has_openalex or bool(updated_secrets.get("OPENALEX_API_KEY")),
+        }
+        if record_requests_debug(ctx.record_path):
+            record["debug"] = True
+        record_text = json.dumps(record, indent=2) + "\n"
         try:
-            write_secret_text(ctx.secret_path, json.dumps(secrets, indent=2) + "\n")
+            replace_text(ctx.record_path, record_text)
         except OSError:
+            if writing_secrets:
+                setup_store.restore_file_bytes(ctx.secret_path, prior_secret, secret=True)
+            rollback()
             return refuse(
                 "setup",
-                "The tool folders exist, but the optional key could not be stored.",
+                "Folders were not kept because the setup record could not be written.",
                 wrote=False,
-                next="Check file access, then try setup again.",
+                next="Allow file access, then try setup again.",
+            )
+        except essay_durable.RepoSaveRefused:
+            if writing_secrets:
+                setup_store.restore_file_bytes(ctx.secret_path, prior_secret, secret=True)
+            rollback()
+            return refuse(
+                "setup",
+                "Folders were not kept because the setup record was not written. "
+                "Choose a folder outside the code checkout, then run setup again.",
+                next="Choose a folder outside the code checkout, then run setup again.",
+                wrote=False,
             )
 
-    if ctx.will_mirror:
-        try:
-            ctx.beside.parent.mkdir(parents=True, exist_ok=True)
-            replace_text(ctx.beside, ctx.record_path.read_text(encoding="utf-8"))
-            secret_src = secrets_path(ctx.record_path)
-            if secret_src.is_file():
-                write_secret_text(secrets_path(ctx.beside), secret_src.read_text(encoding="utf-8"))
-        except (OSError, essay_durable.RepoSaveRefused):
-            return refuse(
-                "setup",
-                "The tool folders exist, but the setup copy beside the folder could not be written.",
-                wrote=False,
-                next="Check file access, then try setup again.",
-            )
+        if ctx.will_mirror:
+            try:
+                essay_durable.refuse_repo_write(ctx.beside)
+                ctx.beside.parent.mkdir(parents=True, exist_ok=True)
+                replace_text(ctx.beside, record_text)
+                if ctx.secret_path.is_file():
+                    write_secret_text(beside_secret, ctx.secret_path.read_text(encoding="utf-8"))
+            except (OSError, essay_durable.RepoSaveRefused):
+                setup_store.restore_file_bytes(beside_secret, prior_beside_secret, secret=True)
+                setup_store.restore_file_bytes(ctx.beside, prior_beside_record, secret=False)
+                setup_store.restore_file_bytes(ctx.record_path, prior_record, secret=False)
+                if writing_secrets:
+                    setup_store.restore_file_bytes(ctx.secret_path, prior_secret, secret=True)
+                return refuse(
+                    "setup",
+                    "The tool folders exist, but the setup copy beside the folder could not be written.",
+                    wrote=False,
+                    next="Check file access, then try setup again.",
+                )
     return None
 
 
@@ -777,10 +814,6 @@ def essay_setup(
     tree_error = _write_setup_tree_and_record(ctx)
     if tree_error is not None:
         return tree_error
-
-    secret_error = _store_setup_secrets_and_mirror(ctx)
-    if secret_error is not None:
-        return secret_error
 
     body["app"] = str(ctx.app.resolve())
     body["kb1"] = str(ctx.kb1.resolve())

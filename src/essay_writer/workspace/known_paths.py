@@ -19,12 +19,14 @@ from essay_writer.workspace.paths import (
     kb1_root,
     kb1_sequence_dir,
     module_code,
+    refuse_internal_volume,
     sequence_number,
     uploads_dir,
     work_dir,
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
+from essay_writer.workspace.state import read_folder_state
 
 RESEARCH_STAGES = ("annotated-bibliography", "critical-review")
 
@@ -169,6 +171,35 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_MAC_ROOT_SYMLINKS = frozenset({Path("/", "var"), Path("/", "tmp"), Path("/", "etc")})
+
+
+def _has_symlink_component(raw_path: Path, *, relative_root: Path | None = None) -> bool:
+    """True when ``raw_path`` or any intermediate component below its root is a symlink."""
+    if raw_path.is_symlink():
+        return True
+    if relative_root is not None:
+        try:
+            rel_parts = raw_path.relative_to(relative_root).parts
+        except ValueError:
+            rel_parts = ()
+        if rel_parts:
+            cur = relative_root
+            for part in rel_parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    return True
+            return False
+    cur = Path(raw_path.anchor) if raw_path.anchor else Path(".")
+    for part in raw_path.parts[1:] if raw_path.anchor else raw_path.parts:
+        cur = cur / part
+        if cur in _MAC_ROOT_SYMLINKS:
+            continue
+        if cur.is_symlink():
+            return True
+    return False
+
+
 def _collect_paths(value: object, found: set[Path], essay_id: str) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
@@ -179,12 +210,16 @@ def _collect_paths(value: object, found: set[Path], essay_id: str) -> None:
                 if any(part == ".." for part in raw_text.replace("\\", "/").split("/")):
                     continue
                 raw_path = Path(raw_text).expanduser()
+                rel_root: Path | None = None
                 if not raw_path.is_absolute():
-                    raw_path = workspace_root() / raw_text.replace("\\", "/")
-                if raw_path.is_symlink():
+                    rel_root = workspace_root()
+                    raw_path = rel_root / raw_text.replace("\\", "/")
+                if _has_symlink_component(raw_path, relative_root=rel_root):
                     continue
                 resolved = _resolve(raw_text)
                 if resolved is None or _is_sensitive_or_hidden(resolved, raw_text):
+                    continue
+                if refuse_internal_volume(raw_path) or refuse_internal_volume(resolved):
                     continue
                 if any(part.startswith(".") for part in raw_path.parts):
                     continue
@@ -207,7 +242,7 @@ def known_recorded_paths(essay_id: str) -> set[Path]:
     dl_state = load_download_state(essay_id)
     for section in ("papers", "failures"):
         _collect_paths(dl_state.get(section), found, essay_id)
-    state = _read_json(folder / "state.json")
+    state = read_folder_state(folder) or {}
     research = state.get("research")
     if isinstance(research, dict):
         for depth in ("summary", "full"):
@@ -251,9 +286,11 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     if "\x00" in raw_text:
         return {"allowed": False, "kind": "invented", "reason": "Invalid path.", "path": ""}
     raw_path = Path(raw_text).expanduser()
+    rel_root: Path | None = None
     if not raw_path.is_absolute():
-        raw_path = workspace_root() / raw_text.replace("\\", "/")
-    if raw_path.is_symlink():
+        rel_root = workspace_root()
+        raw_path = rel_root / raw_text.replace("\\", "/")
+    if _has_symlink_component(raw_path, relative_root=rel_root):
         return {
             "allowed": False,
             "kind": "invented",
@@ -268,6 +305,13 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "allowed": False,
             "kind": "invented",
             "reason": "Setup files are not research files.",
+            "path": path.as_posix(),
+        }
+    if refuse_internal_volume(raw_path) or refuse_internal_volume(path):
+        return {
+            "allowed": False,
+            "kind": "roam",
+            "reason": "Internal volumes are not research folders.",
             "path": path.as_posix(),
         }
     if is_roam_root(path):

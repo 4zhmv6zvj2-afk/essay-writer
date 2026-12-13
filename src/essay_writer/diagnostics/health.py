@@ -15,21 +15,25 @@ from essay_writer.brief.programme import (
 )
 from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
+from essay_writer.stages.stage_state import (
+    DAMAGED_COMMIT,
+    DamagedStageCommit,
+    has_pointer_or_commit,
+    load_pointer,
+)
 from essay_writer.tools import DOORS
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     essay_dir,
+    is_archived,
     local_pack_index,
     read_last_saved,
     uploads_dir,
-    work_dir,
     workspace_root,
 )
 from essay_writer.workspace.projects import (
-    is_archived,
     module_sequence_label,
     sequence_id,
     sequence_numbers,
@@ -96,8 +100,7 @@ def _pack(essay_id: str, state: dict[str, Any], sequence: str | None) -> dict[st
     }
     if sequence:
         body["version_id"] = sequence
-        pointer_path = work_dir(sequence) / "tracking" / "stage.json"
-        if pointer_path.is_file():
+        if has_pointer_or_commit(sequence):
             try:
                 pointer = load_pointer(sequence)
             except DamagedStageCommit:

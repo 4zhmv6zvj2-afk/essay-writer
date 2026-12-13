@@ -10,7 +10,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import (
+    read_json,
+    refuse_repo_write,
+    replace_secret_bytes,
+    replace_text,
+)
 
 # A brief code such as URB7010, CS1001, or MOD1004AA, or a short id assigned from a title.
 _COURSE_CODE = r"[A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?"
@@ -20,6 +25,9 @@ SEQUENCE_ID = re.compile(rf"^({_COURSE_CODE}|{_MINTED_CODE})-([1-9][0-9]*)$")
 BRIEF_NAMES = frozenset({"brief.md", "brief.txt", "brief.docx"})
 TEXT_SUFFIXES = frozenset({".md", ".txt", ".csv", ".json", ".html", ".htm"})
 SETUP_DIRNAME = "Essay-writer"
+ARCHIVED_NAME = "archived.json"
+STATE_FILENAME = "state.json"
+STAGE_POINTER_REL = "tracking/stage.json"
 # Grok Bot keeps durable files on its cloud computer, in /workspace.
 CLOUD_WORKSPACE = Path("/workspace")
 
@@ -202,6 +210,7 @@ def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
     """Copy a product beside-app record into the home record later tools read."""
     if legacy.is_symlink() or dest.is_symlink():
         raise OSError("refusing symlink setup adoption path")
+    refuse_repo_write(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     replace_text(dest, legacy.read_text(encoding="utf-8"))
     secret = legacy.parent / "setup.secrets.json"
@@ -210,21 +219,7 @@ def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
     dest_secret = dest.parent / "setup.secrets.json"
     if dest_secret.is_symlink():
         raise OSError("refusing symlink secret destination")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(dest_secret, flags, 0o600)
-    try:
-        try:
-            os.fchmod(fd, 0o600)
-        except AttributeError:
-            pass
-        os.write(fd, secret.read_bytes())
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    replace_secret_bytes(dest_secret, secret.read_bytes())
 
 
 def _host_setup_file() -> Path:
@@ -499,13 +494,7 @@ def last_saved_path(module: str) -> Path:
 
 def read_last_saved(module: str) -> int | None:
     """Sequence whose state was saved last. Never the highest folder number."""
-    path = last_saved_path(module)
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None
+    data = read_json(last_saved_path(module))
     if not isinstance(data, dict):
         return None
     number = data.get("sequence")
@@ -518,7 +507,6 @@ def read_last_saved(module: str) -> int | None:
 
 def write_last_saved(module: str, number: int) -> None:
     path = last_saved_path(module)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = (
         json.dumps(
             {"sequence": number, "sequence_id": f"{module}-{number}"},
@@ -526,7 +514,7 @@ def write_last_saved(module: str, number: int) -> None:
         )
         + "\n"
     )
-    replace_text(path, payload)
+    replace_text(path, payload, mkdir=True)
 
 
 def sequence_write_error(value: object) -> str | None:
@@ -540,7 +528,7 @@ def sequence_write_error(value: object) -> str | None:
     if number is None:
         if essay_id_error(value):
             return "I can't find that module. Start a new sequence with essay_version_new?"
-        if (essay_dir(value) / "archived.json").is_file():
+        if is_archived(value):
             return f"{value} is archived. Unarchive it before continuing."
         saved = read_last_saved(value)
         if saved is not None:
@@ -559,7 +547,7 @@ def sequence_write_error(value: object) -> str | None:
     module = module_code(value)
     if not sequence_dir(module, number).is_dir():
         return f"I can't find {value}. Start a new sequence with essay_version_new?"
-    if (essay_dir(module) / "archived.json").is_file():
+    if is_archived(module):
         return f"{module} is archived. Unarchive it before continuing."
     return None
 
@@ -578,13 +566,24 @@ def target_error(value: object) -> str | None:
         module = module_code(value)
         if not sequence_dir(module, number).is_dir():
             return f"{value} is not on disk. Start it with essay_version_new."
-    if (essay_dir(module) / "archived.json").is_file():
+    if is_archived(module):
         return f"{module} is archived. Unarchive it before continuing."
     return None
 
 
 def essay_dir(essay_id: str) -> Path:
     return workspace_root() / "Essay-writer" / module_code(essay_id)
+
+
+def archived_path(module: str) -> Path:
+    """Path to a module's archived.json marker."""
+    return essay_dir(module) / ARCHIVED_NAME
+
+
+def is_archived(module: str, *, folder: Path | None = None) -> bool:
+    """True when a module carries an archived.json marker."""
+    path = (folder / ARCHIVED_NAME) if folder is not None else archived_path(module)
+    return path.is_file()
 
 
 def work_dir(essay_id: str) -> Path:
@@ -637,7 +636,7 @@ def local_pack_index() -> list[dict[str, str]]:
     for essay in sorted(
         path for path in root.iterdir() if path.is_dir() and ESSAY_ID.fullmatch(path.name)
     ):
-        if (essay / "archived.json").is_file():
+        if is_archived(essay.name, folder=essay):
             continue
         kb1 = essay / "kb1"
         if not kb1.is_dir():

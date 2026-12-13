@@ -384,20 +384,23 @@ def _brief_question(essay_id: str) -> str:
 
 def _stage6_note(essay_id: str) -> str:
     """Extract one concrete Stage 6 finding or review note, when present."""
-    state = read_json(work_dir(essay_id) / "state.json")
-    if isinstance(state, dict):
-        eqr = state.get("eqr")
-        rec6 = eqr.get("6") if isinstance(eqr, dict) else None
-        findings = rec6.get("findings") if isinstance(rec6, dict) else None
-        if isinstance(findings, str) and findings.strip():
-            for raw_line in findings.splitlines():
-                line = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", raw_line.strip()).strip()
-                if not line or _FINDING_SKIP.match(line):
-                    continue
-                if re.match(r"^overall judgement\s*:\s*(?:pass|fail)\.?\s*$", line, re.IGNORECASE):
-                    continue
-                if len(line.split()) >= 5:
-                    return re.sub(r"\s+", " ", line)
+    from essay_writer.word.review_state import eqr_record
+    from essay_writer.workspace.state import DamagedState
+
+    try:
+        rec6 = eqr_record(essay_id, "6")
+    except DamagedState:
+        return ""
+    findings = rec6.get("findings") if isinstance(rec6, dict) else None
+    if isinstance(findings, str) and findings.strip():
+        for raw_line in findings.splitlines():
+            line = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", raw_line.strip()).strip()
+            if not line or _FINDING_SKIP.match(line):
+                continue
+            if re.match(r"^overall judgement\s*:\s*(?:pass|fail)\.?\s*$", line, re.IGNORECASE):
+                continue
+            if len(line.split()) >= 5:
+                return re.sub(r"\s+", " ", line)
     return ""
 
 
