@@ -38,8 +38,8 @@ from essay_writer.workspace.paths import work_dir
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "10d74008f04790fffe889dfd6a637b66afdbb7b9963db11c525a98282409394c"
-TIP_SHEET_SHA = "fc436c203ae808d982ace75635f480e15313e273cc215812bf3cf3f0a6e7f090"
+MID_BUILD_STATUS_SHA = "b37284590d2242071598a47b8a34fc5478a72943c18e6b6860a00d93cc77eead"
+TIP_SHEET_SHA = "41bf6696fce85f859c33149e87fa23ae15d1c7dff9b383358d429e627ed66a12"
 
 
 def _through(seq: str, stop: str) -> None:
@@ -265,7 +265,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
-    assert HEARTBEAT_SECONDS == 300
+    assert HEARTBEAT_SECONDS == 90
     digest = hashlib.sha256(MID_BUILD_STATUS.encode("utf-8")).hexdigest()
     assert digest == MID_BUILD_STATUS_SHA
     sheet_bytes = TIP_SHEET.read_text(encoding="utf-8")
@@ -275,6 +275,8 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert "stage 1 to 10" in MID_BUILD_STATUS
     assert "Never invent a band." in MID_BUILD_STATUS
     assert "no file-work path is running" in MID_BUILD_STATUS
+    assert "90 seconds" in MID_BUILD_STATUS
+    assert "90-second" in MID_BUILD_STATUS
     assert "fixed clock" in MID_BUILD_STATUS
     assert MID_BUILD_STATUS in INSTRUCTIONS
     assert MID_BUILD_DOOR not in stage_tool_description()
@@ -291,6 +293,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
         assert "stage 1 to 10" in doc
         assert "Never invent a band." in doc
         assert "no file-work path is running" in doc
+        assert "90 seconds" in doc
         assert "fixed clock" in doc
         assert "docs/templates/mid-status.md" in doc
     loaded = tip_sheet()
