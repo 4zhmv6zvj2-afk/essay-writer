@@ -758,3 +758,230 @@ def test_safe_url_read_deadline_and_http_exception_handling(
     assert res.status == 200
     assert attempts["n"] == 2
     assert res.read() == b'{"ok": true}'
+
+
+def test_opener_registers_only_clean_http_handlers_even_with_proxy_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8080")
+    monkeypatch.setattr(safe_url, "_DEFAULT_OPENER", None)
+    opener = safe_url._opener()
+    handler_types = [type(h) for h in opener.handlers]
+    assert set(handler_types) == {
+        safe_url._GuardedRedirectHandler,
+        safe_url._PinningHTTPHandler,
+        safe_url._PinningHTTPSHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPErrorProcessor,
+    }
+    for forbidden in (
+        urllib.request.ProxyHandler,
+        urllib.request.FTPHandler,
+        urllib.request.FileHandler,
+        urllib.request.DataHandler,
+        urllib.request.UnknownHandler,
+    ):
+        assert not any(isinstance(h, forbidden) for h in opener.handlers)
+
+
+def test_deprecated_ipv6_site_local_is_blocked() -> None:
+    assert safe_url._public_address("fec0::1") is False
+    assert safe_url._public_address("feff::1") is False
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.validate_url("http://[fec0::1]/secret")
+
+
+def test_http_to_https_upgrade_redirect_allowed_while_downgrade_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    handler = safe_url._GuardedRedirectHandler()
+    http_req = urllib.request.Request("http://api.example.org/paper")
+    upgraded = handler.redirect_request(
+        http_req, None, 301, "Moved Permanently", {}, "https://api.example.org/paper"
+    )
+    assert upgraded is not None
+    assert upgraded.full_url == "https://api.example.org/paper"
+    assert upgraded._safe_url_redirects == 1
+
+    # Upgrade to a different public host strips sensitive headers.
+    auth_req = urllib.request.Request(
+        "http://api.example.org/paper",
+        headers={"Authorization": "Bearer topsecret", "User-Agent": "essay-writer"},
+    )
+    cross = handler.redirect_request(
+        auth_req, None, 302, "Found", {}, "https://cdn.example.org/paper"
+    )
+    assert cross is not None
+    assert "authorization" not in {k.casefold() for k in cross.headers}
+
+    # Downgrade https -> http remains blocked.
+    https_req = urllib.request.Request("https://api.example.org/paper")
+    with pytest.raises(safe_url.BlockedURL):
+        handler.redirect_request(https_req, None, 302, "Found", {}, "http://api.example.org/paper")
+
+    # Upgrade to private IP remains blocked.
+    monkeypatch.setattr(
+        safe_url, "_resolve_addresses", lambda host, port, clock=None: ["127.0.0.1"]
+    )
+    with pytest.raises(safe_url.BlockedURL):
+        handler.redirect_request(http_req, None, 302, "Found", {}, "https://127.0.0.1/admin")
+
+
+def test_ssl_cert_verification_error_is_not_retried_as_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+
+    class _RecordingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.slept: list[float] = []
+
+        def now(self) -> float:
+            return 0.0
+
+        def sleep(self, seconds: float) -> None:
+            self.slept.append(seconds)
+
+    for exc_factory in (
+        lambda: ssl.SSLCertVerificationError(1, "certificate verify failed"),
+        lambda: urllib.error.URLError(ssl.SSLCertVerificationError(1, "cert verify failed")),
+    ):
+        calls = {"n": 0}
+        clock = _RecordingClock()
+
+        def failing(
+            _req: Any,
+            _timeout: float,
+            factory: Any = exc_factory,
+            counter: dict[str, int] = calls,
+        ) -> Any:
+            counter["n"] += 1
+            raise factory()
+
+        with pytest.raises((ssl.SSLCertVerificationError, urllib.error.URLError)) as caught:
+            safe_url.open_url(
+                "https://api.example.org/works",
+                max_bytes=1024,
+                transport=failing,
+                clock=clock,
+            )
+        assert not isinstance(caught.value, safe_url.GaveUp)
+        assert calls["n"] == 1
+        assert clock.slept == []
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_after_numeric_header_is_honored_and_capped(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    _public_dns(monkeypatch)
+
+    class _RecordingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+            self.slept: list[float] = []
+
+        def now(self) -> float:
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            self.slept.append(seconds)
+            self.t += seconds
+
+    clock = _RecordingClock()
+    retry_headers = ["2", "9999"]
+    calls = {"n": 0}
+
+    def transport(req: urllib.request.Request, _timeout: float) -> Any:
+        idx = calls["n"]
+        calls["n"] += 1
+        if idx < 2:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                status,
+                "Busy",
+                {"Retry-After": retry_headers[idx]},  # type: ignore[arg-type]
+                io.BytesIO(b"slow down"),
+            )
+        return FakeRaw(b"ok")
+
+    res = safe_url.open_url(
+        "https://api.example.org/works",
+        max_bytes=1024,
+        transport=transport,
+        clock=clock,
+    )
+    assert res.read() == b"ok"
+    assert calls["n"] == 3
+    assert len(clock.slept) == 2
+    assert clock.slept[0] == pytest.approx(2.0)
+    assert 2.0 <= clock.slept[1] <= safe_url.MAX_RETRY_AFTER
+
+
+def test_open_url_validates_headers_and_hides_value_error_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    secret = "super-secret-header-token"
+    for bad_headers in (
+        {"x-api-key": f"{secret}\r\nX-Injected: yes"},
+        {"x-api-key": f"{secret}\n"},
+        {"x-api-key": f"{secret}\x00"},
+        {"x-api-key": f"{secret}\x7f"},
+        {"x-api-key": f"{secret}é"},
+        {"Bad Header": secret},
+        {"": secret},
+    ):
+        with pytest.raises(safe_url.BlockedURL) as caught:
+            safe_url.open_url(
+                "https://api.example.org/works",
+                max_bytes=1024,
+                headers=bad_headers,
+                transport=lambda _req, _t: FakeRaw(b"{}"),
+            )
+        assert str(caught.value) == "invalid request header"
+        assert secret not in str(caught.value)
+
+    def _raise_value_error(_req: Any, _t: float) -> Any:
+        raise ValueError(f"Invalid header value b'{secret}\\n'")
+
+    with pytest.raises(safe_url.BlockedURL) as caught_opener:
+        safe_url.open_url(
+            "https://api.example.org/works",
+            max_bytes=1024,
+            headers={"User-Agent": "essay-writer"},
+            transport=_raise_value_error,
+        )
+    assert str(caught_opener.value) == "invalid request header"
+    assert secret not in str(caught_opener.value)
+
+
+def test_consensus_search_newline_key_never_leaks_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    raw_secret = "consensus-top-secret-xyz\nX-Injected: evil"
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("CONSENSUS_API_KEY", raw_secret)
+
+    # 1. Through real safe_url.open_url validation.
+    res = search.consensus_search("sleep")
+    assert res["called"] is True
+    assert res["hits"] == []
+    assert "refused" in res
+    assert "consensus-top-secret-xyz" not in str(res)
+    assert "X-Injected" not in str(res)
+
+    # 2. Even if safe_url.open_url raises a raw ValueError containing the secret.
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError(f"Invalid header value {raw_secret!r}")
+
+    monkeypatch.setattr(safe_url, "open_url", _boom)
+    res_val = search.consensus_search("sleep")
+    assert res_val["called"] is True
+    assert res_val["hits"] == []
+    assert "refused" in res_val
+    assert "consensus-top-secret-xyz" not in str(res_val)
+    assert "X-Injected" not in str(res_val)

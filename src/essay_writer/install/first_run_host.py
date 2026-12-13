@@ -69,6 +69,22 @@ def mcp_launch_command() -> str:
     return "essay-writer"
 
 
+def _has_unsafe_argv_char(value: str) -> bool:
+    return "\r" in value or "\n" in value or "\x00" in value
+
+
+def _validate_launch_argv(command: object, args: object, label: str) -> tuple[str, list[str]]:
+    if (
+        not isinstance(command, str)
+        or not command
+        or _has_unsafe_argv_char(command)
+        or not isinstance(args, list)
+        or not all(isinstance(arg, str) and not _has_unsafe_argv_char(arg) for arg in args)
+    ):
+        raise ValueError(f"Invalid launch command or arguments for {label}.")
+    return command, args
+
+
 def serving_interpreter() -> Path | None:
     """Interpreter the bootstrap chose when it replaced the bare command.
 
@@ -76,7 +92,7 @@ def serving_interpreter() -> Path | None:
     an explicit --python). The absolute path keeps the host off an old Python.
     """
     raw = os.environ.get("ESSAY_WRITER_INTERPRETER", "").strip()
-    if not raw:
+    if not raw or _has_unsafe_argv_char(raw):
         return None
     path = Path(raw)
     return path if path.is_file() else None
@@ -88,10 +104,14 @@ def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         args = ["-m", "essay_writer"]
         if name == "essay-reviewer":
             args.append("--reviewer")
-        return {"command": str(interpreter), "args": args}
+        cmd, valid_args = _validate_launch_argv(str(interpreter), args, name)
+        return {"command": cmd, "args": valid_args}
     copied = json.loads(json.dumps(entry))
     if copied.get("command") == "essay-writer":
         copied["command"] = mcp_launch_command()
+    cmd, valid_args = _validate_launch_argv(copied.get("command"), copied.get("args"), name)
+    copied["command"] = cmd
+    copied["args"] = valid_args
     return copied
 
 
@@ -178,6 +198,8 @@ def enable_build_mcp(
     grok = finder("grok")
     if not grok:
         return {"identifier": identifier, "enabled": False, "reason": "grok-cli-missing"}
+    if _has_unsafe_argv_char(grok) or _has_unsafe_argv_char(identifier):
+        return {"identifier": identifier, "enabled": False, "reason": "invalid launch argv"}
     run = runner or subprocess.run
     try:
         completed = run(
@@ -203,8 +225,11 @@ def write_bot_share(project: Path, *, reviewer: bool = True) -> Path:
     """
     from essay_writer.shells import BOT_SHARE_NAME, bot_share_document
 
+    grok_dir = Path(project) / ".grok"
+    path = grok_dir / BOT_SHARE_NAME
+    if Path(project).is_symlink() or grok_dir.is_symlink() or path.is_symlink():
+        raise ValueError("Grok config directory cannot be a symbolic link.")
     payload = bot_share_document(_template_servers(reviewer))
-    path = Path(project) / ".grok" / BOT_SHARE_NAME
     _write_json(path, payload)
     return path
 
@@ -219,8 +244,7 @@ def repo_bot_share() -> dict[str, Any]:
 
 
 def _toml_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return json.dumps(value).replace("\x7f", "\\u007f")
 
 
 def _template_servers(reviewer: bool) -> dict[str, dict[str, Any]]:
@@ -239,14 +263,7 @@ def _template_servers(reviewer: bool) -> dict[str, dict[str, Any]]:
 
 def render_server_table(name: str, entry: dict[str, Any]) -> str:
     """One [mcp_servers.<name>] table. Command and args come from the shared template."""
-    command = entry.get("command")
-    args = entry.get("args") if isinstance(entry.get("args"), list) else None
-    if (
-        not isinstance(command, str)
-        or args is None
-        or not all(isinstance(arg, str) for arg in args)
-    ):
-        raise ValueError(name)
+    command, args = _validate_launch_argv(entry.get("command"), entry.get("args"), name)
     rendered_args = "[" + ", ".join(_toml_string(arg) for arg in args) + "]"
     return (
         f"[mcp_servers.{name}]\n"
@@ -285,6 +302,8 @@ def _strip_toml_tables(text: str, headers: set[str]) -> str:
 
 
 def _merge_build_toml(path: Path, reviewer: bool) -> None:
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("Grok config path cannot be a symbolic link.")
     servers = _template_servers(reviewer)
     headers = {f"mcp_servers.{name}" for name in servers}
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -304,16 +323,23 @@ def resolve_build_config(
     GROK_HOME override still wins over the home fallback.
     """
     if user_config is not None:
-        return Path(user_config).expanduser()
+        resolved_user = Path(user_config).expanduser()
+        if resolved_user.parent.is_symlink() or resolved_user.is_symlink():
+            raise ValueError("Grok config directory cannot be a symbolic link.")
+        return resolved_user
     if not include_user:
         return None
     override = os.environ.get("GROK_HOME")
     if override is not None and override.strip():
         root = Path(override).expanduser()
+        if root.is_symlink():
+            raise ValueError("Grok config directory cannot be a symbolic link.")
         if root.is_dir():
             return root / "config.toml"
         return None
     home = Path.home() / ".grok"
+    if home.is_symlink():
+        raise ValueError("Grok config directory cannot be a symbolic link.")
     if home.is_dir():
         return home / "config.toml"
     return None
@@ -332,20 +358,29 @@ def attach_build_mcp(
     Grok Build reads [mcp_servers.<name>] from that file, so this file is the
     attach. ``include_user=False`` keeps the write to the project config only.
     """
+    project_path = Path(project)
+    project_grok = project_path / ".grok"
+    project_file = project_grok / "config.toml"
+    if project_path.is_symlink() or project_grok.is_symlink() or project_file.is_symlink():
+        return {"ok": False, "reason": "Grok config directory cannot be a symbolic link."}
     try:
         servers = _template_servers(reviewer)
+        user_file = resolve_build_config(user_config, include_user=include_user)
+        if user_file is not None and (user_file.parent.is_symlink() or user_file.is_symlink()):
+            raise ValueError("Grok config directory cannot be a symbolic link.")
     except ValueError as exc:
         return {"ok": False, "reason": str(exc)}
-    project_file = Path(project) / ".grok" / "config.toml"
     written = [project_file]
-    _merge_build_toml(project_file, reviewer)
-    user_file = resolve_build_config(user_config, include_user=include_user)
-    if user_file is not None:
-        _merge_build_toml(user_file, reviewer)
-        written.append(user_file)
+    try:
+        _merge_build_toml(project_file, reviewer)
+        if user_file is not None:
+            _merge_build_toml(user_file, reviewer)
+            written.append(user_file)
+        share = write_bot_share(project_path, reviewer=reviewer)
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "reason": str(exc)}
     approver = enable or enable_build_mcp
     enabled = [approver(name) for name in servers]
-    share = write_bot_share(Path(project), reviewer=reviewer)
     return {
         "ok": True,
         "reviewer": reviewer,

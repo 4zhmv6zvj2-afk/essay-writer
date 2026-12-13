@@ -227,8 +227,8 @@ def test_matching_expected_hash_runs_the_downloaded_file_with_fixed_argv(monkeyp
     download_argv = ran[0]["argv"]
     assert download_argv == [
         CURL,
-        "-fsS",
         "-q",
+        "-fsS",
         "--proto",
         "=https",
         "--proto-redir",
@@ -959,3 +959,423 @@ def test_sequence_mac_candidates_filters_unsafe_paths(workspace: Path, tmp_path:
     )
     candidates = first_run_mac.sequence_mac_candidates(seq)
     assert candidates == []
+
+
+def test_write_secret_text_atomic_failure_preserves_existing_and_no_double_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import setup
+
+    target = tmp_path / "setup.secrets.json"
+    original = '{"CONSENSUS_API_KEY": "kept-original"}\n'
+    target.write_text(original, encoding="utf-8")
+    target.chmod(0o600)
+
+    closed_fds: list[int] = []
+    real_close = os.close
+
+    def spy_close(fd: int) -> None:
+        closed_fds.append(fd)
+        real_close(fd)
+
+    def fail_fsync(_fd: int) -> None:
+        raise OSError("simulated fsync failure")
+
+    monkeypatch.setattr(setup.os, "close", spy_close)
+    monkeypatch.setattr(setup.os, "fsync", fail_fsync)
+
+    with pytest.raises(OSError, match="simulated fsync failure"):
+        setup.write_secret_text(target, '{"CONSENSUS_API_KEY": "new-value"}\n')
+
+    # Existing secret bytes stay intact (no O_TRUNC wipe).
+    assert target.read_text(encoding="utf-8") == original
+    # No leftover temp files in directory.
+    assert [p.name for p in tmp_path.iterdir()] == ["setup.secrets.json"]
+    # No FD double-close: once fd is handed to fdopen, setup.py must not call os.close(fd) again.
+    assert closed_fds == []
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "key with space",
+        "key\twith-tab",
+        "key\nX-Evil: 1",
+        "key\r\nX-Evil: 1",
+        "key\x00null",
+        "key\x7fdel",
+        "key-non-ascii-é",
+    ],
+)
+def test_setup_rejects_invalid_api_keys_without_echo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_key: str
+) -> None:
+    from essay_writer.install.setup import essay_setup
+
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
+    for field in ("consensus_api_key", "openalex_api_key"):
+        reply = essay_setup(
+            step="preview",
+            app_path=str(tmp_path / "app"),
+            kb1_path=str(tmp_path / "KB1"),
+            **{field: bad_key},
+        )
+        assert reply["ok"] is False
+        assert reply["refused"] == "setup"
+        assert reply["wrote"] is False
+        assert bad_key not in json.dumps(reply)
+        assert "X-Evil" not in json.dumps(reply)
+
+
+def test_setup_chmods_new_dot_essay_writer_0700_and_handles_mirror_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import setup
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
+
+    app_parent = tmp_path / "EssayWriter"
+    args = {
+        "app_path": str(app_parent / "app"),
+        "kb1_path": str(app_parent / "KB1"),
+        "consensus_api_key": "valid-con-key",
+        "unpaywall_email": "reader@example.com",
+        "openalex_api_key": "valid-oa-key",
+        "consensus_plan": "free",
+    }
+    preview = setup.essay_setup(step="preview", **args)
+    assert preview["ok"] is True
+    saved = setup.essay_setup(step="save", **args)
+    assert saved["ok"] is True
+    dot_dir = home / ".essay-writer"
+    assert stat.S_IMODE(dot_dir.stat().st_mode) == 0o700
+
+    # Mirror write failure returns a clean refusal instead of raising OSError.
+    app_parent2 = tmp_path / "EssayWriter2"
+    args2 = {
+        **args,
+        "app_path": str(app_parent2 / "app"),
+        "kb1_path": str(app_parent2 / "KB1"),
+    }
+    preview2 = setup.essay_setup(step="preview", **args2)
+    assert preview2["ok"] is True
+    beside_secret = app_parent2 / "setup.secrets.json"
+    real_write = setup.write_secret_text
+
+    def fail_mirror(path: Path, text: str) -> None:
+        if path.resolve() == beside_secret.resolve():
+            raise OSError("mirror write failed")
+        real_write(path, text)
+
+    monkeypatch.setattr(setup, "write_secret_text", fail_mirror)
+    refused = setup.essay_setup(step="save", **args2)
+    assert refused["ok"] is False
+    assert refused["refused"] == "setup"
+    assert refused["wrote"] is False
+
+
+def test_quarantine_darwin_ctypes_xattr_copy_clear_and_fail_closed(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ctypes
+    import sys
+
+    assert quarantine.XATTR_NOFOLLOW == 0x0001
+
+    # 1. Verify darwin ctypes path with fake libSystem when os.*xattr are absent.
+    store: dict[tuple[bytes, bytes], bytes] = {}
+    seen_options: list[tuple[str, int]] = []
+
+    class _FakeLib:
+        def getxattr(
+            self, path: bytes, name: bytes, buf: Any, size: int, position: int, options: int
+        ) -> int:
+            assert position == 0
+            seen_options.append(("get", options))
+            val = store.get((path, name))
+            if val is None:
+                ctypes.set_errno(93)  # ENOATTR
+                return -1
+            if buf is None or size == 0:
+                return len(val)
+            buf.raw = val.ljust(size, b"\x00")
+            return len(val)
+
+        def setxattr(
+            self, path: bytes, name: bytes, val: bytes, size: int, position: int, options: int
+        ) -> int:
+            assert position == 0
+            seen_options.append(("set", options))
+            store[(path, name)] = bytes(val[:size])
+            return 0
+
+        def removexattr(self, path: bytes, name: bytes, options: int) -> int:
+            seen_options.append(("remove", options))
+            if (path, name) not in store:
+                ctypes.set_errno(93)
+                return -1
+            del store[(path, name)]
+            return 0
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delattr(os, "getxattr", raising=False)
+    monkeypatch.delattr(os, "setxattr", raising=False)
+    monkeypatch.delattr(os, "removexattr", raising=False)
+    monkeypatch.setattr(quarantine, "_darwin_libsystem", lambda: _FakeLib())
+
+    # App-generated .zip preserves quarantine via copy_deliverable_to_mac.
+    out = workspace / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
+    out.mkdir(parents=True)
+    gen_zip = out / "papers.zip"
+    gen_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    mac = tmp_path / "mac"
+    mac.mkdir()
+    store[(os.fsencode(gen_zip), b"com.apple.quarantine")] = b"0083;00000000;Safari"
+
+    zip_reply = first_run_mac.copy_deliverable_to_mac(gen_zip, mac_dir=mac)
+    assert zip_reply["ok"] is True
+    assert zip_reply["copied"] is True
+    copied_zip = mac / "papers.zip"
+    assert store.get((os.fsencode(copied_zip), b"com.apple.quarantine")) == b"0083;00000000;Safari"
+    assert all(opt == quarantine.XATTR_NOFOLLOW for _op, opt in seen_options)
+
+    # clear_mac_quarantine clears via ctypes removexattr with XATTR_NOFOLLOW.
+    cleared = quarantine.clear_mac_quarantine(copied_zip)
+    assert cleared["ok"] is True
+    assert "com.apple.quarantine" in cleared["cleared"]
+    assert (os.fsencode(copied_zip), b"com.apple.quarantine") not in store
+
+    # 2. Fail-closed: if source has quarantine mark and setxattr fails, target is unlinked.
+    class _FailingSetLib(_FakeLib):
+        def setxattr(
+            self, path: bytes, name: bytes, val: bytes, size: int, position: int, options: int
+        ) -> int:
+            ctypes.set_errno(13)  # EACCES
+            return -1
+
+    monkeypatch.setattr(quarantine, "_darwin_libsystem", lambda: _FailingSetLib())
+    bad_src = tmp_path / "Downloads" / "tainted.docx"
+    bad_src.parent.mkdir(exist_ok=True)
+    bad_src.write_bytes(b"tainted")
+    store[(os.fsencode(bad_src), b"com.apple.quarantine")] = b"0083;00000000;Mail"
+
+    failed_copy = first_run_mac.copy_deliverable_to_mac(bad_src, mac_dir=mac)
+    assert failed_copy["ok"] is False
+    assert failed_copy["copied"] is False
+    assert not (mac / "tainted.docx").exists()
+
+    # 3. Real macOS libSystem round-trip when running on darwin.
+    monkeypatch.undo()
+    if sys.platform == "darwin":
+        real_src = tmp_path / "real-src.docx"
+        real_dst = tmp_path / "real-dst.docx"
+        real_src.write_bytes(b"real-src")
+        real_dst.write_bytes(b"real-dst")
+        quarantine._setxattr(real_src, "com.apple.quarantine", b"0081;00000000;Safari")
+        quarantine.copy_mac_quarantine(real_src, real_dst)
+        assert quarantine._getxattr(real_dst, "com.apple.quarantine") == b"0081;00000000;Safari"
+        res = quarantine.clear_mac_quarantine(real_dst)
+        assert "com.apple.quarantine" in res["cleared"]
+        with pytest.raises(OSError):
+            quarantine._getxattr(real_dst, "com.apple.quarantine")
+
+
+def test_refuse_internal_volume_checks_both_unresolved_and_resolved_symlink(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.workspace import paths as essay_paths
+
+    real_drive = tmp_path / "ResearchDrive" / "sub"
+    real_drive.mkdir(parents=True)
+    alias = tmp_path / "friendly-alias"
+    alias.symlink_to(real_drive)
+
+    assert essay_paths.refuse_internal_volume(real_drive) is True
+    assert essay_paths.refuse_internal_volume(alias) is True
+    assert essay_paths.refuse_internal_volume(alias / "nested") is True
+    assert essay_paths.refuse_internal_volume(tmp_path / "plain") is False
+
+
+def test_remember_mac_handoff_dir_rejects_traversal_repo_symlinks_roam_and_roots(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
+    real_target = tmp_path / "real-target"
+    real_target.mkdir()
+    leaf_link = tmp_path / "leaf-link"
+    leaf_link.symlink_to(real_target)
+    anc_link = tmp_path / "anc-link"
+    anc_link.symlink_to(real_target)
+
+    repo_target = repo_root() / "src" / "nonexistent_handoff_dir"
+    assert not repo_target.exists()
+
+    bad_paths: list[Path | str] = [
+        f"{tmp_path}/bad\x00dir",
+        f"{tmp_path}/a/../escape",
+        leaf_link,
+        anc_link / "child-never-created",
+        repo_target,
+        Path.home(),
+        Path.home() / "Documents",
+        Path("/etc/essay-bot-never"),
+        workspace,
+        workspace / "uploads",
+    ]
+    for candidate in bad_paths:
+        res = first_run_mac.remember_mac_handoff_dir(candidate)
+        assert res["ok"] is False, candidate
+
+    assert not repo_target.exists()
+    assert not (real_target / "child-never-created").exists()
+    assert not (tmp_path / "escape").exists()
+
+
+def test_copy_deliverable_to_mac_rejects_unsafe_dir_before_mkdir_and_bounds_read(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "essay.docx"
+    src.write_bytes(b"0123456789abcdef0123456789abcdef")
+
+    real_target = tmp_path / "real-dir"
+    real_target.mkdir()
+    anc_link = tmp_path / "anc-dir-link"
+    anc_link.symlink_to(real_target)
+    repo_target = repo_root() / "src" / "never_created_copy_dir"
+
+    for bad_dir in (
+        Path(f"{tmp_path}/bad\x00dir"),
+        Path(f"{tmp_path}/a/../escape-copy"),
+        anc_link / "nested",
+        repo_target,
+        Path.home(),
+        Path.home() / "Documents",
+        Path("/etc/essay-bot-never"),
+        workspace,
+        workspace / "Essay-writer",
+    ):
+        res = first_run_mac.copy_deliverable_to_mac(src, mac_dir=bad_dir)
+        assert res["ok"] is False, bad_dir
+        assert res["copied"] is False, bad_dir
+
+    assert not repo_target.exists()
+    assert not (real_target / "nested").exists()
+    assert not (tmp_path / "escape-copy").exists()
+
+    # Bounded O_NOFOLLOW read enforces MAX_DELIVERABLE_BYTES and passes O_NOFOLLOW.
+    mac_ok = tmp_path / "valid-mac"
+    mac_ok.mkdir()
+    seen_flags: list[int] = []
+    real_open = os.open
+
+    def spy_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path) == src:
+            seen_flags.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(first_run_mac.os, "open", spy_open)
+    ok_res = first_run_mac.copy_deliverable_to_mac(src, mac_dir=mac_ok)
+    assert ok_res["ok"] is True
+    assert ok_res["copied"] is True
+    assert seen_flags
+    if hasattr(os, "O_NOFOLLOW"):
+        assert seen_flags[0] & os.O_NOFOLLOW
+
+    monkeypatch.setattr(first_run_mac, "MAX_DELIVERABLE_BYTES", 16)
+    too_big = first_run_mac.copy_deliverable_to_mac(src, mac_dir=mac_ok)
+    assert too_big["ok"] is False
+    assert too_big["copied"] is False
+
+
+def test_first_run_host_rejects_symlinked_grok_dir_encodes_toml_and_blocks_bad_argv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tomllib
+
+    from essay_writer.install import first_run_host
+
+    # 1. Symlinked project .grok dir is rejected without writing through it.
+    outside = tmp_path / "outside-grok"
+    outside.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".grok").symlink_to(outside)
+
+    res_proj = first_run_host.attach_build_mcp(
+        project,
+        reviewer=True,
+        include_user=False,
+        enable=lambda ident: {"identifier": ident, "enabled": True},
+    )
+    assert res_proj["ok"] is False
+    assert list(outside.iterdir()) == []
+
+    # 2. Symlinked user GROK_HOME is rejected without writing through it.
+    project2 = tmp_path / "project2"
+    project2.mkdir()
+    outside_user = tmp_path / "outside-user-grok"
+    outside_user.mkdir()
+    sym_user = tmp_path / "sym-user-grok"
+    sym_user.symlink_to(outside_user)
+    monkeypatch.setenv("GROK_HOME", str(sym_user))
+
+    res_user = first_run_host.attach_build_mcp(
+        project2,
+        reviewer=True,
+        include_user=True,
+        enable=lambda ident: {"identifier": ident, "enabled": True},
+    )
+    assert res_user["ok"] is False
+    assert list(outside_user.iterdir()) == []
+    assert not (project2 / ".grok" / "config.toml").exists()
+
+    # 3. _toml_string encodes special chars via json.dumps so TOML stays valid.
+    sample = 'a\\b"c\td\ne\rf'
+    encoded = first_run_host._toml_string(sample)
+    assert tomllib.loads(f"v = {encoded}\n")["v"] == sample
+
+    # 4. Launch argv rejects \r, \n, and \x00 in command or args.
+    for bad in ("/bin/python\n[evil]", "/bin/python\r", "/bin/python\x00"):
+        with pytest.raises(ValueError):
+            first_run_host.render_server_table("essay-writer", {"command": bad, "args": []})
+        with pytest.raises(ValueError):
+            first_run_host.render_server_table(
+                "essay-writer", {"command": "essay-writer", "args": [bad]}
+            )
+        with pytest.raises(ValueError):
+            first_run_host._launch_entry("essay-writer", {"command": bad, "args": []})
+
+
+def test_upload_zip_safe_extract_enforces_member_and_byte_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    many_zip = tmp_path / "many.zip"
+    with zipfile.ZipFile(many_zip, "w") as zf:
+        for i in range(6):
+            zf.writestr(f"pkg/file-{i}.txt", "ok")
+
+    monkeypatch.setattr(first_run_install, "MAX_UPLOAD_MEMBERS", 5)
+    dest_many = tmp_path / "dest-many"
+    dest_many.mkdir()
+    with pytest.raises(ValueError, match="too many"):
+        with zipfile.ZipFile(many_zip) as zf:
+            first_run_install._safe_extract(zf, dest_many)
+    assert list(dest_many.iterdir()) == []
+
+    big_zip = tmp_path / "big.zip"
+    with zipfile.ZipFile(big_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("pkg/a.txt", "x" * 20)
+        zf.writestr("pkg/b.txt", "y" * 20)
+
+    monkeypatch.setattr(first_run_install, "MAX_UPLOAD_MEMBERS", 100)
+    monkeypatch.setattr(first_run_install, "MAX_UPLOAD_BYTES", 32)
+    dest_big = tmp_path / "dest-big"
+    dest_big.mkdir()
+    with pytest.raises(ValueError, match="size"):
+        with zipfile.ZipFile(big_zip) as zf:
+            first_run_install._safe_extract(zf, dest_big)

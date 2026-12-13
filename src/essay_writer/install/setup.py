@@ -7,6 +7,7 @@ A path the user did not name is refused. Documents is not a fallback and is neve
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -150,37 +151,49 @@ def read_secret_dict(path: Path) -> dict[str, str]:
     }
 
 
-def write_secret_text(path: Path, text: str) -> None:
-    """Create a secret file with mode 0600 before any content exists.
+def is_valid_api_key(value: str) -> bool:
+    """True when an API key is non-empty printable ASCII without whitespace or control chars."""
+    if not isinstance(value, str) or not value:
+        return False
+    return all(not ch.isspace() and 32 <= ord(ch) < 127 for ch in value)
 
-    os.open takes the mode at creation, so the content is never inside a
-    0644 file. An existing file is tightened with fchmod before the write.
-    The bytes are fsynced before the handle closes. The caller owns mkdir and
-    maps OSError onto its existing failure message.
+
+def write_secret_text(path: Path, text: str) -> None:
+    """Create or replace a secret file atomically with mode 0600 before any content exists.
+
+    tempfile.mkstemp creates the temp file at mode 0600 in the target folder,
+    fchmod tightens it, bytes are fsynced, and os.replace swaps it in atomically.
+    The caller owns mkdir and maps OSError onto its existing failure message.
     """
     essay_known_paths.refuse_repo_write(path)
     if path.is_symlink():
         raise OSError("refusing symlink secret path")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o600)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=path.parent,
+    )
+    tmp_path = Path(tmp_name)
     try:
         try:
             os.fchmod(fd, 0o600)
         except AttributeError:
             pass
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1
+        with handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-    except OSError:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if path.is_symlink():
+            raise OSError("refusing symlink secret path")
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
         raise
 
 
@@ -509,9 +522,27 @@ def _prepare_setup_context(
     acknowledge_skipped_searches: bool,
     consensus_plan: str | None,
 ) -> _SetupContext | dict[str, Any]:
-    key = consensus_api_key.strip() if isinstance(consensus_api_key, str) else ""
+    raw_key = consensus_api_key if isinstance(consensus_api_key, str) else ""
+    key = raw_key.strip()
     email = unpaywall_email.strip() if isinstance(unpaywall_email, str) else ""
-    oa = openalex_api_key.strip() if isinstance(openalex_api_key, str) else ""
+    raw_oa = openalex_api_key if isinstance(openalex_api_key, str) else ""
+    oa = raw_oa.strip()
+    if key and not is_valid_api_key(raw_key):
+        return refuse(
+            "setup",
+            "The Consensus API key is not usable. Skip it, or give an API key without spaces "
+            "or control characters. The value is not repeated here.",
+            next="Give a valid Consensus API key or leave it blank, then run setup again.",
+            wrote=False,
+        )
+    if oa and not is_valid_api_key(raw_oa):
+        return refuse(
+            "setup",
+            "The OpenAlex API key is not usable. Skip it, or give an API key without spaces "
+            "or control characters. The value is not repeated here.",
+            next="Give a valid OpenAlex API key or leave it blank, then run setup again.",
+            wrote=False,
+        )
     if email and "@" not in email:
         return refuse(
             "setup",
@@ -739,8 +770,12 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
         "unpaywall_email": ctx.has_email,
         "openalex_key": ctx.has_openalex,
     }
+    record_parent_existed = ctx.record_path.parent.exists()
     try:
         ctx.record_path.parent.mkdir(parents=True, exist_ok=True)
+        if not record_parent_existed and ctx.record_path.parent.name == ".essay-writer":
+            with contextlib.suppress(OSError):
+                os.chmod(ctx.record_path.parent, 0o700)
     except OSError:
         rollback()
         return refuse(
@@ -797,11 +832,19 @@ def _store_setup_secrets_and_mirror(ctx: _SetupContext) -> dict[str, Any] | None
             )
 
     if ctx.will_mirror:
-        ctx.beside.parent.mkdir(parents=True, exist_ok=True)
-        replace_text(ctx.beside, ctx.record_path.read_text(encoding="utf-8"))
-        secret_src = secrets_path(ctx.record_path)
-        if secret_src.is_file():
-            write_secret_text(secrets_path(ctx.beside), secret_src.read_text(encoding="utf-8"))
+        try:
+            ctx.beside.parent.mkdir(parents=True, exist_ok=True)
+            replace_text(ctx.beside, ctx.record_path.read_text(encoding="utf-8"))
+            secret_src = secrets_path(ctx.record_path)
+            if secret_src.is_file():
+                write_secret_text(secrets_path(ctx.beside), secret_src.read_text(encoding="utf-8"))
+        except (OSError, essay_known_paths.RepoSaveRefused):
+            return refuse(
+                "setup",
+                "The tool folders exist, but the setup copy beside the folder could not be written.",
+                wrote=False,
+                next="Check file access, then try setup again.",
+            )
     return None
 
 

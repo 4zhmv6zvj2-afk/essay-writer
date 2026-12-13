@@ -7,9 +7,12 @@ clearing on a copy is scoped to paths the product generated.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +22,12 @@ from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.durable import replace_bytes, replace_text
-from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
+from essay_writer.workspace.known_paths import (
+    RepoSaveRefused,
+    is_roam_root,
+    refuse_repo_write,
+    repo_save_refused,
+)
 from essay_writer.workspace.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 
 MAC_DIRNAME = "Essay-writer-deliverables"
@@ -41,6 +49,32 @@ KNOWN_MAC_DELIVERABLE_NAMES = (
     "writing-sheet.docx",
 )
 DELIVERABLE_SUFFIXES = frozenset({".docx", ".zip"})
+MAX_DELIVERABLE_BYTES = 200 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
+_SYSTEM_EXACT_ROOTS = (
+    Path("/"),
+    Path("/", "tmp"),
+    Path("/", "var"),
+    Path("/", "var", "tmp"),
+    Path("/", "Applications"),
+    Path("/", "Library"),
+    Path("/", "opt"),
+    Path("/", "root"),
+    Path("/", "Users"),
+    Path("/", "home"),
+)
+_SYSTEM_TREE_ROOTS = (
+    Path("/", "etc"),
+    Path("/", "private", "etc"),
+    Path("/", "System"),
+    Path("/", "usr"),
+    Path("/", "bin"),
+    Path("/", "sbin"),
+    Path("/", "dev"),
+    Path("/", "proc"),
+    Path("/", "sys"),
+    Path("/", "boot"),
+)
 
 MAC_RESIDUAL = (
     "No Mac folder is available. Set ESSAY_WRITER_MAC_DIR to a folder on the Mac. "
@@ -294,23 +328,118 @@ def choose_mac_handoff(choice: str, *, folder: str | None = None) -> dict[str, A
     return result
 
 
+def _validate_mac_handoff_dir(folder: Path, *, raw: str | None = None) -> str | None:
+    """Reject traversal, NUL, symlinks, repo, roam roots, internal volumes, and system/workspace roots."""
+    if (raw is not None and "\x00" in raw) or "\x00" in str(folder):
+        return "That Mac handoff folder path is not valid."
+    if (raw is not None and ".." in Path(raw.replace("\\", "/")).parts) or ".." in folder.parts:
+        return "That Mac handoff folder path is not valid."
+    for candidate in (folder, *folder.parents):
+        try:
+            if candidate.is_symlink():
+                return "The Mac handoff folder cannot be or sit inside a symbolic link."
+        except OSError:
+            return "That Mac handoff folder path is not valid."
+    if internal_volume(folder):
+        return "That folder is not a copy path on this computer."
+    if repo_save_refused(folder):
+        return "The code checkout is not a Mac handoff folder."
+    if is_roam_root(folder):
+        return "Name a dedicated Mac handoff folder, not home, whole Documents, or whole Volumes."
+    try:
+        resolved = folder.expanduser().resolve()
+    except (OSError, ValueError):
+        return "That Mac handoff folder path is not valid."
+    system_exact: set[Path] = set()
+    for candidate in (*_SYSTEM_EXACT_ROOTS, Path(tempfile.gettempdir())):
+        try:
+            system_exact.add(candidate.resolve())
+        except OSError:
+            system_exact.add(candidate)
+    if resolved in system_exact:
+        return "Choose a dedicated Mac handoff folder, not a system directory."
+    for tree in _SYSTEM_TREE_ROOTS:
+        try:
+            tree_resolved = tree.resolve()
+        except OSError:
+            tree_resolved = tree
+        if resolved == tree_resolved or resolved.is_relative_to(tree_resolved):
+            return "Choose a dedicated Mac handoff folder, not a system directory."
+    workspace_roots = [workspace_root(), kb1_root()]
+    if essay_paths.CLOUD_WORKSPACE.is_dir():
+        workspace_roots.append(essay_paths.CLOUD_WORKSPACE)
+    for root in workspace_roots:
+        try:
+            root_resolved = root.resolve()
+        except OSError:
+            continue
+        if resolved == root_resolved:
+            return "Choose a Mac handoff folder outside the essay workspace root."
+    try:
+        ws_resolved = workspace_root().resolve()
+    except OSError:
+        ws_resolved = None
+    if ws_resolved is not None:
+        for sub in (SETUP_DIRNAME, "uploads", "loose", "KB1"):
+            sub_resolved = (ws_resolved / sub).resolve()
+            if resolved == sub_resolved or resolved.is_relative_to(sub_resolved):
+                return "Choose a Mac handoff folder outside the essay workspace."
+    return None
+
+
+def _read_deliverable_bytes(path: Path) -> bytes:
+    """Read a regular deliverable file with O_NOFOLLOW and a hard byte cap."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("deliverable is not a regular file")
+        if st.st_size > MAX_DELIVERABLE_BYTES:
+            raise OSError("deliverable exceeds size cap")
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        with handle:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = handle.read(_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_DELIVERABLE_BYTES:
+                    raise OSError("deliverable exceeds size cap")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
 def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
     """Remember the Mac handoff folder for copy_to_mac and mac_deliverables_dir.
 
     The folder is created on the friend's Mac. A Grok Bot Linux home path is
     not created and is not stored as ESSAY_WRITER_MAC_DIR.
     """
+    raw = str(path)
+    if "\x00" in raw or ".." in Path(raw.replace("\\", "/")).parts:
+        return {"ok": False, "reason": "That Mac handoff folder path is not valid."}
     located, blocked = _folder_on_friend_mac(path)
     if blocked:
         return {"ok": False, "reason": blocked, "remembered": False, "created": False}
     folder = located if located is not None else Path(path).expanduser()
-    if internal_volume(folder):
-        return {"ok": False, "reason": "That folder is not a copy path on this computer."}
     if folder.name.casefold() == "open":
         return {
             "ok": False,
             "reason": "Name the Mac handoff folder. The word open is not a folder.",
         }
+    unsafe = _validate_mac_handoff_dir(folder, raw=raw)
+    if unsafe is not None:
+        return {"ok": False, "reason": unsafe}
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -592,6 +721,13 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
     operator-named file keeps its marks and the report says the clearing was
     skipped.
     """
+    if "\x00" in str(source):
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(source),
+            "reason": "That deliverable path is not valid.",
+        }
     path = Path(source).expanduser()
     if path.is_symlink():
         return {
@@ -640,12 +776,14 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
             "residual": MAC_RESIDUAL,
             "next": say(MAC_NOT_MOUNTED_CHAT),
         }
-    if internal_volume(folder):
+    raw_mac = str(mac_dir) if mac_dir is not None else None
+    unsafe = _validate_mac_handoff_dir(folder, raw=raw_mac)
+    if unsafe is not None:
         return {
             "ok": False,
             "copied": False,
             "source": str(path),
-            "reason": "That folder is not a copy path on this computer.",
+            "reason": unsafe,
         }
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -676,8 +814,8 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
                 "quarantine": cleared,
             }
         replaced = target.is_file()
-        replace_bytes(target, path.read_bytes())
-        if not generated:
+        replace_bytes(target, _read_deliverable_bytes(path))
+        if not generated or path.suffix.lower() == ".zip":
             from essay_writer.install.quarantine import copy_mac_quarantine
 
             copy_mac_quarantine(path, target)

@@ -38,6 +38,9 @@ API_TIMEOUT = 20.0
 JSON_BYTES = 1024 * 1024
 FEED_BYTES = 2 * 1024 * 1024
 ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 2000
+MAX_ARCHIVE_UNPACKED_BYTES = 128 * 1024 * 1024
+_TAR_CHUNK_BYTES = 64 * 1024
 PIP_TIMEOUT = 600
 COSIGN_TIMEOUT = 120
 SIGSTORE_BUNDLE_NAME = "SHA256SUMS.sigstore.json"
@@ -324,13 +327,48 @@ def _download(url: str, path: Path) -> None:
 
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
     dest_resolved = dest.resolve()
-    for member in archive.getmembers():
+    planned: list[tuple[tarfile.TarInfo, Path]] = []
+    declared_bytes = 0
+    for member in archive:
+        if len(planned) >= MAX_ARCHIVE_MEMBERS:
+            raise UpdateError("the release archive has too many entries")
         if member.issym() or member.islnk():
             raise UpdateError("the release archive carries a link, not a plain file")
-        target = (dest / member.name).resolve()
+        if not (member.isfile() or member.isdir()):
+            raise UpdateError("the release archive carries an unsupported entry")
+        if not member.name or "\x00" in member.name:
+            raise UpdateError("the release archive has a path outside its folder")
+        pure = Path(member.name.replace("\\", "/"))
+        if pure.is_absolute() or ".." in pure.parts:
+            raise UpdateError("the release archive has a path outside its folder")
+        target = (dest_resolved / pure).resolve()
         if target != dest_resolved and dest_resolved not in target.parents:
             raise UpdateError("the release archive has a path outside its folder")
-    archive.extractall(dest, filter="data")  # noqa: S202 - members are checked above
+        if member.isfile():
+            if member.size < 0:
+                raise UpdateError("the release archive has an invalid entry size")
+            declared_bytes += member.size
+            if declared_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+                raise UpdateError("the release archive exceeds the unpacked size limit")
+        planned.append((member, target))
+    extracted_bytes = 0
+    for member, target in planned:
+        if member.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        src = archive.extractfile(member)
+        if src is None:
+            raise UpdateError("the release archive could not read an entry")
+        with src, target.open("wb") as dst:
+            while True:
+                chunk = src.read(_TAR_CHUNK_BYTES)
+                if not chunk:
+                    break
+                extracted_bytes += len(chunk)
+                if extracted_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+                    raise UpdateError("the release archive exceeds the unpacked size limit")
+                dst.write(chunk)
 
 
 def _project_root(dest: Path) -> Path | None:

@@ -1619,3 +1619,110 @@ def test_server_main_clear_and_test_end_to_end_never_leak_secrets(
     captured_retest = capsys.readouterr()
     assert oa_val not in captured_retest.out
     assert json.loads(captured_retest.out)["ok"] is True
+
+
+@pytest.mark.parametrize("choice", ["openalex", "consensus"])
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "bad key with space",
+        "bad\tkey",
+        "bad\nX-Injected: 1",
+        "bad\rkey",
+        "bad\x00key",
+        "bad\x07key",
+        "bad\x7fkey",
+        "bad-key-é",
+    ],
+)
+def test_invalid_api_keys_rejected_without_echo_in_dialog(
+    isolated_home: Path, choice: str, bad_key: str
+) -> None:
+    runner = _ScriptedRunner([f"{bad_key}\n"])
+    result = set_keys_via_mac_dialog(only=choice, runner=runner, platform="darwin")
+    assert result["ok"] is False
+    assert result["saved"] == []
+    assert result["secret_file_written"] is False
+    assert isinstance(result.get("reason"), str) and result["reason"]
+    assert not JARGON_RE.search(result["reason"])
+    serialized = json.dumps(result)
+    assert bad_key not in serialized
+    assert "bad" not in serialized.casefold()
+    assert not (isolated_home / ".essay-writer").exists()
+
+
+def test_probe_helper_catches_value_error_without_leaking_secret(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    bad_secret = "con-bad-secret-value\nX-Injected: 1"
+    secret_file.write_text(
+        json.dumps({"CONSENSUS_API_KEY": bad_secret}) + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    def _raise_val(_url: str, **_kwargs: Any) -> Any:
+        raise ValueError(f"Invalid header value {bad_secret!r}")
+
+    res = mac_keys_dialog.test_saved_keys(only="consensus", fetcher=_raise_val)
+    assert res["ok"] is False
+    assert res["results"]["consensus"]["status"] == "error"
+    serialized = json.dumps(res)
+    assert "con-bad-secret-value" not in serialized
+    assert "X-Injected" not in serialized
+
+
+def test_persist_updates_rolls_back_primary_on_mirror_write_failure(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_parent = tmp_path / "EssayWriter"
+    app_dir = app_parent / "app"
+    app_dir.mkdir(parents=True)
+
+    home_dir = isolated_home / ".essay-writer"
+    home_dir.mkdir(mode=0o700)
+    home_record = home_dir / "setup.json"
+    beside_record = app_parent / "setup.json"
+    initial_record = {
+        "app_path": str(app_dir),
+        "app": str(app_dir),
+        "kb1": str(app_parent / "KB1"),
+        "consensus_key": False,
+        "unpaywall_email": False,
+        "openalex_key": True,
+    }
+    initial_record_text = json.dumps(initial_record, indent=2) + "\n"
+    home_record.write_text(initial_record_text, encoding="utf-8")
+    beside_record.write_text(initial_record_text, encoding="utf-8")
+
+    home_secret = home_dir / "setup.secrets.json"
+    beside_secret = app_parent / "setup.secrets.json"
+    initial_secret_text = json.dumps({"OPENALEX_API_KEY": "oa-original"}, indent=2) + "\n"
+    for sp in (home_secret, beside_secret):
+        sp.write_text(initial_secret_text, encoding="utf-8")
+        sp.chmod(0o600)
+
+    real_write = mac_keys_dialog.setup.write_secret_text
+
+    def _fail_on_mirror(path: Path, text: str) -> None:
+        if path.resolve() == beside_secret.resolve():
+            raise OSError("mirror read-only")
+        real_write(path, text)
+
+    monkeypatch.setattr(mac_keys_dialog.setup, "write_secret_text", _fail_on_mirror)
+
+    runner = _ScriptedRunner(["con-new-secret\n", "Free\n"])
+    result = set_keys_via_mac_dialog(only="consensus", runner=runner, platform="darwin")
+
+    assert result["ok"] is False
+    assert result["secret_file_written"] is False
+    assert "con-new-secret" not in json.dumps(result)
+    assert home_secret.read_text(encoding="utf-8") == initial_secret_text
+    assert beside_secret.read_text(encoding="utf-8") == initial_secret_text
+    assert home_record.read_text(encoding="utf-8") == initial_record_text
+    assert beside_record.read_text(encoding="utf-8") == initial_record_text

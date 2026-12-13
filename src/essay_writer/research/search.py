@@ -297,6 +297,8 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
             step="json",
         )
         raise LookupRefused(0, "The look-up did not return JSON. Try this look-up again.") from None
+    except ValueError:
+        raise LookupRefused(0, "invalid request header") from None
     except (
         safe_url.Refused,
         urllib.error.URLError,
