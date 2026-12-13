@@ -141,11 +141,14 @@ def test_report_section_names_strips_budget_parentheticals_and_accepts_numbered_
         == []
     )
 
-    # Generic Entry N headings on a report use report wording, not diary "Entry numbers are not those names."
+    # Generic Entry N headings on a report keep the shared prefix and use report wording.
     entry_issues = named_heading_issues(seq, ["Entry 1", "Entry 2", "Entry 3", "Entry 4"])
     assert entry_issues
+    assert entry_issues[0].startswith("The brief names these parts:")
+    assert "Use those report section names instead." in entry_issues[0]
     assert "Entry numbers are not those names." not in entry_issues[0]
-    assert "report" in entry_issues[0].casefold()
     stage_ref = stage_contract_refusal(seq, "3", "Entry 1 covers the background.")
     assert stage_ref is not None and stage_ref["refused"] == "named-parts"
+    assert stage_ref["reason"].startswith("The brief names these parts:")
+    assert "Use those report section names instead." in stage_ref["reason"]
     assert "Entry numbers are not those names." not in stage_ref["reason"]

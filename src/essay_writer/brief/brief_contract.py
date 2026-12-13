@@ -401,7 +401,7 @@ def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, An
         return None
     shown = "; ".join(names)
     if record.get("named_parts_source") == "report":
-        reason = f"The brief names these report sections: {shown}. Use those section names instead."
+        reason = f"The brief names these parts: {shown}. Use those report section names instead."
     else:
         reason = f"The brief names these parts: {shown}. Entry numbers are not those names."
     return refuse(
@@ -461,7 +461,7 @@ def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
     if any(_GENERIC_HEADING.fullmatch(heading) for heading in comparable):
         if is_report:
             return [
-                f"The brief names these report sections: {shown}. Use those section names instead."
+                f"The brief names these parts: {shown}. Use those report section names instead."
             ]
         return [f"The brief names these parts: {shown}. Entry numbers are not those names."]
     if [heading.casefold() for heading in comparable] != [name.casefold() for name in names]:
