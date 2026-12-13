@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.research.sources import family_name
+
 _EMPHASIS = re.compile(r"[*_`]+")
 _WORD_TOKEN = re.compile(r"(?i)words?")
 _RANGE = re.compile(r"(\d[\d,]*)\s*(?:–|-|—|to)\s*(\d[\d,]*)")
@@ -380,11 +382,6 @@ def _field_text(value: object) -> str:
     if isinstance(value, str):
         return value.strip()
     return ""
-
-
-def family_name(author: str) -> str:
-    """Family name used in the text. Initials after a comma stay off this label."""
-    return norm_space(author.split(",", 1)[0])
 
 
 def bare_surname(author: str) -> bool:
