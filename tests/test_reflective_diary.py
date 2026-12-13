@@ -421,3 +421,54 @@ def test_diary_caps_entry_count_and_word_plan() -> None:
     assert diary.entry_count(brief) == diary.MAX_DIARY_ENTRIES
     plan = diary.section_word_plan(brief, part_count=50000)
     assert len(plan["sections"]) == diary.MAX_DIARY_ENTRIES
+
+
+def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_reflective_prose(
+    workspace: Path,
+) -> None:
+    """Reflective diary Stage 5 prose with all named entries + first-person reflection passes north-star."""
+    from essay_writer.brief.assignment_gate import north_star_gate
+
+    _write_brief(DIARY, DIARY_BRIEF.split("# Marking criteria", 1)[0])
+    seq = _open(DIARY)
+
+    genuine_diary_body = (
+        "## North occasion\n"
+        "During this practice session I decided to pause and examine my own decision using "
+        "theory and evidence.\n\n"
+        "## South occasion\n"
+        "I critically analysed my second decision against clinical evidence.\n\n"
+        "## East occasion\n"
+        "Reflecting on my third decision showed how practice theory guided the outcome.\n\n"
+        "## West occasion\n"
+        "In my fourth entry I evaluated the trade-off with supporting evidence.\n"
+    )
+    assert "reflective diary" not in genuine_diary_body.casefold()
+    passed = north_star_gate(seq, genuine_diary_body)
+    assert passed["format_met"] is True, passed
+    assert passed["passed"] is True, passed
+
+    # Negative-context guard 1: third-person prose carrying every entry name without
+    # first-person or reflective voice must still fail format_met.
+    third_person_only = (
+        "## North occasion\n"
+        "The team examined one decision using theory and evidence in practice.\n\n"
+        "## South occasion\n"
+        "The unit critically analysed another decision with evidence.\n\n"
+        "## East occasion\n"
+        "Operators evaluated the third decision against theory.\n\n"
+        "## West occasion\n"
+        "Staff assessed the final decision with supporting evidence.\n"
+    )
+    no_reflection = north_star_gate(seq, third_person_only)
+    assert no_reflection["passed"] is False, no_reflection
+    assert no_reflection["format_met"] is False, no_reflection
+
+    # Negative-context guard 2: first-person reflective prose missing named entries fails format_met.
+    missing_entries = (
+        "## North occasion\n"
+        "I decided to reflect on my practice decision using theory and evidence.\n"
+    )
+    incomplete = north_star_gate(seq, missing_entries)
+    assert incomplete["passed"] is False, incomplete
+    assert incomplete["format_met"] is False, incomplete

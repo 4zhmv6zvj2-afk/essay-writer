@@ -448,3 +448,78 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
     assert refused["ok"] is False, refused
     assert refused["refused"] == "gathered-set"
     assert "assignment ask" in refused["reason"]
+
+
+def test_dated_diary_entry_ties_on_topic_words_and_rejects_calendar_or_meta_noise(
+    workspace: Path,
+) -> None:
+    """Dated reflective diary entries tie on substantive topic words, not dates or meta nouns."""
+    module = "DIA9002HK"
+    brief = (
+        "Assignment title: Individual reflective diary\n\n"
+        "Assignment task: Write two entries. Each entry names one decision and analyses it with theory.\n\n"
+        "Entries:\n"
+        "- 14 October: Initial clinic triage decision\n"
+        "- 28 November: Ward handover communication\n"
+    )
+    _brief(workspace, module, brief)
+    write_upload(
+        workspace,
+        essay_id=module,
+        name="triage.md",
+        text=(
+            "Keller, D. (2024) Triage prioritisation under uncertain patient symptoms.\n"
+            "Explicit reassessment windows improved triage accuracy in outpatient clinics.\n"
+        ),
+    )
+    write_upload(
+        workspace,
+        essay_id=module,
+        name="calendar-noise.md",
+        text=(
+            "Adey, P. (2021) Enrolment records published on 14 October.\n"
+            "The office initial decision counted forms on the desk in November.\n"
+        ),
+    )
+    seq = open_sequence(module)
+
+    matched = essay_research_summary(
+        seq,
+        "clinical placement decisions",
+        "preview",
+        [
+            {
+                "id": "src-1",
+                "origin": "upload",
+                "locator": f"uploads/{module}/triage.md",
+                "author": "Keller, D.",
+                "year": "2024",
+                "title": "Triage prioritisation under uncertain patient symptoms",
+                "quote": "Explicit reassessment windows improved triage accuracy in outpatient clinics.",
+            }
+        ],
+    )
+    assert matched["ok"] is True, matched
+    assert matched["sources"][0]["tied_to"] == "14 October: Initial clinic triage decision"
+
+    # Negative-context prose guard: sharing only the date ("14 October", "November") and
+    # generic diary scaffolding ("initial", "decision") must still be refused.
+    noise = essay_research_summary(
+        seq,
+        "clinical placement decisions",
+        "preview",
+        [
+            {
+                "id": "src-2",
+                "origin": "upload",
+                "locator": f"uploads/{module}/calendar-noise.md",
+                "author": "Adey, P.",
+                "year": "2021",
+                "title": "Enrolment records published on 14 October",
+                "quote": "The office initial decision counted forms on the desk in November.",
+            }
+        ],
+    )
+    assert noise["ok"] is False, noise
+    assert noise["refused"] == "gathered-set"
+    assert "not tied to an entry" in noise["reason"]
