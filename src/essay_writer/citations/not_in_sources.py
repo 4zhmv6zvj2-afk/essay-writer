@@ -7,12 +7,9 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
-from essay_writer.brief.vision import is_image_suffix, saved_photo_words
-from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import (
     author_kept,
     open_for_citation,
@@ -21,6 +18,7 @@ from essay_writer.citations.cite_open import (
     pdf_from_source,
     printed_pages_for,
     quote_refusal,
+    read_gathered_text,
 )
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
@@ -33,208 +31,14 @@ from essay_writer.research.sources import (
     LOOKUP_KEPT,
     canonical_doi,
     is_organisation_name,
+    split_natural_person,
+    structured_authors,
 )
-from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import (
-    TEXT_SUFFIXES,
-    locator_target,
-    relative,
-    sequence_number,
-    work_dir,
-)
-from essay_writer.workspace.state import load_state
+from essay_writer.workspace.paths import locator_target, work_dir
+from essay_writer.workspace.state import load_state, research_index
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
-
-
-def _pdf_gaps_sig(pdf_path: Path) -> list[int]:
-    gaps_path = pdf_path.parent / cite_open.GAPS_NAME
-    try:
-        if gaps_path.is_file() and not gaps_path.is_symlink():
-            st = gaps_path.stat()
-            return [st.st_mtime_ns, st.st_size]
-    except OSError:
-        pass
-    return [0, 0]
-
-
-_PAGE_MARKER = re.compile(r"^--- Page \d+ ---$")
-
-
-def _format_pdf_pages(page_texts: list[str]) -> str:
-    chunks: list[str] = []
-    for index, page in enumerate(page_texts, start=1):
-        if page.strip():
-            chunks.append(f"--- Page {index} ---\n{page}")
-    return "\n\n".join(chunks)
-
-
-def _strip_pdf_page_markers(text: str) -> str:
-    """Recover exact plain page-joined text from a cached page-numbered sidecar."""
-    if not text:
-        return ""
-    pages: list[str] = []
-    current: list[str] = []
-    in_page = False
-    for line in text.split("\n"):
-        if _PAGE_MARKER.fullmatch(line):
-            if in_page:
-                if current and current[-1] == "":
-                    current.pop()
-                pages.append("\n".join(current))
-                current = []
-            in_page = True
-            continue
-        current.append(line)
-    if in_page:
-        pages.append("\n".join(current))
-        return "\n".join(pages)
-    return text
-
-
-def _extract_pdf_page_text(target: Path, essay_id: str | None) -> str:
-    if target.is_symlink():
-        return ""
-    source_gaps = [
-        gap for gap in cite_open.load_gaps(target.parent) if gap.get("source") == target.name
-    ]
-    try:
-        data = target.read_bytes()
-    except OSError:
-        return ""
-    page_texts = cite_open._page_texts(cite_open._mask_gaps(data, source_gaps))
-    cite_open._record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
-    return _format_pdf_pages(page_texts)
-
-
-def _pdf_cache_paths(essay_id: str, target: Path) -> tuple[Path, Path]:
-    folder = work_dir(essay_id) / "extracted-text"
-    return folder / f"{target.stem}.txt", folder / f".{target.stem}.meta.json"
-
-
-def cached_pdf_text_path(essay_id: str, pdf_path: Path | str) -> Path | None:
-    """Return the cached page-numbered UTF-8 text path for a gathered PDF.
-
-    Writes under ``work_dir(essay_id) / "extracted-text" / f"{pdf_path.stem}.txt"``
-    (never inside ``uploads/``) and keys freshness by ``(mtime_ns, size)`` plus
-    any ``pdf-read-gaps.json`` sidecar stat so unchanged PDFs are never re-parsed
-    and stale caches refresh automatically.
-    """
-    if not isinstance(essay_id, str) or not essay_id.strip():
-        return None
-    from essay_writer.workspace.known_paths import research_file
-
-    allowed = research_file(essay_id, str(pdf_path))
-    if allowed is None or allowed.is_symlink() or not allowed.is_file():
-        return None
-    if allowed.suffix.lower() != ".pdf":
-        return None
-    try:
-        st = allowed.stat()
-    except OSError:
-        return None
-    expected_meta = {
-        "source": relative(allowed),
-        "mtime_ns": st.st_mtime_ns,
-        "size": st.st_size,
-        "gaps": _pdf_gaps_sig(allowed),
-    }
-    cache_path, meta_path = _pdf_cache_paths(essay_id, allowed)
-    if (
-        cache_path.is_file()
-        and not cache_path.is_symlink()
-        and meta_path.is_file()
-        and not meta_path.is_symlink()
-    ):
-        try:
-            stored = json.loads(meta_path.read_text(encoding="utf-8"))
-            if stored == expected_meta:
-                return cache_path
-        except (OSError, json.JSONDecodeError):
-            pass
-    text = _extract_pdf_page_text(allowed, essay_id)
-    if not text.strip():
-        cache_path.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
-        return None
-    try:
-        replace_text(cache_path, text, mkdir=True)
-        replace_text(
-            meta_path,
-            json.dumps(expected_meta, sort_keys=True) + "\n",
-            mkdir=True,
-        )
-    except OSError:
-        return None
-    return cache_path
-
-
-def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
-    """Text of a gathered file. A PDF is opened, including one larger than 2MB."""
-    if essay_id:
-        from essay_writer.workspace.known_paths import research_file
-
-        allowed = research_file(essay_id, str(path))
-        if allowed is None:
-            raise ValueError("Do not invent a student folder path.")
-        path = allowed
-    suffix = path.suffix.lower()
-    if suffix == ".pdf":
-        if essay_id and sequence_number(essay_id) is not None:
-            cached = cached_pdf_text_path(essay_id, path)
-            if cached is not None:
-                try:
-                    return _strip_pdf_page_markers(cached.read_text(encoding="utf-8"))
-                except OSError:
-                    pass
-        return open_for_citation(path, essay_id).text
-    if suffix == ".docx":
-        from essay_writer.word.docx_primitives import (
-            MAX_DOCX_TABLE_CELLS,
-            MAX_DOCX_TEXT_CHARS,
-            iter_table_tc_elements,
-            open_docx_safe,
-            tc_text,
-        )
-
-        document = open_docx_safe(path)
-        chunks: list[str] = []
-        total_chars = 0
-        for paragraph in document.paragraphs:
-            text = paragraph.text
-            chunks.append(text)
-            total_chars += len(text) + 1
-            if total_chars >= MAX_DOCX_TEXT_CHARS:
-                return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-        for table in document.tables:
-            for tc in iter_table_tc_elements(table, max_cells=MAX_DOCX_TABLE_CELLS):
-                text = tc_text(tc)
-                chunks.append(text)
-                total_chars += len(text) + 1
-                if total_chars >= MAX_DOCX_TEXT_CHARS:
-                    return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-        return "\n".join(chunks)
-    if is_image_suffix(suffix):
-        return saved_photo_words(path)
-    if suffix in TEXT_SUFFIXES:
-        from essay_writer.citations.textutil import decode_stored_text
-        from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES
-
-        target = Path(path)
-        try:
-            if target.is_symlink():
-                raise ValueError(f"{target.name} cannot be a symlink.")
-            if target.stat().st_size > MAX_DOCX_FILE_BYTES:
-                raise ValueError(f"{target.name} exceeds the maximum readable file size.")
-            return decode_stored_text(target.read_bytes())
-        except UnicodeDecodeError as exc:
-            raise ValueError(
-                f"{path.name} is not UTF-8. Re-save it as UTF-8 and run this check again."
-            ) from exc
-    raise ValueError(
-        f"cannot verify citations against {suffix or 'that file'}; bring a text or Word original"
-    )
 
 
 def _as_text(value: object) -> str | None:
@@ -336,18 +140,6 @@ def _multi_author_in_gathered_text(claimed: str, collapsed_text: str) -> bool:
     )
 
 
-def _is_initial_token(token: str) -> bool:
-    bare = token.strip().rstrip(".")
-    return len(bare) == 1 and bare.isalpha()
-
-
-def _looks_given_first(segment: str) -> bool:
-    words = [word for word in segment.split() if word]
-    if len(words) < 2:
-        return False
-    return not _is_initial_token(words[-1])
-
-
 def _tokenize_given(given: str) -> list[str]:
     cleaned = _norm_personal_piece(given)
     if not cleaned:
@@ -363,29 +155,11 @@ def _tokenize_given(given: str) -> list[str]:
     return tokens
 
 
-def _parse_single_person(
-    segment: str, *, inverted: tuple[str, str] | None = None
-) -> tuple[list[str], str] | None:
-    if inverted is not None:
-        surname_raw, given_raw = inverted
-        if is_organisation_name(f"{surname_raw}, {given_raw}") or is_organisation_name(surname_raw):
-            return None
-        surname = _norm_personal_piece(surname_raw)
-        given = _tokenize_given(given_raw)
-        if not surname or not given or not any(ch.isalpha() for ch in surname):
-            return None
-        return given, surname
-    text = segment.strip()
-    if not text or is_organisation_name(text):
+def _personal_pair(family_raw: str, given_raw: str) -> tuple[list[str], str] | None:
+    if is_organisation_name(f"{family_raw}, {given_raw}") or is_organisation_name(family_raw):
         return None
-    words = [word for word in text.split() if word]
-    if len(words) < 2:
-        return None
-    surname_raw = words[-1].strip(",;:")
-    if _is_initial_token(surname_raw):
-        return None
-    surname = _norm_personal_piece(surname_raw)
-    given = _tokenize_given(" ".join(words[:-1]))
+    surname = _norm_personal_piece(family_raw)
+    given = _tokenize_given(given_raw)
     if not surname or not given or not any(ch.isalpha() for ch in surname):
         return None
     return given, surname
@@ -395,48 +169,39 @@ def _parse_personal_authors(raw: str) -> list[tuple[list[str], str]] | None:
     text = raw.strip()
     if not text:
         return None
-    if re.search(r"(?i)(?:\bet\s+al\.?|\band\s+others)\s*$", text):
-        return None
     if ";" in text:
-        chunks = [
+        normalized = "; ".join(
             re.sub(r"^(?:and|&)\s+", "", part.strip(), flags=re.IGNORECASE)
             for part in text.split(";")
             if part.strip()
-        ]
+        )
     else:
-        chunks = [
-            part.strip()
-            for part in re.split(r",\s*(?:and|&)\s+|\s+(?:and|&)\s+", text, flags=re.IGNORECASE)
-            if part.strip()
-        ]
-    if not chunks:
+        normalized = text
+    parsed = structured_authors(normalized)
+    if not parsed or any(item.get("et_al") is True for item in parsed):
         return None
     people: list[tuple[list[str], str]] = []
-    for chunk in chunks:
-        if "," not in chunk:
-            person = _parse_single_person(chunk)
-            if person is None:
-                return None
-            people.append(person)
-            continue
-        parts = [part.strip() for part in chunk.split(",") if part.strip()]
-        if not parts:
+    for item in parsed:
+        if item.get("organisation"):
             return None
-        if len(parts) >= 2 and all(_looks_given_first(part) for part in parts):
-            for part in parts:
-                person = _parse_single_person(part)
-                if person is None:
-                    return None
-                people.append(person)
-            continue
-        if len(parts) % 2 == 0:
-            for idx in range(0, len(parts), 2):
-                person = _parse_single_person("", inverted=(parts[idx], parts[idx + 1]))
-                if person is None:
-                    return None
-                people.append(person)
-            continue
-        return None
+        family = item.get("family")
+        given = item.get("given")
+        if not isinstance(family, str) or not isinstance(given, str):
+            return None
+        if len(parsed) == 1 and ";" not in normalized:
+            left_nat = split_natural_person(family)
+            right_nat = split_natural_person(given)
+            if left_nat is not None and right_nat is not None:
+                for nat_family, nat_given in (left_nat, right_nat):
+                    person = _personal_pair(nat_family, nat_given)
+                    if person is None:
+                        return None
+                    people.append(person)
+                continue
+        person = _personal_pair(family, given)
+        if person is None:
+            return None
+        people.append(person)
     return people or None
 
 
@@ -495,8 +260,6 @@ def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> 
                     author = _as_text(row.get("author"))
                     if author:
                         return author
-    from essay_writer.word.validate import research_index
-
     allowed, _digests = research_index(load_state(essay_id))
     for prior in allowed.values():
         if not isinstance(prior, dict):
@@ -511,15 +274,13 @@ def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> 
     return None
 
 
-def _lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
+def lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
     """Fields already marked lookup on the stored source.
 
     The stored research record is the provenance. A pack that repeats those
     values is not the writer typing them. A different value still has to be
     in the gathered file.
     """
-    from essay_writer.word.validate import research_index
-
     allowed, _digests = research_index(load_state(essay_id))
     prior = allowed.get(locator.strip().replace("\\", "/"))
     if not isinstance(prior, dict):
@@ -732,21 +493,21 @@ def gather_source(
     from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
-    lookup_kept = _lookup_kept(essay_id, locator)
+    remembered_lookup = lookup_kept(essay_id, locator)
     raw_doi = _as_text(raw.get("doi"))
-    remembered_doi = lookup_kept.get("doi") or abstract_kept.get("doi")
+    remembered_doi = remembered_lookup.get("doi") or abstract_kept.get("doi")
     doi_conflict = bool(
         raw_doi and remembered_doi and canonical_doi(raw_doi) != canonical_doi(remembered_doi)
     )
     doi_author = (
         None
-        if ("author" in lookup_kept or "author" in abstract_kept or doi_conflict)
+        if ("author" in remembered_lookup or "author" in abstract_kept or doi_conflict)
         else _doi_lookup_author(essay_id, raw_doi, folded)
     )
     for field in BIBLIO_FIELDS:
         text_value = _as_text(raw.get(field))
-        if field in lookup_kept:
-            remembered = lookup_kept[field]
+        if field in remembered_lookup:
+            remembered = remembered_lookup[field]
         elif field in abstract_kept:
             remembered = abstract_kept[field]
         else:
@@ -908,7 +669,6 @@ def gather_source(
         return None, issues
     from essay_writer.research.saved_sources import saved_source_id
     from essay_writer.research.sources import mint_source_id
-    from essay_writer.workspace.state import load_state
 
     saved = saved_source_id(essay_id, kept["locator"])
     if saved:

@@ -46,7 +46,6 @@ from test_word_references_4a import (
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.citations.harvard import HarvardCatalog
-from essay_writer.research.download_state import save_download_docx
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import _write_comments, write_stage10
 from essay_writer.stages.stage_launch import stage_launch
@@ -55,7 +54,11 @@ from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_path
 from essay_writer.word.docx_primitives import rewrite_docx_token
-from essay_writer.word.essay_draft import write_annotation_docx, write_critical_review_docx
+from essay_writer.word.essay_draft import (
+    save_download_docx,
+    write_annotation_docx,
+    write_critical_review_docx,
+)
 from essay_writer.word.review import NORTH_STAR, write_findings_note
 from essay_writer.word.word import write_docx, write_first_draft_word
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir

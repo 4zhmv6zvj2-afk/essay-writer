@@ -25,8 +25,7 @@ from essay_writer.citations.cite_open import citation_year, open_for_citation, p
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.referencing_guide import read_handbook
 from essay_writer.install.setup import essay_setup
-from essay_writer.research.downloads import fetch_url
-from essay_writer.research.free_copies import essay_download_leftovers
+from essay_writer.research.downloads import essay_download_leftovers, fetch_url
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.server import HANDLERS

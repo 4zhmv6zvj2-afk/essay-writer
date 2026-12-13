@@ -14,27 +14,31 @@ import base64
 import os
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 from essay_writer.citations.annotation_prose import annotation_note_issue, prose_issues
 from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
 from essay_writer.citations.harvard import format_reference
 from essay_writer.research.download_state import (
+    bucket_label,
+    cite_text,
     download_links,
     download_state_path,
     load_download_state,
+    partition_download_list,
     pdf_matches_row,
     record_is_opened,
     save_download_state,
-    write_download_list,
+    web_address,
 )
 from essay_writer.research.sources import TOKEN_MIN, slug
 from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
+    scrub_paths_in_text,
     strip_word_labels,
 )
 from essay_writer.word.docx_primitives import (
@@ -53,7 +57,8 @@ from essay_writer.workspace.known_paths import (
     known_recorded_paths,
     research_file,
 )
-from essay_writer.workspace.paths import relative, uploads_dir, work_dir
+from essay_writer.workspace.paths import relative, uploads_dir, work_dir, workspace_root
+from essay_writer.workspace.roll_forward import without_keepers
 from essay_writer.workspace.state import load_state
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -63,6 +68,21 @@ DOWNLOAD_LIST_NAME = "download-list.docx"
 PAPERS_ZIP_NAME = "papers.zip"
 REVIEWS_ZIP_NAME = "critical-reviews.zip"
 _MD_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_URL = re.compile(r"https?://[^\s]+")
+_LIST_INTRO = (
+    "Leftovers only: sources not already in the papers zip. "
+    "Citation lines stay on annotation.docx. "
+    "Fetch each file from the university library."
+)
+
+
+class DownloadDeliverables(NamedTuple):
+    """Word and zip deliverables emitted by an open-copy download run."""
+
+    download_list: str | None
+    annotation: str | None
+    annotation_chat: dict[str, object] | None
+    papers_zip: str | None
 
 
 def chat_docx(path: Path) -> dict[str, Any]:
@@ -259,6 +279,194 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
             archive.write(candidate, arcname=name)
     os.replace(temporary, path)
     return [name for name, _candidate in members]
+
+
+def _leftover_sentence(item: Mapping[str, object]) -> str:
+    label = bucket_label(str(item.get("bucket") or "leftover"))
+    cite = cite_text(item)
+    url = web_address(item.get("url"))
+    if url and url not in cite:
+        return f"{label}. {cite}. {url}. Fetch a PDF for this gathered source."
+    return f"{label}. {cite}. Fetch a PDF for this gathered source."
+
+
+def _list_line(text: str) -> str:
+    """Student Word line. Titles stay. House labels and private paths do not."""
+    return prose_for_surface(scrub_paths_in_text(text), "annotation")
+
+
+def _add_hyperlink(paragraph_obj: Any, url: str, text: str) -> None:
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    relation = paragraph_obj.part.relate_to(url, RT.HYPERLINK, is_external=True)
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), relation)
+    run = OxmlElement("w:r")
+    props = OxmlElement("w:rPr")
+    fonts = OxmlElement("w:rFonts")
+    for attribute in ("w:ascii", "w:hAnsi", "w:cs"):
+        fonts.set(qn(attribute), "Arial")
+    props.append(fonts)
+    size = OxmlElement("w:sz")
+    size.set(qn("w:val"), "24")
+    props.append(size)
+    size_cs = OxmlElement("w:szCs")
+    size_cs.set(qn("w:val"), "24")
+    props.append(size_cs)
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), "0563C1")
+    props.append(color)
+    underline = OxmlElement("w:u")
+    underline.set(qn("w:val"), "single")
+    props.append(underline)
+    run.append(props)
+    node = OxmlElement("w:t")
+    node.set(qn("xml:space"), "preserve")
+    node.text = text
+    run.append(node)
+    hyperlink.append(run)
+    paragraph_obj._p.append(hyperlink)
+
+
+def _write_download_line(
+    document: Any, text: str, *, bold: bool = False, hang: bool = False, size: int = 12
+) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Inches, Pt
+
+    cleaned = _list_line(text)
+    if not cleaned:
+        return
+    if len(document.paragraphs) == 1 and not document.paragraphs[0].text:
+        para = document.paragraphs[0]
+    else:
+        para = document.add_paragraph()
+    para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    para.paragraph_format.line_spacing = 1.5
+    if hang:
+        para.paragraph_format.left_indent = Inches(0.5)
+        para.paragraph_format.first_line_indent = Inches(-0.5)
+        para.paragraph_format.space_after = Pt(8)
+    cursor = 0
+    for match in _URL.finditer(cleaned):
+        if match.start() > cursor:
+            run = para.add_run(cleaned[cursor : match.start()])
+            font(run, size, bold=bold)
+        raw = match.group(0)
+        href = raw.rstrip(".,;:")
+        tail = raw[len(href) :]
+        if href:
+            _add_hyperlink(para, href, href)
+        if tail:
+            run = para.add_run(tail)
+            font(run, size, bold=bold)
+        cursor = match.end()
+    if cursor < len(cleaned):
+        run = para.add_run(cleaned[cursor:])
+        font(run, size, bold=bold)
+
+
+def save_download_docx(path: Path, lines: list[tuple[str, bool, bool]]) -> None:
+    """Write download-list lines to a styled Word document."""
+    from docx import Document
+
+    document = Document()
+    style_document(document)
+    document.core_properties.title = document_title(
+        "Sources to download",
+        fallback="Sources to download",
+    )
+    for index, (text, bold, hang) in enumerate(lines):
+        _write_download_line(
+            document, text, bold=bold, hang=hang, size=14 if index == 0 and bold else 12
+        )
+    save_docx(path, document)
+
+
+def write_download_list(
+    essay_id: str,
+    failures: Sequence[Mapping[str, object]],
+    skipped: Sequence[Mapping[str, object]],
+    *,
+    leftovers: Sequence[Mapping[str, object]] | None = None,
+    opened: Sequence[Mapping[str, object]] | None = None,
+    pdfs: Sequence[Path] | None = None,
+) -> str:
+    """Write download-list.docx for non-keeper leftover, failed, and un-fetched rows."""
+    failures = without_keepers(essay_id, failures)
+    skipped = without_keepers(essay_id, skipped)
+    leftovers = without_keepers(essay_id, leftovers)
+    waiting, failed, held = partition_download_list(failures, skipped, leftovers, opened, pdfs)
+    lines: list[tuple[str, bool, bool]] = [
+        ("Sources to download", True, False),
+        (_LIST_INTRO, False, False),
+    ]
+    if not waiting and not failed and not held:
+        lines.append(("Nothing is waiting on this list.", False, False))
+    for item in waiting:
+        lines.append((_leftover_sentence(item), False, True))
+    for item in failed:
+        lines.append(
+            (
+                f"{bucket_label(str(item.get('bucket')))}. {cite_text(item)}. {item.get('url', '')}. "
+                "This file was not saved and is not a paper.",
+                False,
+                True,
+            ),
+        )
+    for item in held:
+        lines.append(
+            (
+                f"Not fetched. {cite_text(item)}. {item.get('url', '')}. "
+                "The download path stopped before this file was fetched. It is not a paper.",
+                False,
+                True,
+            ),
+        )
+    path = _output(essay_id) / DOWNLOAD_LIST_NAME
+    save_download_docx(path, lines)
+    return relative(path)
+
+
+def write_download_deliverables(
+    essay_id: str,
+    *,
+    papers: Sequence[Mapping[str, object]],
+    failures: Sequence[Mapping[str, object]],
+    skipped: Sequence[Mapping[str, object]],
+    stopped: bool,
+) -> DownloadDeliverables:
+    """Write download-list.docx, stop-path annotation.docx, and papers.zip for a download run."""
+    download_list: str | None = None
+    annotation: str | None = None
+    annotation_chat: dict[str, object] | None = None
+    if stopped or failures:
+        download_list = write_download_list(essay_id, failures, skipped, opened=papers)
+    if stopped:
+        annotation_path = _output(essay_id) / ANNOTATION_NAME
+        download_annotation(annotation_path, cast(list[dict[str, Any]], list(papers)), essay_id)
+        annotation = relative(annotation_path)
+        if annotation_path.is_file():
+            annotation_chat = chat_docx(annotation_path)
+    paper_paths = [
+        workspace_root() / raw.strip()
+        for item in papers
+        for raw in [item.get("path")]
+        if isinstance(raw, str) and raw.strip()
+    ]
+    papers_zip: str | None = None
+    if paper_paths:
+        zip_path = _output(essay_id) / PAPERS_ZIP_NAME
+        write_papers_zip(zip_path, paper_paths)
+        papers_zip = relative(zip_path)
+    return DownloadDeliverables(
+        download_list=download_list,
+        annotation=annotation,
+        annotation_chat=annotation_chat,
+        papers_zip=papers_zip,
+    )
 
 
 def _write_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
@@ -468,7 +676,7 @@ def real_4a_bibliography(essay_id: str) -> bool:
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
-    from essay_writer.citations.not_in_sources import read_gathered_text
+    from essay_writer.citations.cite_open import read_gathered_text
 
     texts: dict[str, str] = {}
     for source in sources:

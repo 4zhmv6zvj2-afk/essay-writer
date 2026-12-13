@@ -431,11 +431,24 @@ def test_pdf_flate_bomb_and_repeated_contents_are_bounded(tmp_path: Path) -> Non
 
 def test_blank_page_gaps_and_total_gaps_are_capped(tmp_path: Path) -> None:
     pdf_path = tmp_path / "blank.pdf"
-    pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
-    blank_pages = ["" for _ in range(300)]
-    fresh = cite_open._record_blank_pages(pdf_path, blank_pages, [])
-    assert len(fresh) == cite_open.MAX_BLANK_PAGE_GAPS + 1
-    assert fresh[-1]["part"] == "overflow"
+    page_objs = "\n".join(
+        f"{i} 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj" for i in range(3, 303)
+    ).encode("ascii")
+    kids = " ".join(f"{i} 0 R" for i in range(3, 303)).encode("ascii")
+    pdf_path.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids ["
+        + kids
+        + b"] /Count 300 >>\nendobj\n"
+        + page_objs
+        + b"\n%%EOF\n"
+    )
+    opened = cite_open.open_for_citation(pdf_path)
+    assert opened.unquoted is True
+    blank_gaps = cite_open.load_gaps(tmp_path)
+    assert len(blank_gaps) == cite_open.MAX_BLANK_PAGE_GAPS + 1
+    assert blank_gaps[-1]["part"] == "overflow"
 
     many_gaps = [
         {"source": f"p-{i}.pdf", "part": i, "reason": "no extractable text"} for i in range(400)

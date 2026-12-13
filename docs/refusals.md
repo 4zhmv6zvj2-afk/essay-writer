@@ -28,10 +28,9 @@ The where column is a file name. The test owns the codes.
 | search | Name the search query. An empty query does not invent papers. | refuse | The reason sentence names the next step. | search.py |
 | search | (built at the tool) | refuse | The reason sentence names the next step. | search.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | downloads.py |
+| annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | downloads.py |
 | lock-choice | lockChoice must be revise, keep, or relock. | refuse | The reason sentence names the next step. | stage_state.py |
 | delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Say grokbot, local, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
-| essay-id | (built at the tool) | refuse | The reason sentence names the next step. | free_copies.py |
-| annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | free_copies.py |
 | harvard-references | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | preview | The latest Word file changed after the draft. Fresh preview required. | refuse | Ask me to show this step again, then save. | intake.py |
