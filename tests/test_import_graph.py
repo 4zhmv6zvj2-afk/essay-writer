@@ -47,7 +47,6 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("tools", "server"),
         ("workspace.durable", "workspace.known_paths"),
         ("workspace.known_paths", "workspace.confirm"),
-        ("workspace.projects", "chat_rules"),
     }
 )
 
@@ -56,7 +55,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.assignment_gate", "brief.brief_contract"),
         ("brief.brief_contract", "word.validate"),
-        ("chat_rules", "workspace.projects"),
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
@@ -520,6 +518,37 @@ def test_brief_diary_and_cover_spec_boundaries() -> None:
                     if alias.name in _PRIVATE_COVER_HELPERS:
                         leaked.append((_module_id(path), alias.name))
     assert leaked == []
+
+
+def test_stage_progress_and_inherited_lock_boundaries() -> None:
+    """stage_run uses only public stage_state APIs, chat_rules is retired, and StageContext shares StageArgs."""
+    from dataclasses import fields
+
+    from essay_writer.stages.stage_context import StageArgs, StageContext
+
+    assert not (PACKAGE / "chat_rules.py").exists()
+
+    stage_run_tree = ast.parse((PACKAGE / "stages" / "stage_run.py").read_text(encoding="utf-8"))
+    private_state_imports: list[str] = []
+    for node in ast.walk(stage_run_tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "essay_writer.stages.stage_state":
+            for alias in node.names:
+                if alias.name.startswith("_"):
+                    private_state_imports.append(alias.name)
+    assert private_state_imports == []
+
+    graph = import_graph()
+    notes_edges = {
+        target
+        for source, target in (graph.load_edges | graph.deferred_edges)
+        if source == "stages.stage_notes"
+    }
+    assert "stages.stage_state" not in notes_edges
+    assert "stages.stage_run" not in notes_edges
+
+    arg_names = {f.name for f in fields(StageArgs)}
+    ctx_names = {f.name for f in fields(StageContext)}
+    assert arg_names & ctx_names == set()
 
 
 def test_research_download_and_word_boundaries() -> None:

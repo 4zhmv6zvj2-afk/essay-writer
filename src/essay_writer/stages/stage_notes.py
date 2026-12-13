@@ -1,15 +1,24 @@
 """Tracking-note text for one stage.
 
-stage_note renders the stage markdown and reads the working or final look
-back out of that markdown. It does not write the progress record or the commit
+stage_notes renders the stage markdown and reads the working or final look
+back out of that markdown. It does not touch the progress record or the commit
 save log.
 """
 
 from __future__ import annotations
 
-from essay_writer.stages.stage_llm import stage_settings, stage_title
-from essay_writer.stages.stage_state import load_pointer, note_path
+from pathlib import Path
+
+from essay_writer.stages.stage_llm import stage_settings, stage_title, tracking_file
 from essay_writer.workspace.paths import work_dir
+
+
+def note_path(essay_id: str, stage: str) -> Path:
+    """Path to one stage's tracking note inside a sequence folder."""
+    name = tracking_file(stage)
+    if name is None:
+        raise KeyError(stage)
+    return work_dir(essay_id) / name
 
 
 def render_tracking(
@@ -34,12 +43,24 @@ def render_tracking(
     return f"{head}\n## {heading}\n\n{look}\n"
 
 
-def note_look(essay_id: str, stage: str, *, final_only: bool = False) -> str | None:
+def note_look(
+    essay_id: str,
+    stage: str,
+    *,
+    final_only: bool = False,
+    folder: Path | None = None,
+) -> str | None:
     """Look last written into this stage's tracking note."""
-    try:
-        path = note_path(essay_id, stage)
-    except KeyError:
-        return None
+    if folder is not None:
+        name = tracking_file(stage)
+        if name is None:
+            return None
+        path = folder / name
+    else:
+        try:
+            path = note_path(essay_id, stage)
+        except KeyError:
+            return None
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8")
@@ -50,11 +71,6 @@ def note_look(essay_id: str, stage: str, *, final_only: bool = False) -> str | N
         header, body = text.split(marker, 1)
         if "\n## " in header or "Status: final" not in header.splitlines():
             return None
-        stage_file = work_dir(essay_id) / "tracking" / "stage.json"
-        if stage_file.is_file():
-            saved = load_pointer(essay_id).get("saved") or []
-            if stage not in saved:
-                return None
         return body.removesuffix("\n")
     for heading in ("## Final look\n\n", "## Working look\n\n"):
         if heading in text:

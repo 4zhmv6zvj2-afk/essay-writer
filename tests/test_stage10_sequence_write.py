@@ -29,8 +29,8 @@ from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.stages.stage_run import _commit_pointer as hold_commit
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import commit_pointer as hold_commit
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.tool_reply import invoke_tool
 from essay_writer.word.word import write_docx
@@ -244,7 +244,7 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
             wrote_before_commit["ok"] = True
         return hold_commit(essay_id, base, proposed, **kwargs)
 
-    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", _commit_after_word)
+    monkeypatch.setattr("essay_writer.stages.stage_state.commit_pointer", _commit_after_word)
 
     saved = front_office_call(
         "essay_stage",

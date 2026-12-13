@@ -525,8 +525,8 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
 
 def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace):
     """roll-forward.json persistence and keeper matching have one leaf owner."""
-    from essay_writer import chat_rules
     from essay_writer.research import download_state, downloads
+    from essay_writer.stages import stage_state
     from essay_writer.word import essay_draft
     from essay_writer.workspace import new_version, roll_forward
 
@@ -569,4 +569,4 @@ def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace
     assert not hasattr(new_version, "_write_record")
     assert not hasattr(new_version, "_valid_record")
     assert not hasattr(new_version, "_same_paper")
-    assert "_write_record" not in inspect.getsource(chat_rules)
+    assert "_write_record" not in inspect.getsource(stage_state)
