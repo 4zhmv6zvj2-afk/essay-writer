@@ -18,7 +18,7 @@ from pathlib import Path
 from helpers import picked, store_confirmed_question
 
 from essay_writer.brief.assignment_gate import extract_marking_table
-from essay_writer.research.free_copies import leftover_addresses
+from essay_writer.research.downloads import leftover_addresses
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office
 from essay_writer.stages.stage_launch import stage_launch
@@ -525,8 +525,9 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
 
 def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace):
     """roll-forward.json persistence and keeper matching have one leaf owner."""
-    from essay_writer import chat_rules
-    from essay_writer.research import download_state
+    from essay_writer.research import download_state, downloads
+    from essay_writer.stages import stage_state
+    from essay_writer.word import essay_draft
     from essay_writer.workspace import new_version, roll_forward
 
     seq = sequence_id(MODULE, 1)
@@ -555,7 +556,9 @@ def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace
     assert roll_forward.same_paper(kept_probe, record["papers"][0]) is True
     assert roll_forward.without_keepers(seq, [kept_probe, other_probe]) == [other_probe]
 
-    assert download_state.without_keepers is roll_forward.without_keepers
+    assert downloads.without_keepers is roll_forward.without_keepers
+    assert essay_draft.without_keepers is roll_forward.without_keepers
+    assert not hasattr(download_state, "without_keepers")
     assert not hasattr(download_state, "ROLL_RECORD")
     assert not hasattr(download_state, "valid_roll_record")
     assert not hasattr(download_state, "same_paper")
@@ -566,4 +569,4 @@ def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace
     assert not hasattr(new_version, "_write_record")
     assert not hasattr(new_version, "_valid_record")
     assert not hasattr(new_version, "_same_paper")
-    assert "_write_record" not in inspect.getsource(chat_rules)
+    assert "_write_record" not in inspect.getsource(stage_state)

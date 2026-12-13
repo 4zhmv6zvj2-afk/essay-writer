@@ -44,7 +44,7 @@ from essay_writer.specialists.writer import draft_word_count, first_draft_unread
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look, render_tracking
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.stages.stage_state import _pointer_path, blank_pointer, note_path
+from essay_writer.stages.stage_state import blank_pointer, note_path, pointer_path
 from essay_writer.word import word as word_mod
 from essay_writer.word.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.word.review import (
@@ -380,18 +380,14 @@ def _plant_saved_look(seq: str, look: str) -> None:
         render_tracking("5", status="final", look=look, essay_id=seq),
         encoding="utf-8",
     )
-    pointer_path = _pointer_path(seq)
-    pointer = (
-        json.loads(pointer_path.read_text(encoding="utf-8"))
-        if pointer_path.is_file()
-        else blank_pointer()
-    )
+    path = pointer_path(seq)
+    pointer = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else blank_pointer()
     saved_stages = list(pointer.get("saved") or [])
     if "5" not in saved_stages:
         saved_stages.append("5")
     pointer["saved"] = saved_stages
-    pointer_path.parent.mkdir(parents=True, exist_ok=True)
-    pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
 
 
 def _plant_sources(seq: str) -> None:

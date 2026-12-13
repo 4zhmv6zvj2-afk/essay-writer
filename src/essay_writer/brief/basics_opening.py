@@ -315,7 +315,7 @@ def maybe_seed_basics_on_draft(
     lines = opening.lines
     if basics_pass_opens(text, lines) or basics_pass_replaced_wrong(text, lines):
         return text, False, opening
-    from essay_writer.chat_rules import seed_inherited_look
+    from essay_writer.stages.stage_state import seed_inherited_look
 
     seeded = seed_basics_look(essay_id, seed_inherited_look(essay_id, stage, text), lines)
     return seeded, seeded != text, opening

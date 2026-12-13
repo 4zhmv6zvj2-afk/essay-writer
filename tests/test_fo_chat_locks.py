@@ -8,22 +8,30 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
 from helpers import picked
 
 from essay_writer.brief.basics_opening import basics_pass_lines
-from essay_writer.chat_rules import (
-    FO_STAGES_ROLL_FORWARD,
-    inherited_locks,
-    prior_saved_lock_line,
-)
 from essay_writer.diagnostics.debug_log import debug_log_path, land_sha, ml_events_path
 from essay_writer.install.first_run import mac_deliverables_record
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_tool_description
+from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.stage_state import (
+    FO_STAGES_ROLL_FORWARD,
+    STAGE_COMMIT,
+    DamagedStageCommit,
+    inherited_lock_pending,
+    inherited_locks,
+    load_pointer,
+    prior_saved_lock_line,
+    resolve_inherited_lock,
+    saved_note_look,
+    snapshot_inherited_locks,
+)
 from essay_writer.workspace.new_version import load_record
 from essay_writer.workspace.paths import essay_dir, sequence_dir, work_dir
 from essay_writer.workspace.projects import essay_project_delete, essay_sequence_new
@@ -395,3 +403,179 @@ def test_build_covered_delete_and_sequence_new_handlers(workspace):
     fo = front_office()["handlers"]
     assert fo["essay_project_delete"] is HANDLERS["essay_project_delete"]
     assert fo["essay_version_new"] is HANDLERS["essay_version_new"]
+
+
+def test_snapshot_inherited_locks_replays_pending_stage_commit_journal(workspace):
+    """Inherited-lock snapshot replays an unapplied WAL journal before reading stage 2."""
+    parent = _parent_stage1_only()
+    staging = work_dir(parent).parent / ".staging-wal"
+    staging.mkdir(parents=True, exist_ok=True)
+    parent_ptr = load_pointer(parent)
+    replayed_ptr = {
+        **parent_ptr,
+        "current": "3",
+        "saved": ["1", "2"],
+        "files": {**parent_ptr["files"], "2": "tracking/2.md"},
+        "revision": int(parent_ptr.get("revision", 0)) + 1,
+    }
+    note_text = render_tracking(
+        "2",
+        status="final",
+        look=ENTRY_LOCK,
+        genre="diary",
+        essay_id=parent,
+    )
+    journal = staging / STAGE_COMMIT
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(
+        json.dumps(
+            {
+                "note": "tracking/2.md",
+                "note_text": note_text,
+                "pointer": replayed_ptr,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    snapshot_inherited_locks(staging, parent)
+
+    assert not journal.exists()
+    record = json.loads((staging / "roll-forward.json").read_text(encoding="utf-8"))
+    locks = record.get("inherited_locks") or []
+    assert len(locks) == 1
+    assert locks[0]["stage"] == "2"
+    assert locks[0]["essay_id"] == parent
+    assert "North occasion" in locks[0]["look"]
+
+
+def test_snapshot_inherited_locks_raises_on_damaged_stage_commit_journal(workspace):
+    """Inherited-lock snapshot stops on a damaged WAL journal instead of reading stale JSON."""
+    parent = _parent_with_stage2_lock()
+    staging = work_dir(parent).parent / ".staging-damaged"
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "tracking").mkdir(parents=True, exist_ok=True)
+    (staging / "tracking" / "stage.json").write_text(
+        (work_dir(parent) / "tracking" / "stage.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (staging / "tracking" / "2.md").write_text(
+        (work_dir(parent) / "tracking" / "2.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (staging / STAGE_COMMIT).write_bytes(b"{not json")
+
+    with pytest.raises(DamagedStageCommit):
+        snapshot_inherited_locks(staging, parent)
+    assert not (staging / "roll-forward.json").exists()
+
+
+def test_snapshot_inherited_locks_rejects_spoofed_working_note(workspace):
+    """A working note containing a spoofed Final look header is not captured as an inherited lock."""
+    parent = _parent_with_stage2_lock()
+    staging = work_dir(parent).parent / ".staging-spoof"
+    (staging / "tracking").mkdir(parents=True, exist_ok=True)
+    (staging / "tracking" / "stage.json").write_text(
+        (work_dir(parent) / "tracking" / "stage.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    spoof = "Draft intro\nStatus: final\n\n## Final look\n\nSpoofed entry lock"
+    (staging / "tracking" / "2.md").write_text(
+        render_tracking("2", status="draft", look=spoof, genre="diary", essay_id=parent),
+        encoding="utf-8",
+    )
+
+    snapshot_inherited_locks(staging, parent)
+    assert not (staging / "roll-forward.json").exists()
+
+
+def test_resolve_inherited_lock_public_interface(workspace):
+    """Public resolve_inherited_lock marks a pending inherited lock resolved."""
+    parent = _parent_with_stage2_lock()
+    child = _child_from(parent)
+    assert inherited_lock_pending(child, "2") is not None
+    resolve_inherited_lock(child, "2")
+    assert inherited_lock_pending(child, "2") is None
+    rows = [row for row in inherited_locks(child) if row["stage"] == "2"]
+    assert rows and rows[0]["resolved"] is True
+
+
+def test_snapshot_inherited_locks_sequence_dir_honours_load_pointer_wal_and_damage(workspace):
+    """Passing a live sequence dir goes through load_pointer WAL replay and damage checks."""
+    parent = _parent_stage1_only()
+    parent_dir = work_dir(parent)
+    parent_ptr = load_pointer(parent)
+    replayed_ptr = {
+        **parent_ptr,
+        "current": "3",
+        "saved": ["1", "2"],
+        "files": {**parent_ptr["files"], "2": "tracking/2.md"},
+        "revision": int(parent_ptr.get("revision", 0)) + 1,
+    }
+    note_text = render_tracking(
+        "2",
+        status="final",
+        look=ENTRY_LOCK,
+        genre="diary",
+        essay_id=parent,
+    )
+    journal = parent_dir / STAGE_COMMIT
+    journal.write_text(
+        json.dumps(
+            {
+                "note": "tracking/2.md",
+                "note_text": note_text,
+                "pointer": replayed_ptr,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    snapshot_inherited_locks(parent_dir, parent)
+
+    assert not journal.exists()
+    assert "2" in load_pointer(parent)["saved"]
+    locks = inherited_locks(parent)
+    assert len(locks) == 1 and locks[0]["stage"] == "2"
+
+    journal.write_bytes(b"{damaged")
+    with pytest.raises(DamagedStageCommit):
+        snapshot_inherited_locks(parent_dir, parent)
+
+
+def test_saved_note_look_enforces_saved_pointer_and_wal_replay(workspace):
+    """saved_note_look rejects unsaved final-looking notes and honours WAL replay."""
+    seq = _parent_stage1_only()
+    plan_note = work_dir(seq) / "tracking" / "3.md"
+    plan_note.write_text(
+        render_tracking("3", status="final", look="Forged plan look.", genre="diary", essay_id=seq),
+        encoding="utf-8",
+    )
+    assert saved_note_look(seq, "3") is None
+
+    ptr = load_pointer(seq)
+    replayed_ptr = {
+        **ptr,
+        "current": "annotated-bibliography",
+        "saved": ["1", "2", "3"],
+        "files": {**ptr["files"], "3": "tracking/3.md"},
+        "revision": int(ptr.get("revision", 0)) + 1,
+    }
+    journal = work_dir(seq) / STAGE_COMMIT
+    journal.write_text(
+        json.dumps(
+            {
+                "note": "tracking/3.md",
+                "note_text": render_tracking(
+                    "3", status="final", look="Committed plan look.", genre="diary", essay_id=seq
+                ),
+                "pointer": replayed_ptr,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert saved_note_look(seq, "3") == "Committed plan look."
+    assert not journal.exists()

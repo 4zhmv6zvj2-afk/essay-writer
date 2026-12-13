@@ -34,8 +34,7 @@ from essay_writer.diagnostics.build_status import (
     reset_status,
 )
 from essay_writer.research import downloads, safe_url, search
-from essay_writer.research.downloads import run_downloads
-from essay_writer.research.free_copies import leftover_addresses
+from essay_writer.research.downloads import leftover_addresses, run_downloads
 from essay_writer.research.search import essay_dig
 from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.workspace.confirm import card_digest
@@ -415,7 +414,7 @@ def test_downloads_deduplicate_byte_identical_pdfs_and_keep_suffix_for_distinct_
 
 
 # ---------------------------------------------------------------------------
-# 4. Already-downloaded filtering in free_copies.py
+# 4. Already-downloaded filtering in downloads.py / download_state.py
 # ---------------------------------------------------------------------------
 
 

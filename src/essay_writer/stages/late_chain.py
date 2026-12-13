@@ -1038,30 +1038,20 @@ def _recovered_word_count_reason(
     high = raw_count.get("high")
     if not isinstance(counted, int) or not isinstance(low, int) or not isinstance(high, int):
         return None
+    from essay_writer.word.draft_record import evaluate_word_band
+
     rules = essay_brief_checks.word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
     total = counted + _docx_reference_words(source, exclude_citations=exclude_cites)
-    if low <= total <= high:
-        return None
-    if total > high:
-        from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
-
-        if stricter_invented_max(essay_id, rules, high=high) is not None:
-            decision = rewrite_vs_opened_word(
-                essay_id,
-                "",
-                rules,
-                counted=total,
-                high=high,
-                counter="words",
-                exclude_citations=exclude_cites,
-            )
-            if decision["waive_word"] and not decision["document_still_fails"]:
-                return None
-    return (
-        f"This draft is {total} words. The brief allows {low}–{high}. "
-        "Shorten it, or tell me you accept this length."
+    verdict = evaluate_word_band(
+        {"min": low, "max": high, "exclude_in_text_citations": exclude_cites},
+        counted=total,
+        essay_id=essay_id,
+        exclude_citations=exclude_cites,
     )
+    if verdict.passed:
+        return None
+    return verdict.validate_reason
 
 
 def _stage10_gate(

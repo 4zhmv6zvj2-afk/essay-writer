@@ -1,6 +1,8 @@
-"""Progress record, save log, and stage lock.
+"""Progress record, save log, stage lock, and inherited stage locks.
 
-This file owns the progress record, the save log, and the stage lock.
+This module owns the stage progress state machine (`Pointer`), the atomic
+commit journal (`STAGE_COMMIT`), the POSIX `fcntl` stage lock, and inherited
+stage 2/3 locks carried across rolled-forward sequences.
 """
 
 from __future__ import annotations
@@ -9,13 +11,30 @@ import json
 import threading
 from collections.abc import Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Literal, Never, TypedDict
 
 from essay_writer.diagnostics.incident import note
-from essay_writer.stages.stage_llm import POINTER_FILE, STAGE_ORDER, tracking_file
+from essay_writer.stages.next_step import write_stage_next
+from essay_writer.stages.stage_llm import (
+    POINTER_FILE,
+    STAGE_ORDER,
+    brief_genre,
+    stage_title,
+    tracking_file,
+)
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_notes import note_path as note_path
+from essay_writer.student_voice import say
+from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import refuse_repo_write
 from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.roll_forward import (
+    load_roll_record,
+    read_roll_record,
+    write_roll_record,
+)
 from essay_writer.workspace.state import (
     DAMAGED_COMMIT as DAMAGED_COMMIT,
 )
@@ -40,6 +59,16 @@ from essay_writer.workspace.state import (
 )
 
 TOOL = "essay_stage"
+INHERITED_STAGES = frozenset({"2", "3"})
+_LOCK_CHOICES = frozenset({"keep", "revise", "relock"})
+
+FO_STAGES_ROLL_FORWARD = (
+    "When a copied sequence opens on stage 1, stages 1–3 run again. "
+    "If the parent already saved stage 2 or 3, name the prior lock: stage number, "
+    "stage title, and the parent sequence id. Ask whether to revise it or keep it. "
+    "Show the Confirm card only when they revise or explicitly re-lock. "
+    "Keep continues with the saved lock and does not show Confirm again for that same save."
+)
 
 
 def _atomic(path, text: str) -> None:
@@ -57,11 +86,12 @@ _COMMIT_FILE_NAME = STAGE_COMMIT.rpartition("/")[2]
 _COMMIT_TEMP_PREFIXES = (f".{_COMMIT_FILE_NAME}.", f"{_COMMIT_FILE_NAME}.")
 
 
-def _pointer_path(essay_id: str):
+def pointer_path(essay_id: str) -> Path:
+    """Path to the stage progress record JSON for a sequence."""
     return work_dir(essay_id) / POINTER_FILE
 
 
-def _commit_path(essay_id: str):
+def _commit_path(essay_id: str) -> Path:
     return work_dir(essay_id) / STAGE_COMMIT
 
 
@@ -114,13 +144,6 @@ def _replay_commit(root) -> None:
         _apply_commit(root, record)
 
 
-def note_path(essay_id: str, stage: str):
-    name = tracking_file(stage)
-    if name is None:
-        raise KeyError(stage)
-    return work_dir(essay_id) / name
-
-
 class Pointer(TypedDict, total=False):
     current: str
     saved: list[str]
@@ -138,7 +161,7 @@ class Pointer(TypedDict, total=False):
 _RETIRED_POINTER_FIELDS = frozenset({"chain_armed"})
 
 
-class _RoomFields(TypedDict):
+class RoomFields(TypedDict):
     room_grant: str | None
     room_lock: bool
 
@@ -277,8 +300,7 @@ def rebind_cloned_confirms(folder, essay_id: str) -> None:
     _atomic(pointer_path, _pointer_text(data))
 
 
-def _read_pointer_data(essay_id: str) -> dict[str, object] | None:
-    path = _pointer_path(essay_id)
+def _read_pointer_data_at(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
     try:
@@ -290,6 +312,20 @@ def _read_pointer_data(essay_id: str) -> dict[str, object] | None:
         _note_pointer("pointer-damaged", disposition="fallback", severity="warn")
         return None
     return data
+
+
+def _read_pointer_data(essay_id: str) -> dict[str, object] | None:
+    return _read_pointer_data_at(pointer_path(essay_id))
+
+
+def _load_folder_pointer(folder: Path) -> Pointer:
+    """Replay any valid commit journal on a folder, stopping on damage, then load its pointer."""
+    _raise_if_journal_damaged(folder)
+    _replay_commit(folder)
+    data = _read_pointer_data_at(folder / POINTER_FILE)
+    if data is None:
+        return blank_pointer()
+    return _normalize_pointer(data)
 
 
 def _is_commit_temp(name: str) -> bool:
@@ -350,7 +386,7 @@ def _settle_stage_commit(essay_id: str) -> None:
 
 
 def load_pointer(essay_id: str) -> Pointer:
-    if not _pointer_path(essay_id).is_file() and not _commit_path(essay_id).is_file():
+    if not pointer_path(essay_id).is_file() and not _commit_path(essay_id).is_file():
         root = work_dir(essay_id)
         lock = _stage_lock_path(essay_id)
         if not lock.is_file():
@@ -365,6 +401,15 @@ def load_pointer(essay_id: str) -> Pointer:
         if data is None:
             return blank_pointer()
         return _normalize_pointer(data)
+
+
+def saved_note_look(essay_id: str, stage: str) -> str | None:
+    """Final look for a stage when the progress record confirms it is saved."""
+    if pointer_path(essay_id).is_file() or _commit_path(essay_id).is_file():
+        saved = load_pointer(essay_id).get("saved") or []
+        if stage not in saved:
+            return None
+    return note_look(essay_id, stage, final_only=True)
 
 
 def _note_pointer(code: str, *, disposition: str, severity: str = "info") -> None:
@@ -476,7 +521,7 @@ def _normalize_pointer(data: dict[str, Any]) -> Pointer:
     return result
 
 
-def _room_state(pointer: Pointer) -> _RoomFields:
+def room_state(pointer: Pointer) -> RoomFields:
     """The room press still on the progress record. A card tap leaves both empty."""
     grant = pointer.get("room_grant")
     if grant not in STAGE_ORDER:
@@ -484,15 +529,15 @@ def _room_state(pointer: Pointer) -> _RoomFields:
     return {"room_grant": grant, "room_lock": pointer.get("room_lock") is True}
 
 
-def _room_after_card_save(pointer: Pointer, stage: str) -> _RoomFields:
+def room_after_card_save(pointer: Pointer, stage: str) -> RoomFields:
     """A room press saves only the stage it named. The next stage needs its own press."""
-    state = _room_state(pointer)
+    state = room_state(pointer)
     if state["room_grant"] == stage:
         return {"room_grant": None, "room_lock": True}
     return {"room_grant": None, "room_lock": False}
 
 
-def _saved_after_confirm(pointer: Pointer, stage: str) -> list[str]:
+def saved_after_confirm(pointer: Pointer, stage: str) -> list[str]:
     """One confirm stores this stage only. The next stage is not appended."""
     saved = list(pointer["saved"])
     if stage not in saved:
@@ -500,9 +545,9 @@ def _saved_after_confirm(pointer: Pointer, stage: str) -> list[str]:
     return saved
 
 
-def _room_blocks(pointer: Pointer, stage: str) -> bool:
+def room_blocks(pointer: Pointer, stage: str) -> bool:
     """True when a room press for another stage, or a used press, is not this stage's Confirm."""
-    state = _room_state(pointer)
+    state = room_state(pointer)
     if state["room_lock"] and state["room_grant"] != stage:
         return True
     return state["room_grant"] is not None and state["room_grant"] != stage
@@ -516,7 +561,7 @@ def _waiting_pair(pointer: Pointer) -> tuple[str | None, str | None]:
     return stage, digest
 
 
-def _waiting_digest(pointer: Pointer, stage: str) -> str | None:
+def waiting_digest(pointer: Pointer, stage: str) -> str | None:
     """Digest of the draft that wrote the current note for this stage."""
     waiting_stage, digest = _waiting_pair(pointer)
     if waiting_stage != stage:
@@ -589,7 +634,7 @@ def _rolls_backward(fresh: Pointer, proposed: Pointer) -> bool:
     return False
 
 
-def _commit_pointer(
+def commit_pointer(
     essay_id: str,
     base: Pointer,
     proposed: Pointer,
@@ -624,19 +669,94 @@ def _commit_pointer(
         return stored
 
 
-def _payload(essay_id: str, stage: str, look: str) -> dict[str, object]:
+def stage_payload(essay_id: str, stage: str, look: str) -> dict[str, object]:
+    """Base confirm payload for one stage call."""
     return {"essay_id": essay_id, "stage": stage, "look": look}
 
 
-def _grant_room(essay_id: str, pointer: Pointer, stage: str) -> Pointer | None:
+def record_waiting_card(
+    essay_id: str,
+    pointer: Pointer,
+    stage: str,
+    digest: str,
+    *,
+    revisit: bool = False,
+    note=None,
+    note_text: str | None = None,
+) -> Pointer | None:
+    """Record a waiting preview card (and revisit state when open) under the stage lock."""
+    proposed: Pointer = {**pointer}
+    proposed["waiting_stage"] = stage
+    proposed["waiting_digest"] = digest
+    if revisit:
+        proposed["revisit_open"] = stage
+        if stage == "2":
+            proposed["revisit_after_lock"] = True
+    return commit_pointer(essay_id, pointer, proposed, note=note, note_text=note_text)
+
+
+def clear_waiting_card(essay_id: str, pointer: Pointer, stage: str) -> Pointer:
+    """Clear a waiting card for this stage before a direct save (such as inherited keep)."""
+    if pointer.get("waiting_stage") != stage:
+        return pointer
+    cleared: Pointer = {**pointer}
+    cleared["waiting_stage"] = None
+    cleared["waiting_digest"] = None
+    refreshed = commit_pointer(essay_id, pointer, cleared, note=None, note_text=None)
+    return refreshed if refreshed is not None else pointer
+
+
+def revisit_save_pointer(pointer: Pointer, stage: str, note_rel: str) -> Pointer:
+    """Next progress record after saving a stage 2 or 3 revisit inside the revisit window."""
+    files = dict(pointer["files"])
+    files[stage] = note_rel
+    return {
+        "current": "5",
+        "saved": saved_after_confirm(pointer, stage),
+        "files": files,
+        "closed": False,
+        "revisit_open": None,
+        "revisit_after_lock": stage == "2",
+        "waiting_stage": None,
+        "waiting_digest": None,
+        **room_after_card_save(pointer, stage),
+    }
+
+
+def advance_pointer(
+    pointer: Pointer,
+    stage: str,
+    following: str | None,
+    note_rel: str,
+    *,
+    card_save: bool,
+) -> Pointer:
+    """Next progress record after saving a stage and advancing (or closing on stage 10)."""
+    files = dict(pointer["files"])
+    files[stage] = note_rel
+    room = room_after_card_save(pointer, stage) if card_save else room_state(pointer)
+    return {
+        "current": following if following else stage,
+        "saved": saved_after_confirm(pointer, stage),
+        "files": files,
+        "closed": following is None,
+        "revisit_open": None,
+        "revisit_after_lock": False,
+        "waiting_stage": None,
+        "waiting_digest": None,
+        **room,
+    }
+
+
+def grant_room(essay_id: str, pointer: Pointer, stage: str) -> Pointer | None:
     """Record this stage's press without rewriting current or saved from a stale read."""
     proposed: Pointer = {**pointer}
     proposed["room_grant"] = stage
     proposed["room_lock"] = False
-    return _commit_pointer(essay_id, pointer, proposed)
+    return commit_pointer(essay_id, pointer, proposed)
 
 
-def _revisit_window(pointer: Pointer) -> bool:
+def revisit_window(pointer: Pointer) -> bool:
     """After critical review is saved and before stage 5 is saved, the plan may be opened again."""
     return (
         pointer.get("closed") is not True
@@ -650,3 +770,183 @@ def in_first_draft(essay_id: str) -> bool:
     """True after critical review is saved and before stage 5 is saved."""
     pointer = load_pointer(essay_id)
     return pointer.get("current") == "5" and "5" not in pointer.get("saved", [])
+
+
+def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
+    """Remember parent saves on stages 2–3 before the child progress record is reset.
+
+    Honours WAL commit-journal replay and damaged-journal checks through the
+    stage progress loader, and reads final looks through ``stage_notes.note_look``.
+    """
+    pointer = (
+        load_pointer(parent_essay_id)
+        if folder == work_dir(parent_essay_id)
+        else _load_folder_pointer(folder)
+    )
+    saved = [item for item in pointer.get("saved") or [] if item in INHERITED_STAGES]
+    if not saved:
+        return
+    genre = brief_genre(parent_essay_id)
+    locks: list[dict[str, Any]] = []
+    for stage in saved:
+        look = (note_look(parent_essay_id, stage, final_only=True, folder=folder) or "").strip()
+        if not look:
+            continue
+        locks.append(
+            {
+                "stage": stage,
+                "title": stage_title(stage, genre),
+                "essay_id": parent_essay_id,
+                "look": look,
+            }
+        )
+    if not locks:
+        return
+    record = read_roll_record(folder) or {}
+    record["inherited_locks"] = locks
+    record["parent_essay_id"] = parent_essay_id
+    record.setdefault("papers", [])
+    record["essay_id"] = parent_essay_id
+    write_roll_record(folder, record)
+
+
+def inherited_locks(essay_id: str) -> list[dict[str, Any]]:
+    """Normalized inherited stage 2/3 lock rows recorded for a rolled-forward sequence."""
+    record = load_roll_record(essay_id)
+    if not isinstance(record, dict):
+        return []
+    shown: list[dict[str, Any]] = []
+    for row in record.get("inherited_locks") or []:
+        if not isinstance(row, dict):
+            continue
+        stage = row.get("stage")
+        look = row.get("look")
+        if stage not in INHERITED_STAGES or not isinstance(look, str) or not look.strip():
+            continue
+        shown.append(
+            {
+                "stage": stage,
+                "title": row.get("title")
+                if isinstance(row.get("title"), str)
+                else stage_title(stage),
+                "essay_id": row.get("essay_id") if isinstance(row.get("essay_id"), str) else "",
+                "look": look.strip(),
+                "resolved": row.get("resolved") is True,
+            }
+        )
+    return shown
+
+
+def inherited_lock_pending(essay_id: str, stage: str | None) -> dict[str, Any] | None:
+    """Unresolved inherited lock row for this stage, or None."""
+    if not stage:
+        return None
+    for row in inherited_locks(essay_id):
+        if row["stage"] == stage and row.get("resolved") is not True:
+            return row
+    return None
+
+
+def resolve_inherited_lock(essay_id: str, stage: str) -> None:
+    """Mark an inherited lock row resolved on the sequence's roll-forward record."""
+    folder = work_dir(essay_id)
+    record = read_roll_record(folder) or {}
+    rows = record.get("inherited_locks")
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if isinstance(row, dict) and row.get("stage") == stage:
+            row["resolved"] = True
+    write_roll_record(folder, record)
+
+
+def prior_saved_lock_line(row: dict[str, Any]) -> str:
+    parent = row.get("essay_id") or "the parent sequence"
+    return f"{row['title']} was already saved on {parent}."
+
+
+def prior_saved_lock_ask(essay_id: str, stage: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Name the prior parent save and ask revise vs keep. No Confirm card."""
+    lead = prior_saved_lock_line(row)
+    body: dict[str, Any] = {
+        "ok": True,
+        "essay_id": essay_id,
+        "stage": stage,
+        "stage_title": row.get("title") or stage_title(stage),
+        "step": "preview",
+        "prior_saved_lock": {
+            "stage": row["stage"],
+            "title": row["title"],
+            "essay_id": row.get("essay_id"),
+            "look": row["look"],
+        },
+        "inherited_lock_preview": row["look"],
+        "lock_choices": ["revise", "keep", "relock"],
+        "wrote": False,
+        "stored": False,
+        "advanced": False,
+        "waiting_confirm": False,
+    }
+    write_stage_next(
+        body,
+        say(
+            f"{lead} Revise it, keep it and continue, or re-lock it with Confirm. "
+            "Call essay_stage with lockChoice revise, keep, or relock. "
+            "Confirm appears only on revise or relock."
+        ),
+    )
+    body.pop("card", None)
+    body.pop("cardAction", None)
+    body.pop("previewFingerprint", None)
+    return body
+
+
+def attach_inherited_lock_ask(
+    body: dict[str, Any],
+    essay_id: str,
+    stage: str,
+    row: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach the prior-saved-lock ask onto a stage advance reply and drop any Confirm card."""
+    ask = prior_saved_lock_ask(essay_id, stage, row)
+    body.pop("card", None)
+    body.pop("cardAction", None)
+    body.pop("previewFingerprint", None)
+    body.pop("explicit_end", None)
+    inherited = ask.get("next")
+    write_stage_next(body, inherited if isinstance(inherited, str) else "")
+    body["prior_saved_lock"] = ask["prior_saved_lock"]
+    body["inherited_lock_preview"] = ask["inherited_lock_preview"]
+    body["lock_choices"] = ask["lock_choices"]
+    body["waiting_confirm"] = False
+    return body
+
+
+def lock_choice_refusal(value: object) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value.strip() not in _LOCK_CHOICES:
+        return refuse(
+            "lock-choice",
+            "lockChoice must be revise, keep, or relock.",
+        )
+    return None
+
+
+def merge_inherited_look(inherited: str, text: str) -> str:
+    """Carry the parent inherited lock alongside student text without duplicating it."""
+    if not inherited:
+        return text
+    if not text.strip():
+        return inherited
+    if inherited.casefold() in text.casefold():
+        return text
+    return f"{inherited}\n{text}".strip()
+
+
+def seed_inherited_look(essay_id: str, stage: str, text: str) -> str:
+    """New version from the edited file look carries parent entry locks, not Basics alone."""
+    row = inherited_lock_pending(essay_id, stage)
+    if row is None:
+        return text
+    return merge_inherited_look(row["look"], text)

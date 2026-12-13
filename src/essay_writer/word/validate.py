@@ -287,12 +287,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} id does not match the confirmed research record.",
                 }
             )
-    from essay_writer.word.draft_record import (
-        check_record_citations,
-        record_from_pack,
-        render_marker_text,
-        resolve_saved_sources,
-    )
+    from essay_writer.word.draft_record import evaluate_word_band, prepare_draft
 
     rules = word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
@@ -302,19 +297,20 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             ident = source.get("short_id")
             if isinstance(ident, str) and ident.strip():
                 by_short_id.setdefault(ident.strip(), source)
-    saved_sources = resolve_saved_sources(essay_id, sources)
-    record = record_from_pack(
-        {"title": title if isinstance(title, str) else "", "sections": clean_sections}
-    )
-    cite_check = check_record_citations(
-        record,
-        saved_sources,
+    prepared = prepare_draft(
+        {"title": title if isinstance(title, str) else "", "sections": clean_sections},
         essay_id=essay_id,
+        sources=sources,
         exclude_citations=exclude_cites,
     )
-    for issue in cite_check["issues"]:
-        blockers.append({"code": issue["code"], "reason": issue["reason"]})
-    used_markers = set(cite_check["distinct_ids"])
+    evaluation = prepared.evaluate(
+        word_rules=rules,
+        acknowledged=pack.get("word_count_acknowledged") is True,
+        default_tolerance=0.10,
+    )
+    for issue in evaluation.issues:
+        blockers.append({"code": issue.code, "reason": issue.reason})
+    used_markers = set(evaluation.distinct_ids)
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     for source in sources:
         if id(source) in used_sources:
@@ -335,8 +331,15 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
     blockers.extend(figure_blockers)
     blockers.extend(table_blockers)
-    counted = cite_check["word_count"]
-    word_count = _word_gate(pack, counted, blockers, notes, rules, essay_id)
+    word_verdict = evaluation.word_band or evaluate_word_band(
+        rules,
+        counted=evaluation.word_count,
+        essay_id=essay_id,
+        acknowledged=pack.get("word_count_acknowledged") is True,
+        exclude_citations=exclude_cites,
+        default_tolerance=0.10,
+    )
+    word_count = _word_gate(pack, word_verdict, blockers, notes, rules)
     from essay_writer.brief.brief_contract import missing_title_fields
 
     cover_report = {
@@ -355,25 +358,13 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         )
     from essay_writer.brief.brief_checks import before_word, decorative_citations
 
-    exclude_citations = bool(rules.get("exclude_in_text_citations"))
-    brief_sections = [
-        {
-            "heading": section["heading"],
-            "body": (
-                render_marker_text(section["body"], saved_sources)
-                if not exclude_citations and "@S" in section["body"]
-                else section["body"]
-            ),
-        }
-        for section in clean_sections
-    ]
     brief_view = before_word(
         essay_id,
-        brief_sections,
+        prepared.rendered_sections,
         acknowledged_sections=pack.get("section_words_acknowledged") is True,
         acknowledged_contradiction=pack.get("contradiction_acknowledged") is True,
         acknowledged_simulation=pack.get("simulation_acknowledged") is True,
-        exclude_citations=exclude_citations,
+        exclude_citations=exclude_cites,
         gathered=list(source_texts.values()),
     )
     blockers.extend(brief_view["blockers"])
@@ -465,82 +456,27 @@ def _empty(**kwargs: Any) -> dict[str, Any]:
 
 def _word_gate(
     pack: dict[str, Any],
-    counted: int,
+    verdict: Any,
     blockers: list[dict[str, str]],
     notes: list[dict[str, str]],
     rules: dict[str, Any],
-    essay_id: str = "",
 ) -> dict[str, Any]:
-    from essay_writer.word.rewrite_baseline import band_edges
-
     stated = pack.get("stated_word_count")
     stated_value = stated if isinstance(stated, int) else None
-    limit = rules.get("limit") if isinstance(rules.get("limit"), int) else None
-    tolerance = rules.get("tolerance", 0.10)
-    if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
-        tolerance = 0.10
-    low, high = band_edges(rules)
-    if (low is None or high is None) and limit is not None:
-        low = int(limit * (1 - float(tolerance)))
-        high = int(limit * (1 + float(tolerance)))
-    inside = None
-    if low is not None and high is not None:
-        inside = low <= counted <= high
-        if not inside:
-            waived = False
-            if (
-                essay_id
-                and high is not None
-                and counted > high
-                and pack.get("word_count_acknowledged") is not True
-            ):
-                from essay_writer.word.rewrite_baseline import (
-                    rewrite_vs_opened_word,
-                    stricter_invented_max,
-                )
-
-                if stricter_invented_max(essay_id, rules, high=high) is not None:
-                    decision = rewrite_vs_opened_word(
-                        essay_id,
-                        "",
-                        rules,
-                        counted=counted,
-                        high=high,
-                        counter="words",
-                        exclude_citations=bool(rules.get("exclude_in_text_citations")),
-                    )
-                    waived = bool(decision["waive_word"] and not decision["document_still_fails"])
-            if pack.get("word_count_acknowledged") is True:
-                notes.append(
-                    {
-                        "code": "word-count",
-                        "reason": "Word count sits outside the declared band. A person acknowledged that.",
-                    }
-                )
-            elif waived:
-                notes.append(
-                    {
-                        "code": "word-count",
-                        "reason": "The opened Word file already exceeds this invented band.",
-                    }
-                )
-            else:
-                blockers.append(
-                    {
-                        "code": "word-count",
-                        "reason": (
-                            f"This draft is {counted} words. The brief allows {low}–{high}. "
-                            "Shorten it, or tell me you accept this length."
-                        ),
-                    }
-                )
+    raw_limit = rules.get("limit")
+    limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else None
+    if verdict.inside is False:
+        if verdict.acknowledged or verdict.waived:
+            notes.append({"code": "word-count", "reason": verdict.validate_reason})
+        else:
+            blockers.append({"code": "word-count", "reason": verdict.validate_reason})
     return {
-        "counted": counted,
+        "counted": verdict.counted,
         "stated": stated_value,
         "limit": limit,
-        "low": low,
-        "high": high,
-        "inside": inside,
+        "low": verdict.low,
+        "high": verdict.high,
+        "inside": verdict.inside,
     }
 
 
@@ -756,7 +692,7 @@ def _visuals(
     return visuals, blockers
 
 
-def _pack_assignment_text(pack: dict[str, Any]) -> str:
+def pack_assignment_text(pack: dict[str, Any]) -> str:
     """Title, format words, target band, and section text the assignment requirements can see."""
     parts: list[str] = []
     for key in ("title", "assessment", "genre", "target_band"):
@@ -848,7 +784,7 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    from essay_writer.citations.writer_markers import check_writer_pack
+    from essay_writer.citations.writer_markers import check_writer
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
@@ -858,7 +794,7 @@ def essay_pack_validate(
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
     saved_sources = writer_sources_lines(essay_id) if written else []
-    marker_issue = check_writer_pack(
+    marker_issue = check_writer(
         draft,
         listed_entries,
         require_known_ids=written,
@@ -875,7 +811,7 @@ def essay_pack_validate(
         return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
     from essay_writer.specialists.writer import accept_draft
 
-    blocked_gate = accept_draft(essay_id, _pack_assignment_text(draft))
+    blocked_gate = accept_draft(essay_id, pack_assignment_text(draft))
     if blocked_gate:
         if saved_sources:
             blocked_gate["saved_sources"] = saved_sources
