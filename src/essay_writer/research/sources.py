@@ -885,10 +885,13 @@ def identifier_keys(entry: Mapping[str, Any]) -> set[str]:
     if source_id:
         keys.add(source_id)
         keys.update(name.casefold() for name in part_names(source_id).values())
-    doi = text(entry.get("doi")).casefold().rstrip(".")
-    if doi:
-        keys.add(doi)
-        keys.add(f"doi:{doi}")
+    raw_doi = text(entry.get("doi")).casefold().rstrip(".")
+    canon_doi = canonical_doi(entry.get("doi"))
+    if canon_doi:
+        keys.add(canon_doi)
+        keys.add(f"doi:{canon_doi}")
+    if raw_doi and raw_doi != canon_doi:
+        keys.add(raw_doi)
     return {key for key in keys if len(key) >= TOKEN_MIN}
 
 
@@ -923,13 +926,14 @@ def stored_for_part(
     if len(exact) > 1:
         return None
     bare = folded.removeprefix("doi:").strip()
+    canon = canonical_doi(folded)
     hits: list[str] = []
     for entry in rows:
         inner = _short_inner(entry)
         if not inner:
             continue
         keys = identifier_keys(entry)
-        matched = folded in keys or bare in keys
+        matched = folded in keys or bare in keys or (bool(canon) and canon in keys)
         if not matched:
             for key in keys:
                 if re.fullmatch(re.escape(key) + rf"(?:,\s*{_YEAR_TAIL})?", bare):

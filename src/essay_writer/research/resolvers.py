@@ -16,6 +16,7 @@ from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.citations.cite_open import page_value_kind
 from essay_writer.research import safe_url
+from essay_writer.research.sources import canonical_doi
 
 MAX_LOOKUP_BYTES = 1024 * 1024
 LOOKUP_TIMEOUT = 15.0
@@ -134,8 +135,14 @@ def _title_matches(gathered_title: str, record_title: str) -> bool:
 
 
 def _doi_in_text(doi: str, text: str) -> bool:
-    needle = doi.strip().casefold()
-    return needle in text.casefold()
+    needle = canonical_doi(doi)
+    if not needle:
+        return False
+    folded = text.casefold()
+    if needle in folded:
+        return True
+    compact = re.sub(r"\s+", "", needle)
+    return bool(compact) and compact in re.sub(r"\s+", "", folded)
 
 
 def crossref_retraction_info(message: Mapping[str, Any]) -> tuple[bool, str]:
@@ -288,7 +295,7 @@ def crossref_doi_lookup(doi: str) -> LookupRecord | None:
     """Direct Crossref /works/{doi} lookup for metadata and Retraction Watch updates."""
     if resolver_mode() == "fixture":
         return None
-    cleaned = doi.strip()
+    cleaned = canonical_doi(doi)
     if not cleaned:
         return None
     url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned, safe='')}"
@@ -418,9 +425,9 @@ def _openalex_has_author(work: dict[str, Any], wanted: str) -> bool:
 
 def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
-    doi = work.get("doi") or ""
-    if isinstance(doi, str) and doi.startswith("https://doi.org/"):
-        record["doi"] = doi.removeprefix("https://doi.org/")
+    doi = canonical_doi(work.get("doi"))
+    if doi:
+        record["doi"] = doi
     primary = work.get("primary_location") or {}
     if isinstance(primary, dict):
         source = primary.get("source") or {}
@@ -479,11 +486,14 @@ def openalex_lookup(
 
 
 def doi_org_lookup(doi: str) -> LookupRecord | None:
+    cleaned = canonical_doi(doi)
+    if not cleaned:
+        return None
     if resolver_mode() == "fixture":
-        if doi.strip().casefold() == FIXTURE_SAMPLE["doi"].casefold():
+        if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]):
             return dict(FIXTURE_SAMPLE)
         return None
-    url = f"https://doi.org/api/handles/{urllib.parse.quote(doi)}"
+    url = f"https://doi.org/api/handles/{urllib.parse.quote(cleaned)}"
     payload = _lookup_json(url)
     if payload is None:
         return None
@@ -494,15 +504,16 @@ def doi_org_lookup(doi: str) -> LookupRecord | None:
             if isinstance(data, dict):
                 value = data.get("value")
                 if isinstance(value, str) and value.strip():
-                    return {"doi": doi.strip(), "url": value.strip()}
+                    return {"doi": cleaned, "url": value.strip()}
     return None
 
 
 def unpaywall_doi_url(doi: str, email: str) -> str:
     """DOI lookup. GET /v2/search is retired and is not used."""
+    cleaned = canonical_doi(doi)
     return (
         "https://api.unpaywall.org/v2/"
-        + urllib.parse.quote(doi, safe="")
+        + urllib.parse.quote(cleaned, safe="")
         + "?"
         + urllib.parse.urlencode({"email": email})
     )
@@ -527,11 +538,14 @@ def openalex_oa_url(work: dict[str, Any]) -> str | None:
 
 
 def unpaywall_lookup(doi: str, email: str) -> LookupRecord | None:
+    cleaned = canonical_doi(doi)
+    if not cleaned:
+        return None
     if resolver_mode() == "fixture":
-        if doi.strip().casefold() == FIXTURE_SAMPLE["doi"].casefold():
+        if cleaned == canonical_doi(FIXTURE_SAMPLE["doi"]):
             return {"url": "https://example.org/fixture-open-access.pdf"}
         return None
-    url = unpaywall_doi_url(doi, email)
+    url = unpaywall_doi_url(cleaned, email)
     payload = _lookup_json(url)
     if payload is None:
         return None
@@ -582,7 +596,7 @@ def _lookup_chain(
         if record:
             calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})
             _merge_record(merged, record)
-            crossref_matched_doi = str(record.get("doi") or "").strip().casefold()
+            crossref_matched_doi = canonical_doi(record.get("doi"))
         else:
             calls.append({"name": "crossref", "looked_up": looked_up, "result": "missed"})
         oa = openalex_lookup(looked_up, year=year, author=author)
@@ -594,8 +608,8 @@ def _lookup_chain(
 
     doi_key = doi_in_file or merged.get("doi")
     if doi_key:
-        looked_up = doi_key.strip()
-        if mode != "fixture" and looked_up.casefold() != crossref_matched_doi:
+        looked_up = canonical_doi(doi_key) or doi_key.strip()
+        if mode != "fixture" and canonical_doi(looked_up) != crossref_matched_doi:
             cr_doi = crossref_doi_lookup(looked_up)
             if cr_doi:
                 calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})

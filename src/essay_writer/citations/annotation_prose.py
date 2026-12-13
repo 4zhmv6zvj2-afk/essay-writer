@@ -231,6 +231,7 @@ def prose_issues(
     prose: str,
     *,
     annotation: bool = False,
+    essay_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Refuse any quotation or citation the gathered file does not hold."""
     issues: list[dict[str, Any]] = []
@@ -247,8 +248,9 @@ def prose_issues(
                 }
             )
     folded = gathered.casefold()
-    printed = printed_pages_for(source)
-    for match in _PAGE.finditer(prose):
+    page_matches = list(_PAGE.finditer(prose))
+    printed = printed_pages_for(source, essay_id) if page_matches else None
+    for match in page_matches:
         page = re.sub(r"\s+", "", match.group(1))
         if printed is not None:
             if page_span_printed(page, printed) or (
@@ -295,6 +297,8 @@ def annotation_notes(
     kept: list[dict[str, Any]],
     raw: list[object] | None,
     texts: dict[str, str],
+    *,
+    essay_id: str | None = None,
 ) -> tuple[dict[str, str], list[dict[str, str]]]:
     notes: dict[str, str] = {}
     issues: list[dict[str, str]] = []
@@ -320,6 +324,7 @@ def annotation_notes(
                 texts.get(source["locator"], ""),
                 prose,
                 annotation=True,
+                essay_id=essay_id,
             )
         )
         notes[source["id"]] = prose
@@ -330,6 +335,8 @@ def review_markdowns(
     kept: list[dict[str, Any]],
     reviews: object,
     texts: dict[str, str],
+    *,
+    essay_id: str | None = None,
 ) -> tuple[dict[str, str] | None, list[dict[str, str]]]:
     """One markdown per paper when reviews are sent. None keeps a gathered-quote note."""
     if reviews is None:
@@ -391,6 +398,7 @@ def review_markdowns(
                 source,
                 texts.get(source["locator"], ""),
                 prose,
+                essay_id=essay_id,
             )
         )
         found[paper_id] = prose

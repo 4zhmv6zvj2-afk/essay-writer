@@ -453,12 +453,12 @@ def _merge_counts(first: dict[str, Any], second: dict[str, Any]) -> dict[str, An
 
 
 def _source_count(sentence: str, pattern: re.Pattern[str]) -> int | None:
-    """The first source count in ``pattern``. A word count in the same sentence is skipped."""
+    """The first source count in ``pattern``. A word count or percent in the same sentence is skipped."""
     for match in pattern.finditer(sentence):
         token = match.group(1)
         if re.match(r"(?i)\s+words?\b", sentence[match.end() :]):
             continue
-        if _number_is_word_or_percent(sentence, token):
+        if _span_is_word_or_percent(sentence, *match.span(1)):
             continue
         number = _number(token)
         if number > 0:
@@ -475,8 +475,10 @@ def _sentence_count(sentence: str) -> dict[str, Any] | None:
         return None
     source_at_least = _source_count(sentence, _AT_LEAST)
     source_exactly = _source_count(sentence, _EXACTLY)
+    source_maximum = _source_count(sentence, _MAXIMUM)
+    source_up_to = _source_count(sentence, _UP_TO)
     ranged = _RANGE_COUNT.search(sentence) is not None
-    capped = _UP_TO.search(sentence) is not None or _MAXIMUM.search(sentence) is not None
+    capped = source_up_to is not None or source_maximum is not None
     if (
         _wordish(sentence)
         and not _BARE_COUNT.search(sentence)
@@ -486,26 +488,28 @@ def _sentence_count(sentence: str) -> dict[str, Any] | None:
         and not capped
     ):
         return None
-    writing_limit = None
-    maximum = _MAXIMUM.search(sentence)
-    if maximum and not _number_is_word_or_percent(sentence, maximum.group(1)):
-        writing_limit = _number(maximum.group(1))
-    up_to = _UP_TO.search(sentence)
-    if up_to and not _number_is_word_or_percent(sentence, up_to.group(1)):
-        writing_limit = _number(up_to.group(1))
+    writing_limit = source_up_to if source_up_to is not None else source_maximum
     floor = None
-    span = _RANGE_COUNT.search(sentence)
-    if span and not _number_is_word_or_percent(sentence, span.group(1)):
+    for span in _RANGE_COUNT.finditer(sentence):
+        if _span_is_word_or_percent(sentence, *span.span(1)) or _span_is_word_or_percent(
+            sentence, *span.span(2)
+        ):
+            continue
         low = _number(span.group(1))
         high = _number(span.group(2))
         if low > 0 and high > low:
             floor = low
-    elif source_at_least is not None or source_exactly is not None:
+            break
+    if floor is None and (source_at_least is not None or source_exactly is not None):
         floor = source_at_least if source_at_least is not None else source_exactly
-    elif up_to is None and maximum is None:
-        bare = _BARE_COUNT.search(sentence)
-        if bare and not _number_is_word_or_percent(sentence, bare.group(1)):
-            floor = _number(bare.group(1))
+    elif floor is None and not capped:
+        for bare in _BARE_COUNT.finditer(sentence):
+            if _span_is_word_or_percent(sentence, *bare.span(1)):
+                continue
+            candidate = _number(bare.group(1))
+            if candidate > 0:
+                floor = candidate
+                break
     if floor is not None and floor <= 0:
         floor = None
     if floor is None and writing_limit is None:
@@ -553,12 +557,15 @@ def _number(token: str) -> int:
         return 0
 
 
-def _number_is_word_or_percent(sentence: str, token: str) -> bool:
+def _span_is_word_or_percent(sentence: str, start: int, end: int) -> bool:
     for match in _WORD_COUNT.finditer(sentence):
-        if match.group(1) == token:
+        if match.span(1) == (start, end):
+            return True
+    for match in _WORD_RANGE.finditer(sentence):
+        if match.span(1) == (start, end) or match.span(2) == (start, end):
             return True
     for match in _PERCENT.finditer(sentence):
-        if match.group(1) == token:
+        if match.span(1) == (start, end):
             return True
     return False
 

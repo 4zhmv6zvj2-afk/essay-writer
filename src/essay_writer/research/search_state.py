@@ -50,6 +50,14 @@ def load_prior_pdf_files(essay_id: str) -> list[dict[str, Any]]:
     return [item for item in raw if isinstance(item, dict)]
 
 
+def load_prior_abstract_files(essay_id: str) -> list[dict[str, Any]]:
+    """Prior ``abstract_files`` lookup metadata saved on ``search-results.json``, if any."""
+    raw = load_search_card(essay_id).get("abstract_files")
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, dict)]
+
+
 def _clean_text(value: object) -> str | None:
     if not isinstance(value, str):
         return None

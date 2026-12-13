@@ -414,10 +414,17 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             base_scheme == "http" and target_scheme == "https"
         ):
             raise BlockedURL("a cross-scheme redirect is not allowed")
-        clean, addresses = _checked_url(urllib.parse.urlunsplit(target))
+        clock = getattr(req, "_safe_url_clock", None)
+        clean, addresses = _checked_url(urllib.parse.urlunsplit(target), clock)
         new = super().redirect_request(req, fp, code, msg, headers, clean)
         if new is not None:
             new._safe_url_addresses = addresses  # type: ignore[attr-defined]
+            if hasattr(req, "_connect_timeout"):
+                new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
+            if hasattr(req, "_read_timeout"):
+                new._read_timeout = req._read_timeout  # type: ignore[attr-defined]
+            if clock is not None:
+                new._safe_url_clock = clock  # type: ignore[attr-defined]
             if (target.hostname or "").casefold() != (base.hostname or "").casefold():
                 for key in list(new.headers):
                     if key.casefold() in _SENSITIVE_HEADERS:
@@ -439,21 +446,20 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             newurl = headers["uri"]
         else:
             return None
-        urlparts = urllib.parse.urlparse(newurl)
-        if urlparts.scheme not in ("http", "https", ""):
+        try:
+            urlparts = urllib.parse.urlparse(newurl)
+        except ValueError:
             if fp is not None:
                 _close(fp)
-            raise urllib.error.HTTPError(
-                newurl,
-                code,
-                f"{msg} - Redirection to url '{newurl}' is not allowed",
-                headers,
-                None,
-            )
+            raise BlockedURL("the redirect target could not be parsed") from None
+        if urlparts.scheme.casefold() not in ("http", "https", ""):
+            if fp is not None:
+                _close(fp)
+            raise BlockedURL("only http and https are allowed")
         if not urlparts.path and urlparts.netloc:
             urlparts = urlparts._replace(path="/")
         newurl = urllib.parse.urlunparse(urlparts)
-        newurl = urllib.parse.quote(newurl, encoding="iso-8859-1", safe=string.punctuation)
+        newurl = urllib.parse.quote(newurl, encoding="utf-8", safe=string.punctuation)
         newurl = urllib.parse.urljoin(req.full_url, newurl)
         try:
             new = self.redirect_request(req, fp, code, msg, headers, newurl)
@@ -468,13 +474,7 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             if visited.get(newurl, 0) >= self.max_repeats or len(visited) >= self.max_redirections:
                 if fp is not None:
                     _close(fp)
-                raise urllib.error.HTTPError(
-                    req.full_url,
-                    code,
-                    self.inf_msg + msg,
-                    headers,
-                    None,
-                )
+                raise BlockedURL(REDIRECT_COPY)
         else:
             visited = new.redirect_dict = req.redirect_dict = {}  # type: ignore[attr-defined]
         visited[newurl] = visited.get(newurl, 0) + 1
@@ -885,21 +885,22 @@ def open_url(
     error_budget = max(30.0, float(read) * 2.0)
     clean, addresses = _checked_url(url, timer)
     safe_headers = _validate_headers(headers)
-    try:
-        request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
-            clean,
-            headers=safe_headers,
-            method=verb,
-        )
-    except ValueError:
-        raise BlockedURL("invalid request header") from None
-    request._safe_url_addresses = addresses  # type: ignore[attr-defined]
-    request._connect_timeout = connect  # type: ignore[attr-defined]
-    request._read_timeout = read  # type: ignore[attr-defined]
     last_status = 0
     for attempt in range(attempts):
         raw: Any = None
         try:
+            try:
+                request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
+                    clean,
+                    headers=dict(safe_headers),
+                    method=verb,
+                )
+            except ValueError:
+                raise BlockedURL("invalid request header") from None
+            request._safe_url_addresses = addresses  # type: ignore[attr-defined]
+            request._connect_timeout = connect  # type: ignore[attr-defined]
+            request._read_timeout = read  # type: ignore[attr-defined]
+            request._safe_url_clock = timer  # type: ignore[attr-defined]
             try:
                 raw = opener(request, connect)
             except ValueError:

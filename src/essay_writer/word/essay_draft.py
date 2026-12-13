@@ -821,7 +821,9 @@ def ship_annotation_issues(
         if stub:
             issues.append(stub)
             continue
-        issues.extend(prose_issues(label, source, gathered, prose.strip(), annotation=True))
+        issues.extend(
+            prose_issues(label, source, gathered, prose.strip(), annotation=True, essay_id=essay_id)
+        )
     return issues
 
 

@@ -35,6 +35,7 @@ from essay_writer.research.resolvers import (
     unpaywall_email,
 )
 from essay_writer.research.search_state import (
+    load_prior_abstract_files,
     load_prior_pdf_files,
     load_search_card,
     save_search_card,
@@ -316,8 +317,9 @@ def _hit(
         item["year"] = str(year)
     elif isinstance(year, str) and year.strip().isdigit():
         item["year"] = year.strip()
-    if isinstance(doi, str) and doi.strip():
-        item["doi"] = doi.strip().removeprefix("https://doi.org/")
+    clean_doi = canonical_doi(doi)
+    if clean_doi:
+        item["doi"] = clean_doi
     names: list[str] = []
     if isinstance(authors, list):
         for author in authors:
@@ -993,6 +995,11 @@ def _load_prior_pdf_files(essay_id: str) -> list[dict[str, Any]]:
     return load_prior_pdf_files(essay_id)
 
 
+def _load_prior_abstract_files(essay_id: str) -> list[dict[str, Any]]:
+    """Prior abstract_files lookup metadata saved on search-results.json, if any."""
+    return load_prior_abstract_files(essay_id)
+
+
 def _merge_pdf_record(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
     """Merge two pdf_files lookup rows for the same locator/DOI, with newer winning."""
     merged = dict(older)
@@ -1111,13 +1118,13 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         doi = hit.get("doi")
         title = hit.get("title")
+        doi_key = canonical_doi(doi)
         if is_retracted_source(hit):
-            key = canonical_doi(doi)
-            if key:
-                retracted_dois.add(key)
+            if doi_key:
+                retracted_dois.add(doi_key)
             continue
-        if isinstance(doi, str) and isinstance(title, str) and title.strip():
-            titles[doi] = title.strip()
+        if doi_key and isinstance(title, str) and title.strip():
+            titles[doi_key] = title.strip()
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -1130,10 +1137,12 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
         seen.add(url)
         candidate: dict[str, Any] = {"url": url}
         named = title if isinstance(title, str) and title.strip() else None
-        if isinstance(doi, str) and doi.strip():
-            candidate["doi"] = doi.strip()
+        if doi_key:
+            candidate["doi"] = doi_key
             if named is None:
-                named = titles.get(doi.strip())
+                named = titles.get(doi_key)
+        elif isinstance(doi, str) and doi.strip():
+            candidate["doi"] = doi.strip()
         if isinstance(named, str) and named.strip():
             candidate["title"] = named.strip()
         candidates.append(candidate)
@@ -1154,7 +1163,8 @@ def _hit_lines(hits: list[dict[str, Any]]) -> list[str]:
     lines: list[str] = []
     for hit in hits:
         year = f" ({hit['year']})" if hit.get("year") else ""
-        doi = f" https://doi.org/{hit['doi']}" if hit.get("doi") else ""
+        hit_doi = canonical_doi(hit.get("doi"))
+        doi = f" https://doi.org/{hit_doi}" if hit_doi else ""
         retracted = " [RETRACTED — excluded; do not cite]" if is_retracted_source(hit) else ""
         lines.append(f"- {hit['title']}{year}.{doi}{retracted}")
     return lines
@@ -1221,10 +1231,10 @@ def _collect_unpaywall_dois(slot: dict[str, Any], seen: set[str]) -> list[str]:
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
         if len(pending) >= MAX_UNPAYWALL_LOOKUPS:
             break
-        doi = hit.get("doi")
-        if isinstance(doi, str) and doi not in seen:
-            seen.add(doi)
-            pending.append(doi)
+        doi_key = canonical_doi(hit.get("doi"))
+        if doi_key and doi_key not in seen:
+            seen.add(doi_key)
+            pending.append(doi_key)
     return pending
 
 
@@ -1729,7 +1739,7 @@ def _dig_fingerprint(query: str) -> dict[str, Any]:
     return {"query": query}
 
 
-_DIG_DISK_SKIP = frozenset({"digest", "downloads"})
+_DIG_DISK_SKIP = frozenset({"digest", "downloads", "abstract_files", "pdf_files"})
 
 
 def _dig_lookup_body(card: dict[str, Any]) -> dict[str, Any]:
@@ -1972,7 +1982,10 @@ def essay_dig(
             body["next"] = downloads["next"]
     downloads_body = body.get("downloads")
     pdf_dois = _pdf_dois(downloads_body)
-    abstract_files = _save_lookup_abstracts(essay_id, card, pdf_dois)
+    prior_abstract_files = _load_prior_abstract_files(essay_id)
+    abstract_files = _merge_pdf_files(
+        prior_abstract_files, _save_lookup_abstracts(essay_id, card, pdf_dois)
+    )
     if abstract_files:
         card["abstract_files"] = abstract_files
         body["abstract_files"] = abstract_files

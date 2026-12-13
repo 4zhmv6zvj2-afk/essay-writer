@@ -631,7 +631,7 @@ def inspect_pack(
                     "reason": f"{source['id']} is gathered but not used in the body.",
                 }
             )
-    source_texts = {source["locator"]: load_text_for(source) for source in sources}
+    source_texts = {source["locator"]: load_text_for(source, essay_id) for source in sources}
     active_hydration.source_texts.update(source_texts)
     _lock_claim_excerpts(pack, sources, clean_sections, source_texts, blockers)
     word_verdict = evaluation.word_band or evaluate_word_band(
