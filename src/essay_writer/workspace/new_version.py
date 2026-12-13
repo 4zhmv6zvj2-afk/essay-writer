@@ -142,6 +142,7 @@ def _drop_parent_mac_record(
         targets.append(folder / "tracking" / "stage7.json")
     if not keep_draft:
         targets.append(folder / "draft.json")
+        targets.append(folder / "first-draft.md")
     for target in targets:
         if target.is_symlink() or target.is_file():
             target.unlink()
@@ -154,7 +155,8 @@ def shape_cloned_child(folder: Path, essay_id: str, *, start_stage: str = "1") -
     marking table and the brief are outside this folder and are not written.
     The parent's record of Word and zip paths on the computer is not kept.
     When start_stage carries forward past the draft or feedback steps,
-    draft.json and stage7.json stay on the child sequence as needed.
+    draft.json, first-draft.md, and stage7.json stay on the child sequence as
+    needed.
     """
     start_idx = STAGE_ORDER.index(start_stage) if start_stage in STAGE_ORDER else 0
     keep_draft = start_idx >= STAGE_ORDER.index("6")

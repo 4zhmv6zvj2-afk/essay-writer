@@ -408,7 +408,13 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     if pack.get("voice") == "third-person":
         notes.extend(_voice_notes(clean_sections))
     files = {source["locator"]: source["sha256"] for source in sources}
-    references = [format_reference(apply_opened_citation(source)).text for source in sources]
+    references = []
+    for source in sources:
+        opened_ref = apply_opened_citation(source, essay_id)
+        if not opened_ref.get("year") and source.get("year"):
+            opened_ref = dict(opened_ref)
+            opened_ref["year"] = source["year"]
+        references.append(format_reference(opened_ref).text)
     return {
         "passed": not blockers,
         "blockers": blockers,

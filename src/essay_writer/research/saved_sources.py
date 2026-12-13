@@ -721,6 +721,8 @@ def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
 _CORE_ENRICH_FIELDS = ("author", "year", "title")
 _BIBLIO_ENRICH_FIELDS = ("locator", "doi", *_PRINT_FIELDS)
 _VERIFIED_MARKS = frozenset({"lookup", "file", "opened", "note"})
+_ET_AL_AUTHOR_RE = re.compile(r"(?i)\bet\s+al\.?(?:\s|$)")
+_DUP_PDF_SUFFIX_RE = re.compile(r"-\d+$")
 
 
 def _explicitly_verified(record: Mapping[str, Any], field: str) -> bool:
@@ -732,6 +734,57 @@ def _explicitly_verified(record: Mapping[str, Any], field: str) -> bool:
         return False
     mark = raw.get(field)
     return isinstance(mark, str) and mark in _VERIFIED_MARKS
+
+
+def _is_model_marked(record: Mapping[str, Any], field: str) -> bool:
+    raw = record.get("field_sources")
+    return isinstance(raw, Mapping) and raw.get(field) == "model"
+
+
+def _is_duplicate_copy_locator(existing: str, incoming: str) -> bool:
+    """True when existing is a '-N.pdf' duplicate of incoming's canonical '.pdf' in the same dir."""
+    left = posixpath.normpath(existing.replace("\\", "/")).lstrip("/")
+    right = posixpath.normpath(incoming.replace("\\", "/")).lstrip("/")
+    if not left or not right or left.casefold() == right.casefold():
+        return False
+    left_dir, left_name = posixpath.split(left)
+    right_dir, right_name = posixpath.split(right)
+    if left_dir.casefold() != right_dir.casefold():
+        return False
+    left_stem, left_ext = posixpath.splitext(left_name)
+    right_stem, right_ext = posixpath.splitext(right_name)
+    if left_ext.casefold() != ".pdf" or right_ext.casefold() != ".pdf":
+        return False
+    if not _DUP_PDF_SUFFIX_RE.search(left_stem):
+        return False
+    return _DUP_PDF_SUFFIX_RE.sub("", left_stem).casefold() == right_stem.casefold()
+
+
+def _should_repair_degraded(
+    key: str, existing: str, incoming: Mapping[str, Any], candidate: str
+) -> bool:
+    """True when a populated frozen field is structurally degraded and incoming repairs it."""
+    if not existing or not candidate or _is_model_marked(incoming, key):
+        return False
+    if key == "author":
+        return bool(_ET_AL_AUTHOR_RE.search(existing)) and not bool(
+            _ET_AL_AUTHOR_RE.search(candidate)
+        )
+    if key == "title":
+        if "\n" not in existing and "\r" not in existing:
+            return False
+        collapsed_existing = " ".join(existing.split()).casefold()
+        collapsed_candidate = " ".join(candidate.split()).casefold()
+        return (
+            "\n" not in candidate
+            and "\r" not in candidate
+            and (
+                collapsed_existing == collapsed_candidate or _explicitly_verified(incoming, "title")
+            )
+        )
+    if key == "locator":
+        return _is_duplicate_copy_locator(existing, candidate)
+    return False
 
 
 def _freeze(previous: dict[str, Any], note: str) -> dict[str, Any]:
@@ -765,15 +818,30 @@ def _enrich_frozen(
             enriched_official["source_id"] = incoming_id
     enriched_biblio = False
     for key in (*_CORE_ENRICH_FIELDS, *_BIBLIO_ENRICH_FIELDS):
-        if _text(kept.get(key)):
+        existing = _text(kept.get(key))
+        raw_value = _text(incoming.get(key))
+        if not raw_value and key == "author":
+            raw_value = author_text(incoming)
+        if existing:
+            if not _should_repair_degraded(key, existing, incoming, raw_value):
+                if key == "title" and ("\n" in existing or "\r" in existing):
+                    kept["title"] = " ".join(existing.split())
+                    enriched_biblio = True
+                continue
+            value = " ".join(raw_value.split()) if key == "title" else raw_value
+            kept[key] = value
+            if key == "author":
+                kept.pop("authors", None)
+            if key != "locator":
+                enriched_biblio = True
+            if key in _OFFICIAL:
+                enriched_official[key] = value
             continue
         if not field_is_known(incoming, key):
             continue
         if key in _CORE_ENRICH_FIELDS and not _explicitly_verified(incoming, key):
             continue
-        value = _text(incoming.get(key))
-        if not value and key == "author":
-            value = author_text(incoming)
+        value = raw_value
         if not value:
             continue
         kept[key] = value
@@ -997,7 +1065,8 @@ def receive_sources(
         if previous is not None:
             kept_note = _text(previous.get("note")) or note
             replacement, enriched_official = _enrich_frozen(previous, kept_note, source)
-            replacement["authors"] = stored_authors(previous, _source_lookup(source))
+            author_basis = replacement if "author" in enriched_official else previous
+            replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
             index = entries.index(previous)
             entries[index] = replacement
             if enriched_official:

@@ -1488,6 +1488,12 @@ def _prepare_cloned_state(
     start_idx = STAGE_ORDER.index(start_stage) if start_stage in STAGE_ORDER else 0
     if start_idx < STAGE_ORDER.index("6"):
         state.pop("validations", None)
+        word_map = state.get("word")
+        if isinstance(word_map, dict):
+            state["word"] = {
+                k: ({**v, "inherited": True} if isinstance(v, dict) else v)
+                for k, v in word_map.items()
+            }
     if carried_eqr:
         state["eqr"] = carried_eqr
     else:

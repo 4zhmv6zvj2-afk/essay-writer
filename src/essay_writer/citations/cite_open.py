@@ -1807,9 +1807,10 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
             updated.pop("pages", None)
     if opened.article_number:
         updated["article_number"] = opened.article_number
+    lookup_year = isinstance(provenance, dict) and provenance.get("year") == "lookup"
     if opened.year:
         updated["year"] = opened.year
-    else:
+    elif not lookup_year:
         updated.pop("year", None)
     return _normalize_source_authors(promote_lookup_article_page(updated))
 
