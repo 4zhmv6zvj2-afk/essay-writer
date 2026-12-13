@@ -111,6 +111,7 @@ def accept_card_pick(card_action: str | None):
     return refuse(
         "confirm-card",
         "A typed reply does not save this step. Pick the card in the draft reply.",
+        next="Pick the Confirm card in the draft reply to save this step.",
         wrote=False,
         stored=False,
         advanced=False,

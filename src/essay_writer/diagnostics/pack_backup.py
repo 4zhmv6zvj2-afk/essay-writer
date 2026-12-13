@@ -71,7 +71,11 @@ def essay_pack_restore(
     """Restore one snapshot. Preview writes nothing. Save writes that snapshot only."""
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask to restore a snapshot again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -84,6 +88,7 @@ def essay_pack_restore(
             return refuse(
                 "snapshot-missing",
                 "Name the snapshot to restore. Nothing was written.",
+                next="Ask me to list the saved snapshots first, then name one to restore.",
             )
         return speak(
             {
@@ -97,7 +102,11 @@ def essay_pack_restore(
             }
         )
     if not isinstance(snapshot, str):
-        return refuse("snapshot-missing", "Name the snapshot to restore. Nothing was written.")
+        return refuse(
+            "snapshot-missing",
+            "Name the snapshot to restore. Nothing was written.",
+            next="Name the snapshot to restore as plain text, then try again.",
+        )
     loaded = _read_snapshot(essay_id, snapshot.strip())
     if loaded.get("ok") is False:
         return loaded
@@ -381,11 +390,23 @@ def _snapshot_child(root: Path, snapshot_id: str) -> Path | None:
 
 
 def _corrupt(reason: str) -> dict[str, Any]:
-    return refuse("snapshot-corrupt", reason, wrote=False, stored=False)
+    return refuse(
+        "snapshot-corrupt",
+        reason,
+        next="Choose a different saved snapshot or check the saved draft, then try again.",
+        wrote=False,
+        stored=False,
+    )
 
 
 def _missing(reason: str) -> dict[str, Any]:
-    return refuse("snapshot-missing", reason, wrote=False, stored=False)
+    return refuse(
+        "snapshot-missing",
+        reason,
+        next="Ask me to list the saved snapshots, then choose one that exists.",
+        wrote=False,
+        stored=False,
+    )
 
 
 def _stored_file(path: Path) -> bool:

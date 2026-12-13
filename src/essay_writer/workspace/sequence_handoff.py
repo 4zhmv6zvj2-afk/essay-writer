@@ -593,7 +593,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, refuse(
             "handoff",
             "That file is not a valid handoff zip archive.",
-            next="Choose a valid .zip handoff archive exported from Essay Writer.",
+            next="Choose a valid .zip handoff archive from a sequence export and try again.",
         )
 
     if manifest_bytes is None:
@@ -620,7 +620,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, refuse(
             "handoff",
             "That zip is not an Essay Writer sequence handoff archive.",
-            next="Choose a handoff zip created by Essay Writer export.",
+            next="Choose a handoff zip created by a sequence export and try again.",
         )
     if (
         type(manifest.get("format_version")) is not int

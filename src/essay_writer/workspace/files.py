@@ -267,7 +267,15 @@ def _resolve_page_image_locator(
     try:
         target = confine(base, rel_inside)
     except ValueError as exc:
-        return None, "", refuse("cross-essay" if "escape" in str(exc) else "files", str(exc))
+        return (
+            None,
+            "",
+            refuse(
+                "cross-essay" if "escape" in str(exc) else "files",
+                str(exc),
+                next="Choose a file inside this essay's folder, then try again.",
+            ),
+        )
     if target.is_symlink() or target.name.casefold() in _EXCLUDED_FILES:
         return (
             None,
@@ -578,7 +586,11 @@ def essay_originals(
 ) -> dict[str, object]:
     error = target_error(essay_id)
     if error:
-        return refuse("essay-id", error)
+        return refuse(
+            "essay-id",
+            error,
+            next="Choose an existing essay ID, then ask to list or read its files again.",
+        )
     if action not in {"list", "read", "page_image"}:
         return refuse(
             "files",
@@ -588,7 +600,11 @@ def essay_originals(
     if action == "page_image":
         return _render_pdf_page_image(essay_id, locator, page, dpi)
     if kind not in {"upload", "brief"}:
-        return refuse("files", "kind must be upload or brief")
+        return refuse(
+            "files",
+            "kind must be upload or brief",
+            next="Ask for either uploaded files or the assignment brief, then try again.",
+        )
     if action == "list":
         from essay_writer.research.databases import database_view
         from essay_writer.research.saved_sources import writer_sources_lines
@@ -621,12 +637,20 @@ def essay_originals(
             body["saved_sources"] = saved_sources
         return body
     if not name:
-        return refuse("files", "read needs the file name inside this essay")
+        return refuse(
+            "files",
+            "read needs the file name inside this essay",
+            next="Name the file you want me to read from this essay, then try again.",
+        )
     try:
         base = uploads_dir(essay_id) if kind == "upload" else essay_dir(essay_id)
         path = confine(base, name)
     except ValueError as exc:
-        return refuse("cross-essay" if "escape" in str(exc) else "files", str(exc))
+        return refuse(
+            "cross-essay" if "escape" in str(exc) else "files",
+            str(exc),
+            next="Choose a file inside this essay's folder, then try again.",
+        )
     if path.is_symlink() or path.name.casefold() in _EXCLUDED_FILES:
         return refuse(
             "files", "that file is not in this essay", next="Name a file that is in this essay."

@@ -350,6 +350,10 @@ def basics_pass_block(essay_id: str, text: str) -> dict[str, object] | None:
     return refuse(
         "basics-pass",
         reason,
+        next=(
+            "Start with the opening summary, the brief's format, and the assignment "
+            "question in your own words, then try again."
+        ),
         basics_pass=list(lines),
     )
 
@@ -367,4 +371,12 @@ def confirm_gate(essay_id: str, look: str) -> dict[str, object] | None:
     report = assignment_gate(essay_id, look, seat="grok_bot")
     if report.get("ok") is True:
         return None
-    return refuse("assignment-gate", str(report.get("reason") or ""), assignment=report)
+    return refuse(
+        "assignment-gate",
+        str(report.get("reason") or ""),
+        next=str(
+            report.get("next")
+            or "Fix the assignment details noted above, then try this step again."
+        ),
+        assignment=report,
+    )

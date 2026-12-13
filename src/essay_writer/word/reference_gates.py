@@ -258,6 +258,7 @@ def stage10_reference_block(
                 "The References section has no entries. "
                 "Add reference lines before this step can close."
             ),
+            next="Add Harvard reference entries for your cited sources, then try again.",
             wrote=False,
         )
     body_paragraphs = [
@@ -279,6 +280,7 @@ def stage10_reference_block(
             "The References list does not include every citation in the text. "
             f"Add a line for {shown} before this step can close."
         ),
+        next="Add the missing reference entries listed above, then try again.",
         wrote=False,
     )
 
@@ -347,6 +349,7 @@ def check_writer_references(
         return refuse(
             "harvard-references",
             _reason(misses),
+            next="Build a readable Word file first, then run the reference check again.",
             misses=misses,
             checked=True,
             handbook=HANDBOOK_NAME,
@@ -364,6 +367,7 @@ def check_writer_references(
     return refuse(
         "harvard-references",
         _reason(misses),
+        next="Fix the Harvard reference issues listed above, then rebuild the Word file.",
         misses=misses,
         checked=True,
         handbook=HANDBOOK_NAME,
@@ -382,6 +386,7 @@ def clear_review_references(
         return refuse(
             "seat",
             PERSON_BLOCK,
+            next="Wait for the independent review to clear the references.",
             cleared=False,
             checked=False,
             writer_clears_left=writer_clears_left(),
@@ -394,6 +399,7 @@ def clear_review_references(
         return refuse(
             "harvard-references",
             _reason(misses),
+            next="Open a readable Word file first, then run the independent reference check again.",
             misses=misses,
             cleared=False,
             checked=True,
@@ -411,6 +417,7 @@ def clear_review_references(
         return refuse(
             "harvard-references",
             _reason(misses),
+            next="Fix the Harvard reference issues listed above, then run the independent review again.",
             misses=misses,
             cleared=False,
             checked=True,

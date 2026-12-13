@@ -80,7 +80,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: local file reads, `python-docx` parsing, copies/moves into `uploads/` and `Essay-writer/`, macOS `removexattr` (`clear_mac_quarantine`).
 
 ### S3 Outbound Network Fetches (Search, Resolvers & Paper Downloads)
-- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/free_copies.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/citations/cite_open.py`
+- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/citations/cite_open.py`
 - reached by: P1, P3
 - input: URLs from model arguments or scholarly APIs, DNS responses, redirect `Location` headers, HTTP bodies.
 - invariants:

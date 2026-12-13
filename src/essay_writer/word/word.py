@@ -200,21 +200,41 @@ def empty_footer_refusal(path) -> dict[str, object] | None:
             has_refs, targets = _default_footer_members(archive)
             if has_refs:
                 if not targets:
-                    return refuse("footer", reason, wrote=False)
+                    return refuse(
+                        "footer",
+                        reason,
+                        next="Ask me to rebuild the Word file with page numbers in the footer.",
+                        wrote=False,
+                    )
                 for member in targets:
                     xml = read_zip_member_bounded(archive, member, MAX_FOOTER_XML_BYTES).decode(
                         "utf-8"
                     )
                     if "PAGE" in xml and "instrText" in xml:
                         return None
-                return refuse("footer", reason, wrote=False)
+                return refuse(
+                    "footer",
+                    reason,
+                    next="Ask me to rebuild the Word file with page numbers in the footer.",
+                    wrote=False,
+                )
             xml = read_zip_member_bounded(archive, "word/footer1.xml", MAX_FOOTER_XML_BYTES).decode(
                 "utf-8"
             )
     except (KeyError, OSError, ValueError, UnicodeDecodeError, zipfile.BadZipFile):
-        return refuse("footer", reason, wrote=False)
+        return refuse(
+            "footer",
+            reason,
+            next="Ask me to rebuild the Word file with page numbers in the footer.",
+            wrote=False,
+        )
     if "PAGE" not in xml or "instrText" not in xml:
-        return refuse("footer", reason, wrote=False)
+        return refuse(
+            "footer",
+            reason,
+            next="Ask me to rebuild the Word file with page numbers in the footer.",
+            wrote=False,
+        )
     return None
 
 
@@ -682,6 +702,7 @@ def _reviewer_holds_word(
                 refuse(
                     "eqr",
                     f"The first Word file is waiting on the reviewer. {PERSON_BLOCK}",
+                    next="Complete the independent review first, then ask for the Word file again.",
                     writer_clears_left=writer_clears_left(),
                     path=planned,
                     pack_digest=identity,
@@ -703,7 +724,7 @@ def _reviewer_holds_word(
                     pack_digest=identity,
                     stage=stage,
                     eqr=verdict,
-                    next="Ask the reviewer to review the updated draft, or use stage 7 after edits.",
+                    next="Run the independent review on the updated draft, or use stage 7 after edits.",
                 )
             if record.get("word_opened") is not True and draft_record is not None:
                 draft_text = record.get("draft_text")
@@ -731,7 +752,7 @@ def _reviewer_holds_word(
                             pack_digest=identity,
                             stage=stage,
                             eqr=verdict,
-                            next="Ask the reviewer to review the updated draft.",
+                            next="Run the independent review on the updated draft.",
                         )
     return None
 
@@ -985,7 +1006,11 @@ def _preflight_word_render(
     """Run phase, path, marker, manifest, contract, draft-gate, and stage checks."""
     id_error = sequence_write_error(essay_id)
     if id_error:
-        return refuse("essay-id", id_error)
+        return refuse(
+            "essay-id",
+            id_error,
+            next="Choose an existing essay ID, then ask for the Word file again.",
+        )
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -1040,7 +1065,15 @@ def _preflight_word_render(
         }
         if saved_sources:
             extra["saved_sources"] = saved_sources
-        return refuse(marker_issue.code, marker_issue.reason, **extra)
+        return refuse(
+            marker_issue.code,
+            marker_issue.reason,
+            next=(
+                "Replace any bare citations with valid saved-source markers, "
+                "then ask for the Word file again."
+            ),
+            **extra,
+        )
     pack, report = word_manifest(essay_id, draft)
     blocked_contract = word_contract_refusal(essay_id, pack, report)
     if blocked_contract:
@@ -1056,7 +1089,14 @@ def _preflight_word_render(
             next="Send stage 6 or stage 7.",
         )
     if stage == "7" and not stage7_edited(essay_id):
-        return refuse("stage", "Ask, then edit from the answers, before this Word save.")
+        return refuse(
+            "stage",
+            "Ask, then edit from the answers, before this Word save.",
+            next=(
+                "Answer the stage 7 questions and edit the draft first, "
+                "then ask for the Word file again."
+            ),
+        )
     return _WordPreflight(written=written, raw_draft=draft, pack=pack, report=report)
 
 
@@ -1198,6 +1238,7 @@ def _confirm_word_save(
             "validate",
             "Validate this draft, show it, then save, before Word save. "
             "A changed draft needs both steps again.",
+            next="Validate and save the draft first, then ask for the Word file again.",
             path=planned,
             pack_digest=identity,
         )
@@ -1301,6 +1342,7 @@ def _write_word_pair(
         return refuse(
             "render-word",
             reason,
+            next="Fix the draft issue noted above, then ask me to build the Word file again.",
             path=planned,
             wrote=False,
             stored=False,

@@ -413,6 +413,7 @@ def _resolve_save_folders(
                 "This computer has no cloud workspace. "
                 "Name both app_path and kb1_path to save on this computer. "
                 "Documents is not used, and it is not labelled as the cloud computer.",
+                next="Provide both app_path and kb1_path on this computer, then run setup again.",
             )
         app, kb1 = recommended
     elif (
@@ -425,21 +426,40 @@ def _resolve_save_folders(
         kb1 = Path(kb1_path).expanduser()
     else:
         return refuse(
-            "setup", "Give both app_path and kb1_path, or omit both to use the cloud computer."
+            "setup",
+            "Give both app_path and kb1_path, or omit both to use the cloud computer.",
+            next=(
+                "Provide both app_path and kb1_path, or leave both blank "
+                "to use the cloud workspace."
+            ),
         )
 
     for path in (app, kb1):
         if essay_known_paths.repo_save_refused(path):
-            return refuse("repo-not-save", "The code checkout is not a student save.", wrote=False)
+            return refuse(
+                "repo-not-save",
+                "The code checkout is not a student save.",
+                next="Choose a folder outside the code checkout, then run setup again.",
+                wrote=False,
+            )
         problem = _check_path(path)
         if problem:
-            return refuse("setup", problem, wrote=False)
+            return refuse(
+                "setup",
+                problem,
+                next="Choose a valid writable folder, then run setup again.",
+                wrote=False,
+            )
     where = _save_where(app, kb1)
     if where is None:
         return refuse(
             "setup",
             "Save both folders on the cloud computer, or both on this computer. "
             "A split between the two is refused.",
+            next=(
+                "Keep both folders on this computer or both in the cloud workspace, "
+                "then run setup again."
+            ),
             wrote=False,
         )
     return app, kb1, where
@@ -497,16 +517,23 @@ def _prepare_setup_context(
             "setup",
             "The Unpaywall email is not usable. Skip it, or give an email address. "
             "The value is not repeated here.",
+            next="Give a valid email address or leave it blank, then run setup again.",
             wrote=False,
         )
     paid, plan_error = parse_consensus_plan(consensus_plan)
     if plan_error:
-        return refuse("setup", plan_error, wrote=False)
+        return refuse(
+            "setup",
+            plan_error,
+            next="Choose Free or Pro for the Consensus plan, then run setup again.",
+            wrote=False,
+        )
     if key and paid is None and step == SAVE:
         return refuse(
             "setup",
             "Say whether the Consensus plan is Free or Pro before the key is saved. "
             "Teams, Deep, and Enterprise use the same paid flag as Pro. Nothing was written.",
+            next="Tell me whether your Consensus plan is Free or Pro, then save setup again.",
             wrote=False,
             needs_consensus_plan=True,
         )
@@ -740,6 +767,7 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
             "setup",
             "Folders were not kept because the setup record was not written. "
             "Choose a folder outside the code checkout, then run setup again.",
+            next="Choose a folder outside the code checkout, then run setup again.",
             wrote=False,
         )
     return None
