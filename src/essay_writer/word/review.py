@@ -1574,7 +1574,36 @@ def _open_review_subject(
     stage: str,
     verdict: str,
 ) -> tuple[OpenedWordReport, str | None, dict[str, Any]] | dict[str, object]:
-    opened = open_finished_word(essay_id)
+    saved_look = None
+    skip_stale_clone_word = False
+    if stage == "6":
+        state = load_state(essay_id)
+        word_map = state.get("word")
+        has_own_word = isinstance(word_map, dict) and any(
+            isinstance(v, dict) and not v.get("inherited") for v in word_map.values()
+        )
+        if state.get("branched_from") and not has_own_word:
+            from essay_writer.word.word import saved_first_draft_text
+
+            candidate_look = saved_first_draft_text(essay_id)
+            if isinstance(candidate_look, str) and candidate_look.strip():
+                saved_look = candidate_look
+                skip_stale_clone_word = True
+    if skip_stale_clone_word:
+        opened: OpenedWordReport = {
+            "exists": False,
+            "opened": False,
+            "unreadable": False,
+            "text": "",
+            "paragraphs": 0,
+            "sha256": None,
+            "excerpt": "",
+            "places": [],
+            "copies": [],
+            "has_citation_fields": False,
+        }
+    else:
+        opened = open_finished_word(essay_id)
     if opened.get("unreadable"):
         return refuse(
             "review",
@@ -1587,8 +1616,7 @@ def _open_review_subject(
             "The finished Word file is saved and was not opened. Nothing was recorded.",
             next="Ask me to open the finished Word file.",
         )
-    saved_look = None
-    if stage == "6" and not opened.get("opened"):
+    if stage == "6" and not opened.get("opened") and saved_look is None:
         from essay_writer.word.word import saved_first_draft_text
 
         saved_look = saved_first_draft_text(essay_id)

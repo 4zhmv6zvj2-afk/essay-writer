@@ -137,6 +137,9 @@ _PROGRAMME_FIELD = re.compile(
     r"|partner\s+institution"
     r")$"
 )
+_BRIEF_PROGRAMME_LINE = re.compile(
+    r"(?im)^\s*(?:[-*•]\s+)?(?:\*\*)?(?:(?:degree|course)\s+)?program(?:me)?(?:\*\*)?\s*:\s*(.+?)\s*$"
+)
 _BANDISH = re.compile(
     r"(?i)\b(?:thin|partial|sound|clear|exact|consistent|coherent|competent|"
     r"satisfactory|appropriate|relevant|poor|good|excellent|adequate|"
@@ -870,6 +873,7 @@ class ResolvedCoverSpec:
     counted_words: int | None
     stated_words: int | None
     custom_fields: tuple[tuple[str, str], ...]
+    programme: str = ""
 
 
 def resolve_cover_spec(
@@ -932,6 +936,12 @@ def resolve_cover_spec(
         elif cover_label_kept(text, stated_list):
             custom.append((text, ""))
 
+    programme = _present_text(pack.get("programme")) or _present_text(record.get("programme"))
+    if not programme and brief:
+        prog_match = _BRIEF_PROGRAMME_LINE.search(brief)
+        if prog_match:
+            programme = prog_match.group(1).strip().strip("*").strip()
+
     return ResolvedCoverSpec(
         record=record,
         brief=brief,
@@ -947,6 +957,7 @@ def resolve_cover_spec(
         counted_words=counted_words,
         stated_words=stated_words,
         custom_fields=tuple(custom),
+        programme=programme,
     )
 
 
@@ -957,6 +968,10 @@ def print_cover_row(row: CoverFieldRow) -> str:
     key = row.key
     if key == "registration":
         return f"Registration number: {value}" if value else "Registration number:"
+    if key == "programme" and row.kind == "asked":
+        if not value:
+            return "Programme:"
+        return value if value.casefold().startswith("programme:") else f"Programme: {value}"
     if key == "word_count":
         return f"Word count: {value}" if value else "Word count:"
     if key == "stated_word_count":
@@ -1028,8 +1043,11 @@ def cover_field_rows(
     rows: list[CoverFieldRow] = []
 
     if spec.get("programme"):
-        for programme_key in ("partner", "award", "title", "code"):
-            rows.append(CoverFieldRow("", str(PROGRAMME[programme_key]), "house", "programme"))
+        if resolved.programme:
+            rows.append(CoverFieldRow("Programme", resolved.programme, "asked", "programme"))
+        else:
+            for programme_key in ("partner", "award", "title", "code"):
+                rows.append(CoverFieldRow("", str(PROGRAMME[programme_key]), "house", "programme"))
 
     counted_str = str(resolved.counted_words) if resolved.counted_words is not None else ""
 

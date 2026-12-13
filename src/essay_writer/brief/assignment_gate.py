@@ -1835,6 +1835,14 @@ def north_star_gate(essay_id: str, text: str) -> dict[str, Any]:
     }
 
 
+_BAND_DASH = re.compile(r"\s*[\u2010\u2011\u2012\u2013\u2014\u2212-]\s*")
+
+
+def _normalize_band_text(value: str) -> str:
+    """Fold case and normalize Unicode dashes and surrounding spaces for grade-band matching."""
+    return _BAND_DASH.sub("-", value.casefold())
+
+
 def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
     """Whether this save may go ahead. Daily use returns active false."""
     record = read_assignment(essay_id)
@@ -1861,7 +1869,7 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
         seat != "eqr"
         and record["mark_scheme"]
         and band
-        and band.casefold() not in submitted.casefold()
+        and _normalize_band_text(band) not in _normalize_band_text(submitted)
     ):
         missing.append("highest_band")
     if not missing:
