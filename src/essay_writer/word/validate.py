@@ -479,7 +479,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     raw_sources: object = pack.get("sources")
     if raw_sources is None and written_sources:
         raw_sources = _saved_pack_sources(essay_id, allowed)
-    elif isinstance(raw_sources, list) and written_sources:
+    elif isinstance(raw_sources, list) and raw_sources and written_sources:
         raw_sources = _merge_cited_saved_sources(
             essay_id, pack, clean_sections, raw_sources, allowed
         )

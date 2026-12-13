@@ -555,14 +555,15 @@ def verify_references(
                 continue
             matched_ids.add(id(paragraph))
             misses.extend(_source_misses(paragraph, source))
-        unmatched_refs = [para for para in references if id(para) not in matched_ids]
-        if len(unmatched_refs) > missing_count:
-            for extra_para in unmatched_refs:
-                snippet = re.sub(r"\s+", " ", extra_para.text).strip()[:120]
-                misses.append(
-                    ComplianceMiss(
-                        code="extra-reference",
-                        detail=f"Reference line does not match any saved source: {snippet}",
+        if not accounted_only and active_sources:
+            unmatched_refs = [para for para in references if id(para) not in matched_ids]
+            if len(unmatched_refs) > missing_count:
+                for extra_para in unmatched_refs:
+                    snippet = re.sub(r"\s+", " ", extra_para.text).strip()[:120]
+                    misses.append(
+                        ComplianceMiss(
+                            code="extra-reference",
+                            detail=f"Reference line does not match any saved source: {snippet}",
+                        )
                     )
-                )
     return ComplianceReport(ok=not misses, misses=tuple(misses), handbook=HANDBOOK_NAME)

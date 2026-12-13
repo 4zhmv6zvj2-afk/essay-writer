@@ -205,6 +205,12 @@ def test_inspect_pack_validates_table_markers_and_merges_partial_pack_sources(
     assert len(report["sources"]) == 2
     assert not any(n["code"] == "unused-source" for n in report["notes"]), report["notes"]
 
+    # Explicit empty pack.sources=[] must NOT auto-merge sources.json and must stay refused.
+    empty_sources_pack = {**partial_pack, "sources": [], "tables": []}
+    empty_report = inspect_pack(seq, empty_sources_pack)
+    assert empty_report["passed"] is False
+    assert any(b["code"] == "not-in-sources" for b in empty_report["blockers"])
+
     # Unknown marker inside table cell must fail inspect_pack (not silently pass).
     bad_table_pack = {
         **partial_pack,

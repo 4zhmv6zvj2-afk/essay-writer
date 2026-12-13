@@ -287,6 +287,18 @@ _NON_AUTHOR_WORDS = _REF_PROSE_OPENERS | frozenset(
         "union update version war wednesday winter"
     ).split()
 )
+# Narrow exemption for lone-word historical event/disaster dates (e.g. "Brexit (2016) reshaped...").
+# Never overrides saved/known authors, reporting verbs, citing intros, page locators, or possessives.
+_LONE_EVENT_WORDS = frozenset(
+    (
+        "apartheid armistice bhopal brexit chernobyl covid covid-19 deepwater dotcom dunkirk "
+        "ebola enlightenment eurozone fukushima gallipoli gettysburg glasnost grenfell grexit "
+        "hiroshima katrina kyoto maastricht mers nagasaki normandy partition perestroika "
+        "pompeii potsdam prohibition reformation renaissance reunification sars schengen "
+        "seveso somme sputnik stalingrad tiananmen titanic verdun versailles watergate "
+        "waterloo windrush yalta"
+    ).split()
+)
 
 
 @dataclass(frozen=True)
@@ -887,6 +899,7 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                 words = phrase.split()
                 folded = [w.casefold() for w in words]
                 tail_abs_start = win_start + tail.start()
+                is_single_acronym = len(words) == 1 and words[0].isupper()
                 has_citation_cue = (
                     _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
                     or _CITING_INTRO_BEFORE.search(
@@ -894,8 +907,14 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                     )
                     is not None
                 )
-                is_clause_end_person = (
-                    1 <= len(words) <= 2
+                is_lone_word_author = (
+                    len(words) == 1
+                    and folded[0] not in _NON_AUTHOR_WORDS
+                    and not is_single_acronym
+                    and (folded[0] not in _LONE_EVENT_WORDS or raw_phrase != phrase)
+                )
+                is_clause_end_two_word_person = (
+                    len(words) == 2
                     and not any(w.isupper() for w in words)
                     and all(w not in _NON_AUTHOR_WORDS for w in folded)
                     and (
@@ -909,7 +928,8 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                     or year_text.casefold() in {"no date", "n.d."}
                     or phrase.casefold() in known_authors
                     or (len(words) <= 2 and folded[-1] in known_authors)
-                    or is_clause_end_person
+                    or is_lone_word_author
+                    or is_clause_end_two_word_person
                     or (
                         folded[-1] not in _NON_AUTHOR_WORDS
                         and not all(w in _NON_AUTHOR_WORDS for w in folded)

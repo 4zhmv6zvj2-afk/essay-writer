@@ -867,6 +867,7 @@ def test_lone_word_event_dates_allowed_while_unmarked_citations_remain_blocked()
         "Smith (2020) argued that flows slowed.",
         "John Smith (2020) argued that flows slowed.",
         "Smith's (2020) framework explains the shift.",
+        "Burg (2007) compares climate pressure with a local development scenario.",
     )
     for text in genuine_citations:
         issue = check_writer_text(text, sources)
