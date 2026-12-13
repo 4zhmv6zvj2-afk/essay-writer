@@ -20,6 +20,7 @@ from essay_writer.brief.cover_spec import (
     layout_spec,
     missing_cover_fields,
     module_id_from_brief,
+    module_title_from_brief,
     scrub_title_page_labels,
     title_page_spec,
 )
@@ -115,6 +116,10 @@ def finalize_contract_title_page(
         found_code = module_id_from_brief(source_text) or module_code(essay_id)
         if found_code:
             record["module_code"] = found_code
+    if "module_title" in tp_fields or "module title" in tp_labels:
+        found_title = module_title_from_brief(source_text)
+        if found_title:
+            record["module_title"] = found_title
     if cleaned_tp.get("programme") is True or "programme" in tp_labels:
         prog_match = _PROGRAMME_LINE.search(source_text)
         if prog_match and prog_match.group(1).strip():

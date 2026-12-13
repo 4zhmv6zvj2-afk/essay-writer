@@ -30,7 +30,9 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Annotated, Any, NamedTuple
+
+from pydantic import Field
 
 from essay_writer.brief.assignment_gate import north_star_gate
 from essay_writer.brief.basics_opening import (
@@ -229,7 +231,15 @@ def essay_stage(
     namedFolder: str | None = None,
     answers: str | None = None,
     edited: str | None = None,
-    webCheck: dict[str, Any] | None = None,
+    webCheck: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description=(
+                'Stage 7 light check object: {"currency": true, "tone": true, "clarity": true}. '
+                "Required with edited Stage 7 answers (currency=true plus tone=true or clarity=true)."
+            )
+        ),
+    ] = None,
     heldFile: str | None = None,
     cardAction: str | None = None,
     previewFingerprint: str | None = None,

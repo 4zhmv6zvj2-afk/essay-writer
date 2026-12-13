@@ -18,7 +18,7 @@ NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registra
 _MODULE_CODE = re.compile(
     r"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*([A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?)\b"
 )
-_MODULE_TITLE = re.compile(r"(?im)^\s*module\s+title\s*:\s*(.+)$")
+_MODULE_TITLE = re.compile(r"(?im)^[ \t]*module[ \t]+title[ \t]*:[ \t]*(\S.*)$")
 _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
 _TITLE_PAGE = re.compile(
@@ -282,6 +282,14 @@ def mint_module_id(title: str) -> str:
     return raw
 
 
+def module_title_from_brief(text: str) -> str:
+    """The module title line the brief prints, or empty string when absent."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    match = _MODULE_TITLE.search(_plain_brief(text))
+    return match.group(1).strip() if match else ""
+
+
 def module_id_from_brief(text: str) -> str | None:
     """The code the brief prints, or a short id from the module title."""
     if not isinstance(text, str) or not text.strip():
@@ -290,9 +298,9 @@ def module_id_from_brief(text: str) -> str | None:
     found = _MODULE_CODE.findall(plain)
     if found:
         return max(found, key=len)
-    title = _MODULE_TITLE.search(plain)
-    if title and title.group(1).strip():
-        return mint_module_id(title.group(1).strip())
+    title = module_title_from_brief(text)
+    if title:
+        return mint_module_id(title)
     return None
 
 
@@ -898,8 +906,7 @@ def resolve_cover_spec(
     if isinstance(raw_module_title, str) and raw_module_title.strip():
         module_title = raw_module_title.strip()
     else:
-        found_title = _MODULE_TITLE.search(brief)
-        module_title = found_title.group(1).strip() if found_title else ""
+        module_title = module_title_from_brief(brief)
 
     raw_assignment = assignment_on_cover(pack, report, brief)
     assignment_title = (

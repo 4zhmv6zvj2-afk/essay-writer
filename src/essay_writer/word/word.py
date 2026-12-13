@@ -30,6 +30,7 @@ from essay_writer.brief.cover_spec import (
     cover_lines_from_field_rows,
     cover_stored_title,
     layout_for,
+    resolve_cover_spec,
 )
 from essay_writer.brief.outline_primary import apply_outline_primary
 from essay_writer.brief.programme import STYLE_ID
@@ -1300,6 +1301,7 @@ def _write_word_pair(
         render_sources = _resolve_word_render_sources(essay_id, report, written=written)
         requirements = dict(assignment_requirements(essay_id))
         tp_spec = requirements.get("title_page")
+        tp_fields = set(tp_spec.get("fields") or ()) if isinstance(tp_spec, Mapping) else set()
         tp_labels = (
             {str(lbl).casefold() for lbl in (tp_spec.get("labels") or ())}
             if isinstance(tp_spec, Mapping)
@@ -1308,6 +1310,20 @@ def _write_word_pair(
         tp_prog = isinstance(tp_spec, Mapping) and (
             tp_spec.get("programme") is True or "programme" in tp_labels
         )
+        tp_wants_module_title = isinstance(tp_spec, Mapping) and (
+            "module_title" in tp_fields or "module title" in tp_labels
+        )
+        if tp_wants_module_title:
+            resolved_cover = resolve_cover_spec(
+                essay_id,
+                dict(pack) if isinstance(pack, Mapping) else {},
+                dict(report),
+            )
+            mod_title = _clean_text(resolved_cover.module_title)
+            if mod_title:
+                requirements["module_title"] = mod_title
+        else:
+            requirements.pop("module_title", None)
         if isinstance(pack, Mapping):
             if tp_prog and not _clean_text(requirements.get("programme")):
                 prog = _clean_text(pack.get("programme"))
@@ -1728,9 +1744,12 @@ def _render_cover_lines(
         if not programme_raw or programme_raw.casefold().startswith("programme:")
         else f"Programme: {programme_raw}"
     )
-    mod = _clean_text(req.get("module")) or " ".join(
-        p for p in (_clean_text(req.get("module_code")), _clean_text(req.get("module_title"))) if p
-    )
+    mod_base = _clean_text(req.get("module")) or _clean_text(req.get("module_code"))
+    mod_title = _clean_text(req.get("module_title"))
+    if mod_base and mod_title and mod_title.casefold() not in mod_base.casefold():
+        mod = f"{mod_base} {mod_title}"
+    else:
+        mod = mod_base or mod_title
     candidates = [item for item in dict.fromkeys((resolved, programme, mod)) if item]
     tp = req.get("title_page")
     if isinstance(tp, Mapping) and tp.get("registration"):
