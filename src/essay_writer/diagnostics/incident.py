@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import zipfile
 from collections.abc import Iterator, Mapping
@@ -193,6 +194,20 @@ def pack_support_zip(
     return [name for name, _payload in members]
 
 
+def _read_regular_bytes(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def _commit(
     line: str,
     code: str,
@@ -201,14 +216,21 @@ def _commit(
     *,
     dedupe_file: bool,
 ) -> bool:
+    from essay_writer.workspace.known_paths import refuse_repo_write
+
     with _LOCK:
         path = incident_path()
+        refuse_repo_write(path)
+        if path.is_symlink():
+            raise OSError("refusing symlink incident file")
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing = path.read_bytes() if path.is_file() else b""
+        existing = _read_regular_bytes(path) if path.exists() else b""
         if dedupe_file and _last_matches(existing, code, tool, sequence):
             return False
         if _over_cap(existing):
             rotated = path.with_name(ROTATED_NAME)
+            if rotated.is_symlink():
+                raise OSError("refusing symlink rotated incident file")
             os.replace(path, rotated)
             try:
                 os.chmod(rotated, MODE)
@@ -248,8 +270,13 @@ def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
 
 
 def _append_bytes(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, MODE)
+    if path.is_symlink():
+        raise OSError("refusing symlink incident file")
+    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, MODE)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
         try:
             os.fchmod(fd, MODE)
         except OSError:
@@ -267,9 +294,11 @@ def _append_bytes(path: Path, data: bytes) -> None:
 def _read_pair() -> list[tuple[str, bytes]]:
     found: list[tuple[str, bytes]] = []
     for name, path in ((FILENAME, incident_path()), (ROTATED_NAME, rotated_path())):
+        if path.is_symlink():
+            continue
         try:
             if path.is_file():
-                found.append((name, path.read_bytes()))
+                found.append((name, _read_regular_bytes(path)))
         except OSError:
             continue
     return found

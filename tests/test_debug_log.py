@@ -747,3 +747,208 @@ def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_l
     short = debug_log._short_cli_line(long_tail)
     assert "topsecret999" not in short
     assert debug_log.REDACTED in short
+
+
+def test_escaped_json_and_kv_quoted_resist_backslash_redos_and_still_redact() -> None:
+    import time
+
+    payload_json = r"\"token\":\"" + "\\" * 60 + "!"
+    payload_kv = r"token=\"" + "\\" * 60 + "!"
+    started = time.perf_counter()
+    assert debug_log._SECRET_ESCAPED_JSON.search(payload_json) is None
+    assert debug_log._SECRET_KV_QUOTED.search(payload_kv) is None
+    assert time.perf_counter() - started < 0.05
+
+    escaped_with_bs = r"{\"token\":\"abc\\def\nghi\",\"ok\":true}"
+    redacted = debug_log.redact_text(escaped_with_bs)
+    assert "abc" not in redacted
+    assert "ghi" not in redacted
+    assert r"\"token\":\"[redacted]\"" in redacted
+
+
+def test_redact_bytes_strips_stored_bare_secrets_in_debug_export_and_support_bundle(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zipfile
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    openalex = "bare-openalex-secret-7711"
+    consensus = "bare-consensus-secret-8822"
+    unpaywall = "bare-unpaywall-id-9933"
+    xai = "bare-xai-secret-4455"
+    monkeypatch.setenv("OPENALEX_API_KEY", openalex)
+    monkeypatch.setenv("CONSENSUS_API_KEY", consensus)
+    monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", unpaywall)
+    monkeypatch.setenv("XAI_API_KEY", xai)
+
+    raw = f"trace {openalex} and {consensus} and {unpaywall} and {xai}\n".encode()
+    cleaned_bytes = debug_log.redact_bytes(raw)
+    cleaned_text = cleaned_bytes.decode("utf-8")
+    for secret in (openalex, consensus, unpaywall, xai):
+        assert secret not in cleaned_text
+
+    debug_log.debug_log_path().write_bytes(raw)
+    exported = debug_log.essay_debug_export()
+    assert exported["ok"] is True
+    with zipfile.ZipFile(workspace / debug_log.EXPORT_FILENAME) as archive:
+        log_body = archive.read(debug_log.LOG_FILENAME).decode("utf-8")
+    for secret in (openalex, consensus, unpaywall, xai):
+        assert secret not in log_body
+
+    from essay_writer.diagnostics.incident import incident_path
+
+    incident_path().write_text(
+        json.dumps({"code": "demo", "note": f"{openalex} {consensus} {unpaywall}"}) + "\n",
+        encoding="utf-8",
+    )
+    bundled = debug_log.support_bundle()
+    assert bundled["ok"] is True
+    with zipfile.ZipFile(workspace / "support.zip") as archive:
+        inc_body = archive.read("incident.jsonl").decode("utf-8")
+    for secret in (openalex, consensus, unpaywall):
+        assert secret not in inc_body
+
+
+def test_short_cli_line_and_note_mid_office_scrub_before_slicing(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    stored_key = "SUPERSECRETBOUNDARYKEY9876543210"
+    monkeypatch.setenv("OPENALEX_API_KEY", stored_key)
+
+    # Position the secret so it straddles the 160-character tail boundary.
+    line = ("a" * 50) + stored_key + ("b" * 145)
+    assert len(line) > 160
+    short = debug_log._short_cli_line(line)
+    assert "BOUNDARYKEY" not in short
+    assert "9876543210" not in short
+    assert stored_key not in short
+
+    sequence = open_sequence()
+    debug_log.note_mid_office(
+        "exit",
+        sequence,
+        "Build",
+        exit_code=1,
+        stderr_line=line,
+    )
+    seq_log = debug_log.debug_log_path(sequence).read_text(encoding="utf-8")
+    seq_events = debug_log.ml_events_path(sequence).read_text(encoding="utf-8")
+    for blob in (seq_log, seq_events):
+        assert "BOUNDARYKEY" not in blob
+        assert "9876543210" not in blob
+        assert stored_key not in blob
+
+
+def test_scrub_strips_url_encoded_secrets_and_extended_patterns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    secret = "key+with/slash=1&mail@example.org space"
+    monkeypatch.setenv("CONSENSUS_API_KEY", secret)
+    quoted = urllib.parse.quote(secret, safe="")
+    quoted_plus = urllib.parse.quote_plus(secret)
+    xai_tok = "xai-" + "A1b2C3d4E5f6G7h8I9j0"
+    google_tok = "AIza" + "SyD1234567890abcdefGHIJKL"
+
+    sample = (
+        f"raw={secret}\n"
+        f"q={quoted}\n"
+        f"qp={quoted_plus}\n"
+        f"path1 /private/Users/alice/Documents/paper.md\n"
+        f"path2 /private/home/bob/work.txt\n"
+        f"path3 /private/Volumes/Data/archive.zip\n"
+        f"https://api.openalex.org/works?mailto=reader%40example.com&api-key=hdr-q-val\n"
+        f"Cookie: session=cookie-secret-val\n"
+        f"Set-Cookie: sid=setcookie-secret-val; HttpOnly\n"
+        f"Proxy-Authorization: Basic cHJveHk6c2VjcmV0\n"
+        f"mid Proxy-Authorization: Bearer proxy-bearer-secret done\n"
+        f"tokens {xai_tok} {google_tok}\n"
+    )
+    cleaned = debug_log.scrub(sample)
+    for sensitive in (
+        secret,
+        quoted,
+        quoted_plus,
+        "/private/Users/alice",
+        "/private/home/bob",
+        "/private/Volumes/Data",
+        "reader%40example.com",
+        "hdr-q-val",
+        "cookie-secret-val",
+        "setcookie-secret-val",
+        "cHJveHk6c2VjcmV0",
+        "proxy-bearer-secret",
+        xai_tok,
+        google_tok,
+    ):
+        assert sensitive not in cleaned
+    assert "<home>/Documents/paper.md" in cleaned
+    assert "<home>/work.txt" in cleaned
+    assert "<volume>/archive.zip" in cleaned
+
+    # Negative-context prose without delimiters or full token lengths stays intact.
+    benign = (
+        "The cookie policy and mailto guide mention xai-cli and AIza123 "
+        "beside /private/tmp/notes.txt and foo/private/Users/alice."
+    )
+    assert debug_log.redact_text(benign) == benign
+
+
+def test_debug_zip_hardening_mode_0600_repo_guard_and_symlink_rejection(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+
+    # Repo-write guard blocks writing into the checkout.
+    with pytest.raises(RepoSaveRefused):
+        debug_log._write_debug_zip(repo_root() / "debug.zip", [("debug.log", b"ok\n")])
+
+    # Atomic write creates mode 0600 zip with no leftover predictable .zip.tmp.
+    dest = workspace / debug_log.EXPORT_FILENAME
+    debug_log._write_debug_zip(dest, [("debug.log", b"ok\n")])
+    assert dest.is_file()
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+    assert not dest.with_suffix(".zip.tmp").exists()
+    dest.unlink()
+
+    # Symlink destination is refused.
+    outside = tmp_path / "outside.zip"
+    outside.write_bytes(b"keep-me")
+    link_dest = workspace / "link.zip"
+    link_dest.symlink_to(outside)
+    with pytest.raises(OSError):
+        debug_log._write_debug_zip(link_dest, [("debug.log", b"overwrite\n")])
+    assert outside.read_bytes() == b"keep-me"
+
+    # Symlinked operator logs (global and per-sequence) are excluded from operator_log_paths()
+    # and rejected by essay_debug_export().
+    secret_file = tmp_path / "outside-secret.txt"
+    secret_file.write_text("TOP-SECRET-OUTSIDE-CONTENT\n", encoding="utf-8")
+    log_link = debug_log.debug_log_path()
+    log_link.symlink_to(secret_file)
+    seq_dir = workspace / paths.SETUP_DIRNAME / "MOD1004AA" / "versions" / "1"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    seq_link = seq_dir / debug_log.LOG_FILENAME
+    seq_link.symlink_to(secret_file)
+    paths_found = debug_log.operator_log_paths()
+    assert log_link not in paths_found
+    assert seq_link not in paths_found
+
+    monkeypatch.setattr(debug_log, "land_sha", lambda: "unknown")
+    refused = debug_log.essay_debug_export()
+    assert refused["ok"] is False
+    assert refused["refused"] == "debug-export"
+    assert not (workspace / debug_log.EXPORT_FILENAME).exists()
+
+    # Even if operator_log_paths is bypassed, essay_debug_export refuses a symlinked log.
+    monkeypatch.setattr(debug_log, "operator_log_paths", lambda: (log_link,))
+    refused_direct = debug_log.essay_debug_export()
+    assert refused_direct["ok"] is False
+    assert refused_direct["refused"] == "debug-export"
+    assert not (workspace / debug_log.EXPORT_FILENAME).exists()

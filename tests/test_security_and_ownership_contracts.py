@@ -26,6 +26,7 @@ TESTS_ROOT = REPO / "tests"
 _WEAK_HASH_NAMES = frozenset({"md5", "sha1"})
 _ADVERSARIAL_REGEX_PAYLOADS = (
     '"' + r"\!" * 28 + "x",
+    r"\"token\":\"" + "\\" * 60 + "!",
     "(" + "a " * 30 + "2020" + ")",
     "Smith, " + "A. " * 40 + "(2020)",
     " ".join(["van"] * 40) + " Smith 2020",
