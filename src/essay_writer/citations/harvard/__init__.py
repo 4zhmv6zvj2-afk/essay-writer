@@ -43,9 +43,8 @@ from essay_writer.citations.harvard._verify import (
     ComplianceReport,
     verify_references,
 )
-from essay_writer.citations.textutil import family_name
 from essay_writer.citations.writer_markers import marker_ids
-from essay_writer.research.sources import short_form
+from essay_writer.research.sources import family_name, short_form
 
 __all__ = [
     "HANDBOOK_NAME",

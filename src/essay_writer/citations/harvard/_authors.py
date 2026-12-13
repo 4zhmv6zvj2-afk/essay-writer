@@ -12,6 +12,9 @@ from typing import Any
 
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.sources import (
+    _ET_AL_TAIL as _ET_AL,
+)
+from essay_writer.research.sources import (
     AUTHOR_PARTICLES as PARTICLES,
 )
 from essay_writer.research.sources import (
@@ -45,12 +48,10 @@ __all__ = [
 
 _CONJUNCTION = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
 _CONJUNCTION_CAPTURE = re.compile(r"(\s+(?:and|&)\s+)", re.IGNORECASE)
-_ET_AL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\s*$", re.IGNORECASE)
-_ET_AL_CAPTURE = re.compile(r"(\s+et\s+al\.?\s*)$", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _INITIAL_SEP = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
-_TOKEN_ET_AL = re.compile(r"\s+et al\.?\Z", re.IGNORECASE)
+_TOKEN_ET_AL = re.compile(r"\s+(?:et\s+al\.?|and\s+others)\Z", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"^.*\b(?!(?:Dr|Mr|Mrs|Ms|Prof|St)\b)[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\.\s+")
 
 
@@ -171,10 +172,10 @@ def normalize_author(
     if is_organisation_name(stripped):
         return text
     suffix = ""
-    et_al = _ET_AL_CAPTURE.search(stripped)
+    et_al = _ET_AL.search(stripped)
     if et_al is not None:
         head = stripped[: et_al.start()].strip()
-        suffix = et_al.group(1)
+        suffix = et_al.group(0)
     else:
         head = stripped
     if not head:
@@ -182,10 +183,13 @@ def normalize_author(
     if ";" in head:
         pieces: list[str] = []
         for raw_piece in head.split(";"):
+            inner = raw_piece.strip()
+            if not inner:
+                pieces.append(raw_piece)
+                continue
             lead_ws = raw_piece[: len(raw_piece) - len(raw_piece.lstrip())]
             trail_ws = raw_piece[len(raw_piece.rstrip()) :]
-            inner = raw_piece.strip()
-            norm = normalize_author(inner, organisation=False) if inner else ""
+            norm = normalize_author(inner, organisation=False)
             pieces.append(f"{lead_ws}{norm}{trail_ws}")
         return ";".join(pieces) + suffix
     if _CONJUNCTION_CAPTURE.search(head):
@@ -427,7 +431,7 @@ def _comma_only(text: str) -> list[str]:
 
 def parse_authors(text: str) -> list[str]:
     """Extract ordered family names from a plain author string."""
-    stripped = text.strip()
+    stripped = _ET_AL.sub("", text.strip()).strip()
     if not stripped:
         return []
     if ";" in stripped:
