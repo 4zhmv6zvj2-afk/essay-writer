@@ -436,3 +436,136 @@ def test_ac4_pbs_title_page_accepts_without_a_name(workspace, monkeypatch, tmp_p
     final_paragraphs = _paragraphs(final_path)
     assert f"Registration number: {NUMBER}" in final_paragraphs
     assert NAME not in final_paragraphs
+
+
+def test_anonymous_marking_registration_clauses_and_negative_prose() -> None:
+    """_REG_NEG is scoped to registration clauses so name bans do not cancel student numbers."""
+    for positive in (
+        "Title page: student number only, without your name.",
+        "Title page: module code, student number (no name, as marking is anonymous).",
+        "Title page: registration number, not your name.",
+        "Anonymous marking: include your candidate number with no student name.",
+        "Title page: module code and student ID; do not include your name.",
+        "No name, student number only.",
+    ):
+        spec = title_page_spec(positive)
+        assert spec["registration"] is True, (positive, spec)
+        assert "registration" in spec["fields"], (positive, spec)
+        assert spec["name"] == "forbidden", (positive, spec)
+
+    for negative in (
+        "Title page: module title. Do not include your student number.",
+        "Title page: module code. Do not include your name or student ID.",
+        "Title page: module code. Submit without your registration number.",
+        "Title page: module code. No student number should appear on the cover.",
+        "Title page: module code. Your student number must not appear on the title page.",
+        "Title page: module code. Students should not print their student ID on the cover sheet.",
+        "Title page: module code. Leave your registration number off.",
+        "Genre: essay\nQuestion: The student union has a large number of members.\n",
+    ):
+        spec = title_page_spec(negative)
+        assert spec["registration"] is False, (negative, spec)
+        assert "registration" not in spec["fields"], (negative, spec)
+
+
+def test_title_page_on_resists_redos_on_repeated_bang_and_question() -> None:
+    """_TITLE_PAGE_ON completes in linear time on repeated ! and ? separators."""
+    import time
+
+    from essay_writer.brief.cover_spec import _TITLE_PAGE_ON
+
+    for sep in ("!", "?"):
+        payload = f"{sep} include " * 4000
+        started = time.perf_counter()
+        assert _TITLE_PAGE_ON.search(payload) is None
+        elapsed = time.perf_counter() - started
+        assert elapsed < 0.1, f"ReDoS regression on {sep!r}: {elapsed:.3f}s"
+
+
+def test_student_name_required_cover_renders_placeholder_without_pii_and_passes_stage9(
+    workspace,
+) -> None:
+    """A brief requiring student name renders Name: without PII and passes Stage 9 cover checks."""
+    from docx import Document
+
+    from essay_writer.brief.cover_spec import missing_cover_fields
+    from essay_writer.word.review import essay_review, opened_word_gate
+    from essay_writer.word.word import render_word
+    from essay_writer.workspace.paths import work_dir
+
+    module = "NAM7010AA"
+    brief = (
+        f"Module code: {module}\n"
+        "Genre: essay\n"
+        "Assignment title: Urban Heat Mitigation Essay\n"
+        "Question: How do urban trees reduce surface heat islands?\n"
+        "Title page: student name, module code, assignment title, word count.\n"
+    )
+    _write(module, brief)
+    opened = _kick(module)
+    seq = opened["version_id"]
+
+    sources = [
+        {
+            "short_id": "S1",
+            "source_id": "doi:10.1000/urban-trees",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Urban trees and surface heat islands",
+        }
+    ]
+    pack = {
+        "essay_id": seq,
+        "title": "Urban Heat Mitigation Essay",
+        "referencing": "harvard",
+        "sections": [
+            {
+                "heading": "Introduction",
+                "body": (
+                    "This is an essay examining how urban trees reduce surface heat islands "
+                    "through shading and evapotranspiration [@S1]."
+                ),
+            }
+        ],
+    }
+    report = {
+        "title": "Urban Heat Mitigation Essay",
+        "word_count": {"counted": 18},
+        "sections": pack["sections"],
+        "figures": [],
+        "tables": [],
+        "sources": sources,
+    }
+    # Never forces the student to pass student_name PII.
+    assert missing_cover_fields(seq, pack, report) == []
+    assert word_contract_refusal(seq, pack, report) is None
+
+    # Render with render_word (even if a caller passed student_name PII, it is stripped and Name: is shown).
+    from essay_writer.brief.assignment_gate import assignment_requirements
+
+    req = {**assignment_requirements(seq), "student_name": NAME}
+    draft = {
+        "title": "Urban Heat Mitigation Essay",
+        "sections": [
+            {
+                "heading": "Introduction",
+                "paragraphs": [pack["sections"][0]["body"]],
+            }
+        ],
+    }
+    docx_bytes = render_word(draft, sources, req)
+    out_path = work_dir(seq) / "output" / f"{seq}.docx"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(docx_bytes)
+
+    xml = zipfile.ZipFile(out_path).read("word/document.xml").decode("utf-8")
+    assert NAME not in xml
+    doc_lines = [p.text.strip() for p in Document(str(out_path)).paragraphs if p.text.strip()]
+    assert "Name:" in doc_lines
+    assert NAME not in "\n".join(doc_lines)
+
+    # Stage 9 cover-field gate passes cleanly without deadlocking on student_name.
+    full_text = "\n".join(doc_lines)
+    assert opened_word_gate(seq, full_text) is None
+    review = essay_review(seq, "9", "PASS", "preview")
+    assert review["ok"] is True, review

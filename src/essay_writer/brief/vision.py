@@ -13,6 +13,8 @@ from essay_writer.workspace.fingerprint import file_sha256
 
 SOURCE = "essay_writer.brief.vision.prepare_photo"
 MAX_PHOTO_BYTES = 2_000_000
+MAX_PHOTO_SIDE = 10_000
+MAX_PHOTO_PIXELS = 40_000_000
 MAX_READING_CHARS = 200_000
 
 PHOTO_PROMPT = (
@@ -24,6 +26,7 @@ _EMPTY = "This photo is empty, so there is no text to file."
 _DAMAGED = "This photo is damaged, so I can't read any words from it."
 _NOT_PHOTO = "This file isn't a photo I can read. Use a PNG, JPEG, GIF, or WEBP picture."
 _TOO_BIG = "This photo is too large to read."
+_SYMLINK = "That photo can't be read because it's a link."
 _NO_WORDS = "I couldn't read any words in this photo, so I didn't file it."
 _NOT_TEXT = "The words from the photo have to be text."
 _TOO_LONG = "Those words are too long to file with the module."
@@ -37,7 +40,7 @@ _MEDIA = {
     ".webp": "image/webp",
 }
 _UNSUPPORTED = frozenset({".heic", ".heif", ".bmp", ".tif", ".tiff"})
-_REASON = {"empty": _EMPTY, "damaged": _DAMAGED, "not": _NOT_PHOTO}
+_REASON = {"empty": _EMPTY, "damaged": _DAMAGED, "not": _NOT_PHOTO, "too_big": _TOO_BIG}
 
 
 def is_image_suffix(suffix: str) -> bool:
@@ -82,6 +85,8 @@ def clean_reading(reading: object) -> tuple[str | None, str | None]:
 
 def photo_problem(path: Path) -> str | None:
     """Plain-English reason to refuse, or None when the photo can be shown."""
+    if path.is_symlink():
+        return _SYMLINK
     suffix = path.suffix.lower()
     if suffix in _UNSUPPORTED:
         return _NOT_PHOTO
@@ -100,6 +105,13 @@ def photo_problem(path: Path) -> str | None:
 
 def prepare_photo(path: Path) -> dict[str, object]:
     """Payload the model sees. Intake and Grok Build both call this."""
+    if path.is_symlink():
+        return {
+            "ok": False,
+            "reason": _SYMLINK,
+            "source": SOURCE,
+            "name": path.name,
+        }
     if not path.is_file():
         return {
             "ok": False,
@@ -134,6 +146,14 @@ def _status(suffix: str, data: bytes) -> str:
     return "not"
 
 
+def _dimensions_status(width: int, height: int) -> str:
+    if width <= 0 or height <= 0:
+        return "empty"
+    if width > MAX_PHOTO_SIDE or height > MAX_PHOTO_SIDE or width * height > MAX_PHOTO_PIXELS:
+        return "too_big"
+    return "ok"
+
+
 def _png_status(data: bytes) -> str:
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "not"
@@ -143,8 +163,9 @@ def _png_status(data: bytes) -> str:
         return "damaged"
     width = int.from_bytes(data[16:20], "big")
     height = int.from_bytes(data[20:24], "big")
-    if width == 0 or height == 0:
-        return "empty"
+    dim = _dimensions_status(width, height)
+    if dim != "ok":
+        return dim
     if b"IEND" not in data:
         return "damaged"
     return "ok"
@@ -157,9 +178,7 @@ def _gif_status(data: bytes) -> str:
         return "damaged"
     width = int.from_bytes(data[6:8], "little")
     height = int.from_bytes(data[8:10], "little")
-    if width == 0 or height == 0:
-        return "empty"
-    return "ok"
+    return _dimensions_status(width, height)
 
 
 def _webp_status(data: bytes) -> str:
@@ -167,6 +186,20 @@ def _webp_status(data: bytes) -> str:
         return "not"
     if len(data) <= 12:
         return "empty"
+    chunk = data[12:16]
+    if chunk == b"VP8X" and len(data) >= 30:
+        width = int.from_bytes(data[24:27], "little") + 1
+        height = int.from_bytes(data[27:30], "little") + 1
+        return _dimensions_status(width, height)
+    if chunk == b"VP8L" and len(data) >= 25 and data[20] == 0x2F:
+        bits = int.from_bytes(data[21:25], "little")
+        width = (bits & 0x3FFF) + 1
+        height = ((bits >> 14) & 0x3FFF) + 1
+        return _dimensions_status(width, height)
+    if chunk == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+        width = int.from_bytes(data[26:28], "little") & 0x3FFF
+        height = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return _dimensions_status(width, height)
     return "ok"
 
 
@@ -197,8 +230,6 @@ def _jpeg_status(data: bytes) -> str:
                 return "damaged"
             height = int.from_bytes(data[index + 3 : index + 5], "big")
             width = int.from_bytes(data[index + 5 : index + 7], "big")
-            if width == 0 or height == 0:
-                return "empty"
-            return "ok"
+            return _dimensions_status(width, height)
         index += segment
     return "damaged"

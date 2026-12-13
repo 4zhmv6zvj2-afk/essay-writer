@@ -25,6 +25,9 @@ from essay_writer.brief.cover_spec import (
     title_page_spec,
 )
 from essay_writer.brief.diary import (
+    clean_part_name as _clean_part_name,
+)
+from essay_writer.brief.diary import (
     diary_ask,
     diary_signals,
     entry_count,
@@ -190,6 +193,7 @@ _REPORT_LIST_HEAD = re.compile(
     r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
 )
 _REPORT_LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
+_REPORT_HEADING_PREFIX = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
 
 
 def report_section_names(text: str) -> list[str]:
@@ -212,7 +216,9 @@ def report_section_names(text: str) -> list[str]:
             continue
         item = _REPORT_LIST_ITEM.match(line)
         if item:
-            names.append(item.group(1).strip())
+            cleaned = _clean_part_name(item.group(1))
+            if cleaned:
+                names.append(cleaned)
             continue
         if not stripped:
             if names:
@@ -394,9 +400,13 @@ def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, An
     if not missing and not generic:
         return None
     shown = "; ".join(names)
+    if record.get("named_parts_source") == "report":
+        reason = f"The brief names these report sections: {shown}. Use those section names instead."
+    else:
+        reason = f"The brief names these parts: {shown}. Entry numbers are not those names."
     return refuse(
         "named-parts",
-        f"The brief names these parts: {shown}. Entry numbers are not those names.",
+        reason,
         next="Use the exact part names from the assignment brief, then try this step again.",
         named_entries=names,
     )
@@ -432,19 +442,33 @@ def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
     if record.get("mapped") is False:
         return []
     names = [
-        name.strip()
+        cleaned
         for name in (record.get("named_entries") or [])
-        if isinstance(name, str) and name.strip()
+        if isinstance(name, str) and (cleaned := _clean_part_name(name))
     ]
     if not names:
         return []
     clean = [
         heading.strip() for heading in headings if isinstance(heading, str) and heading.strip()
     ]
+    is_report = record.get("named_parts_source") == "report"
+    comparable = (
+        [_REPORT_HEADING_PREFIX.sub("", heading).strip() for heading in clean]
+        if is_report
+        else clean
+    )
     shown = "; ".join(names)
-    if any(_GENERIC_HEADING.fullmatch(heading) for heading in clean):
+    if any(_GENERIC_HEADING.fullmatch(heading) for heading in comparable):
+        if is_report:
+            return [
+                f"The brief names these report sections: {shown}. Use those section names instead."
+            ]
         return [f"The brief names these parts: {shown}. Entry numbers are not those names."]
-    if [heading.casefold() for heading in clean] != [name.casefold() for name in names]:
+    if [heading.casefold() for heading in comparable] != [name.casefold() for name in names]:
+        if is_report:
+            return [
+                f"The report headings are the sections the brief names, in that order: {shown}."
+            ]
         return [f"The headings are the parts the brief names, in that order: {shown}."]
     return []
 

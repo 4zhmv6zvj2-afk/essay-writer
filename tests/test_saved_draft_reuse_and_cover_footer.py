@@ -472,3 +472,88 @@ def test_mcp_tool_schemas_allow_omitting_draft_and_passing_fingerprint(
     )
     assert word_save["ok"] is True and word_save["wrote"] is True, word_save
     assert empty_footer_refusal(work_dir(seq) / "output" / f"{seq}.docx") is None
+
+
+def test_empty_footer_refusal_deduplicates_duplicate_refs_and_rejects_symlinks(
+    tmp_path: Path,
+) -> None:
+    """Crafted .docx with 1,000+ duplicate w:footerReference elements finishes in <50ms; symlinks refused."""
+    import time
+
+    # 1. Symlink to a valid docx with a PAGE footer must still be refused.
+    valid = tmp_path / "valid.docx"
+    valid_bytes = render_word(
+        {"title": "Valid", "sections": [{"heading": "Intro", "paragraphs": ["Body text."]}]},
+        [],
+        {"module": "MOD1004AA"},
+    )
+    valid.write_bytes(valid_bytes)
+    assert empty_footer_refusal(valid) is None
+    link = tmp_path / "link.docx"
+    link.symlink_to(valid)
+    sym_refusal = empty_footer_refusal(link)
+    assert sym_refusal is not None and sym_refusal["refused"] == "footer"
+
+    # 2. Crafted .docx with 1,200 duplicate default w:footerReference elements pointing to a ~1.5 MB footer
+    # without PAGE must deduplicate and refuse in <50ms instead of decompressing ~1.8 GB.
+    crafted = tmp_path / "crafted-dup-footers.docx"
+    w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    refs_xml = "".join('<w:footerReference w:type="default" r:id="rId1"/>' for _ in range(1200))
+    doc_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<w:document xmlns:w="{w_ns}" xmlns:r="{r_ns}">'
+        f"<w:body><w:sectPr>{refs_xml}</w:sectPr></w:body></w:document>"
+    ).encode()
+    rels_xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+        b"</Relationships>"
+    )
+    # ~1.5 MB uncompressed XML (compresses to ~2 KB with ZIP_DEFLATED), under MAX_FOOTER_XML_BYTES.
+    padding = "<!-- " + ("A" * 1_400_000) + " -->"
+    footer_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?><w:ftr xmlns:w="{w_ns}">{padding}</w:ftr>'
+    ).encode()
+    with zipfile.ZipFile(crafted, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/_rels/document.xml.rels", rels_xml)
+        zf.writestr("word/footer1.xml", footer_xml)
+
+    started = time.perf_counter()
+    refused = empty_footer_refusal(crafted)
+    elapsed = time.perf_counter() - started
+    assert refused is not None and refused["refused"] == "footer"
+    assert elapsed < 0.05, f"empty_footer_refusal took {elapsed * 1000:.1f}ms (amplification!)"
+
+    # 3. Crafted .docx with >16 distinct default footer members caps checks at 16.
+    many = tmp_path / "many-footers.docx"
+    refs_25 = "".join(f'<w:footerReference w:type="default" r:id="rId{i}"/>' for i in range(1, 26))
+    rels_25 = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(
+            f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer{i}.xml"/>'
+            for i in range(1, 26)
+        )
+        + "</Relationships>"
+    ).encode("utf-8")
+    doc_25 = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<w:document xmlns:w="{w_ns}" xmlns:r="{r_ns}">'
+        f"<w:body><w:sectPr>{refs_25}</w:sectPr></w:body></w:document>"
+    ).encode()
+    with zipfile.ZipFile(many, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", doc_25)
+        zf.writestr("word/_rels/document.xml.rels", rels_25)
+        for i in range(1, 26):
+            body = (
+                f'<w:ftr xmlns:w="{w_ns}"><w:p><w:r><w:instrText>PAGE</w:instrText></w:r></w:p></w:ftr>'
+                if i == 25
+                else f'<w:ftr xmlns:w="{w_ns}"><w:p/></w:ftr>'
+            )
+            zf.writestr(f"word/footer{i}.xml", body.encode("utf-8"))
+    # Footer #25 is beyond the 16-member cap, so it is not scanned and the file is refused.
+    capped = empty_footer_refusal(many)
+    assert capped is not None and capped["refused"] == "footer"

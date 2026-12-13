@@ -472,3 +472,38 @@ def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_ref
     incomplete = north_star_gate(seq, missing_entries)
     assert incomplete["passed"] is False, incomplete
     assert incomplete["format_met"] is False, incomplete
+
+
+def test_diary_split_list_preserves_compound_and_ampersand_names() -> None:
+    """Compound workshop names with internal 'and' or '&' stay whole; Oxford 'and' still splits."""
+    assert diary.named_entries(
+        "One entry for each workshop: Research and Development, Teamwork, Risk and Compliance."
+    ) == ["Research and Development", "Teamwork", "Risk and Compliance"]
+    assert diary.named_entries(
+        "One entry for each workshop: Research & Development, Health & Safety, and Risk & Compliance."
+    ) == ["Research & Development", "Health & Safety", "Risk & Compliance"]
+    assert diary.named_entries(
+        "One entry for each workshop: Strategy; People and Culture; and Operations."
+    ) == ["Strategy", "People and Culture", "Operations"]
+    assert diary.named_entries(
+        "One entry for each occasion: North occasion and South occasion."
+    ) == ["North occasion", "South occasion"]
+
+
+def test_gates_accepts_diary_genre_without_brief(workspace: Path) -> None:
+    """Mechanical gate 4 accepts genre='diary' on a pack without a brief (parity with essay/report)."""
+    seq = _open("DIA7010AA")
+    diary_pack = pack(seq)
+    diary_pack["genre"] = "diary"
+    diary_pack["assessment"] = "Individual reflective diary"
+    report = essay_gates(seq, diary_pack)
+    genre_gate = next(item for item in report["gates"] if item["name"] == "genre")
+    assert genre_gate["passed"] is True, genre_gate
+    assert "diary" in genre_gate["reason"].casefold()
+
+    # Assessment-only fallback without explicit genre key also recognizes reflective diary.
+    inferred_pack = dict(diary_pack)
+    inferred_pack.pop("genre", None)
+    inferred_report = essay_gates(seq, inferred_pack)
+    inferred_gate = next(item for item in inferred_report["gates"] if item["name"] == "genre")
+    assert inferred_gate["passed"] is True, inferred_gate

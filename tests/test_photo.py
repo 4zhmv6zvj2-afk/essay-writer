@@ -211,3 +211,93 @@ def test_build_photo_vision_is_the_shared_helper(tmp_path, capsys):
     refused = json.loads(capsys.readouterr().out)
     assert refused["ok"] is False
     assert refused["source"] == SOURCE
+
+
+def _png_header_only(width: int, height: int) -> bytes:
+    """Compact valid-header PNG with arbitrary IHDR dimensions (<2 KB on disk)."""
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00"))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def test_prepare_photo_refuses_pixel_bombs_and_symlinks(tmp_path):
+    """Oversized image dimensions (65535x65535 PNG, >40Mpx, >10k side) and symlinks are refused."""
+    # 1. 65535x65535 <2 MB PNG decompression bomb must be refused before show_image.
+    bomb_png = tmp_path / "bomb.png"
+    bomb_png.write_bytes(_png_header_only(65535, 65535))
+    assert bomb_png.stat().st_size < 2048
+    bomb_res = prepare_photo(bomb_png)
+    assert bomb_res["ok"] is False, bomb_res
+    assert "show_image" not in bomb_res
+    assert "too large" in str(bomb_res["reason"]).casefold()
+
+    # 2. Side within 10k but total pixels > 40M (8000x8000 = 64Mpx) must be refused.
+    wide_px = tmp_path / "pixels.png"
+    wide_px.write_bytes(_png_header_only(8000, 8000))
+    px_res = prepare_photo(wide_px)
+    assert px_res["ok"] is False, px_res
+    assert "too large" in str(px_res["reason"]).casefold()
+
+    # 3. Single side > 10k on JPEG (12000x100) must be refused.
+    tall_jpg = tmp_path / "tall.jpg"
+    tall_jpg.write_bytes(_jpeg(12000, 100))
+    jpg_res = prepare_photo(tall_jpg)
+    assert jpg_res["ok"] is False, jpg_res
+    assert "too large" in str(jpg_res["reason"]).casefold()
+
+    # 4. Oversized GIF (12000x100) must be refused.
+    wide_gif = tmp_path / "wide.gif"
+    wide_gif.write_bytes(_gif(12000, 100))
+    gif_res = prepare_photo(wide_gif)
+    assert gif_res["ok"] is False, gif_res
+
+    # 5. Normal high-res photo (4000x3000 = 12Mpx) still passes.
+    ok_png = tmp_path / "ok.png"
+    ok_png.write_bytes(_png_header_only(4000, 3000))
+    ok_res = prepare_photo(ok_png)
+    assert ok_res["ok"] is True, ok_res
+
+    # 6. Symlink to a valid PNG must be refused by prepare_photo itself.
+    link_png = tmp_path / "linked.png"
+    link_png.symlink_to(ok_png)
+    link_res = prepare_photo(link_png)
+    assert link_res["ok"] is False, link_res
+    assert "show_image" not in link_res
+
+
+def test_file_photo_attaches_untrusted_notice_and_uses_atomic_replace_text(workspace, tmp_path):
+    """Photo OCR replies carry untrusted + UNTRUSTED_FENCE, and _place_photo avoids predictable .tmp."""
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+
+    _drop(workspace, "board.png", _png())
+
+    # 1. Pre-reading reply carries untrusted notice.
+    need = essay_intake("board.png", "preview", ESSAY)
+    assert need["ok"] is True and need["needs_reading"] is True
+    assert need.get("untrusted") is True
+    assert need.get("untrusted_notice") == UNTRUSTED_FENCE
+
+    # 2. Reading preview reply carries untrusted notice.
+    prev = essay_intake("board.png", "preview", ESSAY, reading=WORDS)
+    assert prev["ok"] is True and prev["needs_reading"] is False
+    assert prev.get("untrusted") is True
+    assert prev.get("untrusted_notice") == UNTRUSTED_FENCE
+
+    # 3. Plant a predictable .tmp symlink in uploads/ before saving — must never be written through!
+    outside = tmp_path / "outside-canary.txt"
+    outside.write_text("UNTOUCHED", encoding="utf-8")
+    up = uploads_dir(ESSAY)
+    up.mkdir(parents=True, exist_ok=True)
+    predictable_tmp = up / "board.png.txt.tmp"
+    predictable_tmp.symlink_to(outside)
+
+    saved = essay_intake("board.png", "save", ESSAY, reading=WORDS)
+    assert saved["ok"] is True and saved["stored"] is True
+    assert saved.get("untrusted") is True
+    assert saved.get("untrusted_notice") == UNTRUSTED_FENCE
+    assert outside.read_text(encoding="utf-8") == "UNTOUCHED"
+    assert (up / "board.png.txt").is_file()

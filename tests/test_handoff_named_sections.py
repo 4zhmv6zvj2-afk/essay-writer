@@ -93,3 +93,59 @@ def test_ac3_diary_entries_and_essay_lists_stay_where_they_are(workspace):
     essay = _plant(workspace, "ESY9105AA", ESSAY)
     assert read_assignment(essay)["named_entries"] == []
     assert named_heading_issues(essay, ["Purpose", "Findings"]) == []
+
+
+def test_report_section_names_strips_budget_parentheticals_and_accepts_numbered_headings(
+    workspace,
+) -> None:
+    """Budget parentheticals strip cleanly, numbered report headings match, and report wording is used."""
+    from essay_writer.brief.brief_contract import report_section_names
+
+    budgeted = (
+        "Genre: report\n"
+        "Question: How do port disruptions affect regional supply chains?\n"
+        "Required sections:\n"
+        "1. Introduction (200 words)\n"
+        "2. Findings (2024) (40%)\n"
+        "3. Supply Chain Risk (UK) (25 marks)\n"
+        "4. Conclusion (approx. 300 words, 15%)\n"
+    )
+    assert report_section_names(budgeted) == [
+        "Introduction",
+        "Findings (2024)",
+        "Supply Chain Risk (UK)",
+        "Conclusion",
+    ]
+
+    seq = _plant(workspace, "REP9106AA", budgeted)
+    record = read_assignment(seq)
+    assert record["named_entries"] == [
+        "Introduction",
+        "Findings (2024)",
+        "Supply Chain Risk (UK)",
+        "Conclusion",
+    ]
+    assert record["named_parts_source"] == "report"
+
+    # Numbered report headings match the cleaned section names.
+    assert (
+        named_heading_issues(
+            seq,
+            [
+                "1. Introduction",
+                "2.1 Findings (2024)",
+                "3) Supply Chain Risk (UK)",
+                "4 Conclusion",
+            ],
+        )
+        == []
+    )
+
+    # Generic Entry N headings on a report use report wording, not diary "Entry numbers are not those names."
+    entry_issues = named_heading_issues(seq, ["Entry 1", "Entry 2", "Entry 3", "Entry 4"])
+    assert entry_issues
+    assert "Entry numbers are not those names." not in entry_issues[0]
+    assert "report" in entry_issues[0].casefold()
+    stage_ref = stage_contract_refusal(seq, "3", "Entry 1 covers the background.")
+    assert stage_ref is not None and stage_ref["refused"] == "named-parts"
+    assert "Entry numbers are not those names." not in stage_ref["reason"]

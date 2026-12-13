@@ -520,6 +520,50 @@ def test_write_first_draft_word_publishes_rendered_pair(workspace, monkeypatch):
     assert workspace is not None
 
 
+def test_write_first_draft_word_enriches_registration_and_assignment_title_for_stage9(
+    workspace,
+) -> None:
+    """Stage 6 first-draft Word includes stored registration and brief assignment title for Stage 9."""
+    from essay_writer.brief.brief_contract import remember_registration
+    from essay_writer.word.review import essay_review, opened_word_gate
+
+    module = "ENR7010AA"
+    brief = (
+        f"Module code: {module}\n"
+        "Module title: Corridor Governance\n"
+        "Genre: essay\n"
+        "Assignment title: Maritime Chokepoints Analysis\n"
+        "Question: How do maritime chokepoints shape supply-chain risk?\n"
+        "Title page: module title, module code, assignment title, registration number, word count.\n"
+        "DO NOT include your name.\n"
+    )
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(brief, encoding="utf-8")
+
+    seq = open_sequence(module)
+    assert remember_registration(seq, "998877") == "998877"
+    _plant_sources(seq)
+    look = (
+        "## Introduction\n\n"
+        "This is an essay examining how maritime chokepoints shape supply-chain risk [@S1, p. 12].\n\n"
+        "Evidence from maritime corridors shows recurring routing delays across narrow straits."
+    )
+    _plant_saved_look(seq, look)
+
+    result = write_first_draft_word(seq)
+    assert result["wrote"] is True, result
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    lines = _lines(word_path)
+    joined = "\n".join(lines)
+    assert "Maritime Chokepoints Analysis" in lines
+    assert "Registration number: 998877" in lines
+    assert "Corridor Governance" in joined
+    assert opened_word_gate(seq, joined) is None
+    review = essay_review(seq, "9", "PASS", "preview")
+    assert review["ok"] is True, review
+
+
 def test_write_first_draft_word_not_intact_and_already_saved(workspace):
     """Not-intact drafts write neither file; already-saved leaves both untouched."""
     missing = open_sequence()

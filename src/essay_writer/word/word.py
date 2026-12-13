@@ -22,6 +22,7 @@ from lxml import etree
 from essay_writer.brief.assignment_gate import assignment_requirements, gate_content_words
 from essay_writer.brief.brief_contract import (
     pack_with_registration,
+    sequence_registration,
     student_fields_label,
     word_contract_refusal,
 )
@@ -66,6 +67,7 @@ from essay_writer.student_voice import (
 )
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
+    MAX_DOCX_ENTRIES,
     MAX_DOCX_MEMBER_BYTES,
     MAX_FOOTER_XML_BYTES,
     WORD_TITLE_LIMIT,
@@ -81,6 +83,7 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     paragraph,
     paragraph_style_name,
+    read_docx_bytes_bounded,
     read_zip_member_bounded,
     save_docx,
     style_document,
@@ -148,6 +151,7 @@ TOOL = "essay_draft_render_word"
 
 
 _R_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_MAX_FOOTER_MEMBERS = 16
 
 
 def _default_footer_members(archive: zipfile.ZipFile) -> tuple[bool, list[str]]:
@@ -161,12 +165,15 @@ def _default_footer_members(archive: zipfile.ZipFile) -> tuple[bool, list[str]]:
     footer_refs = doc_root.findall(".//" + qn("w:footerReference"))
     if not footer_refs:
         return False, []
-    default_rids: list[str] = []
-    for ref in footer_refs:
-        ref_type = ref.get(qn("w:type")) or "default"
-        rid = ref.get(_R_ID_ATTR)
-        if ref_type == "default" and isinstance(rid, str) and rid.strip():
-            default_rids.append(rid.strip())
+    default_rids = list(
+        dict.fromkeys(
+            rid.strip()
+            for ref in footer_refs
+            if (ref.get(qn("w:type")) or "default") == "default"
+            and isinstance((rid := ref.get(_R_ID_ATTR)), str)
+            and rid.strip()
+        )
+    )
     if not default_rids:
         return True, []
     try:
@@ -182,7 +189,7 @@ def _default_footer_members(archive: zipfile.ZipFile) -> tuple[bool, list[str]]:
         target = rel.get("Target")
         if isinstance(rel_id, str) and isinstance(target, str):
             targets_by_id[rel_id] = target
-    members: list[str] = []
+    raw_members: list[str] = []
     for rid in default_rids:
         raw_target = targets_by_id.get(rid)
         if not raw_target:
@@ -191,7 +198,8 @@ def _default_footer_members(archive: zipfile.ZipFile) -> tuple[bool, list[str]]:
         joined = cleaned if cleaned.startswith("word/") else posixpath.join("word", cleaned)
         normalized = posixpath.normpath(joined)
         if normalized.startswith("word/") and ".." not in normalized.split("/"):
-            members.append(normalized)
+            raw_members.append(normalized)
+    members = list(dict.fromkeys(raw_members))[:_MAX_FOOTER_MEMBERS]
     return True, members
 
 
@@ -199,7 +207,10 @@ def empty_footer_refusal(path) -> dict[str, object] | None:
     """Refuse a Word file whose main section footer has no PAGE field."""
     reason = "The page number is missing. An empty footer is refused."
     try:
-        with zipfile.ZipFile(path, "r") as archive:
+        raw_bytes = read_docx_bytes_bounded(Path(path))
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
+            if len(archive.infolist()) > MAX_DOCX_ENTRIES:
+                raise ValueError("Word document has too many ZIP members.")
             has_refs, targets = _default_footer_members(archive)
             if has_refs:
                 if not targets:
@@ -313,6 +324,8 @@ def word_manifest(
             prepared.pop("references_markdown", None)
     stamped["cover"] = cover_lines(essay_id, prepared, report)
     if pinned.get("applied") is True:
+        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+
         outline: dict[str, Any] = {}
         raw_outline = pinned.get("outline")
         if isinstance(raw_outline, dict):
@@ -323,6 +336,8 @@ def word_manifest(
             "off_outline": list(pinned.get("off_outline") or []),
             "sources": list(outline.get("files") or []),
             "invented_lift": False,
+            "untrusted": True,
+            "untrusted_notice": str(outline.get("untrusted_notice") or UNTRUSTED_FENCE),
         }
     log_word_manifest(
         essay_id,
@@ -645,7 +660,7 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
         return {"wrote": False, "path": relative(target), "reason": "already-saved"}
     draft = record_from_pack(None, text)
     sources = resolve_saved_sources(essay_id, None)
-    requirements = assignment_requirements(essay_id)
+    requirements = _enrich_word_requirements(essay_id, assignment_requirements(essay_id))
     try:
         docx_bytes = save_draft_word_pair(essay_id, draft, sources, requirements)
     except ValueError as exc:
@@ -1275,6 +1290,81 @@ def _resolve_word_render_sources(
     ]
 
 
+def _enrich_word_requirements(
+    essay_id: str,
+    requirements: Mapping[str, Any],
+    *,
+    pack: Mapping[str, Any] | None = None,
+    report: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Attach cover fields, stored registration, brief assignment title, and layout to requirements."""
+    enriched = dict(requirements)
+    tp_spec = enriched.get("title_page")
+    tp_fields = set(tp_spec.get("fields") or ()) if isinstance(tp_spec, Mapping) else set()
+    tp_labels = (
+        {str(lbl).casefold() for lbl in (tp_spec.get("labels") or ())}
+        if isinstance(tp_spec, Mapping)
+        else set()
+    )
+    tp_prog = isinstance(tp_spec, Mapping) and (
+        tp_spec.get("programme") is True or "programme" in tp_labels
+    )
+    tp_wants_module_title = isinstance(tp_spec, Mapping) and (
+        "module_title" in tp_fields or "module title" in tp_labels
+    )
+    resolved_cover = resolve_cover_spec(
+        essay_id,
+        dict(pack) if isinstance(pack, Mapping) else {},
+        dict(report) if isinstance(report, Mapping) else {},
+    )
+    if tp_wants_module_title:
+        mod_title = _clean_text(resolved_cover.module_title)
+        if mod_title:
+            enriched["module_title"] = mod_title
+    else:
+        enriched.pop("module_title", None)
+    if tp_prog and not _clean_text(enriched.get("programme")):
+        prog = _clean_text(resolved_cover.programme)
+        if prog:
+            enriched["programme"] = prog
+    if not _clean_text(enriched.get("assignment_title")):
+        assign_title = _clean_text(resolved_cover.assignment_title)
+        if assign_title:
+            enriched["assignment_title"] = assign_title
+    reg = _clean_text(enriched.get("registration_number"))
+    if not reg and isinstance(pack, Mapping):
+        reg = _clean_text(pack.get("registration_number")) or _clean_text(
+            pack.get("student_number")
+        )
+    if not reg:
+        reg = _clean_text(sequence_registration(essay_id))
+    if reg and isinstance(tp_spec, Mapping) and tp_spec.get("registration"):
+        enriched["registration_number"] = reg
+    if (
+        isinstance(pack, Mapping)
+        and tp_labels
+        and isinstance(pack.get("title_page_fields"), Mapping)
+    ):
+        supplied_fields = {
+            str(k).strip(): str(v).strip()
+            for k, v in pack["title_page_fields"].items()
+            if isinstance(k, str)
+            and isinstance(v, str)
+            and k.strip().casefold() in tp_labels
+            and v.strip()
+        }
+        if supplied_fields:
+            enriched["title_page_fields"] = supplied_fields
+    merged_layout = dict(layout_for(essay_id))
+    raw_req_layout = enriched.get("page_layout")
+    if isinstance(raw_req_layout, Mapping):
+        merged_layout.update(raw_req_layout)
+    if "justify" not in merged_layout:
+        merged_layout["justify"] = body_is_justified(essay_id)
+    enriched["page_layout"] = merged_layout
+    return enriched
+
+
 def _write_word_pair(
     essay_id: str,
     draft_record: dict[str, Any],
@@ -1293,59 +1383,12 @@ def _write_word_pair(
         if tables:
             draft_record["tables"] = tables
         render_sources = _resolve_word_render_sources(essay_id, report, written=written)
-        requirements = dict(assignment_requirements(essay_id))
-        tp_spec = requirements.get("title_page")
-        tp_fields = set(tp_spec.get("fields") or ()) if isinstance(tp_spec, Mapping) else set()
-        tp_labels = (
-            {str(lbl).casefold() for lbl in (tp_spec.get("labels") or ())}
-            if isinstance(tp_spec, Mapping)
-            else set()
+        requirements = _enrich_word_requirements(
+            essay_id,
+            assignment_requirements(essay_id),
+            pack=pack,
+            report=report,
         )
-        tp_prog = isinstance(tp_spec, Mapping) and (
-            tp_spec.get("programme") is True or "programme" in tp_labels
-        )
-        tp_wants_module_title = isinstance(tp_spec, Mapping) and (
-            "module_title" in tp_fields or "module title" in tp_labels
-        )
-        if tp_wants_module_title:
-            resolved_cover = resolve_cover_spec(
-                essay_id,
-                dict(pack) if isinstance(pack, Mapping) else {},
-                dict(report),
-            )
-            mod_title = _clean_text(resolved_cover.module_title)
-            if mod_title:
-                requirements["module_title"] = mod_title
-        else:
-            requirements.pop("module_title", None)
-        if isinstance(pack, Mapping):
-            if tp_prog and not _clean_text(requirements.get("programme")):
-                prog = _clean_text(pack.get("programme"))
-                if prog:
-                    requirements["programme"] = prog
-            reg = _clean_text(pack.get("registration_number")) or _clean_text(
-                pack.get("student_number")
-            )
-            if reg and not _clean_text(requirements.get("registration_number")):
-                requirements["registration_number"] = reg
-            if tp_labels and isinstance(pack.get("title_page_fields"), Mapping):
-                supplied_fields = {
-                    str(k).strip(): str(v).strip()
-                    for k, v in pack["title_page_fields"].items()
-                    if isinstance(k, str)
-                    and isinstance(v, str)
-                    and k.strip().casefold() in tp_labels
-                    and v.strip()
-                }
-                if supplied_fields:
-                    requirements["title_page_fields"] = supplied_fields
-        merged_layout = dict(layout_for(essay_id))
-        raw_req_layout = requirements.get("page_layout")
-        if isinstance(raw_req_layout, Mapping):
-            merged_layout.update(raw_req_layout)
-        if "justify" not in merged_layout:
-            merged_layout["justify"] = body_is_justified(essay_id)
-        requirements["page_layout"] = merged_layout
         save_draft_word_pair(essay_id, draft_record, render_sources, requirements)
     except ValueError as exc:
         reason = str(exc).strip() or "The draft record could not be rendered."
@@ -1751,6 +1794,8 @@ def _render_cover_lines(
         reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
         if reg:
             candidates.append(f"Registration number: {reg}")
+    if isinstance(tp, Mapping) and tp.get("name") == "required":
+        candidates.append("Name:")
     if isinstance(tp, Mapping):
         raw_fields = req.get("title_page_fields")
         if isinstance(raw_fields, Mapping):
