@@ -44,9 +44,9 @@ _TITLE_PAGE_ON = re.compile(
     rf"(?im){_TITLE_LEAD}"
     r"(?:"
     r"on\s+(?:the|a|an|your)\s+(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*,?\s*"
-    r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.\n]+)"
+    r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.!?\n]+)"
     r"|"
-    r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.\n]+?)\s+"
+    r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.!?\n]+?)\s+"
     r"on\s+(?:the|a|an|your)\s+(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\b"
     r")"
 )
@@ -79,13 +79,33 @@ _NAME_ON = re.compile(
     r"(?i)(?:include|show|print|carries|with) (?:the |a |your )?student name|"
     r"title page[^\n]{0,80}\bstudent name\b"
 )
-# A positive ask. "student no" is not read as the word "no" after the phrase is removed.
-_REG_ASK = re.compile(
-    r"(?i)\b(?:registration numbers?|registration nos?\.?|"
+# A positive ask. Negations are scoped to the registration clause so banning the
+# student name in the same sentence does not cancel a requested student number.
+_REG_TERM = (
+    r"(?:registration numbers?|registration nos?\.?|"
     r"student numbers?|student nos?\.?|student ids?|"
-    r"candidate numbers?|enrolment numbers?|enrollment numbers?|matriculation numbers?)\b"
+    r"candidate numbers?|enrolment numbers?|enrollment numbers?|matriculation numbers?)"
 )
-_REG_NEG = re.compile(r"(?i)\b(?:do not|don't|must not|should not|without|no)\b")
+_REG_ASK = re.compile(rf"(?i)\b{_REG_TERM}\b")
+_REG_NEG = re.compile(
+    rf"(?i)(?:"
+    rf"\b(?:do not|don['\u2019]t|must not|should not|never|avoid)\s+"
+    rf"(?:include|print|show|put|write|add|list|state|provide|give)\s+"
+    rf"(?:(?:the|a|an|your|their|any)\s+)?"
+    rf"(?:(?:student\s+)?name\s*(?:,\s*|or\s+|and\s+|nor\s+)(?:(?:the|a|an|your|their|any)\s+)?)?"
+    rf"{_REG_TERM}\b|"
+    rf"\b(?:omit|exclude|remove|leave\s+off)\s+"
+    rf"(?:(?:the|a|an|your|their|any)\s+)?"
+    rf"(?:(?:student\s+)?name\s*(?:,\s*|or\s+|and\s+|nor\s+)(?:(?:the|a|an|your|their|any)\s+)?)?"
+    rf"{_REG_TERM}\b|"
+    rf"\b(?:no|without|not|neither)\s+"
+    rf"(?:(?:the|a|an|your|their|any)\s+)?"
+    rf"(?:(?:student\s+)?name\s+(?:or|and|nor)\s+(?:(?:the|a|an|your|their|any)\s+)?)?"
+    rf"{_REG_TERM}\b|"
+    rf"\b{_REG_TERM}\s+(?:does not|must not|should not|is not|stays off)\b|"
+    rf"\bleave\s+(?:(?:the|a|your|their)\s+)?{_REG_TERM}\s+off\b"
+    rf")"
+)
 _TITLE_HEADING = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*:?\s*$"
 )
@@ -315,8 +335,7 @@ def _registration_asked(labels: str) -> bool:
     for sentence in re.split(r"[\n.!?]+", labels):
         if _REG_ASK.search(sentence) is None:
             continue
-        remainder = _REG_ASK.sub(" ", sentence)
-        if _REG_NEG.search(remainder):
+        if _REG_NEG.search(sentence):
             continue
         return True
     return False
@@ -409,7 +428,7 @@ def _phrase_items(ask: str) -> list[str]:
             sentence = re.sub(r"\s+", " ", sentence).strip()
             if not sentence or _NAME_OFF.search(sentence) or _NEG_START.search(sentence):
                 continue
-            if _REG_ASK.search(sentence) and _REG_NEG.search(_REG_ASK.sub(" ", sentence)):
+            if _REG_ASK.search(sentence) and _REG_NEG.search(sentence):
                 continue
             if _FIELD_CUE.search(sentence) and _FIELD_CUE_WORTH.search(sentence):
                 sentence = _FIELD_CUE.sub("", sentence, count=1).strip()
@@ -1259,8 +1278,6 @@ def missing_cover_fields(
     missing: list[str] = []
     if spec.get("registration") and not resolved.registration_number:
         missing.append("registration number")
-    if spec.get("name") == "required" and not resolved.student_name:
-        missing.append("name")
     if "module_title" in resolved.fields and not resolved.module_title:
         missing.append("module title")
     if "module_code" in resolved.fields and not resolved.module_code:

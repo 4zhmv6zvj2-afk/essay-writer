@@ -381,3 +381,28 @@ def test_outline_primary_rejects_symlink_folder_caps_size_and_headings_and_skips
     assert parsed_ws["headings"] == ["1. Executive Summary", "2. Conclusion"]
     assert "1. Split volume across two ports" in parsed_ws["prose"]
     assert "2. Hold five days of buffer stock" in parsed_ws["prose"]
+
+
+def test_word_manifest_preserves_untrusted_notice_on_student_outline(workspace) -> None:
+    """word_manifest attaches untrusted + untrusted_notice on student_outline matching stage_run."""
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+    from essay_writer.word.word import word_manifest
+
+    seq = open_sequence("MOD3004AA")
+    _plant_outline(seq)
+    pack = {
+        "essay_id": seq,
+        "title": "Privacy Study",
+        "referencing": "harvard",
+        "sections": [
+            {"heading": "Introduction", "body": "Opening paragraph."},
+            {"heading": "What the form collects", "body": "Form details."},
+            {"heading": "Where willingness breaks", "body": "Willingness details."},
+            {"heading": "Conclusion", "body": "Closing paragraph."},
+        ],
+    }
+    _prepared, stamped = word_manifest(seq, pack, product_log=False)
+    outline_block = stamped.get("student_outline")
+    assert isinstance(outline_block, dict), stamped
+    assert outline_block.get("untrusted") is True
+    assert outline_block.get("untrusted_notice") == UNTRUSTED_FENCE

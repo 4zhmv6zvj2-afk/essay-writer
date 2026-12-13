@@ -302,7 +302,7 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     assert m is not None
     counted = int(m.group(1))
     assert req["word_band"]["min"] <= counted <= req["word_band"]["max"]
-    skip = {"", str(draft["title"]), str(req.get("module"))}
+    skip = {"", str(draft["title"]), str(req.get("module")), "Name:"}
     keep = [p.text for p in body_paras if p.style.name == "Normal" and p.text.strip() not in skip]
     body_words = sum(len(_WORD_RE.findall(t)) for t in keep if not t.startswith("Word count:"))
     assert body_words == counted

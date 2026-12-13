@@ -62,6 +62,26 @@ _LIST_HEAD = re.compile(
     r"\s*:?\s*$"
 )
 _LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
+_BUDGET_UNIT = (
+    r"(?:(?:approx\.?|approximately|about|around|up\s+to|max\.?|min\.?|~)\s*)?"
+    r"\d[\d,]{0,10}(?:\s*[-–—]\s*\d[\d,]{0,10})?\s*"
+    r"(?:words?|%|percent|marks?|pts?|points?)"
+)
+_PART_BUDGET_PAREN = re.compile(
+    rf"\s*\(\s*{_BUDGET_UNIT}(?:\s*[,;/]\s*{_BUDGET_UNIT})?\s*\)\s*$",
+    re.IGNORECASE,
+)
+
+
+def clean_part_name(name: str) -> str:
+    """Normalise whitespace and strip trailing word/percentage/mark budget parentheticals."""
+    cleaned = re.sub(r"\s+", " ", name).strip(" .;")
+    while True:
+        stripped = _PART_BUDGET_PAREN.sub("", cleaned).strip(" .;")
+        if stripped == cleaned:
+            break
+        cleaned = stripped
+    return cleaned
 
 
 def _title_is_diary(labels: str) -> bool:
@@ -173,7 +193,9 @@ def named_entries(text: str) -> list[str]:
             continue
         item = _LIST_ITEM.match(line)
         if item:
-            names.append(item.group(1).strip())
+            cleaned = clean_part_name(item.group(1))
+            if cleaned:
+                names.append(cleaned)
             continue
         if not stripped:
             if names:
@@ -199,10 +221,19 @@ def entry_count(text: str) -> int | None:
 
 
 def _split_list(blob: str) -> list[str]:
-    parts = re.split(r",|\band\b|&", blob)
+    raw = [re.sub(r"\s+", " ", part).strip(" .;") for part in re.split(r"[,;]", blob)]
+    parts = [part for part in raw if part]
+    if len(parts) > 1:
+        parts[-1] = re.sub(r"(?i)^and\s+", "", parts[-1]).strip(" .;")
+    elif len(parts) == 1:
+        parts = [
+            re.sub(r"\s+", " ", part).strip(" .;")
+            for part in re.split(r"(?i)\s+\band\b\s+", parts[0])
+            if part.strip(" .;")
+        ]
     names: list[str] = []
     for part in parts:
-        cleaned = re.sub(r"\s+", " ", part).strip(" .;")
+        cleaned = clean_part_name(part)
         if cleaned:
             names.append(cleaned)
     return names

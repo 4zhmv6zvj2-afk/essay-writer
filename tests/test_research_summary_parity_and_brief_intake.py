@@ -1077,3 +1077,133 @@ def test_every_intake_refusal_includes_plain_english_next():
 
     assert len(refuse_calls) >= 20
     assert missing_next == [], f"refuse() calls in intake.py missing next=: {missing_next}"
+
+
+def test_intake_classifies_diary_briefs_and_keeps_unrelated_diary_notes_as_supporting(workspace):
+    loose = workspace / "loose"
+    loose.mkdir(parents=True, exist_ok=True)
+
+    # 1. diary_brief.pdf classifies as brief even with minimal body prose (filename context token).
+    _write_pdf(
+        loose,
+        "diary_brief.pdf",
+        ["Reflect on four studio workshops using theory and evidence.\n"],
+    )
+    pdf_prev = essay_intake("diary_brief.pdf", "preview", "DIA7020")
+    assert pdf_prev["ok"] is True, pdf_prev
+    assert pdf_prev["kind"] == "brief", pdf_prev
+
+    # 2. reflective_diary.md containing a diary assignment brief classifies as brief.
+    (loose / "reflective_diary.md").write_text(
+        "Assignment title: Individual reflective diary\n"
+        "Aim: Understand sustainability in practice by reflecting on your own decisions.\n"
+        "Assignment task: Write four entries analysing one decision per entry with theory.\n",
+        encoding="utf-8",
+    )
+    md_prev = essay_intake("reflective_diary.md", "preview", "DIA7021")
+    assert md_prev["ok"] is True, md_prev
+    assert md_prev["kind"] == "brief", md_prev
+
+    # 3. Negative guard: unrelated supporting diary/reflection notes stay supporting.
+    (loose / "diary_notes.md").write_text(
+        "# Diary Notes\n\nToday I observed the seminar discussion and wrote down three takeaways.\n",
+        encoding="utf-8",
+    )
+    (loose / "reflection_jottings.md").write_text(
+        "Aim: capture quick thoughts after the lecture.\nNo rubric or assignment headings here.\n",
+        encoding="utf-8",
+    )
+    for note_name in ("diary_notes.md", "reflection_jottings.md"):
+        note_prev = essay_intake(note_name, "preview", "DIA7022")
+        assert note_prev["ok"] is True, (note_name, note_prev)
+        assert note_prev["kind"] == "supporting", (note_name, note_prev)
+
+
+def test_intake_brief_next_survives_hide_curtain_and_hashes_existing_brief_in_fingerprint(
+    workspace,
+):
+    from essay_writer.tool_reply import hide_curtain
+
+    module = "CUR7010"
+    loose = workspace / "loose"
+    loose.mkdir(parents=True, exist_ok=True)
+    brief_body = (
+        f"Module code: {module}\n"
+        "Genre: essay\n"
+        "Question: How do port investments shape corridor resilience?\n"
+        "Word count: 2,000 words.\n"
+    )
+    (loose / f"{module}-assignment-brief.md").write_text(brief_body, encoding="utf-8")
+
+    # 1. Both preview and save next strings must survive hide_curtain() untouched.
+    prev = essay_intake(f"{module}-assignment-brief.md", "preview", module)
+    assert prev["ok"] is True, prev
+    assert prev["kind"] == "brief"
+    assert hide_curtain(prev["next"]) == prev["next"], prev["next"]
+    assert "Essay-writer/" not in prev["next"]
+
+    saved = essay_intake(f"{module}-assignment-brief.md", "save", module)
+    assert saved["ok"] is True, saved
+    assert hide_curtain(saved["next"]) == saved["next"], saved["next"]
+    assert "Essay-writer/" not in saved["next"]
+
+    # 2. Replacing an existing brief.md must invalidate preview if brief.md changes before Confirm.
+    brief_path = essay_dir(module) / "brief.md"
+    assert brief_path.is_file()
+    (loose / "brief.md").write_text(
+        f"Module code: {module}\nGenre: essay\nQuestion: Replacement question?\n",
+        encoding="utf-8",
+    )
+    rep_prev = essay_intake("brief.md", "preview", module)
+    assert rep_prev["ok"] is True, rep_prev
+    assert rep_prev["kind"] == "brief"
+
+    # Modify the existing brief.md between Preview and Confirm.
+    modified = f"Module code: {module}\nGenre: essay\nQuestion: Edited mid-confirm!\n"
+    brief_path.write_text(modified, encoding="utf-8")
+
+    stale = essay_intake("brief.md", "save", module)
+    assert stale["ok"] is False, stale
+    assert stale["refused"] == "preview"
+    assert brief_path.read_text(encoding="utf-8") == modified
+
+
+def test_intake_rejects_symlinked_loose_dir_and_skips_dangling_symlinks(workspace, tmp_path):
+    from essay_writer.workspace.intake import (
+        _photo_pair,
+        _unique,
+        essay_unassigned_collect,
+    )
+
+    # 1. _unique and _photo_pair must skip dangling symlinks.
+    target_dir = uploads_dir("SYM7010")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dangling_target = tmp_path / "does-not-exist-secret.txt"
+    (target_dir / "notes.md").symlink_to(dangling_target)
+    assert _unique(target_dir, "notes.md") == target_dir / "notes-2.md"
+
+    (target_dir / "scan.png.txt").symlink_to(dangling_target)
+    img_dest, txt_dest = _photo_pair(target_dir, "scan.png")
+    assert img_dest == target_dir / "scan-2.png"
+    assert txt_dest == target_dir / "scan-2.png.txt"
+
+    # 2. Symlinked loose/ holding dir must be refused by essay_intake and essay_unassigned_collect.
+    real_outside = tmp_path / "outside-loose"
+    real_outside.mkdir()
+    (real_outside / "note.md").write_text("Outside note\n", encoding="utf-8")
+    loose = workspace / "loose"
+    if loose.exists():
+        import shutil
+
+        shutil.rmtree(loose)
+    loose.symlink_to(real_outside)
+
+    intake_ref = essay_intake("note.md", "preview", "SYM7010")
+    assert intake_ref["ok"] is False, intake_ref
+    assert intake_ref["refused"] == "intake"
+    assert intake_ref["wrote"] is False
+
+    collect_ref = essay_unassigned_collect("preview")
+    assert collect_ref["ok"] is False, collect_ref
+    assert collect_ref["refused"] == "intake"
+    assert collect_ref["wrote"] is False

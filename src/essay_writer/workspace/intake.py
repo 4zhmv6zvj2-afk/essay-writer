@@ -145,7 +145,7 @@ def _is_readme(name: str) -> bool:
 def _loose_files() -> list[Path]:
     found: list[Path] = []
     for root in (uploads_root(), workspace_root() / "Essay-writer"):
-        if not root.is_dir():
+        if root.is_symlink() or not root.is_dir():
             continue
         for child in sorted(root.iterdir(), key=lambda item: item.name):
             if (
@@ -166,7 +166,14 @@ def essay_unassigned_collect(step: str | None = None) -> dict[str, Any]:
     if phase:
         return phase
 
-    blocked = guard_write_door(unassigned_dir())
+    holding = unassigned_dir()
+    if holding.is_symlink():
+        return refuse(
+            "intake",
+            "The loose/ folder cannot be a link.",
+            next="Replace loose/ with a normal folder inside your workspace, then try again.",
+        )
+    blocked = guard_write_door(holding)
     if blocked:
         return blocked
     loose = _loose_files()
@@ -212,14 +219,14 @@ def essay_unassigned_collect(step: str | None = None) -> dict[str, Any]:
 
 def _unique(folder: Path, name: str) -> Path:
     candidate = folder / name
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
     stem = Path(name).stem
     suffix = Path(name).suffix
     index = 2
     while True:
         candidate = folder / f"{stem}-{index}{suffix}"
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
         index += 1
 
@@ -264,6 +271,8 @@ _BRIEF_CONTEXT_TOKENS = frozenset(
         "module",
         "essay",
         "report",
+        "diary",
+        "journal",
         "dissertation",
         "project",
         "task",
@@ -280,17 +289,17 @@ _BRIEF_HEADER_RE = re.compile(
     r"(?:assignment|assessment|coursework|module)\s+brief"
     r"|module\s+(?:code|title)\s*(?::|\t| {2,})"
     r"|module\s*:\s*[A-Z]{2,6}\d{3,4}"
-    r"|(?:assessment|assignment)(?:\s+type)?\s*(?::|\t| {2,})"
-    r"|^\s*(?:genre|format)\s*:\s*(?:essay|report|reflective\s+diary)\b"
+    r"|(?:assessment|assignment)(?:\s+type|\s+title)?\s*(?::|\t| {2,})"
+    r"|^\s*(?:genre|format)\s*:\s*(?:essay|report|diary|reflective\s+diary|learning\s+diary|reflective\s+journal)\b"
     r")"
 )
 _BRIEF_QUESTION_RE = re.compile(
     r"(?im)(?:"
-    r"^\s*(?:assignment|essay|report)\s+(?:question|task|ask)\s*:"
-    r"|^\s*(?:question|task)\s*:\s*\S"
-    r"|^\s*(?:question|task)\s*:\s*$"
+    r"^\s*(?:assignment|essay|report|diary)\s+(?:question|task|ask)\s*:"
+    r"|^\s*(?:question|task|aim)\s*:\s*\S"
+    r"|^\s*(?:question|task|aim)\s*:\s*$"
     r"|^#{1,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
-    r"assignment\s+task|question|task)\s*:?\s*$"
+    r"diary\s+task|assignment\s+task|question|task|aim)\s*:?\s*$"
     r")"
 )
 _BRIEF_WORD_SUBMISSION_RE = re.compile(
@@ -1001,7 +1010,12 @@ def _photo_pair(folder: Path, name: str) -> tuple[Path, Path]:
     """Image and sidecar names that are both free. The sidecar is image name + .txt."""
     candidate = folder / name
     text = photo_words_path(candidate)
-    if not candidate.exists() and not text.exists():
+    if (
+        not candidate.exists()
+        and not candidate.is_symlink()
+        and not text.exists()
+        and not text.is_symlink()
+    ):
         return candidate, text
     stem = Path(name).stem
     suffix = Path(name).suffix
@@ -1009,7 +1023,12 @@ def _photo_pair(folder: Path, name: str) -> tuple[Path, Path]:
     while True:
         candidate = folder / f"{stem}-{index}{suffix}"
         text = photo_words_path(candidate)
-        if not candidate.exists() and not text.exists():
+        if (
+            not candidate.exists()
+            and not candidate.is_symlink()
+            and not text.exists()
+            and not text.is_symlink()
+        ):
             return candidate, text
         index += 1
 
@@ -1018,14 +1037,15 @@ def _place_photo(module: str, path: Path, text: str) -> tuple[Path, Path]:
     folder = uploads_dir(module)
     folder.mkdir(parents=True, exist_ok=True)
     dest, text_path = _photo_pair(folder, path.name)
-    temporary = text_path.with_name(text_path.name + ".tmp")
-    temporary.write_text(text + "\n", encoding="utf-8")
+    shutil.move(str(path), str(dest))
     try:
-        shutil.move(str(path), str(dest))
+        replace_text(text_path, text + "\n")
     except OSError:
-        temporary.unlink(missing_ok=True)
+        try:
+            shutil.move(str(dest), str(path))
+        except OSError:
+            pass
         raise
-    temporary.replace(text_path)
     return dest, text_path
 
 
@@ -1052,6 +1072,8 @@ def _file_photo(
             "This is a photo, not a Word draft. Name the module and I'll file the words for every sequence.",
             next="Name the module to file this photo on, without starting a new module or rolling forward a Word draft.",
         )
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+
     if module is None:
         if confirm_phase == SAVE:
             return refuse(
@@ -1066,6 +1088,8 @@ def _file_photo(
         body["prompt"] = prepared["prompt"]
         body["show_image"] = prepared["show_image"]
         body["source"] = prepared["source"]
+        body["untrusted"] = True
+        body["untrusted_notice"] = UNTRUSTED_FENCE
         body["next"] = say(
             "I can't tell which module this photo belongs to. "
             "Here are the modules. Name one and I'll read the photo and file the words there."
@@ -1117,6 +1141,8 @@ def _file_photo(
             "bytes": prepared["bytes"],
             "sequence_pick": False,
             "research_started": False,
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
             "next": say(
                 f"I'll read the words in this photo and show them before filing them with {module}. "
                 "Nothing is written yet."
@@ -1146,6 +1172,8 @@ def _file_photo(
         "module": module,
         "needs_reading": False,
         "reading": text,
+        "untrusted": True,
+        "untrusted_notice": UNTRUSTED_FENCE,
         "step": confirm_phase,
         "wrote": False,
         "stored": False,
@@ -1212,7 +1240,14 @@ def essay_intake(
         return phase
     confirm_phase = step if isinstance(step, str) else ""
 
-    targets = [unassigned_dir()]
+    holding = unassigned_dir()
+    if holding.is_symlink():
+        return refuse(
+            "intake",
+            "The loose/ folder cannot be a link.",
+            next="Replace loose/ with a normal folder inside your workspace, then try again.",
+        )
+    targets = [holding]
     if isinstance(module, str) and module.strip() and essay_id_error(module) is None:
         targets.append(uploads_dir(module))
         targets.append(essay_dir(module))
@@ -1405,8 +1440,7 @@ def _file_named(
     if next_text is None:
         if kind == "brief":
             next_text = (
-                f"I'll file this as the brief for {module} at "
-                f"Essay-writer/{module}/{brief_target}. "
+                f"I'll file this as the brief for {module}. "
                 "Say yes and I'll move it. Nothing is written until then."
             )
         elif kind == "supporting":
@@ -1451,7 +1485,22 @@ def _file_named(
     }
     if kind == "brief":
         fingerprint["brief_target"] = brief_target
-        fingerprint["has_brief"] = _has_module_brief(module)
+        module_folder = essay_dir(module)
+        target_brief = module_folder / str(brief_target)
+        fingerprint["brief_sha256"] = (
+            file_sha256(target_brief)
+            if target_brief.is_file() and not target_brief.is_symlink()
+            else ("symlink" if target_brief.is_symlink() else None)
+        )
+        fingerprint["existing_briefs"] = {
+            name: (
+                "symlink"
+                if (module_folder / name).is_symlink()
+                else file_sha256(module_folder / name)
+            )
+            for name in sorted(BRIEF_NAMES)
+            if (module_folder / name).is_symlink() or (module_folder / name).is_file()
+        }
     body = _draft_body(
         path,
         module,
@@ -1511,6 +1560,12 @@ def _file_named(
                 elif dest.resolve() != path.resolve():
                     path.unlink()
             else:
+                if dest.is_symlink():
+                    return refuse(
+                        "intake",
+                        "The brief target cannot be a link.",
+                        next="Remove the link inside the module folder, then try again.",
+                    )
                 if dest.exists() and dest.resolve() != path.resolve():
                     dest.unlink()
                 if dest.resolve() != path.resolve():
@@ -1520,11 +1575,7 @@ def _file_named(
             from essay_writer.research.databases import remember_databases
 
             body["databases"] = remember_databases(module)
-            body["next"] = say(
-                f"I've filed the brief on {module} at Essay-writer/{module}/{dest.name}."
-                if not exact_brief
-                else f"I've filed the brief on {module}."
-            )
+            body["next"] = say(f"I've filed the brief on {module}.")
         else:
             dest_dir = uploads_dir(module)
             dest_dir.mkdir(parents=True, exist_ok=True)

@@ -51,11 +51,20 @@ def _brief_path(module: str) -> Path | None:
 
 def _genre(pack: dict[str, Any]) -> str | None:
     raw = pack.get("genre")
-    if isinstance(raw, str) and raw.strip().casefold() in {"essay", "report"}:
-        return raw.strip().casefold()
+    if isinstance(raw, str):
+        folded_raw = raw.strip().casefold()
+        if folded_raw in {"essay", "report", "diary"}:
+            return folded_raw
+        if folded_raw in {"reflective diary", "learning diary", "reflective journal"}:
+            return "diary"
     assessment = pack.get("assessment")
     if isinstance(assessment, str):
         folded = assessment.casefold()
+        if any(
+            token in folded
+            for token in ("reflective diary", "learning diary", "reflective journal")
+        ) or re.search(r"\bdiary\b", folded):
+            return "diary"
         if "report" in folded:
             return "report"
         if "essay" in folded:
