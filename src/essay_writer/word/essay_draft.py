@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import os
+import posixpath
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -615,11 +616,46 @@ def _entries(
     return entries
 
 
+def _norm_source_id(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip().casefold()
+
+
+def _norm_source_locator(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    norm = posixpath.normpath(value.strip().replace("\\", "/")).lstrip("/")
+    if norm in {"", "."}:
+        return ""
+    return norm.casefold()
+
+
+def _merge_source_records(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Overlay non-empty fields from incoming onto existing without mutating either."""
+    merged = dict(existing)
+    for key, value in incoming.items():
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            if key not in merged:
+                merged[key] = value
+            continue
+        if isinstance(value, (list, dict)) and not value:
+            if key not in merged:
+                merged[key] = value
+            continue
+        merged[key] = value
+    return merged
+
+
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
     from essay_writer.research.saved_sources import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
+    by_id: dict[str, int] = {}
+    by_locator: dict[str, int] = {}
     research = load_state(essay_id).get("research") or {}
     if isinstance(research, dict):
         for depth in ("summary", "full"):
@@ -630,8 +666,26 @@ def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
             if not isinstance(sources, list):
                 continue
             for item in sources:
-                if isinstance(item, dict) and item.get("id"):
-                    found.append(item)
+                if not isinstance(item, dict):
+                    continue
+                id_key = _norm_source_id(item.get("id"))
+                if not id_key:
+                    continue
+                loc_key = _norm_source_locator(item.get("locator"))
+                match_idx = by_id.get(id_key)
+                if match_idx is None and loc_key:
+                    match_idx = by_locator.get(loc_key)
+                if match_idx is None:
+                    match_idx = len(found)
+                    found.append(dict(item))
+                else:
+                    found[match_idx] = _merge_source_records(found[match_idx], item)
+                by_id[id_key] = match_idx
+                if loc_key:
+                    by_locator[loc_key] = match_idx
+                merged_loc = _norm_source_locator(found[match_idx].get("locator"))
+                if merged_loc:
+                    by_locator.setdefault(merged_loc, match_idx)
     if found:
         return found
     for paper in load_download_state(essay_id).get("papers") or []:
