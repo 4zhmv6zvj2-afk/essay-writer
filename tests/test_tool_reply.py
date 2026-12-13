@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from helpers import open_sequence, plant_saved_draft
 from mcp.server.mcpserver.utilities.types import Image
 
 from essay_writer.server import build_review_server, build_server, mount_handler
 from essay_writer.tool_reply import (
+    _CURTAIN_FALLBACK,
     REFUSAL_NEXT_FALLBACK,
     ensure_refusal_next,
+    hide_curtain,
     invoke_tool,
     mount_tool,
 )
+from essay_writer.workspace.confirm import PERSON_BLOCK
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import DamagedState
 
@@ -140,3 +144,65 @@ def test_writer_mode_layers_intake_image_outside_shaped_dict(workspace: Path) ->
     # build_server mounts all writer doors through tool_reply cleanly.
     server = build_server()
     assert "essay_intake" in server._tool_manager._tools
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PERSON_BLOCK,
+        f"The first Word file is waiting on the reviewer. {PERSON_BLOCK}",
+        "The writer can revise this draft before saving.",
+        "Only the reviewer can clear this step.",
+        "A researcher reported this finding in 2022.",
+    ],
+)
+def test_hide_curtain_preserves_lowercase_role_prose(text: str) -> None:
+    assert hide_curtain(text) == text
+
+
+def test_writer_refusal_carrying_person_block_is_not_swallowed(workspace: Path) -> None:
+    del workspace
+    expected_next = f"The first Word file is waiting on the reviewer. {PERSON_BLOCK}"
+
+    def blocked_review() -> dict[str, object]:
+        return {
+            "ok": False,
+            "refused": "person-only",
+            "reason": PERSON_BLOCK,
+            "next": expected_next,
+        }
+
+    reply = invoke_tool("essay_test", blocked_review, {}, mode="writer")
+    assert reply["ok"] is False
+    assert reply["reason"] == PERSON_BLOCK
+    assert reply["next"] == expected_next
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The Researcher is checking sources.",
+        "The Writer saved the draft.",
+        "The Reviewer returned a verdict.",
+        "Waiting on EQR before Word.",
+        "Waiting on eqr before Word.",
+        "Waiting on Eqr before Word.",
+        "The mid-office process finished.",
+        "The front-office sent a card.",
+        "See cli-prompt for details.",
+        "Check agent-cli.log for the trace.",
+        "Saved under 5-draft-scratch.",
+        "Progress written to status-run.txt.",
+        "launching cursor cli now.",
+        "Use cursor cli to continue.",
+        "Run agent --model grok-4.7.",
+        "Pass --model to override.",
+        "Payload mid_office_launch attached.",
+        "Check Essay-writer/MOD1004AA.",
+        "Saved in uploads/brief.pdf.",
+        "Updated tracking/state.json.",
+        "Found in sequences/MOD1004AA.",
+    ],
+)
+def test_hide_curtain_masks_title_case_roles_and_machinery(text: str) -> None:
+    assert hide_curtain(text) == _CURTAIN_FALLBACK
