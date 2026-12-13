@@ -1374,6 +1374,14 @@ def _build_stage_body(
     if isinstance(extended, dict):
         return extended
     answers, edited, web_check, real_bib = extended
+    if (
+        stage == "7"
+        and isinstance(answers, str)
+        and (answers_mean_no_change(answers) or answers_mean_skip(answers))
+        and isinstance(edited, str)
+        and web_check is not None
+    ):
+        fingerprint["stage7_no_change_confirm"] = True
     resolved_args = replace(args, answers=answers, edited=edited, webCheck=web_check)
     return StageContext(
         args=resolved_args,
@@ -2330,9 +2338,17 @@ def _hydrated_confirm_state(
     )
 
 
-def _is_stage7_no_change_card(card_record: dict[str, Any] | None) -> bool:
-    """True when the matched Stage 7 draft card is already the no-change Confirm preview."""
+def _matches_existing_stage7_no_change_card(
+    card_record: dict[str, Any] | None,
+    *,
+    probe: str,
+    answer_text: str,
+) -> bool:
+    """True when the matched Stage 7 card is already the explicit no-change Confirm preview for this reply."""
     if not isinstance(card_record, dict):
+        return False
+    fp = card_record.get("fingerprint")
+    if not isinstance(fp, dict) or fp.get("stage7_no_change_confirm") is not True:
         return False
     payload = card_record.get("payload")
     if not isinstance(payload, dict) or payload.get("stage") != "7":
@@ -2340,11 +2356,19 @@ def _is_stage7_no_change_card(card_record: dict[str, Any] | None) -> bool:
     card_answers = payload.get("answers")
     if not isinstance(card_answers, str):
         return False
-    return (
+    if not (
         (answers_mean_no_change(card_answers) or answers_mean_skip(card_answers))
         and isinstance(payload.get("edited"), str)
         and payload.get("webCheck") is not None
-    )
+    ):
+        return False
+    norm_card = card_answers.strip().casefold()
+    probe_is_no_change = answers_mean_no_change(probe) or answers_mean_skip(probe)
+    if not probe_is_no_change:
+        return True
+    if probe.strip().casefold() == norm_card:
+        return True
+    return bool(answer_text.strip() and answer_text.strip().casefold() == norm_card)
 
 
 def _confirm_path(
@@ -2385,7 +2409,11 @@ def _confirm_path(
     card_matches = args.cardAction == CARD_CONFIRM and card_record is not None
     probe = look if isinstance(look, str) else ""
     answer_text = args.answers if isinstance(args.answers, str) else ""
-    already_no_change_card = card_matches and _is_stage7_no_change_card(card_record)
+    already_no_change_card = card_matches and _matches_existing_stage7_no_change_card(
+        card_record,
+        probe=probe,
+        answer_text=answer_text,
+    )
     # "All fine" or "skip" is the answer. A waiting questions card copied into that same call
     # does not save, whereas confirming an already-opened no-change Confirm card saves and advances.
     stage7_no_change = (

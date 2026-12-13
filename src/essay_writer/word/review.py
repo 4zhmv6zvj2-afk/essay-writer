@@ -1682,7 +1682,7 @@ def _check_stage6_question_gate(
     if not answers_assignment_question(essay_id, judged):
         return refuse(
             "review",
-            "This draft does not yet answer the assignment question. Nothing was recorded.",
+            "Only a draft that answers the assignment question can pass this check. Nothing was recorded.",
             next="Revise the draft so it directly answers the assignment question, then run the independent review again.",
         )
     return None

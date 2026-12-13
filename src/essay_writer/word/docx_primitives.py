@@ -157,7 +157,23 @@ def read_docx_bytes_bounded(path: Path) -> bytes:
 
 def _read_docx_bytes(path: Path) -> bytes:
     """Read a Word document file once into bounded bytes."""
-    return read_docx_bytes_bounded(path)
+    if path.is_symlink():
+        raise ValueError("Word document must not be a symlink.")
+    if path.stat().st_size > MAX_DOCX_FILE_BYTES:
+        raise ValueError("Word document exceeds size limit.")
+    chunks: list[bytes] = []
+    total = 0
+    limit = MAX_DOCX_FILE_BYTES + 1
+    with path.open("rb") as handle:
+        while total < limit:
+            chunk = handle.read(min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+    if total > MAX_DOCX_FILE_BYTES:
+        raise ValueError("Word document exceeds size limit.")
+    return b"".join(chunks)
 
 
 def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:

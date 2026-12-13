@@ -297,7 +297,7 @@ def test_live_stage6_review_preview_not_swallowed_and_refusals_and_state_lock(
     assert stage6_refusal["ok"] is False
     assert (
         stage6_refusal["reason"]
-        == "This draft does not yet answer the assignment question. Nothing was recorded."
+        == "Only a draft that answers the assignment question can pass this check. Nothing was recorded."
     )
     assert (
         stage6_refusal["next"]
