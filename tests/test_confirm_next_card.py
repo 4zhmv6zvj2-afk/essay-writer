@@ -460,7 +460,12 @@ STAGE1_NEXT = "Start Analyse the task in this chat."
 def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
     draft = mount_handler("essay_version_new")(module=module, step="preview", parent=parent)
     assert draft["ok"] is True, draft
-    opened = mount_handler("essay_version_new")(module=module, step="save", parent=parent)
+    opened = mount_handler("essay_version_new")(
+        module=module,
+        step="save",
+        parent=parent,
+        previewFingerprint=draft["previewFingerprint"],
+    )
     assert opened["ok"] is True, opened
     return opened
 

@@ -71,7 +71,12 @@ def open_sequence(shell: FakeShell, module: str = MODULE) -> str:
     draft = shell.call("essay_version_new", module=module, step="preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = shell.call("essay_version_new", module=MODULE, step="save")
+    opened = shell.call(
+        "essay_version_new",
+        module=MODULE,
+        step="save",
+        previewFingerprint=draft["previewFingerprint"],
+    )
     if opened.get("ok") is not True:
         raise AssertionError(opened)
     seq = opened.get("version_id")

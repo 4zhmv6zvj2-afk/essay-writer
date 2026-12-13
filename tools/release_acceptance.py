@@ -266,7 +266,9 @@ def open_sequence() -> str:
     draft = essay_sequence_new("MOD1004AA", "preview")
     if draft.get("ok") is not True:
         fail(f"sequence preview failed: {draft}")
-    opened = essay_sequence_new("MOD1004AA", "save")
+    opened = essay_sequence_new(
+        "MOD1004AA", "save", previewFingerprint=draft.get("previewFingerprint")
+    )
     if opened.get("ok") is not True:
         fail(f"sequence save failed: {opened}")
     return str(opened["essay_id"])

@@ -352,6 +352,13 @@ def _next_text(
             "annotation.docx and download-list.docx are written from the files already saved. "
             "Fetch the missing ones from the university library."
         )
+    if stopped and reason == "budget":
+        return (
+            "This download run reached its size limit, so the remaining files were held back. "
+            f"Saved PDFs: {saved}. Still missing: {listed}. "
+            "annotation.docx and download-list.docx are written from the files already saved. "
+            "Fetch the missing ones from the university library or download the remaining files in a new run."
+        )
     if failures:
         return (
             f"Some files were not saved and are not papers. Still missing: {listed}. "
@@ -550,6 +557,7 @@ def _run_work_loop(
     attempts: dict[str, int],
     paper_urls: set[str],
     fetched: list[str],
+    skipped: list[DownloadCandidate],
     moment: datetime,
     now: datetime | None,
 ) -> None:
@@ -565,7 +573,8 @@ def _run_work_loop(
     }
     workers = max(1, min(int(MAX_DOWNLOAD_WORKERS), len(fetchable_hosts)))
     if workers <= 1:
-        for candidate in work:
+        next_idx = 0
+        while next_idx < len(work):
             if (
                 now is None
                 and live_mark is not None
@@ -574,13 +583,17 @@ def _run_work_loop(
                 state["stopped"] = True
                 state["stop_reason"] = "idle"
                 break
+            candidate = work[next_idx]
             url = candidate["url"]
-            seen.add(url)
             if url in paper_urls:
+                seen.add(url)
+                next_idx += 1
                 continue
             if attempts.get(url, 0) >= MAX_ATTEMPTS:
+                seen.add(url)
                 state["stopped"] = True
                 state["stop_reason"] = "retries"
+                next_idx += 1
                 continue
             bucket, body = _fetch_bucket(url, getter)
             run_bytes, live_mark, should_break = _commit_candidate(
@@ -597,8 +610,14 @@ def _run_work_loop(
                 now=now,
                 live_mark=live_mark,
             )
+            if state.get("stop_reason") == "budget":
+                break
+            seen.add(url)
+            next_idx += 1
             if should_break:
                 break
+        if next_idx < len(work):
+            skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
         return
 
     bound_root = bound_workspace_root()
@@ -640,7 +659,6 @@ def _run_work_loop(
                 next_idx += 1
                 continue
             if not _http_url(url):
-                seen.add(url)
                 run_bytes, live_mark, should_break = _commit_candidate(
                     essay_id,
                     candidate,
@@ -655,6 +673,10 @@ def _run_work_loop(
                     now=now,
                     live_mark=live_mark,
                 )
+                if state.get("stop_reason") == "budget":
+                    stopped_loop = True
+                    return
+                seen.add(url)
                 next_idx += 1
                 if should_break:
                     stopped_loop = True
@@ -664,7 +686,6 @@ def _run_work_loop(
                 return
             bucket, body = results.pop(next_idx)
             buffered_bytes -= len(body)
-            seen.add(url)
             run_bytes, live_mark, should_break = _commit_candidate(
                 essay_id,
                 candidate,
@@ -679,6 +700,10 @@ def _run_work_loop(
                 now=now,
                 live_mark=live_mark,
             )
+            if state.get("stop_reason") == "budget":
+                stopped_loop = True
+                return
+            seen.add(url)
             next_idx += 1
             if should_break:
                 stopped_loop = True
@@ -738,6 +763,8 @@ def _run_work_loop(
         finally:
             for future in in_flight:
                 future.cancel()
+    if next_idx < len(work):
+        skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
 
 
 def run_downloads(
@@ -803,6 +830,7 @@ def run_downloads(
             attempts=attempts,
             paper_urls=paper_urls,
             fetched=fetched,
+            skipped=skipped,
             moment=moment,
             now=now,
         )
@@ -846,6 +874,7 @@ def run_downloads(
         attempts=url_attempts,
         paper_urls=paper_urls,
         fetched=fetched,
+        skipped=skipped,
         moment=moment,
         now=now,
     )

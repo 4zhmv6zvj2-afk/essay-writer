@@ -82,7 +82,9 @@ def _state(module: str, number: int, *, topic: str = "ports") -> None:
 def _open(module: str, parent: str | None = None) -> dict:
     draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save", parent)
+    opened = essay_sequence_new(
+        module, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     return opened
 
@@ -570,3 +572,17 @@ def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace
     assert not hasattr(new_version, "_valid_record")
     assert not hasattr(new_version, "_same_paper")
     assert "_write_record" not in inspect.getsource(stage_state)
+
+
+def test_choose_paper_with_no_saved_papers_names_actionable_next_step(workspace):
+    from essay_writer.workspace.new_version import choose_paper
+
+    opened = _open(MODULE)
+    seq = opened["version_id"]
+    refused = choose_paper(seq, {"paper": KEEPER_DOI, "choice": "keep"})
+    assert refused["ok"] is False
+    assert refused["refused"] == "papers"
+    assert (
+        refused["next"]
+        == "Gather or upload sources first, or continue without choosing papers to keep, drop, or replace."
+    )

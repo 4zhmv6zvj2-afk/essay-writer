@@ -9,7 +9,12 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from essay_writer.citations.cite_open import PDFIUM_LOCK, cached_pdf_text_path, read_gathered_text
+from essay_writer.citations.cite_open import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+    PDFIUM_LOCK,
+    cached_pdf_text_path,
+    read_gathered_text,
+)
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
@@ -37,7 +42,6 @@ MIN_PAGE_IMAGE_DPI = 72
 MAX_PAGE_IMAGE_DPI = 300
 MAX_PAGE_IMAGE_SIDE = 5000
 MAX_PAGE_IMAGE_PIXELS = 20_000_000
-MAX_PAGE_IMAGE_PDF_BYTES = 100 * 1024 * 1024
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -412,6 +416,12 @@ def _render_pdf_page_image(
         resolved_dpi = dpi
 
     out_dir = work_dir(essay_id) / "page-images"
+    if out_dir.is_symlink() or _has_symlink_component(out_dir, work_dir(essay_id)):
+        return refuse(
+            "files",
+            "That page-image folder cannot be a symlink.",
+            next="Remove the symlinked page-images folder, then try again.",
+        )
     blocked = guard_write_door(out_dir)
     if blocked:
         return blocked
@@ -550,6 +560,12 @@ def _render_pdf_page_image(
             next="Try another page or PDF file from this essay.",
         )
 
+    if out_dir.is_symlink() or png_path.is_symlink() or meta_path.is_symlink():
+        return refuse(
+            "files",
+            "That page-image path cannot be a symlink.",
+            next="Remove the symlinked page-image file or folder, then try again.",
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
     replace_bytes(png_path, png_bytes)
     meta = {
@@ -629,6 +645,79 @@ def _sequence_files(essay_id: str) -> list[dict[str, Any]]:
     return found
 
 
+def _strip_read_prefix(
+    essay_id: str,
+    raw_name: str,
+    *,
+    kind: str,
+) -> tuple[str | None, dict[str, object] | None]:
+    """Normalize a list-returned locator prefix to a relative path after strict essay/sequence checks."""
+    raw = raw_name.strip().replace("\\", "/")
+    if not raw or "\x00" in raw:
+        return None, refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
+    if raw.startswith("/") or raw.startswith("~") or _WINDOWS_DRIVE.match(raw):
+        return None, refuse(
+            "cross-essay",
+            "path escapes this essay",
+            next="Choose a file inside this essay's folder, then try again.",
+        )
+    raw_parts = raw.split("/")
+    if any(part == ".." for part in raw_parts):
+        return None, refuse(
+            "cross-essay",
+            "path escapes this essay",
+            next="Choose a file inside this essay's folder, then try again.",
+        )
+    parts = [part for part in raw_parts if part not in ("", ".")]
+    if not parts:
+        return None, refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
+    mod = module_code(essay_id)
+    if kind == "sequence" and parts[0] == "Essay-writer":
+        seq_num = sequence_number(essay_id)
+        if (
+            seq_num is not None
+            and len(parts) >= 5
+            and parts[1] == mod
+            and parts[2] == "versions"
+            and parts[3] == str(seq_num)
+        ):
+            return "/".join(parts[4:]), None
+        return None, refuse(
+            "cross-essay",
+            "That file belongs to a different essay.",
+            next="Choose a file inside this essay's folder, then try again.",
+        )
+    if kind == "upload" and parts[0] == "uploads":
+        if len(parts) < 3:
+            return None, refuse(
+                "files", "that file is not in this essay", next="Name a file that is in this essay."
+            )
+        if parts[1] != mod:
+            return None, refuse(
+                "cross-essay",
+                "That file belongs to a different essay.",
+                next="Choose a file inside this essay's folder, then try again.",
+            )
+        return "/".join(parts[2:]), None
+    if kind == "brief" and parts[0] == "Essay-writer":
+        if len(parts) < 3:
+            return None, refuse(
+                "files", "that file is not in this essay", next="Name a file that is in this essay."
+            )
+        if parts[1] != mod:
+            return None, refuse(
+                "cross-essay",
+                "That file belongs to a different essay.",
+                next="Choose a file inside this essay's folder, then try again.",
+            )
+        return "/".join(parts[2:]), None
+    return raw, None
+
+
 def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
     """Read one allowlisted review artifact inside work_dir(essay_id)."""
     if sequence_number(essay_id) is None:
@@ -637,10 +726,15 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
             "sequence read needs a numbered sequence id, such as MOD1011AA-1",
             next="Send a numbered essay ID such as MOD1011AA-1, then try again.",
         )
+    rel_name, prefix_error = _strip_read_prefix(essay_id, name, kind="sequence")
+    if prefix_error is not None or rel_name is None:
+        return prefix_error or refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
     base = work_dir(essay_id)
-    raw_candidate = base / name
+    raw_candidate = base / rel_name
     try:
-        path = confine(base, name)
+        path = confine(base, rel_name)
     except ValueError as exc:
         return refuse(
             "cross-essay" if "escape" in str(exc) else "files",
@@ -780,24 +874,39 @@ def essay_originals(
         if saved_sources:
             body["saved_sources"] = saved_sources
         return body
-    if not name:
+    requested = (
+        name
+        if isinstance(name, str) and name.strip()
+        else (locator if isinstance(locator, str) and locator.strip() else None)
+    )
+    if not requested:
         return refuse(
             "files",
             "read needs the file name inside this essay",
             next="Name the file you want me to read from this essay, then try again.",
         )
     if kind == "sequence":
-        return _read_sequence_artifact(essay_id, name)
+        return _read_sequence_artifact(essay_id, requested)
+    rel_name, prefix_error = _strip_read_prefix(essay_id, requested, kind=kind)
+    if prefix_error is not None or rel_name is None:
+        return prefix_error or refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
     try:
         base = uploads_dir(essay_id) if kind == "upload" else essay_dir(essay_id)
-        path = confine(base, name)
+        raw_candidate = base / rel_name
+        path = confine(base, rel_name)
     except ValueError as exc:
         return refuse(
             "cross-essay" if "escape" in str(exc) else "files",
             str(exc),
             next="Choose a file inside this essay's folder, then try again.",
         )
-    if path.is_symlink() or path.name.casefold() in _EXCLUDED_FILES:
+    if (
+        _has_symlink_component(raw_candidate, base)
+        or path.is_symlink()
+        or path.name.casefold() in _EXCLUDED_FILES
+    ):
         return refuse(
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )

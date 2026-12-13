@@ -33,7 +33,7 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
 from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
 TOOL = "essay_draft_restore"
 REASON_STAGE = "stage-save"
@@ -554,6 +554,15 @@ def _read_snapshot(essay_id: str, snapshot_id: str) -> dict[str, Any]:
     }
 
 
+def _has_real_sections(pack: object) -> bool:
+    """True when pack carries a real essay sections list (not a stage-save pseudo-pack)."""
+    return (
+        isinstance(pack, dict)
+        and isinstance(pack.get("sections"), list)
+        and bool(pack.get("sections"))
+    )
+
+
 def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
 
     output = work_dir(essay_id) / "output"
@@ -568,9 +577,15 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
         dest = output / "reviews" / f"{item['paper_id']}.md"
         dest.parent.mkdir(parents=True, exist_ok=True)
         _replace_bytes(dest, item["bytes"])
-    state = load_state(essay_id)
-    state["saved_pack"] = loaded["pack"]
-    save_state(essay_id, state)
+    pack = loaded.get("pack")
+
+    def _set_pack(state: dict[str, Any]) -> bool:
+        if not _has_real_sections(pack) and _has_real_sections(state.get("saved_pack")):
+            return False
+        state["saved_pack"] = pack
+        return True
+
+    update_state(essay_id, _set_pack)
 
 
 def _replace_bytes(path: Path, data: bytes) -> None:

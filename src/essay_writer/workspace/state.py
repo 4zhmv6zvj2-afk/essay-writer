@@ -386,6 +386,21 @@ def save_state(essay_id: str, state: dict[str, Any]) -> None:
             write_last_saved(module_code(essay_id), number)
 
 
+def update_state(
+    essay_id: str,
+    mutator: Callable[[dict[str, Any]], Any],
+) -> dict[str, Any]:
+    """Load, mutate, and save one sequence's state under ``state_lock``.
+
+    When ``mutator`` returns ``False``, the state file is not rewritten.
+    """
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        if mutator(state) is not False:
+            save_state(essay_id, state)
+        return state
+
+
 def research_index(
     state: dict[str, Any],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, str | None]]:

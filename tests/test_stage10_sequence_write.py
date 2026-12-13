@@ -73,11 +73,17 @@ def _kick(parent: str | None = None) -> dict:
     assert draft["ok"] is True, draft
     opened = front_office_call(
         "essay_version_new",
-        {"module": MODULE, "step": "save", "parent": parent}
+        {
+            "module": MODULE,
+            "step": "save",
+            "parent": parent,
+            "previewFingerprint": draft["previewFingerprint"],
+        }
         if parent
         else {
             "module": MODULE,
             "step": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert opened["ok"] is True, opened
@@ -218,8 +224,10 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     child = child_open["version_id"]
     assert child != parent
     child_path = _output(child)
-    assert child_path.is_file()
-    assert f"Registration number: {NUMBER}" not in _title(child_path)
+    assert not child_path.exists()
+    parked_child = work_dir(child) / "reference" / f"{child}-earlier.docx"
+    assert parked_child.is_file()
+    assert f"Registration number: {NUMBER}" not in _title(parked_child)
     assert remember_registration(child, NUMBER) == NUMBER
     child_pack = _pack(child)
     write_docx(child, child_pack, _report(child_pack), child_path)
@@ -324,6 +332,10 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     save_state(parent, state)
     child = _kick(parent)["version_id"]
     child_path = _output(child)
+    assert not child_path.exists()
+    assert (work_dir(child) / "reference" / f"{child}-earlier.docx").is_file()
+    child_pack = _pack(child)
+    write_docx(child, child_pack, _report(child_pack), child_path)
     before = child_path.read_bytes()
     plant_gathered_source(child)
     plant_stage9_pass(child, child_path)

@@ -741,3 +741,263 @@ def test_style_saved_line_preserves_text_for_arbitrary_strings(line: str) -> Non
     direct = style_reference_line(line)
     assert direct.text == expected
     assert "".join(t for t, _ in direct.runs) == expected
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 safeguard: edge-case formatter-to-verifier round-trip & regressions
+# ---------------------------------------------------------------------------
+
+
+_EDGE_AUTHORS = st.sampled_from(
+    [
+        {"author": "Alice Smith, Bob Jones and Carol Lee"},
+        {
+            "author": "Alice Smith, Bob Jones and Carol Lee",
+            "authors": [
+                {"family": "Smith", "given": "Alice"},
+                {"family": "Jones", "given": "Bob"},
+                {"family": "Lee", "given": "Carol"},
+            ],
+        },
+        {"author": "Ann van der Berg, Jan Willem de Vries and Carol Lee"},
+        {"author": "World Health Organization (WHO)"},
+        {"author": "Intergovernmental Panel on Climate Change (IPCC)", "organisation": True},
+        {"author": "Smith, J. (ed.)"},
+        {"author": "Smith, J. and Jones, K. (eds.)"},
+        {"author": "Li et. al."},
+        {"author": "Wei Li et. al."},
+    ]
+)
+
+_EDGE_PAGES = st.sampled_from(
+    [
+        "13621-13627",
+        "pp. 10001-10025",
+        "S12-S20",
+        "pp. S1-S15",
+        "A10-A24",
+    ]
+)
+
+
+@_FAST
+@example(
+    author_fields={"author": "Alice Smith, Bob Jones and Carol Lee"},
+    pages="13621-13627",
+    is_journal=True,
+)
+@example(
+    author_fields={"author": "World Health Organization (WHO)"},
+    pages="S12-S20",
+    is_journal=False,
+)
+@example(
+    author_fields={"author": "Smith, J. (ed.)"},
+    pages="S12-S20",
+    is_journal=False,
+)
+@example(
+    author_fields={"author": "Smith, J. and Jones, K. (eds.)"},
+    pages="13621-13627",
+    is_journal=True,
+)
+@example(
+    author_fields={"author": "Li et. al."},
+    pages="S12-S20",
+    is_journal=True,
+)
+@given(
+    author_fields=_EDGE_AUTHORS,
+    pages=_EDGE_PAGES,
+    is_journal=st.booleans(),
+)
+def test_roundtrip_edge_ranges_org_acronyms_editors_and_three_author_bylines(
+    author_fields: dict[str, Any],
+    pages: str,
+    is_journal: bool,
+) -> None:
+    """format_reference output for 5-digit/supplement ranges, (WHO), (ed.)/(eds.), et. al., and 3-author bylines passes verify."""
+    source: dict[str, Any] = {
+        "source_id": "doi:10.1000/edge.1",
+        "short_id": "S1",
+        "title": "Resilient infrastructure evaluation",
+        "year": "2021",
+        "doi": "10.1000/edge.1",
+        **author_fields,
+    }
+    if is_journal:
+        source["container"] = "Urban Studies"
+        source["volume"] = "58"
+        source["issue"] = "4"
+        source["pages"] = pages
+    else:
+        source["place"] = "London"
+        source["publisher"] = "Harbour Press"
+
+    catalog = HarvardCatalog.from_sources([source])
+    styled = format_reference(source)
+    entries = catalog.reference_entries()
+    assert len(entries) == 1
+    assert "al., L.E." not in styled.text
+    assert "al., L.E." not in entries[0].text
+    if is_journal:
+        assert "pp. " in styled.text
+    for rendered in ([styled], entries):
+        doc = ReferenceDocument.from_entries(
+            rendered,
+            body_paragraphs=["Evidence supports this finding [@S1]."],
+        )
+        report = catalog.verify(doc)
+        assert report.ok is True, (
+            f"Misses: {report.misses}\nLine: {rendered[0].text}\nSource: {source}"
+        )
+
+
+def test_sources_three_author_byline_and_short_id_rejection() -> None:
+    """3-author English bylines split into 3 authors while inverted compound surnames stay intact; S# IDs are rejected."""
+    assert sources_mod.structured_authors("Alice Smith, Bob Jones and Carol Lee") == [
+        {"family": "Smith", "given": "Alice"},
+        {"family": "Jones", "given": "Bob"},
+        {"family": "Lee", "given": "Carol"},
+    ]
+    assert (
+        sources_mod.short_form({"author": "Alice Smith, Bob Jones and Carol Lee", "year": "2024"})
+        == "(Smith, Jones and Lee, 2024)"
+    )
+    assert sources_mod.structured_authors("García Márquez, Gabriel") == [
+        {"family": "García Márquez", "given": "Gabriel"}
+    ]
+    assert sources_mod.structured_authors("van der Berg, Jan Willem") == [
+        {"family": "van der Berg", "given": "Jan Willem"}
+    ]
+    assert sources_mod.structured_authors("Li et. al.") == [{"family": "Li", "et_al": True}]
+    assert format_harvard_author("Li et. al.") == "Li et al."
+    assert format_harvard_author("Wei Li et. al.") == "Li, W. et al."
+
+    for short_token in ("S1", "S2", "S12", "S999"):
+        assert sources_mod.valid_source_id(short_token) == ""
+    assert (
+        sources_mod.mint_source_id(
+            {
+                "id": "S1",
+                "doi": "10.1000/abc",
+                "title": "Paper",
+                "author": "Smith, J.",
+                "year": "2020",
+            }
+        )
+        == "doi:10.1000/abc"
+    )
+    assert sources_mod.mint_source_id(
+        {"id": "S2", "title": "Paper", "author": "Smith, J.", "year": "2020"}
+    ).startswith("work:")
+    assert (
+        sources_mod.mint_source_id({"id": "S3", "locator": "uploads/MOD1004AA/paper.pdf"})
+        == "loc:uploads/mod1004aa/paper.pdf"
+    )
+    assert sources_mod.valid_source_id("src-1") == "src-1"
+
+
+def test_verify_accepts_doi_org_url_flags_extra_fabricated_refs_and_runs_linear_on_quotes() -> None:
+    """Verifier accepts https://doi.org/... links, flags extra fabricated refs, and avoids ReDoS on repeated quotes."""
+    import time
+
+    from essay_writer.citations.harvard._format import ReferenceParagraph
+
+    source: dict[str, Any] = {
+        "source_id": "doi:10.1000/stake",
+        "short_id": "S1",
+        "author": "Qin, Y.",
+        "year": "2021",
+        "title": "Stakeholder mapping",
+        "container": "Journal of Practice",
+        "volume": "8",
+        "issue": "1",
+        "pages": "13621-13627",
+        "doi": "10.1000/stake",
+    }
+    catalog = HarvardCatalog.from_sources([source])
+    doi_url_line = (
+        "Qin, Y. (2021) 'Stakeholder mapping', Journal of Practice, 8(1), pp. 13621-13627. "
+        "Available at: https://doi.org/10.1000/stake."
+    )
+    valid_para = ReferenceParagraph(
+        text=doi_url_line,
+        runs=(
+            TextRun("Qin, Y. (2021) 'Stakeholder mapping', ", False),
+            TextRun("Journal of Practice", True),
+            TextRun(", 8(1), pp. 13621-13627. Available at: https://doi.org/10.1000/stake.", False),
+        ),
+    )
+    ok_doc = ReferenceDocument(
+        body_paragraphs=("Evidence [@S1].",),
+        reference_paragraphs=(valid_para,),
+        marker_keys=frozenset({"s1"}),
+    )
+    assert catalog.verify(ok_doc).ok is True
+
+    fabricated_para = ReferenceParagraph(
+        text="Phantom, Z. (2024) 'Invented study', Fake Journal, 1(1), pp. 1-9.",
+        runs=(
+            TextRun("Phantom, Z. (2024) 'Invented study', ", False),
+            TextRun("Fake Journal", True),
+            TextRun(", 1(1), pp. 1-9.", False),
+        ),
+    )
+    extra_doc = ReferenceDocument(
+        body_paragraphs=("Evidence [@S1].",),
+        reference_paragraphs=(valid_para, fabricated_para),
+        marker_keys=frozenset({"s1"}),
+    )
+    extra_report = catalog.verify(extra_doc)
+    assert extra_report.ok is False
+    assert any(miss.code == "extra-reference" for miss in extra_report.misses)
+
+    # Repeated left single quotes must not trigger O(N^2) backtracking in _QUOTED_TITLE.
+    hostile = "‘" * 8000
+    t0 = time.monotonic()
+    styled = style_reference_line(hostile)
+    assert time.monotonic() - t0 < 0.25
+    assert styled.text == hostile
+
+
+def test_author_year_present_accepts_harvard_qualifiers_and_rejects_intervening_prose() -> None:
+    """Negative-context guard: qualifiers match only immediately before (year) in author headers."""
+    # Valid Harvard author/org qualifier forms must pass.
+    valid_cases = (
+        ("Smith (ed.) (2020) argues.", "Smith", "2020"),
+        ("Smith, J. (ed.) (2019) Title.", "Smith", "2019"),
+        ("Smith, J. and Jones, B. (eds.) (2019) Title.", "Smith", "2019"),
+        ("World Health Organization (WHO) (2021) Report.", "Organization", "2021"),
+        ("World Health Organization (WHO) (2021) Report.", "World Health Organization", "2021"),
+        (
+            "World Health Organization (WHO) (2021) Report.",
+            "World Health Organization (WHO)",
+            "2021",
+        ),
+        ("van der Berg, A. and de la Cruz, M. (eds.) (2021) Water governance.", "Berg", "2021"),
+    )
+    for body, family, year in valid_cases:
+        assert sources_mod.author_year_present(body, family, year) is True, (body, family, year)
+
+    # Intervening prose between qualifier and (year), or between family and another author's qualifier, must fail.
+    negative_cases = (
+        ("Smith (ed.) discussed the later report (2020).", "Smith", "2020"),
+        ("Smith recommended Jones (ed.) (2020) for the course.", "Smith", "2020"),
+        (
+            "World Health Organization (WHO) reviewed the draft (2021).",
+            "World Health Organization (WHO)",
+            "2021",
+        ),
+        (
+            "World Health Organization (WHO) reviewed the draft (2021).",
+            "World Health Organization",
+            "2021",
+        ),
+        ("World Health Organization (WHO) reviewed the draft (2021).", "Organization", "2021"),
+        ("Earlier work cited Smith. Jones (ed.) (2020) confirmed this.", "Smith", "2020"),
+        ("Smith, J. (2019) Title with (2020) inside.", "Smith", "2020"),
+        ("Smith, J. (ed.) (2019) Title with (2020) inside.", "Smith", "2020"),
+    )
+    for body, family, year in negative_cases:
+        assert sources_mod.author_year_present(body, family, year) is False, (body, family, year)

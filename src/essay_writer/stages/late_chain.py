@@ -763,6 +763,10 @@ def _load_stage10_pack(
     later from the saved final first draft.
     """
     saved_pack = _saved_pack(essay_id)
+    if isinstance(saved_pack, dict):
+        sections = saved_pack.get("sections")
+        if not isinstance(sections, list) or not sections:
+            saved_pack = None
     pack_path = "saved_pack" if saved_pack is not None else "missing"
     pack = saved_pack
     existing_ref_lines = _reference_lines_in_docx(source) if source.is_file() else 0

@@ -559,3 +559,121 @@ def test_end_to_end_downloads_and_leftovers_through_fetch_port(workspace: Path) 
     )
     assert rel_list.endswith("download-list.docx")
     assert "Nothing is waiting on this list." in _docx_text(workspace / rel_list)
+
+
+def test_downloads_early_stop_appends_remaining_to_skipped_and_budget_does_not_poison_seen(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.research.download_state import (
+        download_state_path,
+        load_download_state,
+        save_download_state,
+    )
+
+    seq = open_sequence()
+
+    # 1. Multi-host retries early stop must keep remaining unfetched candidates in skipped.
+    url_bad = "https://host-a.example/bad.pdf"
+    url_later = "https://host-b.example/later.pdf"
+    url_third = "https://host-c.example/third.pdf"
+
+    # Seed 2 prior attempts on url_bad so the next failure triggers retries stop on candidate 0.
+    seed = load_download_state(seq)
+    seed["attempts"][url_bad] = 2
+    save_download_state(seq, seed)
+    assert (download_state_path(seq).with_name("download-run.json.lock")).is_file()
+
+    def fetch_retries(url: str) -> tuple[int, str | None, bytes]:
+        if url == url_bad:
+            return 404, "text/html", b"<html>missing</html>"
+        return 200, "application/pdf", PDF
+
+    res_retries = run_downloads(
+        seq,
+        [
+            {"url": url_bad, "doi": "10.1/bad", "title": "Bad paper"},
+            {"url": url_later, "doi": "10.1/later", "title": "Later paper"},
+            {"url": url_third, "doi": "10.1/third", "title": "Third paper"},
+        ],
+        fetch=fetch_retries,
+        now=T0,
+    )
+    assert res_retries["stopped"] is True
+    assert res_retries["stop_reason"] == "retries"
+    skipped_urls = [item["url"] for item in res_retries["skipped"]]
+    assert url_later in skipped_urls
+    assert url_third in skipped_urls
+    assert "10.1/later" in res_retries["missing"]
+
+    # 2. Budget early stop persists stop_reason="budget", sets clear next text,
+    #    does not poison the budget-crossing URL in seen_urls, and puts it in skipped.
+    seq2 = open_sequence("MOD1005AA")
+    big_pdf = b"%PDF-1.4\n" + (b"x" * 200) + b"\n%%EOF\n"
+    monkeypatch.setattr(downloads, "MAX_RUN_BYTES", len(PDF) + 50)
+    url_one = "https://host-1.example/small.pdf"
+    url_two = "https://host-2.example/big.pdf"
+    url_three = "https://host-3.example/after.pdf"
+
+    def fetch_budget(url: str) -> tuple[int, str | None, bytes]:
+        if url == url_one:
+            return 200, "application/pdf", PDF
+        return 200, "application/pdf", big_pdf
+
+    res_budget = run_downloads(
+        seq2,
+        [
+            {"url": url_one, "doi": "10.2/one", "title": "Small paper"},
+            {"url": url_two, "doi": "10.2/two", "title": "Big paper"},
+            {"url": url_three, "doi": "10.2/three", "title": "After paper"},
+        ],
+        fetch=fetch_budget,
+        now=T0,
+    )
+    assert res_budget["stopped"] is True
+    assert res_budget["stop_reason"] == "budget"
+    assert res_budget["next"] and "limit" in res_budget["next"].casefold()
+    assert [p["url"] for p in res_budget["papers"]] == [url_one]
+    assert [s["url"] for s in res_budget["skipped"]] == [url_two, url_three]
+
+    persisted = load_download_state(seq2)
+    assert persisted["stop_reason"] == "budget"
+    assert url_one in persisted["seen_urls"]
+    assert url_two not in persisted["seen_urls"]
+    assert url_three not in persisted["seen_urls"]
+
+    # Follow-up run with restored budget fetches and saves the previously held-back PDFs.
+    monkeypatch.setattr(downloads, "MAX_RUN_BYTES", 10_000_000)
+    res_follow = run_downloads(
+        seq2,
+        [
+            {"url": url_one, "doi": "10.2/one", "title": "Small paper"},
+            {"url": url_two, "doi": "10.2/two", "title": "Big paper"},
+            {"url": url_three, "doi": "10.2/three", "title": "After paper"},
+        ],
+        fetch=fetch_budget,
+        now=T0,
+    )
+    assert res_follow["stopped"] is False
+    assert {p["url"] for p in res_follow["papers"]} == {url_one, url_two, url_three}
+
+    # 3. Single-worker idle stop mid-loop appends remaining unfetched candidates to skipped.
+    seq3 = open_sequence("MOD1006AA")
+    stale_state = load_download_state(seq3)
+    stale_state["started_at"] = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
+    save_download_state(seq3, stale_state)
+    idle_work = [
+        {"url": "https://same-host.example/a.pdf", "doi": "10.3/a"},
+        {"url": "https://same-host.example/b.pdf", "doi": "10.3/b"},
+    ]
+    res_idle = run_downloads(
+        seq3,
+        idle_work,
+        fetch=lambda _u: (404, "text/html", b"<html>gone</html>"),
+        now=None,
+    )
+    assert res_idle["stopped"] is True
+    assert res_idle["stop_reason"] == "idle"
+    assert [item["url"] for item in res_idle["skipped"]] == [
+        "https://same-host.example/a.pdf",
+        "https://same-host.example/b.pdf",
+    ]

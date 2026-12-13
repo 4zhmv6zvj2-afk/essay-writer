@@ -21,7 +21,7 @@ def test_sequence_new_refuses_when_the_parent_tree_drifts(workspace):
     assert draft["wrote"] is False
     assert draft["version_id"] == f"{MODULE}-2"
     note.write_text("after\n", encoding="utf-8")
-    refused = essay_sequence_new(MODULE, "save")
+    refused = essay_sequence_new(MODULE, "save", previewFingerprint=draft["previewFingerprint"])
     assert refused["ok"] is False
     assert refused["refused"] == "preview"
     assert not sequence_dir(MODULE, 2).exists()

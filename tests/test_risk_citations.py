@@ -321,3 +321,164 @@ def test_doi_org_miss_does_not_invent_a_url(monkeypatch):
     assert doi_org_lookup("10.1000/not-a-match") is None
     found = doi_org_lookup("10.1000/not-a-match")
     assert found == {"doi": "10.1000/not-a-match", "url": "https://publisher.example/paper"}
+
+
+def test_span_in_gathered_text_and_not_in_sources_real_world_matching(workspace):
+    from essay_writer.citations.annotation_prose import prose_issues
+    from essay_writer.citations.cite_open import _printed_numbers
+    from essay_writer.citations.not_in_sources import (
+        _norm_personal_piece,
+        check_claims,
+        gather_source,
+    )
+    from essay_writer.citations.textutil import span_in_gathered_text
+
+    gathered = (
+        "Ricard Segura\n"
+        "Journal of\nMaritime Policy\n"
+        "Elsevier B.V.\n"
+        "https://doi.org/10.1016/j.marpol.\n2020.104123\n"
+        "Cafe\u0301 supply chains in the after-\nnoon show ‘long-\nterm’ gains.\n"
+    )
+    assert span_in_gathered_text(
+        "Caf\u00e9 supply chains in the afternoon show 'long-term' gains.", gathered
+    )
+    assert not span_in_gathered_text("fabricated sentence not in file", gathered)
+    assert not span_in_gathered_text("afternoon", "The after-noon shift")
+
+    # _norm_personal_piece strips trailing periods.
+    assert _norm_personal_piece("Segura.") == "segura"
+
+    # Multi-line / curly / hyphenated / single-author / BV / wrapped-DOI matching in gather_source.
+    folder = workspace / "uploads" / ESSAY
+    folder.mkdir(parents=True, exist_ok=True)
+    note = folder / "segura.md"
+    note.write_text(gathered, encoding="utf-8")
+
+    for author_form in ("Segura, R.", "R. Segura"):
+        kept, issues = gather_source(
+            ESSAY,
+            {
+                "id": "src-segura",
+                "origin": "upload",
+                "locator": f"uploads/{ESSAY}/segura.md",
+                "author": author_form,
+                "title": "Caf\u00e9 supply chains in the afternoon",
+                "container": "Journal of Maritime Policy",
+                "publisher": "Elsevier BV",
+                "doi": "10.1016/j.marpol.2020.104123",
+                "quote": "Caf\u00e9 supply chains in the afternoon show 'long-term' gains.",
+            },
+            0,
+        )
+        assert issues == [], (author_form, issues)
+        assert kept is not None
+
+    # Negative guards: wrong initial, wrong publisher, fake DOI must still refuse.
+    _k_bad, bad_author = gather_source(
+        ESSAY,
+        {
+            "id": "src-bad",
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/segura.md",
+            "author": "Segura, J.",
+        },
+        0,
+    )
+    assert bad_author and bad_author[0]["code"] == "not-in-sources"
+
+    _k_pub, bad_pub = gather_source(
+        ESSAY,
+        {
+            "id": "src-bad-pub",
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/segura.md",
+            "publisher": "Elsevier Ltd",
+        },
+        0,
+    )
+    assert bad_pub and bad_pub[0]["code"] == "not-in-sources"
+
+    _k_doi, bad_doi = gather_source(
+        ESSAY,
+        {
+            "id": "src-bad-doi",
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/segura.md",
+            "doi": "10.1016/j.marpol.2020.999999",
+        },
+        0,
+    )
+    assert bad_doi and bad_doi[0]["code"] == "not-in-sources"
+
+    # PDF with spacing acute R´obert matches Róbert after _normalize_page_text.
+    pdf_robert = folder / "robert.pdf"
+    pdf_robert.write_bytes(_pdf(["R\u00b4obert Segura (2022)", "After-\nnoon flows rose sharply."]))
+    kept_r, issues_r = gather_source(
+        ESSAY,
+        {
+            "id": "src-rob",
+            "origin": "upload",
+            "locator": f"uploads/{ESSAY}/robert.pdf",
+            "author": "Segura, R.",
+            "quote": "Afternoon flows rose sharply.",
+        },
+        0,
+    )
+    assert issues_r == [], issues_r
+    assert kept_r is not None
+
+    # Folio runs in 1600-2099 and header/footer edge folios (with negative prose guards).
+    folio_pages = [
+        "1650   Journal of Business Ethics\nCopyright \u00a9 2022\nThe sample was 42\nBody text.",
+        "Smith and Jones | 1651\n1 Introduction\nBody text with 1995 in prose.\nVolume 12",
+        "Sustainability 2022   1652\nBody text.\n2022",
+    ]
+    printed = _printed_numbers(folio_pages, None)
+    assert printed == ("1650", "1651", "1652")
+
+    # Isolated or repeated year in 1600-2099 is still excluded.
+    assert _printed_numbers(["2022\nBody.", "2022\nMore body."], None) == ()
+
+    # check_claims and prose_issues fall back to lookup_page_covers when printed == ().
+    unnumbered_pdf = folder / "unnumbered.pdf"
+    unnumbered_pdf.write_bytes(
+        _pdf(["Smith, J. (2021) Study", "The after-\nnoon shift succeeded."])
+    )
+    src_lookup = {
+        "id": "src-unnum",
+        "origin": "upload",
+        "locator": f"uploads/{ESSAY}/unnumbered.pdf",
+        "pages": "10-20",
+        "field_sources": {"pages": "lookup"},
+    }
+    texts = {src_lookup["locator"]: "Smith, J. (2021) Study\nThe after-\nnoon shift succeeded."}
+    ok_claims = check_claims(
+        [src_lookup],
+        [{"source_id": "src-unnum", "quote": "The afternoon shift succeeded.", "page": "15"}],
+        texts,
+        ESSAY,
+    )
+    assert ok_claims == [], ok_claims
+    bad_claims = check_claims(
+        [src_lookup],
+        [{"source_id": "src-unnum", "quote": "The afternoon shift succeeded.", "page": "25"}],
+        texts,
+        ESSAY,
+    )
+    assert bad_claims and bad_claims[0]["code"] == "not-in-sources"
+
+    ok_prose = prose_issues(
+        "src-unnum annotation",
+        src_lookup,
+        texts[src_lookup["locator"]],
+        'Smith (2021, p. 15) reports "The afternoon shift succeeded." This supports the claim.',
+    )
+    assert ok_prose == [], ok_prose
+    bad_prose = prose_issues(
+        "src-unnum annotation",
+        src_lookup,
+        texts[src_lookup["locator"]],
+        'Smith (2021, p. 25) reports "The afternoon shift succeeded." This supports the claim.',
+    )
+    assert bad_prose and bad_prose[0]["code"] == "not-in-sources"

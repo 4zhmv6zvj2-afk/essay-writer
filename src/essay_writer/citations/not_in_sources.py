@@ -12,6 +12,7 @@ from typing import Any
 from essay_writer.brief.programme import PAID_RESOLVERS
 from essay_writer.citations.cite_open import (
     author_kept,
+    lookup_page_covers,
     open_for_citation,
     page_span_printed,
     page_value_kind,
@@ -20,7 +21,7 @@ from essay_writer.citations.cite_open import (
     quote_refusal,
     read_gathered_text,
 )
-from essay_writer.citations.textutil import fold_name
+from essay_writer.citations.textutil import fold_name, span_in_gathered_text
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
 from essay_writer.research.sources import (
     ABSTRACT_KEPT,
@@ -68,8 +69,35 @@ _ABSTRACT_KEPT = ABSTRACT_KEPT
 _LOOKUP_AUTOFILL = frozenset({"container", "volume", "issue", "pages"})
 
 
+_BV_SUFFIX = re.compile(r"\b(?:b\.\s*v\.?|bv\.?)(?![a-z0-9])")
+
+
 def _norm_personal_piece(value: str) -> str:
-    return unicodedata.normalize("NFC", fold_name(value)).strip().casefold().replace("i\u0307", "i")
+    return (
+        unicodedata.normalize("NFC", fold_name(value))
+        .strip()
+        .rstrip(".")
+        .strip()
+        .casefold()
+        .replace("i\u0307", "i")
+    )
+
+
+def _norm_bv_text(value: str) -> str:
+    collapsed = (
+        re.sub(r"\s+", " ", unicodedata.normalize("NFC", fold_name(value))).strip().casefold()
+    )
+    return _BV_SUFFIX.sub("bv", collapsed)
+
+
+def _doi_in_gathered_text(raw_doi: str, folded: str, no_space_folded: str) -> bool:
+    canon = canonical_doi(raw_doi)
+    if not canon:
+        return raw_doi.casefold() in folded
+    if canon in folded:
+        return True
+    compact = re.sub(r"\s+", "", canon)
+    return bool(compact) and compact in no_space_folded
 
 
 def _fold_for_author_match(text: str) -> str:
@@ -133,7 +161,7 @@ def _person_in_gathered_text(given: list[str], surname: str, collapsed_text: str
 
 def _multi_author_in_gathered_text(claimed: str, collapsed_text: str) -> bool:
     people = _parse_personal_authors(claimed)
-    if not people or len(people) < 2:
+    if not people:
         return False
     return all(
         _person_in_gathered_text(given, surname, collapsed_text) for given, surname in people
@@ -239,7 +267,11 @@ def _reconcilable_personal_author(claimed: str, remembered: str) -> bool:
 def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> str | None:
     """Stored lookup author for a canonical DOI that is verified in the gathered text."""
     target = canonical_doi(raw_doi)
-    if not essay_id or not target or target not in folded_text:
+    if not essay_id or not target:
+        return None
+    if target not in folded_text and re.sub(r"\s+", "", target) not in re.sub(
+        r"\s+", "", folded_text
+    ):
         return None
     path = work_dir(essay_id) / "search-results.json"
     if path.is_file():
@@ -486,8 +518,9 @@ def gather_source(
             )
     elif raw_short_id:
         kept["short_id"] = raw_short_id
-    folded = text.casefold()
-    collapsed_folded = re.sub(r"\s+", " ", text).casefold()
+    folded = unicodedata.normalize("NFC", text).casefold()
+    no_space_folded = re.sub(r"\s+", "", folded)
+    bv_folded = _norm_bv_text(text)
     collapsed_author_text = _fold_for_author_match(text)
     field_sources: dict[str, str] = {}
     from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
@@ -595,7 +628,7 @@ def gather_source(
             continue
         if field == "title":
             normalized_title = re.sub(r"\s+", " ", text_value).strip()
-            if normalized_title.casefold() not in collapsed_folded:
+            if not span_in_gathered_text(normalized_title, text, casefold=True):
                 issues.append(
                     {
                         "code": "not-in-sources",
@@ -609,12 +642,48 @@ def gather_source(
             kept[field] = normalized_title
             field_sources[field] = FILE
             continue
+        if field in {"container", "publisher"}:
+            normalized_val = re.sub(r"\s+", " ", text_value).strip()
+            matched_field = span_in_gathered_text(normalized_val, text, casefold=True)
+            if not matched_field and field == "publisher":
+                bv_val = _norm_bv_text(normalized_val)
+                matched_field = bool(bv_val) and bv_val in bv_folded
+            if not matched_field:
+                issues.append(
+                    {
+                        "code": "not-in-sources",
+                        "reason": (
+                            f"{label} {field} {text_value!r} is not in the gathered text. "
+                            "Leave it out rather than inventing it."
+                        ),
+                    }
+                )
+                continue
+            kept[field] = normalized_val
+            if field in FILE_BIBLIO_FIELDS or field in RESOLVER_FILLABLE:
+                field_sources[field] = FILE
+            continue
+        if field == "doi":
+            if not _doi_in_gathered_text(text_value, folded, no_space_folded):
+                issues.append(
+                    {
+                        "code": "not-in-sources",
+                        "reason": (
+                            f"{label} {field} {text_value!r} is not in the gathered text. "
+                            "Leave it out rather than inventing it."
+                        ),
+                    }
+                )
+                continue
+            kept[field] = text_value
+            if field in FILE_BIBLIO_FIELDS or field in RESOLVER_FILLABLE:
+                field_sources[field] = FILE
+            continue
         if field == "author":
             normalized_author = re.sub(r"\s+", " ", text_value).strip()
-            if (
-                normalized_author.casefold() not in collapsed_folded
-                and not _multi_author_in_gathered_text(normalized_author, collapsed_author_text)
-            ):
+            if not span_in_gathered_text(
+                normalized_author, text, casefold=True
+            ) and not _multi_author_in_gathered_text(normalized_author, collapsed_author_text):
                 issues.append(
                     {
                         "code": "not-in-sources",
@@ -658,7 +727,7 @@ def gather_source(
             )
     quote = _as_text(raw.get("quote"))
     if quote is not None:
-        missing = quote_refusal(quote not in text, opened)
+        missing = quote_refusal(not span_in_gathered_text(quote, text), opened)
         if missing:
             issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
         else:
@@ -815,22 +884,27 @@ def check_claims(
             issues.append({"code": code, "reason": f"{label} {refused}"})
             continue
         text = texts.get(source["locator"], "")
-        path = pdf_from_source(source)
-        opened = open_for_citation(path) if path is not None else None
+        path = pdf_from_source(source, essay_id or None)
+        opened = open_for_citation(path, essay_id or None) if path is not None else None
         quote = claim.get("quote")
         if opened is not None:
-            quote_missing = not isinstance(quote, str) or quote not in opened.text
+            quote_missing = not isinstance(quote, str) or not span_in_gathered_text(
+                quote, opened.text
+            )
         else:
-            quote_missing = not isinstance(quote, str) or quote not in text
+            quote_missing = not isinstance(quote, str) or not span_in_gathered_text(quote, text)
         missing = quote_refusal(quote_missing, opened)
         if missing:
             issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
         page = claim.get("page")
         if page is not None:
             page_text = str(page).strip()
-            printed = printed_pages_for(source)
+            printed = printed_pages_for(source, essay_id or None)
             if printed is not None:
-                allowed = bool(page_text) and page_span_printed(page_text, printed)
+                allowed = bool(page_text) and (
+                    page_span_printed(page_text, printed)
+                    or (not printed and lookup_page_covers(source, page_text))
+                )
             else:
                 allowed = bool(page_text) and page_text.casefold() in text.casefold()
             if not allowed:

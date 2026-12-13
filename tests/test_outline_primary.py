@@ -328,3 +328,56 @@ def test_ac4_cited_stretch_stays_untouched_with_or_without_outline(workspace):
     assert outline_report["sections"][1]["body"] == long_cited
 
     assert not hasattr(outline_primary_module, "weave_short_cites")
+
+
+def test_outline_primary_rejects_symlink_folder_caps_size_and_headings_and_skips_numbered_on_writing_sheet_draft(
+    workspace,
+    tmp_path,
+) -> None:
+    """outline_primary rejects symlinked folders, bounds file size/headings, and skips numbered prose in writing-sheet-draft.md."""
+    from essay_writer.brief.outline_primary import (
+        MAX_OUTLINE_FILE_BYTES,
+        MAX_OUTLINE_HEADINGS,
+        outline_paths,
+    )
+
+    # 1. Symlinked student-outline folder is rejected.
+    seq_sym = open_sequence("MOD3001AA")
+    real_folder = tmp_path / "external-outline"
+    real_folder.mkdir()
+    (real_folder / "outline.md").write_text("# Secret Heading\nProse.\n", encoding="utf-8")
+    target_folder = work_dir(seq_sym) / "student-outline"
+    target_folder.parent.mkdir(parents=True, exist_ok=True)
+    target_folder.symlink_to(real_folder)
+    assert outline_paths(seq_sym) == []
+    assert read_outline(seq_sym) is None
+
+    # 2. Oversized file is skipped, heading count is capped.
+    seq_cap = open_sequence("MOD3002AA")
+    folder_cap = work_dir(seq_cap) / "student-outline"
+    folder_cap.mkdir(parents=True, exist_ok=True)
+    (folder_cap / "huge.md").write_text("x" * (MAX_OUTLINE_FILE_BYTES + 1024), encoding="utf-8")
+    many_headings = "\n".join(f"## Section {i}" for i in range(1, MAX_OUTLINE_HEADINGS + 40))
+    (folder_cap / "many.md").write_text(many_headings + "\n", encoding="utf-8")
+    parsed_cap = read_outline(seq_cap)
+    assert parsed_cap is not None
+    assert "huge.md" not in parsed_cap["files"]
+    assert len(parsed_cap["headings"]) == MAX_OUTLINE_HEADINGS
+
+    # 3. Machine-written writing-sheet-draft.md ignores _NUMBERED prose lines while keeping ## headings.
+    seq_ws = open_sequence("MOD3003AA")
+    folder_ws = work_dir(seq_ws) / "student-outline"
+    folder_ws.mkdir(parents=True, exist_ok=True)
+    (folder_ws / "writing-sheet-draft.md").write_text(
+        "## 1. Executive Summary\n\n"
+        "1. Split volume across two ports\n\n"
+        "2. Hold five days of buffer stock\n\n"
+        "## 2. Conclusion\n\n"
+        "Acting before Q3 lowers stockout risk.\n",
+        encoding="utf-8",
+    )
+    parsed_ws = read_outline(seq_ws)
+    assert parsed_ws is not None
+    assert parsed_ws["headings"] == ["1. Executive Summary", "2. Conclusion"]
+    assert "1. Split volume across two ports" in parsed_ws["prose"]
+    assert "2. Hold five days of buffer stock" in parsed_ws["prose"]

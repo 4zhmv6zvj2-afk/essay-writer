@@ -515,3 +515,38 @@ def test_without_workspace_incident_path_stays_in_temp_dir(
     custom = tmp_path_factory.mktemp("custom-root")
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(custom))
     assert incident_path().resolve() == (custom / FILENAME).resolve()
+
+
+def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+
+    outside = tmp_path / "outside-target.txt"
+    outside.write_text("ORIGINAL-OUTSIDE-DATA\n", encoding="utf-8")
+
+    # _append_bytes refuses symlink destinations and leaves the target intact.
+    link_path = workspace / "incident.jsonl"
+    link_path.symlink_to(outside)
+    with pytest.raises(OSError):
+        incident._append_bytes(link_path, b'{"code":"bad"}\n')
+    assert outside.read_text(encoding="utf-8") == "ORIGINAL-OUTSIDE-DATA\n"
+
+    # _read_pair skips symlinked live and rotated incident files.
+    rot_link = workspace / "incident.jsonl.1"
+    rot_link.symlink_to(outside)
+    assert incident._read_pair() == []
+
+    # _commit refuses symlinked incident file and refuses writing into the code checkout.
+    with pytest.raises(OSError):
+        incident._commit('{"code":"bad"}\n', "bad", "word", "", dedupe_file=False)
+    assert outside.read_text(encoding="utf-8") == "ORIGINAL-OUTSIDE-DATA\n"
+
+    link_path.unlink()
+    rot_link.unlink()
+    monkeypatch.setattr(incident, "incident_path", lambda: repo_root() / FILENAME)
+    with pytest.raises(RepoSaveRefused):
+        incident._commit('{"code":"repo"}\n', "repo", "word", "", dedupe_file=False)
+    assert not (repo_root() / FILENAME).exists()

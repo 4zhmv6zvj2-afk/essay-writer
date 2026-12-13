@@ -8,7 +8,7 @@ from typing import Any
 
 from essay_writer.citations.harvard._format import StyledLine, TextRun, format_reference
 
-_QUOTED_TITLE = re.compile(r"['‘][^'’]+['’],\s+")
+_QUOTED_TITLE = re.compile(r"['‘][^'‘’]+['’],\s+")
 _YEAR_THEN_TITLE = re.compile(r"\(\d{4}[a-z]?\)\.?\s+")
 _STANDALONE_QUOTED = re.compile(r"['‘](.+?)['’]")
 _REVIEW_SUBTITLE = re.compile(r"\.\s+[Aa] review\b")

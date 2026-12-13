@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from essay_writer.student_voice import say
 from essay_writer.word.validate import inspect_pack, pack_identity
@@ -26,7 +27,7 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 from essay_writer.workspace.records import read_json, write_json
-from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
 PUT = "essay_copy_save"
 GET = "essay_copy_open"
@@ -167,15 +168,17 @@ def essay_shelf_put(
         "confirmed_at": now(),
     }
     write_json(target, record, mkdir=True)
-    state = load_state(essay_id)
-    state["shelf"][local_id] = {
-        "copy_id": local_id,
-        "pack_digest": identity,
-        "path": relative(target),
-        "title": report["title"],
-        "confirmed_at": record["confirmed_at"],
-    }
-    save_state(essay_id, state)
+
+    def _record_shelf(current: dict[str, Any]) -> None:
+        current["shelf"][local_id] = {
+            "copy_id": local_id,
+            "pack_digest": identity,
+            "path": relative(target),
+            "title": report["title"],
+            "confirmed_at": record["confirmed_at"],
+        }
+
+    update_state(essay_id, _record_shelf)
     body["stored"] = True
     body["wrote"] = True
     body["digest"] = ready["digest"]
@@ -215,14 +218,14 @@ def essay_shelf_get(
         return refuse(
             "copy",
             "No saved copy for this essay.",
-            next="Choose a draft from this saved copy.",
+            next="Save a copy of a confirmed Word draft first, then ask to open it.",
         )
     record = read_json(path)
     if record is None:
         return refuse(
             "copy",
             "No saved copy for this essay.",
-            next="Choose a draft from this saved copy.",
+            next="Save a copy of a confirmed Word draft first, then ask to open it.",
         )
     if record.get("essay_id") != essay_id:
         return refuse(

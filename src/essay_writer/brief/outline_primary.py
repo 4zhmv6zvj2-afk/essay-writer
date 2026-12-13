@@ -11,7 +11,9 @@ dropped in silence.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +21,13 @@ from essay_writer.workspace.paths import work_dir
 
 FOLDER = "student-outline"
 SUFFIXES = frozenset({".md", ".txt"})
+MAX_OUTLINE_FILE_BYTES = 1 * 1024 * 1024
+MAX_OUTLINE_HEADINGS = 100
+_WRITING_SHEET_DRAFT_NAME = "writing-sheet-draft.md"
 _NUMBER = re.compile(r"^\s*\d+(?:\.\d+)*[.)]?\s+")
 _ATX = re.compile(r"^\s{0,3}#{1,6}\s+(?P<name>.+?)\s*#*\s*$")
 _NUMBERED = re.compile(r"^\s*\d+(?:\.\d+)*[.)]?\s+(?P<name>[A-Z][^.!?]{0,59})$")
+_CONTROL_OR_BIDI = re.compile(r"[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+")
 _HEADING_MAX_WORDS = 10
 
 
@@ -35,7 +41,7 @@ def outline_paths(essay_id: str) -> list[Path]:
 
     found: list[Path] = []
     folder = outline_dir(essay_id)
-    if folder.is_dir():
+    if folder.is_dir() and not folder.is_symlink():
         for path in sorted(folder.iterdir()):
             if path.is_file() and not path.is_symlink() and path.suffix.casefold() in SUFFIXES:
                 found.append(path)
@@ -47,19 +53,50 @@ def outline_paths(essay_id: str) -> list[Path]:
 
 
 def _read(path: Path) -> str:
+    if path.is_symlink():
+        return ""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
-        data = path.read_bytes()
-        text = data.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+        fd = os.open(path, flags)
+    except OSError:
+        return ""
+    chunks: list[bytes] = []
+    total = 0
+    limit = MAX_OUTLINE_FILE_BYTES + 1
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_OUTLINE_FILE_BYTES:
+            return ""
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+    if total > MAX_OUTLINE_FILE_BYTES:
+        return ""
+    try:
+        text = b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
         return ""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _heading_name(line: str) -> str | None:
+def _heading_name(line: str, *, allow_numbered: bool = True) -> str | None:
     atx = _ATX.match(line)
     if atx is not None:
         name = atx.group("name").strip()
         return name or None
+    if not allow_numbered:
+        return None
     numbered = _NUMBERED.match(line)
     if numbered is None:
         return None
@@ -83,12 +120,13 @@ def read_outline(essay_id: str) -> dict[str, Any] | None:
         if not text.strip():
             continue
         used.append(path.name)
+        allow_numbered = path.name != _WRITING_SHEET_DRAFT_NAME
         for line in text.split("\n"):
-            name = _heading_name(line)
+            name = _heading_name(line, allow_numbered=allow_numbered)
             if name is not None:
-                name = re.sub(r"[\x00-\x1f\x7f]+", " ", name).strip()[:160]
+                name = _CONTROL_OR_BIDI.sub(" ", name).strip()[:160]
                 key = _fold(name)
-                if key and key not in seen:
+                if key and key not in seen and len(headings) < MAX_OUTLINE_HEADINGS:
                     seen.add(key)
                     headings.append(name)
                 continue

@@ -5,9 +5,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.citations.cite_open import page_span_printed, printed_pages_for
+from essay_writer.citations.cite_open import (
+    lookup_page_covers,
+    page_span_printed,
+    printed_pages_for,
+)
 from essay_writer.citations.harvard import format_reference
-from essay_writer.citations.textutil import bare_surname, family_name
+from essay_writer.citations.textutil import bare_surname, family_name, span_in_gathered_text
 
 JOURNAL_SHAPE = (
     "Surname, Initial. (Year) 'Article title', Journal Title, "
@@ -232,7 +236,7 @@ def prose_issues(
     issues: list[dict[str, Any]] = []
     for match in _QUOTED.finditer(prose):
         span = match.group(1) if match.group(1) is not None else match.group(2)
-        if span not in gathered:
+        if not span_in_gathered_text(span, gathered):
             issues.append(
                 {
                     "code": "not-in-sources",
@@ -247,7 +251,9 @@ def prose_issues(
     for match in _PAGE.finditer(prose):
         page = re.sub(r"\s+", "", match.group(1))
         if printed is not None:
-            if page_span_printed(page, printed):
+            if page_span_printed(page, printed) or (
+                not printed and lookup_page_covers(source, page)
+            ):
                 continue
             issues.append(
                 {

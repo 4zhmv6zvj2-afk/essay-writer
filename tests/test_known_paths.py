@@ -356,3 +356,41 @@ def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(
         is False
     )
     assert known_paths.allow_research_path(seq1, str(sibling_upper))["allowed"] is False
+
+
+def test_known_paths_isolates_kb1_versions_and_rejects_dot_segments(workspace: Path) -> None:
+    seq1 = open_sequence()
+    seq2 = open_sequence()
+    assert seq1 != seq2
+
+    # 1. KB1/<module>/versions/<other> (and mixed case, and KB1/Essay-writer/<module>/versions/<other>)
+    kb1_seq1 = workspace / "KB1" / ESSAY / "versions" / "1" / "note.md"
+    kb1_seq2 = workspace / "KB1" / ESSAY / "versions" / "2" / "note.md"
+    kb1_seq2_mixed = workspace / "KB1" / ESSAY / "VeRsIoNs" / "2" / "note.md"
+    kb1_ew_seq2 = workspace / "KB1" / "Essay-writer" / ESSAY / "versions" / "2" / "note.md"
+    kb1_shared = workspace / "KB1" / ESSAY / "shared.md"
+    for target in (kb1_seq1, kb1_seq2, kb1_seq2_mixed, kb1_ew_seq2, kb1_shared):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("note\n", encoding="utf-8")
+
+    assert known_paths._is_cross_essay_product_path(seq1, kb1_seq2) is True
+    assert known_paths._is_cross_essay_product_path(seq1, kb1_seq2_mixed) is True
+    assert known_paths._is_cross_essay_product_path(seq1, kb1_ew_seq2) is True
+    assert known_paths.allow_research_path(seq1, str(kb1_seq2))["allowed"] is False
+    assert known_paths.allow_research_path(seq1, str(kb1_seq2_mixed))["allowed"] is False
+    assert known_paths.allow_research_path(seq1, str(kb1_ew_seq2))["allowed"] is False
+    assert known_paths.allow_research_path(seq1, str(kb1_seq1))["allowed"] is True
+    assert known_paths.allow_research_path(seq1, str(kb1_shared))["allowed"] is True
+
+    # 2. Dot-prefixed segments inside product roots (.drafts/, .hidden, .obsidian) are rejected
+    dot_targets = (
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / ".drafts" / "card.json",
+        workspace / "Essay-writer" / ESSAY / ".delete-drafts" / "draft.json",
+        workspace / "uploads" / ESSAY / ".hidden.pdf",
+        workspace / "KB1" / ESSAY / ".obsidian" / "workspace.json",
+    )
+    for target in dot_targets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("hidden\n", encoding="utf-8")
+        assert known_paths.allow_research_path(seq1, str(target), save=False)["allowed"] is False
+        assert known_paths.allow_research_path(seq1, str(target), save=True)["allowed"] is False

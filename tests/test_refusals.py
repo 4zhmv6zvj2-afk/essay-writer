@@ -351,3 +351,54 @@ def test_a_bare_exception_pass_names_its_reason() -> None:
             if "#" not in window:
                 bare.append(f"{path.name}:{index + 1}")
     assert bare == []
+
+
+@pytest.mark.contract
+def test_literal_refusal_reason_and_next_survive_hide_curtain() -> None:
+    """No literal refusal reason or next string in src is silently swallowed by hide_curtain()."""
+    swallowed: list[str] = []
+    for path, node in _all_refuse_calls():
+        rel = path.relative_to(ROOT).as_posix()
+        fields: list[tuple[str, ast.AST]] = []
+        if len(node.args) > 1:
+            fields.append(("reason", node.args[1]))
+        for kw in node.keywords:
+            if kw.arg in ("reason", "next"):
+                fields.append((kw.arg, kw.value))
+        for field_name, expr in fields:
+            if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+                cleaned = say(expr.value.strip())
+                if not cleaned or hide_curtain(cleaned) != cleaned:
+                    swallowed.append(f"{rel}:{node.lineno} {field_name}={expr.value!r}")
+    assert swallowed == [], "\n".join(swallowed)
+
+
+@pytest.mark.contract
+def test_no_raw_docx_paragraph_style_name_outside_docx_primitives() -> None:
+    """Ban raw .style.name and getattr(x.style, 'name', ...) outside docx_primitives.py."""
+    offenders: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        if "_vendor" in path.parts or path.name == "docx_primitives.py":
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == "name"
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "style"
+            ):
+                offenders.append(f"{rel}:{node.lineno}: raw .style.name access")
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[0], ast.Attribute)
+                and node.args[0].attr == "style"
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == "name"
+            ):
+                offenders.append(f"{rel}:{node.lineno}: getattr(*.style, 'name') access")
+    assert offenders == [], "\n".join(offenders)

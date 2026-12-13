@@ -15,7 +15,7 @@ from essay_writer.citations.harvard._authors import (
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.sources import canonical_doi
 
-_PAGE_RANGE = re.compile(r"^\d+\s*[-–—]\s*\d+$")
+_PAGE_RANGE = re.compile(r"^[A-Za-z]?\d+\s*[-–—]\s*[A-Za-z]?\d+$")
 _ARTICLE_ID = re.compile(r"^(?:[A-Za-z]\d{2,8}|\d{5,8})$")
 _ORDINAL_EDITION = re.compile(r"^(\d+)(st|nd|rd|th)$", re.IGNORECASE)
 

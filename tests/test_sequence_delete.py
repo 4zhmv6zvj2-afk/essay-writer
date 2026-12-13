@@ -23,10 +23,10 @@ MODULE = "MOD1011AA"
 
 
 def _two_sequences() -> None:
-    essay_sequence_new(MODULE, "preview")
-    essay_sequence_new(MODULE, "save")
-    essay_sequence_new(MODULE, "preview")
-    essay_sequence_new(MODULE, "save")
+    p1 = essay_sequence_new(MODULE, "preview")
+    essay_sequence_new(MODULE, "save", previewFingerprint=p1["previewFingerprint"])
+    p2 = essay_sequence_new(MODULE, "preview")
+    essay_sequence_new(MODULE, "save", previewFingerprint=p2["previewFingerprint"])
     (sequence_dir(MODULE, 1) / "keep.txt").write_text("one\n", encoding="utf-8")
     (sequence_dir(MODULE, 2) / "drop.txt").write_text("two\n", encoding="utf-8")
     upload = uploads_dir(MODULE) / "paper.md"

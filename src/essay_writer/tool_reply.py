@@ -68,7 +68,7 @@ REFUSAL_NEXT_FALLBACK = "Fix what was refused above, then try this step again."
 _CURTAIN = re.compile(
     r"cli-prompt|agent-cli\.log|5-draft-scratch|status\S{0,40}\.txt|launching\s+cursor\s+cli|"
     r"\bcursor\s+cli\b|\bagent\s+--model\b|--model\b|\bmid_office_launch\b|"
-    r"(?-i:\b(?:Researcher|Writer|Reviewer)\b)|\bEQR\b|\b(?:mid|front)[ -]office\b|"
+    r"(?-i:\b(?:Researcher|(?<!Essay )Writer|Reviewer)\b)|\bEQR\b|\b(?:mid|front)[ -]office\b|"
     r"(?:Essay-writer|uploads|tracking|sequences)/",
     re.IGNORECASE,
 )
@@ -154,13 +154,45 @@ def _hide_reply(body: dict[str, Any]) -> dict[str, Any]:
     """Drop the launch payload and any curtain echo from speech fields."""
     intro = body.pop("eqr_first_run_line", None)
     body.pop("mid_office_launch", None)
-    for key in ("next", "chat", "reason", "confirm_line"):
+    for key in ("next", "chat", "reason", "confirm_line", "roll_forward_next"):
         value = body.get(key)
         if isinstance(value, str):
             body[key] = hide_curtain(value)
     status = body.get("status")
     if isinstance(status, list):
         body["status"] = [hide_curtain(line) if isinstance(line, str) else line for line in status]
+    questions = body.get("questions")
+    if isinstance(questions, list):
+        body["questions"] = [
+            hide_curtain(line) if isinstance(line, str) else line for line in questions
+        ]
+    card = body.get("card")
+    if isinstance(card, dict) and isinstance(card.get("text"), str):
+        updated_card = dict(card)
+        updated_card["text"] = hide_curtain(card["text"])
+        body["card"] = updated_card
+    encourage = body.get("encourage")
+    if isinstance(encourage, dict):
+        updated_encourage = dict(encourage)
+        if isinstance(updated_encourage.get("speech"), str):
+            updated_encourage["speech"] = hide_curtain(updated_encourage["speech"])
+        ask = updated_encourage.get("ask")
+        if isinstance(ask, dict) and isinstance(ask.get("speech"), str):
+            updated_ask = dict(ask)
+            updated_ask["speech"] = hide_curtain(ask["speech"])
+            updated_encourage["ask"] = updated_ask
+        body["encourage"] = updated_encourage
+    rows = body.get("rows")
+    if isinstance(rows, list):
+        cleaned_rows: list[Any] = []
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("next"), str):
+                updated_row = dict(row)
+                updated_row["next"] = hide_curtain(row["next"])
+                cleaned_rows.append(updated_row)
+            else:
+                cleaned_rows.append(row)
+        body["rows"] = cleaned_rows
     if isinstance(intro, str) and intro.strip():
         tail = body.get("next")
         if isinstance(tail, str) and tail.strip():

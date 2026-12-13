@@ -16,7 +16,9 @@ from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     kb1_root,
+    kb1_sequence_dir,
     module_code,
+    sequence_number,
     uploads_dir,
     work_dir,
     workspace_root,
@@ -65,7 +67,18 @@ def _is_sensitive_or_hidden(path: Path, raw: str | None = None) -> bool:
 def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
     """True when path sits under another essay's product folder."""
     module = module_code(essay_id)
+    seq_num = sequence_number(essay_id)
     essay_writer_root = (workspace_root() / "Essay-writer").resolve()
+    kb1_base = kb1_root().resolve()
+    kb1_ew_root = (kb1_root() / "Essay-writer").resolve()
+    allowed_kb1 = (
+        kb1_sequence_dir(essay_id, seq_num) if seq_num is not None else kb1_module_dir(essay_id)
+    )
+    allowed_kb1_ew = (
+        kb1_root() / "Essay-writer" / module / "versions" / str(seq_num)
+        if seq_num is not None
+        else kb1_root() / "Essay-writer" / module
+    )
     roots = (
         workspace_root() / "Essay-writer",
         workspace_root() / "uploads",
@@ -89,13 +102,16 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
             except OSError:
                 root_resolved = root
             if (
-                root_resolved == essay_writer_root
-                and len(rel) >= 3
+                len(rel) >= 3
                 and rel[0].casefold() == module.casefold()
                 and rel[1].casefold() == "versions"
-                and not _is_under(path, work_dir(essay_id))
             ):
-                return True
+                if root_resolved == essay_writer_root and not _is_under(path, work_dir(essay_id)):
+                    return True
+                if root_resolved == kb1_base and not _is_under(path, allowed_kb1):
+                    return True
+                if root_resolved == kb1_ew_root and not _is_under(path, allowed_kb1_ew):
+                    return True
     return False
 
 
@@ -224,6 +240,12 @@ def _product_kind(essay_id: str, path: Path) -> str | None:
     )
     for root, kind in checks:
         if _is_under(path, root):
+            try:
+                rel_parts = path.resolve().relative_to(root.resolve()).parts
+            except (OSError, ValueError):
+                return None
+            if any(part.startswith(".") for part in rel_parts):
+                return None
             return kind
     return None
 

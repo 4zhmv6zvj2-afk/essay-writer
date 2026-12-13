@@ -361,8 +361,8 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
 
     from essay_writer.workspace.projects import essay_sequence_new
 
-    essay_sequence_new(ESSAY, "preview")
-    essay_sequence_new(ESSAY, "save")
+    ver_prev = essay_sequence_new(ESSAY, "preview")
+    essay_sequence_new(ESSAY, "save", previewFingerprint=ver_prev["previewFingerprint"])
     draft = essay_project_delete(ESSAY, "preview")
     assert draft["computer_list"] == []
     assert draft["guessed"] is False

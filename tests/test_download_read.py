@@ -470,3 +470,87 @@ def test_cite_open_linear_scanners_handle_unclosed_tokens_quickly() -> None:
     streams = cite_open._streams(objs[1])
     assert streams == [b"BT (Hello \\(World\\)) Tj ET"]
     assert cite_open._paren_text(streams[0]) == "Hello (World)"
+
+
+def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A linearized PDF has an internal %%EOF followed by incremental objects (not %PDF-).
+    part_a = b"%PDF-1.7\n1 0 obj\n<< /Linearized 1 >>\nendobj\n%%EOF\n"
+    part_b = (
+        b"2 0 obj\n<< /Length 200 >>\nstream\n" + (b"x" * 200) + b"\nendstream\nendobj\n%%EOF\n"
+    )
+    linearized = tmp_path / "linearized.pdf"
+    linearized.write_bytes(part_a + part_b)
+
+    res = chop_pdf(linearized, limit=100)
+    assert res["ok"] is True
+    assert res["parts"] == []
+    assert len(res["gaps"]) == 1
+    assert res["gaps"][0]["offset"] == 100
+    assert res["gaps"][0]["length"] == len(part_a + part_b) - 100
+    assert "past 20MB" in res["gaps"][0]["reason"]
+
+    # Concatenated PDF where the second %PDF- chunk is truncated records its true non-zero offset.
+    valid_first = _pdf_with("First document")
+    bad_second = b"%PDF-1.4\ntruncated-second-part"
+    concat = tmp_path / "concat.pdf"
+    concat.write_bytes(valid_first + bad_second)
+    res2 = chop_pdf(concat, limit=PART_LIMIT)
+    assert res2["ok"] is True
+    assert len(res2["parts"]) == 1
+    assert len(res2["gaps"]) == 1
+    assert res2["gaps"][0]["offset"] == len(valid_first)
+    assert res2["gaps"][0]["length"] == len(bad_second)
+
+    # Symlinked *-read-parts/ dir is refused by chop_pdf.
+    outside = tmp_path / "outside-parts"
+    outside.mkdir()
+    sym_pdf = tmp_path / "symtest.pdf"
+    sym_pdf.write_bytes(valid_first + valid_first)
+    (tmp_path / "symtest-read-parts").symlink_to(outside, target_is_directory=True)
+    res3 = chop_pdf(sym_pdf, limit=len(valid_first))
+    assert res3["ok"] is False
+    assert list(outside.iterdir()) == []
+
+    # Symlinked pdf-read-gaps.json is ignored by _load_gaps.
+    real_gaps = tmp_path / "secret.json"
+    real_gaps.write_text(
+        json.dumps({"gaps": [{"source": "x.pdf", "part": 1, "reason": "unreadable"}]}),
+        encoding="utf-8",
+    )
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / cite_open.GAPS_NAME).symlink_to(real_gaps)
+    assert cite_open.load_gaps(sub) == []
+
+    # chop_pdf enforces MAX_PAGE_IMAGE_PDF_BYTES before read_bytes().
+    huge = tmp_path / "overcap.pdf"
+    huge.write_bytes(valid_first)
+    real_stat = Path.stat
+    real_read_bytes = Path.read_bytes
+
+    def fake_stat(self: Path, *args, **kwargs):
+        st = real_stat(self, *args, **kwargs)
+        if self == huge:
+            return type(
+                "FakeStat",
+                (),
+                {
+                    "st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1,
+                    "st_mtime_ns": st.st_mtime_ns,
+                    "st_mode": st.st_mode,
+                    "__getattr__": lambda _self, name, _st=st: getattr(_st, name),
+                },
+            )()
+        return st
+
+    def guard_read_bytes(self: Path):
+        if self == huge:
+            raise AssertionError("chop_pdf must not call read_bytes when over size cap")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+    monkeypatch.setattr(Path, "read_bytes", guard_read_bytes)
+    res4 = chop_pdf(huge)
+    assert res4["ok"] is False

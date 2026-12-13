@@ -388,7 +388,9 @@ jobs:
           reset_status()
           draft = essay_sequence_new("MOD1004AA", "preview")
           assert draft.get("ok") is True, draft
-          opened = essay_sequence_new("MOD1004AA", "save")
+          opened = essay_sequence_new(
+              "MOD1004AA", "save", previewFingerprint=draft["previewFingerprint"]
+          )
           assert opened.get("ok") is True, opened
           seq = opened["version_id"]
           body = essay_stage(seq, "1", "preview", "The corridor is the subject of this stage.")

@@ -111,7 +111,7 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
 
     draft2 = essay_sequence_new(ESSAY, "preview")
     assert draft2["ok"] is True
-    opened2 = essay_sequence_new(ESSAY, "save")
+    opened2 = essay_sequence_new(ESSAY, "save", previewFingerprint=draft2["previewFingerprint"])
     seq2 = opened2["version_id"]
     assert seq2 != seq1
     from essay_writer.workspace.paths import sequence_number

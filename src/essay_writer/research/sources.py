@@ -88,9 +88,11 @@ ABSTRACT_FIELDS = (
 )
 
 _SUPPLIED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
+_SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _DOI_URL = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/)", re.IGNORECASE)
 _DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
 _YEAR_TAIL = r"\d{4}[a-z]?"
+_AUTHOR_PAREN_QUALIFIER = r"(?:\(\s*eds?\.?\s*\)|\(\s*(?-i:[A-Z][A-Z0-9&.\-]{1,15})\s*\))"
 
 
 def text(value: object) -> str:
@@ -154,7 +156,7 @@ _INITIAL_SPLIT = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
 _SURNAME_WORD = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
 _ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
-_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
+_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\.?\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
 AUTHOR_PARTICLES = frozenset(
     {
         "af",
@@ -290,15 +292,62 @@ def surname(author: str) -> str:
     return family.split()[-1]
 
 
+_AUTHOR_HEADER_CONNECTORS = AUTHOR_PARTICLES | frozenset(
+    {"and", "et", "al", "others", "of", "the", "for", "in", "on", "to", "by"}
+)
+
+
+def _is_author_header_span(span: str) -> bool:
+    """True when ``span`` holds only author/org header tokens between family and a qualifier."""
+    if any(ch in span for ch in "!?;:"):
+        return False
+    if span.lstrip().startswith("."):
+        return False
+    for raw in span.split():
+        cleaned = raw.strip(".,'\"-&/")
+        if not cleaned:
+            continue
+        if cleaned.casefold() in _AUTHOR_HEADER_CONNECTORS:
+            continue
+        if cleaned[0].isupper():
+            continue
+        return False
+    return True
+
+
 def author_year_present(body: str, family: str, year: str) -> bool:
     """True when the year is the first bracket after that family name."""
     if not family or not year:
         return False
-    pattern = (
-        rf"\b{re.escape(_fold_name(family))}\b[^()\n]*"
-        rf"\(\s*{re.escape(year)}[a-z]?\s*\)"
+    folded_body = _fold_name(body)
+    folded_family = _fold_name(family).strip()
+    if not folded_family:
+        return False
+    if folded_family.endswith(")"):
+        direct = (
+            rf"(?<!\w){re.escape(folded_family)}[\s,.;:]*"
+            rf"(?:{_AUTHOR_PAREN_QUALIFIER}[\s,.;:]*)*"
+            rf"\(\s*{re.escape(year)}\s*[a-z]?\s*\)"
+        )
+        return re.search(direct, folded_body, re.IGNORECASE) is not None
+    plain = rf"\b{re.escape(folded_family)}\b[^()\n]*\(\s*{re.escape(year)}\s*[a-z]?\s*\)"
+    if re.search(plain, folded_body, re.IGNORECASE) is not None:
+        return True
+    qual_year = re.compile(
+        rf"(?:{_AUTHOR_PAREN_QUALIFIER}[\s,.;:]*)+"
+        rf"\(\s*{re.escape(year)}\s*[a-z]?\s*\)",
+        re.IGNORECASE,
     )
-    return re.search(pattern, _fold_name(body), re.IGNORECASE) is not None
+    family_re = re.compile(rf"\b{re.escape(folded_family)}\b", re.IGNORECASE)
+    for match in qual_year.finditer(folded_body):
+        line_start = folded_body.rfind("\n", 0, match.start()) + 1
+        prefix = folded_body[line_start : match.start()]
+        paren_barrier = max(prefix.rfind("("), prefix.rfind(")"))
+        segment = prefix[paren_barrier + 1 :]
+        for fam_match in family_re.finditer(segment):
+            if _is_author_header_span(segment[fam_match.end() :]):
+                return True
+    return False
 
 
 def author_text(record: Mapping[str, Any]) -> str:
@@ -448,6 +497,8 @@ def valid_source_id(value: object) -> str:
     """The supplied id when it is safe to persist, otherwise empty."""
     raw = text(value)
     if not _SUPPLIED.fullmatch(raw):
+        return ""
+    if _SHORT_ID.fullmatch(raw):
         return ""
     if ".." in raw.split("/"):
         return ""
@@ -725,7 +776,7 @@ def display_surname(words: list[str]) -> str:
 
 def author_groups(author: str) -> list[list[str]]:
     """Co-authors as words. The author's own hyphen character is kept."""
-    raw = re.sub(r"\s+et\s+al\.?$", "", author.strip(), flags=re.IGNORECASE)
+    raw = re.sub(r"\s+et\.?\s+al\.?$", "", author.strip(), flags=re.IGNORECASE)
     raw = re.sub(r"\s+and\s+others$", "", raw, flags=re.IGNORECASE)
     chunks = [
         chunk.strip()
@@ -902,7 +953,6 @@ def stored_for_part(
     return None
 
 
-_SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _JOINED_NAMES = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
 
 
@@ -1101,6 +1151,14 @@ def _parse_comma_chunk(chunk: str) -> list[dict[str, str]]:
         person = _parse_single_author(parts[0])
         return [person] if person else []
     if len(parts) == 2:
+        if (
+            not _is_initials_only(parts[1])
+            and split_natural_person(parts[0]) is not None
+            and split_natural_person(parts[1]) is not None
+        ):
+            first = _parse_single_author(parts[0])
+            second = _parse_single_author(parts[1])
+            return [person for person in (first, second) if person]
         return [{"family": parts[0], "given": parts[1]}]
     found: list[dict[str, str]] = []
     index = 0

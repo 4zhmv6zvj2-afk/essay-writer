@@ -70,7 +70,9 @@ def _confirm(parent: str | None = None) -> dict:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    opened = essay_sequence_new(MODULE, "save", parent)
+    opened = essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     return opened
 

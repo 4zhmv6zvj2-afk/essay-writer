@@ -9,6 +9,7 @@ and an italic journal or report title.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from essay_writer.research.sources import family_name
@@ -343,6 +344,102 @@ def fold_name(text: str) -> str:
     The reference-list check uses this same folding. Printed text is unchanged.
     """
     return text.replace("’", "'").replace("‘", "'").replace("\u2010", "-")
+
+
+_GATHERED_PUNCT_TABLE = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u00a0": " ",
+        "\u00ad": None,
+        "\x00": None,
+    }
+)
+_LINEBREAK_HYPHEN = re.compile(r"(?<=[^\W\d_])-[ \t]*\r?\n[ \t]*(?=[^\W\d_])")
+_SPACE_RUN = re.compile(r"\s+")
+
+
+def _norm_gathered_base(text: str, *, casefold: bool) -> str:
+    base = unicodedata.normalize("NFC", text).translate(_GATHERED_PUNCT_TABLE)
+    return base.casefold() if casefold else base
+
+
+def _matches_marked_linebreak_hyphens(needle: str, marked: str) -> bool:
+    """Match ``needle`` against ``marked`` where ``\\x00`` marks an optional line-break hyphen."""
+    if "\x00" not in marked or "-" not in needle:
+        return False
+    flat_needle = needle.replace("-", "")
+    if not flat_needle:
+        return False
+    flat_chars: list[str] = []
+    idx_map: list[int] = []
+    for pos, ch in enumerate(marked):
+        if ch not in ("-", "\x00"):
+            flat_chars.append(ch)
+            idx_map.append(pos)
+    flat_haystack = "".join(flat_chars)
+    search_pos = 0
+    n_len = len(needle)
+    m_len = len(marked)
+    while True:
+        hit = flat_haystack.find(flat_needle, search_pos)
+        if hit < 0:
+            return False
+        start = idx_map[hit]
+        if needle[0] == "-" and start > 0 and marked[start - 1] in ("-", "\x00"):
+            start -= 1
+        ni = 0
+        mi = start
+        while ni < n_len and mi < m_len:
+            nc = needle[ni]
+            mc = marked[mi]
+            if nc == mc or (nc == "-" and mc == "\x00"):
+                ni += 1
+                mi += 1
+            elif mc == "\x00":
+                mi += 1
+            else:
+                break
+        if ni == n_len:
+            return True
+        search_pos = hit + 1
+
+
+def span_in_gathered_text(span: str, gathered: str, *, casefold: bool = False) -> bool:
+    """True when ``span`` matches ``gathered`` after harmless Unicode/PDF wrap normalization.
+
+    Applies NFC normalization, curly-quote/apostrophe folding, soft/non-breaking hyphen
+    handling, line-break hyphen joining (``after-\\nnoon`` -> ``afternoon`` or ``long-term``),
+    and collapsed whitespace. Preserves case by default for exact quotation checks.
+    """
+    if not isinstance(span, str) or not isinstance(gathered, str) or not span.strip():
+        return False
+    if not casefold and span in gathered:
+        return True
+    span_base = _norm_gathered_base(span, casefold=casefold)
+    span_joined = _SPACE_RUN.sub(" ", _LINEBREAK_HYPHEN.sub("", span_base)).strip()
+    span_kept = _SPACE_RUN.sub(" ", _LINEBREAK_HYPHEN.sub("-", span_base)).strip()
+    if not span_joined and not span_kept:
+        return False
+    text_base = _norm_gathered_base(gathered, casefold=casefold)
+    marked = _SPACE_RUN.sub(" ", _LINEBREAK_HYPHEN.sub("\x00", text_base)).strip()
+    text_joined = marked.replace("\x00", "")
+    if span_joined and span_joined in text_joined:
+        return True
+    if "\x00" not in marked:
+        return bool(span_kept) and span_kept in text_joined
+    text_kept = marked.replace("\x00", "-")
+    if span_kept and span_kept in text_kept:
+        return True
+    return _matches_marked_linebreak_hyphens(span_kept, marked)
 
 
 _BIBLIO_FILL = (
