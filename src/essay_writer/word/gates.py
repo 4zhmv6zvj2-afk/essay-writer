@@ -7,31 +7,23 @@ The writer seat does not pass itself.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import essay_writer.brief.brief_checks as brief_checks
 from essay_writer.brief.cover_spec import blocked_identity_keys
-from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.research.min_sources import gate_block
 from essay_writer.stages.stage_llm import brief_genre
-from essay_writer.student_voice import prose_for_surface, say
-from essay_writer.word.docx_primitives import HASH_HEADING
+from essay_writer.student_voice import say
 from essay_writer.word.draft_record import (
-    _WORD,
-    check_record_citations,
-    read_markers,
-    record_from_pack,
-    render_marker_text,
-    resolve_saved_sources,
-)
-from essay_writer.word.rewrite_baseline import (
-    band_edges,
-    rewrite_vs_opened_word,
-    stricter_invented_max,
+    DraftEvaluation,
+    PreparedDraft,
+    evaluate_word_band,
+    prepare_draft,
 )
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
@@ -259,10 +251,6 @@ def unquoted_exact(body: str, gathered: list[str]) -> list[str]:
     return hits
 
 
-def _band_edges(rules: dict[str, Any]) -> tuple[int | None, int | None]:
-    return band_edges(rules)
-
-
 def _plagiarism_verdict(
     blocked: list[str], unreadable: list[str], matches: list[str]
 ) -> dict[str, Any]:
@@ -316,11 +304,9 @@ class _GateContext:
 @dataclass(frozen=True)
 class _CitationContext:
     rules: dict[str, Any]
-    low: int | None
-    high: int | None
     exclude_cites: bool
-    saved_sources: list[dict[str, Any]]
-    cite_check: dict[str, Any]
+    prepared: PreparedDraft
+    evaluation: DraftEvaluation
 
 
 @dataclass(frozen=True)
@@ -452,51 +438,40 @@ def _build_citation_context(ctx: _GateContext) -> _CitationContext:
     raw_pack_rules = ctx.pack_data.get("word_rules")
     pack_rules: dict[str, Any] = raw_pack_rules if isinstance(raw_pack_rules, dict) else {}
     rules = brief_checks.word_rules_for(ctx.essay_id, ctx.pack_data) if ctx.module else pack_rules
-    low, high = _band_edges(rules) if isinstance(rules, dict) and rules else (None, None)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
-    record = record_from_pack(ctx.pack_data if ctx.pack_sent else None, ctx.body)
-    from essay_writer.research.saved_sources import list_written
-
-    written = bool(ctx.essay_id) and list_written(ctx.essay_id)
-    saved_sources = resolve_saved_sources(
-        ctx.essay_id,
-        None
-        if written
-        else (
-            ctx.pack_data.get("sources") if ctx.pack_sent and "sources" in ctx.pack_data else None
-        ),
-    )
-    cite_check = check_record_citations(
-        record,
-        saved_sources,
+    prepared = prepare_draft(
+        ctx.pack_data if ctx.pack_sent else None,
+        ctx.body,
         essay_id=ctx.essay_id,
         exclude_citations=exclude_cites,
     )
+    evaluation = prepared.evaluate(
+        word_rules=rules,
+        acknowledged=ctx.pack_data.get("word_count_acknowledged") is True,
+    )
     return _CitationContext(
         rules=rules,
-        low=low,
-        high=high,
         exclude_cites=exclude_cites,
-        saved_sources=saved_sources,
-        cite_check=cite_check,
+        prepared=prepared,
+        evaluation=evaluation,
     )
 
 
 def _gate_citations(
     ctx: _GateContext, cite_ctx: _CitationContext
 ) -> tuple[dict[str, Any], list[str], list[str]]:
-    cite_check = cite_ctx.cite_check
+    evaluation = cite_ctx.evaluation
     parked = brief_checks.decorative_citations(ctx.text)
     questionable: list[str] = []
-    cite_ok = cite_check["ok"] and not parked
-    if not cite_check["ok"]:
-        cite_reason = " ".join(cite_check["refusals"])
+    cite_ok = evaluation.ok and not parked
+    if not evaluation.ok:
+        cite_reason = " ".join(evaluation.refusals)
     elif parked:
         cite_reason = (
             "A citation is parked on a general sentence. "
             "Tie it to a specific result from a gathered source, or remove it. " + parked[0]
         )
-    elif cite_check["has_markers"]:
+    elif evaluation.has_markers:
         cite_reason = "Source markers match saved sources."
     else:
         cite_reason = "No source markers in the body."
@@ -508,287 +483,28 @@ def _gate_citations(
 def _draft_sections_for_word_check(
     ctx: _GateContext, cite_ctx: _CitationContext
 ) -> list[dict[str, str]]:
-    draft_sections: list[dict[str, str]] = []
-    for section in ctx.pack_data.get("sections") or []:
-        if not isinstance(section, dict):
-            continue
-        section_body = _section_body_text(section)
-        rendered = (
-            render_marker_text(section_body, cite_ctx.saved_sources)
-            if not cite_ctx.exclude_cites and "@S" in section_body
-            else section_body
-        )
-        draft_sections.append({"heading": str(section.get("heading") or ""), "body": rendered})
-    return draft_sections
-
-
-_BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
-_RULE_ONLY = re.compile(r"^[-*•\s]+$")
-
-
-def bullet_item_text(text: str) -> str | None:
-    """Return stripped bullet text for a `- `, `* `, or `• ` paragraph, or None for ordinary prose."""
-    match = _BULLET_LINE.match(text)
-    if match is None:
-        return None
-    item = match.group(1)
-    if _RULE_ONLY.fullmatch(item):
-        return None
-    return item
-
-
-def _clean_source_text(value: object) -> str:
-    return (
-        str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
-    )
-
-
-def _prepare_count_sources(
-    sources: Sequence[Mapping[str, Any]],
-    sections: Sequence[Mapping[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
-    prepared: list[dict[str, Any]] = []
-    by_lookup: dict[str, dict[str, Any]] = {}
-    dups: set[str] = set()
-    canons: set[str] = set()
-    for src in sources:
-        if not isinstance(src, Mapping):
-            raise ValueError("Each source must be an object.")
-        row = dict(src)
-        short_id = _clean_source_text(row.get("short_id"))
-        canon = (
-            _clean_source_text(row.get("source_id"))
-            or _clean_source_text(row.get("id"))
-            or short_id
-        )
-        if canon:
-            if canon in canons:
-                raise ValueError(f"{canon}: two sources share one source id.")
-            canons.add(canon)
-            row["source_id"] = canon
-        prepared.append(row)
-        key = short_id or canon
-        if key in by_lookup:
-            dups.add(key)
-        elif key:
-            by_lookup[key] = row
-    cited: list[str] = []
-    seen: set[str] = set()
-    chunks: list[str] = []
-    for sec in sections:
-        head = str(sec.get("heading") or "")
-        if head.strip():
-            chunks.append(head)
-        chunks.extend(p for p in (sec.get("paragraphs") or ()) if isinstance(p, str))
-    for text in chunks:
-        spans, broken = read_markers(text)
-        if broken:
-            raise ValueError(f"Unreadable citation marker: {broken[0]}")
-        for span in spans:
-            for item in span.items:
-                if item.source_id in dups:
-                    raise ValueError(f"{item.source_id}: duplicate source id.")
-                matched = by_lookup.get(item.source_id)
-                if matched is None:
-                    raise ValueError(f"{item.source_id}: that source is not on the list.")
-                canon = _clean_source_text(matched.get("source_id"))
-                if not canon:
-                    raise ValueError(f"{item.source_id}: missing source id.")
-                if canon not in seen:
-                    seen.add(canon)
-                    cited.append(canon)
-    return prepared, by_lookup, cited
-
-
-_SpanRenderer = Callable[[Any, Mapping[str, Any], Sequence[Mapping[str, Any]], Sequence[str]], str]
-
-
-def _source_cite_name(source: Mapping[str, Any]) -> str:
-    """Short author/organisation label for word counting without invoking the Word renderer."""
-    raw_authors = source.get("authors")
-    names: list[str] = []
-    if isinstance(raw_authors, Sequence) and not isinstance(raw_authors, (str, bytes)):
-        for entry in raw_authors:
-            if isinstance(entry, Mapping):
-                org = _clean_source_text(entry.get("organisation"))
-                fam = _clean_source_text(entry.get("family"))
-                if org:
-                    names.append(org)
-                elif fam:
-                    names.append(fam)
-            elif isinstance(entry, str) and entry.strip():
-                names.append(entry.strip().split(",", 1)[0].strip())
-    if names:
-        if len(names) >= 4:
-            return f"{names[0]} et al."
-        if len(names) == 1:
-            return names[0]
-        if len(names) == 2:
-            return f"{names[0]} and {names[1]}"
-        return ", ".join(names[:-1]) + f" and {names[-1]}"
-    if source.get("organisation") is True:
-        org_author = _clean_source_text(source.get("author"))
-        if org_author:
-            return org_author
-    from essay_writer.research.sources import short_form
-
-    short = short_form(source)
-    if short:
-        inner = short[1:-1].strip() if short.startswith("(") and short.endswith(")") else short
-        if ", " in inner:
-            return inner.rsplit(", ", 1)[0].strip()
-        return inner
-    author = _clean_source_text(source.get("author"))
-    if author:
-        return author.split(",", 1)[0].strip() or author
-    return _clean_source_text(source.get("title"))
-
-
-def _fallback_span_text(
-    span: Any,
-    by_lookup: Mapping[str, Any],
-    _prepared: Sequence[Mapping[str, Any]],
-    _cited_ids: Sequence[str],
-) -> str:
-    """Approximate rendered in-text citation text when no explicit renderer callback is supplied."""
-    pieces: list[str] = []
-    for item in span.items:
-        source = by_lookup[item.source_id]
-        stored = _clean_source_text(source.get("in_text"))
-        page_bit = ""
-        if item.page:
-            label = "pp." if re.search(r"[-–—]", item.page) else "p."
-            page_bit = f", {label} {item.page}"
-        if stored:
-            inner = (
-                stored[1:-1].strip() if stored.startswith("(") and stored.endswith(")") else stored
-            )
-            if span.form == "narrative" and ", " in inner:
-                author_part, year_part = inner.rsplit(", ", 1)
-                pieces.append(f"{author_part} ({year_part}{page_bit})")
-            else:
-                pieces.append(f"{inner}{page_bit}")
-            continue
-        name = _source_cite_name(source) or item.source_id
-        year = _clean_source_text(source.get("year")) or "no date"
-        if span.form == "narrative":
-            pieces.append(f"{name} ({year}{page_bit})")
-        else:
-            pieces.append(f"{name}, {year}{page_bit}")
-    if span.form == "narrative" and len(pieces) == 1:
-        return pieces[0]
-    return "(" + "; ".join(pieces) + ")"
-
-
-def count_rendered_sections(
-    sections: Sequence[Mapping[str, Any]],
-    by_lookup: Mapping[str, Any],
-    prepared: Sequence[Mapping[str, Any]],
-    cited_ids: Sequence[str],
-    *,
-    exclude_citations: bool,
-    span_renderer: _SpanRenderer | None = None,
-) -> int:
-    """Count words in rendered Word body paragraphs (matching render_word and Stage 9)."""
-    renderer = span_renderer or _fallback_span_text
-    counted = 0
-    for sec in sections:
-        for ptext in sec.get("paragraphs") or ():
-            if not isinstance(ptext, str) or not ptext.strip():
-                continue
-            cleaned_para = prose_for_surface(ptext, "word")
-            if not cleaned_para.strip():
-                continue
-            if HASH_HEADING.match(cleaned_para.strip()):
-                continue
-            bullet = bullet_item_text(cleaned_para)
-            body_text = bullet if bullet is not None else cleaned_para
-            spans, _ = read_markers(body_text)
-            rendered = body_text
-            for span in reversed(spans):
-                rep = " " if exclude_citations else renderer(span, by_lookup, prepared, cited_ids)
-                rendered = rendered[: span.start] + rep + rendered[span.end :]
-            counted += len(_WORD.findall(rendered))
-    return counted
-
-
-def count_rendered_body_words(
-    draft: Mapping[str, Any],
-    sources: Sequence[Mapping[str, Any]],
-    *,
-    exclude_citations: bool = False,
-    span_renderer: _SpanRenderer | None = None,
-) -> int:
-    """Count rendered body words for a marker draft record and source list."""
-    raw_sections = draft.get("sections")
-    if not isinstance(raw_sections, Sequence) or isinstance(raw_sections, (str, bytes)):
-        raise ValueError("The draft record is not readable.")
-    sections: list[dict[str, Any]] = []
-    for sec in raw_sections:
-        if not isinstance(sec, Mapping) or not isinstance(sec.get("heading"), str):
-            raise ValueError("The draft record is not readable.")
-        paras = sec.get("paragraphs")
-        if (
-            not isinstance(paras, Sequence)
-            or isinstance(paras, (str, bytes))
-            or any(not isinstance(p, str) for p in paras)
-        ):
-            raise ValueError("The draft record is not readable.")
-        sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
-    prepared, by_lookup, cited_ids = _prepare_count_sources(sources, sections)
-    return count_rendered_sections(
-        sections,
-        by_lookup,
-        prepared,
-        cited_ids,
-        exclude_citations=exclude_citations,
-        span_renderer=span_renderer,
-    )
-
-
-def _rendered_word_count(
-    ctx: _GateContext,
-    cite_ctx: _CitationContext,
-    *,
-    span_renderer: _SpanRenderer | None = None,
-) -> int:
-    """Count words using the same rendered-body definition as render_word and Stage 9."""
-    record = record_from_pack(ctx.pack_data if ctx.pack_sent else None, ctx.body)
-    try:
-        return count_rendered_body_words(
-            record,
-            cite_ctx.saved_sources,
+    if not (isinstance(ctx.body, str) and ctx.body.strip()):
+        return cite_ctx.prepared.rendered_sections
+    raw_sections = ctx.pack_data.get("sections")
+    if isinstance(raw_sections, list) and raw_sections:
+        return prepare_draft(
+            ctx.pack_data,
+            essay_id=ctx.essay_id,
+            sources=cite_ctx.prepared.sources,
             exclude_citations=cite_ctx.exclude_cites,
-            span_renderer=span_renderer,
-        )
-    except ValueError:
-        return int(cite_ctx.cite_check["word_count"])
+        ).rendered_sections
+    return []
 
 
-def _gate_word_band(
-    ctx: _GateContext,
-    cite_ctx: _CitationContext,
-    *,
-    span_renderer: _SpanRenderer | None = None,
-) -> _WordBandResult:
-    count = _rendered_word_count(ctx, cite_ctx, span_renderer=span_renderer)
-    low, high = cite_ctx.low, cite_ctx.high
-    if (
-        ctx.pack_data.get("word_count_acknowledged") is True
-        and low is not None
-        and high is not None
-    ):
-        band_ok, band_reason = True, "A person acknowledged the word count."
-    elif low is None or high is None:
-        band_ok, band_reason = True, "No word band is set on this draft."
-    else:
-        band_ok = low <= count <= high
-        span = f"{low}–{high}"
-        band_reason = (
-            f"The body is inside the word band ({span})."
-            if band_ok
-            else f"The body is outside the word band ({count} counted, {span})."
-        )
+def _gate_word_band(ctx: _GateContext, cite_ctx: _CitationContext) -> _WordBandResult:
+    verdict = cite_ctx.evaluation.word_band or evaluate_word_band(
+        cite_ctx.rules,
+        counted=cite_ctx.evaluation.word_count,
+        essay_id=ctx.essay_id,
+        acknowledged=ctx.pack_data.get("word_count_acknowledged") is True,
+        exclude_citations=cite_ctx.exclude_cites,
+    )
+    band_ok, band_reason = verdict.passed, verdict.reason
 
     section_rows: list[dict[str, Any]] = []
     clashes: list[str] = []
@@ -815,26 +531,6 @@ def _gate_word_band(
         if budget_block:
             band_ok = False
             band_reason = budget_block[0]["reason"]
-    else:
-        budget_block = []
-
-    if not band_ok and high is not None and count > high and not budget_block:
-        if stricter_invented_max(ctx.essay_id, cite_ctx.rules, high=high) is not None:
-            decision = rewrite_vs_opened_word(
-                ctx.essay_id,
-                ctx.text,
-                cite_ctx.rules,
-                sections=draft_sections,
-                high=high,
-                counter="words",
-                exclude_citations=cite_ctx.exclude_cites,
-            )
-            if decision["waive_word"] and not decision["document_still_fails"]:
-                band_ok = True
-                band_reason = decision["reason"]
-            elif decision["waive_word"] and decision["document_still_fails"]:
-                band_ok = False
-                band_reason = decision["document_reason"]
 
     return _WordBandResult(
         gate=_gate(8, "word-band", band_ok, band_reason),
@@ -846,34 +542,32 @@ def _gate_word_band(
     )
 
 
-def _gate_references(cite_check: dict[str, Any]) -> dict[str, Any]:
-    if cite_check["has_markers"]:
+def _gate_references(evaluation: DraftEvaluation) -> dict[str, Any]:
+    if evaluation.has_markers:
         marker_errors = [
             issue
-            for issue in cite_check["issues"]
-            if issue["kind"] in {"broken", "unknown-source", "duplicate-source", "retracted"}
+            for issue in evaluation.issues
+            if issue.kind in {"broken", "unknown-source", "duplicate-source", "retracted"}
         ]
         if marker_errors:
             refs_ok = False
-            refs_reason = marker_errors[0]["reason"]
-        elif cite_check["below_minimum"]:
+            refs_reason = marker_errors[0].reason
+        elif evaluation.below_minimum:
             refs_ok = False
             refs_reason = (
-                f"Too few distinct sources cited ({len(cite_check['distinct_ids'])} cited; "
-                f"minimum is {cite_check['minimum']})."
+                f"Too few distinct sources cited ({len(evaluation.distinct_ids)} cited; "
+                f"minimum is {evaluation.minimum})."
             )
         else:
-            refs_ok = bool(cite_check["has_valid_cited_authors"])
+            refs_ok = bool(evaluation.has_valid_cited_authors)
             refs_reason = (
                 "Cited sources have an author and a year."
                 if refs_ok
                 else "A cited source is missing an author or a year."
             )
-    elif cite_check["below_minimum"]:
+    elif evaluation.below_minimum:
         refs_ok = False
-        refs_reason = (
-            f"Too few distinct sources cited (0 cited; minimum is {cite_check['minimum']})."
-        )
+        refs_reason = f"Too few distinct sources cited (0 cited; minimum is {evaluation.minimum})."
     else:
         refs_ok, refs_reason = (
             True,
@@ -896,8 +590,6 @@ def evaluate_gates(
     essay_id: str,
     pack: dict[str, Any] | None = None,
     body: str | None = None,
-    *,
-    span_renderer: _SpanRenderer | None = None,
 ) -> dict[str, Any]:
     ctx = _build_gate_context(essay_id, pack, body)
     gates: list[dict[str, Any]] = [
@@ -911,9 +603,9 @@ def evaluate_gates(
     cite_ctx = _build_citation_context(ctx)
     cite_gate, parked, questionable = _gate_citations(ctx, cite_ctx)
     gates.append(cite_gate)
-    word_band = _gate_word_band(ctx, cite_ctx, span_renderer=span_renderer)
+    word_band = _gate_word_band(ctx, cite_ctx)
     gates.append(word_band.gate)
-    gates.append(_gate_references(cite_ctx.cite_check))
+    gates.append(_gate_references(cite_ctx.evaluation))
     gates.append(_gate_identity(ctx))
 
     gathered, blocked, unreadable = _gathered_scan(ctx.essay_id, ctx.pack_data)

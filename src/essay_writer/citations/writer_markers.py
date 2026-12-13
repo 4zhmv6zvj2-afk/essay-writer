@@ -288,6 +288,48 @@ class MarkerIssue:
     found: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class MarkerItem:
+    source_id: str
+    page: str = ""
+
+
+@dataclass(frozen=True)
+class MarkerSpan:
+    start: int
+    end: int
+    form: Literal["parenthetical", "narrative"]
+    items: tuple[MarkerItem, ...]
+    raw: str
+
+
+@dataclass(frozen=True)
+class MarkerScan:
+    text: str
+    spans: tuple[MarkerSpan, ...]
+    broken: tuple[str, ...]
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(item.source_id for span in self.spans for item in span.items))
+
+    @property
+    def has_markers(self) -> bool:
+        return bool(self.spans)
+
+    def masked(self) -> str:
+        if not self.spans:
+            return self.text
+        chars = list(self.text)
+        for span in self.spans:
+            for pos in range(span.start, min(span.end, len(chars))):
+                chars[pos] = " "
+        return "".join(chars)
+
+    def author_year_hits(self, sources: Sequence[Mapping[str, Any]] = ()) -> tuple[str, ...]:
+        return tuple(_author_year_hits(self.masked(), sources))
+
+
 def _broken_end(text: str, index: int) -> int:
     end = index + 2
     while end < len(text) and not text[end].isspace() and text[end] not in "[]":
@@ -295,11 +337,11 @@ def _broken_end(text: str, index: int) -> int:
     return end
 
 
-def _parse_bracket_items(inside: str) -> tuple[str, ...] | None:
+def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
     parts = [part.strip() for part in inside.split(";")]
     if not parts or any(not part for part in parts):
         return None
-    ids: list[str] = []
+    items: list[MarkerItem] = []
     for part in parts:
         match = _ITEM.fullmatch(part)
         if match is None:
@@ -309,13 +351,15 @@ def _parse_bracket_items(inside: str) -> tuple[str, ...] | None:
             label == "pp" and re.search(r"[-–—]", page) is None
         ):
             return None
-        ids.append(f"S{match.group(1)}")
-    return tuple(ids)
+        items.append(MarkerItem(f"S{match.group(1)}", page))
+    return tuple(items)
 
 
-def extract_markers(text: str) -> tuple[list[tuple[int, int, tuple[str, ...]]], list[str]]:
-    """Return `(valid_spans, broken_markers)` for one text string."""
-    spans: list[tuple[int, int, tuple[str, ...]]] = []
+def parse_markers(text: str) -> MarkerScan:
+    """Parse strict 1-based `@S([1-9]\\d*)` citation markers into spans and broken tokens."""
+    if not isinstance(text, str):
+        return MarkerScan(text="", spans=(), broken=())
+    spans: list[MarkerSpan] = []
     broken: list[str] = []
     index, length = 0, len(text)
     while index < length:
@@ -334,7 +378,15 @@ def extract_markers(text: str) -> tuple[list[tuple[int, int, tuple[str, ...]]], 
                     broken.append(text[at:bad_end])
                     index = bad_end
                 else:
-                    spans.append((at, end, (f"S{match.group(1)}",)))
+                    spans.append(
+                        MarkerSpan(
+                            at,
+                            end,
+                            "narrative",
+                            (MarkerItem(f"S{match.group(1)}", ""),),
+                            text[at:end],
+                        )
+                    )
                     index = end
                 continue
             if text.startswith("@S", at):
@@ -357,39 +409,26 @@ def extract_markers(text: str) -> tuple[list[tuple[int, int, tuple[str, ...]]], 
         if items is None:
             broken.append(chunk)
         else:
-            spans.append((bracket, chunk_end, items))
+            spans.append(MarkerSpan(bracket, chunk_end, "parenthetical", items, chunk))
         index = chunk_end
-    return spans, broken
+    return MarkerScan(text=text, spans=tuple(spans), broken=tuple(broken))
 
 
 def has_markers(text: str) -> bool:
     """True when the text contains at least one valid source marker."""
-    return isinstance(text, str) and "@S" in text and bool(extract_markers(text)[0])
-
-
-def _mask_spans(text: str, spans: Sequence[tuple[int, int, tuple[str, ...]]]) -> str:
-    if not spans:
-        return text
-    chars = list(text)
-    for start, end, _ids in spans:
-        for pos in range(start, min(end, len(chars))):
-            chars[pos] = " "
-    return "".join(chars)
+    return isinstance(text, str) and "@S" in text and parse_markers(text).has_markers
 
 
 def marker_ids(text: str) -> list[str]:
     """Ordered unique short ids (`S1`, ...) from valid source markers in text."""
-    if not isinstance(text, str) or "@S" not in text:
-        return []
-    spans, _broken = extract_markers(text)
-    return list(dict.fromkeys(ident for _start, _end, ids in spans for ident in ids))
+    return list(parse_markers(text).ids) if isinstance(text, str) and "@S" in text else []
 
 
 def mask_markers(text: str) -> str:
     """Replace valid source markers in text with spaces for prose checks."""
     if not isinstance(text, str) or "@S" not in text:
         return text if isinstance(text, str) else ""
-    return _mask_spans(text, extract_markers(text)[0])
+    return parse_markers(text).masked()
 
 
 def _normalize_ref_line(line: str) -> str:
@@ -780,15 +819,14 @@ def _short_id_counts(sources: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def check_writer_text(
+def _check_writer_text(
     text: str,
     sources: Sequence[Mapping[str, Any]] = (),
     *,
     require_known_ids: bool = True,
     forbid_author_year: bool = True,
 ) -> MarkerIssue | None:
-    """Check one model-written text for reference lines, bad markers, or author-year citations."""
-    if not isinstance(text, str) or not text.strip():
+    if not text.strip():
         return None
     ref_hits = _reference_hits(text)
     if ref_hits:
@@ -801,24 +839,20 @@ def check_writer_text(
             ),
             found=tuple(ref_hits[:5]),
         )
-    spans, broken = extract_markers(text)
-    if broken:
-        shown = ", ".join(broken[:5])
+    scan = parse_markers(text)
+    if scan.broken:
+        shown = ", ".join(scan.broken[:5])
         return MarkerIssue(
             code="source-marker",
             reason=(
                 f"Source marker syntax is not readable ({shown}). "
                 "Use [@S3], [@S3, p. 12], [@S3, pp. 12-14], [@S3; @S7], or @S3 and retry."
             ),
-            found=tuple(broken[:5]),
+            found=tuple(scan.broken[:5]),
         )
-    if require_known_ids and spans:
+    if require_known_ids and scan.spans:
         counts = _short_id_counts(sources)
-        unknown = list(
-            dict.fromkeys(
-                ident for _s, _e, ids in spans for ident in ids if counts.get(ident, 0) != 1
-            )
-        )
+        unknown = [ident for ident in scan.ids if counts.get(ident, 0) != 1]
         if unknown:
             shown = ", ".join(unknown[:5])
             return MarkerIssue(
@@ -829,8 +863,8 @@ def check_writer_text(
                 ),
                 found=tuple(unknown[:5]),
             )
-    if forbid_author_year or spans:
-        author_year = _author_year_hits(_mask_spans(text, spans), sources)
+    if forbid_author_year or scan.spans:
+        author_year = scan.author_year_hits(sources)
         if author_year:
             shown = ", ".join(author_year[:5])
             return MarkerIssue(
@@ -856,14 +890,13 @@ def _has_non_empty_value(value: object) -> bool:
     return isinstance(value, dict) and bool(value)
 
 
-def check_writer_pack(
+def _check_writer_pack(
     pack: Mapping[str, Any],
     sources: Sequence[Mapping[str, Any]] = (),
     *,
     require_known_ids: bool = True,
     forbid_author_year: bool = True,
 ) -> MarkerIssue | None:
-    """Check a model-supplied pack for reference lines, bad markers, or author-year text."""
     for key in _MODEL_REF_KEYS:
         if key in pack and _has_non_empty_value(pack.get(key)):
             return MarkerIssue(
@@ -893,7 +926,7 @@ def check_writer_pack(
                         found=(heading.strip(),),
                     )
                 if heading.strip():
-                    issue = check_writer_text(
+                    issue = _check_writer_text(
                         heading,
                         sources,
                         require_known_ids=require_known_ids,
@@ -903,7 +936,7 @@ def check_writer_pack(
                         return issue
             body = section.get("body")
             if isinstance(body, str) and body.strip():
-                issue = check_writer_text(
+                issue = _check_writer_text(
                     body,
                     sources,
                     require_known_ids=require_known_ids,
@@ -915,7 +948,7 @@ def check_writer_pack(
             if isinstance(paragraphs, list):
                 for item in paragraphs:
                     if isinstance(item, str) and item.strip():
-                        issue = check_writer_text(
+                        issue = _check_writer_text(
                             item,
                             sources,
                             require_known_ids=require_known_ids,
@@ -924,3 +957,60 @@ def check_writer_pack(
                         if issue is not None:
                             return issue
     return None
+
+
+def check_writer(
+    target: str | Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]] = (),
+    *,
+    require_known_ids: bool = True,
+    forbid_author_year: bool = True,
+) -> MarkerIssue | None:
+    """Check one model-written text or draft pack for reference lines, bad markers, or author-year citations."""
+    if isinstance(target, str):
+        return _check_writer_text(
+            target,
+            sources,
+            require_known_ids=require_known_ids,
+            forbid_author_year=forbid_author_year,
+        )
+    if isinstance(target, Mapping):
+        return _check_writer_pack(
+            target,
+            sources,
+            require_known_ids=require_known_ids,
+            forbid_author_year=forbid_author_year,
+        )
+    return None
+
+
+def check_writer_text(
+    text: str,
+    sources: Sequence[Mapping[str, Any]] = (),
+    *,
+    require_known_ids: bool = True,
+    forbid_author_year: bool = True,
+) -> MarkerIssue | None:
+    """Thin alias for `check_writer` on text inputs."""
+    return check_writer(
+        text,
+        sources,
+        require_known_ids=require_known_ids,
+        forbid_author_year=forbid_author_year,
+    )
+
+
+def check_writer_pack(
+    pack: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]] = (),
+    *,
+    require_known_ids: bool = True,
+    forbid_author_year: bool = True,
+) -> MarkerIssue | None:
+    """Thin alias for `check_writer` on pack mappings."""
+    return check_writer(
+        pack,
+        sources,
+        require_known_ids=require_known_ids,
+        forbid_author_year=forbid_author_year,
+    )

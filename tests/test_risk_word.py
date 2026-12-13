@@ -27,7 +27,7 @@ from essay_writer.citations import not_in_sources
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.stages import late_chain
 from essay_writer.stages.late_chain import _reference_lines_from_docx, write_stage10
-from essay_writer.word import docx_primitives, rewrite_baseline, word
+from essay_writer.word import docx_primitives, draft_record, word
 from essay_writer.word.docx_primitives import MAX_DOCX_MEMBER_BYTES, open_docx_safe
 from essay_writer.word.word import word_manifest, write_docx
 from essay_writer.workspace import intake
@@ -547,7 +547,10 @@ def test_docx_readers_handle_xpath_hostile_style_ids(workspace: Path, tmp_path: 
     out = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     out.parent.mkdir(parents=True, exist_ok=True)
     _craft_xpath_injection_docx(out)
-    assert rewrite_baseline._read_opened(seq, []) is not None
+    verdict = draft_record.evaluate_word_band(
+        {"min": 1, "max": 2}, counted=5, essay_id=seq, sections=[]
+    )
+    assert verdict.baseline is True
 
 
 def test_open_docx_safe_reads_path_once_and_enforces_bounds(
@@ -665,8 +668,6 @@ def test_student_voice_sentinel_oob_and_word_field_backslash_escape() -> None:
     text = "Draft text with literal \x00999\x00 marker"
     assert "\x00999\x00" in student_voice.say(text)
 
-    doc = Document()
-    para = doc.add_paragraph()
     sources = [
         {
             "id": "S1",
@@ -677,7 +678,11 @@ def test_student_voice_sentinel_oob_and_word_field_backslash_escape() -> None:
             "title": "T",
         }
     ]
-    by_id = {"S1": sources[0]}
-    word._render_span_text(para, "See [@S1, p. 12].", by_id, sources, [], 12)
-    xml = para._p.xml
+    data = word.render_word(
+        {"title": "T", "sections": [{"heading": "H", "paragraphs": ["See [@S1, p. 12]."]}]},
+        sources,
+        {"module": "MOD1004AA"},
+    )
+    doc = Document(io.BytesIO(data))
+    xml = "".join(p._p.xml for p in doc.paragraphs)
     assert 'CITATION "Smith\\\\" \\p "12"' in xml

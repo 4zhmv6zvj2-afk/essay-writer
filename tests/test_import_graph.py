@@ -40,7 +40,6 @@ PACKAGE_NAME = "essay_writer"
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.assignment_gate", "brief.brief_contract"),
-        ("citations.not_in_sources", "word.validate"),
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
@@ -58,14 +57,12 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("brief.assignment_gate", "brief.brief_contract"),
         ("brief.brief_contract", "word.validate"),
         ("chat_rules", "workspace.projects"),
-        ("citations.not_in_sources", "word.validate"),
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
         ("diagnostics.pack_backup", "word.validate"),
         ("install.setup", "research.search"),
         ("server", "tools"),
-        ("specialists.writer", "word.rewrite_baseline"),
         ("word.review", "word.word"),
     }
 )
@@ -567,3 +564,47 @@ def test_research_download_and_word_boundaries() -> None:
         source = (PACKAGE / rel).read_text(encoding="utf-8")
         assert "load_download_state" in source, rel
         assert 'folder / "download-run.json"' not in source, rel
+
+
+def test_opened_source_reader_and_research_index_boundaries() -> None:
+    """cite_open owns gathered/PDF reading with zero private piercing; research_index lives in workspace.state."""
+    cite_open_private_leaks: list[tuple[str, str]] = []
+    moved_reader_leaks: list[tuple[str, str]] = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        module_id = _module_id(path)
+        if module_id == "citations.cite_open":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "essay_writer.citations.cite_open":
+                    for alias in node.names:
+                        if alias.name.startswith("_"):
+                            cite_open_private_leaks.append((module_id, alias.name))
+                elif mod == "essay_writer.citations.not_in_sources":
+                    for alias in node.names:
+                        if alias.name in {"cached_pdf_text_path", "read_gathered_text"}:
+                            moved_reader_leaks.append((module_id, alias.name))
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "cite_open"
+                and node.attr.startswith("_")
+            ):
+                cite_open_private_leaks.append((module_id, node.attr))
+    assert cite_open_private_leaks == []
+    assert moved_reader_leaks == []
+
+    state_defs = {
+        node.name
+        for node in ast.walk(ast.parse((PACKAGE / "workspace" / "state.py").read_text("utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    validate_defs = {
+        node.name
+        for node in ast.walk(ast.parse((PACKAGE / "word" / "validate.py").read_text("utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "research_index" in state_defs
+    assert "research_index" not in validate_defs

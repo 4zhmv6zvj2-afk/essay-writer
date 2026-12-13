@@ -9,8 +9,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from essay_writer.citations.cite_open import PDFIUM_LOCK
-from essay_writer.citations.not_in_sources import cached_pdf_text_path, read_gathered_text
+from essay_writer.citations.cite_open import PDFIUM_LOCK, cached_pdf_text_path, read_gathered_text
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256

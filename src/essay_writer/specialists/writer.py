@@ -76,24 +76,18 @@ def _draft_exclude_citations(essay_id: str) -> bool:
 def exact_draft_word_count(essay_id: str, text: str) -> int:
     """Exact word count for a draft, counting markers as their rendered citations."""
     from essay_writer.citations.writer_markers import has_markers
-    from essay_writer.word.draft_record import (
-        count_record_words,
-        record_from_pack,
-        resolve_saved_sources,
-    )
+    from essay_writer.word.draft_record import prepare_draft
 
     body = text or ""
     exclude = _draft_exclude_citations(essay_id)
     if has_markers(body):
-        saved_sources = resolve_saved_sources(essay_id, None)
-        record = record_from_pack(None, body)
-        return count_record_words(record, saved_sources, exclude_citations=exclude)
+        return prepare_draft(None, body, essay_id=essay_id, exclude_citations=exclude).word_count
     return count_words(body, exclude_citations=exclude)
 
 
 def draft_word_count(essay_id: str, text: str) -> int | None:
     """Word count of a first draft when the brief states a word band."""
-    from essay_writer.word.rewrite_baseline import band_edges
+    from essay_writer.word.draft_record import band_edges
 
     band = document_word_band(essay_id)
     low, high = band_edges(band)
@@ -107,7 +101,7 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
 
     Both ends of the band count as inside. A draft with no stated band is left alone.
     """
-    from essay_writer.word.rewrite_baseline import band_edges
+    from essay_writer.word.draft_record import band_edges
 
     band = document_word_band(essay_id)
     low, high = band_edges(band)
@@ -273,7 +267,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     """
     from essay_writer.citations.citation_limits import carry_subject_gap
     from essay_writer.model_contract import StripReport, prose_of
-    from essay_writer.word.rewrite_baseline import band_edges
+    from essay_writer.word.draft_record import band_edges, prepare_draft
 
     gap = isinstance(text, StripReport) and text.subject_gap
     text = carry_subject_gap(text, gap)
@@ -282,32 +276,22 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     if broken is not None:
         return {"ready": False, "text": prose, "block": broken}
     if prose.strip():
-        from essay_writer.word.draft_record import (
-            check_record_citations,
-            record_from_pack,
-            resolve_saved_sources,
-        )
-
         exclude_cites = _draft_exclude_citations(essay_id)
-        saved_sources = resolve_saved_sources(essay_id, None)
-        record = record_from_pack(None, prose)
-        cite_check = check_record_citations(
-            record,
-            saved_sources,
+        evaluation = prepare_draft(
+            None,
+            prose,
             essay_id=essay_id,
             exclude_citations=exclude_cites,
-            check_floor=False,
-            check_cap=True,
-        )
-        if cite_check["cap_exceeded"]:
-            cap_issue = next(issue for issue in cite_check["issues"] if issue["kind"] == "over-cap")
+        ).evaluate(check_floor=False, check_cap=True)
+        if evaluation.cap_exceeded:
+            cap_issue = next(issue for issue in evaluation.issues if issue.kind == "over-cap")
             return {
                 "ready": False,
                 "text": prose,
                 "block": refuse(
                     "citation-cap",
-                    cap_issue["reason"],
-                    paragraphs=cite_check["cited_paragraphs"],
+                    cap_issue.reason,
+                    paragraphs=list(evaluation.cited_paragraphs),
                 ),
             }
     low, high = band_edges(document_word_band(essay_id))
