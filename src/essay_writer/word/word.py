@@ -8,7 +8,9 @@ import json
 import posixpath
 import re
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -36,10 +38,10 @@ from essay_writer.brief.cover_spec import cover_stored_title
 from essay_writer.brief.outline_primary import apply_outline_primary
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.citation_limits import withhold_body_cites
-from essay_writer.citations.cite_open import apply_opened_citation
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import (
     complete_citation_sources,
+    is_reference_heading,
     without_surname_stub_lists,
 )
 from essay_writer.citations.writer_markers import (
@@ -67,7 +69,6 @@ from essay_writer.word.docx_primitives import (
     WORD_TITLE_LIMIT,
     WORD_TITLE_SPARE,
     EmptyFooter,
-    add_heading,
     document_title,
     docx_style_names,
     drop_stale_styles_with_effects,
@@ -77,18 +78,20 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     paragraph,
     paragraph_style_name,
+    paragraph_text,
     read_docx_bytes_bounded,
     read_zip_member_bounded,
-    save_docx,
     style_document,
-    write_body,
 )
 from essay_writer.word.draft_from_review import CRITICAL_REVIEW
 from essay_writer.word.draft_record import (
     PreparedDraft,
+    WordHydration,
+    apply_opened_citation_cached,
     prepare_draft,
     record_from_pack,
     resolve_saved_sources,
+    word_hydration,
 )
 from essay_writer.word.reference_gates import resolve_sequence_references
 from essay_writer.word.saved_draft import draft_json_in, load_draft_json
@@ -275,6 +278,7 @@ def word_manifest(
     pack: dict[str, Any],
     *,
     product_log: bool = True,
+    hydration: WordHydration | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Shared cover and Reference List door for stages 6, 7, 9, and 10.
 
@@ -287,24 +291,28 @@ def word_manifest(
     When the student supplied an outline or base prose, its headings and order
     stay, and any section the outline does not name is reported.
     """
-    prepared = pack_with_registration(essay_id, word_pack(essay_id, pack))
-    pinned = apply_outline_primary(essay_id, prepared)
-    prepared = pinned["pack"]
-    report = inspect_pack(essay_id, prepared)
-    kept_sources, kept_sections = withhold_body_cites(
-        essay_id,
-        list(report.get("sources") or []),
-        list(report.get("sections") or []),
-    )
-    report = dict(report)
-    report["sources"] = kept_sources
-    report["sections"] = kept_sections
-    stamped = dict(report)
-    reference_lines = resolve_sequence_references(
-        list(report.get("sources") or []),
-        prepared,
-        essay_id=essay_id,
-    )
+    with word_hydration(essay_id, hydration=hydration) as active_hydration:
+        prepared = pack_with_registration(essay_id, word_pack(essay_id, pack))
+        pinned = apply_outline_primary(essay_id, prepared)
+        prepared = pinned["pack"]
+        report = inspect_pack(essay_id, prepared, hydration=active_hydration)
+        kept_sources, kept_sections = withhold_body_cites(
+            essay_id,
+            list(report.get("sources") or []),
+            list(report.get("sections") or []),
+        )
+        report = dict(report)
+        report["sources"] = kept_sources
+        report["sections"] = kept_sections
+        stamped = dict(report)
+        reference_lines = resolve_sequence_references(
+            list(report.get("sources") or []),
+            prepared,
+            essay_id=essay_id,
+            opened_citation_fn=lambda src, eid: apply_opened_citation_cached(
+                src, eid, hydration=active_hydration
+            ),
+        )
     stamped["references"] = reference_lines
     if resolve_sequence_references(
         [],
@@ -374,7 +382,7 @@ def _first_essay_paragraph(sections: object) -> str:
         if not isinstance(section, dict):
             continue
         heading = flat_title(section.get("heading"))
-        if heading.casefold() == "references":
+        if is_reference_heading(heading):
             continue
         if len(heading) > WORD_TITLE_LIMIT:
             return heading
@@ -478,67 +486,55 @@ def write_docx(
     *,
     product_log: bool = True,
 ) -> None:
+    """Delegate sequence Word export through the unified render_word document builder."""
     pack = pack_with_registration(essay_id, pack)
     allowed, _digests = research_index(load_state(essay_id))
     completed = complete_citation_sources(list(report["sources"]), allowed)
     prepared_sections = without_surname_stub_lists(list(report["sections"]), completed)
     printed_sources, printed_sections = withhold_body_cites(essay_id, completed, prepared_sections)
-    refuse_repo_write(Path(path))
-    justify = body_is_justified(essay_id)
+    destination = Path(path)
+    refuse_repo_write(destination)
 
-    layout = layout_for(essay_id)
-    body_pt = int(layout.get("body_pt") or 12)
-    heading_size = int(layout.get("heading_pt") or 14)
+    layout = dict(layout_for(essay_id))
+    layout["justify"] = body_is_justified(essay_id)
     stored_cover = report.get("cover")
     lines = stored_cover if isinstance(stored_cover, list) else cover_lines(essay_id, pack, report)
     lines = _cover_without_opening(lines, printed_sections)
-    document = Document()
-    style_document(document, essay_id, different_first_page=bool(lines))
-    if not _footer_has_page(document):
-        raise EmptyFooter()
-    document.core_properties.title = _word_document_title(essay_id, pack, report, Path(path))
-    for index, line in enumerate(lines):
-        paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
-    document.add_page_break()
-    for section in printed_sections:
-        if not isinstance(section, Mapping):
-            continue
-        add_heading(document, str(section["heading"]), size=heading_size)
-        write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
-    for visual in list(report["figures"]) + list(report["tables"]):
-        paragraph(document, visual["label"], size=body_pt, bold=True)
-        if visual.get("headers") is not None or visual.get("rows") is not None:
-            headers, rows = _validate_table_grid(
-                visual.get("headers"), visual.get("rows"), strict=False
-            )
-            if headers is not None or rows is not None:
-                tbl_prepared: PreparedDraft | None = None
-                cells_iter = [*(headers or ()), *(c for r in (rows or ()) for c in r)]
-                if any("@S" in cell for cell in cells_iter):
-                    fallback_sources: list[dict[str, Any]] | None = (
-                        None
-                        if list_written(essay_id)
-                        else [dict(item) for item in printed_sources if isinstance(item, Mapping)]
-                    )
-                    tbl_prepared = prepare_draft(
-                        {"title": "", "sections": []},
-                        essay_id=essay_id,
-                        sources=fallback_sources,
-                        visuals=[{"headers": headers, "rows": rows}],
-                    ).require_renderable()
-                _render_visual_table(
-                    document,
-                    headers,
-                    rows,
-                    body_pt,
-                    prepared=tbl_prepared,
-                )
-        if visual.get("source_line"):
-            paragraph(document, visual["source_line"], size=body_pt)
-    reference_heading = document.add_heading("References", level=1)
-    reference_heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    for run in reference_heading.runs:
-        font(run, heading_size, bold=True)
+
+    figures = _visual_entries(report.get("figures"))
+    tables = _visual_entries(report.get("tables"))
+    draft_record = record_from_pack({**pack, "sections": printed_sections})
+    if figures:
+        draft_record["figures"] = figures
+    if tables:
+        draft_record["tables"] = tables
+
+    has_marker_text = any(
+        "@S" in str(sec.get("heading") or "") or "@S" in str(sec.get("body") or "")
+        for sec in printed_sections
+        if isinstance(sec, Mapping)
+    ) or any(
+        "@S" in chunk
+        for vis in (*figures, *tables)
+        for chunk in (
+            str(vis.get("label") or ""),
+            *(vis.get("headers") or ()),
+            *(cell for row in (vis.get("rows") or ()) for cell in row),
+        )
+    )
+    if has_marker_text and list_written(essay_id):
+        render_sources = _resolve_word_render_sources(
+            essay_id,
+            {"sources": printed_sources},
+            written=True,
+        )
+    else:
+        render_sources = [
+            apply_opened_citation_cached(dict(source), essay_id)
+            for source in printed_sources
+            if isinstance(source, dict)
+        ]
+
     has_markdown = bool(
         resolve_sequence_references(
             [],
@@ -559,36 +555,46 @@ def write_docx(
         if has_markdown
         else []
     )
-    opened_printed = [
-        apply_opened_citation(dict(source), essay_id)
-        for source in printed_sources
-        if isinstance(source, dict)
-    ]
-
+    requirements: dict[str, Any] = {
+        "module_code": module_code(essay_id),
+        "page_layout": layout,
+        "cover_lines": lines,
+        "document_title": _word_document_title(essay_id, pack, report, destination),
+        "include_empty_references_heading": True,
+    }
     if markdown_lines:
-        catalog = HarvardCatalog.from_sources(opened_printed)
-        for line in markdown_lines:
-            cleaned = strip_word_labels(line)
-            if not cleaned.strip():
-                continue
-            para = hanging_paragraph(document)
-            for text, italic in catalog.style_saved_line(cleaned).runs:
-                piece = strip_word_labels(text)
-                if not piece:
-                    continue
-                run = para.add_run(piece)
-                font(run, 12, italic=italic)
+        requirements["references_markdown"] = markdown_lines
     else:
-        for source in opened_printed:
-            styled = format_reference(source)
-            if not styled.text:
-                continue
-            para = hanging_paragraph(document)
-            for text, italic in styled.runs:
-                run = para.add_run(strip_word_labels(text))
-                font(run, 12, italic=italic)
-    save_docx(path, document)
-    log_word_docx_written(essay_id, pack, report, lines, path, product_log=product_log)
+        fallback_refs = [
+            styled.text
+            for src in render_sources
+            if src.get("omit_reference") is not True and (styled := format_reference(src)).text
+        ]
+        if fallback_refs:
+            requirements["fallback_references"] = fallback_refs
+
+    docx_bytes, _counted = _render_word_document(
+        draft_record,
+        render_sources,
+        requirements,
+        strict_body_markers=False,
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    replace_bytes(destination, docx_bytes)
+    log_word_docx_written(essay_id, pack, report, lines, destination, product_log=product_log)
+
+
+_RENDER_COUNT_SLOT: ContextVar[list[int] | None] = ContextVar("_RENDER_COUNT_SLOT", default=None)
+
+
+@contextmanager
+def _capture_render_word_count() -> Iterator[list[int]]:
+    slot: list[int] = []
+    token = _RENDER_COUNT_SLOT.set(slot)
+    try:
+        yield slot
+    finally:
+        _RENDER_COUNT_SLOT.reset(token)
 
 
 def _cover_counted_words(docx_bytes: bytes) -> int:
@@ -624,7 +630,8 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     sources = resolve_saved_sources(essay_id, None)
     requirements = _enrich_word_requirements(essay_id, assignment_requirements(essay_id))
     try:
-        docx_bytes = save_draft_word_pair(essay_id, draft, sources, requirements)
+        with _capture_render_word_count() as counted_slot:
+            docx_bytes = save_draft_word_pair(essay_id, draft, sources, requirements)
     except ValueError as exc:
         reason = str(exc).strip() or "invalid-draft"
         return {"wrote": False, "path": "", "reason": reason}
@@ -634,10 +641,11 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
             "path": "",
             "reason": "The page number is missing. An empty footer is refused.",
         }
+    counted = counted_slot[-1] if counted_slot else _cover_counted_words(docx_bytes)
     return {
         "wrote": True,
         "path": relative(target),
-        "counted_words": _cover_counted_words(docx_bytes),
+        "counted_words": counted,
     }
 
 
@@ -779,6 +787,7 @@ class _WordPreflight:
     raw_draft: dict[str, Any]
     pack: dict[str, Any]
     report: dict[str, Any]
+    hydration: WordHydration
 
 
 @dataclass(frozen=True)
@@ -1041,7 +1050,8 @@ def _preflight_word_render(
             next=marker_issue_next(marker_issue.code, action="ask for the Word file again"),
             **extra,
         )
-    pack, report = word_manifest(essay_id, draft)
+    hydration = WordHydration(written=written)
+    pack, report = word_manifest(essay_id, draft, hydration=hydration)
     blocked_contract = word_contract_refusal(essay_id, pack, report)
     if blocked_contract:
         blocked_contract["path"] = _planned(essay_id)
@@ -1064,7 +1074,13 @@ def _preflight_word_render(
                 "then ask for the Word file again."
             ),
         )
-    return _WordPreflight(written=written, raw_draft=draft, pack=pack, report=report)
+    return _WordPreflight(
+        written=written,
+        raw_draft=draft,
+        pack=pack,
+        report=report,
+        hydration=hydration,
+    )
 
 
 def _build_word_render_body(
@@ -1118,6 +1134,8 @@ def _evaluate_word_gates(
     stage: str | None,
     validated_pack: dict[str, Any],
     body: dict[str, Any],
+    *,
+    hydration: WordHydration | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
     """Run mechanical gates and plagiarism checks for stages 6 and 7."""
     if stage not in {"6", "7"}:
@@ -1125,7 +1143,8 @@ def _evaluate_word_gates(
     import essay_writer.word.gates as gates
     from essay_writer.word.review_state import eqr_verdict
 
-    gate_report = gates.evaluate_gates(essay_id, validated_pack)
+    with word_hydration(essay_id, hydration=hydration):
+        gate_report = gates.evaluate_gates(essay_id, validated_pack)
     body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
     body["plagiarism"] = gate_report["plagiarism"]
     flagged = gate_report.get("questionable_citations")
@@ -1229,15 +1248,16 @@ def _resolve_word_render_sources(
     report: Mapping[str, Any],
     *,
     written: bool,
+    hydration: WordHydration | None = None,
 ) -> list[dict[str, Any]]:
     """Resolve saved or report sources and mark withheld references as omitted."""
     if written:
-        base_sources = resolve_saved_sources(essay_id, None)
+        base_sources = resolve_saved_sources(essay_id, None, hydration=hydration)
     else:
         raw_sources = [
             dict(item) for item in (report.get("sources") or ()) if isinstance(item, Mapping)
         ]
-        base_sources = resolve_saved_sources(essay_id, raw_sources)
+        base_sources = resolve_saved_sources(essay_id, raw_sources, hydration=hydration)
     sources_arg: list[object] = list(base_sources)
     kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
     kept_ids = {id(item) for item in kept_for_refs}
@@ -1319,6 +1339,17 @@ def _enrich_word_requirements(
     if "justify" not in merged_layout:
         merged_layout["justify"] = body_is_justified(essay_id)
     enriched["page_layout"] = merged_layout
+    raw_refs_md = pack.get("references_markdown") if isinstance(pack, Mapping) else None
+    if raw_refs_md:
+        enriched["references_markdown"] = raw_refs_md
+    elif isinstance(report, Mapping):
+        raw_report_refs = report.get("references")
+        if isinstance(raw_report_refs, list) and any(
+            isinstance(line, str) and line.strip() for line in raw_report_refs
+        ):
+            enriched["fallback_references"] = [
+                line.strip() for line in raw_report_refs if isinstance(line, str) and line.strip()
+            ]
     return enriched
 
 
@@ -1330,6 +1361,7 @@ def _write_word_pair(
     *,
     written: bool,
     pack: Mapping[str, Any] | None = None,
+    hydration: WordHydration | None = None,
 ) -> dict[str, object] | None:
     """Attach visuals/layout, resolve sources, and write the draft.json + .docx pair."""
     try:
@@ -1339,7 +1371,12 @@ def _write_word_pair(
         tables = _visual_entries(report.get("tables"))
         if tables:
             draft_record["tables"] = tables
-        render_sources = _resolve_word_render_sources(essay_id, report, written=written)
+        render_sources = _resolve_word_render_sources(
+            essay_id,
+            report,
+            written=written,
+            hydration=hydration,
+        )
         requirements = _enrich_word_requirements(
             essay_id,
             assignment_requirements(essay_id),
@@ -1431,11 +1468,12 @@ def essay_pack_render_word(
     )
     if not isinstance(preflight, _WordPreflight):
         return preflight
-    written, raw_draft, pack, report = (
+    written, raw_draft, pack, report, hydration = (
         preflight.written,
         preflight.raw_draft,
         preflight.pack,
         preflight.report,
+        preflight.hydration,
     )
     hard = [item for item in report["blockers"] if item["code"] in _HARD_WORD_BLOCKERS]
     state = load_state(essay_id)
@@ -1472,7 +1510,9 @@ def essay_pack_render_word(
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
     gate_sources = (
-        resolve_saved_sources(essay_id, None) if written else list(report.get("sources") or ())
+        resolve_saved_sources(essay_id, None, hydration=hydration)
+        if written
+        else list(report.get("sources") or ())
     )
     validated_pack: dict[str, Any] = {
         **pack,
@@ -1480,7 +1520,13 @@ def essay_pack_render_word(
         "sections": list(report["sections"]),
         "sources": gate_sources,
     }
-    gate_report, gate_refusal = _evaluate_word_gates(essay_id, stage, validated_pack, body)
+    gate_report, gate_refusal = _evaluate_word_gates(
+        essay_id,
+        stage,
+        validated_pack,
+        body,
+        hydration=hydration,
+    )
     if gate_refusal is not None:
         return gate_refusal
     if step == PREVIEW:
@@ -1517,7 +1563,13 @@ def essay_pack_render_word(
         return held
     with state_lock(essay_id):
         write_refusal = _write_word_pair(
-            essay_id, draft_record, report, planned, written=written, pack=pack
+            essay_id,
+            draft_record,
+            report,
+            planned,
+            written=written,
+            pack=pack,
+            hydration=hydration,
         )
         if write_refusal is not None:
             return write_refusal
@@ -1600,6 +1652,7 @@ def _render_visual_table(
     body_pt: int,
     *,
     prepared: PreparedDraft | None = None,
+    strict_markers: bool = True,
 ) -> None:
     """Render a styled python-docx table with optional bold header row and cell citation support."""
     cols = len(headers) if headers else (len(rows[0]) if rows else 0)
@@ -1626,6 +1679,7 @@ def _render_visual_table(
                     prepared,
                     body_pt,
                     bold=bold,
+                    strict_markers=strict_markers,
                 )
             else:
                 font(para.add_run(cleaned), body_pt, bold=bold)
@@ -1693,16 +1747,27 @@ def _render_span_text(
     *,
     bold: bool = False,
     scan: MarkerScan | None = None,
+    strict_markers: bool = True,
 ) -> None:
     active_scan = scan if scan is not None else parse_markers(text)
     if active_scan.broken:
-        raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
+        if strict_markers:
+            raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
+        font(para.add_run(text), size, bold=bold)
+        return
     q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
     cursor = 0
     for span in active_scan.spans:
         if span.start > cursor:
             font(para.add_run(text[cursor : span.start]), size, bold=bold)
-        citation = prepared.render_span(span)
+        try:
+            citation = prepared.render_span(span)
+        except ValueError:
+            if strict_markers:
+                raise
+            font(para.add_run(text[span.start : span.end]), size, bold=bold)
+            cursor = span.end
+            continue
         items = citation.field_items
         parts = [f'CITATION "{q(items[0][0])}" \\p "{q(items[0][1])}"']
         parts.extend(f'\\m "{q(sid)}" \\p "{q(pg)}"' for sid, pg in items[1:])
@@ -1776,10 +1841,70 @@ def _render_cover_lines(
     return _cover_without_opening(candidates, sec_dicts)
 
 
-def render_word(
-    draft: Mapping[str, Any], sources: Sequence[Mapping[str, Any]], requirements: Mapping[str, Any]
-) -> bytes:
-    """Render an essay .docx from a marker draft record, sources, and requirements."""
+def _extract_reference_lines(
+    raw: object,
+) -> list[str]:
+    if isinstance(raw, str) and raw.strip():
+        return [line.strip() for line in raw.splitlines() if line.strip()]
+    if _is_seq(raw):
+        return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
+    return []
+
+
+def _render_references_section(
+    document: DocumentType,
+    prepared: PreparedDraft,
+    draft: Mapping[str, Any],
+    requirements: Mapping[str, Any],
+    *,
+    head_pt: int,
+    body_pt: int,
+) -> None:
+    """Emit References from explicit markdown, cited markers, or marker-less fallback references."""
+    explicit_markdown = _extract_reference_lines(
+        draft.get("references_markdown")
+    ) or _extract_reference_lines(requirements.get("references_markdown"))
+    listed_ids = prepared.listed_reference_ids()
+    run_rows: list[tuple[tuple[str, bool], ...]] = []
+    if explicit_markdown:
+        for raw_line in explicit_markdown:
+            cleaned = strip_word_labels(raw_line)
+            if not cleaned.strip():
+                continue
+            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+    elif listed_ids:
+        for entry in prepared.catalog.reference_entries(listed_ids):
+            if strip_word_labels(entry.text).strip():
+                run_rows.append(tuple(entry.runs))
+    elif not prepared.cited_ids:
+        fallback_lines = _extract_reference_lines(requirements.get("fallback_references"))
+        for raw_line in fallback_lines:
+            cleaned = strip_word_labels(raw_line)
+            if not cleaned.strip():
+                continue
+            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+    if not run_rows and requirements.get("include_empty_references_heading") is not True:
+        return
+    ref_h = document.add_heading("References", level=1)
+    ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+    for run in ref_h.runs:
+        font(run, head_pt, bold=True)
+    for runs in run_rows:
+        para = hanging_paragraph(document)
+        for piece_text, italic in runs:
+            piece = strip_word_labels(piece_text)
+            if piece:
+                font(para.add_run(piece), body_pt, italic=italic)
+
+
+def _render_word_document(
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+    *,
+    strict_body_markers: bool = True,
+) -> tuple[bytes, int]:
+    """Build an essay .docx in memory and return `(docx_bytes, counted_words)`."""
     if not isinstance(requirements, Mapping):
         raise ValueError("Requirements must be an object.")
     title, sections, visuals = _validate_draft(draft)
@@ -1794,7 +1919,10 @@ def render_word(
         sources=sources,
         visuals=visuals,
         exclude_citations=excl is True,
-    ).require_renderable()
+        sources_hydrated=True,
+    )
+    if strict_body_markers:
+        prepared = prepared.require_renderable()
     counted = prepared.word_count
 
     raw_layout = requirements.get("page_layout")
@@ -1802,16 +1930,30 @@ def render_word(
     body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
     justify = layout.get("justify") is True
 
-    cover = _render_cover_lines(title, sections, requirements, counted)
+    explicit_cover = requirements.get("cover_lines")
+    if _is_seq(explicit_cover):
+        sec_dicts = [
+            {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+            for s in sections
+        ]
+        cover = _cover_without_opening([str(item) for item in explicit_cover], sec_dicts)
+    else:
+        cover = _render_cover_lines(title, sections, requirements, counted)
     document = Document()
     style_document(document, page_layout=layout, different_first_page=bool(cover))
     if not _footer_has_page(document):
         raise EmptyFooter()
 
-    first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
-    q_txt = _clean_text(requirements.get("question"))
-    mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(requirements.get("module"))
-    doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
+    explicit_title = requirements.get("document_title")
+    if isinstance(explicit_title, str) and explicit_title.strip():
+        doc_t = explicit_title
+    else:
+        first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
+        q_txt = _clean_text(requirements.get("question"))
+        mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(
+            requirements.get("module")
+        )
+        doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
     document.core_properties.title = doc_t
     for idx, line in enumerate(cover):
         paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
@@ -1829,6 +1971,7 @@ def render_word(
                 head_pt,
                 bold=True,
                 scan=sec.heading_surface_scan,
+                strict_markers=strict_body_markers,
             )
         for para_block in sec.paragraphs:
             if para_block.kind == "empty":
@@ -1843,6 +1986,7 @@ def render_word(
                     head_pt,
                     bold=True,
                     scan=para_block.surface_scan,
+                    strict_markers=strict_body_markers,
                 )
                 continue
             if para_block.kind == "bullet":
@@ -1855,6 +1999,7 @@ def render_word(
                     prepared,
                     body_pt,
                     scan=para_block.surface_scan,
+                    strict_markers=strict_body_markers,
                 )
                 continue
             para = document.add_paragraph()
@@ -1866,10 +2011,23 @@ def render_word(
                 prepared,
                 body_pt,
                 scan=para_block.surface_scan,
+                strict_markers=strict_body_markers,
             )
 
     for visual in visuals:
-        paragraph(document, visual["label"], size=body_pt, bold=True)
+        label_text = prose_for_surface(visual["label"], "word")
+        if label_text and label_text.strip():
+            vpara = document.add_paragraph()
+            vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            vpara.paragraph_format.line_spacing = 1.5
+            _render_span_text(
+                vpara,
+                label_text,
+                prepared,
+                body_pt,
+                bold=True,
+                strict_markers=True,
+            )
         if visual.get("headers") is not None or visual.get("rows") is not None:
             _render_visual_table(
                 document,
@@ -1877,30 +2035,40 @@ def render_word(
                 visual.get("rows"),
                 body_pt,
                 prepared=prepared,
+                strict_markers=True,
             )
         if visual.get("source_line"):
             paragraph(document, visual["source_line"], size=body_pt)
 
-    listed_ids = prepared.listed_reference_ids()
-    if listed_ids:
-        ref_h = document.add_heading("References", level=1)
-        ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
-        for run in ref_h.runs:
-            font(run, head_pt, bold=True)
-        for entry in prepared.catalog.reference_entries(listed_ids):
-            cleaned = strip_word_labels(entry.text)
-            if not cleaned.strip():
-                continue
-            para = hanging_paragraph(document)
-            for piece_text, italic in entry.runs:
-                piece = strip_word_labels(piece_text)
-                if piece:
-                    font(para.add_run(piece), body_pt, italic=italic)
+    _render_references_section(
+        document,
+        prepared,
+        draft,
+        requirements,
+        head_pt=head_pt,
+        body_pt=body_pt,
+    )
 
     drop_stale_styles_with_effects(document)
     buffer = io.BytesIO()
     document.save(buffer)
-    return buffer.getvalue()
+    slot = _RENDER_COUNT_SLOT.get()
+    if slot is not None:
+        slot.append(counted)
+    return buffer.getvalue(), counted
+
+
+def render_word(
+    draft: Mapping[str, Any], sources: Sequence[Mapping[str, Any]], requirements: Mapping[str, Any]
+) -> bytes:
+    """Render an essay .docx from a marker draft record, sources, and requirements."""
+    docx_bytes, _counted = _render_word_document(
+        draft,
+        sources,
+        requirements,
+        strict_body_markers=True,
+    )
+    return docx_bytes
 
 
 def commit_draft_word_pair(
@@ -2192,7 +2360,7 @@ def read_citation_fields(
     style_names = docx_style_names(document)
     for para_idx, para in enumerate(document.paragraphs):
         style_name = paragraph_style_name(para, style_names)
-        if style_name.startswith("Heading") and para.text.strip().casefold() == "references":
+        if style_name.startswith("Heading") and is_reference_heading(paragraph_text(para)):
             break
 
         rebuilt: list[str] = []

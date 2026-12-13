@@ -464,7 +464,10 @@ def test_non_marker_pack_renders_through_render_word_and_saves_draft_json(
     assert json.loads(draft_path.read_text(encoding="utf-8")) == record_from_pack(pack)
     paragraphs = [p.text.strip() for p in Document(str(word_path)).paragraphs if p.text.strip()]
     assert "This essay asks how chokepoints constrain the corridor." in paragraphs
-    assert "References" not in paragraphs
+    assert preview["references"]
+    assert "References" in paragraphs
+    ref_idx = paragraphs.index("References")
+    assert paragraphs[ref_idx + 1 :] == preview["references"]
 
 
 def test_marker_render_value_error_and_empty_footer_write_neither_file(

@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import essay_writer.brief.brief_checks as brief_checks
 from essay_writer.brief.assignment_gate import blocked_identity_keys
-from essay_writer.citations.cite_open import read_gathered_text
+from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.research.min_sources import gate_block
 from essay_writer.stages.stage_llm import brief_genre
@@ -125,6 +125,7 @@ def _gathered_scan(
     texts: list[str] = []
     blocked: list[str] = []
     unreadable: list[str] = []
+    seen_paths: set[Path] = set()
     module = module_code(essay_id)
     brief = _brief_path(module)
     if (
@@ -132,6 +133,10 @@ def _gathered_scan(
         and brief.suffix.lower() in {".md", ".txt"}
         and research_file(essay_id, str(brief)) is not None
     ):
+        try:
+            seen_paths.add(brief.resolve())
+        except OSError:
+            seen_paths.add(brief)
         brief_text = _read_utf8(brief, blocked, unreadable)
         if brief_text is not None:
             texts.append(brief_text)
@@ -151,6 +156,13 @@ def _gathered_scan(
             continue
         if research_file(essay_id, str(path)) is None:
             continue
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved in seen_paths:
+            continue
+        seen_paths.add(resolved)
         suffix = path.suffix.lower()
         if suffix in {".md", ".txt", ".csv", ".html", ".htm"}:
             source_text = _read_utf8(path, blocked, unreadable)
@@ -158,9 +170,18 @@ def _gathered_scan(
                 texts.append(source_text)
         elif suffix in {".docx", ".pdf"}:
             try:
-                texts.append(read_gathered_text(path, essay_id))
+                extracted = read_gathered_text(path, essay_id)
             except (OSError, ValueError):
+                unreadable.append(path.name)
                 continue
+            if (
+                suffix == ".pdf"
+                and not extracted.strip()
+                and open_for_citation(path, essay_id).unquoted
+            ):
+                unreadable.append(path.name)
+                continue
+            texts.append(extracted)
     return texts, blocked, unreadable
 
 
@@ -453,6 +474,7 @@ def _build_citation_context(ctx: _GateContext) -> _CitationContext:
     evaluation = prepared.evaluate(
         word_rules=rules,
         acknowledged=ctx.pack_data.get("word_count_acknowledged") is True,
+        default_tolerance=0.10,
     )
     return _CitationContext(
         rules=rules,
@@ -496,18 +518,25 @@ def _draft_sections_for_word_check(
             ctx.pack_data,
             essay_id=ctx.essay_id,
             sources=cite_ctx.prepared.sources,
+            sources_hydrated=True,
             exclude_citations=cite_ctx.exclude_cites,
         ).rendered_sections
     return []
 
 
-def _gate_word_band(ctx: _GateContext, cite_ctx: _CitationContext) -> _WordBandResult:
+def _gate_word_band(
+    ctx: _GateContext,
+    cite_ctx: _CitationContext,
+    *,
+    gathered: list[str] | None = None,
+) -> _WordBandResult:
     verdict = cite_ctx.evaluation.word_band or evaluate_word_band(
         cite_ctx.rules,
         counted=cite_ctx.evaluation.word_count,
         essay_id=ctx.essay_id,
         acknowledged=ctx.pack_data.get("word_count_acknowledged") is True,
         exclude_citations=cite_ctx.exclude_cites,
+        default_tolerance=0.10,
     )
     band_ok, band_reason = verdict.passed, verdict.reason
 
@@ -518,6 +547,9 @@ def _gate_word_band(ctx: _GateContext, cite_ctx: _CitationContext) -> _WordBandR
     extra_blockers: list[dict[str, str]] = []
     draft_sections = _draft_sections_for_word_check(ctx, cite_ctx)
     if ctx.pack_sent:
+        gathered_texts = (
+            gathered if gathered is not None else _gathered_texts(ctx.essay_id, ctx.pack_data)
+        )
         checked = brief_checks.before_word(
             ctx.essay_id,
             draft_sections,
@@ -525,7 +557,7 @@ def _gate_word_band(ctx: _GateContext, cite_ctx: _CitationContext) -> _WordBandR
             acknowledged_contradiction=ctx.pack_data.get("contradiction_acknowledged") is True,
             acknowledged_simulation=ctx.pack_data.get("simulation_acknowledged") is True,
             exclude_citations=cite_ctx.exclude_cites,
-            gathered=_gathered_texts(ctx.essay_id, ctx.pack_data),
+            gathered=gathered_texts,
         )
         section_rows = checked["section_budgets"]
         clashes = checked["brief_contradictions"]
@@ -608,12 +640,12 @@ def evaluate_gates(
     cite_ctx = _build_citation_context(ctx)
     cite_gate, parked, questionable = _gate_citations(ctx, cite_ctx)
     gates.append(cite_gate)
-    word_band = _gate_word_band(ctx, cite_ctx)
+    gathered, blocked, unreadable = _gathered_scan(ctx.essay_id, ctx.pack_data)
+    word_band = _gate_word_band(ctx, cite_ctx, gathered=gathered)
     gates.append(word_band.gate)
     gates.append(_gate_references(cite_ctx.evaluation))
     gates.append(_gate_identity(ctx))
 
-    gathered, blocked, unreadable = _gathered_scan(ctx.essay_id, ctx.pack_data)
     matches = unquoted_exact(ctx.text, gathered)
     plagiarism = _plagiarism_verdict(blocked, unreadable, matches)
     passed = (

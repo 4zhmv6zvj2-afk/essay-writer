@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from essay_writer.brief.assignment_gate import blocked_identity_keys
 from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
 from essay_writer.brief.programme import STYLE_ID
-from essay_writer.citations.cite_open import apply_opened_citation, page_printed_for_id
+from essay_writer.citations.cite_open import page_printed_for_id
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import gather_sources, load_text_for
 from essay_writer.citations.textutil import (
@@ -67,18 +68,27 @@ def _strip_citations(sentence: str) -> str:
     return re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
 
 
-def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _short_id_source_map(
+    essay_id: str,
+    sources: list[dict[str, Any]],
+    *,
+    preloaded_entries: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Map saved short ids in sources.json to matching gathered pack sources."""
     if not essay_id:
         return {}
     from essay_writer.research.saved_sources import list_written, load_citation_list
     from essay_writer.research.sources import same_source
 
-    if not list_written(essay_id):
-        return {}
+    if preloaded_entries is not None:
+        raw_entries: Sequence[Any] = preloaded_entries
+    else:
+        if not list_written(essay_id):
+            return {}
+        raw_entries = load_citation_list(essay_id).get("entries") or []
     mapping: dict[str, dict[str, Any]] = {}
-    for entry in load_citation_list(essay_id).get("entries") or []:
-        if not isinstance(entry, dict):
+    for entry in raw_entries:
+        if not isinstance(entry, Mapping):
             continue
         short_id = entry.get("short_id")
         if not isinstance(short_id, str) or not short_id.strip():
@@ -87,12 +97,12 @@ def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[s
         for source in sources:
             entry_id = str(entry.get("source_id") or "").strip()
             src_id = str(source.get("id") or "").strip()
-            entry_loc = str(entry.get("locator") or "").strip()
-            src_loc = str(source.get("locator") or "").strip()
+            entry_loc = str(entry.get("locator") or "").strip().replace("\\", "/").casefold()
+            src_loc = str(source.get("locator") or "").strip().replace("\\", "/").casefold()
             if (
                 (entry_id and src_id and entry_id == src_id)
                 or (entry_loc and src_loc and entry_loc == src_loc)
-                or same_source(entry, source)
+                or same_source(dict(entry), source)
             ):
                 mapping[key] = source
                 break
@@ -119,6 +129,8 @@ def _cited_sentences(
 def _saved_pack_sources(
     essay_id: str,
     allowed: dict[str, dict[str, Any]],
+    *,
+    hydration: Any = None,
 ) -> list[dict[str, Any]]:
     """Build gather_sources input from saved sources.json enriched with confirmed research."""
     from essay_writer.word.draft_record import resolve_saved_sources
@@ -131,7 +143,7 @@ def _saved_pack_sources(
     }
     rows: list[dict[str, Any]] = []
     seen_locators: set[str] = set()
-    for entry in resolve_saved_sources(essay_id, None):
+    for entry in resolve_saved_sources(essay_id, None, hydration=hydration):
         if not isinstance(entry, dict):
             continue
         locator = str(entry.get("locator") or "").strip().replace("\\", "/")
@@ -218,6 +230,8 @@ def _merge_cited_saved_sources(
     clean_sections: list[dict[str, str]],
     raw_sources: list[Any],
     allowed: dict[str, dict[str, Any]],
+    *,
+    hydration: Any = None,
 ) -> list[Any]:
     """Merge saved sources.json entries for cited short IDs omitted from a partial pack.sources."""
     from essay_writer.research.sources import same_source
@@ -235,7 +249,7 @@ def _merge_cited_saved_sources(
                     visual_source_ids.append(sid.strip())
     if not cited_ids and not visual_source_ids:
         return raw_sources
-    saved_rows = _saved_pack_sources(essay_id, allowed)
+    saved_rows = _saved_pack_sources(essay_id, allowed, hydration=hydration)
     if not saved_rows:
         return raw_sources
     saved_by_short = {
@@ -369,7 +383,12 @@ def _check_visual_markers(
     return used
 
 
-def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
+def inspect_pack(
+    essay_id: str,
+    pack: object,
+    *,
+    hydration: Any = None,
+) -> dict[str, Any]:
     blockers: list[dict[str, str]] = []
     notes: list[dict[str, str]] = []
     if not isinstance(pack, dict):
@@ -470,16 +489,31 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(genre_blocker)
     from essay_writer.research.saved_sources import list_written, saved_source_id
     from essay_writer.research.sources import is_retracted_source
+    from essay_writer.word.draft_record import (
+        WordHydration,
+        apply_opened_citation_cached,
+        current_word_hydration,
+        evaluate_word_band,
+        prepare_draft,
+        resolve_saved_sources,
+    )
 
+    active_hydration = (
+        hydration
+        if isinstance(hydration, WordHydration)
+        else (current_word_hydration(essay_id) or WordHydration(essay_id=essay_id))
+    )
     state = load_state(essay_id)
     allowed, research_digests = research_index(state)
-    written_sources = bool(essay_id) and list_written(essay_id)
+    if active_hydration.written is None:
+        active_hydration.written = bool(essay_id) and list_written(essay_id)
+    written_sources = bool(essay_id) and bool(active_hydration.written)
     raw_sources: object = pack.get("sources")
     if raw_sources is None and written_sources:
-        raw_sources = _saved_pack_sources(essay_id, allowed)
+        raw_sources = _saved_pack_sources(essay_id, allowed, hydration=active_hydration)
     elif isinstance(raw_sources, list) and raw_sources and written_sources:
         raw_sources = _merge_cited_saved_sources(
-            essay_id, pack, clean_sections, raw_sources, allowed
+            essay_id, pack, clean_sections, raw_sources, allowed, hydration=active_hydration
         )
     sources, source_issues = gather_sources(essay_id, raw_sources)
     blockers.extend(source_issues)
@@ -546,11 +580,15 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} id does not match the confirmed research record.",
                 }
             )
-    from essay_writer.word.draft_record import evaluate_word_band, prepare_draft
-
     rules = word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
-    by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
+    if written_sources and active_hydration.saved_entries is None:
+        resolve_saved_sources(essay_id, None, hydration=active_hydration)
+    by_short_id = (
+        _short_id_source_map(essay_id, sources, preloaded_entries=active_hydration.saved_entries)
+        if written_sources
+        else {}
+    )
     if not written_sources:
         for source in sources:
             ident = source.get("short_id")
@@ -566,6 +604,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         sources=sources,
         visuals=[*figures, *tables],
         exclude_citations=exclude_cites,
+        hydration=active_hydration,
     )
     evaluation = prepared.evaluate(
         word_rules=rules,
@@ -593,6 +632,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 }
             )
     source_texts = {source["locator"]: load_text_for(source) for source in sources}
+    active_hydration.source_texts.update(source_texts)
     _lock_claim_excerpts(pack, sources, clean_sections, source_texts, blockers)
     word_verdict = evaluation.word_band or evaluate_word_band(
         rules,
@@ -671,7 +711,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     files = {source["locator"]: source["sha256"] for source in sources}
     references = []
     for source in sources:
-        opened_ref = apply_opened_citation(source, essay_id)
+        opened_ref = apply_opened_citation_cached(source, essay_id, hydration=active_hydration)
         if not opened_ref.get("year") and source.get("year"):
             opened_ref = dict(opened_ref)
             opened_ref["year"] = source["year"]

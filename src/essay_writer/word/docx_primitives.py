@@ -9,6 +9,8 @@ import re
 import stat
 import zipfile
 from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +24,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
 from lxml import etree
 
+from essay_writer.brief.cover_spec import cover_residue_line
+from essay_writer.citations.textutil import is_reference_heading
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
 from essay_writer.workspace.durable import replace_bytes
 
@@ -82,14 +86,9 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
     if isinstance(source, (bytes, bytearray)):
         if len(source) > MAX_DOCX_FILE_BYTES:
             raise ValueError("Word document exceeds size limit.")
-        target: Path | io.BytesIO = io.BytesIO(bytes(source))
+        target: io.BytesIO = io.BytesIO(bytes(source))
     else:
-        path = Path(source)
-        if path.is_symlink():
-            raise ValueError("Word document must not be a symlink.")
-        if path.stat().st_size > MAX_DOCX_FILE_BYTES:
-            raise ValueError("Word document exceeds size limit.")
-        target = path
+        target = io.BytesIO(read_docx_bytes_bounded(Path(source)))
     with zipfile.ZipFile(target, "r") as archive:
         infos = archive.infolist()
         if len(infos) > MAX_DOCX_ENTRIES:
@@ -155,34 +154,13 @@ def read_docx_bytes_bounded(path: Path) -> bytes:
     return b"".join(chunks)
 
 
-def _read_docx_bytes(path: Path) -> bytes:
-    """Read a Word document file once into bounded bytes."""
-    if path.is_symlink():
-        raise ValueError("Word document must not be a symlink.")
-    if path.stat().st_size > MAX_DOCX_FILE_BYTES:
-        raise ValueError("Word document exceeds size limit.")
-    chunks: list[bytes] = []
-    total = 0
-    limit = MAX_DOCX_FILE_BYTES + 1
-    with path.open("rb") as handle:
-        while total < limit:
-            chunk = handle.read(min(65536, limit - total))
-            if not chunk:
-                break
-            total += len(chunk)
-            chunks.append(chunk)
-    if total > MAX_DOCX_FILE_BYTES:
-        raise ValueError("Word document exceeds size limit.")
-    return b"".join(chunks)
-
-
 def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:
     """Validate OOXML ZIP/XML limits and open a Word document safely."""
     try:
         raw = (
             bytes(source)
             if isinstance(source, (bytes, bytearray))
-            else _read_docx_bytes(Path(source))
+            else read_docx_bytes_bounded(Path(source))
         )
         validate_docx_archive(raw)
         document = Document(io.BytesIO(raw))
@@ -532,25 +510,33 @@ _W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
 _W_TAB = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tab"
 _W_BR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}br"
 _W_CR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}cr"
+_W_FLD_CHAR = qn("w:fldChar")
+_W_FLD_CHAR_TYPE = qn("w:fldCharType")
+_W_FLD_SIMPLE = qn("w:fldSimple")
+_W_INSTR_ATTR = qn("w:instr")
+_W_INSTR_TEXT = qn("w:instrText")
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-_SKIP_REVISION_TAGS = frozenset(
+SKIP_REVISION_TAGS = frozenset(
     {
         qn("w:del"),
         qn("w:moveFrom"),
         qn("w:pPr"),
         qn("w:rPr"),
         qn("w:delText"),
-        qn("w:instrText"),
+        _W_INSTR_TEXT,
         qn("w:fldData"),
         "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
     }
 )
+_SKIP_REVISION_TAGS = SKIP_REVISION_TAGS
+_SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT}
+COVER_WORD_COUNT_RE = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 
 
 def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
     for child in node:
         tag = child.tag
-        if tag in _SKIP_REVISION_TAGS:
+        if tag in SKIP_REVISION_TAGS:
             continue
         if tag == _W_P and child is not root:
             continue
@@ -567,7 +553,78 @@ def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
         _collect_revision_text(child, out, root=root)
 
 
-def paragraph_text(paragraph: Any) -> str:
+def _collect_revision_text_without_citations(p_el: Any) -> str:
+    chunks: list[str] = []
+    depth = 0
+    in_result = False
+    instr_parts: list[str] = []
+    result_parts: list[str] = []
+
+    def _walk(node: Any) -> None:
+        nonlocal depth, in_result
+        tag = getattr(node, "tag", None)
+        if tag in _SKIP_REVISION_TAGS_KEEP_INSTR or (tag == _W_P and node is not p_el):
+            return
+        if tag == _W_FLD_SIMPLE:
+            instr = str(node.get(_W_INSTR_ATTR) or "")
+            if "CITATION" in instr.upper():
+                if depth == 0:
+                    chunks.append(" ")
+                return
+            for child in node:
+                _walk(child)
+            return
+        if tag == _W_FLD_CHAR:
+            kind = node.get(_W_FLD_CHAR_TYPE)
+            if kind == "begin":
+                if depth == 0:
+                    instr_parts.clear()
+                    result_parts.clear()
+                    in_result = False
+                depth += 1
+            elif kind == "separate" and depth == 1:
+                in_result = True
+            elif kind == "end" and depth > 0:
+                depth -= 1
+                if depth == 0:
+                    if "CITATION" in "".join(instr_parts).upper():
+                        chunks.append(" ")
+                    else:
+                        chunks.extend(result_parts)
+                    instr_parts.clear()
+                    result_parts.clear()
+                    in_result = False
+            return
+        if tag == _W_INSTR_TEXT:
+            if depth == 1 and not in_result and node.text:
+                instr_parts.append(node.text)
+            return
+        if tag == _W_T:
+            if node.text:
+                if depth > 0:
+                    if in_result:
+                        result_parts.append(node.text)
+                else:
+                    chunks.append(node.text)
+            return
+        if tag in (_W_TAB, _W_BR, _W_CR):
+            piece = "\t" if tag == _W_TAB else "\n"
+            if depth > 0:
+                if in_result:
+                    result_parts.append(piece)
+            else:
+                chunks.append(piece)
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(p_el)
+    if depth > 0 and result_parts and "CITATION" not in "".join(instr_parts).upper():
+        chunks.extend(result_parts)
+    return "".join(chunks)
+
+
+def paragraph_text(paragraph: Any, *, exclude_citation_fields: bool = False) -> str:
     """Extract revision-aware paragraph text (includes w:ins/w:moveTo, excludes w:del/w:moveFrom)."""
     p_el = getattr(paragraph, "_p", None)
     if p_el is None:
@@ -576,9 +633,121 @@ def paragraph_text(paragraph: Any) -> str:
         else:
             raw = getattr(paragraph, "text", "") or ""
             return strip_control_and_bidi(raw) if isinstance(raw, str) else ""
+    if exclude_citation_fields:
+        return strip_control_and_bidi(_collect_revision_text_without_citations(p_el))
     parts: list[str] = []
     _collect_revision_text(p_el, parts, root=p_el)
     return strip_control_and_bidi("".join(parts))
+
+
+def is_page_break_paragraph(p_el: Any) -> bool:
+    """True when a paragraph is an empty cover page break (w:br w:type='page')."""
+    if paragraph_text(p_el).strip():
+        return False
+    w_type = qn("w:type")
+    return any(br.get(w_type) == "page" for br in p_el.iter(_W_BR))
+
+
+@dataclass(frozen=True)
+class DocxBodyExtract:
+    """Revision-aware body prose and sections extracted from a Word document."""
+
+    text: str
+    text_no_citations: str
+    sections: tuple[dict[str, str], ...]
+
+
+def extract_docx_body(
+    document: Any,
+    *,
+    known_headings: AbstractSet[str] = frozenset(),
+) -> DocxBodyExtract:
+    """Extract body prose and sections omitting cover, headings, deletions, and References."""
+    style_names = docx_style_names(document)
+    paras = list(document.paragraphs)
+
+    def _norm_key(value: str) -> str:
+        return " ".join(value.split()).casefold()
+
+    start = 0
+    non_empty_seen = 0
+    for idx, para in enumerate(paras):
+        if is_page_break_paragraph(para._p):
+            start = idx + 1
+            break
+        visible = paragraph_text(para._p).strip()
+        if not visible:
+            continue
+        style_name = paragraph_style_name(para, style_names)
+        if (
+            style_name.casefold().startswith("heading")
+            or is_reference_heading(visible)
+            or (known_headings and _norm_key(visible) in known_headings)
+        ):
+            break
+        non_empty_seen += 1
+        if non_empty_seen >= 25:
+            break
+    if start == 0:
+        non_empty_idx = 0
+        for idx, para in enumerate(paras):
+            visible = paragraph_text(para._p).strip()
+            if not visible:
+                continue
+            if COVER_WORD_COUNT_RE.match(visible):
+                start = idx + 1
+                break
+            non_empty_idx += 1
+            if non_empty_idx >= 10:
+                break
+
+    with_cites: list[str] = []
+    without_cites: list[str] = []
+    parsed_sections: list[dict[str, str]] = []
+    heading = ""
+    sec_chunks: list[str] = []
+    sec_chunks_no_cite: list[str] = []
+
+    def _flush() -> None:
+        if heading or sec_chunks or sec_chunks_no_cite:
+            parsed_sections.append(
+                {
+                    "heading": heading,
+                    "body": "\n".join(sec_chunks),
+                    "body_no_citations": "\n".join(sec_chunks_no_cite),
+                }
+            )
+
+    for para in paras[start:]:
+        visible = paragraph_text(para._p).strip()
+        if not visible:
+            continue
+        if is_reference_heading(visible):
+            break
+        style_name = paragraph_style_name(para, style_names)
+        is_heading = style_name.casefold().startswith("heading") or (
+            bool(known_headings) and _norm_key(visible) in known_headings
+        )
+        if is_heading:
+            _flush()
+            heading = visible
+            sec_chunks = []
+            sec_chunks_no_cite = []
+            continue
+        if cover_residue_line(visible):
+            continue
+        with_cites.append(visible)
+        sec_chunks.append(visible)
+        no_cite = paragraph_text(para._p, exclude_citation_fields=True).strip()
+        if no_cite:
+            without_cites.append(no_cite)
+            sec_chunks_no_cite.append(no_cite)
+    _flush()
+    return DocxBodyExtract(
+        text="\n".join(with_cites),
+        text_no_citations="\n".join(without_cites),
+        sections=tuple(parsed_sections),
+    )
 
 
 _CORE_FIELDS = (

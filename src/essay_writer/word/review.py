@@ -32,8 +32,8 @@ from essay_writer.brief.assignment_gate import (
     numeric_band,
 )
 from essay_writer.brief.cover_spec import cover_residue_line, cover_stored_title
-from essay_writer.citations.cite_open import read_gathered_text
-from essay_writer.citations.textutil import count_words
+from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
+from essay_writer.citations.textutil import count_words, is_reference_heading
 from essay_writer.citations.writer_markers import has_markers
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
 from essay_writer.install.first_run import copy_deliverable_to_mac
@@ -49,6 +49,7 @@ from essay_writer.research.saved_sources import sources_path
 from essay_writer.student_voice import say
 from essay_writer.word import saved_draft as _saved_draft
 from essay_writer.word.docx_primitives import (
+    COVER_WORD_COUNT_RE,
     WORD_TITLE_LIMIT,
     add_heading,
     document_title,
@@ -58,7 +59,11 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.docx_primitives import (
     paragraph as add_paragraph,
 )
-from essay_writer.word.draft_record import evaluate_word_band
+from essay_writer.word.draft_record import (
+    band_edges,
+    evaluate_word_band,
+    exclude_citations_from_requirements,
+)
 from essay_writer.word.reference_gates import clear_review_references
 from essay_writer.word.review_state import (
     TOOL,
@@ -175,7 +180,7 @@ def _body_without_references(text: str) -> str:
     """
     kept: list[str] = []
     for line in text.splitlines():
-        if line.strip().casefold() == "references":
+        if is_reference_heading(line):
             break
         kept.append(line)
     return "\n".join(kept)
@@ -184,11 +189,13 @@ def _body_without_references(text: str) -> str:
 def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     """Compare the opened Word text with gathered files already stored. No new look-up."""
     if not text.strip():
-        return {"ran": False, "matches": []}
+        return {"ran": False, "matches": [], "pdfs": [], "unreadable": []}
     from essay_writer.word.gates import unquoted_exact
 
     gathered: list[str] = []
     pdfs: list[str] = []
+    unreadable: list[str] = []
+    seen_paths: set[Path] = set()
     state = load_state(essay_id)
     research = state.get("research") if isinstance(state.get("research"), dict) else {}
     for depth in ("summary", "full"):
@@ -206,17 +213,34 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
             if path is None or not path.is_file():
                 continue
             try:
-                gathered.append(read_gathered_text(path, essay_id))
-            except (OSError, ValueError):
+                resolved = path.resolve()
+            except OSError:
+                resolved = path
+            if resolved in seen_paths:
                 continue
+            seen_paths.add(resolved)
+            try:
+                extracted = read_gathered_text(path, essay_id)
+            except (OSError, ValueError):
+                unreadable.append(path.name)
+                continue
+            if (
+                path.suffix.lower() == ".pdf"
+                and not extracted.strip()
+                and open_for_citation(path, essay_id).unquoted
+            ):
+                unreadable.append(path.name)
+                continue
+            gathered.append(extracted)
             if path.suffix.lower() == ".pdf":
                 pdfs.append(path.name)
     if not gathered:
-        return {"ran": False, "matches": [], "pdfs": pdfs}
+        return {"ran": False, "matches": [], "pdfs": pdfs, "unreadable": unreadable}
     return {
         "ran": True,
         "matches": unquoted_exact(_body_without_references(text), gathered),
         "pdfs": pdfs,
+        "unreadable": unreadable,
     }
 
 
@@ -277,6 +301,9 @@ def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any
         lines.append("The finished Word file is not saved yet.")
     for name in claim.get("pdfs") or []:
         lines.append(f"Opened PDF {name}.")
+    if claim.get("unreadable"):
+        names = ", ".join(str(name) for name in claim["unreadable"])
+        lines.append(f"A gathered file could not be read: {names}.")
     if claim.get("ran"):
         if claim.get("matches"):
             lines.append("A gathered sentence appears in the Word file without quotation marks.")
@@ -669,7 +696,7 @@ def _cover_line_shown(folded: str, line: str) -> bool:
     return any(_phrase_in(folded, phrase) for phrase in phrases)
 
 
-_COVER_WORD_COUNT = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
+_COVER_WORD_COUNT = COVER_WORD_COUNT_RE
 
 
 def _body_for_word_band(text: str) -> str:
@@ -682,7 +709,7 @@ def _body_for_word_band(text: str) -> str:
             break
     kept: list[str] = []
     for stripped in non_empty[start:]:
-        if stripped.casefold() == "references":
+        if is_reference_heading(stripped):
             break
         if cover_residue_line(stripped):
             continue
@@ -698,16 +725,16 @@ def _missed_word_band(
     body_text_no_citations: str | None = None,
 ) -> dict[str, Any] | None:
     """The parsed word band when the opened body sits outside it. No band is added."""
-    raw_band = assignment_requirements(essay_id).get("word_band")
+    reqs = assignment_requirements(essay_id)
+    raw_band = reqs.get("word_band")
     band = dict(raw_band) if isinstance(raw_band, dict) else {}
-    low = band.get("min")
-    high = band.get("max")
-    if not isinstance(low, int) or not isinstance(high, int):
+    low, high = band_edges(band, default_tolerance=0.10)
+    if low is None or high is None:
         return None
     saved_pack = load_state(essay_id).get("saved_pack")
     if isinstance(saved_pack, dict) and saved_pack.get("word_count_acknowledged") is True:
         return None
-    exclude_cites = bool(band.get("exclude_in_text_citations"))
+    exclude_cites = exclude_citations_from_requirements(reqs, band)
     if exclude_cites and body_text_no_citations is not None:
         source_body = body_text_no_citations
     elif not exclude_cites and body_text is not None:
@@ -724,6 +751,7 @@ def _missed_word_band(
         essay_id=essay_id,
         text=text,
         exclude_citations=exclude_cites,
+        default_tolerance=0.10,
     )
     if verdict.passed:
         return None
@@ -1038,6 +1066,14 @@ def _open_review_subject(
     if isinstance(saved_look, str) and not opened.get("opened"):
         claim_text = saved_look
     claim = claim_check_opened(essay_id, claim_text)
+    if verdict == "PASS" and claim.get("unreadable"):
+        names = ", ".join(str(name) for name in claim["unreadable"])
+        return refuse(
+            "review",
+            f"A gathered file could not be read: {names}. Nothing was recorded.",
+            next="Upload a readable copy of that source file, then try the independent review again.",
+            unreadable=list(claim["unreadable"]),
+        )
     if verdict == "PASS" and claim.get("matches"):
         where = "saved Word file" if opened.get("opened") else "saved draft"
         return refuse(
@@ -1418,6 +1454,9 @@ def essay_review(
     if isinstance(validated, dict):
         return validated
     verdict = validated
+    phase = phase_refusal(step)
+    if phase:
+        return phase
     subject = _open_review_subject(essay_id, stage, verdict)
     if isinstance(subject, dict):
         return subject
@@ -1447,9 +1486,6 @@ def essay_review(
         )
         if reviewed.get("cleared") is not True:
             return reviewed
-    phase = phase_refusal(step)
-    if phase:
-        return phase
     findings, record_sha256, payload, fingerprint, body = _build_review_envelope(
         essay_id=essay_id,
         stage=stage,
