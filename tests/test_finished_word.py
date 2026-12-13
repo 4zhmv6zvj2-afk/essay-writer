@@ -34,8 +34,8 @@ from essay_writer.shells import front_office
 from essay_writer.stages import late_chain
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
-from essay_writer.stages.stage_run import _commit_pointer, essay_stage
-from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import commit_pointer, load_pointer
 from essay_writer.word.review import essay_review, read_submit_word, submit_word_path
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, word_manifest, write_docx
@@ -198,9 +198,9 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
             assert _working(essay_id).read_bytes() == final_bytes
             assert _sequence_final(essay_id).read_bytes() == final_bytes
             assert _student_final(documents, essay_id).read_bytes() == final_bytes
-        return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
+        return commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
-    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", watching)
+    monkeypatch.setattr("essay_writer.stages.stage_state.commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft

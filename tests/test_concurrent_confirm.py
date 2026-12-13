@@ -10,7 +10,7 @@ import threading
 from helpers import open_sequence
 
 from essay_writer.shells import front_office_call
-from essay_writer.stages import stage_run, stage_state
+from essay_writer.stages import stage_state
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.workspace.paths import work_dir
@@ -47,7 +47,7 @@ def test_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch):
     digest = draft["digest"]
     entered = threading.Event()
     release = threading.Event()
-    real = stage_state._commit_pointer
+    real = stage_state.commit_pointer
     state = {"used": False}
 
     def pausing(essay_id, base, proposed, **kwargs):
@@ -57,8 +57,7 @@ def test_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch):
             assert release.wait(10), "the overlapping confirm did not release the first writer"
         return real(essay_id, base, proposed, **kwargs)
 
-    monkeypatch.setattr(stage_state, "_commit_pointer", pausing)
-    monkeypatch.setattr(stage_run, "_commit_pointer", pausing)
+    monkeypatch.setattr(stage_state, "commit_pointer", pausing)
     box: dict = {}
 
     def runner():
@@ -128,7 +127,7 @@ def test_stale_pointer_write_loses(workspace):
         "room_grant": None,
         "room_lock": True,
     }
-    lost = stage_state._commit_pointer(seq, early, rollback)
+    lost = stage_state.commit_pointer(seq, early, rollback)
     assert lost is None
     fresh = load_pointer(seq)
     assert fresh["current"] == "3"
@@ -248,7 +247,7 @@ def test_ac4_double_confirm_and_moved_stage_still_refuse(workspace):
 def test_ac5_commit_is_shared_for_later_stages(workspace, monkeypatch):
     """AC5: stages 1 and 2 Confirm through the same pointer commit, not a stage-1 branch."""
     seen: list[str] = []
-    real = stage_state._commit_pointer
+    real = stage_state.commit_pointer
 
     def spy(essay_id, base, proposed, **kwargs):
         current = base.get("current")
@@ -256,8 +255,7 @@ def test_ac5_commit_is_shared_for_later_stages(workspace, monkeypatch):
             seen.append(current)
         return real(essay_id, base, proposed, **kwargs)
 
-    monkeypatch.setattr(stage_state, "_commit_pointer", spy)
-    monkeypatch.setattr(stage_run, "_commit_pointer", spy)
+    monkeypatch.setattr(stage_state, "commit_pointer", spy)
     seq = open_sequence()
     first = essay_stage(seq, "1", "preview", "Stage one.")
     saved = _confirm(seq, "1", first)
@@ -287,4 +285,4 @@ def test_ac5_commit_is_shared_for_later_stages(workspace, monkeypatch):
     assert "Stage two new." in _note(seq, "2")
     assert "1" in seen
     assert "2" in seen
-    assert "stage ==" not in inspect.getsource(stage_state._commit_pointer)
+    assert "stage ==" not in inspect.getsource(stage_state.commit_pointer)

@@ -72,27 +72,15 @@ class ConfirmState:
 class StageContext:
     """One resolved stage call, ready to become a draft or save reply.
 
-    ``args`` is the tool call that produced it (after the runner resolved the
-    look and the inherited-lock choice). Every other field is what the body
-    builder and the reply writers need; none of them is looked up by string
-    key.
+    ``args`` is the single source of truth for the resolved tool call arguments
+    (after inherited-lock, confirm-card, and stage-7 resolution). Properties
+    below forward directly to ``args`` so stage arguments are never duplicated.
     """
 
     args: StageArgs
-    essay_id: str
-    stage: str
     genre: str | None
     pointer: Pointer
-    step: str | None
     text: str
-    look: str | None
-    master: str | None
-    namedFolder: str | None
-    answers: str | None
-    edited: str | None
-    webCheck: dict[str, Any] | None
-    heldFile: str | None
-    card_only: bool
     minting: bool
     auto_next: str | None
     revisit: bool
@@ -101,3 +89,47 @@ class StageContext:
     fingerprint: dict[str, object]
     body: dict[str, Any]
     note: Path
+
+    @property
+    def essay_id(self) -> str:
+        return self.args.essay_id
+
+    @property
+    def stage(self) -> str:
+        return self.args.stage
+
+    @property
+    def step(self) -> str | None:
+        return self.args.step
+
+    @property
+    def look(self) -> str | None:
+        return self.args.look
+
+    @property
+    def master(self) -> str | None:
+        return self.args.master
+
+    @property
+    def namedFolder(self) -> str | None:
+        return self.args.namedFolder
+
+    @property
+    def answers(self) -> str | None:
+        return self.args.answers
+
+    @property
+    def edited(self) -> str | None:
+        return self.args.edited
+
+    @property
+    def webCheck(self) -> dict[str, Any] | None:
+        return self.args.webCheck
+
+    @property
+    def heldFile(self) -> str | None:
+        return self.args.heldFile
+
+    @property
+    def card_only(self) -> bool:
+        return self.args.card_only

@@ -20,7 +20,7 @@ from essay_writer.prompt_content import CHECKLIST_WALK
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
-from essay_writer.stages import stage_run
+from essay_writer.stages import stage_state
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
     STAGE_ORDER,
@@ -29,7 +29,7 @@ from essay_writer.stages.stage_llm import (
     stage_title,
 )
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.stages.stage_state import _commit_pointer, load_pointer
+from essay_writer.stages.stage_state import commit_pointer, load_pointer
 from essay_writer.stages.writing_basics import CHECKLISTS, basics_lines
 from essay_writer.tools import DOORS
 
@@ -538,10 +538,10 @@ def test_a_lost_pointer_does_not_save_the_revisit(workspace, monkeypatch):
     def lose_the_save(essay_id, base, proposed, *, note=None, note_text=None):
         fresh = load_pointer(essay_id)
         if fresh.get("revision") == base.get("revision"):
-            _commit_pointer(essay_id, fresh, dict(fresh))
-        return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
+            commit_pointer(essay_id, fresh, dict(fresh))
+        return commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
-    monkeypatch.setattr(stage_run, "_commit_pointer", lose_the_save)
+    monkeypatch.setattr(stage_state, "commit_pointer", lose_the_save)
     lost = essay_stage(seq, "3", "save", delta, **picked(opened))
     assert lost["ok"] is False, lost
     assert lost["refused"] == "pointer"

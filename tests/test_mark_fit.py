@@ -213,7 +213,7 @@ def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
 def test_ac9_the_fixture_band_is_4000_plus_or_minus_ten_percent():
     """AC9. The fixture's 4000 ±10% band is read as 3600–4400, with no new gate."""
     from essay_writer.citations.textutil import word_band_from_brief_text
-    from essay_writer.word.rewrite_baseline import band_edges
+    from essay_writer.word.draft_record import band_edges
 
     rules = word_band_from_brief_text(BRIEF)
     assert rules["limit"] == 4000

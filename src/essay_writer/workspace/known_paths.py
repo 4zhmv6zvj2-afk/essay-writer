@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from essay_writer.research.download_state import load_download_state
 from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
@@ -194,10 +195,9 @@ def known_recorded_paths(essay_id: str) -> set[Path]:
     """Paths already stored for this sequence. Does not search the disk."""
     found: set[Path] = set()
     folder = work_dir(essay_id)
-    dl_state = _read_json(folder / "download-run.json")
+    dl_state = load_download_state(essay_id)
     for section in ("papers", "failures"):
-        if section in dl_state:
-            _collect_paths(dl_state.get(section), found, essay_id)
+        _collect_paths(dl_state.get(section), found, essay_id)
     state = _read_json(folder / "state.json")
     research = state.get("research")
     if isinstance(research, dict):

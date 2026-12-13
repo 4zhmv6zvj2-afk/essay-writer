@@ -15,9 +15,9 @@ from essay_writer.diagnostics import operator_event
 from essay_writer.research.sources import is_organisation_name, structured_authors
 from essay_writer.server import HANDLERS
 from essay_writer.word.draft_from_review import stored_critical_reviews
-from essay_writer.word.draft_record import _sync_opened_pages
+from essay_writer.word.draft_record import prepare_draft
 from essay_writer.word.reference_gates import check_writer_references
-from essay_writer.word.validate import _pack_assignment_text
+from essay_writer.word.validate import pack_assignment_text
 from essay_writer.word.word import render_word
 from essay_writer.workspace.paths import essay_dir, uploads_dir, work_dir
 
@@ -178,17 +178,24 @@ def test_isolated_four_digit_article_number_promoted_for_opened_pdf(
         "pages": "7108",
         "doi": "10.1038/s41467-024-51355-0",
     }
-    opened = _sync_opened_pages(source, "ENV5004AA-1")
+    sources_path = work_dir("ENV5004AA-1") / "sources.json"
+    sources_path.parent.mkdir(parents=True, exist_ok=True)
+    sources_path.write_text(
+        json.dumps({"written": True, "entries": [source]}, indent=2),
+        encoding="utf-8",
+    )
+    draft = {
+        "title": "Urban Cooling",
+        "sections": [{"heading": "Body", "paragraphs": ["Green spaces cool cities [@S1]."]}],
+    }
+    prepared = prepare_draft(draft, essay_id="ENV5004AA-1").require_renderable()
+    opened = prepared.sources[0]
     assert opened.get("pages") is None
     assert opened.get("article_number") == "7108"
     assert opened.get("year") == "2024"
 
     docx_path = tmp_path / "out.docx"
-    draft = {
-        "title": "Urban Cooling",
-        "sections": [{"heading": "Body", "paragraphs": ["Green spaces cool cities [@S1]."]}],
-    }
-    docx_path.write_bytes(render_word(draft, [opened], {"module_code": "ENV5004AA"}))
+    docx_path.write_bytes(render_word(draft, list(prepared.sources), {"module_code": "ENV5004AA"}))
     blocked = check_writer_references("ENV5004AA-1", docx_path, sources=[source])
     assert blocked is None, blocked
 
@@ -246,7 +253,7 @@ def test_brief_layout_cover_and_rubric_percentage_contradiction() -> None:
     pack = {"title": "Urban Heat", "programme": "MSc Environmental Policy", "target_band": "70–100"}
     assert custom_cover_value("Title", pack) == "Urban Heat"
     assert custom_cover_value("Programme", pack) == "MSc Environmental Policy"
-    assert "70–100" in _pack_assignment_text(pack)
+    assert "70–100" in pack_assignment_text(pack)
 
 
 def test_stored_critical_reviews_recovers_canonical_source_id(workspace) -> None:

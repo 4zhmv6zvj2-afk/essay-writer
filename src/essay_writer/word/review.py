@@ -67,8 +67,8 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.docx_primitives import (
     paragraph as add_paragraph,
 )
+from essay_writer.word.draft_record import evaluate_word_band
 from essay_writer.word.reference_gates import clear_review_references
-from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 from essay_writer.workspace.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -1243,21 +1243,15 @@ def _missed_word_band(
         source_body,
         exclude_citations=exclude_cites,
     )
-    if low <= counted <= high:
+    verdict = evaluate_word_band(
+        band,
+        counted=counted,
+        essay_id=essay_id,
+        text=text,
+        exclude_citations=exclude_cites,
+    )
+    if verdict.passed:
         return None
-    if counted > high:
-        if stricter_invented_max(essay_id, band, high=high) is not None:
-            decision = rewrite_vs_opened_word(
-                essay_id,
-                text,
-                band,
-                counted=counted,
-                high=high,
-                counter="words",
-                exclude_citations=exclude_cites,
-            )
-            if decision["waive_word"] and not decision["document_still_fails"]:
-                return None
     return {"min": low, "max": high, "counted": counted}
 
 

@@ -10,12 +10,13 @@ from hypothesis import strategies as st
 
 from essay_writer.citations.writer_markers import (
     MarkerIssue,
+    MarkerScan,
     check_writer_pack,
     check_writer_text,
-    extract_markers,
     has_markers,
     marker_ids,
     mask_markers,
+    parse_markers,
 )
 
 _FAST = settings(database=None, max_examples=80, deadline=None)
@@ -239,31 +240,39 @@ _MARKER_ALPHABET = list("abcS0123456789@[];,.-–—p \t\n()A")
         st.text(max_size=160),
     )
 )
-def test_extract_markers_and_mask_markers_invariants(text: str) -> None:
-    spans, broken = extract_markers(text)
-    assert isinstance(spans, list)
-    assert isinstance(broken, list)
+def test_parse_markers_and_mask_markers_invariants(text: str) -> None:
+    scan = parse_markers(text)
+    assert isinstance(scan, MarkerScan)
+    assert isinstance(scan.spans, tuple)
+    assert isinstance(scan.broken, tuple)
 
     prev_end = 0
     expected_ids: list[str] = []
-    for start, end, ids in spans:
-        assert 0 <= start < end <= len(text)
-        assert start >= prev_end
-        prev_end = end
-        assert len(ids) >= 1
-        assert "@S" in text[start:end]
-        for ident in ids:
-            assert _SHORT_ID_RE.fullmatch(ident) is not None
-            if ident not in expected_ids:
-                expected_ids.append(ident)
+    for span in scan.spans:
+        assert 0 <= span.start < span.end <= len(text)
+        assert span.start >= prev_end
+        prev_end = span.end
+        assert span.form in {"parenthetical", "narrative"}
+        assert span.raw == text[span.start : span.end]
+        assert len(span.items) >= 1
+        assert "@S" in span.raw
+        for item in span.items:
+            assert _SHORT_ID_RE.fullmatch(item.source_id) is not None
+            assert isinstance(item.page, str)
+            if item.source_id not in expected_ids:
+                expected_ids.append(item.source_id)
 
+    assert scan.ids == tuple(expected_ids)
     assert marker_ids(text) == expected_ids
+    assert scan.has_markers == bool(expected_ids)
     assert has_markers(text) == bool(expected_ids)
 
     masked = mask_markers(text)
+    assert masked == scan.masked()
     assert len(masked) == len(text)
     assert marker_ids(masked) == []
     assert has_markers(masked) is False
+    assert parse_markers(masked).spans == ()
 
 
 @_FAST

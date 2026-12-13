@@ -17,9 +17,11 @@ from essay_writer.citations.harvard._authors import (
 from essay_writer.citations.harvard._format import (
     ReferenceDocument,
     ReferenceParagraph,
+    article_label,
     issue_label,
     page_label,
     page_prefix,
+    page_value_kind,
     volume_label,
 )
 from essay_writer.citations.harvard._style import HANDBOOK_NAME
@@ -231,7 +233,7 @@ def _web_locator_misses(
     accessed = clean_str(source.get("accessed"))
     wanted_date = _norm_date(accessed).casefold()
     found_dates = [_norm_date(item) for item in _ACCESSED.findall(text)]
-    web = bool(url) and not container
+    web = bool(url) and not container and not doi
     if wanted_date:
         lowered = [item.casefold() for item in found_dates]
         if wanted_date not in lowered:
@@ -323,11 +325,12 @@ def _source_misses(
         title = clean_str(source.get("title"))
         if title:
             lowered = text.casefold()
-            title_at = lowered.find(title.casefold())
+            folded_title = title.casefold()
+            title_at = lowered.find(folded_title)
             container_at = lowered.find(container.casefold())
             if 0 <= title_at < container_at:
-                before = text[:title_at].rstrip()
-                after = text[title_at + len(title) :].lstrip()
+                before = lowered[:title_at].rstrip()
+                after = lowered[title_at + len(folded_title) :].lstrip()
                 if not (before.endswith(("'", "‘")) and after.startswith(("'", "’"))):
                     misses.append(
                         ComplianceMiss(
@@ -338,6 +341,8 @@ def _source_misses(
     page_hits = list(_PP.finditer(text))
     printed_pages = [_norm_span(match.group(2)) for match in page_hits]
     stored_pages = page_label(source.get("pages")) or ""
+    if stored_pages and page_value_kind(stored_pages) == "article":
+        stored_pages = ""
     pages = _norm_span(stored_pages)
     expected = page_prefix(pages) if pages else "p."
     if pages and container:
@@ -398,7 +403,7 @@ def _source_misses(
                     detail=f"Reference for {label} should show {wanted}.",
                 )
             )
-    article = clean_str(source.get("article_number"))
+    article = article_label(source.get("article_number")) or ""
     if article and container and not re.search(rf"\b{re.escape(article)}\b", text):
         misses.append(
             ComplianceMiss(
