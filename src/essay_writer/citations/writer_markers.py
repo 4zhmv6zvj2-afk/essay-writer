@@ -219,6 +219,9 @@ _ORG_TAIL = re.compile(
     rf"(?:\s*\([A-Z][A-Z0-9&.\-]{{1,15}}\))?{_POSSESSIVE}\s*$",
     re.UNICODE,
 )
+_NAME_START_CHAR = re.compile(r"[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E]")
+_TRAILING_ED_PAREN = re.compile(r"\(\s*eds?\.?\s*\),?")
+_TRAILING_ORG_ACRONYM_PAREN = re.compile(rf"\([A-Z][A-Z0-9&.\-]{{1,15}}\){_POSSESSIVE}")
 
 
 def _match_explicit_joint(clause: str) -> tuple[str, str] | None:
@@ -786,67 +789,130 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
         prev_scan_end = match.start()
         win_start = max(clause_start, match.start() - 400)
         clause = masked_text[win_start : match.start()]
-        if not clause.strip():
+        s = clause.rstrip()
+        if not s:
             continue
-        matched_explicit = False
-        et_al_match = _EXPLICIT_ET_AL.search(clause)
-        if et_al_match is not None:
-            record(f"{et_al_match.group(0).strip()} {match.group(0)}")
-            matched_explicit = True
-        if not matched_explicit:
-            joint = _match_explicit_joint(clause)
-            if joint is not None:
-                surface, who = joint
-                if not _joint_authors_are_non_author(who):
-                    record(f"{surface} {match.group(0)}")
+        # None of the narrative author-year patterns cross '(' or ')' except
+        # trailing '(ed.)'/'(eds.)' on _EXPLICIT_INITIALS_AFTER and trailing
+        # '(ACRONYM)' on _ORG_TAIL; narrow past earlier parens so repeated-year
+        # lines stay linear.
+        only_org_tail = False
+        close_paren = s.rfind(")")
+        if close_paren >= 0:
+            if len(s) - close_paren <= 3:
+                open_paren = s.rfind("(", 0, close_paren)
+                if open_paren >= 0:
+                    if _TRAILING_ED_PAREN.fullmatch(s, open_paren) is not None:
+                        barrier = max(s.rfind(")", 0, open_paren), s.rfind("(", 0, open_paren))
+                        ed_clause = clause[barrier + 1 :]
+                        if "," in ed_clause:
+                            found = _EXPLICIT_INITIALS_AFTER.search(ed_clause)
+                            if found is not None:
+                                record(f"{found.group(0).strip()} {match.group(0)}")
+                        continue
+                    if _TRAILING_ORG_ACRONYM_PAREN.fullmatch(s, open_paren) is not None:
+                        barrier = max(s.rfind(")", 0, open_paren), s.rfind("(", 0, open_paren))
+                        before_open = s[barrier + 1 : open_paren].rstrip()
+                        if (
+                            not before_open
+                            or _NAME_START_CHAR.search(before_open.rsplit(None, 1)[-1]) is None
+                        ):
+                            continue
+                        if barrier >= 0:
+                            offset = barrier + 1
+                            win_start += offset
+                            clause = clause[offset:]
+                            s = s[offset:]
+                        only_org_tail = True
+            if not only_org_tail:
+                if close_paren + 1 >= len(s):
+                    continue
+                offset = close_paren + 1
+                win_start += offset
+                clause = clause[offset:]
+                s = s[offset:]
+        if not only_org_tail:
+            open_paren = s.rfind("(")
+            if open_paren >= 0:
+                if open_paren + 1 >= len(s):
+                    continue
+                offset = open_paren + 1
+                win_start += offset
+                clause = clause[offset:]
+                s = s[offset:]
+
+            matched_explicit = False
+            if "al" in s[-6:]:
+                et_al_match = _EXPLICIT_ET_AL.search(clause)
+                if et_al_match is not None:
+                    record(f"{et_al_match.group(0).strip()} {match.group(0)}")
                     matched_explicit = True
-        if not matched_explicit:
-            for pattern in (
-                _EXPLICIT_INITIALS_AFTER,
-                _EXPLICIT_INITIALS_BEFORE,
-                _TITLE_PREFIX,
-            ):
-                found = pattern.search(clause)
+            if not matched_explicit:
+                last_token = s.rsplit(None, 1)[-1]
+                if _NAME_START_CHAR.search(last_token) is None:
+                    continue
+                if "&" in clause or "and" in clause:
+                    joint = _match_explicit_joint(clause)
+                    if joint is not None:
+                        surface, who = joint
+                        if not _joint_authors_are_non_author(who):
+                            record(f"{surface} {match.group(0)}")
+                            matched_explicit = True
+            if not matched_explicit and "," in clause:
+                found = _EXPLICIT_INITIALS_AFTER.search(clause)
                 if found is not None:
                     record(f"{found.group(0).strip()} {match.group(0)}")
                     matched_explicit = True
-                    break
-        if matched_explicit:
-            continue
-
-        year_text = match.group("year").strip()
-        tail = _CAP_TAIL.search(clause)
-        if tail is not None:
-            raw_phrase = tail.group(0).strip()
-            phrase = _strip_possessive(raw_phrase)
-            words = phrase.split()
-            folded = [w.casefold() for w in words]
-            tail_abs_start = win_start + tail.start()
-            is_single_acronym = len(words) == 1 and words[0].isupper()
-            if (
-                match.group("page")
-                or re.fullmatch(r"\d{4}[a-z]", year_text)
-                or year_text.casefold() in {"no date", "n.d."}
-                or phrase.casefold() in known_authors
-                or (len(words) <= 2 and folded[-1] in known_authors)
-                or (
-                    len(words) == 1 and folded[0] not in _NON_AUTHOR_WORDS and not is_single_acronym
-                )
-                or (
-                    (len(words) >= 2 or is_single_acronym)
-                    and folded[-1] not in _NON_AUTHOR_WORDS
-                    and not all(w in _NON_AUTHOR_WORDS for w in folded)
-                    and (
-                        _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
-                        or _CITING_INTRO_BEFORE.search(
-                            masked_text[max(clause_start, tail_abs_start - 80) : tail_abs_start]
-                        )
-                        is not None
-                    )
-                )
+            if not matched_explicit and "." in clause:
+                found = _EXPLICIT_INITIALS_BEFORE.search(clause)
+                if found is not None:
+                    record(f"{found.group(0).strip()} {match.group(0)}")
+                    matched_explicit = True
+            if not matched_explicit and (
+                "Dr" in clause or "Prof" in clause or "Mr" in clause or "Ms" in clause
             ):
-                record(f"{raw_phrase} {match.group(0)}")
+                found = _TITLE_PREFIX.search(clause)
+                if found is not None:
+                    record(f"{found.group(0).strip()} {match.group(0)}")
+                    matched_explicit = True
+            if matched_explicit:
                 continue
+
+            year_text = match.group("year").strip()
+            tail = _CAP_TAIL.search(clause)
+            if tail is not None:
+                raw_phrase = tail.group(0).strip()
+                phrase = _strip_possessive(raw_phrase)
+                words = phrase.split()
+                folded = [w.casefold() for w in words]
+                tail_abs_start = win_start + tail.start()
+                is_single_acronym = len(words) == 1 and words[0].isupper()
+                if (
+                    match.group("page")
+                    or re.fullmatch(r"\d{4}[a-z]", year_text)
+                    or year_text.casefold() in {"no date", "n.d."}
+                    or phrase.casefold() in known_authors
+                    or (len(words) <= 2 and folded[-1] in known_authors)
+                    or (
+                        len(words) == 1
+                        and folded[0] not in _NON_AUTHOR_WORDS
+                        and not is_single_acronym
+                    )
+                    or (
+                        (len(words) >= 2 or is_single_acronym)
+                        and folded[-1] not in _NON_AUTHOR_WORDS
+                        and not all(w in _NON_AUTHOR_WORDS for w in folded)
+                        and (
+                            _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
+                            or _CITING_INTRO_BEFORE.search(
+                                masked_text[max(clause_start, tail_abs_start - 80) : tail_abs_start]
+                            )
+                            is not None
+                        )
+                    )
+                ):
+                    record(f"{raw_phrase} {match.group(0)}")
+                    continue
 
         org_window = clause[-300:]
         org_match = _ORG_TAIL.search(org_window)
