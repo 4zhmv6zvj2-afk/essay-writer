@@ -363,10 +363,9 @@ def _read_note(path: Path | None) -> str:
 
 
 def _norm_official(value: str, key: str) -> str:
-    text = re.sub(r"\s+", " ", value).strip().casefold()
     if key == "doi":
-        return text.rstrip(".")
-    return text
+        return canonical_doi(value)
+    return re.sub(r"\s+", " ", value).strip().casefold()
 
 
 def _official_from_source(source: dict[str, Any]) -> dict[str, str]:
@@ -481,7 +480,11 @@ def _load_source_record(essay_id: str, source_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _opened_source(essay_id: str, entry: dict[str, Any]) -> dict[str, Any] | None:
+def _opened_source(
+    essay_id: str,
+    entry: dict[str, Any],
+    gathered: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """The opened source for this entry. Heading text is not used.
 
     The source id is the link. A stored id that no longer matches is still the
@@ -491,7 +494,8 @@ def _opened_source(essay_id: str, entry: dict[str, Any]) -> dict[str, Any] | Non
     locator = _text(entry.get("locator"))
     found_id = None
     found_locator = None
-    for source in all_gathered(essay_id):
+    pool = all_gathered(essay_id) if gathered is None else gathered
+    for source in pool:
         if source_id and _text(source.get("id")) == source_id and found_id is None:
             found_id = source
         if locator and _text(source.get("locator")) == locator and found_locator is None:
@@ -597,6 +601,7 @@ def _store_list_official(
 def _refresh_source_record(
     essay_id: str,
     entry: dict[str, Any],
+    gathered: Sequence[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str] | None]:
     """The opened source's stored details, and the list copy when a newer file refreshed it.
 
@@ -605,7 +610,7 @@ def _refresh_source_record(
     heading is not read. A record that cannot be written stays as it was.
     """
     source_id = _text(entry.get("source_id"))
-    opened = _opened_source(essay_id, entry)
+    opened = _opened_source(essay_id, entry, gathered=gathered)
     stored = _load_source_record(essay_id, source_id)
     if stored is None and opened is not None:
         _ensure_source_record(essay_id, opened)
@@ -682,7 +687,11 @@ def _part_names(source_id: str) -> dict[str, str]:
     return part_names(source_id)
 
 
-def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
+def _present_entry(
+    essay_id: str,
+    entry: dict[str, Any],
+    gathered: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     shown = {key: entry.get(key, "") for key in _FROZEN}
     shown["note"] = _text(entry.get("note"))
     short_id = _text(entry.get("short_id"))
@@ -703,7 +712,7 @@ def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
     if path is None or not path.is_file():
         gap = MISSING_NOTE.format(label=_label(shown))
     else:
-        source_fields, listed = _refresh_source_record(essay_id, shown)
+        source_fields, listed = _refresh_source_record(essay_id, shown, gathered=gathered)
         if listed is not None:
             for key in (*_OFFICIAL, "in_text", "reference", "locator"):
                 shown[key] = listed[key]
@@ -727,7 +736,9 @@ def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
 def load_citation_list(essay_id: str) -> dict[str, Any]:
     """The shared list. Bibliographic fields stay as stored. Gaps are read, not invented."""
     record = _raw(essay_id)
-    entries = [_present_entry(essay_id, item) for item in record.get("entries") or []]
+    raw_entries = record.get("entries") or []
+    gathered = all_gathered(essay_id) if raw_entries else []
+    entries = [_present_entry(essay_id, item, gathered=gathered) for item in raw_entries]
     gap = _text(record.get("gap"))
     if record.get("written") is True and not entries and not gap:
         gap = EMPTY_GAP
@@ -898,12 +909,13 @@ def _enrich_frozen(
     previous: dict[str, Any],
     note: str,
     incoming: Mapping[str, Any],
-) -> tuple[dict[str, Any], dict[str, str]]:
+) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
     """Keep populated frozen fields intact while filling previously empty verified fields."""
     kept = _freeze(previous, note)
     enriched_official: dict[str, str] = {}
+    repaired_from: dict[str, str] = {}
     if not isinstance(incoming, Mapping) or _text(incoming.get("conflict")):
-        return kept, enriched_official
+        return kept, enriched_official, repaired_from
     if is_retracted_source(incoming):
         kept["retracted"] = True
         notice = _text(incoming.get("retraction_doi"))
@@ -934,6 +946,7 @@ def _enrich_frozen(
                 enriched_biblio = True
             if key in _OFFICIAL:
                 enriched_official[key] = value
+                repaired_from[key] = existing
             continue
         if not field_is_known(incoming, key):
             continue
@@ -963,17 +976,32 @@ def _enrich_frozen(
         rebuilt_ref = full_reference(basis)
         if rebuilt_ref:
             kept["reference"] = rebuilt_ref
-    return kept, enriched_official
+    return kept, enriched_official, repaired_from
 
 
-def _sync_empty_official_records(
+def _sync_official_records(
     essay_id: str,
     entry: Mapping[str, Any],
     enriched_official: dict[str, str],
+    repaired_from: Mapping[str, str] | None = None,
 ) -> None:
-    """Fill previously empty official slots on sibling source/note records without overwriting."""
+    """Sync empty or repaired degraded official slots on sibling source/note records.
+
+    Updates a sibling slot only when it is empty or matches the pre-repair degraded
+    value recorded in ``repaired_from``, preserving detection of external tampering.
+    """
     if not enriched_official:
         return
+    repaired = repaired_from or {}
+
+    def _should_update(current: str, key: str) -> bool:
+        if not current:
+            return True
+        previous_degraded = repaired.get(key)
+        if not previous_degraded:
+            return False
+        return _norm_official(current, key) == _norm_official(previous_degraded, key)
+
     source_id = _text(entry.get("source_id"))
     source_path = _source_record_path(essay_id, source_id) if source_id else None
     if source_path is not None and source_path.is_file():
@@ -981,7 +1009,7 @@ def _sync_empty_official_records(
         if isinstance(data, dict):
             changed = False
             for key, value in enriched_official.items():
-                if not _text(data.get(key)):
+                if _should_update(_text(data.get(key)), key):
                     data[key] = value
                     changed = True
             if changed:
@@ -992,7 +1020,7 @@ def _sync_empty_official_records(
         if isinstance(data, dict):
             changed = False
             for key, value in enriched_official.items():
-                if not _text(data.get(key)):
+                if _should_update(_text(data.get(key)), key):
                     data[key] = value
                     changed = True
             if changed:
@@ -1162,20 +1190,22 @@ def receive_sources(
         record = _raw(essay_id)
         entries: list[dict[str, Any]] = [dict(item) for item in record.get("entries") or []]
         already: list[str] = []
-        enriched_records: list[tuple[dict[str, Any], dict[str, str]]] = []
+        enriched_records: list[tuple[dict[str, Any], dict[str, str], dict[str, str]]] = []
         incoming_rows = [item for item in sources if isinstance(item, dict)]
         for source in incoming_rows:
             previous = _match(entries, source)
             note = notes.get(_text(source.get("id")), "")
             if previous is not None:
                 kept_note = _text(previous.get("note")) or note
-                replacement, enriched_official = _enrich_frozen(previous, kept_note, source)
+                replacement, enriched_official, repaired_from = _enrich_frozen(
+                    previous, kept_note, source
+                )
                 author_basis = replacement if "author" in enriched_official else previous
                 replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
                 index = entries.index(previous)
                 entries[index] = replacement
                 if enriched_official:
-                    enriched_records.append((replacement, enriched_official))
+                    enriched_records.append((replacement, enriched_official, repaired_from))
                 already.append(ALREADY.format(label=_label(replacement)))
                 continue
             ident = _text(source.get("id"))
@@ -1197,8 +1227,8 @@ def receive_sources(
             _ensure_source_record(essay_id, source)
         for entry in entries:
             _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry), essay_id)
-        for entry, enriched_official in enriched_records:
-            _sync_empty_official_records(essay_id, entry, enriched_official)
+        for entry, enriched_official, repaired_from in enriched_records:
+            _sync_official_records(essay_id, entry, enriched_official, repaired_from)
         gap = ""
         if not entries:
             gap = EMPTY_GAP
@@ -1439,11 +1469,13 @@ def stored_reference_lines(
 
     None when the list has not been written, so an older file keeps its own lines.
     """
-    if not list_written(essay_id):
+    rows = _usable(essay_id)
+    if rows is None:
         return None
     from essay_writer.citations.writer_markers import marker_ids
 
     ids: list[str] = []
+    seen_ids: set[str] = set()
     sections = pack.get("sections") if isinstance(pack, dict) else None
     if isinstance(sections, list):
         for section in sections:
@@ -1451,13 +1483,23 @@ def stored_reference_lines(
                 continue
             body = section.get("body")
             if isinstance(body, str):
-                ids.extend(marker_ids(body))
+                for short_id in marker_ids(body):
+                    target = short_id.strip()
+                    if target and target not in seen_ids:
+                        seen_ids.add(target)
+                        ids.append(target)
     lines: list[str] = []
     seen: set[str] = set()
     if ids:
+        by_short_id: dict[str, list[dict[str, Any]]] = {}
+        for entry in rows:
+            sid = _text(entry.get("short_id"))
+            if sid:
+                by_short_id.setdefault(sid, []).append(entry)
         for short_id in ids:
-            entry = entry_for_short_id(essay_id, short_id)
-            line = _text(entry.get("reference")) if entry else ""
+            hits = by_short_id.get(short_id) or []
+            found_entry = hits[0] if len(hits) == 1 else None
+            line = _text(found_entry.get("reference")) if found_entry else ""
             if line and line not in seen:
                 seen.add(line)
                 lines.append(line)
@@ -1465,8 +1507,8 @@ def stored_reference_lines(
     for source in sources:
         if not isinstance(source, dict):
             continue
-        matched = match_source(essay_id, source)
-        if matched is None or matched.get("usable") is not True:
+        matched = _match(rows, source)
+        if matched is None:
             continue
         line = _text(matched.get("reference"))
         if line and line not in seen:

@@ -93,14 +93,14 @@ _STOP = frozenset(
 )
 
 _ADD = re.compile(
-    r"(?i)\b(?:yes[, ]+)?(?:please[, ]+)?(?:add|use|include|keep)\s+([A-Z][A-Za-z'’\-]+)"
+    r"(?i:\b(?:yes[, ]+)?(?:please[, ]+)?(?:add|use|include|keep))\s+([A-Z][A-Za-z'’\-]+)"
 )
 _DROP = re.compile(
-    r"(?i)\b(?:do not use|don't use|do not add|don't add|do not include|don't include|"
-    r"do not keep|don't keep|drop|remove|reject|leave out)\s+([A-Z][A-Za-z'’\-]+)"
+    r"(?i:\b(?:do not use|don't use|do not add|don't add|do not include|don't include|"
+    r"do not keep|don't keep|drop|remove|reject|leave out))\s+([A-Z][A-Za-z'’\-]+)"
 )
 _SWAP = re.compile(
-    r"(?i)\b(?:swap|replace)\s+([A-Z][A-Za-z'’\-]+)\s+(?:for|with)\s+([A-Z][A-Za-z'’\-]+)"
+    r"(?i:\b(?:swap|replace))\s+([A-Z][A-Za-z'’\-]+)\s+(?i:for|with)\s+([A-Z][A-Za-z'’\-]+)"
 )
 
 
@@ -390,12 +390,7 @@ def apply_body_cites(
 
     cites = bool(marker_ids(incoming)) or bool(edited_text and marker_ids(edited_text))
     intent = bool(
-        _added_names(answers_text)
-        or _names(_DROP, answers_text)
-        or _swap_old(answers_text)
-        or _names(_DROP, incoming)
-        or _swap_old(incoming)
-        or (edited_text and (_names(_DROP, edited_text) or _swap_old(edited_text)))
+        _added_names(answers_text) or _names(_DROP, answers_text) or _swap_old(answers_text)
     )
     if not cites and not intent:
         return _passthrough(incoming, edited)
@@ -404,12 +399,7 @@ def apply_body_cites(
     ok = set(record["ok"]) | _added_names(answers_text)
     rejected = set(record["rejected"])
     rejected |= _names(_DROP, answers_text)
-    rejected |= _names(_DROP, incoming)
     rejected |= _swap_old(answers_text)
-    rejected |= _swap_old(incoming)
-    if edited_text:
-        rejected |= _names(_DROP, edited_text)
-        rejected |= _swap_old(edited_text)
     for name in _added_names(answers_text):
         rejected.discard(name)
     sources = _sources(essay_id)

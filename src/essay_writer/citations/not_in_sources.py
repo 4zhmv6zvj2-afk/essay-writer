@@ -35,6 +35,7 @@ from essay_writer.research.sources import (
     structured_authors,
 )
 from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import locator_target
 from essay_writer.workspace.state import load_state, research_index
 
@@ -399,11 +400,6 @@ def gather_source(
                     "reason": f"{label} KB1 note is not a file on disk: {locator}",
                 }
             ]
-        try:
-            text = read_gathered_text(path, essay_id)
-            sha = file_sha256(path)
-        except ValueError as exc:
-            return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
     elif kind == "kb1":
         return None, [
             {
@@ -424,15 +420,19 @@ def gather_source(
                     "reason": f"{label} locator is not a file on disk: {locator}",
                 }
             ]
-        try:
-            text = read_gathered_text(path, essay_id)
-            sha = file_sha256(path)
-        except ValueError as exc:
-            return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
 
-    opened = open_for_citation(path, essay_id) if path.suffix.lower() == ".pdf" else None
-    if opened is not None:
-        text = opened.text
+    opened = None
+    try:
+        if path.suffix.lower() == ".pdf":
+            if essay_id and research_file(essay_id, str(path)) is None:
+                raise ValueError("Do not invent a student folder path.")
+            opened = open_for_citation(path, essay_id)
+            text = opened.text
+        else:
+            text = read_gathered_text(path, essay_id)
+        sha = file_sha256(path)
+    except ValueError as exc:
+        return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
     issues: list[dict[str, str]] = []
     kept: dict[str, Any] = {
         "id": _as_text(raw.get("id")) or "",
@@ -822,6 +822,7 @@ def check_claims(
     if not isinstance(claims, list):
         return [{"code": "not-in-sources", "reason": "claims must be a list"}]
     by_id = {source["id"]: source for source in sources}
+    opened_cache: dict[str, Any] = {}
     issues: list[dict[str, str]] = []
     for index, claim in enumerate(claims):
         label = f"claims[{index}]"
@@ -847,9 +848,14 @@ def check_claims(
             code = "cross-essay" if refused == "cross-essay" else "not-in-sources"
             issues.append({"code": code, "reason": f"{label} {refused}"})
             continue
-        text = texts.get(source["locator"], "")
-        path = pdf_from_source(source, essay_id or None)
-        opened = open_for_citation(path, essay_id or None) if path is not None else None
+        locator_key = str(source.get("locator") or "")
+        text = texts.get(locator_key, "")
+        if locator_key not in opened_cache:
+            path = pdf_from_source(source, essay_id or None)
+            opened_cache[locator_key] = (
+                open_for_citation(path, essay_id or None) if path is not None else None
+            )
+        opened = opened_cache[locator_key]
         quote = claim.get("quote")
         if opened is not None:
             quote_missing = not isinstance(quote, str) or not span_in_gathered_text(
@@ -863,7 +869,11 @@ def check_claims(
         page = claim.get("page")
         if page is not None:
             page_text = str(page).strip()
-            printed = printed_pages_for(source, essay_id or None)
+            printed = (
+                opened.printed_pages
+                if opened is not None
+                else printed_pages_for(source, essay_id or None)
+            )
             if printed is not None:
                 allowed = bool(page_text) and (
                     page_span_printed(page_text, printed)
@@ -881,9 +891,10 @@ def check_claims(
     return issues
 
 
-def load_text_for(source: dict[str, Any]) -> str:
+def load_text_for(source: dict[str, Any], essay_id: str | None = None) -> str:
     module = source["locator"].split("/")[1]
-    _kind, path = locator_target(module, source["locator"])
+    target_id = essay_id.strip() if isinstance(essay_id, str) and essay_id.strip() else module
+    _kind, path = locator_target(target_id, source["locator"])
     if path is None:
         return str(source.get("excerpt") or "")
-    return read_gathered_text(path, module)
+    return read_gathered_text(path, target_id)

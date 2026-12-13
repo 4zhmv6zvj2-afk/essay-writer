@@ -15,6 +15,7 @@ number stays in the article-number slot.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import re
@@ -1596,7 +1597,15 @@ def _parse_cached_pdf_pages(text: str, *, page_count: int | None = None) -> list
 
 def _pdf_cache_paths(essay_id: str, target: Path) -> tuple[Path, Path]:
     folder = work_dir(essay_id) / "extracted-text"
-    return folder / f"{target.stem}.txt", folder / f".{target.stem}.meta.json"
+    stem = target.stem
+    try:
+        is_top_upload = target.parent.resolve() == uploads_dir(essay_id).resolve()
+    except OSError:
+        is_top_upload = False
+    if not is_top_upload:
+        digest = hashlib.sha256(relative(target).encode("utf-8")).hexdigest()[:8]
+        stem = f"{stem}-{digest}"
+    return folder / f"{stem}.txt", folder / f".{stem}.meta.json"
 
 
 def _load_pdf_pages(
@@ -1641,44 +1650,51 @@ def _load_pdf_pages(
             and not meta_path.is_symlink()
         ):
             try:
-                if (
-                    meta_path.stat().st_size <= MAX_GAPS_FILE_BYTES
-                    and cache_path.stat().st_size <= MAX_PDF_CACHE_BYTES
-                ):
-                    stored = json.loads(meta_path.read_text(encoding="utf-8"))
-                    page_count = stored.get("page_count") if isinstance(stored, dict) else None
+                with file_lock(meta_path.with_name(f"{meta_path.name}.lock")):
                     if (
-                        isinstance(stored, dict)
-                        and all(stored.get(key) == value for key, value in expected_key.items())
-                        and isinstance(page_count, int)
-                        and not isinstance(page_count, bool)
-                        and 1 <= page_count <= MAX_PDF_PAGES
+                        cache_path.is_file()
+                        and not cache_path.is_symlink()
+                        and meta_path.is_file()
+                        and not meta_path.is_symlink()
+                        and meta_path.stat().st_size <= MAX_GAPS_FILE_BYTES
+                        and cache_path.stat().st_size <= MAX_PDF_CACHE_BYTES
                     ):
-                        cached_text = cache_path.read_text(encoding="utf-8")
-                        raw_lengths = stored.get("page_lengths")
-                        page_texts: list[str] | None = None
-                        if raw_lengths is not None:
-                            if (
-                                isinstance(raw_lengths, list)
-                                and len(raw_lengths) == page_count
-                                and all(
-                                    isinstance(item, int)
-                                    and not isinstance(item, bool)
-                                    and 0 <= item <= MAX_DOC_TEXT_CHARS
-                                    for item in raw_lengths
+                        stored = json.loads(meta_path.read_text(encoding="utf-8"))
+                        page_count = stored.get("page_count") if isinstance(stored, dict) else None
+                        if (
+                            isinstance(stored, dict)
+                            and all(stored.get(key) == value for key, value in expected_key.items())
+                            and isinstance(page_count, int)
+                            and not isinstance(page_count, bool)
+                            and 1 <= page_count <= MAX_PDF_PAGES
+                        ):
+                            cached_text = cache_path.read_text(encoding="utf-8")
+                            raw_lengths = stored.get("page_lengths")
+                            page_texts: list[str] | None = None
+                            if raw_lengths is not None:
+                                if (
+                                    isinstance(raw_lengths, list)
+                                    and len(raw_lengths) == page_count
+                                    and all(
+                                        isinstance(item, int)
+                                        and not isinstance(item, bool)
+                                        and 0 <= item <= MAX_DOC_TEXT_CHARS
+                                        for item in raw_lengths
+                                    )
+                                    and sum(raw_lengths) <= MAX_DOC_TEXT_CHARS
+                                ):
+                                    page_texts = _slice_cached_pdf_pages(cached_text, raw_lengths)
+                            else:
+                                page_texts = _parse_cached_pdf_pages(
+                                    cached_text, page_count=page_count
                                 )
-                                and sum(raw_lengths) <= MAX_DOC_TEXT_CHARS
-                            ):
-                                page_texts = _slice_cached_pdf_pages(cached_text, raw_lengths)
-                        else:
-                            page_texts = _parse_cached_pdf_pages(cached_text, page_count=page_count)
-                        if page_texts:
-                            return _LoadedPdfPages(
-                                page_texts=page_texts,
-                                source_gaps=source_gaps,
-                                fresh_blank_gaps=[],
-                                cache_path=cache_path,
-                            )
+                            if page_texts:
+                                return _LoadedPdfPages(
+                                    page_texts=page_texts,
+                                    source_gaps=source_gaps,
+                                    fresh_blank_gaps=[],
+                                    cache_path=cache_path,
+                                )
             except (OSError, json.JSONDecodeError):
                 pass
 
@@ -1699,9 +1715,15 @@ def _load_pdf_pages(
         and not meta_path.is_symlink()
     ):
         formatted = _format_pdf_pages(page_texts)
+        lock_path = meta_path.with_name(f"{meta_path.name}.lock")
         if not formatted.strip():
-            cache_path.unlink(missing_ok=True)
-            meta_path.unlink(missing_ok=True)
+            if cache_path.exists() or meta_path.exists():
+                try:
+                    with file_lock(lock_path):
+                        cache_path.unlink(missing_ok=True)
+                        meta_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         else:
             meta_payload = {
                 "source": relative(target),
@@ -1712,13 +1734,19 @@ def _load_pdf_pages(
                 "page_lengths": [len(page) if page.strip() else 0 for page in page_texts],
             }
             try:
-                replace_text(cache_path, formatted, mkdir=True)
-                replace_text(
-                    meta_path,
-                    json.dumps(meta_payload, sort_keys=True) + "\n",
-                    mkdir=True,
-                )
-                written_cache = cache_path
+                with file_lock(lock_path):
+                    if (
+                        not cache_path.parent.is_symlink()
+                        and not cache_path.is_symlink()
+                        and not meta_path.is_symlink()
+                    ):
+                        replace_text(cache_path, formatted, mkdir=True)
+                        replace_text(
+                            meta_path,
+                            json.dumps(meta_payload, sort_keys=True) + "\n",
+                            mkdir=True,
+                        )
+                        written_cache = cache_path
             except OSError:
                 written_cache = None
     return _LoadedPdfPages(
@@ -2192,13 +2220,23 @@ def _matches_page_label(label: str, source: dict[str, Any]) -> bool:
 
 
 def in_text_page_issues(
-    sections: list[dict[str, Any]], sources: list[dict[str, Any]]
+    sections: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    essay_id: str | None = None,
 ) -> list[dict[str, str]]:
     """In-text pages only when that author's opened file prints them."""
     issues: list[dict[str, str]] = []
-    pdf_sources = [source for source in sources if pdf_from_source(source) is not None]
+    pdf_sources = [source for source in sources if pdf_from_source(source, essay_id) is not None]
     if not pdf_sources:
         return issues
+    printed_cache: dict[int, tuple[str, ...]] = {}
+
+    def _printed(owner: dict[str, Any]) -> tuple[str, ...]:
+        key = id(owner)
+        if key not in printed_cache:
+            printed_cache[key] = printed_pages_for(owner, essay_id) or ()
+        return printed_cache[key]
+
     for section in sections:
         body = section.get("body")
         if not isinstance(body, str):
@@ -2214,7 +2252,7 @@ def in_text_page_issues(
             owners = [source for source in pdf_sources if _matches_page_label(label, source)]
             if not owners:
                 continue
-            printed_lists = [printed_pages_for(owner) or () for owner in owners]
+            printed_lists = [_printed(owner) for owner in owners]
             token = re.sub(r"\s+", "", page)
             if any(page_span_printed(token, printed) for printed in printed_lists):
                 continue

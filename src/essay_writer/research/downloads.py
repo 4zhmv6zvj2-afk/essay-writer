@@ -46,6 +46,7 @@ from essay_writer.research.download_state import (
     SavedPdfIndex,
     bucket_label,
     cite_text,
+    download_state_lock,
     http_url,
     links_card,
     load_download_state,
@@ -404,6 +405,88 @@ def _result(
     }
 
 
+def _merge_download_state(
+    disk: DownloadStateRecord,
+    local: DownloadStateRecord,
+    *,
+    fetched: Sequence[str] = (),
+) -> DownloadStateRecord:
+    """Merge fresh on-disk state with this run's state so concurrent sibling writes survive."""
+    fetched_set = set(fetched)
+    papers_by_url: dict[str, SavedPaperRow] = {}
+    for paper in disk.get("papers") or []:
+        url = paper.get("url")
+        if isinstance(url, str) and url:
+            papers_by_url[url] = paper
+    for paper in local.get("papers") or []:
+        url = paper.get("url")
+        if isinstance(url, str) and url:
+            papers_by_url[url] = paper
+    merged_papers = list(papers_by_url.values())
+    paper_urls = set(papers_by_url)
+
+    failures_by_url: dict[str, DownloadFailureRow] = {}
+    for failure in disk.get("failures") or []:
+        url = failure.get("url")
+        if isinstance(url, str) and url and url not in paper_urls:
+            failures_by_url[url] = failure
+    for failure in local.get("failures") or []:
+        url = failure.get("url")
+        if isinstance(url, str) and url and url not in paper_urls:
+            existing = failures_by_url.get(url)
+            if (
+                existing is None
+                or url in fetched_set
+                or int(failure.get("attempts", 0)) >= int(existing.get("attempts", 0))
+            ):
+                failures_by_url[url] = failure
+    merged_failures = list(failures_by_url.values())
+
+    disk_attempts = disk.get("attempts") or {}
+    local_attempts = local.get("attempts") or {}
+    merged_attempts: dict[str, int] = {
+        url: max(int(disk_attempts.get(url, 0)), int(local_attempts.get(url, 0)))
+        for url in set(disk_attempts) | set(local_attempts)
+    }
+
+    merged_seen = sorted(set(disk.get("seen_urls") or ()) | set(local.get("seen_urls") or ()))
+
+    def _pick_time(left: str | None, right: str | None, *, latest: bool) -> str | None:
+        left_dt = _parse_time(left)
+        right_dt = _parse_time(right)
+        if left_dt is not None and right_dt is not None:
+            if latest:
+                return left if left_dt >= right_dt else right
+            return left if left_dt <= right_dt else right
+        return left or right
+
+    started_at = _pick_time(disk.get("started_at"), local.get("started_at"), latest=False)
+    last_useful_at = _pick_time(
+        disk.get("last_useful_at"), local.get("last_useful_at"), latest=True
+    )
+
+    if local.get("stopped"):
+        stopped = True
+        stop_reason = local.get("stop_reason")
+    elif not fetched_set and disk.get("stopped"):
+        stopped = True
+        stop_reason = disk.get("stop_reason")
+    else:
+        stopped = False
+        stop_reason = None
+
+    return {
+        "attempts": merged_attempts,
+        "seen_urls": merged_seen,
+        "failures": merged_failures,
+        "papers": merged_papers,
+        "started_at": started_at,
+        "last_useful_at": last_useful_at,
+        "stopped": stopped,
+        "stop_reason": stop_reason,
+    }
+
+
 def _finish_run(
     essay_id: str,
     state: DownloadStateRecord,
@@ -411,17 +494,21 @@ def _finish_run(
     fetched: list[str],
     skipped: list[DownloadCandidate],
 ) -> DownloadRunSummary:
+    with download_state_lock(essay_id):
+        disk = load_download_state(essay_id)
+        disk["papers"] = _live_papers(essay_id, disk["papers"])
+        merged = _merge_download_state(disk, state, fetched=fetched)
+        save_download_state(essay_id, merged)
     deliverables = write_download_deliverables(
         essay_id,
-        papers=state["papers"],
-        failures=state["failures"],
+        papers=merged["papers"],
+        failures=merged["failures"],
         skipped=skipped,
-        stopped=bool(state.get("stopped")),
+        stopped=bool(merged.get("stopped")),
     )
-    save_download_state(essay_id, state)
     return _result(
         essay_id,
-        state,
+        merged,
         fetched=fetched,
         skipped=skipped,
         deliverables=deliverables,

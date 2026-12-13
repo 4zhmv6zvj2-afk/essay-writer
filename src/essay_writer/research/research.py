@@ -706,7 +706,7 @@ def _prepare(
         )
     reconciled_sources = _reconcile_verified_lookup_sources(essay_id, sources)
     kept, issues = gather_sources(essay_id, reconciled_sources)
-    texts = {source["locator"]: load_text_for(source) for source in kept}
+    texts = {source["locator"]: load_text_for(source, essay_id) for source in kept}
     if issues:
         stubs, extra_texts, unopenable_ids = _failed_source_stubs(
             essay_id, reconciled_sources, kept, texts
@@ -720,7 +720,9 @@ def _prepare(
     issues.extend(check_claims(check_sources, claims, check_texts, essay_id))
     if issues:
         check_sources, dropped_ids = collapse_same_work(check_sources, check_texts)
-        notes, note_issues = annotation_notes(check_sources, sources, check_texts)
+        notes, note_issues = annotation_notes(
+            check_sources, sources, check_texts, essay_id=essay_id
+        )
         issues.extend(note_issues)
         issues.extend(gathered_set_issues(essay_id, check_sources, check_texts, notes))
         check_reviews = _without_dropped(reviews, dropped_ids, "paper_id")
@@ -734,16 +736,18 @@ def _prepare(
                     and item["paper_id"].strip() in unopenable_ids
                 )
             ]
-        _, review_issues = review_markdowns(check_sources, check_reviews, check_texts)
+        _, review_issues = review_markdowns(
+            check_sources, check_reviews, check_texts, essay_id=essay_id
+        )
         issues.extend(review_issues)
         return None, _batch_refuse(issues)
     kept, resolvers_called, _resolver_values = enrich_sources(kept, texts)
     kept, dropped_ids = collapse_same_work(kept, texts)
     claims = _without_dropped(claims, dropped_ids, "source_id")
-    notes, note_issues = annotation_notes(kept, sources, texts)
+    notes, note_issues = annotation_notes(kept, sources, texts, essay_id=essay_id)
     gate_issues = gathered_set_issues(essay_id, kept, texts, notes)
     reviews = _without_dropped(reviews, dropped_ids, "paper_id")
-    papers, review_issues = review_markdowns(kept, reviews, texts)
+    papers, review_issues = review_markdowns(kept, reviews, texts, essay_id=essay_id)
     batch_issues: list[dict[str, Any]] = [*note_issues, *gate_issues, *review_issues]
     if batch_issues:
         return None, _batch_refuse(batch_issues)
