@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
 from essay_writer.install import setup
+from essay_writer.research import safe_url
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import (
@@ -21,11 +25,36 @@ from essay_writer.workspace.known_paths import (
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
 OSASCRIPT_PATH = "/usr/bin/osascript"
 DIALOG_TIMEOUT_SECONDS = 300
+PROBE_TIMEOUT_SECONDS = 10.0
+PROBE_MAX_BYTES = 256 * 1024
 
 _ENV_OPENALEX = "OPENALEX_API_KEY"
 _ENV_UNPAYWALL = "ESSAY_WRITER_UNPAYWALL_EMAIL"
 _ENV_CONSENSUS = "CONSENSUS_API_KEY"
 _ENV_CONSENSUS_PAID = "ESSAY_WRITER_CONSENSUS_PAID"
+
+_OPENALEX_PROBE_URL = "https://api.openalex.org/works"
+_UNPAYWALL_PROBE_DOI = "10.1038/nature12373"
+_UNPAYWALL_PROBE_BASE = "https://api.unpaywall.org/v2/"
+_CONSENSUS_PROBE_URL = "https://api.consensus.app/v1/search"
+
+_CHOICE_ENV_KEYS: dict[str, tuple[str, ...]] = {
+    "openalex": (_ENV_OPENALEX,),
+    "unpaywall": (_ENV_UNPAYWALL,),
+    "consensus": (_ENV_CONSENSUS, _ENV_CONSENSUS_PAID),
+}
+
+_CHOICE_PRIMARY_KEY: dict[str, str] = {
+    "openalex": _ENV_OPENALEX,
+    "unpaywall": _ENV_UNPAYWALL,
+    "consensus": _ENV_CONSENSUS,
+}
+
+_HELPER_LABELS: dict[str, tuple[str, str]] = {
+    "openalex": ("OpenAlex", "OpenAlex API key"),
+    "unpaywall": ("Unpaywall", "Unpaywall email"),
+    "consensus": ("Consensus", "Consensus API key"),
+}
 
 _PICKER_LABELS: tuple[tuple[str, str], ...] = (
     ("OpenAlex API key (free)", "openalex"),
@@ -425,3 +454,219 @@ def set_keys_via_mac_dialog(
     if mirrored:
         reply["mirrored_beside_app"] = True
     return reply
+
+
+def clear_saved_key(choice: str) -> dict[str, Any]:
+    """Remove one saved search credential from setup.secrets.json without echoing secrets."""
+    if choice not in VALID_KEY_CHOICES:
+        return {
+            "ok": False,
+            "cleared": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present({}),
+            "reason": "Choose openalex, unpaywall, or consensus.",
+        }
+
+    record_path = _resolve_record_path()
+    secret_path = setup.secrets_path(record_path)
+    existing_secrets = setup.read_secret_dict(secret_path)
+    target_keys = _CHOICE_ENV_KEYS[choice]
+
+    if not any(key in existing_secrets for key in target_keys):
+        return {
+            "ok": True,
+            "cleared": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(existing_secrets),
+        }
+
+    updated = {k: v for k, v in existing_secrets.items() if k not in target_keys}
+    try:
+        mirrored = _persist_updates(record_path, secret_path, updated)
+    except (OSError, RepoSaveRefused):
+        return {
+            "ok": False,
+            "cleared": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(existing_secrets),
+            "reason": "Could not write the local search-keys file.",
+        }
+
+    reply: dict[str, Any] = {
+        "ok": True,
+        "cleared": [choice],
+        "secret_file_written": True,
+        "secrets_present": _secrets_present(updated),
+    }
+    if mirrored:
+        reply["mirrored_beside_app"] = True
+    return reply
+
+
+def _probe_request(choice: str, value: str) -> tuple[str, dict[str, str]]:
+    """Build one minimal read-only probe URL and headers matching research/ request patterns."""
+    if choice == "openalex":
+        url = _OPENALEX_PROBE_URL + "?" + urllib.parse.urlencode({"per_page": 1, "api_key": value})
+        return url, {"User-Agent": "essay-writer"}
+    if choice == "unpaywall":
+        url = (
+            _UNPAYWALL_PROBE_BASE
+            + urllib.parse.quote(_UNPAYWALL_PROBE_DOI, safe="")
+            + "?"
+            + urllib.parse.urlencode({"email": value})
+        )
+        return url, {"User-Agent": "essay-writer"}
+    url = _CONSENSUS_PROBE_URL + "?" + urllib.parse.urlencode({"query": "sleep"})
+    return url, {"x-api-key": value, "User-Agent": "essay-writer"}
+
+
+def _classify_probe_status(choice: str, status: int) -> dict[str, Any]:
+    """Map an HTTP status code to a structured, secret-free plain-English result."""
+    service, label = _HELPER_LABELS[choice]
+    if 200 <= status < 300:
+        return {
+            "configured": True,
+            "status": "ok",
+            "message": f"{label} worked.",
+        }
+    if status in {401, 403}:
+        item_name = label.removeprefix(f"{service} ")
+        return {
+            "configured": True,
+            "status": "unauthorized",
+            "message": (
+                f"{service} rejected the saved {item_name} (HTTP {status}). "
+                "Check or clear it and try again."
+            ),
+        }
+    if status == 429:
+        return {
+            "configured": True,
+            "status": "rate_limited",
+            "message": f"{service} rate-limited the check. Wait a moment and try again.",
+        }
+    if status > 0:
+        return {
+            "configured": True,
+            "status": "error",
+            "message": f"{service} returned HTTP {status} during the check.",
+        }
+    return {
+        "configured": True,
+        "status": "error",
+        "message": f"Could not verify the saved {label}. Check your connection and try again.",
+    }
+
+
+def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
+    """Send one minimal read-only probe through safe_url without leaking secrets or URLs."""
+    service, _label = _HELPER_LABELS[choice]
+    url, headers = _probe_request(choice, value)
+    try:
+        response = probe_fetch(
+            url,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            max_bytes=PROBE_MAX_BYTES,
+            headers=headers,
+            max_attempts=1,
+        )
+    except urllib.error.HTTPError as exc:
+        return _classify_probe_status(choice, int(exc.code or 0))
+    except safe_url.GaveUp as exc:
+        if str(exc) == safe_url.RATE_COPY:
+            return _classify_probe_status(choice, 429)
+        if str(exc) == safe_url.TIMEOUT_COPY:
+            return {
+                "configured": True,
+                "status": "error",
+                "message": (
+                    f"{service} timed out during the check. Check your connection and try again."
+                ),
+            }
+        return {
+            "configured": True,
+            "status": "error",
+            "message": (
+                f"Could not reach {service} during the check. Check your connection and try again."
+            ),
+        }
+    except TimeoutError:
+        return {
+            "configured": True,
+            "status": "error",
+            "message": (
+                f"{service} timed out during the check. Check your connection and try again."
+            ),
+        }
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        OSError,
+    ) as exc:
+        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+            return {
+                "configured": True,
+                "status": "error",
+                "message": (
+                    f"{service} timed out during the check. Check your connection and try again."
+                ),
+            }
+        return {
+            "configured": True,
+            "status": "error",
+            "message": (
+                f"Could not reach {service} during the check. Check your connection and try again."
+            ),
+        }
+
+    if hasattr(response, "__enter__") and hasattr(response, "__exit__"):
+        with response as opened:
+            status = int(getattr(opened, "status", getattr(opened, "code", 0)) or 0)
+    else:
+        status = int(getattr(response, "status", getattr(response, "code", 0)) or 0)
+    return _classify_probe_status(choice, status)
+
+
+def test_saved_keys(
+    *,
+    only: str | None = None,
+    fetcher: Any = None,
+) -> dict[str, Any]:
+    """Verify saved search credentials with one minimal read-only probe per configured helper."""
+    if only is not None and only not in VALID_KEY_CHOICES:
+        return {
+            "ok": False,
+            "results": {},
+            "secrets_present": _secrets_present({}),
+            "reason": "Choose openalex, unpaywall, or consensus.",
+        }
+
+    record_path = _resolve_record_path()
+    secret_path = setup.secrets_path(record_path)
+    existing_secrets = setup.read_secret_dict(secret_path)
+    probe_fetch = fetcher if fetcher is not None else safe_url.open_url
+    targets = (only,) if only is not None else VALID_KEY_CHOICES
+
+    results: dict[str, dict[str, Any]] = {}
+    for choice in targets:
+        raw_value = existing_secrets.get(_CHOICE_PRIMARY_KEY[choice], "").strip()
+        if not raw_value:
+            _service, label = _HELPER_LABELS[choice]
+            results[choice] = {
+                "configured": False,
+                "status": "not_configured",
+                "message": f"No saved {label} is configured.",
+            }
+            continue
+        results[choice] = _probe_helper(choice, raw_value, probe_fetch)
+
+    all_ok = all(entry["status"] in {"ok", "not_configured"} for entry in results.values())
+    return {
+        "ok": all_ok,
+        "results": results,
+        "secrets_present": _secrets_present(existing_secrets),
+    }
+
+
+test_saved_keys.__dict__["__test__"] = False
