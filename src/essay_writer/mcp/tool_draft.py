@@ -810,7 +810,11 @@ def handle_draft(
             error_code=None if ok else f"tx-{resolution.status}",
             summary=resolution.message,
             essay_id=seq_id,
-            phase=compute_phase(store).value if store.exists() else None,
+            phase=(
+                compute_phase(store).value
+                if store.db_path.parent.exists() and store.exists()
+                else None
+            ),
             data={"resolution": resolution.to_dict()},
         )
 

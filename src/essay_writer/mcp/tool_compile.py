@@ -278,11 +278,11 @@ def handle_compile(
             ok=True,
             summary=summary,
             essay_id=seq_id,
-            phase="COMPILE",
+            phase=compute_phase(store, word_count_acknowledged=wc_ack_opt).value,
             data={
                 "deliverables": result.to_dict(),
                 "copied_to_documents": copied_docs,
-                "version_archived": True,
+                "version_archived": store.is_version_archived(),
             },
         )
 

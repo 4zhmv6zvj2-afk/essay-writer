@@ -108,7 +108,12 @@ def accept_smaller_questions(question: str, reply: Any = None) -> list[str]:
     return smaller + [confirmed]
 
 
-def assignment_floor(essay_id: str) -> dict[str, Any]:
+def assignment_floor(
+    essay_id: str,
+    *,
+    target_words: int | None = None,
+    gather_floor: int | None = None,
+) -> dict[str, Any]:
     """The stored floor for this sequence. A stated count wins over the word rate."""
 
     scheme = mark_scheme_text(essay_id)
@@ -122,6 +127,15 @@ def assignment_floor(essay_id: str) -> dict[str, Any]:
     words = _whole_piece_words(band_text) if band_text else None
     clash = word_total_clash(band_text) if band_text else None
     totals = stated_word_totals(band_text) if band_text else []
+    if isinstance(target_words, int) and not isinstance(target_words, bool) and target_words > 0:
+        words = target_words
+        if not totals:
+            totals = [target_words]
+    if isinstance(gather_floor, int) and not isinstance(gather_floor, bool) and gather_floor > 0:
+        stated = {
+            "counts": [gather_floor],
+            "writing_limit": stated.get("writing_limit"),
+        }
     return _floor_record(stated, words, clash, totals)
 
 

@@ -30,33 +30,29 @@ Do not default to essay shape. `MOD1004AA` is an individual business report: hea
 
 Report section jobs, the executive summary, and report headings are in `docs/report-writing-helpers.md`. Essay introduction, body, and conclusion are in `docs/essay-writing-helpers.md`. Diary entries are in `docs/reflective-diary-helpers.md`. A checklist line below may still name this file for those jobs. That line is the tool text. Follow the helper the brief picked. Case analysis is in the report helper. A reflective section inside an essay or a report stays in this note.
 
-## Stage label table
+## Phase and genre label table
 
-Same ids for essay, report, and reflective diary. Chat and status use the genre label only. This note names the labels where **Same name?** is No.
+Same five-phase vNext workflow for essay, report, and reflective diary (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, `COMPILE`). Chat and status use the genre label only. This note names the labels where **Same name?** is No.
 
-| Id | Essay label | Report label | Diary label | Same name? |
-| --- | --- | --- | --- | --- |
-| 1 | Analyse the task | Analyse the task | Analyse the task | Yes |
-| 2 | Establish a thesis | Establish purpose and scope | Establish the entries | No |
-| 3 | Write an essay plan | Write a report plan | Write a diary plan | No |
-| annotated-bibliography | Annotated bibliography | Annotated bibliography | Annotated bibliography | Yes |
-| critical-review | Critical review | Critical review | Critical review | Yes |
-| 5 | Write your first draft | Write your first draft | Write your first draft | Yes |
-| 6 | Re-read and make changes | Re-read and make changes | Re-read and make changes | Yes |
-| 7 | Ask for feedback | Ask for feedback | Ask for feedback | Yes |
-| 8 | Edit and redraft | Edit and redraft | Edit and redraft your diary | No |
-| 9 | Complete your references and citations | Complete your references and citations | Complete your references and citations | Yes |
-| 10 | Finish the Word file | Finish the Word file | Finish the Word file | Yes |
+| Phase | Activity | Essay label | Report label | Diary label | Same name? |
+| --- | --- | --- | --- | --- | --- |
+| 1. `INGEST_CONTRACT` | Analyse the task | Analyse the task | Analyse the task | Analyse the task | Yes |
+| 1. `INGEST_CONTRACT` | Set central direction | Establish a thesis | Establish purpose and scope | Establish the entries | No |
+| 2. `EVIDENCE_GRAPH` | Research & evidence | Annotated bibliography & critical review | Annotated bibliography & critical review | Annotated bibliography & critical review | Yes |
+| 2. `EVIDENCE_GRAPH` | Argument plan (Stop 1) | Write an essay plan | Write a report plan | Write a diary plan | No |
+| 3. `MICRO_SHEET_AND_DRAFTING` | Voice sheet & section drafting | Write your first draft | Write your first draft | Write your first draft | Yes |
+| 4. `VERIFY_AND_REVISE` | Student read-through, feedback & revision | Re-read, ask for feedback, edit and redraft | Re-read, ask for feedback, edit and redraft | Re-read, ask for feedback, edit and redraft your diary | No |
+| 4–5. `VERIFY_AND_REVISE` → `COMPILE` | References & final Word | Verify citations and compile the Word file | Verify citations and compile the Word file | Verify citations and compile the Word file | Yes |
 
 Labels differ for thesis/purpose/entries, planning, and redrafting across essay, report, and reflective diary genres, while the 5-phase vNext workflow (`docs/workflow.md`) stays one unified path.
 
-## Stages with one checklist
+## Activities with one shared checklist
 
-Stages **1, annotated bibliography, critical review, 6, 7, 9, and 10** are written out below. Both helpers point here and do not copy those stages. Living product behaviour for workflow paths and draft bundles is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
+Task analysis, research (annotated bibliography and critical review), student read-through and feedback, reference verification, and final Word compilation are written out below. Genre helpers point here and do not copy those checklists. Living product behaviour for workflow paths and deliverables is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
 
-## Stages whose text follows the helper
+## Activities whose text follows the genre helper
 
-Stages **2, 3, 5, and 8**: read the helper the brief picked. Do not use this file as a second copy of both genre jobs.
+Setting the thesis/purpose/entries, building the section plan, drafting sections, and genre-specific redraft checks follow the helper the brief picked. Do not use this file as a second copy of both genre jobs.
 
 - Essay: `docs/essay-writing-helpers.md`
 - Report: `docs/report-writing-helpers.md`
@@ -76,9 +72,9 @@ Check that the section arguments still hold, that the word weights still match t
 
 If anything changes, show what changed and why from the gathered sources, update the contract or claim graph in `sequence.db`, and record fresh Stop 1 student approval before drafting. Do not silently rewrite the plan into the draft.
 
-## Stage checklists
+## Phase checklists
 
-### 1. Analyse the task
+### Phase 1 (`INGEST_CONTRACT`): Analyse the task
 
 Understand the question and **marking guideline**: **task words**, **content words**, and **limiting words** in the brief for this essay id.
 
@@ -95,7 +91,7 @@ Understand the question and **marking guideline**: **task words**, **content wor
 - If the brief names a database, keep that name and a slot for a file the student holds. Do not look that database up, and do not store a folder path.
 - The opening summary opens the reply, the task analysis is the look, and a reply that is only the opening summary is refused.
 
-### 2. Essay: Establish a thesis. Report: Establish purpose and scope. Diary: Establish the entries
+### Phase 1 (`INGEST_CONTRACT`): Essay thesis, report purpose and scope, or diary entries
 
 Read the helper the brief picked. Essay: establish the thesis in one or two sentences (`docs/essay-writing-helpers.md`). Report: establish purpose and scope (`docs/report-writing-helpers.md`). Diary: establish the entries the brief names (`docs/reflective-diary-helpers.md`). A report has no thesis. A diary has no thesis. Chat shows one label, the brief’s. Approve the save before the kept decision is saved.
 
@@ -110,7 +106,7 @@ Read the helper the brief picked. Essay: establish the thesis in one or two sent
 - Argument direction clear before you approve this save. Genre-from-brief still respected.
 - Approve the save before this kept decision is treated as saved.
 
-### 3. Essay: Write an essay plan. Report: Write a report plan. Diary: Write a diary plan
+### Phase 2 (`EVIDENCE_GRAPH`): Write an essay, report, or diary plan
 
 Read the helper the brief picked. An essay plan is introduction, body, and conclusion. A report plan is the brief’s headed sections. A diary plan is one part for each entry the brief names. Default report section jobs, the executive summary, and headings are the Business School *Writing a report* PDF in `docs/report-writing-helpers.md`. The engineering case-study body is not the default plan. Approve the save before the plan is locked.
 
@@ -127,7 +123,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Present the plan in chat as a scannable table or concise bullet points (Section, main point, planned evidence/sources, and brief-stated length if any) instead of long paragraphs.
 - Approve the save before the plan is locked.
 
-### 4. Research the topic
+### Phase 2 (`EVIDENCE_GRAPH`): Research the topic
 
 **Annotated bibliography.** First pass: gathered sources only. Each note is a few full sentences: what the paper did, what it found, and how it helps this assignment. **Approve the save** when the bibliography is ready to lock.
 
@@ -196,7 +192,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 
 The annotated bibliography and critical review steps feed the saved research files (`docs/workflow.md`, research steps).
 
-### 5. Write your first draft
+### Phase 3 (`MICRO_SHEET_AND_DRAFTING`): Write your first draft
 
 The name is the same for both genres. Essay shape is in `docs/essay-writing-helpers.md`. Report section jobs default to the Business School *Writing a report* PDF in `docs/report-writing-helpers.md`. The engineering case-study body is not that default. There is no second draft stage.
 
@@ -253,16 +249,16 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - Separate factual grounding from analytical reasoning: never invent a source, figure, date, quotation, or company practice; explaining causal mechanisms, applying a named framework from the opened sources to the case's data, comparing competing studies, and weighing trade-offs are required analysis, not stretching a source. Organise paragraphs by analytical claim rather than by paper: do not stack one paragraph per study in sequence; bring supporting and conflicting sources together in the same paragraph around one mechanism or tension. Pull concrete figures, spend totals, sample sizes, and research designs from the critical-review notes to explain why a claim holds or breaks, rather than recycling compressed plan summaries. Integrate a study's limits into the argument to show how they shape what can be concluded for the chosen case, instead of appending standalone boilerplate disclaimers to every paragraph. Close sections with a reasoned judgement grounded in the weighing, varying paragraph rhythm and transitions rather than repeating a fixed company-claim-versus-caveat template.
 - For a cautious claim, a named source, a comparison, or a criticism, the student may adapt a short stem from phrasebank.manchester.ac.uk. Do not copy phrase lists into the draft. Methods and results phrasing from that site is only for a research report when the brief is that genre. A short essay does not take a dissertation claim. A diary keeps the voice the brief names and is not rewritten into a third-person essay.
 
-### 6. Re-read and make changes
+### Phase 4 (`VERIFY_AND_REVISE`): Re-read and make changes
 
 The structure matches the helper the brief picked. On an essay, that shape is in `docs/essay-writing-helpers.md`. On a report, the sections are the Business School report sections in `docs/report-writing-helpers.md`.
 
-The tool drafts. The student directs and confirms. Stage 6 is the student's read-through and feedback, not a tool rewrite. A changed Word upload leaves that sequence in place and rolls forward onto the next sequence. The parent draft stays as it is.
+The tool drafts. The student directs and confirms. The read-through step in `VERIFY_AND_REVISE` is the student's read-through and feedback, not a tool rewrite. A changed Word upload leaves that version in place and rolls forward onto the next version. The parent draft stays as it is.
 
 **Guideline:** Academic skills, Editing your writing.
 
-**Stage checklist:**
-- The tool drafts. The student directs and confirms. Stage 6 is the student's read-through and feedback, not a tool rewrite.
+**Phase checklist:**
+- The tool drafts. The student directs and confirms. The read-through step in `VERIFY_AND_REVISE` is the student's read-through and feedback, not a tool rewrite.
 - Before a sequence rename, or when the expected draft is missing or renamed, ask the person which Word file is the master copy. Do not guess path or filename.
 - The first read uses chat delivery, or a folder the student already named.
 - The structure is clear: introduction, body, and conclusion, or the report’s sections. Ideas move in stages, and the link between major points is explicit.
@@ -285,22 +281,22 @@ The tool drafts. The student directs and confirms. Stage 6 is the student's read
 - Do not decorate the draft with bold labels, emoji headings, or a list where every item is a bold label and a colon. Use plain prose and ordinary headings. The Word file is not a chat reply.
 - Use a section lean, an example, or a surprise only when the student gave that detail after the plan was saved. A skip or silence leaves that slot empty. Do not invent that detail.
 
-### 7. Ask for feedback
+### Phase 4 (`VERIFY_AND_REVISE`): Ask for feedback
 
-The tool drafts. The student directs and confirms. Stage 7 asks questions and edits from the student's answers. A light check covers currency and academic tone and clarity. Heavy file work is a separate file step. The later edit, the references, and the final Word each run on their own, and only after those questions and edits are saved.
+The tool drafts. The student directs and confirms. The feedback turn in `VERIFY_AND_REVISE` asks specific questions and edits only from the student's answers. A light check covers currency and academic tone and clarity. Independent review (`essay_review`), Stop 4 approval, and final Word compilation (`essay_compile`) run only after those questions and edits are saved.
 
 **Guideline:** Module brief and rubric; Academic skills, Editing your writing, for how to use feedback.
 
-**Stage checklist:**
-- The tool drafts. The student directs and confirms. Stage 7 asks questions and edits from the student's answers.
+**Phase checklist:**
+- The tool drafts. The student directs and confirms. The feedback turn asks questions and edits from the student's answers.
 - Always ask 2–5 specific, draft-tailored questions grounded in the student's actual draft headings, claims, sentences, brief or rubric, and independent review findings. Never fall back to generic questions. Ask about structure, argument, and clarity before any later step. Feedback is tied to the brief or rubric. It is not evidence.
 - A light check covers currency and academic tone and clarity. It does not open a new look-up.
 - Heavy file work is a separate file step. Asking, the light check, and edits from answers stay in the chat.
 - The delta lists every sentence whose claim or limit changed. A glossary line or a locator line is not the whole list.
-- Do not start the later edit, references, or final Word from stage 6. Those steps wait until the questions are asked and the edits from the answers are saved. Each later step is its own run.
+- Do not jump straight to final Word compilation during student read-through. Independent review and Stop 4 student approval run after the student's edits are saved.
 
 **Shared rules:**
-- On this Word save, rewrite first-draft.md in the sequence folder from the saved Word file in the same step. Do not say that path in the chat.
+- Save every section edit into `sequence.db` via `essay_draft(action="commit_section")` so automated checks and independent review evaluate the updated revision.
 - Keep the person the brief names. A diary keeps that brief voice and is not forced into third person. An essay or a report is not forced into first person to sound human. Ban AI-glue: do not pad with stock transitions, empty emphasis, or lines that could sit on any assignment. When no lecture, reading, or workplace detail is on the opened files, ask the student once for one real detail and use only that detail. Never invent a lecture, a reading, or a workplace detail. Do not open with a general sentence built only from the topic nouns. Do not close with an automatic In conclusion that only restates the topic. A paragraph closer must not only restate the topic sentence. Make it assignment-specific: a cited finding, a limit, or a figure. Use a connective only when the relation is true. However has to mark a real contrast. More connectives are not more coherence.
 - Vary the sentence rhythm. Cut AI connectors such as Furthermore, Moreover, In conclusion, and It is important to note. Do not open a diary with a polished line such as In this reflective diary I will. A diary may be slightly fragmented. An essay or a report body stays academic and uses Harvard Referencing. Prefer a concrete detail over an abstract line. Do not plant grammar errors. Use words the writer can define out loud. Do not nominalize a verb into -ion, -ment, or -ance to sound scientific, and do not swap in a rarer synonym the writer does not use.
 - Do not use an em dash or a double hyphen as a connector between clauses. Prefer a comma, a colon, a parenthesis, or a full stop. A hyphen stays inside a compound word the writer would say aloud.
@@ -311,7 +307,7 @@ The tool drafts. The student directs and confirms. Stage 7 asks questions and ed
 - Do not decorate the draft with bold labels, emoji headings, or a list where every item is a bold label and a colon. Use plain prose and ordinary headings. The Word file is not a chat reply.
 - Use a section lean, an example, or a surprise only when the student gave that detail after the plan was saved. A skip or silence leaves that slot empty. Do not invent that detail.
 
-### 8. Edit and redraft
+### Phase 4 (`VERIFY_AND_REVISE`): Edit and redraft
 
 Read the helper the brief picked. An essay conclusion adds nothing new, and each paragraph supports the thesis. A report conclusion summarises and evaluates the findings, from the Business School *Writing a report* PDF. The engineering marker list is not this test. Approve the save before the tool writes `.docx`.
 
@@ -325,7 +321,7 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 - Word count: if under the band, the answer is complete and the evidence is enough. If over the band, cut repetition and detail that does not answer the question.
 - Structure still matches the genre. Approve the save before the tool writes .docx when it does.
 - Keep saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines.
-- This step is only the edit. It does not also write the references or the final Word. The next step is separate.
+- This step updates the draft sections in `sequence.db`. Independent review (`essay_review`) and final Word compilation (`essay_compile`) follow as separate verified steps.
 
 **Shared rules:**
 - Do not tighten prose below what the opened Word file already says. Word-band cuts must not turn a true sentence into a false one.
@@ -352,7 +348,7 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 - Separate factual grounding from analytical reasoning: never invent a source, figure, date, quotation, or company practice; explaining causal mechanisms, applying a named framework from the opened sources to the case's data, comparing competing studies, and weighing trade-offs are required analysis, not stretching a source. Organise paragraphs by analytical claim rather than by paper: do not stack one paragraph per study in sequence; bring supporting and conflicting sources together in the same paragraph around one mechanism or tension. Pull concrete figures, spend totals, sample sizes, and research designs from the critical-review notes to explain why a claim holds or breaks, rather than recycling compressed plan summaries. Integrate a study's limits into the argument to show how they shape what can be concluded for the chosen case, instead of appending standalone boilerplate disclaimers to every paragraph. Close sections with a reasoned judgement grounded in the weighing, varying paragraph rhythm and transitions rather than repeating a fixed company-claim-versus-caveat template.
 - On the clarity and tone pass, apply the check that keeps the specific finding and drops empty importance, then read each changed sentence against the opened Word file and the opened source. A true sentence must not become a false one. A name, number, date, quote, or citation must not change. A real contrast stays. A hedge the writer meant stays.
 
-### 9. Complete your references and citations
+### Phase 4–5 (`VERIFY_AND_REVISE` → `COMPILE`): Verify citations and references
 
 Final in-text citations and reference list — **Harvard Referencing** only. If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve.
 
@@ -380,9 +376,9 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 - When this save is done, the next step is the final Word, as its own step. A blocked independent review is shown before that Word is written.
 
 **Shared rules:**
-- On this Word save, rewrite first-draft.md in the sequence folder from the saved Word file in the same step. Do not say that path in the chat.
+- Citation checks and reference compilation read directly from `sequence.db` and verified source PDFs; never hand-edit generated reference lines into draft sections.
 
-### 10. Finish the Word file
+### Phase 5 (`COMPILE`): Finish the Word file
 
 Submission to the university (the LMS, portal, or other channel named in the brief) stays with the student. The essay-writer tool does not submit.
 
@@ -473,9 +469,9 @@ From Academic skills, Reflective writing. Use this only for a section the brief 
 
 ## Editing
 
-Stages 6–8 walk Editing your writing. There is no second, thinner list. The draft is model-assisted; the student owns what they submit and must follow their school's rules. No student name unless the brief requires one.
+Phase 4 (`VERIFY_AND_REVISE`) walks Editing your writing (student read-through, tailored feedback questions, targeted redrafting, and citation verification). There is no second, thinner list. The draft is model-assisted; the student owns what they submit and must follow their school's rules. No student name unless the brief requires one.
 
-The genre test for stage 8 is in the helper the brief picked. An essay paragraph supports the thesis. A report paragraph supports the purpose, and a report conclusion evaluates the findings, from the Business School *Writing a report* PDF. The engineering marker list is not that test.
+The genre test during redrafting is in the helper the brief picked. An essay paragraph supports the thesis. A report paragraph supports the purpose, and a report conclusion evaluates the findings, from the Business School *Writing a report* PDF. The engineering marker list is not that test.
 
 ## Guide copies
 
@@ -499,4 +495,4 @@ The writing base is the pages named in this note and in the two helpers. The tit
 - It does not switch referencing to Academic skills or APA. Citation rules are `docs/referencing-harvard.md`.
 - It does not invent brief requirements, section lists, or marks.
 - It does not add tools, resolvers, Slack, or Word layout code.
-- Slice **1** research files (annotated bibliography and critical review) are already product behaviour on `main`; see `docs/workflow.md`. Merging this router note alone does not deliver or start that work. Earlier slice notes do not gate it.
+- Research files (annotated bibliography and critical review) are built into the 5-phase vNext workflow on `main`; see `docs/workflow.md`. Merging this router note alone does not alter tool behaviour.

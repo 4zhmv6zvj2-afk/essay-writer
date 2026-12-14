@@ -128,6 +128,15 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
     return ClaimGraph(thesis_or_purpose=thesis, nodes=tuple(nodes))
 
 
+def _optional_positive_int(args: Mapping[str, Any], key: str) -> int | None:
+    if key not in args or args.get(key) is None:
+        return None
+    val = args.get(key)
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{key} must be a positive integer.")
+    return val
+
+
 def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
     ro_store = store_for(seq_id, args, read_only=True)
     contract = ro_store.load_contract() if ro_store.exists() else None
@@ -168,9 +177,29 @@ def handle_research(
         query = require_str(args, "query", "a search query")
         smaller = args.get("smallerQuestions")
         smaller_arg = smaller if isinstance(smaller, list) else None
-        effective_question = (
-            optional_str(args, "question") or _default_contract_question(seq_id, args) or query
+        ro_store = store_for(seq_id, args, read_only=True)
+        saved_contract = ro_store.load_contract() if ro_store.exists() else None
+        contract_question = (
+            saved_contract.question.strip()
+            if saved_contract is not None and saved_contract.question.strip()
+            else None
         )
+        effective_question = optional_str(args, "question") or contract_question or query
+        caller_target_words = _optional_positive_int(args, "target_words")
+        caller_gather_floor = _optional_positive_int(args, "gather_floor")
+        effective_target_words = (
+            caller_target_words
+            if caller_target_words is not None
+            else (saved_contract.word_band.target_words if saved_contract is not None else None)
+        )
+        if caller_gather_floor is not None:
+            effective_gather_floor: int | None = caller_gather_floor
+        elif caller_target_words is not None:
+            effective_gather_floor = None
+        elif saved_contract is not None:
+            effective_gather_floor = saved_contract.gather_floor
+        else:
+            effective_gather_floor = None
         res = run_legacy_action(
             lambda step, fp: essay_dig_fn(
                 essay_id=seq_id,
@@ -180,6 +209,8 @@ def handle_research(
                 smallerQuestions=smaller_arg,
                 question=effective_question,
                 vnext_sequence=True,
+                target_words=effective_target_words,
+                gather_floor=effective_gather_floor,
             ),
             requested_step=optional_str(args, "step"),
             preview_fingerprint=optional_str(args, "previewFingerprint"),

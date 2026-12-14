@@ -238,6 +238,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "essay_id": {"type": "string"},
                 "query": {"type": "string"},
                 "smallerQuestions": {"type": "array", "items": {"type": "string"}},
+                "target_words": {"type": "integer", "minimum": 1},
+                "gather_floor": {"type": "integer", "minimum": 1},
                 "topic": {"type": "string"},
                 "locator": {"type": "string"},
                 "offset": {"type": "integer", "minimum": 0},
