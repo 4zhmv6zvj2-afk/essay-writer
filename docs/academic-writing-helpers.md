@@ -14,7 +14,7 @@ If a later note supplies a module writing guide, that guide **replaces** these h
 
 These notes are shape only, and only when the brief names no writing guide for that module. Synthetic teaching patterns inform briefs and rubrics only, not student writing as a model (`docs/samples-study.md`). Slack stays out of this tool. The draft is model-assisted; the student owns what they submit and must follow their school's rules. No student name or number unless the brief requires one.
 
-The ten stage ids stay one path. The brief picks the helper file. There is no second stage list and no second draft stage. Chat and status use the label for that brief. This router names both labels where the name differs.
+All three genres share the same five-phase vNext workflow (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, `COMPILE`). The brief picks the helper file. Chat and status use the genre label for that brief. This router names each genre label where it differs.
 
 ## Which helper to open
 
@@ -62,19 +62,19 @@ Stages **2, 3, 5, and 8**: read the helper the brief picked. Do not use this fil
 - Report: `docs/report-writing-helpers.md`
 - Reflective diary: `docs/reflective-diary-helpers.md`
 
-The checklist under those four headings is the list the writing tools still use, so this note and that list stay the same text. The genre writing is the helper. Stage 5 keeps the shared name **Write your first draft**. Its essay sentences and its report section jobs are in the helper, not a second draft name.
+The genre writing guidance lives in the helper the brief picked (`docs/essay-writing-helpers.md`, `docs/report-writing-helpers.md`, or `docs/reflective-diary-helpers.md`), while drafting saves one section at a time into `sequence.db`.
 
 ## How the reply is said
 
-The stage checklist runs internally. Its answers are saved in the tracking note (`tracking/<stage>.md`). look is the student's own sentence for this stage; omit it and no final look is written. Before the save, chat opens with a short opening summary: what the mark scheme scores, the format the brief names, and the assignment question in the student's words. Later bullets stay short. Delivering annotation.docx alone is not this pass. Chat otherwise shows only what the person must know: warm, concise helper prose. A bullet list or a table is fine when the content is long. Limits they must know, such as the limiting words at stage 1, always appear in that prose. Do not paste the rest of the stage checklist into the chat. Stage 5 stays quiet and does not paste the whole checklist. Setup notes in `FIRST-RUN.txt` stay with the person installing the tool. Student chat does not recite install steps, and it does not offer a leftover module unless the student names that sequence. On first use in student-facing prose, gloss jargon and acronyms in plain English (for example GHG Scope 1, 2, and 3). The example is not a closed list. Plain-English gloss only. Do not invent a company's methods or data practices. Name a method only when an opened gathered file states it in a sentence you can point to. Name a Documents folder only when that folder is already on this computer. When it is not, the file stays in this chat and on this sequence. Do not invent a Documents path.
+The writing checklist runs internally while structured records live in `sequence.db`. Before locking the plan, chat opens with a short opening summary: what the mark scheme scores, the format the brief names, and the assignment question in the student's words. Later bullets stay short. Chat otherwise shows only what the student must know: warm, concise helper prose. A bullet list or a table is fine when the content is long. Limits they must know, such as limiting words in the brief, always appear in that prose. Do not paste internal checklists into chat. Setup notes in `FIRST-RUN.txt` stay with the person installing the tool. Student chat does not recite install steps, and it does not offer a leftover module unless the student names that sequence. On first use in student-facing prose, gloss jargon and acronyms in plain English (for example GHG Scope 1, 2, and 3). The example is not a closed list. Plain-English gloss only. Do not invent a company's methods or data practices. Name a method only when an opened gathered file states it in a sentence you can point to. Name a Documents folder only when that folder is already on this computer. When it is not, the file stays in this chat and on this sequence. Do not invent a Documents path.
 
 ## After research, revisit the plan
 
-After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit stage 2 only if the research breaks that kept decision. On an essay the kept decision is the thesis. On a report the kept decision is purpose and scope. On a diary the kept decision is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
+After verified sources are gathered and reviewed, revisit the section argument plan (`ClaimGraph`) before Stop 1 approval (`essay_research(action="approve_plan")`) and drafting. Revisit the thesis, purpose and scope, or diary entries if the gathered evidence breaks that kept decision. On an essay the kept decision is the thesis. On a report the kept decision is purpose and scope. On a diary the kept decision is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
 
 Check that the section arguments still hold, that the word weights still match the brief, and that each source type is a real title, with gaps named. The one-sentence answer should still be the best one. Leave out anything the research never showed. Do not invent sources. Use only the year printed in the opened source. Do not add a second year.
 
-If anything changes, show what changed and why, from the gathered sources, and record that in the tracking note. Approve that save again before the first draft. If the thesis breaks, or if purpose and scope or the central theme breaks, approve stage 2 again and then approve stage 3 again. Do not silently rewrite the plan into the draft.
+If anything changes, show what changed and why from the gathered sources, update the contract or claim graph in `sequence.db`, and record fresh Stop 1 student approval before drafting. Do not silently rewrite the plan into the draft.
 
 ## Stage checklists
 
@@ -143,7 +143,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Place: Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).
 - A missing page, DOI, volume, journal, place, publisher, or access date stays blank.
 - Do not invent it.
-- The full reference pass is stage 9.
+- The full reference verification and compilation pass runs in Phase 4/5 (`essay_review` + `essay_compile`).
 - download-list.docx is leftovers only: sources that match the assignment question and support the plan, and that are not already in the papers zip, plus failed look-up addresses for those sources that are not saved PDFs. A gathered source that does not match stays off that list. Do not repeat citation lines from annotation.docx.
 - When you name other gathered sources or free alternatives already found after this save, speech only. Do not open a new look-up or free-alt download in this step.
 - After this save is approved, a later download step can fetch leftover free alternatives already found. That step does not open a new look-up and does not invent an address.
@@ -180,8 +180,8 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Evidence vs claim. Bias, validity, and reliability only from the gathered text. Opposing views only if a gathered source states them. Do not invent them.
 - Fit to the argument on the papers you will use.
 - When the assignment is itself a critical review: introduction with author, title, topic, aim, findings, and your overall judgement; a summary of about a quarter to a third; a critique ordered by importance or by criterion; a conclusion that restates the judgement. The brief wins on structure.
-- This step ends with one saved-sources record (`sources.json`) in the research notes. Each entry keeps its short id (`S1`, `S2`, …) and stored details, shown to the writer as `S3 · Author (Year) · N authors · what it supports · printed pages`. A source already listed keeps that entry and that note, and the student is told it was already there.
-- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the `sources.json` entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the saved-sources record together.
+- This step ends with one verified evidence catalog stored in `sequence.db` (`EvidenceCatalog`). Each entry keeps its short id (`S1`, `S2`, …) and stored details, shown to the writer as `S3 · Author (Year) · N authors · what it supports · printed pages`. A source already listed keeps that entry and note, and the student is told it was already there.
+- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the saved evidence entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the evidence catalog together.
 
 **Shared rules:**
 - Research file work on this computer opens only a path already allowed for this sequence.
@@ -211,10 +211,10 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - If the question has more than one part, give each part its own stretch of the body.
 - Each body paragraph develops one idea with evidence and analysis of why it matters, letting paragraph shape vary naturally rather than forcing an identical template, while keeping student base prose and the voice ceiling intact.
 - Paraphrase, summary, and quotation follow the source-use note in docs/academic-writing-helpers.md.
-- Cite saved sources with source markers only, using the short ids from `sources.json` shown as `S3 · Author (Year) · N authors · what it supports · printed pages`. Write `[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3` when the author is the subject.
+- Cite saved sources with source markers only, using the short ids from the verified evidence catalog shown as `S3 · Author (Year) · N authors · what it supports · printed pages`. Write `[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3` when the author is the subject.
 - Do not type author-year citations in the draft and do not supply a reference list or reference lines. If author-year text or a reference line is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
-- Cite only a saved source id on `sources.json`, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
-- Opposing views only from gathered material. Do not invent sources. Stage 5 saves on preview and starts Stage 6 (no Confirm card); validate and confirm before Word export.
+- Cite only a verified opened source id, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
+- Opposing views only from gathered material. Do not invent sources. Saved sections stay drafts awaiting student review (`draft_awaiting_student_approval`); pass independent review and Stop 4 student approval before final Word compilation.
 - Do not write an independent re-review or mark your own essay passed. Only the separate reviewer records a pass.
 - Chat for this step stays quiet.
 - Do not paste this checklist into the chat.
@@ -268,7 +268,7 @@ The tool drafts. The student directs and confirms. Stage 6 is the student's read
 - The structure is clear: introduction, body, and conclusion, or the report’s sections. Ideas move in stages, and the link between major points is explicit.
 - Each paragraph is one idea that supports the thesis or the report’s purpose, with a topic sentence. Transitions are varied.
 - The question is still fully answered. Every major point relates to the question. Cut repetition and unrelated material.
-- Evidence is relevant and tied to the argument. Draft citations use saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`), never typed author-year text or a model-written reference list. The tool builds the reference list from `sources.json`, printing each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them); a surname alone is not an entry. Stage 9 still checks pages and the final list.
+- Evidence is relevant and tied to the argument. Draft citations use saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`), never typed author-year text or a model-written reference list. The compiler builds the reference list from the verified evidence catalog in `sequence.db`, printing each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them); a surname alone is not an entry. Independent review and unified gates check pages and the final list before compile.
 - Local Word edit. A changed Word upload leaves the parent sequence in place and rolls forward onto the next sequence.
 - When the student supplied an outline or base prose, the structure stays theirs, and this save keeps those sentences and does not shorten a cited stretch.
 - At the start of the first read, show the short read list once, then stop. The student edits. Do not rewrite the draft for them. Do not add a gate, a score, or a blocker. The next step asks questions and edits from the answers.
@@ -362,7 +362,7 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 - Final citations and the reference list follow Harvard Referencing in docs/referencing-harvard.md. Not APA and not another Harvard style.
 - The EndNote style name and any CSL file are read from the checked handbook file docs/referencing-harvard.md. Do not take that name from memory, and do not invent a CSL file.
 - In text: write saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines. Add a page (`p. N` or `pp. start-end`) only when the opened file prints that page.
-- The tool builds the reference list from `sources.json` with every author in stored order. Do not invent a missing field and do not supply reference lines from the model.
+- The compiler builds the reference list from the verified evidence catalog in `sequence.db` with every author in stored order. Do not invent a missing field and do not supply reference lines from the model.
 - Open the gathered PDF, including a file larger than 2MB. Do not reject a .pdf or a file over 2MB. Verify the author, the year, and the page against the opened paper. A page with no extractable text is recorded and is not quoted. When pdf-read-gaps.json is present, use that record and do not quote the missing part.
 - Keep the surname from the article's own author line when a download cover or a please-cite token inverts a compound surname. Fosso Wamba stays Fosso Wamba and must not become Wamba, S.F.
 - Cite a printed page in the text only.
@@ -375,7 +375,7 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 - Do not cite the PDF viewer index as a page.
 - The reference list heading is References. A journal title and a report title are italic. A gathered DOI is printed as Available at: doi:. A missing page, DOI, or other locator stays blank.
 - Do not invent sources on every citation line.
-- Never type reference list lines into the draft; the tool builds the list from `sources.json`.
+- Never type reference list lines into the draft; the compiler builds the list from the verified evidence catalog in `sequence.db`.
 - If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve.
 - When this save is done, the next step is the final Word, as its own step. A blocked independent review is shown before that Word is written.
 

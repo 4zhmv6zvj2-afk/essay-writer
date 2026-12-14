@@ -23,8 +23,8 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
-from essay_writer.engine.fsm import Phase, compute_phase, skip_micro_writing_sheet
-from essay_writer.mcp.confirm_mw import build_elicitation_request
+from essay_writer.engine.fsm import Phase, compute_phase, resume_status, skip_micro_writing_sheet
+from essay_writer.mcp.confirm_mw import build_elicitation_request, stage_pending_action
 from essay_writer.mcp.server_vnext import (
     WRITER_TOOL_SPECS,
     dispatch_reviewer_tool,
@@ -744,8 +744,10 @@ def test_stale_plan_preview_refused_after_claim_graph_or_contract_edit(
     sc1 = _assert_output_schema("essay_draft", res_confirm1)
     assert sc1["error_code"] == "plan-approval-required"
     assert store.is_plan_approved() is False
+    assert store.list_pending_tx() == []
+    assert resume_status(store).pending_actions == ()
 
-    # 5b. Stage approve_plan against updated plan, edit contract, then confirm_action -> refused!
+    # 5b. Stage approve_plan against updated plan, edit contract, then confirm_action -> refused & discarded!
     res_stage2 = dispatch_writer_tool(
         "essay_research",
         {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
@@ -774,6 +776,140 @@ def test_stale_plan_preview_refused_after_claim_graph_or_contract_edit(
     sc2 = _assert_output_schema("essay_draft", res_confirm2)
     assert sc2["error_code"] == "plan-approval-required"
     assert store.is_plan_approved() is False
+    assert store.list_pending_tx() == []
+
+    # 5c. Legacy approve_plan payload missing plan_sha256 -> refused and discarded!
+    legacy_pending = stage_pending_action(
+        store,
+        action="approve_plan",
+        summary=f"Legacy approve plan for {seq_id}",
+        diff_preview="Legacy preview without plan_sha256",
+        payload={"kind": "approve_plan"},
+    )
+    res_legacy = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": legacy_pending.tx_id},
+    )
+    assert res_legacy.is_error is True
+    sc_legacy = _assert_output_schema("essay_draft", res_legacy)
+    assert sc_legacy["error_code"] == "plan-approval-required"
+    assert store.is_plan_approved() is False
+    assert store.list_pending_tx() == []
+
+
+# ---------------------------------------------------------------------------
+# 5d. Stale/tampered approve_draft re-runs live gates & verdict and discards dead tx
+# ---------------------------------------------------------------------------
+
+
+def test_approve_draft_confirmation_revalidates_disk_gates_and_verdict_and_discards_dead_tx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_workspace(tmp_path, monkeypatch)
+    seq_id, folder, store, _contract, _graph = _seed_project(root, module="URB7086", number=1)
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
+    _draft_and_pass_review(seq_id)
+
+    # Case A: Stage approve_draft while passing, then delete a verified source PDF on disk -> gate-blockers & discarded!
+    res_stage_pdf = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_stage_pdf.is_error is False
+    tx_pdf = res_stage_pdf.structured_content["data"]["tx_id"]  # type: ignore[index]
+    assert store.load_pending_tx(tx_pdf) is not None
+
+    pdf_path = folder / "sources" / "smith-2023.pdf"
+    saved_pdf_bytes = pdf_path.read_bytes()
+    pdf_path.unlink()
+
+    res_confirm_pdf = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_pdf},
+    )
+    assert res_confirm_pdf.is_error is True
+    sc_pdf = _assert_output_schema("essay_draft", res_confirm_pdf)
+    assert sc_pdf["error_code"] == "gate-blockers"
+    assert store.is_draft_approved_for_compile() is False
+    assert store.list_pending_tx() == []
+    assert resume_status(store).pending_actions == ()
+
+    # Restore PDF so we can test Case B: verdict invalidated without editing manuscript!
+    pdf_path.write_bytes(saved_pdf_bytes)
+    res_stage_rev = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_stage_rev.is_error is False
+    tx_rev = res_stage_rev.structured_content["data"]["tx_id"]  # type: ignore[index]
+
+    # Clear passing verdict rows directly in sequence.db without changing manuscript revision.
+    with store.open_connection() as conn:
+        conn.execute("DELETE FROM review_verdicts")
+
+    res_confirm_rev = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_rev},
+    )
+    assert res_confirm_rev.is_error is True
+    sc_rev = _assert_output_schema("essay_draft", res_confirm_rev)
+    assert sc_rev["error_code"] == "unreviewed-manuscript"
+    assert store.is_draft_approved_for_compile() is False
+    assert store.list_pending_tx() == []
+
+
+# ---------------------------------------------------------------------------
+# 5e. Re-staging an already-approved checkpoint and discarding preserves honest True state
+# ---------------------------------------------------------------------------
+
+
+def test_discarding_restaged_already_approved_checkpoint_reports_actual_stored_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7087", number=1)
+    store.approve_plan(actor="student")
+    caps = {"elicitation": {"form": {}}}
+
+    async def _run() -> None:
+        # Already approved plan: cancel popup reports honest plan_approved=True!
+        sess_cancel_plan = _FakeElicitSession(response=types.ElicitResult(action="cancel"))
+        res_plan = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_id},
+            client_capabilities=caps,
+            session=sess_cancel_plan,
+        )
+        assert res_plan.is_error is False
+        sc_plan = _assert_output_schema("essay_research", res_plan)
+        assert sc_plan["data"]["decision"] == "discard"
+        assert sc_plan["data"]["plan_approved"] is True
+        assert store.is_plan_approved() is True
+        assert store.list_pending_tx() == []
+
+        # Already approved draft: cancel popup reports honest student_approved=True, ready=False!
+        skip_micro_writing_sheet(store)
+        _draft_and_pass_review(seq_id)
+        store.approve_draft_for_compile(actor="student")
+
+        sess_cancel_draft = _FakeElicitSession(response=types.ElicitResult(action="cancel"))
+        res_draft = await dispatch_writer_tool_async(
+            "essay_compile",
+            {"action": "approve_draft", "essay_id": seq_id},
+            client_capabilities=caps,
+            session=sess_cancel_draft,
+        )
+        assert res_draft.is_error is False
+        sc_draft = _assert_output_schema("essay_compile", res_draft)
+        assert sc_draft["data"]["decision"] == "discard"
+        assert sc_draft["data"]["student_approved"] is True
+        assert sc_draft["data"]["draft_approved_for_compile"] is True
+        assert sc_draft["data"]["ready"] is False
+        assert store.is_draft_approved_for_compile() is True
+        assert store.list_pending_tx() == []
+
+    anyio.run(_run)
 
 
 # ---------------------------------------------------------------------------
