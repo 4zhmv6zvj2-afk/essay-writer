@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import stat
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,23 +33,20 @@ from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
     EvidenceCatalog,
-    EvidenceRecord,
     ManuscriptIR,
     PendingAction,
     ReviewVerdict,
     StylometricProfile,
     canonical_json,
     content_sha256,
-    is_valid_source_id,
 )
-from essay_writer.domain.manuscript_codec import pack_to_manuscript
-from essay_writer.research.saved_sources import read_sources_entries
-from essay_writer.word.saved_draft import load_draft_json
+from essay_writer.research.saved_sources import SOURCES_NAME
+from essay_writer.word.saved_draft import DRAFT_JSON_NAME
 from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
-from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.state import read_folder_state
+from essay_writer.workspace.paths import STAGE_POINTER_REL, STATE_FILENAME, work_dir
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
+_LEGACY_DRAFTS_DIRNAME: Final[str] = ".drafts"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
 _PLAN_APPROVED_META_KEY: Final[str] = "plan_approved_sha256"
@@ -162,6 +159,29 @@ def _compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) 
 def sequence_db_path(essay_id: str) -> Path:
     """Return ``work_dir(essay_id) / 'sequence.db'``."""
     return work_dir(essay_id) / SEQUENCE_DB_NAME
+
+
+def is_legacy_readonly_folder(folder: Path) -> bool:
+    """Return True when ``folder`` holds a pre-update legacy essay (without ``sequence.db``).
+
+    Strictly read-only (metadata checks only). Returns True iff ``sequence.db`` does not
+    exist in ``folder`` AND at least one legacy tracking artifact exists:
+    ``state.json``, ``draft.json``, ``sources.json``, ``tracking/stage.json``, or ``.drafts/``.
+    """
+    target = Path(folder)
+    if target.is_symlink() or not target.is_dir():
+        return False
+    db_file = target / SEQUENCE_DB_NAME
+    if db_file.exists() or db_file.is_symlink():
+        return False
+    for rel in (STATE_FILENAME, DRAFT_JSON_NAME, SOURCES_NAME, STAGE_POINTER_REL):
+        candidate = target / rel
+        if candidate.parent != target and candidate.parent.is_symlink():
+            continue
+        if candidate.is_file() and not candidate.is_symlink():
+            return True
+    drafts_dir = target / _LEGACY_DRAFTS_DIRNAME
+    return drafts_dir.is_dir() and not drafts_dir.is_symlink()
 
 
 def _is_macos_system_root_symlink(path: Path) -> bool:
@@ -1369,209 +1389,3 @@ class SequenceStore:
                 "pending_tx": pending_tx,
                 "provenance_events": provenance_events,
             }
-
-
-def _extract_legacy_authors(entry: Mapping[str, Any]) -> tuple[str, ...]:
-    authors: list[str] = []
-    raw_authors = entry.get("authors")
-    if isinstance(raw_authors, Sequence) and not isinstance(raw_authors, (str, bytes)):
-        for item in raw_authors:
-            if isinstance(item, str) and item.strip():
-                authors.append(item.strip())
-            elif isinstance(item, Mapping):
-                family = str(item.get("family") or "").strip()
-                given = str(item.get("given") or "").strip()
-                org = str(item.get("organisation") or item.get("organization") or "").strip()
-                if family and given:
-                    authors.append(f"{family}, {given}")
-                elif family:
-                    authors.append(family)
-                elif org:
-                    authors.append(org)
-    if not authors:
-        raw_author = entry.get("author")
-        if isinstance(raw_author, str) and raw_author.strip():
-            authors.append(raw_author.strip())
-    return tuple(authors)
-
-
-def _legacy_entries_to_catalog(entries: Sequence[Mapping[str, Any]]) -> EvidenceCatalog | None:
-    records: list[EvidenceRecord] = []
-    seen_ids: set[str] = set()
-    next_auto = 1
-
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        raw_sid = entry.get("short_id") or entry.get("source_id") or entry.get("id")
-        sid = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
-        if not is_valid_source_id(sid):
-            while f"S{next_auto}" in seen_ids:
-                next_auto += 1
-            sid = f"S{next_auto}"
-            next_auto += 1
-        if sid in seen_ids:
-            continue
-        seen_ids.add(sid)
-
-        raw_title = entry.get("title")
-        locator = str(entry.get("locator") or "").strip()
-        title = (
-            raw_title.strip()
-            if isinstance(raw_title, str) and raw_title.strip()
-            else (locator or sid)
-        )
-        raw_year = entry.get("year")
-        year = (
-            str(raw_year).strip()
-            if isinstance(raw_year, (str, int)) and not isinstance(raw_year, bool)
-            else ""
-        )
-        raw_doi = entry.get("doi")
-        doi = raw_doi.strip() if isinstance(raw_doi, str) and raw_doi.strip() else None
-
-        raw_pages = entry.get("printed_pages")
-        printed_pages: list[str] = []
-        if isinstance(raw_pages, Sequence) and not isinstance(raw_pages, (str, bytes)):
-            for p in raw_pages:
-                p_text = str(p).strip()
-                if p_text:
-                    printed_pages.append(p_text)
-
-        retracted = bool(entry.get("retracted", False))
-        records.append(
-            EvidenceRecord(
-                source_id=sid,
-                title=title,
-                authors=_extract_legacy_authors(entry),
-                year=year,
-                doi=doi,
-                locator=locator,
-                printed_pages=tuple(printed_pages),
-                retracted=retracted,
-            )
-        )
-
-    if not records:
-        return None
-    return EvidenceCatalog(records=tuple(records))
-
-
-def migrate_legacy_sequence(
-    essay_id: str,
-    *,
-    db_path: Path | None = None,
-) -> dict[str, Any]:
-    """Non-destructively import legacy sequence state/draft/sources into ``sequence.db``.
-
-    Safe to call repeatedly (idempotent) and safe when only a subset of legacy files exist.
-    """
-    store = SequenceStore(essay_id, db_path=db_path)
-    if store.exists() and store.get_meta("legacy_migrated_at") is not None:
-        return {
-            "migrated": False,
-            "already_migrated": True,
-            "imported_sources": 0,
-            "imported_manuscript": False,
-            "imported_verdicts": 0,
-        }
-
-    folder = store.db_path.parent if db_path is not None else work_dir(essay_id)
-    legacy_state = read_folder_state(folder) or {}
-    legacy_draft = load_draft_json(folder=folder)
-    legacy_sources = read_sources_entries(folder)
-
-    imported_sources = 0
-    evidence_sha = ""
-    if legacy_sources and store.load_evidence() is None:
-        catalog = _legacy_entries_to_catalog(legacy_sources)
-        if catalog is not None:
-            evidence_sha = store.save_evidence(
-                catalog,
-                actor="system",
-                summary="Imported legacy sources into sequence.db",
-            )
-            imported_sources = len(catalog.records)
-    elif store.exists():
-        existing_ev = store.load_evidence()
-        if existing_ev is not None:
-            evidence_sha = existing_ev.catalog_sha256
-
-    pack_candidate: Mapping[str, Any] | None = None
-    saved_pack = legacy_state.get("saved_pack")
-    if isinstance(saved_pack, Mapping) and isinstance(saved_pack.get("sections"), Sequence):
-        pack_candidate = saved_pack
-    elif isinstance(legacy_draft, Mapping) and isinstance(legacy_draft.get("sections"), Sequence):
-        pack_candidate = legacy_draft
-
-    imported_manuscript = False
-    saved_ir: ManuscriptIR | None = store.load_latest_manuscript() if store.exists() else None
-    if pack_candidate is not None and saved_ir is None:
-        try:
-            ir = pack_to_manuscript(
-                essay_id,
-                pack_candidate,
-                evidence_sha256=evidence_sha,
-                revision=1,
-            )
-            saved_ir = store.save_manuscript(
-                ir,
-                actor="system",
-                summary="Imported legacy draft into sequence.db",
-            )
-            imported_manuscript = True
-        except (TypeError, ValueError):
-            saved_ir = None
-
-    imported_verdicts = 0
-    eqr = legacy_state.get("eqr")
-    if (
-        isinstance(eqr, Mapping)
-        and saved_ir is not None
-        and store.load_latest_review_verdict() is None
-    ):
-        for stage_key in ("6", "9"):
-            entry = eqr.get(stage_key)
-            if not isinstance(entry, Mapping):
-                continue
-            raw_verdict = str(entry.get("verdict") or "").strip().upper()
-            if raw_verdict not in {"PASS", "FAIL"}:
-                continue
-            created = str(entry.get("recorded_at") or entry.get("confirmed_at") or _utc_now_iso())
-            rv = ReviewVerdict(
-                ir_sha256=saved_ir.ir_sha256,
-                passed=(raw_verdict == "PASS"),
-                rubric_rows=(),
-                craft_findings=(),
-                revision_tickets=(),
-                reviewer_seat="reviewer",
-                created_at=created,
-            )
-            store.save_review_verdict(
-                rv,
-                actor="system",
-                summary=f"Imported legacy Stage {stage_key} review verdict ({raw_verdict})",
-            )
-            imported_verdicts += 1
-
-    did_import = bool(imported_sources or imported_manuscript or imported_verdicts)
-    if did_import or legacy_state or legacy_draft is not None or legacy_sources:
-        store.set_meta("legacy_migrated_at", _utc_now_iso())
-        store.append_provenance(
-            "legacy_migrated",
-            actor="system",
-            summary="Completed non-destructive legacy sequence migration",
-            details={
-                "imported_sources": imported_sources,
-                "imported_manuscript": imported_manuscript,
-                "imported_verdicts": imported_verdicts,
-            },
-        )
-
-    return {
-        "migrated": did_import,
-        "already_migrated": False,
-        "imported_sources": imported_sources,
-        "imported_manuscript": imported_manuscript,
-        "imported_verdicts": imported_verdicts,
-    }

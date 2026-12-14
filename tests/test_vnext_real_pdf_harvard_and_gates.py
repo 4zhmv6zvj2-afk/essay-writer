@@ -373,6 +373,8 @@ def test_unquoted_exact_copy_from_real_pdf_blocked_end_to_end(
             ),
         )
     )
+    store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
 
     # Paste the exact PDF sentence WITHOUT quotation marks!
     copied_body = f"{exact_pdf_sentence} [@S1, p. 12] Commuters switched to bus routes soon after."
@@ -580,6 +582,7 @@ def test_deleted_or_tampered_pdf_after_save_evidence_blocks_compile(
         )
     )
     store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
     commit_section(
         store,
         "sec-1",
@@ -745,6 +748,8 @@ def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
             ),
         )
     )
+    store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
 
     commit_section(
         store,

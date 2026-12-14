@@ -51,7 +51,6 @@ from essay_writer.citations.writer_markers import (
     marker_issue_next,
     parse_markers,
 )
-from essay_writer.domain.manuscript_codec import pack_to_manuscript
 from essay_writer.research.saved_sources import (
     list_written,
     load_citation_list,
@@ -59,7 +58,6 @@ from essay_writer.research.saved_sources import (
 )
 from essay_writer.stages.stage7 import rewrite_first_draft_md, stage7_edited
 from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
-from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import (
     prose_for_surface,
     say,
@@ -134,10 +132,8 @@ from essay_writer.workspace.confirm import (
     writer_clears_left,
 )
 from essay_writer.workspace.durable import (
-    RepoSaveRefused,
     refuse_repo_write,
     replace_bytes,
-    repo_save_refused,
 )
 from essay_writer.workspace.fingerprint import digest
 from essay_writer.workspace.paths import (
@@ -1410,62 +1406,6 @@ def _write_word_pair(
     return None
 
 
-def _sync_manuscript_to_sequence_db(
-    essay_id: str,
-    pack: Mapping[str, Any],
-    *,
-    summary: str,
-) -> None:
-    """Non-breaking dual-write of ManuscriptIR into sequence.db for real sequences."""
-    if not isinstance(essay_id, str) or sequence_number(essay_id) is None:
-        return
-    try:
-        folder = work_dir(essay_id)
-    except ValueError:
-        return
-    if not folder.is_dir() or repo_save_refused(folder):
-        return
-    raw_sections = pack.get("sections")
-    if not isinstance(raw_sections, Sequence) or isinstance(raw_sections, (str, bytes)):
-        return
-    normalized_sections: list[dict[str, Any]] = []
-    for sec in raw_sections:
-        if not isinstance(sec, Mapping):
-            continue
-        if isinstance(sec.get("body"), str):
-            normalized_sections.append(dict(sec))
-        elif isinstance(sec.get("paragraphs"), Sequence) and not isinstance(
-            sec.get("paragraphs"), (str, bytes)
-        ):
-            body_text = "\n\n".join(
-                p.strip() for p in sec["paragraphs"] if isinstance(p, str) and p.strip()
-            )
-            normalized_sections.append({**dict(sec), "body": body_text})
-        else:
-            normalized_sections.append(dict(sec))
-    normalized_pack = {**dict(pack), "sections": normalized_sections}
-    try:
-        manuscript = pack_to_manuscript(essay_id, normalized_pack)
-        store = SequenceStore(essay_id)
-        if store.exists():
-            latest = store.load_latest_manuscript()
-            if (
-                latest is not None
-                and latest.title == manuscript.title
-                and latest.sections == manuscript.sections
-                and latest.rejected_source_ids == manuscript.rejected_source_ids
-                and latest.seed_notes == manuscript.seed_notes
-            ):
-                return
-        store.save_manuscript(
-            manuscript,
-            actor="assistant",
-            summary=summary,
-        )
-    except (ValueError, TypeError, OSError, RepoSaveRefused, RuntimeError):
-        return
-
-
 def _finalize_word_save(
     essay_id: str,
     pack: dict[str, Any],
@@ -1492,11 +1432,6 @@ def _finalize_word_save(
         }
         state["saved_pack"] = pack
         save_state(essay_id, state)
-    _sync_manuscript_to_sequence_db(
-        essay_id,
-        pack,
-        summary=f"Confirmed Word save (stage {stage or 'direct'})",
-    )
     body["ok"] = True
     body["wrote"] = True
     body["stored"] = True

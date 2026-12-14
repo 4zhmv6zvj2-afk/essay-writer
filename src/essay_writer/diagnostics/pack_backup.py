@@ -659,3 +659,160 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
 def _replace_bytes(path: Path, data: bytes) -> None:
 
     replace_bytes(path, data)
+
+
+_SEQUENCE_BACKUP_FORMAT = "sequence_db_v1"
+
+
+def _sequence_backups_root(essay_id: str, db_path: Path | None = None) -> Path:
+    if db_path is not None:
+        return Path(db_path).parent / "backups"
+    return backups_dir(essay_id)
+
+
+def create_sequence_backup(
+    essay_id: str,
+    *,
+    db_path: Path | None = None,
+    reason: str = "manual",
+) -> dict[str, Any]:
+    """Create a native single-database backup snapshot of ``sequence.db`` with SHA-256 manifest."""
+    store = SequenceStore(essay_id, db_path=db_path)
+    raw_db = store.read_db_bytes()
+    if raw_db is None:
+        raise FileNotFoundError(f"No saved essay database exists yet for {essay_id}.")
+    root = _sequence_backups_root(essay_id, db_path=db_path)
+    if root.is_symlink():
+        raise OSError("The backups folder cannot be a symlink.")
+    refuse_repo_write(root / "snapshot")
+    digest = hashlib.sha256(raw_db).hexdigest()
+    created = _now()
+    with file_lock(root / ".backups.lock"):
+        snapshot_id = _unique_id(root, "sequence-db", None)
+        manifest: dict[str, Any] = {
+            "format": _SEQUENCE_BACKUP_FORMAT,
+            "essay_id": essay_id,
+            "snapshot_id": snapshot_id,
+            "reason": reason,
+            "created_at": created,
+            "sequence_db": SEQUENCE_DB_NAME,
+            "sequence_db_sha256": digest,
+            "size_bytes": len(raw_db),
+        }
+        files: dict[str, bytes] = {
+            "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode(
+                "utf-8"
+            ),
+            SEQUENCE_DB_NAME: raw_db,
+        }
+        _write_tree(root / snapshot_id, files)
+    return {
+        "ok": True,
+        "format": _SEQUENCE_BACKUP_FORMAT,
+        "essay_id": essay_id,
+        "snapshot_id": snapshot_id,
+        "created_at": created,
+        "sequence_db_sha256": digest,
+        "size_bytes": len(raw_db),
+    }
+
+
+def list_sequence_backups(
+    essay_id: str,
+    *,
+    db_path: Path | None = None,
+) -> list[str]:
+    """List backup snapshot IDs containing a valid ``sequence.db`` snapshot for ``essay_id``."""
+    root = _sequence_backups_root(essay_id, db_path=db_path)
+    if root.is_symlink() or not root.is_dir():
+        return []
+    names: list[str] = []
+    for path in sorted(root.iterdir()):
+        if (
+            not path.is_symlink()
+            and path.is_dir()
+            and _snapshot_child(root, path.name) is not None
+            and _stored_file(path / "manifest.json")
+            and _stored_file(path / SEQUENCE_DB_NAME)
+        ):
+            names.append(path.name)
+    return names
+
+
+def verify_sequence_backup(
+    essay_id: str,
+    snapshot_id: str,
+    *,
+    db_path: Path | None = None,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Read and integrity-verify a ``sequence.db`` snapshot without mutating the live database."""
+    root = _sequence_backups_root(essay_id, db_path=db_path)
+    if root.is_symlink():
+        raise OSError("The backups folder cannot be a symlink.")
+    path = _snapshot_child(root, snapshot_id.strip())
+    if path is None or not path.is_dir():
+        raise FileNotFoundError(f"Backup snapshot {snapshot_id!r} was not found on disk.")
+    manifest = _read_json_object(path / "manifest.json")
+    if manifest is None:
+        raise ValueError("That backup snapshot is damaged. Nothing was changed.")
+    if manifest.get("essay_id") != essay_id or manifest.get("snapshot_id") != snapshot_id.strip():
+        raise ValueError("That backup snapshot does not match this essay. Nothing was changed.")
+    if manifest.get("sequence_db") != SEQUENCE_DB_NAME:
+        raise ValueError("That backup snapshot does not contain a vNext essay database.")
+    seq_db_path = path / SEQUENCE_DB_NAME
+    if not _stored_file(seq_db_path):
+        raise ValueError("That backup snapshot is damaged. Nothing was changed.")
+    try:
+        seq_db_path.resolve().relative_to(path.resolve())
+        raw_db = seq_db_path.read_bytes()
+    except (OSError, ValueError) as exc:
+        raise ValueError("That backup snapshot could not be read safely.") from exc
+    if not is_sqlite_database_bytes(raw_db) or seq_db_path.parent.resolve() != path.resolve():
+        raise ValueError("That backup snapshot is corrupted. Nothing was changed.")
+    actual_sha = hashlib.sha256(raw_db).hexdigest()
+    recorded_sha = manifest.get("sequence_db_sha256")
+    if (
+        isinstance(recorded_sha, str)
+        and recorded_sha.strip()
+        and actual_sha != recorded_sha.strip()
+    ):
+        raise ValueError(
+            "That backup snapshot failed SHA-256 integrity verification. Nothing was changed."
+        )
+    if expected_sha256 and actual_sha != expected_sha256:
+        raise ValueError(
+            "That backup snapshot changed after preview and failed verification. Nothing was changed."
+        )
+    return {
+        "snapshot_id": snapshot_id.strip(),
+        "manifest": manifest,
+        "sequence_db": raw_db,
+        "sequence_db_sha256": actual_sha,
+        "size_bytes": len(raw_db),
+    }
+
+
+def restore_sequence_backup(
+    essay_id: str,
+    snapshot_id: str,
+    *,
+    db_path: Path | None = None,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Verify and atomically restore ``sequence.db`` from a snapshot with zero legacy file writes."""
+    verified = verify_sequence_backup(
+        essay_id,
+        snapshot_id,
+        db_path=db_path,
+        expected_sha256=expected_sha256,
+    )
+    store = SequenceStore(essay_id, db_path=db_path)
+    store.restore_db_bytes(verified["sequence_db"])
+    return {
+        "ok": True,
+        "essay_id": essay_id,
+        "snapshot_id": verified["snapshot_id"],
+        "sequence_db_sha256": verified["sequence_db_sha256"],
+        "size_bytes": verified["size_bytes"],
+    }

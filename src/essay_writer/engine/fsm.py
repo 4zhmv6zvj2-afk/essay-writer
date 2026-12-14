@@ -659,24 +659,11 @@ def resume_status(
     )
 
 
-def next_section_slice(
+def _require_drafting_stops(
     store: SequenceStore,
-    section_id: str | None = None,
-) -> SectionSlice:
-    """Build a minimal single-section context slice for fresh drafting or revision."""
-    contract = store.load_contract()
-    evidence_catalog = store.load_evidence()
-    claim_graph = store.load_claim_graph()
-    manuscript = store.load_latest_manuscript()
-    profile = store.load_profile()
-    open_tickets_all = _open_revision_tickets(store)
-
-    if contract is None or claim_graph is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save both your assignment summary and section argument plan before starting to draft.",
-            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
-        )
+    contract: AssignmentContract,
+) -> None:
+    """Enforce Stop 1 (plan approval) and Stop 3 (Micro Writing Sheet or explicit skip)."""
     if not store.is_plan_approved():
         raise WorkflowGateError(
             "plan-approval-required",
@@ -697,6 +684,27 @@ def next_section_slice(
                 "or record an explicit student skip before starting the first section."
             ),
         )
+
+
+def next_section_slice(
+    store: SequenceStore,
+    section_id: str | None = None,
+) -> SectionSlice:
+    """Build a minimal single-section context slice for fresh drafting or revision."""
+    contract = store.load_contract()
+    evidence_catalog = store.load_evidence()
+    claim_graph = store.load_claim_graph()
+    manuscript = store.load_latest_manuscript()
+    profile = store.load_profile()
+    open_tickets_all = _open_revision_tickets(store)
+
+    if contract is None or claim_graph is None:
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save both your assignment summary and section argument plan before starting to draft.",
+            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
+        )
+    _require_drafting_stops(store, contract)
 
     planned_ids = _planned_section_ids(claim_graph)
     drafted_set = set(_drafted_section_ids(manuscript))
@@ -926,6 +934,9 @@ def commit_section(
     evidence = store.load_evidence()
     profile = store.load_profile()
     claim_graph = store.load_claim_graph()
+
+    if contract is not None and claim_graph is not None:
+        _require_drafting_stops(store, contract)
 
     seed_notes = latest.seed_notes if latest is not None else ()
     section_seeds = tuple(note for note in seed_notes if note.section_id == section_id)

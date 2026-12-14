@@ -35,10 +35,9 @@ from essay_writer.engine.gates import count_manuscript_words, run_unified_gates
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    migrate_legacy_sequence,
+    is_legacy_readonly_folder,
     sequence_db_path,
 )
-from essay_writer.word.review import _sync_review_verdict_to_sequence_db
 from essay_writer.word.word import _finalize_word_save
 from essay_writer.word.writing_sheet import (
     extract_student_seed_notes,
@@ -403,93 +402,60 @@ def test_pending_tx_survives_multiday_pause_and_invalidates_only_on_ir_change(
     assert reopened.discard_pending_tx("tx-discard") is False
 
 
-def test_migrate_legacy_sequence_and_export_debug_snapshot(
+def test_legacy_readonly_folder_detection_and_export_debug_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _setup_workspace(tmp_path, monkeypatch)
-    seq_id, folder = _make_sequence_folder(root)
+    legacy_id, legacy_folder = _make_sequence_folder(root, number=1)
 
-    # Seed legacy state.json, sources.json, and draft.json.
-    (folder / "sources.json").write_text(
-        json.dumps(
-            {
-                "entries": [
-                    {
-                        "short_id": "S1",
-                        "title": "Legacy Pricing Paper",
-                        "author": "Smith, J.",
-                        "year": "2023",
-                        "doi": "10.1000/example.legacy",
-                        "locator": "uploads/URB7010/smith.pdf",
-                        "printed_pages": ["10", "11"],
-                    }
-                ]
-            }
-        ),
+    # Empty folder is not a legacy folder.
+    assert is_legacy_readonly_folder(legacy_folder) is False
+
+    # Seed legacy state.json and sources.json without sequence.db -> strictly read-only legacy folder.
+    (legacy_folder / "sources.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
+    (legacy_folder / "state.json").write_text(
+        json.dumps({"essay_id": legacy_id, "saved_pack": {"title": "Legacy Essay Title"}}),
         encoding="utf-8",
     )
-    (folder / "state.json").write_text(
-        json.dumps(
-            {
-                "essay_id": seq_id,
-                "saved_pack": {
-                    "title": "Legacy Essay Title",
-                    "sections": [
-                        {
-                            "heading": "Introduction",
-                            "body": "Legacy pricing evidence shows lower peak trips [@S1, p. 10].",
-                        }
-                    ],
-                },
-                "eqr": {
-                    "6": {
-                        "verdict": "PASS",
-                        "recorded_at": "2026-12-10T10:00:00+00:00",
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
+    assert is_legacy_readonly_folder(legacy_folder) is True
+    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
+
+    # A current vNext folder with sequence.db is NOT read-only legacy, and exports a clean debug snapshot.
+    seq_id, folder = _make_sequence_folder(root, number=2)
+    store = SequenceStore(seq_id)
+    store.save_evidence(_sample_evidence())
+    saved_ms = store.save_manuscript(_sample_manuscript(seq_id))
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved_ms.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            reviewer_seat="reviewer",
+            created_at="2026-12-10T10:00:00+00:00",
+        )
     )
+    assert is_legacy_readonly_folder(folder) is False
 
-    first = migrate_legacy_sequence(seq_id)
-    assert first["migrated"] is True
-    assert first["already_migrated"] is False
-    assert first["imported_sources"] == 1
-    assert first["imported_manuscript"] is True
-    assert first["imported_verdicts"] == 1
-
-    # Non-destructive: original legacy files remain untouched.
-    assert (folder / "state.json").is_file()
-    assert (folder / "sources.json").is_file()
-
-    # Idempotent on repeated call.
-    second = migrate_legacy_sequence(seq_id)
-    assert second["already_migrated"] is True
-    assert second["migrated"] is False
-
-    store = SequenceStore.open_readonly(seq_id)
-    snapshot = store.export_debug_snapshot()
+    ro_store = SequenceStore.open_readonly(seq_id)
+    snapshot = ro_store.export_debug_snapshot()
     assert snapshot["schema_version"] == SCHEMA_VERSION
     assert snapshot["exists"] is True
     assert len(snapshot["manuscript_revisions"]) == 1
     assert len(snapshot["review_verdicts"]) == 1
     assert snapshot["evidence_catalog"] is not None
-    # Verify snapshot is cleanly JSON-serializable.
     encoded = json.dumps(snapshot)
-    assert "Legacy Essay Title" in encoded
+    assert "Congestion Pricing and Commuter Fairness" in encoded
 
 
-def test_migrate_legacy_sequence_handles_empty_or_partial_folder(
+def test_export_debug_snapshot_handles_empty_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _setup_workspace(tmp_path, monkeypatch)
-    seq_id, _folder = _make_sequence_folder(root, number=2)
+    seq_id, folder = _make_sequence_folder(root, number=3)
 
-    result = migrate_legacy_sequence(seq_id)
-    assert result["migrated"] is False
-    assert result["already_migrated"] is False
-
+    assert is_legacy_readonly_folder(folder) is False
     empty_snap = SequenceStore.open_readonly(seq_id).export_debug_snapshot()
     assert empty_snap["exists"] is False
     assert empty_snap["manuscript_revisions"] == []
@@ -801,7 +767,7 @@ def test_writing_sheet_recommended_point_count_and_seed_note_extraction() -> Non
     assert md_notes[1].kind == "complete_sentence"
 
 
-def test_word_finalize_save_and_review_sync_to_sequence_db(
+def test_word_finalize_save_does_not_dual_write_to_sequence_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _setup_workspace(tmp_path, monkeypatch)
@@ -812,7 +778,7 @@ def test_word_finalize_save_and_review_sync_to_sequence_db(
     docx_path.write_bytes(b"PK\x03\x04placeholder")
 
     pack = {
-        "title": "Congestion Pricing Dual Write Test",
+        "title": "Congestion Pricing Legacy Save Test",
         "sections": [
             {
                 "heading": "Introduction",
@@ -835,53 +801,10 @@ def test_word_finalize_save_and_review_sync_to_sequence_db(
     )
     assert res["ok"] is True
 
+    # Single-database cutover: legacy Word save stays isolated and never writes sequence.db.
     store = SequenceStore.open_readonly(seq_id)
-    assert store.exists()
-    latest = store.load_latest_manuscript()
-    assert latest is not None
-    assert latest.title == "Congestion Pricing Dual Write Test"
-    assert latest.revision == 1
-    assert len(latest.sections) == 1
-    # Single-file guarantee holds after live dual-write too.
-    assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
-
-    # Saving identical content again does not create duplicate revisions.
-    _finalize_word_save(
-        seq_id,
-        pack,
-        report,
-        stage="10",
-        identity="pack-digest-1",
-        target=docx_path,
-        digest="draft-digest-1",
-        payload={"essay_id": seq_id, "pack": pack, "format": "docx"},
-        body={},
-    )
-    assert len(store.list_manuscript_revisions()) == 1
-
-    # Independent review verdict sync seals the latest ManuscriptIR ir_sha256.
-    _sync_review_verdict_to_sequence_db(
-        essay_id=seq_id,
-        stage="9",
-        verdict="PASS",
-        opened={"opened": True, "text": "Peak traffic dropped after congestion pricing started."},
-        top_band={
-            "rows": [
-                {
-                    "criterion": "Critical analysis",
-                    "weight_percent": 40.0,
-                    "top_band": "Clear synthesis of empirical evidence.",
-                }
-            ]
-        },
-    )
-    verdict = store.load_passing_verdict_for(latest.ir_sha256)
-    assert verdict is not None
-    assert verdict.passed is True
-    assert verdict.ir_sha256 == latest.ir_sha256
-    assert len(verdict.rubric_rows) == 1
-    assert verdict.rubric_rows[0].criterion == "Critical analysis"
-    assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
+    assert not store.exists()
+    assert not (folder / SEQUENCE_DB_NAME).exists()
 
 
 def test_unified_gates_table_shape_references_heading_and_empty_locked_heading() -> None:

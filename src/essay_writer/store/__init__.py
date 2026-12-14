@@ -7,7 +7,7 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
     WritingSheetStatus,
-    migrate_legacy_sequence,
+    is_legacy_readonly_folder,
     sequence_db_path,
 )
 
@@ -16,6 +16,6 @@ __all__ = [
     "SEQUENCE_DB_NAME",
     "SequenceStore",
     "WritingSheetStatus",
-    "migrate_legacy_sequence",
+    "is_legacy_readonly_folder",
     "sequence_db_path",
 ]

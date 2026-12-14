@@ -23,7 +23,12 @@ from essay_writer import __version__
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.diagnostics.pack_backup import essay_pack_restore
+from essay_writer.diagnostics.pack_backup import (
+    create_sequence_backup,
+    list_sequence_backups,
+    restore_sequence_backup,
+    verify_sequence_backup,
+)
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -89,20 +94,28 @@ from essay_writer.research.search import essay_dig
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    migrate_legacy_sequence,
+    is_legacy_readonly_folder,
 )
 from essay_writer.word.writing_sheet import (
-    WRITING_SHEET_OUTLINE_NAME,
-    essay_writing_sheet,
+    create_writing_sheet_docx,
     extract_student_seed_notes,
+    read_writing_sheet_docx,
 )
-from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write
+from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.intake import essay_intake as legacy_essay_intake
 from essay_writer.workspace.paths import (
+    ESSAY_ID,
     SETUP_DIRNAME,
+    confine,
+    essay_dir,
+    essay_id_error,
+    is_archived,
     module_code,
     sequence_dir,
+    sequence_numbers,
+    unassigned_dir,
     work_dir,
     workspace_root,
 )
@@ -110,7 +123,6 @@ from essay_writer.workspace.projects import (
     essay_project_archive,
     essay_project_delete,
     essay_project_unarchive,
-    essay_projects,
     essay_sequence_new,
 )
 from essay_writer.workspace.sequence_handoff import essay_handoff
@@ -195,6 +207,11 @@ _DEFAULT_ERROR_SUMMARY: Final[str] = "That step could not be completed right now
 _DEFAULT_ERROR_NEXT_STEP: Final[str] = (
     "Review the message above and try that step again, or ask to pack a support zip."
 )
+_PRE_UPDATE_FORMAT_NOTICE: Final[str] = (
+    "Heads-up before updating: please finish any in-progress older-format essays (or save your "
+    "Word drafts) first, because new essays use the new single-database format and older essay "
+    "folders remain safely untouched as read-only."
+)
 _LEGACY_FINGERPRINT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"[^.!?\n]*previewFingerprint[^.!?\n]*[.!?]?",
     re.IGNORECASE,
@@ -252,6 +269,10 @@ def _default_next_step_for_code(error_code: str | None) -> str:
         "io-error": "Check that the file is not locked in another app and folder permissions allow saving, then try again.",
         "tx-stale": "Generate a fresh preview against the latest draft before confirming.",
         "tx-missing": "Create a new preview first, then confirm or discard it.",
+        "legacy-format-readonly": (
+            "You can finish editing your existing Word drafts directly in Microsoft Word, or start "
+            "a fresh essay in the new format using those same brief and PDF files."
+        ),
     }
     if error_code and error_code in mapping:
         return mapping[error_code]
@@ -437,6 +458,262 @@ def _store_for(essay_id: str, args: Mapping[str, Any], *, read_only: bool = Fals
     return SequenceStore(essay_id, db_path=db_path)
 
 
+def _legacy_readonly_refusal(
+    tool: str,
+    action: str,
+    essay_id: str | None,
+    args: Mapping[str, Any],
+    *,
+    extra_ids: Sequence[str | None] = (),
+    check_module_versions: str | None = None,
+) -> types.CallToolResult | None:
+    """Refuse vNext operations on pre-update legacy folders without mutating a single file."""
+    matched_label: str | None = None
+    db_path = _optional_db_path(args)
+    if db_path is not None and is_legacy_readonly_folder(db_path.parent):
+        matched_label = essay_id or db_path.parent.name
+
+    if matched_label is None:
+        for candidate_id in (essay_id, *extra_ids):
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                continue
+            cleaned = candidate_id.strip()
+            try:
+                folder = work_dir(cleaned)
+            except ValueError:
+                continue
+            if is_legacy_readonly_folder(folder):
+                matched_label = cleaned
+                break
+
+    if (
+        matched_label is None
+        and isinstance(check_module_versions, str)
+        and check_module_versions.strip()
+    ):
+        mod = check_module_versions.strip()
+        if essay_id_error(mod) is None:
+            if is_legacy_readonly_folder(essay_dir(mod)):
+                matched_label = mod
+            else:
+                for num in sequence_numbers(mod):
+                    seq_folder = sequence_dir(mod, num)
+                    if is_legacy_readonly_folder(seq_folder):
+                        matched_label = f"{mod}-{num}"
+                        break
+
+    if matched_label is None:
+        return None
+    return _make_result(
+        tool=tool,
+        action=action,
+        ok=False,
+        error_code="legacy-format-readonly",
+        essay_id=essay_id or matched_label,
+        summary=(
+            f"{matched_label} was created in a previous version of Essay Writer and is kept read-only "
+            "so nothing in it is altered. Your PDFs and Word drafts remain safely untouched in its folder."
+        ),
+        next_step=(
+            "You can finish editing those Word drafts directly in Microsoft Word, or start a fresh "
+            "essay in the new format using the same brief and PDF files."
+        ),
+        data={
+            "read_only": True,
+            "format": "previous_version_readonly",
+            "status_label": "Previous version (read-only)",
+        },
+    )
+
+
+def _discover_projects(
+    *,
+    view: str = "continue",
+    module: str | None = None,
+) -> list[dict[str, Any]]:
+    """Discover both current single-database essays and read-only pre-update legacy folders."""
+    essay_root = workspace_root() / SETUP_DIRNAME
+    if essay_root.is_symlink() or not essay_root.is_dir():
+        return []
+
+    want_archived = view == "unarchive"
+    projects: list[dict[str, Any]] = []
+    for mod_dir in sorted(essay_root.iterdir(), key=lambda p: p.name):
+        if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
+            continue
+        if module and mod_dir.name != module:
+            continue
+        archived = is_archived(mod_dir.name, folder=mod_dir)
+        if view != "all" and archived != want_archived:
+            continue
+
+        versions_dir = mod_dir / "versions"
+        if versions_dir.is_dir() and not versions_dir.is_symlink():
+            numbered = [
+                child
+                for child in versions_dir.iterdir()
+                if not child.is_symlink()
+                and child.is_dir()
+                and child.name.isdigit()
+                and int(child.name) >= 1
+            ]
+            numbered.sort(key=lambda p: int(p.name))
+            for child in numbered:
+                seq_id = f"{mod_dir.name}-{int(child.name)}"
+                db_file = child / SEQUENCE_DB_NAME
+                if db_file.is_file() and not db_file.is_symlink():
+                    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
+                    phase = compute_phase(ro_store).value
+                    contract = ro_store.load_contract()
+                    ms = ro_store.load_latest_manuscript()
+                    title = ""
+                    if ms is not None and ms.title.strip():
+                        title = ms.title.strip()
+                    elif contract is not None and contract.question.strip():
+                        title = contract.question.strip()
+                    projects.append(
+                        {
+                            "essay_id": seq_id,
+                            "module": mod_dir.name,
+                            "format": "current",
+                            "status_label": "Current",
+                            "read_only": False,
+                            "phase": phase,
+                            "title": title,
+                        }
+                    )
+                elif is_legacy_readonly_folder(child):
+                    projects.append(
+                        {
+                            "essay_id": seq_id,
+                            "module": mod_dir.name,
+                            "format": "previous_version_readonly",
+                            "status_label": "Previous version (read-only)",
+                            "read_only": True,
+                            "phase": None,
+                            "title": "",
+                        }
+                    )
+
+        if is_legacy_readonly_folder(mod_dir):
+            projects.append(
+                {
+                    "essay_id": mod_dir.name,
+                    "module": mod_dir.name,
+                    "format": "previous_version_readonly",
+                    "status_label": "Previous version (read-only)",
+                    "read_only": True,
+                    "phase": None,
+                    "title": "",
+                }
+            )
+
+    return projects
+
+
+def _refuse_symlink_chain(path: Path, stop_at: Path) -> None:
+    """Reject symlinks on ``path`` or any intermediate parent down to ``stop_at``."""
+    cur = path
+    while True:
+        if cur.is_symlink():
+            raise OSError(f"{cur.name} cannot be a symlink.")
+        if cur == stop_at or cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def _upload_file_to_vnext_folder(
+    seq_id: str,
+    args: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
+    db_path = _optional_db_path(args)
+    dest_root = db_path.parent if db_path is not None else work_dir(seq_id)
+    if dest_root.is_symlink():
+        raise OSError("The essay folder cannot be a symlink.")
+    refuse_repo_write(dest_root)
+
+    source_raw = _optional_str(args, "source_path") or _optional_str(args, "file_path")
+    name = _optional_str(args, "name")
+    if not source_raw and not name:
+        raise ValueError("Please provide the file name or source path to add.")
+
+    src: Path
+    if source_raw:
+        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+            raise ValueError("That file path is not valid.")
+        raw_path = Path(source_raw).expanduser()
+        if raw_path.is_absolute():
+            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+                raise ValueError("File paths cannot climb out of their folder.")
+            src = raw_path
+        else:
+            loose_cand = confine(unassigned_dir(), source_raw)
+            src = (
+                loose_cand
+                if loose_cand.exists() or loose_cand.is_symlink()
+                else confine(workspace_root(), source_raw)
+            )
+    elif name is not None:
+        loose_root = unassigned_dir()
+        if loose_root.is_symlink():
+            raise OSError("The loose uploads folder cannot be a symlink.")
+        src = confine(loose_root, name)
+        _refuse_symlink_chain(src, loose_root)
+    else:
+        raise ValueError("Please provide the file name or source path to add.")
+
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    if not src.is_file():
+        raise FileNotFoundError(src)
+
+    target_rel = name if name else src.name
+    dest_root.mkdir(parents=True, exist_ok=True)
+    target = confine(dest_root, target_rel)
+    _refuse_symlink_chain(target, dest_root)
+    if target.name == SEQUENCE_DB_NAME:
+        raise ValueError("Cannot overwrite the internal essay database file directly.")
+    refuse_repo_write(target)
+
+    raw_bytes = src.read_bytes()
+    replace_bytes(target, raw_bytes)
+
+    store = _store_for(seq_id, args)
+    if store.exists():
+        store.append_provenance(
+            "file_uploaded",
+            actor="student",
+            summary=f"Added {target.name} to {seq_id}",
+            details={
+                "filename": target.name,
+                "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
+                "size_bytes": len(raw_bytes),
+            },
+        )
+    return {
+        "filename": target.name,
+        "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
+        "path": str(target),
+        "size_bytes": len(raw_bytes),
+        "sha256": file_sha256(target),
+    }
+
+
+def _list_ordinary_folder_files(folder: Path) -> list[str]:
+    """List visible student files inside a vNext essay folder (excluding sequence.db and hidden files)."""
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    found: list[str] = []
+    for item in sorted(folder.iterdir(), key=lambda p: p.name):
+        if item.is_symlink() or not item.is_file():
+            continue
+        if item.name.startswith(".") or item.name == SEQUENCE_DB_NAME:
+            continue
+        found.append(item.name)
+    return found
+
+
 def _coerce_bool(value: Any, *, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value
@@ -598,80 +875,89 @@ def _handle_project(
 
     if action == "list":
         view = _optional_str(args, "view") or "continue"
+        if view not in {"continue", "archive", "delete", "unarchive", "all"}:
+            return _make_result(
+                tool="essay_project",
+                action=action,
+                ok=False,
+                error_code="invalid-mode",
+                summary="Choose list view 'continue', 'archive', 'delete', 'unarchive', or 'all'.",
+                essay_id=essay_id,
+            )
         module = _optional_str(args, "module")
-        res = essay_projects(view=view, module=module)
-        ok = res.get("ok") is True
-        summary = _legacy_summary(res, "Listed your essay projects.", "Could not list projects.")
+        projects = _discover_projects(view=view, module=module)
+        current_count = sum(1 for item in projects if not item.get("read_only"))
+        legacy_count = sum(1 for item in projects if item.get("read_only"))
+        if not projects:
+            summary = "No essay projects found yet. Tell me your module code to start a new essay."
+        elif legacy_count > 0 and current_count > 0:
+            summary = (
+                f"Found {len(projects)} essay project(s): {current_count} current and "
+                f"{legacy_count} from a previous version (kept read-only)."
+            )
+        elif legacy_count > 0:
+            summary = (
+                f"Found {legacy_count} essay project(s) from a previous version (kept read-only)."
+            )
+        else:
+            summary = f"Found {current_count} essay project(s)."
         return _make_result(
             tool="essay_project",
             action=action,
-            ok=ok,
+            ok=True,
             summary=summary,
-            next_step=_legacy_next_step(
-                res, "Try listing projects again or check your workspace setup."
-            ),
             essay_id=essay_id,
-            data={"result": res},
-            extra={"projects": res.get("projects", [])},
+            data={"projects": projects, "view": view},
+            extra={"projects": projects},
         )
 
     if action == "create":
         module_arg = _require_str(args, "module", "a module code (for example URB7010)")
-        direct = _coerce_bool(args.get("direct"), default=False)
-        if direct:
-            number = args.get("number")
-            seq_num = int(number) if isinstance(number, int) and number >= 1 else 1
-            seq_id = f"{module_arg}-{seq_num}"
-            folder = sequence_dir(module_arg, seq_num)
-            refuse_repo_write(folder)
-            folder.mkdir(parents=True, exist_ok=True)
-            store = _store_for(seq_id, args)
-            store.initialize()
-            phase = compute_phase(store).value
-            return _make_result(
-                tool="essay_project",
-                action=action,
-                ok=True,
-                summary=f"Created essay {seq_id}. Next, share your assignment brief so we can set the plan.",
-                essay_id=seq_id,
-                phase=phase,
-                data={"essay_id": seq_id, "folder": str(folder)},
-            )
-        res = _run_legacy_action(
-            lambda step, fp: essay_sequence_new(
-                module=module_arg,
-                step=step,
-                previewFingerprint=fp,
-            ),
-            requested_step=_optional_str(args, "step"),
-            preview_fingerprint=_optional_str(args, "previewFingerprint"),
-        )
-        ok = res.get("ok") is True
-        created_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id")
-        if ok and res.get("wrote") is True and created_id:
-            _store_for(created_id, args).initialize()
-        summary = _legacy_summary(
-            res,
-            f"Created essay {created_id or module_arg}.",
-            "Could not create that essay.",
-        )
+        mod_err = essay_id_error(module_arg)
+        if mod_err:
+            raise ValueError(mod_err)
+        if is_archived(module_arg):
+            raise ValueError(f"{module_arg} is archived. Unarchive it before creating a new essay.")
+        number = args.get("number")
+        if isinstance(number, int) and not isinstance(number, bool) and number >= 1:
+            seq_num = number
+        else:
+            existing_nums = sequence_numbers(module_arg)
+            seq_num = (max(existing_nums) + 1) if existing_nums else 1
+        seq_id = f"{module_arg}-{seq_num}"
+        folder = sequence_dir(module_arg, seq_num)
+        refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
+        if refused is not None:
+            return refused
+        mod_dir = essay_dir(module_arg)
+        if mod_dir.is_symlink() or folder.parent.is_symlink() or folder.is_symlink():
+            raise OSError("Essay project folders cannot be symlinks.")
+        refuse_repo_write(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        store = _store_for(seq_id, args)
+        store.initialize()
+        phase = compute_phase(store).value
         return _make_result(
             tool="essay_project",
             action=action,
-            ok=ok,
-            summary=summary,
-            next_step=_legacy_next_step(
-                res, "Check the module code and try creating the essay again."
-            ),
-            essay_id=created_id,
-            data={"result": res},
+            ok=True,
+            summary=f"Created essay {seq_id}. Next, share your assignment brief so we can set the plan.",
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "essay_id": seq_id,
+                "folder": str(folder),
+                "format": "current",
+                "read_only": False,
+            },
         )
 
     if action == "resume":
         seq_id = _require_str(args, "essay_id", "an essay ID")
-        store = _store_for(seq_id, args)
-        if not store.exists():
-            migrate_legacy_sequence(seq_id, db_path=_optional_db_path(args))
+        refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
+        if refused is not None:
+            return refused
+        store = _store_for(seq_id, args, read_only=True)
         snapshot = resume_status(store)
         return _make_result(
             tool="essay_project",
@@ -696,6 +982,18 @@ def _handle_project(
     if action == "clone":
         clone_module = _require_str(args, "module", "a module code")
         parent = _optional_str(args, "parent")
+        norm_parent = (
+            f"{clone_module}-{parent}" if parent is not None and parent.isdigit() else parent
+        )
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            essay_id or norm_parent,
+            args,
+            extra_ids=(norm_parent, clone_module),
+        )
+        if refused is not None:
+            return refused
         start_stage = _optional_str(args, "start_stage")
         res = _run_legacy_action(
             lambda step, fp: essay_sequence_new(
@@ -772,6 +1070,20 @@ def _handle_project(
         local_paths = args.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = _optional_str(args, "version")
+        norm_version = (
+            f"{delete_module}-{version}" if version is not None and version.isdigit() else version
+        )
+        target_seq_id = essay_id or norm_version
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            target_seq_id,
+            args,
+            extra_ids=(norm_version, delete_module),
+            check_module_versions=None if target_seq_id else delete_module,
+        )
+        if refused is not None:
+            return refused
         requested_step = _optional_str(args, "step")
         confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
 
@@ -866,6 +1178,9 @@ def _handle_project(
         )
 
     if action in {"export", "import"}:
+        refused = _legacy_readonly_refusal("essay_project", action, essay_id, args)
+        if refused is not None:
+            return refused
         archive_path = _optional_str(args, "archive_path")
         res = _run_legacy_action(
             lambda step, _fp: essay_handoff(
@@ -988,11 +1303,15 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
 def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
     action = _require_str(args, "action")
     essay_id = _optional_str(args, "essay_id")
+    refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
+    if refused is not None:
+        return refused
 
     if action == "read_brief":
         seq_id = _require_str(args, "essay_id", "an essay ID")
         files_res = essay_originals(essay_id=seq_id, action="list")
         store = _store_for(seq_id, args, read_only=True)
+        folder_files = _list_ordinary_folder_files(store.db_path.parent)
         saved_contract = store.load_contract() if store.exists() else None
         phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
         if saved_contract is not None:
@@ -1002,7 +1321,8 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
             )
         else:
             raw_files = files_res.get("files") if isinstance(files_res, Mapping) else None
-            file_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
+            legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
+            file_count = legacy_count + len(folder_files)
             summary = (
                 f"Checked uploaded materials for {seq_id} ({file_count} file(s) found). "
                 "Save your assignment details when ready."
@@ -1016,6 +1336,7 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
             phase=phase,
             data={
                 "files": files_res,
+                "folder_files": folder_files,
                 "contract": saved_contract.to_dict() if saved_contract is not None else None,
             },
         )
@@ -1139,6 +1460,19 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
         )
 
     if action == "upload_file":
+        if essay_id:
+            uploaded = _upload_file_to_vnext_folder(essay_id, args)
+            ro_store = _store_for(essay_id, args, read_only=True)
+            phase = compute_phase(ro_store).value if ro_store.exists() else "INGEST_CONTRACT"
+            return _make_result(
+                tool="essay_intake",
+                action=action,
+                ok=True,
+                summary=f"Added {uploaded['filename']} to {essay_id}.",
+                essay_id=essay_id,
+                phase=phase,
+                data={"uploaded": uploaded},
+            )
         name = _require_str(args, "name", "the file name to add")
         module = _optional_str(args, "module")
         create_flag = _coerce_bool(args.get("create"), default=False)
@@ -1245,6 +1579,9 @@ def _handle_research(
 ) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
+    refused = _legacy_readonly_refusal("essay_research", action, seq_id, args)
+    if refused is not None:
+        return refused
 
     if action == "search":
         query = _require_str(args, "query", "a search query")
@@ -1658,20 +1995,42 @@ def _execute_confirmed_payload(
         return {"result": del_res}
     if kind == "restore_backup":
         snapshot_id = str(payload["snapshot"])
-        restore_res = _run_legacy_action(
-            lambda step, _fp: essay_pack_restore(
-                essay_id=store.essay_id,
-                snapshot=snapshot_id,
-                step=step,
-            ),
-            requested_step="save",
+        expected_sha = (
+            str(payload["sequence_db_sha256"])
+            if isinstance(payload.get("sequence_db_sha256"), str)
+            and payload["sequence_db_sha256"].strip()
+            else None
         )
-        if restore_res.get("ok") is not True:
-            raise ValueError(
-                _legacy_summary(restore_res, "", "Could not restore that backup snapshot.")
-            )
+        raw_db_override = payload.get("db_path")
+        db_override = (
+            Path(raw_db_override)
+            if isinstance(raw_db_override, str) and raw_db_override.strip()
+            else None
+        )
+        restore_res = restore_sequence_backup(
+            store.essay_id,
+            snapshot_id,
+            db_path=db_override,
+            expected_sha256=expected_sha,
+        )
         return {"result": restore_res}
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
+
+
+def _default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
+    """Derive sensible section headings from saved contract/claim graph when omitted."""
+    contract = store.load_contract() if store.exists() else None
+    claim_graph = store.load_claim_graph() if store.exists() else None
+    if contract is not None and contract.required_headings:
+        return [{"heading": h} for h in contract.required_headings]
+    if claim_graph is not None and claim_graph.nodes:
+        seen_ids = list(dict.fromkeys(node.section_id for node in claim_graph.nodes))
+        return [{"heading": sid.replace("-", " ").replace("_", " ").title()} for sid in seen_ids]
+    return [
+        {"heading": "Introduction"},
+        {"heading": "Main Argument"},
+        {"heading": "Conclusion"},
+    ]
 
 
 def _handle_draft(
@@ -1681,6 +2040,9 @@ def _handle_draft(
 ) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
+    refused = _legacy_readonly_refusal("essay_draft", action, seq_id, args)
+    if refused is not None:
+        return refused
     store = _store_for(seq_id, args)
 
     if action == "writing_sheet_create":
@@ -1690,49 +2052,47 @@ def _handle_draft(
             word_target = contract.word_band.target_words
         rec_points = (
             recommended_writing_sheet_points(int(word_target))
-            if isinstance(word_target, int) and word_target > 0
+            if isinstance(word_target, int)
+            and not isinstance(word_target, bool)
+            and word_target > 0
             else None
         )
         title_arg = _optional_str(args, "title") or (
-            contract.question if contract is not None else None
+            contract.question if contract is not None else seq_id
         )
-        sections_arg = args.get("sections") if isinstance(args.get("sections"), list) else None
+        raw_sections = args.get("sections")
+        sections_arg = (
+            raw_sections
+            if isinstance(raw_sections, list)
+            else _default_writing_sheet_sections(store)
+        )
         wt_arg = word_target if isinstance(word_target, (int, str)) else None
         voice_hint = _optional_str(args, "voice_hint")
-        res = _run_legacy_action(
-            lambda step, fp: essay_writing_sheet(
-                essay_id=seq_id,
-                action="create",
-                step=step,
-                title=title_arg,
-                sections=sections_arg,
-                word_target=wt_arg,
-                voice_hint=voice_hint,
-                previewFingerprint=fp,
-            ),
-            requested_step=_optional_str(args, "step"),
-            preview_fingerprint=_optional_str(args, "previewFingerprint"),
+        db_override = _optional_db_path(args)
+        created = create_writing_sheet_docx(
+            seq_id,
+            title=title_arg,
+            sections=sections_arg,
+            word_target=wt_arg,
+            voice_hint=voice_hint,
+            dest_dir=db_override.parent if db_override is not None else None,
         )
-        ok = res.get("ok") is True
         point_note = (
             f" Aim for about {rec_points} quick rough points." if rec_points is not None else ""
         )
-        summary = _legacy_summary(
-            res,
-            f"Created your 1-page Micro Writing Sheet.{point_note}",
-            "Could not create the writing sheet.",
+        summary = (
+            f"Created your 1-page Micro Writing Sheet ({created['filename']}).{point_note} "
+            "Open it in Microsoft Word, jot a few rough points under each heading, save it, "
+            "and let me know when you are ready to import it."
         )
         return _make_result(
             tool="essay_draft",
             action=action,
-            ok=ok,
+            ok=True,
             summary=summary,
-            next_step=_legacy_next_step(
-                res, "Check the essay sections and try creating the Micro Writing Sheet again."
-            ),
             essay_id=seq_id,
             phase=compute_phase(store).value if store.exists() else None,
-            data={"result": res, "recommended_points": rec_points},
+            data={"result": created, "recommended_points": rec_points},
         )
 
     if action == "writing_sheet_skip":
@@ -1754,82 +2114,21 @@ def _handle_draft(
 
     if action == "writing_sheet_import":
         notes = _parse_seed_notes_from_args(args)
-        legacy_res: dict[str, Any] | None = None
+        extracted_meta: dict[str, Any] | None = None
         if not notes:
             source_path = _optional_str(args, "source_path")
-            legacy_res = _run_legacy_action(
-                lambda step, fp: essay_writing_sheet(
-                    essay_id=seq_id,
-                    action="import",
-                    step=step,
-                    source_path=source_path,
-                    previewFingerprint=fp,
-                ),
-                requested_step=_optional_str(args, "step"),
-                preview_fingerprint=_optional_str(args, "previewFingerprint"),
+            db_override = _optional_db_path(args)
+            chosen_path, extracted, notes = read_writing_sheet_docx(
+                seq_id,
+                source_path=source_path,
+                base_dir=db_override.parent if db_override is not None else None,
             )
-            if legacy_res.get("ok") is not True:
-                return _make_result(
-                    tool="essay_draft",
-                    action=action,
-                    ok=False,
-                    error_code="writing-sheet-import-failed",
-                    summary=_legacy_summary(
-                        legacy_res,
-                        "Imported your writing sheet.",
-                        "Could not read notes from that writing sheet.",
-                    ),
-                    next_step=_legacy_next_step(
-                        legacy_res,
-                        "Save your notes in the Micro Writing Sheet Word file and try importing again, or explicitly skip it.",
-                    ),
-                    essay_id=seq_id,
-                    data={"result": legacy_res},
-                )
-            if legacy_res.get("wrote") is not True:
-                return _make_result(
-                    tool="essay_draft",
-                    action=action,
-                    ok=True,
-                    summary=_legacy_summary(
-                        legacy_res,
-                        "Prepared your writing sheet import preview.",
-                        "Could not preview that writing sheet.",
-                    ),
-                    essay_id=seq_id,
-                    phase=compute_phase(store).value if store.exists() else None,
-                    data={"result": legacy_res},
-                )
-            if _optional_db_path(args) is None and store.exists():
-                loaded_profile = store.load_profile()
-                loaded_ms = store.load_latest_manuscript()
-                if loaded_profile is not None and loaded_ms is not None and loaded_ms.seed_notes:
-                    return _make_result(
-                        tool="essay_draft",
-                        action=action,
-                        ok=True,
-                        summary=(
-                            f"Imported {len(loaded_ms.seed_notes)} writing-sheet point(s) as your live voice anchor. "
-                            "We will keep your wording natural and match this tone across the rest of the essay."
-                        ),
-                        essay_id=seq_id,
-                        phase=compute_phase(store).value,
-                        data={
-                            "imported_count": len(loaded_ms.seed_notes),
-                            "writing_sheet_status": store.get_writing_sheet_status(),
-                            "stylometric_profile": loaded_profile.to_dict(),
-                            "manuscript_revision": loaded_ms.revision,
-                            "ir_sha256": loaded_ms.ir_sha256,
-                            "legacy_result": legacy_res,
-                        },
-                    )
-            outline_file = work_dir(seq_id) / "student-outline" / WRITING_SHEET_OUTLINE_NAME
-            if outline_file.is_file() and not outline_file.is_symlink():
-                notes = extract_student_seed_notes(outline_file.read_text(encoding="utf-8"))
-            if not notes:
-                notes = extract_student_seed_notes(legacy_res)
-            if not notes and isinstance(legacy_res.get("outline"), str):
-                notes = extract_student_seed_notes(str(legacy_res["outline"]))
+            extracted_meta = {
+                "source_file": chosen_path.name,
+                "title": extracted.get("title"),
+                "total_words": extracted.get("total_words", 0),
+                "section_count": len(extracted.get("sections", ())),
+            }
 
         if not notes:
             raise ValueError(
@@ -1859,7 +2158,7 @@ def _handle_draft(
                 "stylometric_profile": profile.to_dict(),
                 "manuscript_revision": saved_ms.revision,
                 "ir_sha256": saved_ms.ir_sha256,
-                "legacy_result": legacy_res,
+                "writing_sheet": extracted_meta,
             },
         )
 
@@ -2091,6 +2390,9 @@ def _handle_compile(
 ) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
+    refused = _legacy_readonly_refusal("essay_compile", action, seq_id, args)
+    if refused is not None:
+        return refused
 
     if action == "preview":
         ro_store = _store_for(seq_id, args, read_only=True)
@@ -2433,9 +2735,14 @@ def _handle_system(
         if mode == "check":
             res = check_update()
             ok = res.get("ok") is True
+            data_out: dict[str, Any] = {"update": res}
             if ok and res.get("update_available") is True:
                 latest = res.get("latest") or "a newer version"
-                summary = f"Update available: {latest}. Ask me to apply the update whenever you are ready."
+                summary = (
+                    f"Update available: {latest}. {_PRE_UPDATE_FORMAT_NOTICE} "
+                    "Ask me to apply the update whenever you are ready."
+                )
+                data_out["pre_update_notice"] = _PRE_UPDATE_FORMAT_NOTICE
             elif ok:
                 summary = f"You are already on the latest version ({__version__})."
             else:
@@ -2445,7 +2752,7 @@ def _handle_system(
                 action=action,
                 ok=ok,
                 summary=summary,
-                data={"update": res},
+                data=data_out,
             )
         if mode == "apply":
             if not _coerce_bool(args.get("confirm"), default=False):
@@ -2455,10 +2762,14 @@ def _handle_system(
                     action=action,
                     ok=True,
                     summary=(
-                        "Ready to install the update. Confirm explicitly to apply it "
-                        "(your saved essays and settings stay untouched)."
+                        f"Ready to install the update. {_PRE_UPDATE_FORMAT_NOTICE} "
+                        "Confirm explicitly to apply it (your saved essays and settings stay untouched)."
                     ),
-                    data={"needs_confirmation": True, "check": preview},
+                    data={
+                        "needs_confirmation": True,
+                        "check": preview,
+                        "pre_update_notice": _PRE_UPDATE_FORMAT_NOTICE,
+                    },
                 )
             res = apply_update(
                 force=_coerce_bool(args.get("force"), default=False),
@@ -2487,85 +2798,69 @@ def _handle_system(
 
     if action == "backups":
         seq_id = _require_str(args, "essay_id", "an essay ID")
+        refused = _legacy_readonly_refusal("essay_system", action, seq_id, args)
+        if refused is not None:
+            return refused
+        db_override = _optional_db_path(args)
         mode = _optional_str(args, "mode") or "list"
+        if mode == "create":
+            reason = _optional_str(args, "reason") or "manual"
+            created = create_sequence_backup(seq_id, db_path=db_override, reason=reason)
+            return _make_result(
+                tool="essay_system",
+                action=action,
+                ok=True,
+                summary=f"Saved backup snapshot {created['snapshot_id']} for {seq_id}.",
+                essay_id=seq_id,
+                data=created,
+            )
         if mode == "list":
-            res = essay_pack_restore(essay_id=seq_id, snapshot=None, step="preview")
-            ok = res.get("ok") is True
-            snaps = res.get("snapshots") if isinstance(res.get("snapshots"), list) else []
+            snaps = list_sequence_backups(seq_id, db_path=db_override)
             summary = (
                 f"Found {len(snaps)} saved backup snapshot(s) for {seq_id}."
-                if ok and snaps
-                else (
-                    f"No backup snapshots are saved yet for {seq_id}."
-                    if ok
-                    else _legacy_summary(res, "", "Could not check backups.")
-                )
+                if snaps
+                else f"No backup snapshots are saved yet for {seq_id}."
             )
             return _make_result(
                 tool="essay_system",
                 action=action,
-                ok=ok,
+                ok=True,
                 summary=summary,
                 essay_id=seq_id,
-                data={"result": res, "snapshots": snaps},
+                data={"snapshots": snaps},
             )
         if mode == "restore":
             snapshot_id = _require_str(args, "snapshot", "the backup snapshot name to restore")
             requested_step = _optional_str(args, "step")
             confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
             if confirmed:
-                res = _run_legacy_action(
-                    lambda step, _fp: essay_pack_restore(
-                        essay_id=seq_id,
-                        snapshot=snapshot_id,
-                        step=step,
-                    ),
-                    requested_step="save",
-                )
-                ok = res.get("ok") is True
+                restored = restore_sequence_backup(seq_id, snapshot_id, db_path=db_override)
                 return _make_result(
                     tool="essay_system",
                     action=action,
-                    ok=ok,
-                    summary=_legacy_summary(
-                        res,
-                        f"Restored backup snapshot {snapshot_id} for {seq_id}.",
-                        "Could not restore that backup snapshot.",
-                    ),
-                    next_step=_legacy_next_step(
-                        res, "List available backups and choose a valid snapshot to restore."
-                    ),
+                    ok=True,
+                    summary=f"Restored backup snapshot {snapshot_id} for {seq_id}.",
                     essay_id=seq_id,
-                    data={"result": res},
+                    data={"result": restored},
                 )
 
-            preview = essay_pack_restore(essay_id=seq_id, snapshot=snapshot_id, step="preview")
-            if preview.get("ok") is not True:
-                return _make_result(
-                    tool="essay_system",
-                    action=action,
-                    ok=False,
-                    error_code="restore-preview-failed",
-                    summary=_legacy_summary(preview, "", "Could not prepare that backup restore."),
-                    next_step=_legacy_next_step(
-                        preview, "List available backups and pick a healthy snapshot."
-                    ),
-                    essay_id=seq_id,
-                    data={"result": preview},
-                )
-
+            verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
             store = _store_for(seq_id, args)
-            diff_preview = _legacy_summary(
-                preview,
-                f"Restore snapshot {snapshot_id} for {seq_id}",
-                "Could not prepare that backup restore.",
+            diff_preview = (
+                f"Restore verified backup snapshot {snapshot_id} for {seq_id} "
+                f"({verified['size_bytes']} bytes)."
             )
             pending = stage_pending_action(
                 store,
                 action="restore_backup",
                 summary=f"Restore backup snapshot {snapshot_id} for {seq_id}",
                 diff_preview=diff_preview,
-                payload={"kind": "restore_backup", "snapshot": snapshot_id},
+                payload={
+                    "kind": "restore_backup",
+                    "snapshot": snapshot_id,
+                    "sequence_db_sha256": verified["sequence_db_sha256"],
+                    "db_path": str(db_override) if db_override is not None else None,
+                },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
             return _make_result(
@@ -2584,7 +2879,7 @@ def _handle_system(
             action=action,
             ok=False,
             error_code="invalid-mode",
-            summary="Choose backups mode 'list' or 'restore'.",
+            summary="Choose backups mode 'create', 'list', or 'restore'.",
             essay_id=seq_id,
         )
 
@@ -2682,6 +2977,9 @@ def _handle_system(
 def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
+    refused = _legacy_readonly_refusal("essay_review", action, seq_id, args)
+    if refused is not None:
+        return refused
     db_path = _optional_db_path(args)
     wc_ack = args.get("word_count_acknowledged")
     wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
@@ -2889,6 +3187,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "mode": {"type": "string"},
                 "save_global": {"type": "boolean"},
                 "name": {"type": "string"},
+                "source_path": {"type": "string"},
+                "file_path": {"type": "string"},
                 "module": {"type": "string"},
                 "step": {"type": "string"},
                 "create": {"type": "boolean"},
@@ -3029,7 +3329,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         title="Essay System",
         description=(
             "Zero-terminal maintenance in plain chat: check health, run setup, check or apply "
-            "updates, list or restore backups, pack a privacy-scrubbed support zip, and copy "
+            "updates, create/list/restore backups, pack a privacy-scrubbed support zip, and copy "
             "finished Word deliverables to Documents."
         ),
         input_schema={

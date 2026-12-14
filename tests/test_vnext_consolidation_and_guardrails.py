@@ -5,9 +5,11 @@ Covers:
    calls ``store.save_manuscript(...)`` starting from an existing revision (actively pruning
    ``pending_tx`` before ``consume_pending_tx()`` runs).
 2. Explicit POSIX ``0o600`` permission assertion on ``essay_system(action="support_bundle")``.
-3. Legacy ``essay_writing_sheet(action="import", step="save")`` persistence of typed
-   ``StudentSeedNote``s and blended live Voice Anchor into ``sequence.db`` with zero
-   WAL/SHM/journal sidecars, plus shared parity with vNext ``essay_draft(action="writing_sheet_import")``.
+3. Single-database cutover for writing sheets: legacy ``essay_writing_sheet`` stays
+   isolated from ``sequence.db``, while vNext ``essay_draft(action="writing_sheet_create")``
+   and ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
+   and blended live Voice Anchors exclusively into ``sequence.db`` with zero legacy
+   ``state.json``/``draft.json``/``.drafts/`` and zero WAL/SHM/journal sidecars.
 4. ``diagnostics/health.py`` and ``diagnostics/pack_backup.py`` awareness and safe restore
    of ``sequence.db``.
 """
@@ -251,15 +253,15 @@ def test_essay_system_support_bundle_writes_0600_zip(
 
 
 # ---------------------------------------------------------------------------
-# 3. Legacy writing_sheet import -> sequence.db persistence & Voice Anchor blend
+# 3. Single-database cutover for writing-sheet import & Voice Anchor blend
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_writing_sheet_import_persists_seed_notes_and_voice_anchor_to_sequence_db(
+def test_legacy_writing_sheet_import_does_not_create_or_mutate_sequence_db(
     workspace: Path,
 ) -> None:
-    """essay_writing_sheet(action='import', step='save') persists StudentSeedNotes and
-    calibrates the live Voice Anchor in sequence.db with zero WAL/SHM/journal sidecars."""
+    """Legacy essay_writing_sheet(action='import', step='save') stays isolated and never
+    creates or mutates sequence.db."""
     seq_id = open_sequence()
     _create_and_fill_writing_sheet(
         seq_id,
@@ -274,7 +276,6 @@ def test_legacy_writing_sheet_import_persists_seed_notes_and_voice_anchor_to_seq
     preview = essay_writing_sheet(essay_id=seq_id, action="import", step="preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
-    # Preview must NOT create sequence.db or mutate it.
     assert not SequenceStore(seq_id).exists()
 
     saved = essay_writing_sheet(
@@ -286,83 +287,16 @@ def test_legacy_writing_sheet_import_persists_seed_notes_and_voice_anchor_to_seq
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["seed_note_count"] == 2
-
-    store = SequenceStore(seq_id)
-    assert store.exists()
-    profile = store.load_profile()
-    assert profile is not None
-    assert profile.mode == "writing_sheet"
-
-    manuscript = store.load_latest_manuscript()
-    assert manuscript is not None
-    assert len(manuscript.seed_notes) == 2
-    assert manuscript.seed_notes[0].kind == "bullet"
-    assert manuscript.seed_notes[0].citation_ids == ("S1",)
-    assert manuscript.seed_notes[1].citation_ids == ("S2",)
-
-    events = store.list_provenance()
-    assert any(ev["event_type"] == "writing_sheet_imported" for ev in events)
-    assert _sidecar_files(work_dir(seq_id)) == []
+    assert not SequenceStore(seq_id).exists()
+    assert not (work_dir(seq_id) / SEQUENCE_DB_NAME).exists()
 
 
-def test_legacy_writing_sheet_import_blends_saved_global_voice_profile(
+def test_vnext_writing_sheet_import_persists_seed_notes_and_blends_saved_voice_profile(
     workspace: Path, tmp_path: Path
 ) -> None:
-    """When a past essay voice profile is saved in voice-profile.json, legacy writing-sheet
-    import blends it with the imported rough notes into a mode='combined' Voice Anchor."""
-    sample_doc = _make_past_sample_docx(tmp_path / "past-sample.docx")
-    vp_prev = essay_voice_profile(
-        action="save",
-        step="preview",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
-    )
-    assert vp_prev["ok"] is True, vp_prev
-    vp_saved = essay_voice_profile(
-        action="save",
-        step="save",
-        mode="sample",
-        sample_paths=[str(sample_doc)],
-        previewFingerprint=vp_prev["previewFingerprint"],
-    )
-    assert vp_saved["ok"] is True, vp_saved
-
-    seq_id = open_sequence()
-    _create_and_fill_writing_sheet(
-        seq_id,
-        {
-            "Introduction": ["Road charges lower peak car queues across central zones [@S1]."],
-            "Equity Analysis": [
-                "Outer-ring workers face higher travel costs unless toll funds expand bus routes [@S2]."
-            ],
-        },
-    )
-
-    imp_prev = essay_writing_sheet(essay_id=seq_id, action="import", step="preview")
-    assert imp_prev["ok"] is True, imp_prev
-    imp_saved = essay_writing_sheet(
-        essay_id=seq_id,
-        action="import",
-        step="save",
-        previewFingerprint=imp_prev["previewFingerprint"],
-    )
-    assert imp_saved["ok"] is True, imp_saved
-
-    store = SequenceStore(seq_id)
-    blended = store.load_profile()
-    assert blended is not None
-    assert blended.mode == "combined"
-    manuscript = store.load_latest_manuscript()
-    assert manuscript is not None
-    assert len(manuscript.seed_notes) == 2
-    assert _sidecar_files(work_dir(seq_id)) == []
-
-
-def test_vnext_writing_sheet_import_shares_single_write_and_voice_blend_with_legacy(
-    workspace: Path, tmp_path: Path
-) -> None:
-    """essay_draft(action='writing_sheet_import') over a .docx file does not double-write
-    revisions and produces the exact same blended Voice Anchor as legacy import."""
+    """vNext essay_draft(action='writing_sheet_import') reads writing-sheet.docx directly,
+    blends any saved global voice profile into mode='combined', writes a single revision into
+    sequence.db, and leaves zero legacy state.json/.drafts/ or SQLite sidecars."""
     sample_doc = _make_past_sample_docx(tmp_path / "past-sample-vnext.docx")
     vp_prev = essay_voice_profile(
         action="save",
@@ -380,34 +314,40 @@ def test_vnext_writing_sheet_import_shares_single_write_and_voice_blend_with_leg
     )
     assert vp_saved["ok"] is True
 
-    seq_id = open_sequence()
-    _create_and_fill_writing_sheet(
-        seq_id,
+    res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "MOD9100"})
+    assert res_create.is_error is False, res_create
+    seq_id = res_create.structured_content["essay_id"]  # type: ignore[index]
+    folder = work_dir(seq_id)
+
+    res_ws_create = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": seq_id,
+            "title": "Urban Congestion Pricing",
+            "word_target": 2000,
+            "sections": [
+                {"heading": "Introduction", "bullets": ["State the problem."]},
+                {"heading": "Equity Analysis", "bullets": ["Weigh commuter impact."]},
+            ],
+        },
+    )
+    assert res_ws_create.is_error is False, res_ws_create
+    ws_path = folder / WRITING_SHEET_NAME
+    assert ws_path.is_file()
+    _fill_writing_sheet(
+        ws_path,
         {
             "Introduction": ["- peak road charges cut inner congestion quickly [@S1]"],
             "Equity Analysis": ["- bus rebates protect low-income outer commuters [@S2]"],
         },
     )
 
-    prev_res = dispatch_writer_tool(
-        "essay_draft",
-        {"action": "writing_sheet_import", "essay_id": seq_id, "step": "preview"},
-    )
-    assert prev_res.is_error is False
-    assert prev_res.structured_content is not None
-    fp = prev_res.structured_content["data"]["result"]["previewFingerprint"]
-    assert not SequenceStore(seq_id).exists()
-
     save_res = dispatch_writer_tool(
         "essay_draft",
-        {
-            "action": "writing_sheet_import",
-            "essay_id": seq_id,
-            "step": "save",
-            "previewFingerprint": fp,
-        },
+        {"action": "writing_sheet_import", "essay_id": seq_id},
     )
-    assert save_res.is_error is False
+    assert save_res.is_error is False, save_res
     assert save_res.structured_content is not None
     data = save_res.structured_content["data"]
     assert data["imported_count"] == 2
@@ -416,7 +356,18 @@ def test_vnext_writing_sheet_import_shares_single_write_and_voice_blend_with_leg
 
     store = SequenceStore(seq_id)
     assert len(store.list_manuscript_revisions()) == 1
-    assert _sidecar_files(work_dir(seq_id)) == []
+    manuscript = store.load_latest_manuscript()
+    assert manuscript is not None
+    assert len(manuscript.seed_notes) == 2
+    assert manuscript.seed_notes[0].kind == "bullet"
+    assert manuscript.seed_notes[0].citation_ids == ("S1",)
+    assert manuscript.seed_notes[1].citation_ids == ("S2",)
+    events = store.list_provenance()
+    assert any(ev["event_type"] == "writing_sheet_imported" for ev in events)
+    assert not (folder / "state.json").exists()
+    assert not (folder / "draft.json").exists()
+    assert not (folder / ".drafts").exists()
+    assert _sidecar_files(folder) == []
 
 
 # ---------------------------------------------------------------------------
