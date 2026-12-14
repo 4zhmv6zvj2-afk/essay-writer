@@ -226,7 +226,9 @@ def test_bug1_strips_preview_fingerprint_from_content_json(
     assert len(res.content) == 2
     assert "previewFingerprint" not in res.content[0].text
     assert "previewFingerprint" not in res.content[1].text
+    assert "previewFingerprint" not in json.dumps(res.structured_content)
     parsed = json.loads(res.content[1].text)
+    assert parsed == res.structured_content
     assert parsed["data"]["result"]["nested"]["hits"][0]["title"] == "Paper A"
 
 
@@ -559,6 +561,76 @@ def test_bug5_open_source_extracts_verified_pdf_refuses_unsafe_paths_and_feeds_s
         {"action": "open_source", "essay_id": essay_id, "locator": "sources/linked.txt"},
     )
     assert res_sym.is_error is True
+    assert "@source" not in res_sym.content[0].text
+    assert "@source" not in res_missing.content[0].text
+    assert "@source" not in res_trav.content[0].text
+
+
+def test_bug5_open_source_refuses_outside_db_path_confinement_escape(
+    workspace: Path, tmp_path: Path
+) -> None:
+    essay_id = _create_vnext_essay("URB8108")
+    _save_basic_contract(essay_id)
+
+    outside_dir = tmp_path / "outside-attacker-dir"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    secret_file = outside_dir / "secret.txt"
+    secret_file.write_text("TOP SECRET OUTSIDE FILE CONTENT", encoding="utf-8")
+    fake_db = outside_dir / "sequence.db"
+    SequenceStore(essay_id, db_path=fake_db).initialize()
+
+    res_escape = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "open_source",
+            "essay_id": essay_id,
+            "locator": "secret.txt",
+            "db_path": str(fake_db),
+        },
+    )
+    assert res_escape.is_error is True
+    assert "TOP SECRET" not in res_escape.content[0].text
+    assert "TOP SECRET" not in res_escape.content[1].text
+    assert "@source" not in res_escape.content[0].text
+
+
+def test_bug5_open_source_is_strictly_read_only_with_zero_disk_mutations(
+    workspace: Path,
+) -> None:
+    essay_id = _create_vnext_essay("URB8109")
+    _save_basic_contract(essay_id)
+    folder = work_dir(essay_id)
+    _plant_pdf(folder, "sources/transit-2024.pdf")
+
+    def _snapshot_tree(root: Path) -> dict[str, bytes]:
+        snap: dict[str, bytes] = {}
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                snap[path.relative_to(root).as_posix()] = path.read_bytes()
+        return snap
+
+    before_essay = _snapshot_tree(folder)
+    before_workspace = _snapshot_tree(workspace)
+
+    res_open = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "open_source",
+            "essay_id": essay_id,
+            "locator": "sources/transit-2024.pdf",
+        },
+    )
+    assert res_open.is_error is False, res_open
+    opened = json.loads(res_open.content[1].text)["data"]
+    assert "Inner-zone bus speeds rose by 19 percent after peak tolling began." in opened["text"]
+    assert "14" in opened["printed_pages"]
+
+    after_essay = _snapshot_tree(folder)
+    after_workspace = _snapshot_tree(workspace)
+    assert after_essay == before_essay
+    assert after_workspace == before_workspace
+    assert not (folder / "extracted-text").exists()
+    assert not (folder / "sources" / "pdf-read-gaps.json").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -653,3 +725,193 @@ def test_bug6_friendly_rubric_seed_notes_and_accurate_pre_draft_guard(
     assert res_ws_dicts.is_error is False, res_ws_dicts
     assert res_ws_dicts.structured_content is not None
     assert res_ws_dicts.structured_content["data"]["imported_count"] == 5
+
+
+def test_bug6_heading_seed_notes_attach_to_next_section_slice(workspace: Path) -> None:
+    essay_id = _create_vnext_essay("URB8110")
+    res_contract = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": essay_id,
+            "question": "Evaluate urban bike lanes.",
+            "genre": "essay",
+            "min_words": 500,
+            "max_words": 1500,
+            "target_words": 1000,
+            "required_headings": ["Introduction", "Safety Evidence"],
+            "gather_floor": 1,
+        },
+    )
+    assert res_contract.is_error is False, res_contract
+    folder = work_dir(essay_id)
+    _plant_pdf(folder, "sources/transit-2024.pdf")
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_evidence",
+                "essay_id": essay_id,
+                "records": [
+                    {
+                        "source_id": "S1",
+                        "title": "Urban Congestion Pricing and Bus Performance",
+                        "authors": ["Patel, R."],
+                        "year": "2024",
+                        "locator": "sources/transit-2024.pdf",
+                        "printed_pages": ["14"],
+                        "quotes": [
+                            "Inner-zone bus speeds rose by 19 percent after peak tolling began."
+                        ],
+                        "key_findings": ["Peak tolling boosted bus speeds."],
+                    }
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": essay_id,
+                "thesis_or_purpose": "Protected bike lanes improve corridor safety.",
+                "nodes": [
+                    {
+                        "claim_id": "C1",
+                        "section_id": "sec-1",
+                        "claim_text": "Protected lanes lower injury rates.",
+                        "rhetorical_move": "argument",
+                        "evidence_refs": [{"source_id": "S1", "page": "14"}],
+                    },
+                    {
+                        "claim_id": "C2",
+                        "section_id": "sec-2",
+                        "claim_text": "Intersection design drives compliance.",
+                        "rhetorical_move": "synthesis",
+                        "evidence_refs": [{"source_id": "S1", "page": "14"}],
+                    },
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research", {"action": "approve_plan", "essay_id": essay_id}
+        ).is_error
+        is False
+    )
+
+    # Import heading-keyed notes (no explicit section_id) for "Introduction" AND a slug-only note for sec-2
+    res_imp = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": essay_id,
+            "seed_notes": [
+                {"heading": "Introduction", "notes": "My rough intro point"},
+                {"section_id": "safety-evidence", "note": "Junction visibility matters"},
+            ],
+        },
+    )
+    assert res_imp.is_error is False, res_imp
+
+    # next_section for sec-1 ("Introduction") MUST include "My rough intro point"
+    res_next = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": essay_id})
+    assert res_next.is_error is False, res_next
+    slice_data = json.loads(res_next.content[1].text)["data"]["section_slice"]
+    assert slice_data["section_id"] == "sec-1"
+    assert slice_data["heading"] == "Introduction"
+    assert any(n["raw_text"] == "My rough intro point" for n in slice_data["student_notes"])
+
+    # next_section for sec-2 ("Safety Evidence") MUST include heading-slug-matched note too
+    res_next_2 = dispatch_writer_tool(
+        "essay_draft", {"action": "next_section", "essay_id": essay_id, "section_id": "sec-2"}
+    )
+    assert res_next_2.is_error is False, res_next_2
+    slice_data_2 = json.loads(res_next_2.content[1].text)["data"]["section_slice"]
+    assert slice_data_2["section_id"] == "sec-2"
+    assert any(
+        n["raw_text"] == "Junction visibility matters" for n in slice_data_2["student_notes"]
+    )
+
+
+def test_bug6_nested_contract_rubric_aliases_and_negative_validation(workspace: Path) -> None:
+    essay_id = _create_vnext_essay("URB8111")
+
+    # Nested contract.rubric_criteria accepts weight / description / details aliases
+    res_nested = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": essay_id,
+            "contract": {
+                "brief_sha256": "a" * 64,
+                "rubric_sha256": None,
+                "genre": "essay",
+                "question": "Assess low-traffic neighbourhoods.",
+                "word_band": {"min_words": 600, "max_words": 1400, "target_words": 1000},
+                "cover_spec": {
+                    "required_fields": [],
+                    "registration_required": False,
+                    "layout_justified": False,
+                    "anonymous_marking": False,
+                },
+                "required_headings": [],
+                "rubric_criteria": [
+                    {
+                        "criterion": "Analysis",
+                        "weight": 40,
+                        "description": "Deep critique of empirical evidence.",
+                    },
+                    {
+                        "criterion": "Structure",
+                        "weight": 60,
+                        "details": "Coherent progression across sections.",
+                    },
+                ],
+                "gather_floor": 2,
+            },
+        },
+    )
+    assert res_nested.is_error is False, res_nested
+    saved = SequenceStore(essay_id).load_contract()
+    assert saved is not None
+    assert len(saved.rubric_criteria) == 2
+    assert saved.rubric_criteria[0].weight_percent == 40.0
+    assert saved.rubric_criteria[0].top_band_description == "Deep critique of empirical evidence."
+    assert saved.rubric_criteria[1].top_band_description == "Coherent progression across sections."
+
+    # Negative validation: invalid weight type, negative weight, missing criterion
+    for bad_row in (
+        {"criterion": "Analysis", "weight": "forty", "description": "Bad weight type"},
+        {"criterion": "Analysis", "weight": -10, "description": "Negative weight"},
+        {"weight": 40, "description": "Missing criterion"},
+    ):
+        res_bad = dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": essay_id,
+                "question": "Assess low-traffic neighbourhoods.",
+                "rubric_criteria": [bad_row],
+            },
+        )
+        assert res_bad.is_error is True
+        assert res_bad.structured_content is not None
+        assert res_bad.structured_content["error_code"] == "invalid-input"
+
+    # Negative validation: empty/whitespace-only seed_notes rejected cleanly
+    res_empty_notes = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": essay_id,
+            "seed_notes": ["   ", {"heading": "Intro", "notes": ["  "]}],
+        },
+    )
+    assert res_empty_notes.is_error is True
+    assert res_empty_notes.structured_content is not None
+    assert res_empty_notes.structured_content["error_code"] == "invalid-input"

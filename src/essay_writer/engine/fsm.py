@@ -149,6 +149,24 @@ def _resolve_section_heading(
     return _humanize_section_id(section_id), False
 
 
+def _seed_note_matches_section(
+    note: StudentSeedNote,
+    section_id: str,
+    heading: str,
+) -> bool:
+    if note.section_id == section_id:
+        return True
+    note_folded = note.section_id.strip().casefold()
+    if note_folded in {"general", "unassigned"}:
+        return True
+    if heading.strip():
+        if note_folded == heading.strip().casefold():
+            return True
+        if _normalize_slug(note.section_id) == _normalize_slug(heading):
+            return True
+    return False
+
+
 def _allocate_target_words(
     section_id: str,
     *,
@@ -781,7 +799,11 @@ def next_section_slice(
         else ()
     )
     student_notes = (
-        tuple(note for note in manuscript.seed_notes if note.section_id == target_section_id)
+        tuple(
+            note
+            for note in manuscript.seed_notes
+            if _seed_note_matches_section(note, target_section_id, heading)
+        )
         if manuscript is not None
         else ()
     )
@@ -967,7 +989,9 @@ def commit_section(
     require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     seed_notes = latest.seed_notes if latest is not None else ()
-    section_seeds = tuple(note for note in seed_notes if note.section_id == section_id)
+    section_seeds = tuple(
+        note for note in seed_notes if _seed_note_matches_section(note, section_id, heading)
+    )
     parsed_section = parse_section_markdown(
         section_id,
         heading,

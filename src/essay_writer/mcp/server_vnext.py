@@ -461,7 +461,7 @@ def _make_result(
             types.TextContent(type="text", text=display_text),
             types.TextContent(type="text", text=payload_json),
         ],
-        structured_content=structured,
+        structured_content=sanitized_structured,
         is_error=not ok,
     )
 
@@ -1292,7 +1292,16 @@ def _parse_rubric_row(item: Mapping[str, Any]) -> RubricRow:
 def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_contract = args.get("contract")
     if isinstance(raw_contract, Mapping):
-        return AssignmentContract.from_dict(raw_contract)
+        normalized_contract = dict(raw_contract)
+        raw_nested_rubric = normalized_contract.get("rubric_criteria")
+        if isinstance(raw_nested_rubric, Sequence) and not isinstance(
+            raw_nested_rubric, (str, bytes)
+        ):
+            normalized_contract["rubric_criteria"] = [
+                _parse_rubric_row(item).to_dict() if isinstance(item, Mapping) else item
+                for item in raw_nested_rubric
+            ]
+        return AssignmentContract.from_dict(normalized_contract)
 
     question = _require_str(args, "question", "the assignment question or prompt")
     genre = _optional_str(args, "genre") or "essay"
@@ -1824,14 +1833,14 @@ def _handle_research(
             or raw_max_chars <= 0
         ):
             raise ValueError("max_chars must be a positive integer.")
-        ro_store = _store_for(seq_id, args, read_only=True)
         opened = inspect_downloaded_source(
             seq_id,
             locator,
-            base_dir=ro_store.db_path.parent,
+            base_dir=None,
             offset=raw_offset,
             max_chars=raw_max_chars,
         )
+        ro_store = SequenceStore.open_readonly(seq_id)
         phase = compute_phase(ro_store).value if ro_store.exists() else None
         pages = opened["printed_pages"]
         page_info = (
@@ -2064,9 +2073,62 @@ def _append_seed_note(
     )
 
 
-def _parse_seed_notes_from_args(args: Mapping[str, Any]) -> tuple[StudentSeedNote, ...]:
+def _normalize_heading_key(text: str) -> str:
+    cleaned = re.sub(r"^(?:sec|section)[-_ ]+", "", text.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.casefold())
+    return " ".join(cleaned.split())
+
+
+def _heading_to_section_id_map(store: SequenceStore | None) -> dict[str, str]:
+    if store is None or not store.exists():
+        return {}
+    contract = store.load_contract()
+    claim_graph = store.load_claim_graph()
+    manuscript = store.load_latest_manuscript()
+    mapping: dict[str, str] = {}
+
+    planned_ids = (
+        tuple(dict.fromkeys(node.section_id for node in claim_graph.nodes))
+        if claim_graph is not None
+        else ()
+    )
+    req_headings = contract.required_headings if contract is not None else ()
+    for idx, sid in enumerate(planned_ids):
+        sid_key = _normalize_heading_key(sid)
+        if sid_key:
+            mapping.setdefault(sid_key, sid)
+        matched_heading: str | None = None
+        for req in req_headings:
+            if _normalize_heading_key(req) == sid_key:
+                matched_heading = req
+                break
+        if matched_heading is None and idx < len(req_headings):
+            matched_heading = req_headings[idx]
+        if matched_heading:
+            h_key = _normalize_heading_key(matched_heading)
+            if h_key:
+                mapping[h_key] = sid
+
+    if manuscript is not None:
+        for sec in manuscript.sections:
+            sec_key = _normalize_heading_key(sec.heading)
+            if sec_key:
+                mapping[sec_key] = sec.section_id
+            sid_key = _normalize_heading_key(sec.section_id)
+            if sid_key:
+                mapping.setdefault(sid_key, sec.section_id)
+
+    return mapping
+
+
+def _parse_seed_notes_from_args(
+    args: Mapping[str, Any],
+    *,
+    store: SequenceStore | None = None,
+) -> tuple[StudentSeedNote, ...]:
     raw_notes = args.get("seed_notes")
     if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes)):
+        heading_map = _heading_to_section_id_map(store)
         parsed: list[StudentSeedNote] = []
         for idx, item in enumerate(raw_notes, start=1):
             if isinstance(item, str):
@@ -2083,7 +2145,8 @@ def _parse_seed_notes_from_args(args: Mapping[str, Any]) -> tuple[StudentSeedNot
             if isinstance(raw_sec, str) and raw_sec.strip():
                 sec_id = raw_sec.strip()
             elif isinstance(raw_heading, str) and raw_heading.strip():
-                sec_id = _slugify_section_heading(raw_heading, f"sec-{idx}")
+                resolved_sid = heading_map.get(_normalize_heading_key(raw_heading))
+                sec_id = resolved_sid or _slugify_section_heading(raw_heading, f"sec-{idx}")
             else:
                 sec_id = f"sec-{idx}"
 
@@ -2461,9 +2524,11 @@ def _handle_draft(
         )
 
     if action == "writing_sheet_import":
-        notes = _parse_seed_notes_from_args(args)
+        notes = _parse_seed_notes_from_args(args, store=store)
         extracted_meta: dict[str, Any] | None = None
-        if not notes:
+        if not notes and not any(
+            args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
+        ):
             source_path = _optional_str(args, "source_path")
             db_override = _optional_db_path(args)
             chosen_path, extracted, notes = read_writing_sheet_docx(

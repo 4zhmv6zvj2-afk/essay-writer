@@ -1612,6 +1612,7 @@ def _load_pdf_pages(
     essay_id: str | None,
     *,
     write_cache: bool,
+    record_gaps: bool = True,
 ) -> _LoadedPdfPages:
     source_gaps = [gap for gap in load_gaps(target.parent) if gap.get("source") == target.name]
     can_cache = (
@@ -1702,7 +1703,11 @@ def _load_pdf_pages(
         raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
     data = target.read_bytes()
     page_texts = extract_pdf_pages(_mask_gaps(data, source_gaps))
-    fresh = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
+    fresh = (
+        _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
+        if record_gaps
+        else []
+    )
     written_cache: Path | None = None
     if (
         can_cache
@@ -1777,7 +1782,12 @@ def cached_pdf_text_path(essay_id: str, pdf_path: Path | str) -> Path | None:
     return loaded.cache_path
 
 
-def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
+def open_for_citation(
+    path: Path,
+    essay_id: str | None = None,
+    *,
+    write_cache: bool = True,
+) -> OpenedPaper:
     """Read one PDF for citation. Size is not a reason to refuse the file."""
     target = Path(path)
     if target.is_symlink():
@@ -1787,9 +1797,14 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
         if allowed is None:
             return OpenedPaper("", (), None, None, True)
         target = allowed
-    write_cache = bool(essay_id and sequence_number(essay_id) is not None)
+    effective_write_cache = bool(write_cache and essay_id and sequence_number(essay_id) is not None)
     try:
-        loaded = _load_pdf_pages(target, essay_id, write_cache=write_cache)
+        loaded = _load_pdf_pages(
+            target,
+            essay_id,
+            write_cache=effective_write_cache,
+            record_gaps=write_cache,
+        )
     except OSError as exc:
         gap = {
             "source": target.name,
@@ -1799,7 +1814,7 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
             "bytes_on_machine": False,
             "quoted": False,
         }
-        if _can_record_gaps(target.parent, essay_id):
+        if write_cache and _can_record_gaps(target.parent, essay_id):
             try:
                 record_read_gaps(target.parent, [gap])
             except (OSError, RepoSaveRefused):
