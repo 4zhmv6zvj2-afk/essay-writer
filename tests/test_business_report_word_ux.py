@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 from pathlib import Path
 from typing import Any
 
@@ -11,20 +10,11 @@ import pytest
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
-from helpers import (
-    TOPIC,
-    card_digest_for,
-    mark_stage7_edited,
-    open_sequence,
-    write_upload,
-)
 
 from essay_writer.brief.assignment_gate import read_assignment
 from essay_writer.brief.brief_checks import before_word
-from essay_writer.research.research import essay_research_summary
-from essay_writer.word.validate import essay_pack_validate
-from essay_writer.word.word import essay_pack_render_word, render_word, write_docx
-from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.word.render import render_word
+from essay_writer.workspace.paths import essay_dir
 
 
 def _sample_sources() -> list[dict[str, Any]]:
@@ -72,84 +62,6 @@ def _body_element_order(doc: Document) -> list[tuple[str, str]]:
         elif child.tag == qn("w:tbl"):
             items.append(("tbl", ""))
     return items
-
-
-def _plant_module_with_sources(workspace: Path, module: str) -> tuple[str, list[dict[str, Any]]]:
-    folder = essay_dir(module)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        f"Genre: report\n"
-        f"Question: How do chokepoints constrain corridor operations?\n"
-        f"Module code: {module}\n"
-        f"Module title: Corridor Operations\n",
-        encoding="utf-8",
-    )
-    write_upload(
-        workspace,
-        module,
-        "smith.md",
-        "Smith, J. (2020) Chokepoints and crude.\nChokepoints raise freight volatility.\n",
-    )
-    write_upload(
-        workspace,
-        module,
-        "jones.md",
-        "Jones, A. (2021) Maritime delays.\nCorridor delays increase port queuing costs.\n",
-    )
-    seq = open_sequence(module)
-    research_sources = [
-        {
-            "id": "src-1",
-            "origin": "upload",
-            "locator": f"uploads/{module}/smith.md",
-            "author": "Smith, J.",
-            "year": "2020",
-            "title": "Chokepoints and crude",
-            "quote": "Chokepoints raise freight volatility.",
-        },
-        {
-            "id": "src-2",
-            "origin": "upload",
-            "locator": f"uploads/{module}/jones.md",
-            "author": "Jones, A.",
-            "year": "2021",
-            "title": "Maritime delays",
-            "quote": "Corridor delays increase port queuing costs.",
-        },
-    ]
-    preview = essay_research_summary(seq, TOPIC, "preview", research_sources)
-    assert preview["ok"] is True, preview
-    saved = essay_research_summary(
-        seq,
-        TOPIC,
-        "save",
-        research_sources,
-        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
-    )
-    assert saved["ok"] is True, saved
-    entries = [
-        {
-            **_sample_sources()[0],
-            "locator": f"uploads/{module}/smith.md",
-            "in_text": "(Smith, 2020)",
-            "reference": (
-                "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 10-18. "
-                "Available at: doi:10.1000/strait."
-            ),
-        },
-        {
-            **_sample_sources()[1],
-            "locator": f"uploads/{module}/jones.md",
-            "in_text": "(Jones, 2021)",
-            "reference": (
-                "Jones, A. (2021) 'Maritime delays', Port Economics, 4(1), pp. 22-30. "
-                "Available at: doi:10.1000/delays."
-            ),
-        },
-    ]
-    sources_path = work_dir(seq) / "sources.json"
-    sources_path.write_text(json.dumps({"written": True, "entries": entries}, indent=2), "utf-8")
-    return seq, research_sources
 
 
 def test_render_word_styled_table_with_headers_rows_and_cell_citations() -> None:
@@ -283,135 +195,6 @@ def test_render_word_refuses_malformed_table_structures(bad_table: dict[str, Any
     }
     with pytest.raises(ValueError):
         render_word(draft, _sample_sources(), {"module": "BUS7001AA"})
-
-
-def test_pack_validate_and_render_word_carry_structured_tables(workspace: Path) -> None:
-    module = "BUS7002AA"
-    seq, sources = _plant_module_with_sources(workspace, module)
-    pack: dict[str, Any] = {
-        "essay_id": seq,
-        "title": "Corridor Operations Report",
-        "module_title": "Corridor Operations",
-        "referencing": "harvard",
-        "assessment": "Individual report",
-        "sections": [
-            {
-                "heading": "Introduction",
-                "body": "This report evaluates how chokepoints constrain corridor operations [@S1].",
-            },
-            {
-                "heading": "Analysis and findings",
-                "body": (
-                    "Key operational impacts are summarised below:\n"
-                    "- Freight volatility rises during bottlenecks [@S1].\n"
-                    "- Queuing costs increase under sustained congestion [@S2].\n"
-                ),
-            },
-            {
-                "heading": "Conclusion",
-                "body": "Targeted buffer capacity mitigates corridor disruption [@S2].",
-            },
-        ],
-        "sources": sources,
-        "tables": [
-            {
-                "title": "Delay comparison",
-                "source_id": "doi:10.1000/delays",
-                "headers": ["Metric", "Result"],
-                "rows": [
-                    ["Volatility", "Elevated [@S1]"],
-                    ["Queuing cost", "Rising [@S2]"],
-                ],
-            }
-        ],
-    }
-
-    preview_val = essay_pack_validate(seq, pack, "preview")
-    assert preview_val["ok"] is True, preview_val
-    assert preview_val["passed"] is True, preview_val
-    assert preview_val["tables"] == [
-        {
-            "label": "Table 1. Delay comparison",
-            "source_line": "Source: Jones (2021)",
-            "headers": ["Metric", "Result"],
-            "rows": [
-                ["Volatility", "Elevated [@S1]"],
-                ["Queuing cost", "Rising [@S2]"],
-            ],
-        }
-    ]
-    saved_val = essay_pack_validate(seq, pack, "save")
-    assert saved_val["ok"] is True and saved_val["passed"] is True, saved_val
-
-    mark_stage7_edited(seq)
-    preview_word = essay_pack_render_word(seq, pack, "preview", stage="7")
-    assert preview_word["ok"] is True, preview_word
-    saved_word = essay_pack_render_word(seq, pack, "save", stage="7")
-    assert saved_word["ok"] is True and saved_word["wrote"] is True, saved_word
-
-    draft_data = json.loads((work_dir(seq) / "draft.json").read_text(encoding="utf-8"))
-    assert draft_data["tables"] == preview_val["tables"]
-
-    doc = Document(str(work_dir(seq) / "output" / f"{seq}.docx"))
-    assert len(doc.tables) == 1
-    assert [c.text for c in doc.tables[0].rows[0].cells] == ["Metric", "Result"]
-    assert "(Smith, 2020)" in doc.tables[0].rows[1].cells[1].text
-    assert "(Jones, 2021)" in doc.tables[0].rows[2].cells[1].text
-
-    bullet_paras = [p for p in doc.paragraphs if p.style.name == "List Bullet"]
-    assert len(bullet_paras) == 2
-    assert bullet_paras[0].text.startswith("Freight volatility rises")
-    assert "(Smith, 2020)" in bullet_paras[0].text
-    assert not bullet_paras[0].text.startswith("-")
-
-    # Malformed table in pack validation returns a blocker rather than crashing.
-    bad_pack = {
-        **pack,
-        "tables": [
-            {
-                "title": "Broken table",
-                "source_id": "doi:10.1000/delays",
-                "headers": ["Col 1", "Col 2"],
-                "rows": [["Only one cell"]],
-            }
-        ],
-    }
-    bad_val = essay_pack_validate(seq, bad_pack, "preview")
-    assert bad_val["passed"] is False
-    assert any(b["code"] == "draft" for b in bad_val["blockers"])
-
-
-def test_write_docx_renders_structured_table(workspace: Path) -> None:
-    module = "BUS7003AA"
-    seq, sources = _plant_module_with_sources(workspace, module)
-    out = work_dir(seq) / "output" / "direct.docx"
-    pack = {
-        "essay_id": seq,
-        "title": "Direct Table Export",
-        "sections": [{"heading": "Findings", "body": "Operational summary."}],
-        "sources": sources,
-    }
-    report = {
-        "sources": sources,
-        "sections": [{"heading": "Findings", "body": "Operational summary."}],
-        "figures": [],
-        "tables": [
-            {
-                "label": "Table 1. Direct summary",
-                "source_line": "Source: Jones (2021)",
-                "headers": ["Driver", "Impact"],
-                "rows": [["Congestion", "High [@S2]"]],
-            }
-        ],
-    }
-    write_docx(seq, pack, report, out, product_log=False)
-    doc = Document(str(out))
-    assert len(doc.tables) == 1
-    assert [c.text for c in doc.tables[0].rows[0].cells] == ["Driver", "Impact"]
-    assert doc.tables[0].rows[1].cells[0].text == "Congestion"
-    assert "(Jones, 2021)" in doc.tables[0].rows[1].cells[1].text
-    assert _extract_citation_instructions(doc.tables[0]._tbl)
-    assert all(r.bold is True for r in doc.tables[0].rows[0].cells[0].paragraphs[0].runs if r.text)
 
 
 def test_render_word_bullet_lists_and_non_bullet_preservation() -> None:

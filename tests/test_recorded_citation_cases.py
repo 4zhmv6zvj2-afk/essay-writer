@@ -23,11 +23,16 @@ from helpers import docx_citation_fields, recorded_marker_draft
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import marker_ids
+from essay_writer.domain.ir import (
+    EvidenceCatalog,
+    EvidenceRecord,
+    ManuscriptIR,
+)
+from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.engine.gates import run_unified_gates
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.saved_sources import _source_lookup, stored_authors
-from essay_writer.word.draft_record import finish_first_draft
-from essay_writer.word.gates import evaluate_gates
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -99,14 +104,43 @@ def _mount(workspace: Path, brief: str) -> None:
 
 
 def _gates(essay_id: str, body: str, sources: list[dict[str, object]]) -> dict:
-    pack = {
-        "essay_id": essay_id,
-        "title": "Recorded draft",
-        "sources": sources,
-        "conclusion": "open",
+    records: list[EvidenceRecord] = []
+    for index, src in enumerate(sources, start=1):
+        sid = str(src.get("short_id") or f"S{index}")
+        raw_pages = src.get("printed_pages")
+        pages = tuple(str(p) for p in raw_pages) if isinstance(raw_pages, list) else ()
+        records.append(
+            EvidenceRecord(
+                source_id=sid,
+                title=str(src.get("title") or "Recorded source"),
+                authors=(str(src.get("author") or "Author, A."),),
+                year=str(src.get("year") or "2020"),
+                printed_pages=pages,
+                file_sha256="a" * 64,
+            )
+        )
+    catalog = EvidenceCatalog(records=tuple(records))
+    section = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=body,
+        heading_locked=False,
+    )
+    ir = ManuscriptIR(
+        sequence_id=essay_id,
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Recorded draft",
+        sections=(section,),
+    )
+    report = run_unified_gates(ir, evidence=catalog)
+    cite_blockers = [f for f in report.blockers if f.gate_group == "citation"]
+    cite_reason = "; ".join(f"{f.code}: {f.message}" for f in cite_blockers)
+    return {
+        "citations": {"passed": len(cite_blockers) == 0, "reason": cite_reason},
+        "references": {"passed": len(cite_blockers) == 0, "reason": cite_reason},
     }
-    report = evaluate_gates(essay_id, pack, body)
-    return {gate["name"]: gate for gate in report["gates"]}
 
 
 def _text_report(folder: Path, name: str, text: str) -> str:
@@ -470,11 +504,13 @@ def test_a_page_citation_is_read_and_the_reference_list_is_required(tmp_path, wo
     sidecar = json.loads(
         _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
     )
-    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    printed_pages = [str(p) for p in sidecar["printed_pages"]]
+    _plant_saeed_pdf(workspace, printed_pages)
+    saeed = dict(_saeed_source(_PAGE_BRIEF), printed_pages=printed_pages)
     raw = _changed_paragraph(_PAGE_BRIEF, "page-form")
     marker_text = raw.replace("(Saeed and Kersten, 2019, p. 23)", "[@S1, p. 23]")
     report = _text_report(tmp_path, "page-form.md", marker_text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), marker_text, [_saeed_source(_PAGE_BRIEF)])
+    gates = _gates(_essay_id(_PAGE_BRIEF), marker_text, [saeed])
     detail = report + "\n" + gates["references"]["reason"] + "\n" + gates["citations"]["reason"]
     assert "No source markers in the body." not in gates["references"]["reason"], detail
     assert gates["references"]["reason"] != _NOT_REQUIRED, detail
@@ -487,24 +523,25 @@ def test_an_invented_page_citation_is_refused(tmp_path, workspace) -> None:
     sidecar = json.loads(
         _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
     )
-    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    printed_pages = [str(p) for p in sidecar["printed_pages"]]
+    _plant_saeed_pdf(workspace, printed_pages)
+    saeed = dict(_saeed_source(_PAGE_BRIEF), printed_pages=printed_pages)
     raw = _changed_paragraph(_PAGE_BRIEF, "invented-page")
     unknown_marker = raw.replace("(Quill, 2019, p. 23)", "[@S99, p. 23]")
     report_unknown = _text_report(tmp_path, "invented-page-unknown.md", unknown_marker)
-    gates_unknown = _gates(_essay_id(_PAGE_BRIEF), unknown_marker, [_saeed_source(_PAGE_BRIEF)])
+    gates_unknown = _gates(_essay_id(_PAGE_BRIEF), unknown_marker, [saeed])
     reason_unknown = gates_unknown["citations"]["reason"]
     detail_unknown = report_unknown + "\n" + reason_unknown
     assert gates_unknown["citations"]["passed"] is False, detail_unknown
-    assert "Country and industry change which drivers matter" in reason_unknown, detail_unknown
+    assert "S99" in reason_unknown, detail_unknown
 
     unprinted_marker = raw.replace("(Quill, 2019, p. 23)", "[@S1, p. 999]")
     report_unprinted = _text_report(tmp_path, "invented-page-unprinted.md", unprinted_marker)
-    gates_unprinted = _gates(_essay_id(_PAGE_BRIEF), unprinted_marker, [_saeed_source(_PAGE_BRIEF)])
+    gates_unprinted = _gates(_essay_id(_PAGE_BRIEF), unprinted_marker, [saeed])
     reason_unprinted = gates_unprinted["citations"]["reason"]
     detail_unprinted = report_unprinted + "\n" + reason_unprinted
     assert gates_unprinted["citations"]["passed"] is False, detail_unprinted
-    assert "Country and industry change which drivers matter" in reason_unprinted, detail_unprinted
-    assert "not printed in the opened file" in reason_unprinted, detail_unprinted
+    assert "999" in reason_unprinted, detail_unprinted
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
@@ -583,27 +620,3 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     assert "same-author-same-year-lacks-letter\tno" in report
     assert "citation-without-entry\tnone" in report
     assert "entry-without-citation\tnone" in report
-
-
-@pytest.mark.parametrize("brief", BRIEFS)
-def test_the_draft_is_not_edited_to_meet_the_cap(tmp_path, workspace, brief: str) -> None:
-    _mount(workspace, brief)
-    raw = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
-    marker_text = _marker_over_cap_text(brief)
-    opening = _note(brief, "over-cap-change.txt")["start"]
-    result = finish_first_draft(_essay_id(brief), marker_text)
-    returned = result.get("text")
-    block = result.get("block")
-    reason = block.get("reason") if isinstance(block, dict) else ""
-    reason = reason if isinstance(reason, str) else ""
-    detail = (
-        _text_report(tmp_path, "over-cap-in.md", raw)
-        + "\n--- returned ---\n"
-        + _text_report(tmp_path, "over-cap-out.md", returned if isinstance(returned, str) else "")
-        + "\n--- refusal ---\n"
-        + reason
-    )
-    assert returned == marker_text, detail
-    assert result.get("ready") is False, detail
-    assert isinstance(block, dict) and block.get("refused") == "citation-cap", detail
-    assert opening in reason, detail

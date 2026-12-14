@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from essay_writer.diagnostics import redaction
-from essay_writer.install import first_run_host, first_run_mac, host_env
+from essay_writer.install import first_run_host, host_env, mac_handoff
 from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import (
     RESIDUALS,
@@ -1113,20 +1113,20 @@ def install_uploaded_copy(
                 "Pass --upload-sha256, or place a matching <zip>.sha256 or SHA256SUMS "
                 "file beside the zip, to verify it."
             )
-    return first_run_mac.attach_friend_upgrade_fo_card(payload, root=root)
+    return mac_handoff.attach_friend_upgrade_fo_card(payload, root=root)
 
 
 def install_self_check() -> dict[str, Any]:
     """Read-only essay_health after install or attach. Grok Bot and Grok Build share this."""
-    from essay_writer.diagnostics.health import essay_health, health_read
+    from essay_writer.diagnostics.vnext_health import health_read, vnext_essay_health
 
-    read = health_read(essay_health())
+    read = health_read(vnext_essay_health())
     return {key: value for key, value in read.items() if key != "version"}
 
 
 def _health_summary(health: dict[str, Any]) -> dict[str, Any]:
     """The install report's view of a health payload from a fresh interpreter."""
-    from essay_writer.diagnostics.health import health_read
+    from essay_writer.diagnostics.vnext_health import health_read
 
     return health_read(health)
 

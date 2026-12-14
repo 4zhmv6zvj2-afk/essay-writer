@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from helpers import ESSAY, open_sequence, plant_gathered_source, write_upload
+from helpers import ESSAY, open_sequence
 
 from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
@@ -20,20 +20,15 @@ from essay_writer.diagnostics.build_status import (
     exit_reason_sentence,
     finish_mid_process,
     follow_mid_process,
-    join_mid_readers,
     live_mid_job,
     reply_status,
     reset_status,
     session_open,
     spawn_exit_status,
-    start_sentence,
     student_inbox,
 )
 from essay_writer.diagnostics.debug_log import note_mid_office
 from essay_writer.diagnostics.redaction import debug_log_path
-from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.shells import front_office_call
-from essay_writer.stages.stage_launch import spawn_grok, start_stage_mid
 from essay_writer.workspace.paths import work_dir, workspace_root_lock
 
 REPO = Path(__file__).resolve().parents[1]
@@ -50,33 +45,6 @@ def _clear_status():
     reset_status()
     yield
     reset_status()
-
-
-def _plain(line: str) -> None:
-    folded = line.casefold()
-    for banned in ("cli", "cursor", "grok", "agent", "heartbeat", "milestone"):
-        assert banned not in folded
-
-
-def test_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
-    """AC1. Start tip fires when Grok Build mid-office kicks off."""
-    monkeypatch.setattr(
-        "essay_writer.stages.stage_launch.spawn_grok",
-        lambda command: {
-            "started": True,
-            "reason": "",
-            "pid": 12,
-            "command": list(command),
-            "stdout": None,
-        },
-    )
-    seq = open_sequence()
-    run = start_stage_mid(seq, "annotated-bibliography")
-    assert run["started"] is True
-    assert run["status"] == [start_sentence("gathering", seq)]
-    assert QUESTION.casefold() in run["status"][0].casefold() or seq in run["status"][0]
-    for line in run["status"]:
-        _plain(line)
 
 
 def test_mid_tips_only_when_mid_path_signals(workspace):
@@ -121,96 +89,11 @@ def test_ac3_stale_only_on_long_silent_jobs_no_fixed_heartbeat_on_short(workspac
     assert due_lines(seq) == []
 
 
-def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypatch):
-    """AC4. Early exit (incl. 4a/4b) surfaces exit reason to FO/logs."""
+def test_ac4_early_exit_surfaces_exit_reason_to_inbox_and_logs(workspace, monkeypatch):
+    """AC4. Early exit surfaces exit reason to inbox and logs."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
-    monkeypatch.setattr(
-        "essay_writer.stages.stage_launch.spawn_grok",
-        lambda command: {"started": False, "reason": "grok-cli-missing", "command": list(command)},
-    )
-    missed = start_stage_mid(seq, "annotated-bibliography")
-    assert missed["started"] is False
-    assert missed["status"]
-    assert "Grok Build" in missed["status"][0]
-    assert "safe" in missed["status"][0].casefold()
-    assert "writing tool" not in missed["status"][0].casefold()
-
     log_path = debug_log_path(seq)
-    assert not log_path.exists()
-
-    write_upload(workspace)
-    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
-    brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-    for stage in ("1", "2", "3"):
-        draft = front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "preview",
-                "look": f"{LOOK} This sentence belongs to stage {stage}.",
-            },
-        )
-        front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "save",
-                "look": LOOK,
-                **{k: draft[k] for k in ("cardAction", "previewFingerprint") if k in draft},
-            },
-        )
-    plant_gathered_source(seq)
-    door = front_office_call(
-        "essay_stage",
-        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
-    )
-    assert door["ok"] is True
-    assert door.get("status")
-    joined = " ".join(door["status"])
-    assert "Grok Build" in joined
-    assert "safe" in joined.casefold()
-    assert "writing tool" not in joined.casefold()
-
-    reset_status()
-    monkeypatch.setattr(
-        "essay_writer.stages.stage_launch.spawn_grok",
-        lambda command: {
-            "started": True,
-            "reason": "",
-            "pid": 0,
-            "command": list(command),
-            "stdout": io.BytesIO(b""),
-            "proc": type("P", (), {"wait": lambda self: 2})(),
-        },
-    )
-    failed = start_stage_mid(seq, "critical-review")
-    assert failed["started"] is True
-    join_mid_readers()
-    inbox = student_inbox(seq)
-    assert any("stopped before it finished" in line.casefold() for line in inbox)
-
-    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    reset_status()
-    monkeypatch.setattr(
-        "essay_writer.stages.stage_launch.spawn_grok",
-        lambda command: {
-            "started": True,
-            "reason": "",
-            "pid": 0,
-            "command": list(command),
-            "stdout": io.BytesIO(b""),
-            "proc": type("P", (), {"wait": lambda self: 1})(),
-        },
-    )
-    grok_run = start_stage_mid(seq, "critical-review")
-    assert grok_run["shell"] == "grok"
-    join_mid_readers()
-    assert any("stopped before it finished" in line.casefold() for line in student_inbox(seq))
-
-    reset_status()
     begin_mid_build(seq, "notes", subject=QUESTION)
     finish_mid_process(seq, exit_code=3)
     assert (
@@ -546,13 +429,7 @@ def test_bound_reader_closes_its_session_when_the_log_write_fails(workspace, mon
 
 
 def test_build_covered_one_bind_for_both_shells():
-    """essay-midlog-c1. Grok Bot and Grok Build share one bind rule.
-
-    The pull request body says The launch has one reader call,
-    and that reader binds the run folder before it writes any exit line.
-    """
-    launch = inspect.getsource(start_stage_mid)
-    assert launch.count("follow_mid_process(") == 1
+    """essay-midlog-c1. The reader binds the run folder before it writes any exit line."""
     reader = inspect.getsource(follow_mid_process)
     assert "bind_workspace_root(home)" in reader
     assert "live_workspace_root()" in reader
@@ -560,12 +437,8 @@ def test_build_covered_one_bind_for_both_shells():
 
 
 def test_ac5_build_covered_cursor_and_grok_share_rules():
-    """AC5. — PR body opens with; repo-test asserts."""
+    """AC5. Shared status constants and spawn exit status lines."""
     assert MID_BUILD_STATUS_ID == "mid-build-status"
-    cursor = inspect.getsource(start_stage_mid)
-    assert "follow_mid_process" in cursor
-    assert "spawn_exit_status" in cursor
-    assert inspect.getsource(spawn_grok).count("proc") >= 1
     from essay_writer.diagnostics.build_status import signal_phase
 
     assert signal_phase.__module__ == "essay_writer.diagnostics.build_status"

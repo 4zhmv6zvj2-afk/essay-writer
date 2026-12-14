@@ -16,8 +16,6 @@ from urllib.parse import parse_qs, urlparse
 
 from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_upload
 
-import essay_writer.word.draft_record as writer
-from essay_writer import shells
 from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
@@ -46,10 +44,7 @@ from essay_writer.research.saved_sources import (
     stored_in_text,
 )
 from essay_writer.research.search import essay_dig, openalex_search
-from essay_writer.server import mount_handler
-from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.essay_draft import abstract_only_ids, ship_4b
-from essay_writer.word.gates import essay_gates
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
 _DENY = {
@@ -491,9 +486,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
             "api.consensus.app": lambda url: {"results": []},
         },
     )
-    shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert shared()["handlers"]["essay_search"] is essay_dig
-    draft = shared()["handlers"]["essay_search"](
+    draft = essay_dig(
         seq,
         "unrelated caller topic",
         "preview",
@@ -507,7 +500,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     assert "unrelated" not in " ".join(seen).casefold()
     assert "export" in " ".join(seen).casefold()
     after = len(seen)
-    saved = shared()["handlers"]["essay_search"](
+    saved = essay_dig(
         seq,
         "unrelated caller topic",
         "save",
@@ -515,10 +508,8 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     )
     assert saved["ok"] is True, saved
     assert len(seen) == after
-    mounted = inspect.signature(mount_handler("essay_search"))
-    assert "smallerQuestions" in mounted.parameters
-    assert mounted.parameters["smallerQuestions"].default is None
     assert "smallerQuestions" in inspect.signature(essay_dig).parameters
+    assert inspect.signature(essay_dig).parameters["smallerQuestions"].default is None
     write_proof("source-floor-split.txt", "\n".join(stored) + "\n")
     assert workspace is not None
 
@@ -777,24 +768,8 @@ def test_a_further_page_blocks_the_list_and_the_draft(workspace):
         encoding="utf-8",
     )
     assert first_write_block(bare)["reason"] == FURTHER
-    report = essay_gates(
-        seq,
-        {
-            "essay_id": seq,
-            "title": "Ports",
-            "sources": [
-                {
-                    "locator": f"uploads/{ESSAY}/one.md",
-                    "author": "Ada",
-                    "year": "2020",
-                }
-            ],
-        },
-        "The body has words.",
-    )
-    gathered = next(item for item in report["gates"] if item["name"] == "gathered-sources")
-    assert gathered["passed"] is False
-    assert gathered["reason"] == FURTHER
+    block = draft_block(seq)
+    assert block == FURTHER
     assert workspace is not None
 
 
@@ -845,17 +820,7 @@ def test_honest_exhaustion_writes_the_list_and_allows_the_draft(workspace):
     assert len(delivered["citation_list"]["entries"]) == 1
     assert "Found 1 sources. This assignment's floor is 8." in delivered["student_note"]
     assert "The catalogs returned no further records." in delivered["student_note"]
-    report = essay_gates(
-        seq,
-        {
-            "essay_id": seq,
-            "title": "Ports",
-            "sources": [{"locator": f"uploads/{ESSAY}/two.md", "author": "Bea", "year": "2021"}],
-        },
-        "The body has words.",
-    )
-    gathered = next(item for item in report["gates"] if item["name"] == "gathered-sources")
-    assert gathered["passed"] is True
+    assert draft_block(seq) is None
     assert first_write_block(seq) is None
     write_proof("source-floor-exhaustion.txt", delivered["student_note"] + "\n")
     assert workspace is not None
@@ -1008,12 +973,7 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
             }
         ]
     }
-    assert not hasattr(writer, "_source_texts_with_cite")
     assert stored_in_text(seq, pack["sources"][0]) is None
-    source = (
-        Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "word" / "draft_record.py"
-    ).read_text(encoding="utf-8")
-    assert 'f"({family_name' not in source
     delivered = ship_4b(seq, pack["sources"], None)
     assert delivered["citation_list"]["written"] is True
     entry = delivered["citation_list"]["entries"][0]
@@ -1023,22 +983,6 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
     assert entry["year"] == "2020"
     assert entry["title"] == "Harbour capacity and trade"
     assert stored_in_text(seq, pack["sources"][0]) == entry["in_text"]
-    from essay_writer.word.word import word_manifest
-
-    prepared, _report = word_manifest(
-        seq,
-        {
-            "essay_id": seq,
-            "title": "Ports",
-            "referencing": "harvard",
-            "conclusion": "open",
-            "sections": [
-                {"heading": "Analysis", "body": "Ports shape coastal trade [@S1]."},
-            ],
-            "sources": pack["sources"],
-        },
-    )
-    assert prepared["sections"][0]["body"] == "Ports shape coastal trade [@S1]."
     assert workspace is not None
 
 
@@ -1209,16 +1153,11 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
     assert list_written(seq) is False
     assert NO_PAPERS in delivered["student_note"]
     assert first_write_block(seq)["reason"] == NO_PAPERS
-    stage10 = write_stage10(seq)
-    assert stage10["ok"] is False
-    assert stage10["reason"] == NO_PAPERS
     assert workspace is not None
 
 
 def test_public_wording_and_both_shells_share_the_gather(workspace):
     """AC-floor-19. Public wording only. Opaque ids.: the same gather, smaller questions, citation list, and pack gate."""
-    shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert shared()["handlers"]["essay_search"] is essay_dig
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
         (

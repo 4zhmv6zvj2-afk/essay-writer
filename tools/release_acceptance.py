@@ -265,8 +265,6 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
     dest = work_dir(seq)
     dest.mkdir(parents=True, exist_ok=True)
     state = json.loads((fixtures / "state.json").read_text(encoding="utf-8"))
-    # The shipped fixture names MOD1004AA-1. A second open_sequence in the
-    # same workspace gets -2, so rewrite the id to the live sequence.
     state["essay_id"] = seq
     pack = state.get("saved_pack")
     if isinstance(pack, dict):
@@ -286,67 +284,137 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
 
 
 def open_sequence() -> str:
-    from essay_writer.workspace.projects import essay_sequence_new
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
 
-    draft = essay_sequence_new("MOD1004AA", "preview")
-    if draft.get("ok") is not True:
-        fail(f"sequence preview failed: {draft}")
-    opened = essay_sequence_new(
-        "MOD1004AA", "save", previewFingerprint=draft.get("previewFingerprint")
+    res = dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "MOD1004AA"},
     )
-    if opened.get("ok") is not True:
-        fail(f"sequence save failed: {opened}")
-    return str(opened["essay_id"])
+    if res.is_error or not res.structured_content or res.structured_content.get("ok") is not True:
+        fail(f"sequence create failed: {res}")
+    return str(res.structured_content["essay_id"])
 
 
-def advance(seq: str, stage: str, look: str) -> dict:
-    from essay_writer.stages.stage_run import essay_stage
-
-    draft = essay_stage(seq, stage, "preview", look)
-    if draft.get("ok") is not True:
-        fail(f"stage {stage} preview failed: {draft}")
-    saved = essay_stage(
-        seq,
-        stage,
-        "save",
-        cardAction="save",
-        previewFingerprint=draft.get("digest"),
-    )
-    if saved.get("stored") is True:
-        return saved
-    pressed = essay_stage(seq, stage, "save", look=look)
-    saved = essay_stage(
-        seq,
-        stage,
-        "save",
-        cardAction=pressed.get("cardAction"),
-        previewFingerprint=pressed.get("previewFingerprint"),
-    )
-    if saved.get("stored") is not True:
-        fail(f"stage {stage} save did not store: {saved}")
-    return saved
-
-
-def check_word(seq: str, expected_paragraph: str) -> Path:
+def _check_vnext_compile_roundtrip(seq: str, expected_paragraph: str) -> Path:
     from docx import Document
 
-    from essay_writer.word.word import write_first_draft_word
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
     from essay_writer.workspace.paths import work_dir
 
-    written = write_first_draft_word(seq)
-    if written.get("wrote") is not True:
-        fail(f"Word write failed: {written}")
-    path = work_dir(seq) / "output" / f"{seq}.docx"
+    sources_dir = work_dir(seq) / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    source_txt = sources_dir / "smith-2024.txt"
+    source_txt.write_text(
+        "Smith, J. (2024) Maritime Corridors.\n"
+        f"{expected_paragraph}\n"
+        "Narrow straits concentrate shipping risk and insurance costs.\n",
+        encoding="utf-8",
+    )
+
+    def _call_w(tool: str, args: dict) -> dict:
+        res = dispatch_writer_tool(tool, args)
+        if (
+            res.is_error
+            or not res.structured_content
+            or res.structured_content.get("ok") is not True
+        ):
+            fail(f"{tool}({args.get('action')}) failed: {res}")
+        return dict(res.structured_content)
+
+    def _call_r(args: dict) -> dict:
+        res = dispatch_reviewer_tool("essay_review", args)
+        if (
+            res.is_error
+            or not res.structured_content
+            or res.structured_content.get("ok") is not True
+        ):
+            fail(f"essay_review({args.get('action')}) failed: {res}")
+        return dict(res.structured_content)
+
+    _call_w(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": seq,
+            "question": "How do maritime corridors shape trade resilience?",
+            "genre": "essay",
+            "min_words": 15,
+            "max_words": 400,
+            "target_words": 80,
+            "gather_floor": 1,
+            "required_headings": ["Introduction"],
+            "rubric_criteria": [
+                {
+                    "criterion": "Analysis",
+                    "weight_percent": 100.0,
+                    "top_band_description": "Clear, evidence-backed analysis.",
+                }
+            ],
+        },
+    )
+    _call_w(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq,
+            "records": [
+                {
+                    "source_id": "S1",
+                    "title": "Maritime Corridors",
+                    "authors": ["Smith, J."],
+                    "year": "2024",
+                    "locator": "sources/smith-2024.txt",
+                    "quotes": [expected_paragraph],
+                }
+            ],
+        },
+    )
+    _call_w(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": seq,
+            "thesis_or_purpose": "Maritime corridors concentrate trade resilience risk.",
+            "nodes": [
+                {
+                    "claim_id": "c1",
+                    "section_id": "sec-1",
+                    "claim_text": "Narrow straits shape coastal trade routes.",
+                    "rhetorical_move": "argument",
+                    "evidence_refs": [{"source_id": "S1"}],
+                }
+            ],
+        },
+    )
+    _call_w("essay_research", {"action": "approve_plan", "essay_id": seq})
+    _call_w("essay_draft", {"action": "writing_sheet_skip", "essay_id": seq})
+    _call_w(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq,
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "title": "Maritime Corridors and Trade Resilience",
+            "body_markdown": (
+                f'As Smith observes, "{expected_paragraph}" [@S1]. '
+                "Narrow shipping chokepoints elevate insurance costs and delay regional port traffic [@S1]."
+            ),
+        },
+    )
+    verdict = _call_r({"action": "record_verdict", "essay_id": seq, "passed": True})
+    if verdict["data"]["verdict"]["passed"] is not True:
+        fail(f"reviewer verdict did not pass: {verdict}")
+    _call_w("essay_compile", {"action": "approve_draft", "essay_id": seq})
+    compiled = _call_w("essay_compile", {"action": "compile", "essay_id": seq})
+    path = Path(compiled["data"]["deliverables"]["docx_path"])
     if not path.is_file():
         fail(f"Word file missing at {path}")
     document = Document(str(path))
-    title = document.core_properties.title or ""
-    if title not in {seq, "Essay"}:
-        fail(f"Word title {title!r} not in ({seq!r}, 'Essay')")
-    paragraphs = [p.text.strip() for p in document.paragraphs if p.text.strip()]
-    if expected_paragraph not in paragraphs:
-        fail(f"Word paragraphs {paragraphs!r} missing {expected_paragraph!r}")
-    ok(f"Word title={title!r} paragraphs include {expected_paragraph!r}")
+    full_text = "\n".join(p.text.strip() for p in document.paragraphs if p.text.strip())
+    if expected_paragraph not in full_text:
+        fail(f"Word document missing {expected_paragraph!r}")
+    ok(f"vNext compiled Word file {path.name} with verified citation and paragraph")
     return path
 
 
@@ -474,48 +542,36 @@ def check_bundle_and_wipe(workspace: Path) -> None:
     ok("wipe removed incident.jsonl and incident.jsonl.1")
 
 
-def _review_stage6_pass(seq: str) -> None:
-    from essay_writer.word.review import essay_review
-
-    preview = essay_review(seq, "6", "PASS", "preview")
-    if preview.get("ok") is not True:
-        fail(f"stage 6 review preview failed: {preview}")
-    saved = essay_review(seq, "6", "PASS", "save")
-    if saved.get("stored") is not True:
-        fail(f"stage 6 review save failed: {saved}")
-
-
 def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.stages.stage_notes import note_look
-    from essay_writer.stages.stage_state import load_pointer
-    from essay_writer.workspace.state import load_state
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+    from essay_writer.workspace.paths import work_dir
 
-    seq = open_sequence()
-    plant_fixture(seq, fixtures)
-    state = load_state(seq)
-    if state.get("essay_id") != seq:
-        fail(f"upgrade load essay_id {state.get('essay_id')!r} != {seq!r}")
-    if load_pointer(seq).get("current") != "6":
-        fail(f"upgrade pointer current {load_pointer(seq).get('current')!r} != '6'")
-    look = note_look(seq, "5")
-    if look != "The corridor depends on a narrow strait.":
-        fail(f"upgrade stage-5 look {look!r}")
-    _review_stage6_pass(seq)
-    saved = advance(seq, "6", LOOK_STAGE6)
-    if saved.get("stored") is not True:
-        fail(f"upgrade advance failed: {saved}")
-    if load_pointer(seq).get("current") != "7":
-        fail(f"upgrade did not advance to 7: {load_pointer(seq)}")
-    ok("0.9.19 fixture loaded and advanced under this install")
+    legacy_seq = "MOD1004AA-99"
+    plant_fixture(legacy_seq, fixtures)
+    before_state = (work_dir(legacy_seq) / "state.json").read_bytes()
+
+    listed = dispatch_writer_tool("essay_project", {"action": "list"})
+    if listed.is_error or not listed.structured_content:
+        fail(f"legacy list failed: {listed}")
+    projects = listed.structured_content.get("projects") or []
+    legacy_row = next((p for p in projects if p.get("essay_id") == legacy_seq), None)
+    if legacy_row is None or legacy_row.get("read_only") is not True:
+        fail(f"legacy folder not reported read-only: {projects}")
+
+    refused = dispatch_writer_tool("essay_project", {"action": "resume", "essay_id": legacy_seq})
+    if not refused.is_error or not refused.structured_content:
+        fail(f"legacy folder was not refused as read-only: {refused}")
+    if refused.structured_content.get("error_code") != "legacy-format-readonly":
+        fail(f"unexpected legacy error_code: {refused.structured_content}")
+    if (work_dir(legacy_seq) / "state.json").read_bytes() != before_state:
+        fail("legacy folder state.json was mutated!")
+    ok("0.9.19 legacy fixture reported read-only and preserved untouched")
 
 
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.diagnostics.build_status import reset_status
-    from essay_writer.stages.stage_notes import note_look
-    from essay_writer.stages.stage_state import load_pointer
     from essay_writer.workspace.paths import workspace_root_lock
-    from essay_writer.workspace.state import load_state
 
     if not fixtures.is_dir():
         fail(f"fixtures missing: {fixtures}", code=2)
@@ -535,22 +591,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     print(f"probe expected version={version}")
 
     seq = open_sequence()
-    plant_fixture(seq, fixtures)
-    state = load_state(seq)
-    if state.get("essay_id") != seq:
-        fail(f"planted essay_id {state.get('essay_id')!r} != {seq!r}")
-    if load_pointer(seq).get("current") != "6":
-        fail(f"planted current {load_pointer(seq).get('current')!r} != '6'")
-    look = note_look(seq, "5")
-    if not isinstance(look, str) or not look.strip():
-        fail(f"stage-5 look missing: {look!r}")
-    check_word(seq, look)
-    _review_stage6_pass(seq)
-    saved = advance(seq, "6", LOOK_STAGE6)
-    if load_pointer(seq).get("current") != "7":
-        fail(f"after Word, current {load_pointer(seq).get('current')!r} != '7'")
-    ok(f"synthetic workflow reached Word and advanced ({saved.get('stored')})")
-
+    _check_vnext_compile_roundtrip(seq, "The corridor depends on a narrow strait.")
     check_crash(workspace)
     check_bundle_and_wipe(workspace)
     check_upgrade(fixtures)

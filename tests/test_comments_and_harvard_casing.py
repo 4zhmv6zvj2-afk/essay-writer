@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from docx import Document
-from docx.oxml.ns import qn
 from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer.citations.cite_open import (
@@ -15,15 +14,10 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.stages.late_chain import _write_comments
-from essay_writer.stages.stage7 import save_stage7
 from essay_writer.word.docx_primitives import (
-    docx_style_names,
     hanging_paragraph,
-    paragraph_style_name,
     style_document,
 )
-from essay_writer.workspace.state import load_state, save_state
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
@@ -97,108 +91,6 @@ def _save_reference_docx(path: Path, body_line: str, sources: list[dict[str, obj
             run = para.add_run(piece)
             run.italic = italic
     document.save(str(path))
-
-
-def test_write_comments_renders_structured_headings_paragraphs_and_bullets(
-    workspace: Path, tmp_path: Path
-) -> None:
-    seq = open_sequence()
-    findings = "\n".join(
-        [
-            "Overall judgement",
-            "The argument answers the brief with clear critical synthesis.",
-            "",
-            "# Summary",
-            "## Detailed review",
-            "### Follow-up",
-            "",
-            "Claim checks",
-            "Every cited figure matches the opened PDF.",
-            "- Verified port throughput statistics on page 4.",
-            "* Verified methodology limitation in section 3.",
-            "",
-            "Top band",
-            "Argument: Top band.",
-            "Evidence: Top band.",
-            "",
-            "Editing notes",
-            "Tightened the transition into the conclusion.",
-        ]
-    )
-    state = load_state(seq)
-    state["eqr"] = {
-        "9": {
-            "verdict": "PASS",
-            "seat": "reviewer",
-            "word_opened": True,
-            "findings": findings,
-        }
-    }
-    save_state(seq, state)
-    save_stage7(
-        seq,
-        {
-            "asked": True,
-            "edited": True,
-            "questions": [
-                "Does the structure still match the brief?",
-                "Which claims should be checked for currency?",
-            ],
-            "answers": "Structure fits the brief and all figures are current.",
-            "delta": [
-                "Expanded the discussion of resilience limits.",
-            ],
-            "comments": "",
-        },
-    )
-
-    out = tmp_path / f"{ESSAY}-comments.docx"
-    _write_comments(seq, out)
-    assert out.is_file()
-
-    document = Document(str(out))
-    style_names = docx_style_names(document)
-    styled = [
-        (paragraph.text, paragraph_style_name(paragraph, style_names))
-        for paragraph in document.paragraphs
-    ]
-
-    # Must not dump review and notes into two monolithic multi-line paragraphs.
-    assert len(styled) >= 12
-    assert all(text.strip() for text, _style in styled)
-    assert all("\n" not in text for text, _style in styled)
-
-    by_text = dict(styled)
-    assert by_text["Overall judgement"] == "Heading 2"
-    assert by_text["Summary"] == "Heading 1"
-    assert by_text["Detailed review"] == "Heading 2"
-    assert by_text["Follow-up"] == "Heading 3"
-    assert by_text["Claim checks"] == "Heading 2"
-    assert by_text["Top band"] == "Heading 2"
-    assert by_text["Editing notes"] == "Heading 2"
-    assert by_text["Questions"] == "Heading 2"
-    assert by_text["Answers"] == "Heading 2"
-    assert by_text["Sentences whose claim or limit changed"] == "Heading 2"
-
-    assert by_text["Verified port throughput statistics on page 4."] == "List Bullet"
-    assert by_text["Verified methodology limitation in section 3."] == "List Bullet"
-    assert by_text["Does the structure still match the brief?"] == "List Bullet"
-    assert by_text["Which claims should be checked for currency?"] == "List Bullet"
-    assert by_text["Expanded the discussion of resilience limits."] == "List Bullet"
-
-    assert by_text["The argument answers the brief with clear critical synthesis."] == "Normal"
-    assert by_text["Every cited figure matches the opened PDF."] == "Normal"
-    assert by_text["Structure fits the brief and all figures are current."] == "Normal"
-    assert by_text["Tightened the transition into the conclusion."] == "Normal"
-
-    # Preserve style_document and document_title invariants.
-    assert document.styles["Normal"].font.name == "Arial"
-    assert document.core_properties.author == ""
-    assert document.core_properties.title == out.stem
-    footer_xml = document.sections[0].footer.paragraphs[0]._p.xml
-    assert "PAGE" in footer_xml
-    assert document.sections[0].footer.paragraphs[0]._p.findall(f".//{qn('w:instrText')}")
-    assert workspace is not None
 
 
 def test_harvard_normalizes_all_caps_personal_surnames_including_unicode_hyphens_and_apostrophes() -> (

@@ -23,9 +23,9 @@ from helpers import ESSAY, open_sequence
 from essay_writer.install import (
     first_run,
     first_run_install,
-    first_run_mac,
     quarantine,
 )
+from essay_writer.install import mac_handoff as first_run_mac
 from essay_writer.install.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
@@ -389,7 +389,7 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
         lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.attach_friend_upgrade_fo_card",
+        "essay_writer.install.mac_handoff.attach_friend_upgrade_fo_card",
         lambda payload, **_kwargs: payload,
     )
     source = tmp_path / "tree"
@@ -433,7 +433,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
         lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.attach_friend_upgrade_fo_card",
+        "essay_writer.install.mac_handoff.attach_friend_upgrade_fo_card",
         lambda payload, **_kwargs: payload,
     )
     source = tmp_path / "tree"

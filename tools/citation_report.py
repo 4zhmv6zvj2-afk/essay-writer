@@ -38,9 +38,33 @@ from essay_writer.word.docx_primitives import (  # noqa: E402
     open_docx_safe,
     paragraph_style_name,
 )
-from essay_writer.word.review import stored_review_word_hashes  # noqa: E402
-from essay_writer.word.word import paragraph_segments  # noqa: E402
+from essay_writer.word.render import paragraph_segments  # noqa: E402
 from essay_writer.workspace.fingerprint import file_sha256  # noqa: E402
+
+
+def _stored_review_word_hashes(sequence: Path) -> set[str]:
+    """Read-only lookup of stored Word SHA-256 digests from state.json reviews."""
+    found: set[str] = set()
+    state_path = sequence / "state.json"
+    if not state_path.is_file():
+        return found
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return found
+    if not isinstance(state, dict):
+        return found
+    reviews = state.get("reviews")
+    if isinstance(reviews, dict):
+        for entry in reviews.values():
+            if not isinstance(entry, dict):
+                continue
+            for key in ("word_sha256", "word_hash", "docx_sha256", "file_sha256"):
+                val = entry.get(key)
+                if isinstance(val, str) and val.strip():
+                    found.add(val.strip())
+    return found
+
 
 _REF_HEADINGS = frozenset({"references", "reference list", "list of references", "bibliography"})
 
@@ -590,7 +614,11 @@ def _check_word_fields(
 def _owning_sequence(path: Path) -> Path | None:
     current = path.resolve().parent
     for parent in (current, *current.parents):
-        if (parent / ".drafts").is_dir():
+        if (
+            (parent / "sequence.db").is_file()
+            or (parent / "state.json").is_file()
+            or (parent / ".drafts").is_dir()
+        ):
             return parent
     return None
 
@@ -645,7 +673,7 @@ def _word_lines(path: Path, sequence: Path | None) -> list[str]:
         stored: set[str] = set()
         review_visible = False
     else:
-        stored = stored_review_word_hashes(sequence)
+        stored = _stored_review_word_hashes(sequence)
         review_visible = True
     match = digest in stored
     opened.append(f"file-fingerprint\t{digest}")

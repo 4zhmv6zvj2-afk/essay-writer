@@ -177,11 +177,9 @@ def test_bare_server_main_and_reviewer_default_to_vnext_with_aliases(
     --vnext flags remain accepted compatibility aliases."""
     called: list[str] = []
 
-    def _forbid_legacy() -> Any:
-        raise AssertionError("Legacy server builder must not be invoked by server.main()")
-
-    monkeypatch.setattr(server_mod, "build_server", _forbid_legacy)
-    monkeypatch.setattr(server_mod, "build_review_server", _forbid_legacy)
+    assert not hasattr(server_mod, "build_server")
+    assert not hasattr(server_mod, "build_review_server")
+    assert not hasattr(server_mod, "HANDLERS")
     monkeypatch.setattr(server_mod, "run_vnext_writer_stdio", lambda: called.append("writer"))
     monkeypatch.setattr(server_mod, "run_vnext_reviewer_stdio", lambda: called.append("reviewer"))
 

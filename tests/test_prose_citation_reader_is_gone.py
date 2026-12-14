@@ -3,9 +3,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer.citations import citation_limits, textutil
+from essay_writer.citations import textutil
 from essay_writer.research import papers_to_download, saved_sources
-from essay_writer.word import draft_from_review, word
+from essay_writer.word import draft_from_review, render
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,12 +57,12 @@ def test_prose_citation_reader_and_word_lists_are_deleted():
 def test_word_plain_citations_and_plain_prose_checks(tmp_path: Path):
     citation_report = _load_tool("citation_report")
 
-    assert word._find_plain_citations("(Smith, 2020)") == ["(Smith, 2020)"]
-    assert word._find_plain_citations("Smith (2020)") == ["Smith (2020)"]
-    assert word._find_plain_citations("Smith (2020, p. 12)") == ["Smith (2020, p. 12)"]
-    assert word._find_plain_citations("(1922)") == []
-    assert word._find_plain_citations("[@S1]") == []
-    assert not hasattr(word, "_NARRATIVE_PAGE_RE")
+    assert render._find_plain_citations("(Smith, 2020)") == ["(Smith, 2020)"]
+    assert render._find_plain_citations("Smith (2020)") == ["Smith (2020)"]
+    assert render._find_plain_citations("Smith (2020, p. 12)") == ["Smith (2020, p. 12)"]
+    assert render._find_plain_citations("(1922)") == []
+    assert render._find_plain_citations("[@S1]") == []
+    assert not hasattr(render, "_NARRATIVE_PAGE_RE")
 
     prose = draft_from_review._plain_prose("Smith (2020) argued [@S1].")
     assert "smith" in prose
@@ -84,10 +84,6 @@ def test_exact_short_form_matching_and_readme_citation_policy():
             "in_text": "(Smith et al., 2020)",
         }
     ]
-    assert citation_limits._source_for("src-1", sources) == sources[0]
-    assert citation_limits._source_for("smith et al., 2020", sources) == sources[0]
-    assert citation_limits._source_for("smith, 2020", sources) is None
-
     assert papers_to_download._short_match("smith et al., 2020", sources[0]) is True
     assert papers_to_download._short_match("smith, 2020", sources[0]) is False
 
@@ -97,7 +93,6 @@ def test_exact_short_form_matching_and_readme_citation_policy():
     policy = readme.split("## Citation policy", 1)[1].split("## ", 1)[0]
     assert "12 distinct works per 1,000 words" in policy
     assert "source marker" in policy
-    assert "Word citation field" in policy
-    assert "surname and year written in the essay is not a citation" in policy
+    assert "formatted Harvard citations" in policy
     assert "non-person list" not in policy
     assert "shouted surname" not in policy

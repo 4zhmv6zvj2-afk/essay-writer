@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import ESSAY, confirm_download_words, open_sequence, picked
+from helpers import ESSAY, confirm_download_words, open_sequence
 
 from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import (
@@ -24,10 +24,8 @@ from essay_writer.citations.cite_open import (
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
 from essay_writer.research.downloads import run_downloads
-from essay_writer.server import INSTRUCTIONS
-from essay_writer.stages.stage_llm import HOUSE_MODEL, stage_settings
-from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.essay_draft import (
+    HOUSE_MODEL,
     open_critical_markdown,
     reconcile_before_4b,
     ship_4a,
@@ -71,27 +69,11 @@ def _empty_download_state(failures: list[dict]) -> dict:
     }
 
 
-def test_overlays_name_the_download_locks():
-    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
-    overlay_4b = stage_settings("critical-review")["prompt_overlay"]
-    assert "file's modified time" in overlay_4a
-    assert "abstract-only" in overlay_4a
-    assert "20MB" in overlay_4a
-    assert "quarantine mark" in overlay_4a
-    assert "on disk and in Documents" in overlay_4b
-    assert "papers zip as the only copy" in overlay_4b
-    assert "option C: Download leftovers first" in overlay_4b
-    assert "does not name a model" in overlay_4b
-    assert "markdown file on disk" in overlay_4b
-    assert "page title or header" in INSTRUCTIONS
+def test_cite_open_never_reads_file_mtime():
     year_source = (REPO / "src" / "essay_writer" / "citations" / "cite_open.py").read_text(
         encoding="utf-8"
     )
     assert "st_mtime" not in year_source
-    stage_llm = (REPO / "src" / "essay_writer" / "stages" / "stage_llm.py").read_text(
-        encoding="utf-8"
-    )
-    assert 'HOUSE_MODEL = "grok-4.7"' in stage_llm
 
 
 def test_citation_year_comes_from_the_page_header_not_mtime(workspace, tmp_path):
@@ -265,14 +247,6 @@ def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     assert "behind-the-runway.pdf" in refreshed.namelist()
     assert "only-in-zip-paper.pdf" not in refreshed.namelist()
     assert "Behind the runway" in _docx(_output(workspace) / "annotation.docx")
-    for stage in ("1", "2", "3", "annotated-bibliography"):
-        drafted = essay_stage(seq, stage, "preview", f"The student's sentence for stage {stage}.")
-        assert drafted["ok"] is True
-        assert essay_stage(seq, stage, "save", **picked(drafted))["ok"] is True
-    draft = essay_stage(seq, "critical-review", "preview", "The read can start.")
-    assert draft["download_check"]["zip_only"] is False
-    assert "Option C: Download leftovers first." in draft["confirm_line"]
-    assert draft["download_check"]["checked"] == "disk-and-documents"
 
 
 def test_quarantine_clears_on_handoff_and_is_a_noop_when_absent(tmp_path, monkeypatch):

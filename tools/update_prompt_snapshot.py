@@ -1,23 +1,19 @@
-"""Regenerate or check ``tests/snapshots/prompts.json`` from the live sources.
+"""Regenerate or check ``tests/snapshots/prompts.json`` from the live 7-tool vNext sources.
 
 The snapshot freezes the composed runtime prompt text so an extraction change
-cannot drift it silently. Nothing used to regenerate it, so this tool is the
-single update path:
+cannot drift it silently:
 
     .venv/bin/python tools/update_prompt_snapshot.py --write  # rewrite (also default)
     .venv/bin/python tools/update_prompt_snapshot.py --check  # CI: fail on drift
 
 The payload is deterministic: ``indent=2``, ``sort_keys=True`` and one trailing
-newline. It covers exactly the values asserted by
-``tests/test_prompt_snapshots.py`` plus the door catalogue descriptions:
+newline. It covers exactly the values asserted by ``tests/test_prompt_snapshots.py``:
 
-* ``instructions`` from ``essay_writer.server.INSTRUCTIONS``;
-* ``stage_rules`` from ``stage_settings(stage, genre)["rules"]`` for every
-  ``STAGE_ORDER`` stage x ``None``/``essay``/``report``/``diary``, plus the
-  standalone ``eqr`` stage under ``eqr:none``;
-* ``doors`` from ``essay_writer.tools.DOORS`` (``tool`` -> ``description``);
-* ``setup`` from ``essay_writer.install.setup.SETUP_PROMPT``;
-* ``seats`` from ``seat_reading("write")``.
+* ``instructions`` from ``essay_writer.mcp.server_vnext.vnext_instructions()``;
+* ``reviewer_instructions`` from ``essay_writer.mcp.server_vnext.vnext_reviewer_instructions()``;
+* ``antigravity_skill`` from ``essay_writer.install.antigravity_plugin.render_plugin_skill()``;
+* ``tools`` from ``WRITER_TOOL_SPECS`` + ``REVIEWER_TOOL_SPECS`` (``name`` -> ``description``);
+* ``setup`` from ``essay_writer.install.setup.SETUP_PROMPT``.
 """
 
 from __future__ import annotations
@@ -35,27 +31,27 @@ if str(REPO / "src") not in sys.path:
 
 
 def build_snapshot() -> dict:
-    """Collect the current composed prompt text from the live modules."""
+    """Collect the current composed prompt text from the live 7-tool vNext modules."""
+    from essay_writer.install.antigravity_plugin import render_plugin_skill
     from essay_writer.install.setup import SETUP_PROMPT
-    from essay_writer.server import INSTRUCTIONS, seat_reading
-    from essay_writer.stages.stage_llm import stage_settings
-    from essay_writer.stages.writing_basics import STAGE_ORDER
-    from essay_writer.tools import DOORS
+    from essay_writer.mcp.server_vnext import (
+        REVIEWER_TOOL_SPECS,
+        WRITER_TOOL_SPECS,
+        vnext_instructions,
+        vnext_reviewer_instructions,
+    )
 
-    stage_rules = {
-        f"{stage}:{genre or 'none'}": stage_settings(stage, genre)["rules"]
-        for stage in STAGE_ORDER
-        for genre in (None, "essay", "report", "diary")
+    tools = {
+        spec.name: spec.description or "" for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
     }
-    stage_rules["eqr:none"] = stage_settings("eqr")["rules"]
     return {
-        "instructions": INSTRUCTIONS,
-        "stage_rules": stage_rules,
-        "doors": {door["tool"]: door["description"] for door in DOORS},
+        "instructions": vnext_instructions(),
+        "reviewer_instructions": vnext_reviewer_instructions(),
+        "antigravity_skill": render_plugin_skill(),
+        "tools": tools,
         "setup": {
             "setup_prompt": SETUP_PROMPT,
         },
-        "seats": {"write": seat_reading("write")},
     }
 
 

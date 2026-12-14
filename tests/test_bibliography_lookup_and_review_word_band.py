@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 
+from helpers import open_sequence
+
 from essay_writer.install.setup import essay_setup
 from essay_writer.research.saved_sources import load_citation_list
 from essay_writer.word.essay_draft import bibliography_sources, ship_4b
-from essay_writer.word.review import _body_for_word_band
-from essay_writer.workspace.intake import essay_intake
-from essay_writer.workspace.paths import bind_workspace_root
-from essay_writer.workspace.projects import essay_sequence_new
+from essay_writer.workspace.paths import bind_workspace_root, essay_dir
 
 
 def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, tmp_path):
@@ -41,12 +40,15 @@ def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, 
             kb1_path=str(run / "KB1"),
             acknowledge_skipped_searches=True,
         )
-        essay_intake("brief.md", step="preview", module="TEST1001AA", create=True)
-        essay_intake("brief.md", step="save", module="TEST1001AA", create=True)
-        ver_prev = essay_sequence_new("TEST1001AA", step="preview")
-        seq = essay_sequence_new(
-            "TEST1001AA", step="save", previewFingerprint=ver_prev["previewFingerprint"]
-        )["essay_id"]
+        mod_dir = essay_dir("TEST1001AA")
+        mod_dir.mkdir(parents=True, exist_ok=True)
+        (mod_dir / "brief.md").write_text(
+            "Module: TEST1001AA\n"
+            "Assessment: essay, 2000 words (plus or minus 10%).\n"
+            "Question: Whose interests count?\n",
+            encoding="utf-8",
+        )
+        seq = open_sequence("TEST1001AA")
 
         pdf_rel = "uploads/TEST1001AA/10.1000_example.pdf"
         pdf_path = run / pdf_rel
@@ -101,21 +103,3 @@ def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, 
         assert listed[0]["in_text"] == "(Doe and Smith, 2021)"
     finally:
         bind_workspace_root(None)
-
-
-def test_body_for_word_band_strips_cover_title_before_word_count():
-    opened_with_cover = (
-        "How can a named supply chain integrate sustainability for competitive advantage\n"
-        "Word count: 4388\n"
-        "SYN6004AA-1\n"
-        "First paragraph of the body text.\n"
-        "Second paragraph with detail.\n"
-        "References\n"
-        "Doe, J. (2021) Reference line.\n"
-    )
-    assert _body_for_word_band(opened_with_cover) == (
-        "SYN6004AA-1\nFirst paragraph of the body text.\nSecond paragraph with detail."
-    )
-
-    body_only = "First paragraph without cover.\nSecond paragraph.\nReferences\nRef line.\n"
-    assert _body_for_word_band(body_only) == ("First paragraph without cover.\nSecond paragraph.")

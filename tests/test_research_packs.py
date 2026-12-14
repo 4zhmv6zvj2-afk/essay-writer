@@ -9,18 +9,8 @@ from pathlib import Path
 from docx import Document
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.citations.annotation_prose import (
-    ANNOTATION_PARTS,
-    BOOK_SHAPE,
-    JOURNAL_SHAPE,
-    WEB_SHAPE,
-)
 from essay_writer.citations.harvard import format_reference
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.server import house_instructions
-from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.stages.writing_basics import basics_lines
-from essay_writer.tools import DOORS
 from essay_writer.word.essay_draft import write_papers_zip
 
 
@@ -76,62 +66,8 @@ def _journal(**extra):
     return row
 
 
-def test_stage_prompt_bakes_the_harvard_line():
-    lines = basics_lines("annotated-bibliography")
-    for part in ANNOTATION_PARTS:
-        assert part in lines
-    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
-    assert JOURNAL_SHAPE in overlay
-    assert BOOK_SHAPE in overlay
-    assert WEB_SHAPE in overlay
-    bullets = "\n".join(f"- {line}" for line in lines)
-    assert bullets in overlay
-    assert overlay.startswith("Before the save, the chat opens with a short opening summary.")
-    assert "Walk this stage checklist internally before the save." in overlay
-    summary = next(
-        door["description"] for door in DOORS if door["tool"] == "essay_research_summary"
-    )
-    full = next(door["description"] for door in DOORS if door["tool"] == "essay_research_full")
-    assert JOURNAL_SHAPE in stage_settings("annotated-bibliography")["prompt_overlay"]
-    assert JOURNAL_SHAPE not in summary
-    assert JOURNAL_SHAPE not in full
-    assert "annotation.docx" in summary
-    assert "real PDFs only" in summary
-    assert "either mid-office pick" not in summary
-    assert "Grok Build" in summary and "Cursor" not in summary
-    assert "critical-reviews.zip" in full.casefold()
-    assert "word file per paper" in full.casefold()
-    assert "either mid-office pick" not in full
-    assert "Grok Build" in full and "Cursor" not in full
-    workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "Grok Build" in workflow and "Cursor" not in workflow
-    assert "real PDFs only" in workflow or "real PDFs only" in workflow.casefold()
-    helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
-    for part in ANNOTATION_PARTS:
-        assert part in helpers
-
-
 def test_harvard_journal_line_omits_nothing_it_was_given():
     assert reference_line(_journal()) == JOURNAL_LINE
-
-
-def test_delivery_briefing_covers_grok_build():
-    grok = house_instructions()
-    assert "Grok Build writes these files." in grok
-    assert "either file-work host" not in grok
-    assert "either mid-office pick" not in grok
-    assert "annotation.docx" in grok
-    assert "real PDFs only" in grok
-    assert "critical-reviews.zip" in grok.casefold()
-    assert "word file per paper" in grok.casefold()
-    for name in (
-        "citations/annotation_prose.py",
-        "citations/harvard/_format.py",
-        "word/essay_draft.py",
-    ):
-        text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
-        assert "mid_office" not in text
-        assert "_".join(("SHELL", "CURSOR")) not in text
 
 
 def test_papers_zip_keeps_real_pdfs_and_drops_markdown(tmp_path):

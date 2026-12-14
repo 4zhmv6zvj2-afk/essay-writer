@@ -20,7 +20,6 @@ from essay_writer.citations.cite_open import (
     publication_year,
 )
 from essay_writer.citations.harvard import format_reference
-from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.workspace.paths import work_dir
 
@@ -105,17 +104,7 @@ def test_own_cite_year_beats_a_cited_work(workspace):
 
     seq = open_sequence()
     source = _plant(seq, path.name)
-    narrative = "Author (1901) sets the corridor limit for this task."
-    other = "Ng (1999) keeps a different claim about the same corridor."
     assert not hasattr(cite_open, "cite_look")
-
-    look = f"{narrative} {other}"
-    draft = essay_stage(seq, "1", "preview", look)
-    assert draft["ok"] is True, draft
-    saved = _look_body(seq, "1")
-    assert narrative in saved
-    assert "2022" not in saved
-    assert other in saved
 
     ship_4a(seq, [source], {})
     annotation = _docx(
@@ -173,26 +162,3 @@ def test_cite_line_without_a_year_omits_the_year(workspace):
         encoding="utf-8"
     )
     assert "st_mtime" not in year_source
-
-
-def test_ac3_another_authors_year_is_left_alone(workspace):
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    path = folder / "author-2022.pdf"
-    path.write_bytes(
-        _pdf_lines(
-            [
-                "Lee (1901) argued an older claim in the header.",
-                "Author (2022)",
-                "Ports and crude",
-            ]
-        )
-    )
-    seq = open_sequence()
-    _plant(seq, path.name)
-    other = "Ng (1999) keeps a different claim about the same corridor."
-    draft = essay_stage(seq, "1", "preview", other)
-    assert draft["ok"] is True, draft
-    saved = _look_body(seq, "1")
-    assert other in saved
-    assert "2022" not in saved

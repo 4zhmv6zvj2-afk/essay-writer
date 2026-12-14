@@ -50,18 +50,17 @@ def confirm_download_words(seq: str, text: str) -> None:
     those words stays on the download set. An existing question or plan is
     left as it is.
     """
-    from essay_writer.stages.stage_notes import render_tracking
-    from essay_writer.stages.stage_state import note_path
+    from essay_writer.workspace.paths import work_dir
 
     store_confirmed_question(seq, text)
     words = " ".join(text.split())
     if not words:
         return
-    path = note_path(seq, "3")
+    path = work_dir(seq) / "tracking" / "3.md"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            render_tracking("3", status="final", look=words, essay_id=seq),
+            f"# Stage 3\n\nEssay: {seq}\nStatus: final\n\n## Final look\n\n{words}\n",
             encoding="utf-8",
         )
 
@@ -149,20 +148,10 @@ def append_sample_references(document, sources=None) -> None:
     """Append a Harvard References heading and italicised lines for any listed sources."""
     from essay_writer.citations.harvard import format_reference
     from essay_writer.research.saved_sources import reviewer_sources
-    from essay_writer.word.word_log import pack_sources
-    from essay_writer.workspace.state import load_state
 
     if isinstance(sources, str):
         listed = reviewer_sources(sources)
-        if listed is not None:
-            rows = [row for row in listed if isinstance(row, dict)]
-        else:
-            pack = load_state(sources).get("saved_pack")
-            rows = [
-                row
-                for row in pack_sources(sources, pack if isinstance(pack, dict) else {})
-                if isinstance(row, dict)
-            ]
+        rows = [row for row in listed if isinstance(row, dict)] if listed is not None else []
     elif sources is None:
         rows = [source()]
     else:
@@ -181,46 +170,6 @@ def append_sample_references(document, sources=None) -> None:
                     run.italic = True
 
 
-def ensure_word_refs(seq: str) -> None:
-    """Saved pack carries reference lines so stage 10 Word is not heading-only."""
-    from essay_writer.workspace.state import load_state, save_state
-
-    state = load_state(seq)
-    pack = state.get("saved_pack")
-    if not isinstance(pack, dict):
-        pack = {
-            "essay_id": seq,
-            "referencing": "harvard",
-            "conclusion": "noted",
-            "sections": [{"heading": "Draft", "body": "Draft text for Word."}],
-        }
-    state["saved_pack"] = with_word_references(pack)
-    save_state(seq, state)
-    plant_reviewed_word(seq, state["saved_pack"])
-
-
-def plant_renderable_pack(seq: str) -> None:
-    """A small saved pack so stage 10 can deliver the reviewed sequence Word file."""
-    from essay_writer.workspace.state import load_state, save_state
-
-    plant_gathered_source(seq)
-    state = load_state(seq)
-    state["saved_pack"] = with_word_references(
-        {
-            "essay_id": seq,
-            "title": "Kept draft",
-            "referencing": "harvard",
-            "conclusion": "noted",
-            "sections": [
-                {"heading": "Draft", "body": "A short draft stays on this sequence [@S1]."}
-            ],
-        }
-    )
-    save_state(seq, state)
-    plant_reviewed_word(seq, state["saved_pack"])
-    plant_stage9_pass(seq)
-
-
 def add_page_number_footer(document) -> None:
     """Attach a lower-right PAGE field footer to a python-docx Document."""
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -233,218 +182,16 @@ def add_page_number_footer(document) -> None:
     page_number(paragraph)
 
 
-def plant_reviewed_word(
-    seq: str,
-    pack: dict | None = None,
-    *,
-    report: dict | None = None,
-    overwrite: bool = True,
-):
-    """Write output/<seq>.docx with footer and references, then store its review hash."""
-    from essay_writer.word.word import word_manifest, write_docx
-    from essay_writer.workspace.paths import work_dir
-    from essay_writer.workspace.state import load_state
-
-    path = work_dir(seq) / "output" / f"{seq}.docx"
-    if overwrite or not path.is_file():
-        body = pack if pack is not None else load_state(seq).get("saved_pack")
-        if not isinstance(body, dict):
-            body = with_word_references(
-                {
-                    "essay_id": seq,
-                    "title": "Kept draft",
-                    "referencing": "harvard",
-                    "conclusion": "noted",
-                    "sections": [
-                        {"heading": "Draft", "body": "A short draft stays on this sequence."}
-                    ],
-                }
-            )
-        if report is None:
-            prepared, built_report = word_manifest(seq, dict(body), product_log=False)
-        else:
-            prepared, built_report = dict(body), report
-        write_docx(seq, prepared, built_report, path)
-    plant_review_word_hash(seq, path)
-    return path
-
-
-def plant_review_word_hash(seq: str, source_path=None) -> str:
-    """Store a reviewer draft fingerprint for the existing sequence Word file."""
-    from pathlib import Path
-
-    from essay_writer.word.review import TOOL as REVIEW_TOOL
-    from essay_writer.workspace.confirm import save_draft
-    from essay_writer.workspace.fingerprint import file_sha256
-    from essay_writer.workspace.paths import work_dir
-
-    path = (
-        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
-    )
-    digest = file_sha256(path)
-    payload = {"essay_id": seq, "stage": "9", "verdict": "PASS", "seat": "reviewer"}
-    fingerprint = {
-        "stage": "9",
-        "verdict": "PASS",
-        "seat": "reviewer",
-        "word": digest,
-        "places": [str(path)],
-    }
-    save_draft(seq, REVIEW_TOOL, payload, fingerprint)
-    return digest
-
-
-def plant_stage9_pass(seq: str, source_path=None) -> str:
-    """Record a passing stage 9 review matching the existing sequence Word file."""
-    from pathlib import Path
-
-    from essay_writer.brief.basics_opening import standard_opening
-    from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
-    from essay_writer.workspace.paths import work_dir
-    from essay_writer.workspace.state import load_state, save_state
-
-    path = (
-        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
-    )
-    digest = plant_review_word_hash(seq, path)
-    findings = "\n".join(
-        [
-            NORTH_STAR,
-            standard_opening(seq),
-            "Format: essay.",
-            "The assignment question is answered.",
-            CLAIM_CHECKS,
-            "Checks pass.",
-        ]
-    )
-    state = load_state(seq)
-    eqr = state.get("eqr")
-    if not isinstance(eqr, dict):
-        eqr = {}
-    eqr["9"] = {
-        "verdict": "PASS",
-        "seat": "reviewer",
-        "stage": "9",
-        "word_opened": True,
-        "submit_sha256": digest,
-        "findings": findings,
-        "findings_place": "",
-        "opened_places": [str(path)],
-    }
-    state["eqr"] = eqr
-    save_state(seq, state)
-    return digest
-
-
-def plant_saved_draft(seq: str, look: str) -> None:
-    """Store a final stage 5 look so a stage 6 pass has a saved draft."""
-    import json
-
-    from essay_writer.stages.stage_notes import render_tracking
-    from essay_writer.stages.stage_state import load_pointer, note_path
-    from essay_writer.workspace.paths import work_dir
-
-    pointer = load_pointer(seq)
-    pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
-    saved = work_dir(seq) / "tracking" / "stage.json"
-    saved.parent.mkdir(parents=True, exist_ok=True)
-    saved.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = note_path(seq, "5")
-    note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text(
-        render_tracking("5", status="final", look=look, essay_id=seq),
-        encoding="utf-8",
-    )
-
-
-def plant_stage6_pass(
-    seq: str,
-    look: str = "This is a report. How do chokepoints constrain the corridor?",
-) -> None:
-    """Record a stage 6 independent review pass on a saved draft."""
-    from essay_writer.word.review import essay_review
-
-    plant_saved_draft(seq, look)
-    draft = essay_review(seq, "6", "PASS", "preview", constitution=look)
-    if draft.get("ok") is not True:
-        raise AssertionError(draft)
-    stored = essay_review(seq, "6", "PASS", "save", constitution=look)
-    if stored.get("stored") is not True:
-        raise AssertionError(stored)
-
-
-def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
-    """Record a valid stage 6 PASS tied to a saved stage 5 draft without creating output .docx."""
-    from essay_writer.brief.basics_opening import standard_opening
-    from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
-    from essay_writer.word.saved_draft import saved_first_draft_text
-    from essay_writer.workspace.state import load_state, save_state
-
-    saved = saved_first_draft_text(seq)
-    if not isinstance(saved, str) or not saved.strip():
-        plant_saved_draft(
-            seq, look or "This is a report. How do chokepoints constrain the corridor?"
-        )
-        saved = saved_first_draft_text(seq)
-    findings = "\n".join(
-        [
-            NORTH_STAR,
-            standard_opening(seq),
-            "Format: report.",
-            "The assignment question is answered.",
-            CLAIM_CHECKS,
-            "Checks pass.",
-        ]
-    )
-    state = load_state(seq)
-    eqr = state.get("eqr")
-    if not isinstance(eqr, dict):
-        eqr = {}
-    eqr["6"] = {
-        "verdict": "PASS",
-        "seat": "reviewer",
-        "stage": "6",
-        "word_opened": False,
-        "submit_sha256": "",
-        "draft_text": saved,
-        "findings": findings,
-        "findings_place": "",
-        "opened_places": [],
-    }
-    state["eqr"] = eqr
-    save_state(seq, state)
-
-
-def mark_stage7_edited(seq: str, *, stage6_pass: bool = True) -> None:
-    """Record a stage 7 ask-and-edit pass through the stage 7 functions."""
-    from essay_writer.stages.stage7 import note_edits, note_questions
-    from essay_writer.word.review import eqr_verdict
-
-    if stage6_pass and eqr_verdict(seq, "6") != "PASS":
-        plant_stage6_pass_record(seq)
-    note_questions(seq)
-    result = note_edits(
-        seq,
-        answers="Clarified the corridor claim and kept the single-corridor limit.",
-        edited="Tightened the corridor claim so the limit stays explicit.",
-        web_check={"currency": True, "tone": True},
-    )
-    if result.get("ok") is not True:
-        raise AssertionError(result)
-
-
 def open_sequence(module=None) -> str:
-    """Preview and save sequence 1 (or the next id) and return its sequence id."""
-    from essay_writer.workspace.projects import essay_sequence_new
+    """Create the next numbered sequence folder for ``module`` and return its sequence id."""
+    from essay_writer.workspace.paths import sequence_dir, sequence_numbers
 
     module = ESSAY if module is None else module
-    draft = essay_sequence_new(module, "preview")
-    if draft.get("ok") is not True:
-        raise AssertionError(draft)
-    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
-    if opened.get("ok") is not True:
-        raise AssertionError(opened)
-    return opened["version_id"]
+    existing = sequence_numbers(module)
+    number = (max(existing) + 1) if existing else 1
+    folder = sequence_dir(module, number)
+    folder.mkdir(parents=True, exist_ok=True)
+    return f"{module}-{number}"
 
 
 def mac_handoff_sequence_dir(handoff_root, seq: str):
@@ -755,3 +502,26 @@ def make_standard_pdf(pages: list[list[str]]) -> bytes:
         )
     )
     return bytes(out)
+
+
+def unquoted_exact(text: str, gathered_texts: list[str]) -> list[str]:
+    """Run live vNext unquoted-exact gate on ``text`` against ``gathered_texts``."""
+    from essay_writer.domain.ir import ManuscriptIR
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.gates import _audit_unquoted_exact
+
+    section = parse_section_markdown(
+        section_id="sec-1",
+        heading="Body",
+        body_markdown=text,
+        heading_locked=False,
+    )
+    manuscript = ManuscriptIR(
+        sequence_id="MOD1004AA-1",
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Draft",
+        sections=(section,),
+    )
+    return [f.excerpt for f in _audit_unquoted_exact(manuscript, gathered_texts)]

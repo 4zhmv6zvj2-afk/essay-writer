@@ -71,9 +71,9 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     assert "macos=true" in changes
     # The path decision and the job guard name the same sensitive files.
     for path in (
-        "src/essay_writer/install/first_run_mac.py",
-        "src/essay_writer/workspace/intake.py",
-        "src/essay_writer/word/word.py",
+        "src/essay_writer/install/mac_handoff.py",
+        "src/essay_writer/mcp/server_vnext.py",
+        "src/essay_writer/word/render.py",
         "src/essay_writer/workspace/paths.py",
         "src/essay_writer/install/setup.py",
         "src/essay_writer/server.py",

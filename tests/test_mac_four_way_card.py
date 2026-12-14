@@ -1,6 +1,5 @@
 """Mac four-way first-run card polish. Stable ids: AC1–AC6."""
 
-import inspect
 import json
 
 from essay_writer.install.first_run import (
@@ -14,7 +13,6 @@ from essay_writer.install.first_run import (
 )
 from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stages.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -27,7 +25,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
@@ -103,13 +101,6 @@ def test_ac4_another_without_path_does_not_break_setup(tmp_path, monkeypatch):
     assert named["ok"] is True
     assert named["mac_folder_ready"] is True
     assert (mac / "Documents" / "Course Copies").is_dir()
-
-
-def test_ac5_mid_office_does_not_auto_pick_mac_handoff():
-    """AC5. stage launch paths do not bypass the four-way card."""
-    source = inspect.getsource(stage_launch)
-    assert "choose_mac_handoff" not in source
-    assert "remember_mac" not in source
 
 
 def test_ac6_card_constant_is_single_source():

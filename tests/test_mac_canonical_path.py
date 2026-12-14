@@ -1,6 +1,5 @@
 """Mac canonical path and install self-check. Stable ids: AC1–AC7."""
 
-import inspect
 import json
 from pathlib import Path
 
@@ -8,6 +7,7 @@ from essay_writer.install.first_run import (
     UPGRADE_REREAD_MARKER,
     UPGRADE_REREAD_SPEECH,
     attach_friend_upgrade_fo_card,
+    build_deliverable_handoff,
     choose_mac_handoff,
     copy_deliverable_to_mac,
     first_run_prompt,
@@ -17,10 +17,8 @@ from essay_writer.install.first_run import (
     package_root,
     visible_canonical_mac_handoff_dir,
 )
-from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stages.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -35,7 +33,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
@@ -66,7 +64,7 @@ def test_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeyp
     monkeypatch.delenv("ESSAY_WRITER_MAC_HOME", raising=False)
     # The mounted-home discovery collaborator is faked so this test never sees
     # the real /Users or the real home.
-    monkeypatch.setattr("essay_writer.install.first_run_mac._one_mounted_mac_home", lambda: None)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._one_mounted_mac_home", lambda: None)
     source = tmp_path / "essay.docx"
     source.write_bytes(b"keep-me")
     missing = copy_deliverable_to_mac(source)
@@ -86,8 +84,6 @@ def test_ac3_four_way_card_still_required_for_setup():
     for prompt in (text, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
-    source = inspect.getsource(stage_launch)
-    assert "choose_mac_handoff" not in source
 
 
 def test_ac4_build_office_shares_canonical_mac_handoff(tmp_path, monkeypatch):

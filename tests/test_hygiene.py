@@ -33,13 +33,12 @@ def _run(code: str, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_stage_state_imports_without_fcntl_and_names_the_platform():
+def test_state_imports_without_fcntl_and_names_the_platform():
     """Windows can import the package; only taking a lock refuses, by name."""
     code = """
 import sys
 sys.modules["fcntl"] = None
-from essay_writer.stages import stage_state
-from essay_writer.workspace import durable
+from essay_writer.workspace import durable, state
 
 assert durable.fcntl is None
 try:
@@ -52,12 +51,12 @@ else:
     raise AssertionError("the missing fcntl guard did not raise")
 
 try:
-    with stage_state.stage_lock("MOD1004AA"):
+    with state.state_lock("MOD1004AA"):
         pass
 except RuntimeError as exc:
     assert "fcntl" in str(exc)
 else:
-    raise AssertionError("the stage lock did not name the platform")
+    raise AssertionError("the state lock did not name the platform")
 print("ok")
 """
     result = _run(code)
@@ -65,17 +64,15 @@ print("ok")
     assert result.stdout.strip() == "ok"
 
 
-def test_stage_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
-    from essay_writer.stages import stage_state
-    from essay_writer.workspace import durable
+def test_state_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
+    from essay_writer.workspace import durable, state
 
     monkeypatch.setattr(durable, "fcntl", None)
-    # A fresh sequence has no pointer or journal, so reading it takes no lock.
-    assert stage_state.load_pointer("MOD1004AA")["current"] == "1"
+    assert state.load_state("MOD1004AA")["essay_id"] == "MOD1004AA"
     with pytest.raises(RuntimeError, match="fcntl"):
         durable.require_fcntl()
     with pytest.raises(RuntimeError, match="fcntl"):
-        with stage_state.stage_lock("MOD1004AA"):
+        with state.state_lock("MOD1004AA"):
             pass
 
 
@@ -203,33 +200,6 @@ def test_legacy_setup_for_an_unrelated_home_folder_is_refused(tmp_path, monkeypa
     assert resolve_setup_record() is None
     assert not (tmp_path / ".essay-writer" / "setup.json").exists()
     assert load_saved_setup() is None
-
-
-def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace):
-    from essay_writer.server import HANDLERS, intake_with_image, mount_handler
-    from essay_writer.shells import front_office_call
-
-    holding = workspace / "loose"
-    holding.mkdir(exist_ok=True)
-    (holding / "brief.md").write_text(
-        "# Brief\n\nWrite a report on household recycling.\n",
-        encoding="utf-8",
-    )
-    arguments = {"name": "brief.md", "step": "preview", "module": "MOD1004AA"}
-
-    mounted = mount_handler("essay_intake")
-    assert getattr(mounted, "__wrapped__", None) is HANDLERS["essay_intake"]
-    assert "essay_intake" in intake_with_image.__code__.co_names
-    reply = mounted(**arguments)
-    spoken = front_office_call("essay_intake", dict(arguments))
-
-    assert isinstance(reply, dict)
-    assert isinstance(spoken, dict)
-    assert set(reply) == set(spoken)
-    for key in ("ok", "essay_id", "kind", "step", "wrote", "stored", "digest", "sha256"):
-        assert reply[key] == spoken[key]
-    assert reply["next"] == spoken["next"]
-    assert isinstance(reply["next"], str) and reply["next"]
 
 
 def test_pyproject_declares_posix_and_keeps_the_existing_classifiers():

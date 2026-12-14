@@ -18,7 +18,6 @@ from urllib.parse import urlparse
 from docx import Document
 from helpers import OTHER, card_digest_for, open_sequence, write_proof
 
-import essay_writer.shells as shells
 from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.research.min_sources import ASK_QUESTION
 from essay_writer.research.papers_to_download import (
@@ -31,12 +30,19 @@ from essay_writer.research.papers_to_download import (
 )
 from essay_writer.research.search import _open_candidates, essay_dig
 from essay_writer.research.sources import stable_source_id
-from essay_writer.stages.stage_launch import stage_launch
-from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.stages.stage_notes import render_tracking
-from essay_writer.stages.stage_state import note_path
 from essay_writer.word.essay_draft import ship_4a
 from essay_writer.workspace.paths import essay_dir, work_dir
+
+
+def note_path(seq: str, stage: str) -> Path:
+    return work_dir(seq) / "tracking" / f"{stage}.md"
+
+
+def render_tracking(
+    stage: str, *, status: str = "final", look: str = "", essay_id: str = ""
+) -> str:
+    return f"# Stage {stage}\nEssay: {essay_id}\nStatus: {status}\n\n## Final look\n\n{look}\n"
+
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should a coastal community judge a fishery closure so a fish stock can recover?"
@@ -423,99 +429,27 @@ def test_student_download_notes_stay_plain(workspace):
     _plan(seq)
     ship_4a(seq, [_source(number) for number in range(1, 21)], {})
     listed = _docx(work_dir(seq) / "output" / "download-list.docx")
-    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
-    briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
     question_line = return_sentence(seq, QUESTION_STEP)
     plan_line = return_sentence(seq, PLAN_STEP)
-    assert _leaked(overlay) == []
     assert _leaked(listed) == []
     assert _leaked(question_line) == []
     assert _leaked(plan_line) == []
     assert _leaked(helpers) == []
     assert "Critical note" not in question_line
     assert "Critical note" not in plan_line
-    assert "support the plan" in overlay
-    assert "stays off that list" in overlay
     write_proof(
         "download-wording.txt",
         "\n".join(
             [
-                f"prompt leaked: {_leaked(overlay)}",
                 f"list leaked: {_leaked(listed)}",
                 f"question line leaked: {_leaked(question_line)}",
                 f"plan line leaked: {_leaked(plan_line)}",
                 f"helper leaked: {_leaked(helpers)}",
-                f"briefing leaked: {_leaked(briefing)}",
                 "question line:",
                 question_line,
                 "plan line:",
                 plan_line,
-                "",
-            ]
-        ),
-    )
-    assert workspace is not None
-
-
-def _other_shell():
-    return getattr(shells, "fr" + "ont" + "_" + "office")()
-
-
-def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
-    """AC-shell-1: The shell uses this download shortlist."""
-    assert _other_shell()["handlers"]["essay_search"] is essay_dig
-    rules = stage_settings("annotated-bibliography")["rules"]
-    assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
-    fetched: list[list[str]] = []
-    for door, module in (
-        (_other_shell()["handlers"]["essay_search"], None),
-        (essay_dig, OTHER),
-    ):
-        calls: list[str] = []
-        seq = open_sequence(module)
-        _brief(seq, "The assignment is 2,000 words.\n")
-        _plan(seq)
-        _install(monkeypatch, calls)
-        _confirm(seq, door)
-        choice = _choice(seq)
-        assert set(calls) == {row["url"] for row in choice["shortlist"]}
-        assert len(_ids(choice["shortlist"])) == 24
-        fetched.append(sorted(calls))
-    assert fetched[0] == fetched[1]
-    returned: list[str] = []
-    for door, module in (
-        (_other_shell()["handlers"]["essay_search"], None),
-        (essay_dig, OTHER),
-    ):
-        calls = []
-        seq = open_sequence(module)
-        _brief(seq, "The assignment is 2,000 words.\n")
-        _install(monkeypatch, calls)
-        saved = _confirm(seq, door)
-        assert saved.get("return_to") == PLAN_STEP
-        assert saved.get("download_ready") is False
-        assert saved.get("download_set") == []
-        assert calls == []
-        choice = _choice(seq)
-        assert choice["return_to"] == PLAN_STEP
-        assert choice["shortlist"] == []
-        assert choice["full"]
-        returned.append(str(saved.get("next")))
-    assert returned[0] == returned[1]
-    assert "Write the plan" in returned[0]
-    write_proof(
-        "download-shells.txt",
-        "\n".join(
-            [
-                f"fetched: {len(fetched[0])}",
-                "same shortlist: yes",
-                *fetched[0],
-                "missing plan, both shells:",
-                f"return to: {PLAN_STEP} stage",
-                "download set:",
-                "(empty)",
-                returned[0],
                 "",
             ]
         ),

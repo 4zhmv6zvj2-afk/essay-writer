@@ -110,20 +110,21 @@ does not print it and the essay does not announce its referencing method.
 
 ## vNext suites and layer guardrails
 
-The layered vNext core (`domain/`, `store/`, `engine/`, `mcp/`) is verified by dedicated end-to-end and unit suites alongside the existing 10-stage test suite:
+The sole 7-tool layered core (`domain/`, `store/`, `engine/`, `mcp/`) is verified by dedicated end-to-end, angry-path, and unit suites alongside shared-library, security, privacy, installer, and contract tests:
 
 - `tests/test_vnext_domain_ir_and_stylometry.py` — pure `ManuscriptIR` schemas, Micro Writing Sheet scaling, sliding-window stylometric/anti-template audits, student-voice anti-inflation checks, and lossless pack/markdown codecs.
 - `tests/test_vnext_sequence_db_and_gates.py` — single-file `sequence.db` durability (`journal_mode=DELETE`, zero lingering `-wal`/`-shm`/`-journal` sidecars), SQLite-level read-only reviewer enforcement, crash-safe `pending_tx`, legacy migration, and the unified 4-group gate pipeline.
 - `tests/test_vnext_fsm_and_compiler.py` — 5-phase FSM transitions, fresh 1-section context slices, multi-day shutdown resume, central confirmation middleware (`elicitation/create` Form mode + chat fallback), read-only reviewer sealing, and deterministic `.docx`/findings/comments/provenance compilation.
 - `tests/test_vnext_mcp_surface.py` — exact 6+1 tool counts, `<6 KB` startup instructions, JSON Schema `outputSchema` validation, reviewer seat isolation, plain-English error hygiene, and zero-terminal `essay_system` actions (including mode-`0600` redacted support bundles).
-- `tests/test_vnext_consolidation_and_guardrails.py` — single-database writing-sheet import and Voice Anchor blending into `sequence.db`, `confirm_mw` already-pruned callback safety, and `diagnostics/health.py` + `diagnostics/pack_backup.py` `sequence.db` integration.
+- `tests/test_vnext_consolidation_and_guardrails.py` — single-database writing-sheet import and Voice Anchor blending into `sequence.db`, `confirm_mw` already-pruned callback safety, and `diagnostics/vnext_health.py` + `diagnostics/pack_backup.py` `sequence.db` integration.
 - `tests/test_vnext_real_pdf_harvard_and_gates.py` — real local PDF text extraction, Cite Them Right Harvard citation rendering, and deterministic gate checks.
-- `tests/test_vnext_student_stops_and_ux.py` — 3–4 student confirmation stops (Stop 1 plan approval, Stop 3 Micro Writing Sheet or skip, Stop 4 reviewed-draft compile approval), live MCP Form Elicitation with durable fallback, and plain-English error hygiene.
+- `tests/test_vnext_student_stops_and_ux.py` — 3–4 student confirmation stops (Stop 1 plan approval, Stop 2 Micro Writing Sheet or skip, Stop 3 reviewed-draft compile approval), live MCP Form Elicitation with durable fallback, and plain-English error hygiene.
 - `tests/test_vnext_single_db_cutover.py` — zero legacy tracking files on vNext lifecycles, strictly read-only pre-update legacy folder protection (`legacy-format-readonly`), native `sequence.db` backups, and pre-update notices.
-- `tests/test_vnext_sole_default_and_hardening.py` — bare `essay-writer` / `essay-writer --reviewer` default 7-tool launch (plus `--vnext` aliases), legacy-safe zero-`.drafts/` archive/unarchive, verified `pending_tx` backup restore without instant-overwrite shortcuts, and early section preview staging refusal before Stop 1 / Stop 3.
+- `tests/test_vnext_sole_default_and_hardening.py` — bare `essay-writer` / `essay-writer --reviewer` default 7-tool launch (plus `--vnext` aliases), legacy-safe zero-`.drafts/` archive/unarchive, verified `pending_tx` backup restore without instant-overwrite shortcuts, and early section preview staging refusal before Stop 1 / Stop 2.
 - `tests/test_vnext_stdio_e2e.py` — live 2-process stdio E2E workflow over bare `python -m essay_writer` and `python -m essay_writer --reviewer` (plus `--vnext` alias verification), mirrored by the installed-wheel default stdio smoke check in `.github/workflows/ci.yml`.
+- `tests/test_vnext_e2e_angry_paths.py` — 4 high-risk student failure & recovery journeys over `dispatch_writer_tool` / `dispatch_reviewer_tool` (messy Mac-copy writing sheet + bare citation recovery + Documents copy, independent reviewer FAIL → revise → re-review PASS → compile, version-2 clone + stale confirmation/approval recovery, and corrupt PDF + retracted source recovery).
 
-Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import_graph.py` lock the downward layer boundaries (`domain/` zero-I/O leaf, `sqlite3` owned solely by `store/sequence_db.py` in `DELETE` mode, `store/` free of `engine/`/`mcp/`, `engine/` free of MCP/server imports, `mcp/` free of `sqlite3`/`docx`/`pypdfium2` and deprecated MCP `2026-07-28` method strings, and empty `CYCLE_BREAKERS`/`MUTUAL_PAIRS`).
+Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import_graph.py` lock the downward layer boundaries (`domain/` zero-I/O leaf, `sqlite3` owned solely by `store/sequence_db.py` in `DELETE` mode, `store/` free of `engine/`/`mcp/`, `engine/` free of MCP/server imports, `mcp/` free of `sqlite3`/`docx`/`pypdfium2` and deprecated MCP `2026-07-28` method strings, zero retired legacy 10-stage modules remaining in `src/essay_writer/`, and empty `CYCLE_BREAKERS`/`MUTUAL_PAIRS`).
 
 ## Writing a test
 

@@ -72,21 +72,20 @@ def test_glossary_student_section_is_linked() -> None:
 
 
 def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
-    """The student tour names the stages, the stage 5 save, and only real folders."""
+    """The student tour names the 5 phases, the 3-4 student stops, and only real folders."""
     student = " ".join(
         _read("README.md").split("## Using Essay Bot (students)", 1)[1].split("## ", 1)[0].split()
     )
     assert "docs/workflow.md" in student
     assert "docs/academic-writing-helpers.md" in student
     assert "docs/GLOSSARY.md" not in student
-    assert "The first full draft is saved when it is written, then shown." in student
-    assert "Finish the Word file" in student
-    assert "Write an essay plan" in student
-    assert "Write a report plan" in student
-    assert "Write a diary plan" in student
+    assert "INGEST_CONTRACT" in student
+    assert "EVIDENCE_GRAPH" in student
+    assert "MICRO_SHEET_AND_DRAFTING" in student
+    assert "VERIFY_AND_REVISE" in student
+    assert "COMPILE" in student
     assert "does not invent a Documents path" in student
     assert "Documents/Essay Bot/<module>/<essay id>/" in student
-    assert "Documents/<module>-10/" in student
     for name in (
         "docs/workflow.md",
         "docs/academic-writing-helpers.md",
@@ -189,7 +188,8 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "src/essay_writer/runtime/mid-status.md",
         "src/essay_writer/prompts/status/working.md",
         "src/essay_writer/prompts/install/operator.md",
-        "src/essay_writer/prompts/chat/briefing.md",
+        "src/essay_writer/prompts/vnext/instructions.md",
+        "src/essay_writer/prompts/vnext/antigravity_skill.md",
         "SECURITY.md",
         ".cursor/skills/verify-essay-writer/SKILL.md",
     )
@@ -264,13 +264,10 @@ def test_one_host_words_describe_grok_build_only() -> None:
             assert old not in doc, (rel, old)
 
     workflow = _read("docs/workflow.md")
-    assert "grok --model" in workflow
-    assert "--effort" in workflow
     assert "cursor_stage_launch" not in workflow
     assert "agent --model" not in workflow
 
     architecture = _read("ARCHITECTURE.md")
-    assert "`stages/stage_launch.py`" in architecture
     collapsed_arch = " ".join(architecture.split())
     assert "Grok Build installer" in collapsed_arch
     assert "Grok Build config attach" in collapsed_arch
@@ -294,68 +291,25 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert not (ROOT / "features" / "stage-10-word.md").exists()
 
 
-def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
-    """Workflow docs and the stage 6 prompt match stage-save behavior."""
-    for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
-        text = _read(rel)
-        assert "each later save cuts a cited point" not in text, rel
-        assert "may be lifted" not in text, rel
-        assert "word-band stretch" not in text, rel
-        assert "Each woven cite stays to one or two sentences." not in text, rel
-        assert "With no student outline the earlier path is unchanged." not in text, rel
-        assert (
-            "A stage save keeps the student's sentences, does not shorten a cited stretch, "
-            "and does not store a shorten limit."
-        ) in text, rel
-        assert (
-            "A revision of a proposed draft still shortens a cited stretch when the student asks, "
-            "keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, "
-            "cuts a sentence only when every paper it cites is still cited in the sentences "
-            "that stay, leaves quoted text uncut, and the reply says how many stretches "
-            "were cut."
-        ) in text, rel
-        assert (
-            "Its headings keep the student's order, and a section the outline does not name "
-            "is reported rather than dropped."
-        ) in text, rel
-        assert (
-            "The Word file keeps the submitted sentences: it does not shorten a cited stretch, "
-            "does not lift a section from the brief, and does not stretch the body, "
-            "including when the student supplied no outline."
-        ) in text, rel
-
-    for rel in ("src/essay_writer/prompts/stages/06.md", "docs/academic-writing-helpers.md"):
-        text = _read(rel)
-        assert "answered on this save" not in text, rel
-        assert (
-            "When the student supplied an outline or base prose, the structure stays theirs, "
-            "and this save keeps those sentences and does not shorten a cited stretch."
-        ) in text, rel
-
-    contract = _read("docs/model-contract.md")
-    assert "cite_look" not in contract
-    assert "On a revision of a proposed draft" in contract
-    assert "stage saves and Word output keep submitted sentences untouched" in contract
-
-
-def test_readme_reports_27_tools_antigravity_and_handoff() -> None:
-    """README reports 27 writer tools, links Antigravity setup, and documents handoff, voice profile, and writing sheet."""
+def test_readme_reports_7_tools_antigravity_and_handoff() -> None:
+    """README reports the sole 7-tool server, links Antigravity setup, and documents single-DB & handoff."""
     readme = _read("README.md")
-    assert "27 tools" in readme
-    assert "25 tools" not in readme
-    assert "24 tools" not in readme
+    assert "7-tool" in readme
+    assert "27 tools" not in readme
     assert "docs/antigravity-setup.md" in readme
     assert (ROOT / "docs/antigravity-setup.md").is_file()
-    assert "essay_handoff" in readme
-    assert "essay_voice_profile" in readme
-    assert "essay_writing_sheet" in readme
+    assert "sequence.db" in readme
+    assert "writing-sheet.docx" in readme
+    assert "essay_project" in readme
+    assert "essay_review" in readme
 
 
 def test_workflow_docs_cover_handoff_and_antigravity() -> None:
-    """Workflow template and generated doc cover essay_handoff and Antigravity App."""
+    """Workflow template and generated doc cover handoff, 7 tools, and Antigravity App."""
     for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
         text = _read(rel)
-        assert "essay_handoff" in text, rel
+        assert "essay_project" in text, rel
+        assert "essay_review" in text, rel
         assert "Antigravity App" in text, rel
         assert "Grok Bot" in text and "Grok Build" in text, rel
 
@@ -381,11 +335,10 @@ def test_security_docs_cover_antigravity_and_handoff_verification() -> None:
     assert "connects to that proxy for any host" in security
 
 
-def test_architecture_docs_keep_gather_floor_download_filter_and_next_step() -> None:
-    """ARCHITECTURE keeps the gather-floor rule, download-set filter, and write_stage_next."""
+def test_architecture_docs_keep_gather_floor_and_download_filter() -> None:
+    """ARCHITECTURE keeps the gather-floor rule, download-set filter, and 5-phase vNext core."""
     arch = " ".join(_read("ARCHITECTURE.md").split())
     lowered = arch.casefold()
-    assert "write_stage_next" in arch
     assert "min_sources.py" in arch
     assert "gather floor" in lowered
     assert "eight works per 1,000 words" in lowered
@@ -396,7 +349,7 @@ def test_architecture_docs_keep_gather_floor_download_filter_and_next_step() -> 
 
 
 def test_antigravity_docs_describe_on_demand_skill_and_ux_rules() -> None:
-    """Antigravity docs describe skills/essay-writer/SKILL.md, legacy cleanup, and UX speed rules."""
+    """Antigravity docs describe skills/essay-writer/SKILL.md and legacy cleanup."""
     setup_doc = _read("docs/antigravity-setup.md")
     security_doc = _read("SECURITY.md")
     arch_doc = _read("ARCHITECTURE.md")
@@ -420,15 +373,6 @@ def test_antigravity_docs_describe_on_demand_skill_and_ux_rules() -> None:
         assert "never coding or unrelated chats" in lowered, name
         assert "essay-writing chats" not in lowered, name
 
-    for name, content in (
-        ("docs/antigravity-setup.md", setup_doc),
-        ("ARCHITECTURE.md", arch_doc),
-    ):
-        assert "(Recommended)" in content, name
-        assert "flash" in content.casefold(), name
-        assert "stage 6" in content.casefold() and "stage 9" in content.casefold(), name
-        assert "inherit" in content.casefold(), name
-
 
 def test_threat_model_records_n9_plugin_ux_tradeoff() -> None:
     threat_model = (ROOT / "THREAT-MODEL.md").read_text(encoding="utf-8")
@@ -436,35 +380,20 @@ def test_threat_model_records_n9_plugin_ux_tradeoff() -> None:
     assert "essay-reviewer" in threat_model
 
 
-def test_workflow_stage6_vs_stage9_top_band_mid_status_and_tools_schema() -> None:
-    """Workflow docs, mid-status, and tools.json agree with live stage/schema behavior."""
-    import json
+def test_workflow_7_tool_table_and_mid_status_stay_synced() -> None:
+    """Workflow docs list all 7 live MCP tools and mid-status matches packaged runtime."""
+    from essay_writer.mcp.server_vnext import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
 
     for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
         wf = _read(rel)
-        stage6_line = next(line for line in wf.splitlines() if "**Stage 6 review:**" in line)
-        stage9_line = next(line for line in wf.splitlines() if "**Stage 9 review:**" in line)
-        assert "does not mark top-band mark-scheme rows" in stage6_line, rel
-        assert "Stage 9 marks that row at the top band" in stage9_line, rel
-        assert "omitting `critical_reviews` when Stage 4b notes are already saved on disk" in wf, (
-            rel
-        )
+        assert "sequence.db" in wf, rel
+        assert "legacy-format-readonly" in wf, rel
+
+    generated_wf = _read("docs/workflow.md")
+    for tool_name in (*WRITER_TOOL_NAMES, *REVIEWER_TOOL_NAMES):
+        assert f"`{tool_name}`" in generated_wf, tool_name
 
     mid_status = _read("src/essay_writer/runtime/mid-status.md")
     assert mid_status == _read("docs/templates/mid-status.md")
     draft_section = mid_status.split("## draft", 1)[1].split("## quality", 1)[0]
     assert "Open the Confirm card" not in draft_section
-
-    tools_data = json.loads(_read("src/essay_writer/prompts/chat/tools.json"))
-    by_tool = {entry["tool"]: entry for entry in tools_data}
-    render_word = by_tool["essay_draft_render_word"]
-    assert "stage" in render_word["requires"]
-    assert "stage" not in render_word.get("optional", [])
-
-    voice_desc = by_tool["essay_voice_profile"]["description"]
-    for token in ("mode", "preset", "sample", "esl_plain", "standard"):
-        assert token in voice_desc, token
-
-    sheet_desc = by_tool["essay_writing_sheet"]["description"]
-    for token in ("create", "title", "sections", "heading"):
-        assert token in sheet_desc, token

@@ -20,24 +20,20 @@ from essay_writer.citations import cite_open
 from essay_writer.diagnostics import (
     build_status,
     debug_log,
-    health,
     incident,
     operator_event,
     pack_backup,
 )
-from essay_writer.install import first_run_mac, mac_keys_dialog, setup
-from essay_writer.research import download_state, saved_sources
-from essay_writer.stages import stage7, stage_state
-from essay_writer.word import essay_draft, review, saved_draft
+from essay_writer.install import mac_handoff as first_run_mac
+from essay_writer.install import mac_keys_dialog, setup
+from essay_writer.research import saved_sources
+from essay_writer.word import essay_draft
 from essay_writer.workspace import (
     durable,
     known_paths,
-    new_version,
     paths,
-    projects,
-    roll_forward,
-    sequence_handoff,
     setup_store,
+    vnext_projects,
 )
 from essay_writer.workspace import state as workspace_state
 
@@ -106,62 +102,6 @@ def test_file_lock_reentrancy_keys_on_resolved_path_and_excludes_processes(tmp_p
         )
         assert probe.returncode == 0, probe.stderr
     assert not durable.is_lock_held(lock_a)
-
-
-def test_stage_lock_rejects_symlinked_tracking_dir(workspace: Path, tmp_path: Path) -> None:
-    seq = open_sequence()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    tracking = paths.work_dir(seq) / "tracking"
-    tracking.symlink_to(outside)
-    with pytest.raises(OSError):
-        with stage_state.stage_lock(seq):
-            pass
-
-
-def test_roll_forward_lock_preserves_joint_state_across_resolve_and_choose_paper(
-    workspace: Path,
-) -> None:
-    seq = open_sequence()
-    pdf = paths.uploads_dir(seq) / "smith2024.pdf"
-    pdf.parent.mkdir(parents=True, exist_ok=True)
-    pdf.write_bytes(b"%PDF-1.4\n%test\n")
-    roll_forward.save_roll_record(
-        seq,
-        {
-            "essay_id": seq,
-            "parent_essay_id": f"{ESSAY}-0",
-            "papers": [
-                {
-                    "id": "p1",
-                    "title": "Urban Resilience",
-                    "doi": "10.1000/resilience",
-                    "path": paths.relative(pdf),
-                }
-            ],
-            "inherited_locks": [
-                {"stage": "2", "title": "Thesis", "essay_id": f"{ESSAY}-0", "look": "Thesis text"}
-            ],
-        },
-    )
-
-    def _resolve() -> None:
-        stage_state.resolve_inherited_lock(seq, "2")
-
-    def _choose() -> dict[str, Any]:
-        return new_version.choose_paper(seq, {"paper": "p1", "choice": "keep"})
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f1 = pool.submit(_resolve)
-        f2 = pool.submit(_choose)
-        f1.result()
-        reply = f2.result()
-
-    assert reply["ok"] is True
-    final = roll_forward.load_roll_record(seq)
-    assert isinstance(final, dict)
-    assert final["inherited_locks"][0]["resolved"] is True
-    assert final["papers"][0]["choice"] == "keep"
 
 
 def test_sources_lock_and_record_empty_gather_preserve_entries(workspace: Path) -> None:
@@ -426,61 +366,8 @@ def test_paths_read_last_saved_handles_corrupt_utf8_and_adopt_legacy_is_0600(
     assert json.loads(dest_secret.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-123"}
 
 
-def test_health_and_handoff_replay_pending_stage_commit(workspace: Path) -> None:
-    seq = open_sequence()
-    tracking = paths.work_dir(seq) / "tracking"
-    tracking.mkdir(parents=True, exist_ok=True)
-    # Write ONLY .stage.commit (no tracking/stage.json yet) simulating a crash right before apply.
-    commit = {
-        "pointer": {"current": "2", "saved": ["1"], "files": {}, "closed": False, "revision": 1},
-        "note": None,
-        "note_text": None,
-    }
-    (tracking / ".stage.commit").write_text(json.dumps(commit), encoding="utf-8")
-
-    h = health.essay_health()
-    pack = next(
-        item for item in h["packs"] if item.get("essay_id") == seq or item.get("version_id") == seq
-    )
-    assert pack["writing_stage"] == "2"
-    assert sequence_handoff._sequence_stage(seq, ESSAY, 1) == "2"
-
-
-def test_stage7_reads_stage6_note_via_review_state_eqr_record(workspace: Path) -> None:
-    seq = open_sequence()
-    # Non-reviewer forged eqr record is ignored by eqr_record.
-    workspace_state.update_state(
-        seq,
-        lambda st: st.update(
-            {
-                "eqr": {
-                    "6": {
-                        "seat": "writer",
-                        "findings": "- Tighten the main empirical claim in section two.",
-                    }
-                }
-            }
-        ),
-    )
-    assert stage7._stage6_note(seq) == ""
-    workspace_state.update_state(
-        seq,
-        lambda st: st.update(
-            {
-                "eqr": {
-                    "6": {
-                        "seat": "reviewer",
-                        "findings": "- Tighten the main empirical claim in section two.",
-                    }
-                }
-            }
-        ),
-    )
-    assert "Tighten the main empirical claim" in stage7._stage6_note(seq)
-
-
-def test_remember_registration_and_unlist_and_place_findings_hold_locks(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
+def test_remember_registration_holds_state_lock_and_preserves_siblings(
+    workspace: Path,
 ) -> None:
     seq = open_sequence()
     workspace_state.update_state(seq, lambda st: st.setdefault("shelf", {}).update({"kept": "yes"}))
@@ -490,71 +377,6 @@ def test_remember_registration_and_unlist_and_place_findings_hold_locks(
     st = workspace_state.load_state(seq)
     assert st["registration_number"] == "REG-001"
     assert st["shelf"]["kept"] == "yes"
-
-    # _unlist acquires download_state_lock.
-    lock_entered: list[str] = []
-    real_dl_lock = new_version.download_state_lock
-
-    def _spy_dl_lock(eid: str):
-        lock_entered.append(eid)
-        return real_dl_lock(eid)
-
-    monkeypatch.setattr(new_version, "download_state_lock", _spy_dl_lock)
-    download_state.save_download_state(
-        seq,
-        {
-            **download_state.empty_download_state(),
-            "papers": [
-                {"url": "https://example.org/p1.pdf", "path": "uploads/p1.pdf", "title": "P1"}
-            ],
-        },
-    )
-    new_version._unlist(seq, {"url": "https://example.org/p1.pdf", "title": "P1"})
-    assert lock_entered == [seq]
-
-    # place_findings_note holds state_lock across RMW.
-    state_lock_hits: list[str] = []
-    real_state_lock = review.state_lock
-
-    def _spy_state_lock(eid: str):
-        state_lock_hits.append(eid)
-        return real_state_lock(eid)
-
-    monkeypatch.setattr(review, "state_lock", _spy_state_lock)
-    valid_findings = (
-        f"Findings for {seq}\n"
-        "- Overall judgement: PASS.\n"
-        "- Evidence is well grounded across the reviewed sections and sources.\n"
-    )
-    workspace_state.update_state(
-        seq,
-        lambda s: s.update(
-            {"eqr": {"9": {"seat": "reviewer", "verdict": "PASS", "findings": valid_findings}}}
-        ),
-    )
-    monkeypatch.setattr(review, "findings_note_clears", lambda _f, _eid: True)
-    monkeypatch.setattr(
-        review,
-        "open_finished_word",
-        lambda _eid, documents=None: {"places": ["Documents/MOD1004AA/MOD1004AA-1.docx"]},
-    )
-    monkeypatch.setattr(
-        review,
-        "with_opened_places",
-        lambda text, _opened: text + "\nOpened: Documents/MOD1004AA/MOD1004AA-1.docx",
-    )
-    monkeypatch.setattr(
-        review,
-        "write_findings_note",
-        lambda _eid, _text, documents=None: {
-            "ok": True,
-            "wrote": True,
-            "place": "Documents/note.md",
-        },
-    )
-    res = review.place_findings_note(seq)
-    assert res["wrote"] is True
-    assert seq in state_lock_hits
 
 
 def test_known_paths_rejects_intermediate_symlinks_and_internal_volumes(
@@ -588,14 +410,16 @@ def test_known_paths_rejects_intermediate_symlinks_and_internal_volumes(
     assert "internal" in str(vol_check["reason"]).casefold()
 
 
-def test_essay_project_delete_guards_repo_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_vnext_project_delete_guards_repo_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
     repo = durable.repo_root()
-    monkeypatch.setattr(projects, "essay_dir", lambda _m: repo / "src" / "essay_writer")
-    monkeypatch.setattr(projects, "uploads_dir", lambda _m: repo / "src" / "uploads")
-    monkeypatch.setattr(projects, "kb1_module_dir", lambda _m: repo / "src" / "kb1")
-    monkeypatch.setattr(projects, "modules_on_disk", lambda: [ESSAY])
+    monkeypatch.setattr(vnext_projects, "workspace_root", lambda: repo)
+    monkeypatch.setattr(vnext_projects, "kb1_root", lambda: repo)
+    monkeypatch.setattr(vnext_projects, "essay_dir", lambda _m: repo / "src" / "essay_writer")
+    monkeypatch.setattr(vnext_projects, "uploads_dir", lambda _m: repo / "src" / "uploads")
+    monkeypatch.setattr(vnext_projects, "kb1_module_dir", lambda _m: repo / "src" / "kb1")
+    monkeypatch.setattr(vnext_projects, "modules_on_disk", lambda: [ESSAY])
 
-    refused = projects.essay_project_delete(ESSAY, step="preview", where="grokbot")
+    refused = vnext_projects.vnext_project_delete(ESSAY, step="preview", where="grokbot")
     assert refused["ok"] is False
     assert refused["refused"] == "repo-not-save"
 
@@ -674,24 +498,7 @@ def test_pack_backup_same_second_concurrent_snapshots_do_not_collide(
     assert leftovers == []
 
 
-def test_saved_draft_load_draft_json_rejects_symlinks_and_oversize(
-    workspace: Path, tmp_path: Path
-) -> None:
-    seq = open_sequence()
-    outside = tmp_path / "outside.json"
-    outside.write_text(json.dumps({"title": "Leaked"}), encoding="utf-8")
-    draft_path = saved_draft.draft_json_path(seq)
-    draft_path.symlink_to(outside)
-    assert saved_draft.load_draft_json(seq) is None
-
-    draft_path.unlink()
-    draft_path.write_text(json.dumps({"title": "A" * 500}), encoding="utf-8")
-    assert saved_draft.load_draft_json(seq, max_bytes=100) is None
-    loaded = saved_draft.load_draft_json(seq, max_bytes=10_000)
-    assert isinstance(loaded, dict) and loaded["title"] == "A" * 500
-
-
-def test_pre_guard_mkdir_refuses_repo_checkout_in_paths_new_version_and_brief(
+def test_pre_guard_mkdir_refuses_repo_checkout_in_paths_and_brief(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo = durable.repo_root()

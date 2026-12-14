@@ -18,7 +18,7 @@ from essay_writer.word.docx_primitives import (
     style_document,
     write_body,
 )
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 
 
 def _sample_sources() -> list[dict[str, Any]]:

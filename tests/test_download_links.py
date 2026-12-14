@@ -21,8 +21,6 @@ from helpers import (
 from essay_writer.research.downloads import run_downloads
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office, front_office_call
 from essay_writer.word.essay_draft import ship_4a
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -207,15 +205,12 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
         'The paper says "The Strait handles a large share of flows."'
     )
     essay_research_summary(seq, TOPIC, "preview", [row])
-    confirmed = front_office_call(
-        "essay_research_summary",
-        {
-            "essay_id": seq,
-            "topic": TOPIC,
-            "step": "save",
-            "sources": [row],
-            "previewFingerprint": card_digest_for(seq, "essay_research_summary"),
-        },
+    confirmed = essay_research_summary(
+        essay_id=seq,
+        topic=TOPIC,
+        step="save",
+        sources=[row],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     links = confirmed["delivery"]["links"]
     assert links["deliver"] == "chat"
@@ -227,12 +222,6 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     assert confirmed["delivery"]["annotation"]["deliver"] == "chat"
     assert "docx_base64" in confirmed["delivery"]["annotation"]
     assert "docx_base64" not in confirmed["delivery"]["download_list"]
-    assert (
-        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
-    )
-    assert (
-        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
-    )
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
@@ -273,21 +262,17 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     dig_seq = open_sequence()
     confirm_download_words(dig_seq, "HTML only Real PDF")
     essay_dig(dig_seq, "zara supply chain", "preview")
-    dug = front_office_call(
-        "essay_search",
-        {
-            "essay_id": dig_seq,
-            "query": "zara supply chain",
-            "step": "save",
-            "previewFingerprint": card_digest_for(dig_seq, "essay_search"),
-        },
+    dug = essay_dig(
+        essay_id=dig_seq,
+        query="zara supply chain",
+        step="save",
+        previewFingerprint=card_digest_for(dig_seq, "essay_search"),
     )
     card = dug["links"]
     assert card["deliver"] == "chat"
     assert card["kind"] == "links"
     assert [item["url"] for item in card["items"]] == [HTML_URL]
     assert all(item["title"] != "Real PDF" for item in card["items"])
-    assert front_office()["handlers"]["essay_search"] is HANDLERS["essay_search"]
     listed = _docx(_output(workspace, dig_seq) / "download-list.docx")
     assert "Real PDF" not in listed
     assert "10.1/good" not in listed

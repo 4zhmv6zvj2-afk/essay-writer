@@ -26,22 +26,10 @@ VERSION_NUMBER = re.compile(r"\b\d+\.\d+\.\d+\b")
 OPAQUE_ID = re.compile(r"[a-z]-\d+")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 DOCSTRING_OWNERS = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-# The files whose version check now reads the package value.
-VERSION_FILES = (
-    "test_citation_list.py",
-    "test_cite_id_and_quote.py",
-    "test_cite_keep.py",
-    "test_final_cover_opening.py",
-    "test_stage10_close_and_findings.py",
-    "test_word_title_limit.py",
-)
-# The tests that already read the package value, kept here so a later sweep
+# The tests that read the package value, kept here so a later sweep
 # cannot drop the import from one of them.
 ALREADY_READING = (
-    "test_essay_cover.py",
-    "test_essay_traps.py",
-    "test_essay_voice.py",
-    "test_essay_promise.py",
+    "test_antigravity_plugin.py",
     "test_license_metadata.py",
     "test_docs_truth.py",
     "test_build_commit.py",
@@ -80,21 +68,6 @@ def test_no_test_pins_the_version_as_a_literal():
             if PINNED_VERSION.search(text):
                 pinned.append(f"{path.name}: {text}")
     assert pinned == []
-    for name in VERSION_FILES:
-        source = (TESTS / name).read_text(encoding="utf-8")
-        assert "from essay_writer import __version__" in source, name
-        # The assert interpolates the imported value rather than repeating one.
-        assert "f'version = \"{__version__}\"'" in source, name
-
-
-def test_the_source_id_note_pins_no_version():
-    """AC-ver-2: The note in the source id file names no version number, so it cannot go stale."""
-    numbers = [
-        number
-        for note in _docstrings(_tree("test_cite_id_and_quote.py"))
-        for number in VERSION_NUMBER.findall(note)
-    ]
-    assert numbers == []
 
 
 def test_the_tests_that_already_read_the_package_version_keep_doing_so():
@@ -124,24 +97,3 @@ def test_the_package_version_string_matches_pyproject() -> None:
             literals.append(value.value)
     project = tomllib.loads(project_path.read_text(encoding="utf-8"))
     assert literals == [str(project["project"]["version"])]
-
-
-def test_the_changed_tests_keep_public_wording_and_opaque_deny_ids():
-    """AC-ver-4: The wording this update touches carries no deny-list phrase, and every deny list stays on opaque ids."""
-    from test_stage10_close_and_findings import _DENY, _leaked
-
-    tree = _tree("test_cite_id_and_quote.py")
-    touched = [
-        ast.get_docstring(node, clean=False) or ""
-        for node in ast.walk(tree)
-        if isinstance(node, DOCSTRING_OWNERS)
-        and (ast.get_docstring(node, clean=False) or "").startswith("AC-public-1:")
-    ]
-    assert touched, "the public wording note is missing from the source id file"
-    for note in touched:
-        assert _leaked(note) == [], note
-        assert "0.9." not in note, note
-    assert _DENY
-    for key, digest in _DENY.items():
-        assert OPAQUE_ID.fullmatch(key), key
-        assert DIGEST.fullmatch(digest), key

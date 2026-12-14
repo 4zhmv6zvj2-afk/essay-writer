@@ -261,7 +261,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
         assert "debug.log" not in names
         assert manifest["soft"]["read-bad-json"] == 1
         assert health["build"] == "build-p910"
-        assert "essay_health" in health["doors"]
+        assert "essay_system" in health["doors"]
         assert ESSAY not in blob.decode("utf-8")
         assert EMAIL not in blob.decode("utf-8")
         assert SECRET not in blob.decode("utf-8")
@@ -277,45 +277,6 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
         assert '"build": "build-p910"' in record
     finally:
         incident._CACHE.clear()
-
-
-def test_a_door_exception_is_recorded_and_reraised(workspace, monkeypatch) -> None:
-    from essay_writer.server import HANDLERS
-    from essay_writer.shells import front_office_call
-
-    def boom(**_kwargs: object) -> None:
-        raise RuntimeError(ESSAY)
-
-    monkeypatch.setitem(HANDLERS, "essay_health", boom)
-    with pytest.raises(RuntimeError, match="fisheries"):
-        front_office_call("essay_health", {"essay_id": "MOD1004AA-1", "stage": "3"})
-    row = _rows()[-1]
-    assert row["code"] == "unhandled"
-    assert row["exc"] == "RuntimeError"
-    assert row["tool"] == "essay_health"
-    assert row["stage"] == "3"
-    assert row["sequence"] == "MOD1004AA-1"
-    assert row["message"] == ""
-    assert ESSAY not in incident_path().read_text(encoding="utf-8")
-
-
-def test_two_door_calls_each_record_the_same_code(workspace, monkeypatch) -> None:
-    from essay_writer.server import HANDLERS
-    from essay_writer.shells import front_office_call
-
-    def blocked(**_kwargs: object) -> dict:
-        return refuse(
-            "stage",
-            "The saved state cannot be read.",
-            next="Restore the saved state or start a new version before trying again.",
-        )
-
-    monkeypatch.setitem(HANDLERS, "essay_health", blocked)
-    front_office_call("essay_health", {})
-    front_office_call("essay_health", {})
-    rows = [row for row in _rows() if row["code"] == "stage"]
-    assert len(rows) == 2
-    assert rows[0]["tool"] == "essay_health"
 
 
 def test_a_debug_log_stays_out_of_the_bundle(workspace, monkeypatch) -> None:
@@ -393,16 +354,6 @@ def test_an_underscore_refusal_code_is_kept(workspace) -> None:
         next="Leave out that extra field and try saving again.",
     )
     assert _rows()[-1]["code"] == "host_voice"
-
-
-def test_a_hand_built_refusal_is_recorded_on_the_door(workspace) -> None:
-    from essay_writer.shells import front_office_call
-
-    reply = front_office_call("essay_gates", {"essay_id": 17})
-    assert reply.get("refused") == "essay-id"
-    row = _rows()[-1]
-    assert row["code"] == "essay-id"
-    assert row["tool"] == "essay_gates"
 
 
 def test_concurrent_notes_read_the_prompt_once(workspace, monkeypatch) -> None:

@@ -14,8 +14,7 @@ from essay_writer.citations.cite_open import (
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.research.research import essay_research_summary
-from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.word.word import write_docx
+from essay_writer.word.render import render_word
 
 
 def raw_reference_line(source: dict) -> str:
@@ -78,20 +77,7 @@ def _row(name: str, **extra: object) -> dict:
     return item
 
 
-def test_overlays_and_notes_record_citation_shape():
-    overlay = stage_settings("9")["prompt_overlay"]
-    for phrase in (
-        "larger than 2MB",
-        "pdf-read-gaps.json",
-        "no extractable text",
-        "Fosso Wamba",
-        "Wamba, S.F.",
-        "article-number slot",
-        "PDF viewer index",
-        "Available at: doi:",
-        "heading is References",
-    ):
-        assert phrase in overlay
+def test_notes_record_citation_shape():
     note = (REPO / "docs" / "referencing-harvard.md").read_text(encoding="utf-8")
     assert "[online]" not in note
     assert "not under `Available at:`" not in note
@@ -318,18 +304,26 @@ def test_stage9_printer_emits_tutorial_lines(tmp_path):
     assert "104567" in numbered
     assert "pp." not in numbered
     target = tmp_path / "stage9.docx"
-    write_docx(
-        ESSAY,
-        {"assessment": "Individual report"},
-        {
-            "title": "Chokepoints on the corridor",
-            "word_count": {"counted": 12},
-            "sections": [{"heading": "Introduction", "body": "The corridor is narrow."}],
-            "figures": [],
-            "tables": [],
-            "sources": [journal, report, missing],
-        },
-        target,
+    sources_list = [
+        {**journal, "short_id": "S1"},
+        {**report, "short_id": "S2"},
+        {**missing, "short_id": "S3"},
+    ]
+    target.write_bytes(
+        render_word(
+            {
+                "title": "Chokepoints on the corridor",
+                "sections": [
+                    {
+                        "heading": "Introduction",
+                        "paragraphs": ["The corridor is narrow [@S1] [@S2] [@S3]."],
+                    }
+                ],
+                "visuals": [],
+            },
+            sources_list,
+            {"module": ESSAY, "assessment": "Individual report"},
+        )
     )
     document = Document(str(target))
     text = "\n".join(paragraph.text for paragraph in document.paragraphs)

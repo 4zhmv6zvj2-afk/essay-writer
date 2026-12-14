@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY
 
-from essay_writer.diagnostics.health import essay_health
+from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 from essay_writer.install import setup
 from essay_writer.install.setup import essay_setup, write_secret_text
 from essay_writer.workspace.durable import RepoSaveRefused, repo_root
@@ -489,7 +489,7 @@ def test_consensus_switch_is_on_the_health_reminder(workspace, monkeypatch):
 
 
 def test_health_reports_whether_a_unpaywall_email_is_stored(monkeypatch):
-    from essay_writer.diagnostics.health import essay_health
+    from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)

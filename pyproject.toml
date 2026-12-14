@@ -64,16 +64,11 @@ essay_writer = [
   "_vendor/*.json",
   "runtime/*.md",
   "runtime/*.json",
-  "prompts/*.toml",
-  "prompts/stages/*.md",
-  "prompts/genres/*.md",
   "prompts/craft/*.md",
   "prompts/chat/*.md",
-  "prompts/chat/*.json",
   "prompts/reviewer/*.md",
   "prompts/status/*.md",
   "prompts/install/*.md",
-  "prompts/writer/*.md",
   "prompts/vnext/*.md",
 ]
 
@@ -94,7 +89,6 @@ select = ["E", "F", "I", "UP", "B", "S"]
 ignore = ["E501", "S603", "S606", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/essay_writer/stages/writing_basics.py" = ["E402"]
 # pytest asserts are the test mechanism; fixture tokens, temp paths and
 # shell calls exist only in tests.
 "tests/**" = ["S101", "S105", "S108", "S604"]
@@ -104,16 +98,11 @@ ignore = ["E501", "S603", "S606", "S607"]
 # Grandfathered: deliberate best-effort handlers and audited URL opens.
 "src/essay_writer/diagnostics/build_status.py" = ["S110", "S112"]
 "src/essay_writer/diagnostics/debug_log.py" = ["S110"]
-"src/essay_writer/dig.py" = ["S310"]
 "src/essay_writer/research/downloads.py" = ["S310"]
 "src/essay_writer/install/first_run.py" = ["S105"]
-"src/essay_writer/install/first_run_mac.py" = ["S105"]
-"src/essay_writer/workspace/intake.py" = ["S101"]
-"src/essay_writer/invent.py" = ["S101"]
-"src/essay_writer/workspace/projects.py" = ["S101"]
+"src/essay_writer/install/mac_handoff.py" = ["S105"]
 "src/essay_writer/research/research.py" = ["S101"]
 "src/essay_writer/research/resolvers.py" = ["S310"]
-"src/essay_writer/server.py" = ["S112"]
 "src/essay_writer/student_voice.py" = ["S105"]
 
 [tool.ruff.format]

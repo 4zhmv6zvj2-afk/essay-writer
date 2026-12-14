@@ -13,8 +13,8 @@ from docx import Document
 from helpers import ESSAY, open_sequence
 from test_source_floor import _DENY, _grams
 
-from essay_writer.word.review import essay_review, stored_review_word_hashes
 from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -68,8 +68,12 @@ def _reviewed_copy(paragraphs: list[str]) -> tuple[str, Path]:
     essay_id = open_sequence()
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     _save_docx(path, paragraphs)
-    reviewed = essay_review(essay_id, "6", "FAIL", "preview")
-    assert reviewed.get("ok") is True
+    digest = citation_report.file_sha256(path)
+    state = load_state(essay_id)
+    reviews = dict(state.get("reviews") or {})
+    reviews["1"] = {"verdict": "FAIL", "word_sha256": digest}
+    state["reviews"] = reviews
+    save_state(essay_id, state)
     return essay_id, path
 
 
@@ -176,7 +180,7 @@ def test_a_visible_store_with_no_fingerprint_says_absent(tmp_path):
 
 def test_a_different_stored_fingerprint_is_shown(workspace):
     essay_id, path = _reviewed_copy(["One corridor moved (Smith, 2020)."])
-    stored = stored_review_word_hashes(work_dir(essay_id)).pop()
+    stored = citation_report._stored_review_word_hashes(work_dir(essay_id)).pop()
     _save_docx(path, ["One corridor moved (Smith, 2021)."])
     report = citation_report.render(path)
     assert f"file-fingerprint\t{citation_report.file_sha256(path)}" in report
@@ -324,7 +328,7 @@ def test_a_role_marker_is_not_a_stored_review(tmp_path):
         ),
         encoding="utf-8",
     )
-    assert stored_review_word_hashes(sequence) == set()
+    assert citation_report._stored_review_word_hashes(sequence) == set()
     report = citation_report.render(path)
     assert word not in report
     assert "stored-review-fingerprint\tabsent" in report
@@ -342,12 +346,16 @@ def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
     for essay_id, sentence in sentences.items():
         path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
         _save_docx(path, [sentence])
-        stored = essay_review(essay_id, "6", "FAIL", "preview")
-        assert stored.get("ok") is True
+        digest = citation_report.file_sha256(path)
+        state = load_state(essay_id)
+        reviews = dict(state.get("reviews") or {})
+        reviews["1"] = {"verdict": "FAIL", "word_sha256": digest}
+        state["reviews"] = reviews
+        save_state(essay_id, state)
         _save_docx(path, [f"{sentence} Revised."])
     own = {
-        first: stored_review_word_hashes(work_dir(first)).pop(),
-        second: stored_review_word_hashes(work_dir(second)).pop(),
+        first: citation_report._stored_review_word_hashes(work_dir(first)).pop(),
+        second: citation_report._stored_review_word_hashes(work_dir(second)).pop(),
     }
     report = citation_report.render(essay_dir(ESSAY))
     sections = {
@@ -386,7 +394,7 @@ def _add_citation_field(paragraph, instruction: str, visible: str) -> None:
 
 def test_loose_years_outside_markers_and_word_fields(tmp_path):
     """Loose bracketed years are printed outside markers and Word citation fields."""
-    from essay_writer.word.word import render_word
+    from essay_writer.word.render import render_word
 
     markers_only = tmp_path / "markers.md"
     markers_only.write_text(
@@ -436,7 +444,7 @@ def test_loose_years_outside_markers_and_word_fields(tmp_path):
 
 def test_uncited_reference_entries_and_disambiguation_letters(tmp_path):
     """Uncited reference lines are listed, and lettered citations match only their own line."""
-    from essay_writer.word.word import render_word
+    from essay_writer.word.render import render_word
 
     sources = [
         {

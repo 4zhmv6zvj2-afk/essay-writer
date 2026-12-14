@@ -16,11 +16,6 @@ import pytest
 from helpers import open_sequence, store_confirmed_question, write_upload
 
 from essay_writer.citations import annotation_prose, cite_open, not_in_sources
-from essay_writer.citations.citation_limits import (
-    apply_body_cites,
-    load_record,
-    withhold_body_cites,
-)
 from essay_writer.research import (
     download_state,
     downloads,
@@ -337,65 +332,6 @@ def test_safe_url_retries_use_fresh_request_without_shared_redirect_dict(monkeyp
     assert resp.read() == b"ok"
     assert len(seen_requests) == 2
     assert seen_requests[0] is not seen_requests[1]
-
-
-# ----------------------------------------------------------------
-# 3. citation_limits negative-context prose fix
-# ----------------------------------------------------------------
-
-
-def test_citation_limits_ignores_draft_prose_and_lowercase_words(workspace):
-    module = "CIT4001AA"
-    seq = open_sequence(module)
-    write_upload(
-        workspace,
-        essay_id=module,
-        name="brown.md",
-        text="Brown, A. (2021) Grid transitions.\n",
-    )
-    note_rel = _write_note(seq, "brown-2021.md")
-    saved_sources.receive_sources(
-        seq,
-        [
-            {
-                "id": "doi:10.1000/brown-2021",
-                "locator": f"uploads/{module}/brown.md",
-                "author": "Brown, A.",
-                "year": "2021",
-                "title": "Grid transitions",
-                "doi": "10.1000/brown-2021",
-            }
-        ],
-        {"doi:10.1000/brown-2021": note_rel},
-    )
-
-    body = (
-        "Critics reject Brown's framework and drop Keynes while aiming to "
-        "replace coal with solar [@S1]."
-    )
-    res = apply_body_cites(
-        seq,
-        "5",
-        body,
-        edited="Scholars remove Brown from early models and replace gas with wind [@S1].",
-        answers="Please replace coal with solar and reject assumptions.",
-    )
-    assert res["held"] == []
-    record = load_record(seq)
-    assert record["rejected"] == []
-    assert record["withheld"] == []
-
-    kept_sources, _sections = withhold_body_cites(
-        seq,
-        [{"short_id": "S1", "author": "Brown, A."}],
-        [{"heading": "Body", "body": body}],
-    )
-    assert len(kept_sources) == 1
-
-    # Explicit capitalized student directive in answers still works as intended.
-    dropped = apply_body_cites(seq, "6", body, answers="Drop Brown.")
-    assert "brown" in load_record(seq)["rejected"]
-    assert any(item["reason"] == "rejected" for item in dropped["held"])
 
 
 # ----------------------------------------------------------------

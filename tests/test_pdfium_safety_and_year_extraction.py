@@ -10,10 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from helpers import open_sequence
+from helpers import open_sequence, unquoted_exact
 
 from essay_writer.citations import cite_open
-from essay_writer.word.gates import unquoted_exact
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import uploads_dir, work_dir
 

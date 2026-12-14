@@ -12,6 +12,7 @@ import io
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
 from docx import Document
@@ -31,12 +32,16 @@ from essay_writer.word.docx_primitives import (
     WORD_TITLE_SPARE,
     EmptyFooter,
     document_title,
+    docx_style_names,
     drop_stale_styles_with_effects,
     flat_title,
     font,
     hanging_paragraph,
     heading_parts,
+    open_docx_safe,
     paragraph,
+    paragraph_style_name,
+    paragraph_text,
     style_document,
 )
 
@@ -955,3 +960,296 @@ def render_word(
         strict_body_markers=True,
     )
     return docx_bytes
+
+
+_INSTR_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(\S+)')
+_PAGE_PREFIX = re.compile(r"^(?:pp?\.?\s*)", re.IGNORECASE)
+_PAGE_RANGE_SEP = re.compile(r"[-–—]")
+
+
+@dataclass(frozen=True)
+class MatchedField:
+    marker: str
+    source_ids: tuple[str, ...]
+    pages: tuple[str, ...]
+    visible: str
+    paragraph_index: int
+
+
+@dataclass(frozen=True)
+class UnmatchedField:
+    source_id: str
+    page: str
+    visible: str
+    paragraph_index: int
+
+
+@dataclass(frozen=True)
+class PlainCitation:
+    text: str
+    paragraph_index: int
+
+
+@dataclass(frozen=True)
+class CitationFieldRead:
+    paragraphs: tuple[str, ...]
+    markers: tuple[str, ...]
+    matched: tuple[MatchedField, ...]
+    unmatched: tuple[UnmatchedField, ...]
+    plain_citations: tuple[PlainCitation, ...]
+
+
+def _open_docx(docx: bytes | bytearray | Path | str | DocumentType) -> DocumentType:
+    if isinstance(docx, (bytes, bytearray, Path, str)):
+        return open_docx_safe(docx)
+    if hasattr(docx, "paragraphs"):
+        return docx
+    raise ValueError("Word document must be bytes, a path, or a Document.")
+
+
+def _index_saved_sources(sources: object) -> dict[str, str]:
+    if not _is_seq(sources):
+        raise ValueError("Sources must be a sequence.")
+    rows: list[tuple[str, str]] = []
+    sid_counts: dict[str, int] = {}
+    short_counts: dict[str, int] = {}
+    for src in sources:
+        if not isinstance(src, Mapping):
+            raise ValueError("Each source must be an object.")
+        short_id = _clean_text(src.get("short_id"))
+        canon = _clean_text(src.get("source_id")) or _clean_text(src.get("id")) or short_id
+        if canon:
+            sid_counts[canon] = sid_counts.get(canon, 0) + 1
+        if short_id:
+            short_counts[short_id] = short_counts.get(short_id, 0) + 1
+        rows.append((canon, short_id))
+    labels: dict[str, str] = {}
+    for canon, short_id in rows:
+        if not canon or sid_counts.get(canon, 0) != 1:
+            continue
+        label = short_id if short_id and short_counts.get(short_id, 0) == 1 else canon
+        labels[canon] = label
+    return labels
+
+
+def _parse_citation_instruction(instr: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[bool, str]] = []
+    for match in _INSTR_TOKEN.finditer(instr):
+        if match.group(1) is not None:
+            tokens.append((True, re.sub(r"\\(.)", r"\1", match.group(1))))
+        else:
+            tokens.append((False, match.group(2)))
+    if len(tokens) < 2 or tokens[0][0] or tokens[0][1].casefold() != "citation":
+        return []
+    if not tokens[1][0] and tokens[1][1].startswith("\\"):
+        return []
+    items: list[list[str]] = [[tokens[1][1], ""]]
+    idx = 2
+    while idx < len(tokens):
+        is_quoted, tok = tokens[idx]
+        if is_quoted or not tok.startswith("\\"):
+            idx += 1
+            continue
+        flag = tok.casefold()
+        has_arg = idx + 1 < len(tokens) and (
+            tokens[idx + 1][0] or not tokens[idx + 1][1].startswith("\\")
+        )
+        if flag == "\\p":
+            if has_arg:
+                items[-1][1] = tokens[idx + 1][1]
+                idx += 2
+            else:
+                idx += 1
+        elif flag == "\\m":
+            if has_arg:
+                items.append([tokens[idx + 1][1], ""])
+                idx += 2
+            else:
+                idx += 1
+        elif flag in {"\\l", "\\f", "\\s"} and has_arg:
+            idx += 2
+        else:
+            idx += 1
+    return [(sid.strip(), pg.strip()) for sid, pg in items if sid.strip()]
+
+
+def _format_citation_marker(items: Sequence[tuple[str, str]]) -> str:
+    parts: list[str] = []
+    for label, raw_page in items:
+        page = _PAGE_PREFIX.sub("", raw_page.strip())
+        if not page:
+            parts.append(f"@{label}")
+        elif _PAGE_RANGE_SEP.search(page):
+            parts.append(f"@{label}, pp. {page}")
+        else:
+            parts.append(f"@{label}, p. {page}")
+    return "[" + "; ".join(parts) + "]"
+
+
+def _run_visible_text(run: Any) -> str:
+    parts: list[str] = []
+    for child in run:
+        if child.tag == qn("w:t") and child.text:
+            parts.append(child.text)
+        elif child.tag == qn("w:tab"):
+            parts.append("\t")
+        elif child.tag in {qn("w:br"), qn("w:cr")}:
+            parts.append("\n")
+    return "".join(parts)
+
+
+def _iter_para_children(element: Any) -> list[Any]:
+    nodes: list[Any] = []
+    for child in element:
+        if child.tag in {qn("w:r"), qn("w:fldSimple")}:
+            nodes.append(child)
+        elif child.tag in {qn("w:hyperlink"), qn("w:ins")}:
+            nodes.extend(_iter_para_children(child))
+    return nodes
+
+
+def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
+    """Split a python-docx paragraph into plain text and Word CITATION field segments."""
+    segments: list[tuple[str, Any]] = []
+    plain_parts: list[str] = []
+    instr_parts: list[str] = []
+    vis_parts: list[str] = []
+    depth = 0
+    in_result = False
+
+    def flush_plain() -> None:
+        if plain_parts:
+            segments.append(("text", "".join(plain_parts)))
+            plain_parts.clear()
+
+    for node in _iter_para_children(para._p):
+        if node.tag == qn("w:fldSimple"):
+            visible = "".join(_run_visible_text(r) for r in node.findall(".//" + qn("w:r")))
+            items = _parse_citation_instruction(node.get(qn("w:instr")) or "")
+            if depth == 0 and items:
+                flush_plain()
+                segments.append(("field", (items, visible)))
+            elif depth > 0 and in_result:
+                vis_parts.append(visible)
+            elif depth == 0:
+                plain_parts.append(visible)
+            continue
+
+        for child in node:
+            if child.tag == qn("w:fldChar"):
+                kind = child.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    if depth == 0:
+                        flush_plain()
+                        instr_parts.clear()
+                        vis_parts.clear()
+                        in_result = False
+                    depth += 1
+                elif kind == "separate" and depth == 1:
+                    in_result = True
+                elif kind == "end" and depth > 0:
+                    depth -= 1
+                    if depth == 0:
+                        items = _parse_citation_instruction("".join(instr_parts))
+                        visible = "".join(vis_parts)
+                        if items:
+                            segments.append(("field", (items, visible)))
+                        else:
+                            plain_parts.append(visible)
+                        instr_parts.clear()
+                        vis_parts.clear()
+                        in_result = False
+            elif child.tag == qn("w:instrText"):
+                if depth == 1 and not in_result and child.text:
+                    instr_parts.append(child.text)
+            else:
+                text = ""
+                if child.tag == qn("w:t") and child.text:
+                    text = child.text
+                elif child.tag == qn("w:tab"):
+                    text = "\t"
+                elif child.tag in {qn("w:br"), qn("w:cr")}:
+                    text = "\n"
+                if not text:
+                    continue
+                if depth > 0:
+                    if in_result:
+                        vis_parts.append(text)
+                else:
+                    plain_parts.append(text)
+
+    if depth > 0 and vis_parts:
+        plain_parts.extend(vis_parts)
+    flush_plain()
+    return segments
+
+
+def _find_plain_citations(chunk: str) -> list[str]:
+    if not chunk or not chunk.strip():
+        return []
+    return list(parse_markers(chunk).author_year_hits())
+
+
+def read_citation_fields(
+    docx: bytes | bytearray | Path | str | DocumentType,
+    sources: Sequence[Mapping[str, Any]],
+) -> CitationFieldRead:
+    """Read Word CITATION fields back into markers when ids match saved sources."""
+    document = _open_docx(docx)
+    labels = _index_saved_sources(sources)
+
+    paragraphs: list[str] = []
+    markers: list[str] = []
+    matched: list[MatchedField] = []
+    unmatched: list[UnmatchedField] = []
+    plain_citations: list[PlainCitation] = []
+
+    style_names = docx_style_names(document)
+    for para_idx, para in enumerate(document.paragraphs):
+        style_name = paragraph_style_name(para, style_names)
+        if style_name.startswith("Heading") and is_reference_heading(paragraph_text(para)):
+            break
+
+        rebuilt: list[str] = []
+        for kind, payload in paragraph_segments(para):
+            if kind == "text":
+                rebuilt.append(payload)
+                for cite_text in _find_plain_citations(payload):
+                    plain_citations.append(PlainCitation(cite_text, para_idx))
+                continue
+
+            items, visible = payload
+            if all(sid in labels for sid, _pg in items):
+                marker = _format_citation_marker([(labels[sid], pg) for sid, pg in items])
+                rebuilt.append(marker)
+                markers.append(marker)
+                matched.append(
+                    MatchedField(
+                        marker=marker,
+                        source_ids=tuple(sid for sid, _pg in items),
+                        pages=tuple(pg for _sid, pg in items),
+                        visible=visible,
+                        paragraph_index=para_idx,
+                    )
+                )
+            else:
+                rebuilt.append(visible)
+                for sid, pg in items:
+                    if sid not in labels:
+                        unmatched.append(
+                            UnmatchedField(
+                                source_id=sid,
+                                page=pg,
+                                visible=visible,
+                                paragraph_index=para_idx,
+                            )
+                        )
+        paragraphs.append("".join(rebuilt))
+
+    return CitationFieldRead(
+        paragraphs=tuple(paragraphs),
+        markers=tuple(markers),
+        matched=tuple(matched),
+        unmatched=tuple(unmatched),
+        plain_citations=tuple(plain_citations),
+    )

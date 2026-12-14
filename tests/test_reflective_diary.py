@@ -2,33 +2,27 @@
 
 from pathlib import Path
 
-from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import ESSAY, pack, picked
+from helpers import ESSAY, open_sequence, pack
 
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import (
     blocked_identity_keys,
     body_is_justified,
+    cover_field_rows,
     document_word_band,
     layout_for,
     read_assignment,
 )
 from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import genre_from_brief_text
-from essay_writer.brief.cover_spec import module_id_from_brief
+from essay_writer.brief.cover_spec import module_id_from_brief, print_cover_row
 from essay_writer.brief.diary import (
     diary_signals,
     section_word_plan,
 )
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.stages.stage_llm import brief_genre, stage_settings, stage_title
-from essay_writer.stages.stage_run import essay_stage
-from essay_writer.word.gates import essay_gates
-from essay_writer.word.word import cover_lines, write_docx
 from essay_writer.workspace.paths import essay_dir, essay_id_error
-from essay_writer.workspace.projects import essay_sequence_new
 
 REPO = Path(__file__).resolve().parents[1]
 DIARY = "RPT5001AA"
@@ -92,11 +86,7 @@ REPORT_BRIEF = (
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "preview")
-    assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
-    assert opened["ok"] is True, opened
-    return opened["version_id"]
+    return open_sequence(module)
 
 
 def _write_brief(module: str, text: str) -> None:
@@ -118,31 +108,7 @@ def test_diary_activates_and_essay_report_stay(workspace):
     _write_brief(DIARY, DIARY_BRIEF)
     _write_brief(ESSAY, "")
     seq = _open(DIARY)
-    assert brief_genre(seq) == "diary"
-    assert brief_genre(ESSAY) == "report"
-    assert stage_title("2", "diary") == "Establish the entries"
-    assert stage_title("3", "diary") == "Write a diary plan"
-    assert stage_title("8", "diary") == "Edit and redraft your diary"
-    assert stage_title("2", "essay") == "Establish a thesis"
-    assert stage_title("3", "essay") == "Write an essay plan"
-    assert stage_title("2", "report") == "Establish purpose and scope"
-    assert stage_title("3", "report") == "Write a report plan"
-    assert stage_title("8", "essay") == "Edit and redraft"
-    assert stage_title("8", "report") == "Edit and redraft"
-
-    diary_plan = stage_settings("3", "diary")["prompt_overlay"]
-    assert "not a rule the brief wrote" in diary_plan
-    assert "trade-off" in diary_plan
-    assert "A diary has no thesis." in stage_settings("2", "diary")["prompt_overlay"]
-    assert "locked thesis" not in stage_settings("2", "diary")["prompt_overlay"]
-    report_plan = stage_settings("3", "report")["prompt_overlay"]
-    assert "central theme" in report_plan
-    assert "trade-off" not in report_plan
-    essay_two = stage_settings("2", "essay")["prompt_overlay"]
-    assert "thesis" in essay_two
-    assert "Establish the entries" not in essay_two
-    for stage in ("2", "3", "5", "6", "7", "8"):
-        assert "invent-forbid" not in (stage_settings(stage, "diary")["prompt_overlay"]).casefold()
+    assert read_assignment(seq)["format"] == "reflective diary"
 
     router = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     helper = (REPO / "docs" / "reflective-diary-helpers.md").read_text(encoding="utf-8")
@@ -189,10 +155,6 @@ def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
     assert lines[1] == "Format: reflective diary."
     for invented in ("Distinction", "Merit", "First"):
         assert invented not in lines[0]
-    note = "\n".join(lines) + "\nThe diary names one decision."
-    drafted = essay_stage(seq, "1", "preview", note)
-    assert drafted["ok"] is True, drafted
-    assert essay_stage(seq, "1", "save", note, **picked(drafted))["stored"] is True
 
     bare = (
         "Marking criteria\n\n"
@@ -343,8 +305,8 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
         "tables": [],
         "sources": [],
     }
-    lines = cover_lines(seq, body, report)
-    joined = "\n".join(lines)
+    rows = cover_field_rows(seq, body, report, essay=False)
+    joined = "\n".join(print_cover_row(row) for row in rows)
     assert "Practice module" in joined
     assert DIARY in joined
     assert "Individual reflective diary" in joined
@@ -357,16 +319,10 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     named = dict(body)
     named["student_name"] = "Ada Example"
     assert "student_name" in blocked_identity_keys(seq, named)
-    named_lines = "\n".join(cover_lines(seq, named, report))
+    named_rows = cover_field_rows(seq, named, report, essay=False)
+    named_lines = "\n".join(print_cover_row(row) for row in named_rows)
     assert "Ada Example" not in named_lines
     assert "Registration number: 445566" in named_lines
-
-    gates = essay_gates(seq, body)
-    identity = next(item for item in gates["gates"] if item["name"] == "identity")
-    assert identity["passed"] is True
-    named_gates = essay_gates(seq, named)
-    named_identity = next(item for item in named_gates["gates"] if item["name"] == "identity")
-    assert named_identity["passed"] is False
 
     essay_body = pack(ESSAY)
     essay_body["student_number"] = "445566"
@@ -377,28 +333,6 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     assert layout_for(seq)["heading_pt"] == 12
     assert body_is_justified(seq) is True
     assert layout_for(ESSAY) == {}
-
-    path = workspace / "Essay-writer" / DIARY / "versions" / "1" / "output" / "diary.docx"
-    write_docx(seq, body, report, path)
-    document = Document(str(path))
-    text = "\n".join(paragraph.text for paragraph in document.paragraphs)
-    assert "Registration number: 445566" in text
-    assert "Ada Example" not in text
-    assert "Teaching partner" not in text
-    assert "Participant number" not in text
-    section = document.sections[0]
-    assert abs(section.left_margin.cm - 2.5) < 0.05
-    assert section.footer.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
-    headings = [
-        paragraph for paragraph in document.paragraphs if paragraph.style.name.startswith("Heading")
-    ]
-    assert headings
-    assert headings[0].runs[0].font.size.pt == 12
-    prose = [
-        paragraph for paragraph in document.paragraphs if paragraph.text.startswith("One decision")
-    ]
-    assert prose
-    assert prose[0].alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
 def _uses_et_al(count: int) -> bool:
@@ -494,22 +428,3 @@ def test_diary_split_list_preserves_compound_and_ampersand_names() -> None:
     assert diary.named_entries(
         "One entry for each occasion: North occasion and South occasion."
     ) == ["North occasion", "South occasion"]
-
-
-def test_gates_accepts_diary_genre_without_brief(workspace: Path) -> None:
-    """Mechanical gate 4 accepts genre='diary' on a pack without a brief (parity with essay/report)."""
-    seq = _open("DIA7010AA")
-    diary_pack = pack(seq)
-    diary_pack["genre"] = "diary"
-    diary_pack["assessment"] = "Individual reflective diary"
-    report = essay_gates(seq, diary_pack)
-    genre_gate = next(item for item in report["gates"] if item["name"] == "genre")
-    assert genre_gate["passed"] is True, genre_gate
-    assert "diary" in genre_gate["reason"].casefold()
-
-    # Assessment-only fallback without explicit genre key also recognizes reflective diary.
-    inferred_pack = dict(diary_pack)
-    inferred_pack.pop("genre", None)
-    inferred_report = essay_gates(seq, inferred_pack)
-    inferred_gate = next(item for item in inferred_report["gates"] if item["name"] == "genre")
-    assert inferred_gate["passed"] is True, inferred_gate

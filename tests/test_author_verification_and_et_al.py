@@ -11,7 +11,7 @@ from helpers import ESSAY, open_sequence
 from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.sources import short_form, stored_authors, structured_authors
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 
 
 def in_text(markers: list[dict], sources: list[dict]) -> str:

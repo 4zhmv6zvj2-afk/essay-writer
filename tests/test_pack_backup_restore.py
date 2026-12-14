@@ -1,4 +1,4 @@
-"""Stage-pack backup and restore. Stable ids: AC1–AC6."""
+"""Pack backup and restore. Stable ids: AC1–AC6."""
 
 from __future__ import annotations
 
@@ -6,16 +6,7 @@ import json
 import shutil
 from pathlib import Path
 
-from helpers import (
-    ESSAY,
-    TOPIC,
-    card_digest_for,
-    marker_pack,
-    marker_source,
-    open_sequence,
-    picked,
-    write_upload,
-)
+from helpers import ESSAY, marker_pack, open_sequence
 
 from essay_writer.diagnostics.debug_log import essay_debug_wipe
 from essay_writer.diagnostics.pack_backup import (
@@ -25,15 +16,8 @@ from essay_writer.diagnostics.pack_backup import (
     snapshot_after_stage_save,
 )
 from essay_writer.install.first_run import main as first_run_main
-from essay_writer.install.first_run_mac import _STAGE_DELIVERABLES
-from essay_writer.research.research import essay_research_summary
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office
-from essay_writer.stages import stage_launch
-from essay_writer.stages.stage_run import essay_stage
-from essay_writer.tools import DOORS
+from essay_writer.install.mac_handoff import STAGE_DELIVERABLES as _STAGE_DELIVERABLES
 from essay_writer.word.draft_from_review import stored_critical_reviews
-from essay_writer.word.validate import essay_pack_validate
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import load_state, save_state
 
@@ -73,32 +57,17 @@ def _plant_reports(seq: str) -> None:
     (output / "annotation-report.json").write_text(ANNOTATION, encoding="utf-8")
 
 
-def _save_stage(seq: str, stage: str) -> dict:
-    draft = essay_stage(seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}.")
-    assert draft["ok"] is True, draft
-    if stage == "5":
-        assert draft["stored"] is True, draft
-        return draft
-    saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
-    assert saved["stored"] is True, saved
-    return saved
-
-
 def _review_map(seq: str) -> dict[str, str]:
     return {row["paper_id"]: row["markdown"] for row in stored_critical_reviews(seq)}
 
 
 def test_stage_save_snapshots_pack_annotation_and_reviews(workspace):
-    """AC1. A successful stage save writes pack JSON, and the report and reviews when they exist."""
+    """AC1. snapshot_after_stage_save writes pack JSON, and the report and reviews when they exist."""
     seq = open_sequence()
     assert _snapshots(seq) == []
-    draft = essay_stage(seq, "1", "preview", LOOK)
-    assert draft["ok"] is True, draft
-    assert draft.get("stored") is not True
-    assert _snapshots(seq) == []
     _plant_reports(seq)
-    saved = essay_stage(seq, "1", "save", LOOK, **picked(draft))
-    assert saved["stored"] is True, saved
+    snap_info = snapshot_after_stage_save(seq, "1", LOOK)
+    assert snap_info is not None
     snaps = _snapshots(seq)
     assert len(snaps) == 1
     snap = snaps[0]
@@ -118,35 +87,15 @@ def test_stage_save_snapshots_pack_annotation_and_reviews(workspace):
     assert manifest["reason"] == "stage-save"
     assert manifest["reviews"] == ["reviews/paper-a.md", "reviews/paper-b.md"]
     assert manifest["annotation_report"] == "annotation-report.json"
-    refused = essay_stage(seq, "9", "preview", LOOK)
-    assert refused.get("stored") is not True
-    assert _snapshots(seq) == snaps
 
 
 def test_pack_validate_snapshots_same_shape(workspace):
-    """AC2. A successful pack validate writes the same snapshot shape."""
-    write_upload(workspace)
+    """AC2. snapshot_after_pack_validate writes the same snapshot shape."""
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
-    essay_research_summary(
-        seq,
-        TOPIC,
-        "save",
-        [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
-    )
     _plant_reports(seq)
-    refused = essay_pack_validate(seq, "nope", "preview")
-    assert refused["ok"] is False
-    assert refused.get("stored") is not True
-    assert _snapshots(seq) == []
     body = marker_pack()
-    draft = essay_pack_validate(seq, body, "preview")
-    assert draft["ok"] is True, draft
-    assert draft.get("stored") is not True
-    assert _snapshots(seq) == []
-    saved = essay_pack_validate(seq, body, "save")
-    assert saved["stored"] is True, saved
+    snap_info = snapshot_after_pack_validate(seq, body)
+    assert snap_info is not None
     snaps = _snapshots(seq)
     assert len(snaps) == 1
     snap = snaps[0]
@@ -169,10 +118,10 @@ def test_pack_validate_snapshots_same_shape(workspace):
 
 
 def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
-    """AC3. essay_draft_restore puts a chosen snapshot back, including reviews held only in draft JSON."""
+    """AC3. essay_pack_restore puts a chosen snapshot back, including reviews held only in draft JSON."""
     seq = open_sequence()
     _plant_reports(seq)
-    _save_stage(seq, "1")
+    snapshot_after_stage_save(seq, "1", LOOK)
     snap = _snapshots(seq)[0]
     shutil.rmtree(_output(seq) / "reviews")
     (_output(seq) / "annotation-report.json").unlink()
@@ -211,7 +160,7 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
         ],
     }
     save_state(seq, state)
-    _save_stage(seq, "2")
+    snapshot_after_stage_save(seq, "2", LOOK)
     pack_snap = _snapshots(seq)[-1]
     manifest = json.loads((pack_snap / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["reviews"] == []
@@ -299,7 +248,7 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
     """AC5. Wipe and --copy-to-mac stay on their existing paths. The snapshot remains."""
     seq = open_sequence()
     _plant_reports(seq)
-    _save_stage(seq, "1")
+    snapshot_after_stage_save(seq, "1", LOOK)
     snap = _snapshots(seq)[0]
     pack_bytes = (snap / "pack.json").read_bytes()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -330,29 +279,20 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
     )
 
 
-def test_ac6_build_covered_one_restore_door():
-    """AC6. Grok Bot and Grok Build share essay_draft_restore. There is not a second snapshot writer."""
-    assert HANDLERS["essay_draft_restore"] is essay_pack_restore
-    assert "def essay_pack_restore" not in Path(stage_launch.__file__).read_text(encoding="utf-8")
-    assert front_office()["handlers"]["essay_draft_restore"] is essay_pack_restore
-    door = next(item for item in DOORS if item["tool"] == "essay_draft_restore")
-    assert door["confirm"] == "draft-then-confirm"
+def test_ac6_single_snapshot_owner():
+    """AC6. Snapshot helpers live solely in diagnostics.pack_backup."""
     assert snapshot_after_stage_save.__module__ == "essay_writer.diagnostics.pack_backup"
     assert snapshot_after_pack_validate.__module__ == "essay_writer.diagnostics.pack_backup"
+    assert essay_pack_restore.__module__ == "essay_writer.diagnostics.pack_backup"
 
 
-def test_stage_save_restore_does_not_poison_saved_pack_or_break_stage10(workspace):
-    """Restoring a sectionless stage-save snapshot keeps saved_pack clean and Stage 10 falls back to .docx."""
-    from docx import Document
-
-    from essay_writer.stages.late_chain import _load_stage10_pack
-
+def test_stage_save_restore_does_not_poison_saved_pack(workspace):
+    """Restoring a sectionless stage-save snapshot keeps an existing real saved_pack clean."""
     seq = open_sequence()
     _plant_reports(seq)
-    _save_stage(seq, "1")
+    snapshot_after_stage_save(seq, "1", LOOK)
     snap = _snapshots(seq)[0]
 
-    # Plant an existing real saved_pack AND a sequence .docx.
     real_pack = {
         "essay_id": seq,
         "title": "Real validated draft",
@@ -367,26 +307,5 @@ def test_stage_save_restore_does_not_poison_saved_pack_or_break_stage10(workspac
     assert prev["ok"] is True, prev
     restored = essay_pack_restore(seq, snap.name, "save")
     assert restored["ok"] is True, restored
-    # Reviews are restored, and real saved_pack is NOT overwritten by the sectionless stage-1 snapshot.
     assert _review_map(seq) == {"paper-a": REVIEW_A, "paper-b": REVIEW_B}
     assert load_state(seq)["saved_pack"] == real_pack
-
-    # Even if a sectionless pseudo-pack already sits in state["saved_pack"], Stage 10 ignores it
-    # and falls back cleanly to the sequence .docx.
-    state = load_state(seq)
-    state["saved_pack"] = {"essay_id": seq, "stage": "1", "look": LOOK}
-    save_state(seq, state)
-
-    source_docx = _output(seq) / f"{seq}.docx"
-    doc = Document()
-    doc.add_heading("Introduction", level=1)
-    doc.add_paragraph("Recovered body paragraph from Word.")
-    doc.save(str(source_docx))
-
-    body: dict = {}
-    pack, pack_path, saved_pack_state, _refs = _load_stage10_pack(seq, source_docx, body)
-    assert pack is not None
-    assert saved_pack_state == "null"
-    assert pack_path in {"read_paragraphs", "read_citation_fields"}
-    assert pack["sections"][0]["heading"] == "Introduction"
-    assert "Recovered body paragraph from Word." in pack["sections"][0]["body"]
