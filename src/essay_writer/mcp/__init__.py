@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from essay_writer.mcp.confirm_mw import (
+    ROLL_FORWARD_STAGED_ACTIONS,
     SUPPORTED_PROTOCOL_VERSIONS,
     ConfirmResolution,
     ConfirmStatus,
@@ -10,8 +11,12 @@ from essay_writer.mcp.confirm_mw import (
     attempt_form_elicitation,
     build_confirmation_prompt,
     build_elicitation_request,
+    delete_roll_forward_action,
+    load_roll_forward_action,
     resolve_pending_action,
+    resolve_roll_forward_action,
     stage_pending_action,
+    stage_roll_forward_action,
     supports_elicitation,
 )
 from essay_writer.mcp.server_vnext import (
@@ -34,6 +39,7 @@ from essay_writer.mcp.server_vnext import (
 __all__ = [
     "REVIEWER_TOOL_NAMES",
     "REVIEWER_TOOL_SPECS",
+    "ROLL_FORWARD_STAGED_ACTIONS",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "WRITER_TOOL_NAMES",
     "WRITER_TOOL_SPECS",
@@ -45,14 +51,18 @@ __all__ = [
     "build_elicitation_request",
     "build_vnext_reviewer_server",
     "build_vnext_writer_server",
+    "delete_roll_forward_action",
     "dispatch_reviewer_tool",
     "dispatch_writer_tool",
     "dispatch_writer_tool_async",
+    "load_roll_forward_action",
     "resolve_pending_action",
+    "resolve_roll_forward_action",
     "run_vnext_reviewer_stdio",
     "run_vnext_writer_stdio",
     "sanitize_student_text",
     "stage_pending_action",
+    "stage_roll_forward_action",
     "supports_elicitation",
     "vnext_instructions",
     "vnext_reviewer_instructions",
