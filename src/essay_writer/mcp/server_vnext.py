@@ -569,17 +569,39 @@ def _version_archived_refusal(
     action: str,
     essay_id: str | None,
     args: Mapping[str, Any],
+    *,
+    check_essay_id: bool = True,
 ) -> types.CallToolResult | None:
     """Refuse any mutating action on a completed, archived version without touching its database."""
-    if not isinstance(essay_id, str) or not essay_id.strip():
-        return None
-    seq_id = essay_id.strip()
-    try:
-        ro_store = _store_for(seq_id, args, read_only=True)
-        if not ro_store.exists() or not ro_store.is_version_archived():
-            return None
-        archived_info = ro_store.version_archived_info()
-    except (ValueError, OSError):
+    matched_seq_id: str | None = None
+    archived_info: dict[str, Any] = {}
+
+    db_path = _optional_db_path(args)
+    if db_path is not None:
+        fallback_id = (
+            essay_id.strip()
+            if isinstance(essay_id, str) and essay_id.strip()
+            else (db_path.parent.name or "archived-version")
+        )
+        try:
+            ro_override = SequenceStore.open_readonly(fallback_id, db_path=db_path)
+            if ro_override.exists() and ro_override.is_version_archived():
+                matched_seq_id = ro_override.get_meta("sequence_id") or fallback_id
+                archived_info = ro_override.version_archived_info()
+        except (ValueError, OSError):
+            pass
+
+    if matched_seq_id is None and check_essay_id and isinstance(essay_id, str) and essay_id.strip():
+        seq_id = essay_id.strip()
+        try:
+            ro_store = SequenceStore.open_readonly(seq_id)
+            if ro_store.exists() and ro_store.is_version_archived():
+                matched_seq_id = seq_id
+                archived_info = ro_store.version_archived_info()
+        except (ValueError, OSError):
+            pass
+
+    if matched_seq_id is None:
         return None
     diagnostics_incident.note(
         "version-archived-readonly",
@@ -587,17 +609,17 @@ def _version_archived_refusal(
         disposition="refuse",
         tool=tool,
         step=action.replace("_", "-"),
-        sequence=seq_id,
+        sequence=matched_seq_id,
     )
     return _make_result(
         tool=tool,
         action=action,
         ok=False,
         error_code="version-archived-readonly",
-        essay_id=seq_id,
+        essay_id=matched_seq_id,
         phase="COMPLETE",
         summary=(
-            f"Version {seq_id} is finished and archived so your approved Word file stays protected. "
+            f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
             "Start a new version to make changes."
         ),
         next_step="Upload your edited Word file or start a new version to make changes.",
@@ -1035,6 +1057,9 @@ def _handle_project(
         refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
         if refused is not None:
             return refused
+        archived_refused = _version_archived_refusal("essay_project", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
         mod_dir = essay_dir(module_arg)
         if mod_dir.is_symlink() or folder.parent.is_symlink() or folder.is_symlink():
             raise OSError("Essay project folders cannot be symlinks.")
@@ -1102,6 +1127,17 @@ def _handle_project(
         )
         if refused is not None:
             return refused
+        # Cloning an archived parent into a fresh child version is allowed, but a caller-supplied
+        # db_path pointing at an archived database must never be mutated.
+        archived_db_refused = _version_archived_refusal(
+            "essay_project",
+            action,
+            essay_id or norm_parent,
+            args,
+            check_essay_id=False,
+        )
+        if archived_db_refused is not None:
+            return archived_db_refused
         start_stage = _optional_str(args, "start_stage")
         res = _run_legacy_action(
             lambda step, fp: essay_sequence_new(
@@ -1117,7 +1153,8 @@ def _handle_project(
         ok = res.get("ok") is True
         cloned_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id") or essay_id
         if ok and res.get("wrote") is True and cloned_id:
-            cloned_store = _store_for(cloned_id, args)
+            # Always bind strictly to the newly created child sequence.db (never a caller db_path).
+            cloned_store = SequenceStore(cloned_id)
             if cloned_store.exists():
                 parent_resolved = _optional_str(res, "parent") or norm_parent or f"{clone_module}-1"
                 cloned_store.reset_for_roll_forward(
@@ -1217,6 +1254,9 @@ def _handle_project(
         )
         if refused is not None:
             return refused
+        archived_refused = _version_archived_refusal("essay_project", action, target_seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
         requested_step = _optional_str(args, "step")
         confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
 
@@ -1273,16 +1313,7 @@ def _handle_project(
         diff_summary = _legacy_summary(
             preview, f"Delete {target_seq_id or delete_module}", "Could not delete that item."
         )
-        can_stage_delete = False
         if target_seq_id:
-            try:
-                ro_del_store = _store_for(target_seq_id, args, read_only=True)
-                can_stage_delete = not (
-                    ro_del_store.exists() and ro_del_store.is_version_archived()
-                )
-            except (ValueError, OSError):
-                can_stage_delete = True
-        if target_seq_id and can_stage_delete:
             store = _store_for(target_seq_id, args)
             pending = stage_pending_action(
                 store,
@@ -1563,9 +1594,7 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
     refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
     if refused is not None:
         return refused
-    if action in {"save_contract", "voice_profile_save", "voice_profile_clear"} or (
-        action == "upload_file" and not _coerce_bool(args.get("rollForward"), default=False)
-    ):
+    if action in {"save_contract", "voice_profile_save", "voice_profile_clear", "upload_file"}:
         archived_refused = _version_archived_refusal("essay_intake", action, essay_id, args)
         if archived_refused is not None:
             return archived_refused
@@ -3451,6 +3480,9 @@ def _handle_system(
         db_override = _optional_db_path(args)
         mode = _optional_str(args, "mode") or "list"
         if mode == "create":
+            archived_refused = _version_archived_refusal("essay_system", action, seq_id, args)
+            if archived_refused is not None:
+                return archived_refused
             reason = _optional_str(args, "reason") or "manual"
             created = create_sequence_backup(seq_id, db_path=db_override, reason=reason)
             return _make_result(

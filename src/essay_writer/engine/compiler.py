@@ -20,8 +20,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from docx import Document
-
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -40,6 +38,7 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,
     drop_stale_styles_with_effects,
+    new_docx,
     paragraph,
     style_document,
 )
@@ -251,7 +250,7 @@ def _render_findings_docx(
     gate_report: GateReport,
     contract: AssignmentContract | None,
 ) -> bytes:
-    document = Document()
+    document = new_docx()
     style_document(document)
     document.core_properties.title = f"{prefix} Independent Review Findings"
 
@@ -319,7 +318,7 @@ def _render_comments_docx(
     revision_log: Sequence[RevisionDiff],
     revision_tickets: Sequence[RevisionTicket],
 ) -> bytes:
-    document = Document()
+    document = new_docx()
     style_document(document)
     document.core_properties.title = f"{prefix} Revision and Editorial Notes"
 

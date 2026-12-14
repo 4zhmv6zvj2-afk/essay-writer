@@ -156,6 +156,11 @@ def read_docx_bytes_bounded(path: Path) -> bytes:
     return b"".join(chunks)
 
 
+def new_docx() -> DocumentType:
+    """Create and return a fresh blank Word document."""
+    return Document()
+
+
 def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:
     """Validate OOXML ZIP/XML limits and open a Word document safely."""
     try:

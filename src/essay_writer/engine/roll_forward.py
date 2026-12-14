@@ -311,15 +311,23 @@ def roll_forward_sequence(
 
     ws_root = workspace_root()
     mod_dir = essay_dir(module)
+    versions_dir = mod_dir / "versions"
     src_dir = sequence_dir(module, parent_num)
     last_path = last_saved_path(module)
     if (
         _chain_has_symlink(mod_dir, ws_root)
-        or _chain_has_symlink(mod_dir / "versions", ws_root)
+        or _chain_has_symlink(versions_dir, ws_root)
         or _chain_has_symlink(src_dir, ws_root)
         or _chain_has_symlink(last_path, ws_root)
     ):
-        raise OSError("Cannot roll forward through a symbolic link in the essay workspace.")
+        raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
+
+    if versions_dir.is_dir():
+        for entry in versions_dir.iterdir():
+            if entry.is_symlink():
+                raise ValueError(
+                    "Cannot roll forward through a symbolic link in the essay workspace."
+                )
 
     if is_legacy_readonly_folder(src_dir):
         raise ValueError(
@@ -345,7 +353,10 @@ def roll_forward_sequence(
     if child_number is not None:
         if isinstance(child_number, bool) or not isinstance(child_number, int) or child_number < 1:
             raise ValueError("child_number must be a positive integer.")
-        if child_number in existing_nums or sequence_dir(module, child_number).exists():
+        candidate_dir = sequence_dir(module, child_number)
+        if _chain_has_symlink(candidate_dir, ws_root):
+            raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
+        if child_number in existing_nums or candidate_dir.exists():
             raise ValueError(f"{module}-{child_number} already exists.")
         child_num = child_number
     else:
@@ -356,7 +367,7 @@ def roll_forward_sequence(
     staging = dst_dir.with_name(f".{child_num}.partial")
 
     if _chain_has_symlink(dst_dir, ws_root) or _chain_has_symlink(staging, ws_root):
-        raise OSError("Cannot roll forward through a symbolic link in the essay workspace.")
+        raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
     if dst_dir.exists():
         raise ValueError(f"{child_id} already exists.")
     refuse_repo_write(dst_dir)

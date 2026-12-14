@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -302,13 +303,7 @@ def test_compile_auto_archives_version_enforces_immutability_and_allows_reads(
     assert proj["phase"] == "COMPLETE"
     assert proj["compiled_deliverables"]["docx_path"] == str(docx_path)
 
-    # Create a backup before mutating checks so we can verify backups(mode="restore") is refused.
-    res_bkp = dispatch_writer_tool(
-        "essay_system", {"action": "backups", "essay_id": seq_id, "mode": "create"}
-    )
-    assert res_bkp.is_error is False
-    snap_id = res_bkp.structured_content["data"]["snapshot_id"]  # type: ignore[index]
-
+    folder_hashes_before = _snapshot_tree_hashes(folder)
     db_before = (folder / SEQUENCE_DB_NAME).read_bytes()
 
     # Mutating actions across writer & reviewer tools MUST be refused with version-archived-readonly.
@@ -360,7 +355,19 @@ def test_compile_auto_archives_version_enforces_immutability_and_allows_reads(
         ("essay_compile", {"action": "compile", "essay_id": seq_id}),
         (
             "essay_system",
-            {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": snap_id},
+            {"action": "backups", "essay_id": seq_id, "mode": "create"},
+        ),
+        (
+            "essay_system",
+            {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": "snap-1"},
+        ),
+        (
+            "essay_project",
+            {"action": "delete", "module": "URB9101", "version": "1"},
+        ),
+        (
+            "essay_project",
+            {"action": "delete", "module": "URB9101", "version": "1", "confirm": True},
         ),
     ]
     for tool_name, args in mutating_writer_calls:
@@ -386,8 +393,9 @@ def test_compile_auto_archives_version_enforces_immutability_and_allows_reads(
         compile_deliverables(seq_id)
     assert exc_info.value.code == "version-archived-readonly"
 
-    # sequence.db stayed byte-for-byte identical through every refused mutation!
+    # Entire archived folder and sequence.db stayed byte-for-byte identical through every refused mutation!
     assert (folder / SEQUENCE_DB_NAME).read_bytes() == db_before
+    assert _snapshot_tree_hashes(folder) == folder_hashes_before
 
     # Read-only, inspection, and delivery actions stay ALLOWED on archived Version 1.
     res_resume = dispatch_writer_tool("essay_project", {"action": "resume", "essay_id": seq_id})
@@ -929,3 +937,212 @@ def test_roll_forward_stages_1_2_3_resets_and_refusals(
 
     # Parent V1 remained byte-for-byte untouched across all roll-forwards!
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+# ---------------------------------------------------------------------------
+# 5. Security & Immutability Regression Tests (Review Rematch Hardening)
+# ---------------------------------------------------------------------------
+
+
+def test_upload_file_roll_forward_true_refused_on_archived_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9301")
+    extra_pdf = tmp_path / "extra.pdf"
+    extra_pdf.write_bytes(make_standard_pdf([["1", "Extra paper body."]]))
+    v1_hashes_before = _snapshot_tree_hashes(v1_folder)
+
+    res = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "name": "extra.pdf",
+            "source_path": str(extra_pdf),
+            "rollForward": True,
+        },
+    )
+    assert res.is_error is True
+    assert res.structured_content is not None
+    assert res.structured_content["error_code"] == "version-archived-readonly"
+    assert not (v1_folder / "extra.pdf").exists()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+
+def test_db_path_override_cannot_bypass_archived_immutability_on_clone_create_backups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9302")
+    archived_db = str(v1_folder / SEQUENCE_DB_NAME)
+    v1_hashes_before = _snapshot_tree_hashes(v1_folder)
+
+    # 1. clone with db_path pointing at archived parent DB MUST refuse & leave V1 untouched!
+    res_clone = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "clone",
+            "module": "URB9302",
+            "parent": "1",
+            "db_path": archived_db,
+        },
+    )
+    assert res_clone.is_error is True
+    assert res_clone.structured_content is not None
+    assert res_clone.structured_content["error_code"] == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+    assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
+    assert SequenceStore.open_readonly(v1_id).get_meta("sequence_id") == v1_id
+
+    # 2. create with db_path pointing at archived parent DB MUST refuse & leave V1 untouched!
+    res_create = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "create",
+            "module": "URB9302",
+            "number": 2,
+            "db_path": archived_db,
+        },
+    )
+    assert res_create.is_error is True
+    assert res_create.structured_content is not None
+    assert res_create.structured_content["error_code"] == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 3. create targeting archived number=1 directly MUST also refuse!
+    res_create_same = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "create",
+            "module": "URB9302",
+            "number": 1,
+        },
+    )
+    assert res_create_same.is_error is True
+    assert res_create_same.structured_content is not None
+    assert res_create_same.structured_content["error_code"] == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 4. backups mode="create" with db_path pointing at archived V1 MUST refuse & leave V1 untouched!
+    res_bkp = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "backups",
+            "essay_id": "URB9302-2",
+            "mode": "create",
+            "db_path": archived_db,
+        },
+    )
+    assert res_bkp.is_error is True
+    assert res_bkp.structured_content is not None
+    assert res_bkp.structured_content["error_code"] == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 5. Legitimate clone WITHOUT rogue db_path STILL works and leaves V1 untouched!
+    res_ok_clone = dispatch_writer_tool(
+        "essay_project",
+        {"action": "clone", "module": "URB9302", "parent": "1"},
+    )
+    assert res_ok_clone.is_error is False
+    assert res_ok_clone.structured_content is not None
+    assert res_ok_clone.structured_content["essay_id"] == "URB9302-2"
+    assert SequenceStore.open_readonly("URB9302-2").is_version_archived() is False
+    assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+
+def test_roll_forward_refuses_symlinked_child_versions_existing_and_dangling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9303")
+    versions_dir = v1_folder.parent
+    outside_target = tmp_path / "outside_dir"
+    outside_target.mkdir()
+
+    # Case A: versions/2 is a symlink to an existing directory (default numbering AND explicit child_number=2).
+    sym_v2 = versions_dir / "2"
+    sym_v2.symlink_to(outside_target)
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, target_stage=4)
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, target_stage=4, child_number=2)
+    assert not (versions_dir / "3").exists()
+
+    # Case B: versions/2 is a dangling symlink (default numbering AND explicit child_number=2).
+    sym_v2.unlink()
+    sym_v2.symlink_to(tmp_path / "does_not_exist")
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, target_stage=4)
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, target_stage=4, child_number=2)
+    assert not (versions_dir / "3").exists()
+
+
+def test_import_edited_word_in_place_preserves_word_citation_fields_and_relinks_typed_harvard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Editing a real compiled .docx in place preserves intact Word CITATION XML fields AND re-links new text."""
+    seq_id, _folder, compiled_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9304")
+    store = SequenceStore.open_readonly(seq_id)
+    contract = store.load_contract()
+    evidence = store.load_evidence()
+    parent_ms = store.load_latest_manuscript()
+    assert evidence is not None
+    assert parent_ms is not None
+
+    # Open the REAL compiled docx (containing Word CITATION fields!) and edit ONLY the Equity paragraph
+    # while leaving the Introduction paragraph's XML CITATION fields completely intact!
+    in_place_copy = tmp_path / "URB9304-in-place-edited.docx"
+    doc = Document(str(compiled_docx))
+    edited = False
+    for para in doc.paragraphs:
+        if "strengthens public support" in para.text:
+            para.text = (
+                "Student added note: bus funding builds support (Smith and Jones, 2020, p. 13) "
+                "and Abulibdeh (2017, p. 222) highlights clear governance."
+            )
+            edited = True
+    assert edited
+    doc.save(str(in_place_copy))
+
+    res = import_edited_word_manuscript(
+        in_place_copy,
+        sequence_id="URB9304-2",
+        contract=contract,
+        evidence=evidence,
+        parent_manuscript=parent_ms,
+    )
+    assert res.unrecognized_citations == ()
+    assert res.relinked_citations >= 4
+
+    # Introduction kept its intact Word CITATION XML fields re-linked back to [@S2, p. 12] and [@S1, p. 4]!
+    intro_text = " ".join(u.text for p in res.manuscript.sections[0].paragraphs for u in p)
+    assert "[@S2, p. 12]" in intro_text
+    assert "[@S1, p. 4]" in intro_text
+
+    # Equity Analysis re-linked the newly typed plain-text Harvard citations!
+    equity_text = " ".join(u.text for p in res.manuscript.sections[1].paragraphs for u in p)
+    assert "[@S2, p. 13]" in equity_text
+    assert "Abulibdeh [@S3, p. 222]" in equity_text
+
+    # Unified gates pass with zero citation blockers!
+    report = run_unified_gates(res.manuscript, contract=contract, evidence=evidence)
+    citation_blockers = [b for b in report.blockers if b.gate_group == "citation"]
+    assert citation_blockers == []
+
+
+def test_engine_package_has_zero_direct_docx_imports() -> None:
+    """Every module under src/essay_writer/engine/ routes Word operations through word/ helpers."""
+    engine_dir = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "engine"
+    offenders: list[tuple[str, str]] = []
+    for path in sorted(engine_dir.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "docx" or alias.name.startswith("docx."):
+                        offenders.append((path.name, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "docx" or mod.startswith("docx."):
+                    offenders.append((path.name, mod))
+    assert offenders == []
