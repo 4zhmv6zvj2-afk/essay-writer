@@ -125,6 +125,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     archive_module_direct,
+    normalize_version_target,
     unarchive_module_direct,
 )
 from essay_writer.workspace.vnext_projects import (
@@ -1134,9 +1135,14 @@ def _handle_project(
     if action == "clone":
         clone_module = _require_str(args, "module", "a module code")
         parent = _optional_str(args, "parent")
-        norm_parent = (
-            f"{clone_module}-{parent}" if parent is not None and parent.isdigit() else parent
-        )
+        norm_parent: str | None = None
+        if parent is not None:
+            norm_parent = normalize_version_target(clone_module, parent)
+            if norm_parent is None:
+                raise ValueError(
+                    f"{parent} is not a valid version for {clone_module}. "
+                    f"Give a version such as 1 or {clone_module}-1."
+                )
         refused = _legacy_readonly_refusal(
             "essay_project",
             action,
@@ -1162,7 +1168,7 @@ def _handle_project(
             lambda step, fp: essay_sequence_new(
                 module=clone_module,
                 step=step,
-                parent=parent,
+                parent=norm_parent,
                 start_stage=start_stage,
                 previewFingerprint=fp,
             ),
@@ -1259,16 +1265,29 @@ def _handle_project(
         local_paths = args.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = _optional_str(args, "version")
-        norm_version = (
-            f"{delete_module}-{version}" if version is not None and version.isdigit() else version
-        )
-        if essay_id is not None and norm_version is not None and essay_id != norm_version:
+        norm_version: str | None = None
+        if version is not None:
+            norm_version = normalize_version_target(delete_module, version)
+            if norm_version is None:
+                raise ValueError(
+                    f"{version} is not a valid version for {delete_module}. "
+                    f"Give a version such as 1 or {delete_module}-1."
+                )
+        norm_essay_id: str | None = None
+        if essay_id is not None:
+            norm_essay_id = normalize_version_target(delete_module, essay_id)
+            if norm_essay_id is None:
+                raise ValueError(
+                    f"{essay_id} is not a valid version for {delete_module}. "
+                    f"Give a version such as {delete_module}-1."
+                )
+        if norm_essay_id is not None and norm_version is not None and norm_essay_id != norm_version:
             raise ValueError(
-                f"Conflicting essay targets ({essay_id} vs {norm_version}). "
+                f"Conflicting essay targets ({norm_essay_id} vs {norm_version}). "
                 "Specify only one version to delete."
             )
-        target_seq_id = norm_version or essay_id
-        effective_version = norm_version if norm_version is not None else essay_id
+        target_seq_id = norm_version or norm_essay_id
+        effective_version = target_seq_id
         refused = _legacy_readonly_refusal(
             "essay_project",
             action,
@@ -2650,7 +2669,16 @@ def _execute_confirmed_payload(
         local_paths = payload.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = payload.get("version") if isinstance(payload.get("version"), str) else None
-        norm_ver = f"{module}-{version}" if version is not None and version.isdigit() else version
+        norm_ver: str | None = None
+        if version is not None and version.strip():
+            norm_ver = normalize_version_target(module, version)
+            if norm_ver is None:
+                if tx_id and not store.is_version_archived():
+                    store.discard_pending_tx(tx_id)
+                raise ValueError(
+                    f"{version.strip()} is not a valid version for {module}. "
+                    f"Give a version such as 1 or {module}-1."
+                )
         archived_target: str | None = None
         if norm_ver:
             try:
@@ -2686,7 +2714,7 @@ def _execute_confirmed_payload(
                 step=step,
                 where=where,
                 localPaths=local_paths_arg,
-                version=version,
+                version=norm_ver,
                 previewFingerprint=fp,
             ),
             requested_step="save",

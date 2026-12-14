@@ -1097,6 +1097,83 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
 
 
+def test_non_canonical_version_numbers_cannot_bypass_archive_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leading-zero and Unicode-digit version tokens ('01', '０１', 'MOD-01') are rejected everywhere."""
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9408")
+    v2 = roll_forward_sequence(v1_id, target_stage=4)
+    v2_store = SequenceStore(v2["essay_id"])
+    v1_hashes_before = _snapshot_tree_hashes(v1_folder)
+
+    # 1. version="01" with confirm=True -> refused, versions/1/ intact!
+    res_zero_pad = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "URB9408", "version": "01", "confirm": True},
+    )
+    assert res_zero_pad.is_error is True
+    assert res_zero_pad.structured_content is not None
+    assert res_zero_pad.structured_content["error_code"] == "invalid-input"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 2. essay_id="URB9408-01" with confirm=True -> refused, versions/1/ intact!
+    res_id_zero_pad = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "URB9408", "essay_id": "URB9408-01", "confirm": True},
+    )
+    assert res_id_zero_pad.is_error is True
+    assert res_id_zero_pad.structured_content is not None
+    assert res_id_zero_pad.structured_content["error_code"] == "invalid-input"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 3. Unicode fullwidth digits version="０１" with confirm=True -> refused, versions/1/ intact!
+    res_unicode_digits = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "URB9408", "version": "\uff10\uff11", "confirm": True},
+    )
+    assert res_unicode_digits.is_error is True
+    assert res_unicode_digits.structured_content is not None
+    assert res_unicode_digits.structured_content["error_code"] == "invalid-input"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 4. Direct _execute_confirmed_payload with "01" and "０１" -> refused, versions/1/ intact!
+    from essay_writer.mcp.server_vnext import _execute_confirmed_payload
+
+    for bad_ver in ("01", "\uff10\uff11", "URB9408-01", "URB9408-\uff10\uff11"):
+        with pytest.raises(ValueError, match="not a valid version"):
+            _execute_confirmed_payload(
+                v2_store,
+                {
+                    "kind": "delete_project",
+                    "module": "URB9408",
+                    "where": "grokbot",
+                    "localPaths": None,
+                    "version": bad_ver,
+                },
+            )
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 5. Direct vnext_project_delete & parse_sequence_id reject non-canonical digits too!
+    from essay_writer.workspace.vnext_projects import (
+        parse_sequence_id,
+        vnext_project_delete,
+    )
+
+    assert parse_sequence_id("URB9408-01") is None
+    assert parse_sequence_id("URB9408-\uff10\uff11") is None
+    assert parse_sequence_id("URB9408-1") == ("URB9408", 1)
+    for bad_ver in ("01", "\uff10\uff11", "URB9408-01"):
+        direct = vnext_project_delete("URB9408", step="save", version=bad_ver)
+        assert direct["ok"] is False
+        assert direct["refused"] == "version"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+
 def test_db_path_override_cannot_bypass_archived_immutability_on_clone_create_backups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
