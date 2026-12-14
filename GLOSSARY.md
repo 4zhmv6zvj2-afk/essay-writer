@@ -75,3 +75,23 @@ _Avoid_: Version clone, sequence copy, carry-over
 **Inherited Lock**:
 A thesis, purpose, or structure commitment carried over from a prior version or confirmed stage that remains fixed unless explicitly reopened.
 _Avoid_: Sticky lock, carried lock, legacy commitment
+
+**Manuscript IR**:
+The canonical, versioned intermediate representation of an essay's sections, sentence provenance, locked citation anchors, student seed notes, and revision log, sealed by a deterministic SHA-256 content hash (`ir_sha256`).
+_Avoid_: Draft JSON blob, markdown state, serialized pack
+
+**Stylometric Profile**:
+A quantitative voice baseline computed from past student writing samples, imported Micro Writing Sheet notes, or a preset (measuring sentence-length distribution, clause depth, nominalization density, connector cadence, and citation integration) used to keep drafting consistent and check for register inflation.
+_Avoid_: Tone prompt, writing persona, style template
+
+**Micro Writing Sheet**:
+A compact 1-page Microsoft Word sheet (`writing-sheet.docx`) scaled gently by target word count (`2` points up to 1,500 words, `3` points for 1,501–3,500, `4` points for 3,501–5,500, and `5–6` points above 5,500) where the student supplies rough bullets, broken sentences, or dictated notes that serve as both structural anchors and a live Voice Anchor.
+_Avoid_: Full draft worksheet, essay template, rough-draft questionnaire
+
+**Sequence Store**:
+The cloud-sync-safe single-file SQLite database (`sequence.db` using `journal_mode=DELETE` and `synchronous=FULL` under `file_lock`) that atomically holds one sequence's contract, evidence catalog, claim graph, manuscript revisions, review verdicts, pending transactions, and provenance timeline with zero lingering sidecar files.
+_Avoid_: Local cache, WAL database, state folder
+
+**Pending Transaction**:
+A durable unconfirmed preview (`pending_tx`) stored inside `sequence.db` bound to the active `ManuscriptIR` hash (`base_ir_sha256`) with no time-based expiry, so multi-day pauses or sudden shutdowns resume cleanly until the student confirms, edits, discards, or supersedes the draft.
+_Avoid_: Session draft, expiring token, temporary confirm card

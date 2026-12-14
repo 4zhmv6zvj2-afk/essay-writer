@@ -23,6 +23,7 @@ from essay_writer.stages.stage_state import (
     has_pointer_or_commit,
     load_pointer,
 )
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.tools import DOORS
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.files import material_locators
@@ -78,6 +79,30 @@ def _discover() -> list[str]:
     return sorted(found)
 
 
+def _sequence_db_status(sequence: str) -> dict[str, Any] | None:
+    """Return read-only ``sequence.db`` status metadata when present on disk, or None."""
+    try:
+        store = SequenceStore.open_readonly(sequence)
+        if not store.exists():
+            return None
+        latest = store.load_latest_manuscript()
+        pending = store.list_pending_tx()
+        review_passed = (
+            store.load_passing_verdict_for(latest.ir_sha256) is not None
+            if latest is not None
+            else False
+        )
+        return {
+            "present": True,
+            "readable": True,
+            "manuscript_revision": latest.revision if latest is not None else 0,
+            "pending_tx_count": len(pending),
+            "review_passed": review_passed,
+        }
+    except (OSError, ValueError, TypeError, RuntimeError):
+        return {"present": True, "readable": False}
+
+
 def _pack(essay_id: str, state: dict[str, Any], sequence: str | None) -> dict[str, Any]:
     research = state.get("research") or {}
     label = module_sequence_label(essay_id, sequence=sequence)
@@ -112,6 +137,9 @@ def _pack(essay_id: str, state: dict[str, Any], sequence: str | None) -> dict[st
                 body["writing_saved"] = list(pointer["saved"])
                 if body["stage"] == "open":
                     body["stage"] = pointer["current"]
+        db_status = _sequence_db_status(sequence)
+        if db_status is not None:
+            body["sequence_db"] = db_status
     return strip_duplicate_card_ids(body)
 
 
@@ -133,20 +161,20 @@ def essay_health() -> dict[str, Any]:
         saved = read_last_saved(essay_id)
         if saved is None and sequential is not None:
             sequential_id = sequence_id(essay_id, sequential)
-            packs.append(
-                strip_duplicate_card_ids(
-                    {
-                        "essay_id": sequential_id,
-                        "state": "no-last-saved",
-                        "last_sequential_id": sequential_id,
-                        "next": (
-                            f"I don't have a last-saved sequence for {essay_id}. "
-                            f"The last sequential id is {sequential_id}. "
-                            "Name the sequence, or start a new one?"
-                        ),
-                    }
-                )
-            )
+            entry: dict[str, Any] = {
+                "essay_id": sequential_id,
+                "state": "no-last-saved",
+                "last_sequential_id": sequential_id,
+                "next": (
+                    f"I don't have a last-saved sequence for {essay_id}. "
+                    f"The last sequential id is {sequential_id}. "
+                    "Name the sequence, or start a new one?"
+                ),
+            }
+            db_status = _sequence_db_status(sequential_id)
+            if db_status is not None:
+                entry["sequence_db"] = db_status
+            packs.append(strip_duplicate_card_ids(entry))
             continue
         sequence = sequence_id(essay_id, saved) if saved else None
         inspection = inspect_state(sequence or essay_id)

@@ -661,6 +661,7 @@ def apply_micro_writing_sheet(
     store: SequenceStore,
     seed_notes: Sequence[StudentSeedNote],
     *,
+    baseline_profile: StylometricProfile | None = None,
     actor: str = "student",
 ) -> tuple[StylometricProfile, ManuscriptIR]:
     """Import Micro Writing Sheet notes, calibrate/blend the live Voice Anchor, and persist atomically."""
@@ -681,6 +682,8 @@ def apply_micro_writing_sheet(
     )
 
     existing_profile = store.load_profile()
+    if existing_profile is None:
+        existing_profile = baseline_profile
     final_profile = (
         blend_profiles(existing_profile, sheet_profile)
         if existing_profile is not None

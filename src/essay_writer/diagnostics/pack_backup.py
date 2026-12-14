@@ -21,6 +21,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
+    SequenceStore,
+    is_sqlite_database_bytes,
+)
 from essay_writer.student_voice import speak
 from essay_writer.word.draft_from_review import stored_critical_reviews
 from essay_writer.workspace.confirm import (
@@ -34,7 +39,12 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
+from essay_writer.workspace.durable import (
+    RepoSaveRefused,
+    file_lock,
+    refuse_repo_write,
+    replace_bytes,
+)
 from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
@@ -116,7 +126,7 @@ def essay_pack_restore(
     payload = {"essay_id": essay_id, "snapshot": snapshot.strip()}
     fingerprint = loaded["fingerprint"]
     if step == PREVIEW:
-        body = {
+        body: dict[str, Any] = {
             "ok": True,
             "essay_id": essay_id,
             "step": PREVIEW,
@@ -129,6 +139,8 @@ def essay_pack_restore(
             "digest": save_draft(essay_id, TOOL, payload, fingerprint),
             "next": "Show this restore. Save it only after an explicit yes, with the same snapshot.",
         }
+        if loaded.get("sequence_db") is not None:
+            body["sequence_db"] = True
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
@@ -146,21 +158,22 @@ def essay_pack_restore(
         nxt = "That snapshot is back. The critical reviews from it are on this sequence again."
     else:
         nxt = "That snapshot is back on this sequence."
-    return speak(
-        {
-            "ok": True,
-            "essay_id": essay_id,
-            "step": SAVE,
-            "wrote": True,
-            "stored": True,
-            "snapshot_id": again["snapshot_id"],
-            "reviews": reviews,
-            "annotation_report": again["annotation"] is not None,
-            "pack_restored": True,
-            "digest": ready.get("digest"),
-            "next": nxt,
-        }
-    )
+    save_body: dict[str, Any] = {
+        "ok": True,
+        "essay_id": essay_id,
+        "step": SAVE,
+        "wrote": True,
+        "stored": True,
+        "snapshot_id": again["snapshot_id"],
+        "reviews": reviews,
+        "annotation_report": again["annotation"] is not None,
+        "pack_restored": True,
+        "digest": ready.get("digest"),
+        "next": nxt,
+    }
+    if again.get("sequence_db") is not None:
+        save_body["sequence_db"] = True
+    return speak(save_body)
 
 
 def _now() -> str:
@@ -339,6 +352,14 @@ def _write_tree(dest: Path, files: dict[str, bytes]) -> None:
             shutil.rmtree(temporary, ignore_errors=True)
 
 
+def _sequence_db_bytes(essay_id: str) -> bytes | None:
+    """Return consistent bytes of ``sequence.db`` when present on this sequence."""
+    try:
+        return SequenceStore(essay_id).read_db_bytes()
+    except (OSError, ValueError, RepoSaveRefused, RuntimeError):
+        return None
+
+
 def _write_snapshot(
     essay_id: str,
     *,
@@ -352,6 +373,7 @@ def _write_snapshot(
         snapshot_id = _unique_id(root, reason, stage)
         reviews = _review_files(essay_id)
         annotation = _annotation_bytes(essay_id)
+        seq_db = _sequence_db_bytes(essay_id)
         created = _now()
         manifest: dict[str, Any] = {
             "essay_id": essay_id,
@@ -363,6 +385,8 @@ def _write_snapshot(
             "annotation_report": None if annotation is None else annotation[0],
             "reviews": [rel for rel, _data in reviews],
         }
+        if seq_db is not None:
+            manifest["sequence_db"] = SEQUENCE_DB_NAME
         files: dict[str, bytes] = {
             "pack.json": (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
             "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode(
@@ -373,6 +397,8 @@ def _write_snapshot(
             files[rel] = data
         if annotation is not None:
             files[annotation[0]] = annotation[1]
+        if seq_db is not None:
+            files[SEQUENCE_DB_NAME] = seq_db
         dest = root / snapshot_id
         _write_tree(dest, files)
     return {"ok": True, "snapshot_id": snapshot_id, "reason": reason}
@@ -557,12 +583,30 @@ def _read_snapshot(essay_id: str, snapshot_id: str) -> dict[str, Any]:
         if not ann_bytes or ann_path.parent.resolve() != path.resolve():
             return _corrupt("That snapshot is damaged. Nothing was written.")
         annotation = (ann_name, ann_bytes)
+    seq_db_name = manifest.get("sequence_db")
+    seq_db_bytes: bytes | None = None
+    if seq_db_name is not None:
+        if not isinstance(seq_db_name, str) or seq_db_name != SEQUENCE_DB_NAME:
+            return _corrupt("That snapshot is damaged. Nothing was written.")
+        seq_db_path = path / seq_db_name
+        if not _stored_file(seq_db_path):
+            return _corrupt("That snapshot is damaged. Nothing was written.")
+        try:
+            seq_db_path.resolve().relative_to(path.resolve())
+            raw_db = seq_db_path.read_bytes()
+        except (OSError, ValueError):
+            return _corrupt("That snapshot is damaged. Nothing was written.")
+        if not is_sqlite_database_bytes(raw_db) or seq_db_path.parent.resolve() != path.resolve():
+            return _corrupt("That snapshot is damaged. Nothing was written.")
+        seq_db_bytes = raw_db
     fingerprint = {
         "snapshot_id": snapshot_id,
         "pack_sha256": hashlib.sha256(pack_bytes).hexdigest(),
         "reviews_sha256": hashlib.sha256(b"".join(review_bytes)).hexdigest(),
         "annotation_sha256": hashlib.sha256(ann_bytes).hexdigest(),
     }
+    if seq_db_bytes is not None:
+        fingerprint["sequence_db_sha256"] = hashlib.sha256(seq_db_bytes).hexdigest()
     return {
         "ok": True,
         "snapshot_id": snapshot_id,
@@ -570,6 +614,7 @@ def _read_snapshot(essay_id: str, snapshot_id: str) -> dict[str, Any]:
         "pack": pack,
         "reviews": reviews,
         "annotation": annotation,
+        "sequence_db": seq_db_bytes,
         "fingerprint": fingerprint,
     }
 
@@ -597,6 +642,9 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
         dest = output / "reviews" / f"{item['paper_id']}.md"
         dest.parent.mkdir(parents=True, exist_ok=True)
         _replace_bytes(dest, item["bytes"])
+    seq_db = loaded.get("sequence_db")
+    if isinstance(seq_db, bytes):
+        SequenceStore(essay_id).restore_db_bytes(seq_db)
     pack = loaded.get("pack")
 
     def _set_pack(state: dict[str, Any]) -> bool:

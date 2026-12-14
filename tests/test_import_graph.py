@@ -1075,13 +1075,18 @@ def test_engine_does_not_import_mcp() -> None:
     assert "store.sequence_db" in graph.modules
 
     all_edges = graph.load_edges | graph.deferred_edges
-    server_edges = sorted(
+    forbidden_edges = sorted(
         (source, target)
         for source, target in all_edges
         if (source == "engine" or source.startswith("engine."))
-        and (target == "server" or target.startswith("server."))
+        and (
+            target == "server"
+            or target.startswith("server.")
+            or target == "mcp"
+            or target.startswith("mcp.")
+        )
     )
-    assert server_edges == []
+    assert forbidden_edges == []
 
     engine_dir = PACKAGE / "engine"
     mcp_violations: list[tuple[str, str]] = []
@@ -1092,7 +1097,12 @@ def test_engine_does_not_import_mcp() -> None:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root_mod = alias.name.split(".")[0]
-                    if root_mod == "mcp" or alias.name == "essay_writer.server":
+                    if (
+                        root_mod == "mcp"
+                        or alias.name == "essay_writer.server"
+                        or alias.name == "essay_writer.mcp"
+                        or alias.name.startswith("essay_writer.mcp.")
+                    ):
                         mcp_violations.append((mod_id, alias.name))
             elif isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
@@ -1101,6 +1111,103 @@ def test_engine_does_not_import_mcp() -> None:
                     root_mod == "mcp"
                     or mod == "essay_writer.server"
                     or mod.startswith("essay_writer.server.")
+                    or mod == "essay_writer.mcp"
+                    or mod.startswith("essay_writer.mcp.")
                 ):
                     mcp_violations.append((mod_id, mod))
     assert mcp_violations == []
+
+
+@pytest.mark.contract
+def test_store_does_not_import_engine_or_mcp() -> None:
+    """src/essay_writer/store/ never imports engine, mcp, server, or third-party mcp."""
+    graph = import_graph()
+    assert "store" in graph.modules
+    assert "store.sequence_db" in graph.modules
+
+    all_edges = graph.load_edges | graph.deferred_edges
+    forbidden_edges = sorted(
+        (source, target)
+        for source, target in all_edges
+        if (source == "store" or source.startswith("store."))
+        and (
+            target == "engine"
+            or target.startswith("engine.")
+            or target == "mcp"
+            or target.startswith("mcp.")
+            or target == "server"
+            or target.startswith("server.")
+        )
+    )
+    assert forbidden_edges == []
+
+    store_dir = PACKAGE / "store"
+    violations: list[tuple[str, str]] = []
+    for path in sorted(store_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if (
+                        root_mod == "mcp"
+                        or alias.name == "essay_writer.server"
+                        or alias.name.startswith("essay_writer.server.")
+                        or alias.name == "essay_writer.engine"
+                        or alias.name.startswith("essay_writer.engine.")
+                        or alias.name == "essay_writer.mcp"
+                        or alias.name.startswith("essay_writer.mcp.")
+                    ):
+                        violations.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                root_mod = mod.split(".")[0]
+                if (
+                    root_mod == "mcp"
+                    or mod == "essay_writer.server"
+                    or mod.startswith("essay_writer.server.")
+                    or mod == "essay_writer.engine"
+                    or mod.startswith("essay_writer.engine.")
+                    or mod == "essay_writer.mcp"
+                    or mod.startswith("essay_writer.mcp.")
+                ):
+                    violations.append((mod_id, mod))
+    assert violations == []
+
+
+_FORBIDDEN_MCP_IO_MODULES = frozenset({"sqlite3", "docx", "pypdfium2"})
+_DEPRECATED_MCP_METHODS = ("sampling/createMessage", "roots/list")
+
+
+@pytest.mark.contract
+def test_mcp_layer_is_thin_transport_shell() -> None:
+    """src/essay_writer/mcp/ imports zero sqlite3/docx/pypdfium2 and zero deprecated MCP 2026-07-28 methods."""
+    graph = import_graph()
+    assert "mcp" in graph.modules
+    assert "mcp.server_vnext" in graph.modules
+    assert "mcp.confirm_mw" in graph.modules
+
+    mcp_dir = PACKAGE / "mcp"
+    import_violations: list[tuple[str, str]] = []
+    deprecated_literal_hits: list[tuple[str, str]] = []
+    for path in sorted(mcp_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod in _FORBIDDEN_MCP_IO_MODULES:
+                        import_violations.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module:
+                    root_mod = node.module.split(".")[0]
+                    if root_mod in _FORBIDDEN_MCP_IO_MODULES:
+                        import_violations.append((mod_id, node.module))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for deprecated in _DEPRECATED_MCP_METHODS:
+                    if deprecated in node.value:
+                        deprecated_literal_hits.append((mod_id, deprecated))
+    assert import_violations == []
+    assert deprecated_literal_hits == []

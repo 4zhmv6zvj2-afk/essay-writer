@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import stat
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -646,6 +648,8 @@ def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
     sc_bundle = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res_bundle)
     assert sc_bundle["ok"] is True
     assert bundle_dest.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(bundle_dest.stat().st_mode) == 0o600
     _assert_plain_english(res_bundle)
 
     with zipfile.ZipFile(bundle_dest, "r") as zf:
@@ -673,6 +677,8 @@ def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
         {"action": "support_bundle", "output_path": str(auto_dest)},
     )
     assert res_auto.is_error is False
+    if os.name == "posix":
+        assert stat.S_IMODE(auto_dest.stat().st_mode) == 0o600
     with zipfile.ZipFile(auto_dest, "r") as zf:
         assert "sequence-snapshot.json" in zf.namelist()
         auto_text = zf.read("sequence-snapshot.json").decode("utf-8")
