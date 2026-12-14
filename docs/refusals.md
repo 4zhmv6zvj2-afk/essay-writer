@@ -90,5 +90,5 @@ The where column is a file name. The test owns the codes.
 | read-too-large | The file is larger than the cap. | fallback | Use a smaller file. | safe_url.py |
 | read-bad-json | The look-up did not return JSON. | fallback | Try this look-up again. | search.py |
 | page-cursor-repeat | This page repeated a cursor. | fallback | The gather stops on this page. Try the look-up again. | search.py |
-| version-archived-readonly | (built at the tool) | refuse | Upload your edited Word file or start a new version to make changes. | mcp/server_vnext.py |
-| invalid-roll-forward-stage | (built at the tool) | refuse | Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting). | mcp/server_vnext.py |
+| version-archived-readonly | (built at the tool) | refuse | Upload your edited Word file or start a new version to make changes. | mcp/common.py |
+| invalid-roll-forward-stage | (built at the tool) | refuse | Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting). | mcp/common.py |

@@ -1,0 +1,489 @@
+"""MCP tool schemas, names, and startup instruction loaders for essay-writer vNext."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Final
+
+from mcp import types
+
+from essay_writer.prompt_loader import raw as load_prompt_raw
+
+WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
+    "essay_project",
+    "essay_intake",
+    "essay_research",
+    "essay_draft",
+    "essay_compile",
+    "essay_system",
+)
+
+REVIEWER_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_review",)
+
+VNEXT_INSTRUCTIONS_PATH: Final[str] = "vnext/instructions.md"
+
+_REVIEWER_INSTRUCTIONS: Final[str] = (
+    "# Essay Reviewer — Independent Read-Only Seat\n\n"
+    "You are the physically isolated independent reviewer for Essay Writer. "
+    "You have read-only access to the essay record and one tool: `essay_review`.\n\n"
+    "1. Call `essay_review(action='inspect', essay_id=...)` to read the saved draft, "
+    "assignment contract, opened evidence, voice profile, and automated gate report.\n"
+    "2. Evaluate argument strength, evidence alignment, rubric coverage, and natural voice.\n"
+    "3. Call `essay_review(action='record_verdict', essay_id=..., passed=..., ...)` to "
+    "seal your verdict to the exact inspected draft. Required gate blockers automatically "
+    "prevent a PASS verdict.\n"
+    "4. Write concise, plain-English feedback for the student without internal jargon, "
+    "hashes, or stack traces.\n"
+)
+
+
+def vnext_instructions() -> str:
+    """Return the thin (<6 KB) vNext startup instructions."""
+    return load_prompt_raw(VNEXT_INSTRUCTIONS_PATH)
+
+
+def vnext_reviewer_instructions() -> str:
+    """Return concise instructions for the physically isolated reviewer seat."""
+    return _REVIEWER_INSTRUCTIONS
+
+
+def base_output_schema(extra_properties: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Build the shared JSON Schema output contract advertised by all 7 MCP tools."""
+    properties: dict[str, Any] = {
+        "ok": {"type": "boolean"},
+        "tool": {"type": "string"},
+        "action": {"type": "string"},
+        "summary": {"type": "string"},
+        "next_step": {"type": ["string", "null"]},
+        "error_code": {"type": ["string", "null"]},
+        "essay_id": {"type": ["string", "null"]},
+        "phase": {"type": ["string", "null"]},
+        "data": {"type": "object", "additionalProperties": True},
+    }
+    if extra_properties:
+        properties.update(extra_properties)
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": ["ok", "tool", "action", "summary"],
+        "additionalProperties": True,
+    }
+
+
+WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
+    types.Tool(
+        name="essay_project",
+        title="Essay Project",
+        description=(
+            "Manage essay projects: list, create, resume (including surviving unconfirmed previews), "
+            "clone, archive, unarchive, delete, export, or import."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "list",
+                        "create",
+                        "resume",
+                        "clone",
+                        "archive",
+                        "unarchive",
+                        "delete",
+                        "export",
+                        "import",
+                    ],
+                },
+                "essay_id": {"type": "string"},
+                "module": {"type": "string"},
+                "view": {"type": "string"},
+                "step": {"type": "string"},
+                "direct": {"type": "boolean"},
+                "number": {"type": "integer"},
+                "parent": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "file_path": {"type": "string"},
+                "source_path": {"type": "string"},
+                "reopen_archived_module": {"type": "boolean"},
+                "stage_preview": {"type": "boolean"},
+                "where": {"type": "string"},
+                "version": {"type": "string"},
+                "archive_path": {"type": "string"},
+                "confirm": {"type": "boolean"},
+                "previewFingerprint": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(
+            {
+                "projects": {"type": "array"},
+                "drafted_section_ids": {"type": "array", "items": {"type": "string"}},
+                "remaining_section_ids": {"type": "array", "items": {"type": "string"}},
+                "pending_actions": {"type": "array"},
+                "review_passed_for_current_ir": {"type": "boolean"},
+                "plan_approved": {"type": "boolean"},
+                "writing_sheet_status": {"type": "string"},
+                "draft_approved_for_compile": {"type": "boolean"},
+                "draft_status": {"type": "string"},
+                "compiled_deliverables": {"type": "object"},
+            }
+        ),
+    ),
+    types.Tool(
+        name="essay_intake",
+        title="Essay Intake",
+        description=(
+            "Read briefs and mark schemes, save the assignment contract, manage student voice "
+            "profiles, and upload assignment files."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "read_brief",
+                        "save_contract",
+                        "voice_profile_read",
+                        "voice_profile_save",
+                        "voice_profile_clear",
+                        "upload_file",
+                    ],
+                },
+                "essay_id": {"type": "string"},
+                "contract": {"type": "object"},
+                "question": {"type": "string"},
+                "genre": {"type": "string", "enum": ["essay", "report", "reflective_diary"]},
+                "min_words": {"type": "integer"},
+                "max_words": {"type": "integer"},
+                "target_words": {"type": "integer"},
+                "exclude_in_text_citations": {"type": "boolean"},
+                "required_headings": {"type": "array", "items": {"type": "string"}},
+                "rubric_criteria": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion": {"type": "string"},
+                            "weight_percent": {"type": "number"},
+                            "weight": {"type": "number"},
+                            "top_band_description": {"type": "string"},
+                            "description": {"type": "string"},
+                            "details": {"type": "string"},
+                        },
+                        "required": ["criterion"],
+                        "additionalProperties": True,
+                    },
+                },
+                "cover_fields": {"type": "array", "items": {"type": "string"}},
+                "cover_field_values": {"type": "object"},
+                "anonymous_marking": {"type": "boolean"},
+                "registration_required": {"type": "boolean"},
+                "gather_floor": {"type": "integer"},
+                "profile": {"type": "object"},
+                "sample_text": {"type": "string"},
+                "preset": {"type": "string"},
+                "mode": {"type": "string"},
+                "save_global": {"type": "boolean"},
+                "name": {"type": "string"},
+                "source_path": {"type": "string"},
+                "file_path": {"type": "string"},
+                "module": {"type": "string"},
+                "step": {"type": "string"},
+                "create": {"type": "boolean"},
+                "rollForward": {"type": "boolean"},
+                "parent": {"type": "string"},
+                "version": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "reopen_archived_module": {"type": "boolean"},
+                "stage_preview": {"type": "boolean"},
+                "reading": {"type": "string"},
+                "previewFingerprint": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+    types.Tool(
+        name="essay_research",
+        title="Essay Research",
+        description=(
+            "Search academic catalogs, download remaining papers, check and open downloaded "
+            "sources, summarize and critically review sources, save verified evidence, and "
+            "save/lint the non-templated claim graph."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "search",
+                        "download_remaining",
+                        "check_pdfs",
+                        "open_source",
+                        "summarize",
+                        "critical_review",
+                        "save_evidence",
+                        "save_claim_graph",
+                        "approve_plan",
+                        "lint_claim_graph",
+                    ],
+                },
+                "essay_id": {"type": "string"},
+                "query": {"type": "string"},
+                "smallerQuestions": {"type": "array", "items": {"type": "string"}},
+                "topic": {"type": "string"},
+                "locator": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0},
+                "max_chars": {"type": "integer", "minimum": 1},
+                "step": {"type": "string"},
+                "stage_preview": {"type": "boolean"},
+                "candidate_papers": {"type": "array"},
+                "evidence": {"type": "object"},
+                "records": {"type": "array"},
+                "claim_graph": {"type": "object"},
+                "thesis_or_purpose": {"type": "string"},
+                "nodes": {"type": "array"},
+                "previewFingerprint": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action", "essay_id"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+    types.Tool(
+        name="essay_draft",
+        title="Essay Draft",
+        description=(
+            "Create/import Micro Writing Sheets as live voice anchors, fetch 1-section drafting "
+            "slices, stage/commit sections with unified gates, resolve previews, acknowledge "
+            "word count, and run gate audits."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "writing_sheet_create",
+                        "writing_sheet_import",
+                        "writing_sheet_skip",
+                        "next_section",
+                        "commit_section",
+                        "confirm_action",
+                        "discard_action",
+                        "acknowledge_word_count",
+                        "gates",
+                    ],
+                },
+                "essay_id": {"type": "string"},
+                "section_id": {"type": "string"},
+                "heading": {"type": "string"},
+                "body_markdown": {"type": "string"},
+                "actor": {"type": "string"},
+                "heading_locked": {"type": "boolean"},
+                "visuals": {"type": "array"},
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
+                "reason": {"type": "string"},
+                "stage_preview": {"type": "boolean"},
+                "tx_id": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "other_stage": {"type": ["string", "integer"]},
+                "seed_notes": {
+                    "type": "array",
+                    "description": (
+                        "Rough student writing-sheet points as plain strings or objects "
+                        "({section_id/heading, text/note/bullet/notes/bullets/points})."
+                    ),
+                    "items": {
+                        "type": ["string", "object"],
+                        "properties": {
+                            "note_id": {"type": "string"},
+                            "section_id": {"type": "string"},
+                            "heading": {"type": "string"},
+                            "kind": {"type": "string"},
+                            "raw_text": {"type": "string"},
+                            "text": {"type": "string"},
+                            "note": {"type": "string"},
+                            "bullet": {"type": "string"},
+                            "notes": {"type": ["string", "array"]},
+                            "bullets": {"type": ["string", "array"]},
+                            "points": {"type": ["string", "array"]},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
+                "markdown": {"type": "string"},
+                "sections": {"type": "array"},
+                "source_path": {"type": "string"},
+                "word_target": {"type": ["integer", "string"]},
+                "voice_hint": {"type": "string"},
+                "copy_to_documents": {"type": "boolean"},
+                "word_count_acknowledged": {"type": "boolean"},
+                "step": {"type": "string"},
+                "previewFingerprint": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action", "essay_id"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+    types.Tool(
+        name="essay_compile",
+        title="Essay Compile",
+        description=(
+            "Preview compile readiness or deterministically compile a reviewer-sealed draft into "
+            "final Word deliverables, findings report, revision notes, and provenance record."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["preview", "approve_draft", "compile"]},
+                "essay_id": {"type": "string"},
+                "output_dir": {"type": "string"},
+                "word_count_acknowledged": {"type": "boolean"},
+                "copy_to_documents": {"type": "boolean"},
+                "documents_dir": {"type": "string"},
+                "stage_preview": {"type": "boolean"},
+                "step": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action", "essay_id"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+    types.Tool(
+        name="essay_system",
+        title="Essay System",
+        description=(
+            "Zero-terminal maintenance in plain chat: check health, run setup, check or apply "
+            "updates, create/list/restore backups, pack a privacy-scrubbed support zip, and copy "
+            "finished Word deliverables to Documents."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "health",
+                        "setup",
+                        "update",
+                        "backups",
+                        "support_bundle",
+                        "copy_to_documents",
+                    ],
+                },
+                "essay_id": {"type": "string"},
+                "mode": {"type": "string"},
+                "step": {"type": "string"},
+                "confirm": {"type": "boolean"},
+                "force": {"type": "boolean"},
+                "verify_signature": {"type": "boolean"},
+                "snapshot": {"type": "string"},
+                "output_path": {"type": "string"},
+                "source_path": {"type": "string"},
+                "documents_dir": {"type": "string"},
+                "app_path": {"type": "string"},
+                "kb1_path": {"type": "string"},
+                "consensus_api_key": {"type": "string"},
+                "unpaywall_email": {"type": "string"},
+                "openalex_api_key": {"type": "string"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+)
+
+REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
+    types.Tool(
+        name="essay_review",
+        title="Essay Review (Isolated Reviewer)",
+        description=(
+            "Physically isolated independent review tool. Inspect a saved draft read-only and "
+            "record a cryptographically sealed review verdict."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["inspect", "record_verdict"]},
+                "essay_id": {"type": "string"},
+                "passed": {"type": "boolean"},
+                "rubric_rows": {
+                    "type": "array",
+                    "description": (
+                        "Rubric criterion evaluations. Accepts standard rubric rows "
+                        "(criterion, weight_percent, top_band_description) and/or reviewer "
+                        "assessment fields (band, status, evidence, feedback)."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion": {"type": "string"},
+                            "weight_percent": {"type": "number"},
+                            "weight": {"type": "number"},
+                            "top_band_description": {"type": "string"},
+                            "description": {"type": "string"},
+                            "details": {"type": "string"},
+                            "band": {"type": "string"},
+                            "status": {"type": "string"},
+                            "evidence": {"type": "string"},
+                            "feedback": {"type": "string"},
+                        },
+                        "required": ["criterion"],
+                        "additionalProperties": True,
+                    },
+                },
+                "craft_findings": {
+                    "type": "array",
+                    "description": (
+                        "Editorial and craft notes as plain-English strings or GateFinding objects "
+                        "({code, severity, gate_group, message, section_id, sentence_id, excerpt, remediation})."
+                    ),
+                    "items": {
+                        "type": ["string", "object"],
+                        "properties": {
+                            "code": {"type": "string"},
+                            "severity": {"type": "string", "enum": ["blocker", "advisory"]},
+                            "gate_group": {
+                                "type": "string",
+                                "enum": [
+                                    "citation",
+                                    "contract",
+                                    "preservation",
+                                    "stylometry",
+                                    "claim_graph",
+                                ],
+                            },
+                            "message": {"type": "string"},
+                            "section_id": {"type": ["string", "null"]},
+                            "sentence_id": {"type": ["string", "null"]},
+                            "excerpt": {"type": "string"},
+                            "remediation": {"type": "string"},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
+                "revision_tickets": {"type": "array"},
+                "word_count_acknowledged": {"type": "boolean"},
+                "db_path": {"type": "string"},
+            },
+            "required": ["action", "essay_id"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+)
