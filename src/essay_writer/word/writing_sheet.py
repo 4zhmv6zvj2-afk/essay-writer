@@ -22,17 +22,19 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from essay_writer.domain.ir import StudentSeedNote
+from essay_writer.domain.ir import ManuscriptIR, StudentSeedNote, StylometricProfile
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import (
     classify_student_seed,
     recommended_writing_sheet_points,
 )
+from essay_writer.engine.fsm import apply_micro_writing_sheet
 from essay_writer.install.first_run_mac import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
 )
 from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -69,6 +71,7 @@ from essay_writer.workspace.durable import (
     refuse_repo_write,
     replace_bytes,
     replace_text,
+    repo_save_refused,
 )
 from essay_writer.workspace.paths import (
     relative,
@@ -77,7 +80,11 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.workspace.voice_profile import PRESETS, load_voice_profile
+from essay_writer.workspace.voice_profile import (
+    PRESETS,
+    load_saved_stylometric_profile,
+    load_voice_profile,
+)
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -1247,6 +1254,32 @@ def _writing_sheet_create(
     return speak(body)
 
 
+def _sync_writing_sheet_to_sequence_db(
+    essay_id: str,
+    seed_notes: Sequence[StudentSeedNote],
+) -> tuple[StylometricProfile, ManuscriptIR] | None:
+    """Persist imported StudentSeedNotes and blended Voice Anchor into sequence.db."""
+    if not seed_notes:
+        return None
+    try:
+        folder = work_dir(essay_id)
+    except ValueError:
+        return None
+    if folder.is_symlink() or not folder.is_dir() or repo_save_refused(folder):
+        return None
+    try:
+        baseline = load_saved_stylometric_profile()
+        store = SequenceStore(essay_id)
+        return apply_micro_writing_sheet(
+            store,
+            seed_notes,
+            baseline_profile=baseline,
+            actor="student",
+        )
+    except (OSError, ValueError, TypeError, RepoSaveRefused, RuntimeError):
+        return None
+
+
 def _writing_sheet_import(
     *,
     essay_id: str,
@@ -1391,6 +1424,7 @@ def _writing_sheet_import(
         )
 
     seed_notes = extract_student_seed_notes(extracted)
+    _sync_writing_sheet_to_sequence_db(essay_id, seed_notes)
     consume_draft(essay_id, WRITING_SHEET_TOOL, payload)
     return speak(
         {

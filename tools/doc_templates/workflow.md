@@ -192,6 +192,16 @@ Stage 5 chat stays quiet during drafting:
 
 At Stage 8 (editing and redrafting), the runtime Voice Ceiling remains active and editing follows preserve-voice minimal editing: make targeted fixes only for genuine grammar or clarity slips, citations, unsupported claims, and word-band fit without upgrading vocabulary or rewriting readable student sentences.
 
+## vNext 5-phase workflow (`--vnext`)
+
+Alongside the 10-stage surface, `essay-writer --vnext` serves a 7-tool layered MCP surface targeting dual-era MCP `2025-11-25` and `2026-07-28` (`outputSchema` + `structuredContent` with `<6 KB` startup instructions in `src/essay_writer/prompts/vnext/instructions.md`):
+
+- **6 writer doors (`essay-writer --vnext`):** `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, and `essay_system`.
+- **1 isolated read-only reviewer door (`essay-writer --vnext --reviewer`):** `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) before sealing a `ReviewVerdict` to the inspected `ManuscriptIR` SHA-256.
+- **5 deterministic phases:** `INGEST_CONTRACT` (brief, mark scheme, and voice baseline) → `EVIDENCE_GRAPH` (verified opened sources and non-templated `ClaimGraph`) → `MICRO_SHEET_AND_DRAFTING` (length-scaled Micro Writing Sheet of `2`/`3`/`4`/`5–6` rough points as live Voice Anchor plus fresh 1-section context slices) → `VERIFY_AND_REVISE` (unified 4-group gate pipeline and independent review) → `COMPILE` (zero-LLM deterministic compilation of `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json`).
+- **Crash- and cloud-sync-safe persistence:** Each sequence persists into a single `sequence.db` file (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars) with time-unlimited `pending_tx` previews so multi-day breaks or sudden shutdowns resume cleanly in a fresh chat via `essay_project(action="resume")`.
+- **Zero-terminal maintenance (`essay_system`):** Students run health checks, setup, updates, backup restores, Documents copies, and mode-`0600` privacy-scrubbed support zips (including a redacted `sequence-snapshot.json`) directly from chat.
+
 ## Out of this tool
 
 Slack, a friend-bot template, paid resolvers, and PDF as the output.

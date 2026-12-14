@@ -44,13 +44,21 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.manuscript_codec import pack_to_manuscript
 from essay_writer.research.saved_sources import read_sources_entries
 from essay_writer.word.saved_draft import load_draft_json
-from essay_writer.workspace.durable import file_lock, refuse_repo_write
+from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import read_folder_state
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
+_SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
+_SQLITE_MIN_BYTES: Final[int] = 100
 _SYSTEM_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+
+
+def is_sqlite_database_bytes(data: bytes | bytearray) -> bool:
+    """Return True when ``data`` carries a valid SQLite 3 database file header."""
+    return len(data) >= _SQLITE_MIN_BYTES and bytes(data[:16]) == _SQLITE_HEADER_MAGIC
+
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
     """
@@ -354,6 +362,32 @@ class SequenceStore:
         """Create ``sequence.db`` and schema if not yet initialized."""
         with self._write_tx():
             pass
+
+    def read_db_bytes(self) -> bytes | None:
+        """Return consistent raw bytes of ``sequence.db`` for backup snapshots, or None."""
+        _validate_db_path(self._db_path, write=False)
+        if not self._db_path.is_file():
+            return None
+        if self._read_only:
+            data = self._db_path.read_bytes()
+            return data if is_sqlite_database_bytes(data) else None
+        with file_lock(self._lock_path):
+            _validate_db_path(self._db_path, write=False)
+            if not self._db_path.is_file():
+                return None
+            data = self._db_path.read_bytes()
+            return data if is_sqlite_database_bytes(data) else None
+
+    def restore_db_bytes(self, data: bytes | bytearray) -> None:
+        """Atomically restore ``sequence.db`` bytes under the sequence lock."""
+        self._require_writable()
+        raw = bytes(data)
+        if not is_sqlite_database_bytes(raw):
+            raise ValueError("Backup sequence.db bytes do not have a valid SQLite header.")
+        _validate_db_path(self._db_path, write=True)
+        with file_lock(self._lock_path):
+            _validate_db_path(self._db_path, write=True)
+            replace_bytes(self._db_path, raw)
 
     # --- AssignmentContract ---
 

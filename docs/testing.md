@@ -108,6 +108,18 @@ Plymouth switch is not a product gap. The wording stays internal: the Word file
 does not print it and the essay does not announce its referencing method.
 `tests/test_internal_style_note.py` holds that line.
 
+## vNext suites and layer guardrails
+
+The layered vNext core (`domain/`, `store/`, `engine/`, `mcp/`) is verified by dedicated end-to-end and unit suites alongside the existing 10-stage test suite:
+
+- `tests/test_vnext_domain_ir_and_stylometry.py` — pure `ManuscriptIR` schemas, Micro Writing Sheet scaling, sliding-window stylometric/anti-template audits, student-voice anti-inflation checks, and lossless pack/markdown codecs.
+- `tests/test_vnext_sequence_db_and_gates.py` — single-file `sequence.db` durability (`journal_mode=DELETE`, zero lingering `-wal`/`-shm`/`-journal` sidecars), SQLite-level read-only reviewer enforcement, crash-safe `pending_tx`, legacy migration, and the unified 4-group gate pipeline.
+- `tests/test_vnext_fsm_and_compiler.py` — 5-phase FSM transitions, fresh 1-section context slices, multi-day shutdown resume, central confirmation middleware (`elicitation/create` Form mode + chat fallback), read-only reviewer sealing, and deterministic `.docx`/findings/comments/provenance compilation.
+- `tests/test_vnext_mcp_surface.py` — exact 6+1 tool counts, `<6 KB` startup instructions, JSON Schema `outputSchema` validation, reviewer seat isolation, plain-English error hygiene, and zero-terminal `essay_system` actions (including mode-`0600` redacted support bundles).
+- `tests/test_vnext_consolidation_and_guardrails.py` — legacy `essay_writing_sheet` import sync and Voice Anchor blending into `sequence.db`, `confirm_mw` already-pruned callback safety, and `diagnostics/health.py` + `diagnostics/pack_backup.py` `sequence.db` integration.
+
+Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import_graph.py` lock the downward layer boundaries (`domain/` zero-I/O leaf, `sqlite3` owned solely by `store/sequence_db.py` in `DELETE` mode, `store/` free of `engine/`/`mcp/`, `engine/` free of MCP/server imports, `mcp/` free of `sqlite3`/`docx`/`pypdfium2` and deprecated MCP `2026-07-28` method strings, and empty `CYCLE_BREAKERS`/`MUTUAL_PAIRS`).
+
 ## Writing a test
 
 - Every behaviour change lands with a test; a bug fix lands with a regression

@@ -84,6 +84,7 @@ from essay_writer.store.sequence_db import (
     migrate_legacy_sequence,
 )
 from essay_writer.word.writing_sheet import (
+    WRITING_SHEET_OUTLINE_NAME,
     essay_writing_sheet,
     extract_student_seed_notes,
 )
@@ -107,6 +108,7 @@ from essay_writer.workspace.projects import (
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.voice_profile import (
     essay_voice_profile,
+    load_saved_stylometric_profile,
     load_stylometric_profile,
     save_voice_profile,
 )
@@ -1226,7 +1228,47 @@ def _handle_draft(
                     essay_id=seq_id,
                     data={"result": legacy_res},
                 )
-            notes = extract_student_seed_notes(legacy_res)
+            if legacy_res.get("wrote") is not True:
+                return _make_result(
+                    tool="essay_draft",
+                    action=action,
+                    ok=True,
+                    summary=_legacy_summary(
+                        legacy_res,
+                        "Prepared your writing sheet import preview.",
+                        "Could not preview that writing sheet.",
+                    ),
+                    essay_id=seq_id,
+                    phase=compute_phase(store).value if store.exists() else None,
+                    data={"result": legacy_res},
+                )
+            if _optional_db_path(args) is None and store.exists():
+                loaded_profile = store.load_profile()
+                loaded_ms = store.load_latest_manuscript()
+                if loaded_profile is not None and loaded_ms is not None and loaded_ms.seed_notes:
+                    return _make_result(
+                        tool="essay_draft",
+                        action=action,
+                        ok=True,
+                        summary=(
+                            f"Imported {len(loaded_ms.seed_notes)} writing-sheet point(s) as your live voice anchor. "
+                            "We will keep your wording natural and match this tone across the rest of the essay."
+                        ),
+                        essay_id=seq_id,
+                        phase=compute_phase(store).value,
+                        data={
+                            "imported_count": len(loaded_ms.seed_notes),
+                            "stylometric_profile": loaded_profile.to_dict(),
+                            "manuscript_revision": loaded_ms.revision,
+                            "ir_sha256": loaded_ms.ir_sha256,
+                            "legacy_result": legacy_res,
+                        },
+                    )
+            outline_file = work_dir(seq_id) / "student-outline" / WRITING_SHEET_OUTLINE_NAME
+            if outline_file.is_file() and not outline_file.is_symlink():
+                notes = extract_student_seed_notes(outline_file.read_text(encoding="utf-8"))
+            if not notes:
+                notes = extract_student_seed_notes(legacy_res)
             if not notes and isinstance(legacy_res.get("outline"), str):
                 notes = extract_student_seed_notes(str(legacy_res["outline"]))
 
@@ -1235,7 +1277,12 @@ def _handle_draft(
                 "No student notes were found to import. Add at least one rough bullet or sentence."
             )
 
-        profile, saved_ms = apply_micro_writing_sheet(store, notes, actor="student")
+        profile, saved_ms = apply_micro_writing_sheet(
+            store,
+            notes,
+            baseline_profile=load_saved_stylometric_profile(),
+            actor="student",
+        )
         phase = compute_phase(store).value
         return _make_result(
             tool="essay_draft",

@@ -850,6 +850,17 @@ def load_stylometric_profile(
     return _build_stylometric_profile(mode, preset, excerpts)
 
 
+def load_saved_stylometric_profile() -> StylometricProfile | None:
+    """Return the saved StylometricProfile from disk, or None when no voice profile is stored."""
+    try:
+        loaded = load_voice_profile()
+    except (ValueError, RepoSaveRefused):
+        return None
+    if loaded is None:
+        return None
+    return load_stylometric_profile(loaded)
+
+
 def load_voice_profile() -> dict[str, Any] | None:
     """Load and validate ``<app_root>/voice-profile.json``.
 
