@@ -571,6 +571,7 @@ def _version_archived_refusal(
     args: Mapping[str, Any],
     *,
     check_essay_id: bool = True,
+    check_module_versions: str | None = None,
 ) -> types.CallToolResult | None:
     """Refuse any mutating action on a completed, archived version without touching its database."""
     matched_seq_id: str | None = None
@@ -600,6 +601,24 @@ def _version_archived_refusal(
                 archived_info = ro_store.version_archived_info()
         except (ValueError, OSError):
             pass
+
+    if (
+        matched_seq_id is None
+        and isinstance(check_module_versions, str)
+        and check_module_versions.strip()
+        and essay_id_error(check_module_versions.strip()) is None
+    ):
+        mod = check_module_versions.strip()
+        for num in sequence_numbers(mod):
+            cand_id = f"{mod}-{num}"
+            try:
+                ro_cand = SequenceStore.open_readonly(cand_id)
+                if ro_cand.exists() and ro_cand.is_version_archived():
+                    matched_seq_id = cand_id
+                    archived_info = ro_cand.version_archived_info()
+                    break
+            except (ValueError, OSError):
+                continue
 
     if matched_seq_id is None:
         return None
@@ -1243,7 +1262,13 @@ def _handle_project(
         norm_version = (
             f"{delete_module}-{version}" if version is not None and version.isdigit() else version
         )
-        target_seq_id = essay_id or norm_version
+        if essay_id is not None and norm_version is not None and essay_id != norm_version:
+            raise ValueError(
+                f"Conflicting essay targets ({essay_id} vs {norm_version}). "
+                "Specify only one version to delete."
+            )
+        target_seq_id = norm_version or essay_id
+        effective_version = norm_version if norm_version is not None else essay_id
         refused = _legacy_readonly_refusal(
             "essay_project",
             action,
@@ -1254,7 +1279,13 @@ def _handle_project(
         )
         if refused is not None:
             return refused
-        archived_refused = _version_archived_refusal("essay_project", action, target_seq_id, args)
+        archived_refused = _version_archived_refusal(
+            "essay_project",
+            action,
+            target_seq_id,
+            args,
+            check_module_versions=None if target_seq_id else delete_module,
+        )
         if archived_refused is not None:
             return archived_refused
         requested_step = _optional_str(args, "step")
@@ -1267,7 +1298,7 @@ def _handle_project(
                     step=step,
                     where=where,
                     localPaths=local_paths_arg,
-                    version=version,
+                    version=effective_version,
                     previewFingerprint=fp,
                 ),
                 requested_step="save",
@@ -1279,12 +1310,14 @@ def _handle_project(
                 action=action,
                 ok=ok,
                 summary=_legacy_summary(
-                    res, f"Deleted {version or delete_module}.", "Could not delete that item."
+                    res,
+                    f"Deleted {target_seq_id or delete_module}.",
+                    "Could not delete that item.",
                 ),
                 next_step=_legacy_next_step(
                     res, "Check the essay or module details and try again."
                 ),
-                essay_id=essay_id or version,
+                essay_id=target_seq_id,
                 data={"result": res},
             )
 
@@ -1293,7 +1326,7 @@ def _handle_project(
             step="preview",
             where=where,
             localPaths=local_paths_arg,
-            version=version,
+            version=effective_version,
         )
         if preview.get("ok") is not True:
             return _make_result(
@@ -1305,11 +1338,10 @@ def _handle_project(
                 next_step=_legacy_next_step(
                     preview, "Check the module name and what you want removed, then try again."
                 ),
-                essay_id=essay_id or version,
+                essay_id=target_seq_id,
                 data={"result": preview},
             )
 
-        target_seq_id = essay_id or version
         diff_summary = _legacy_summary(
             preview, f"Delete {target_seq_id or delete_module}", "Could not delete that item."
         )
@@ -1325,7 +1357,7 @@ def _handle_project(
                     "module": delete_module,
                     "where": where,
                     "localPaths": local_paths_arg,
-                    "version": version,
+                    "version": effective_version,
                 },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
@@ -2618,6 +2650,36 @@ def _execute_confirmed_payload(
         local_paths = payload.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = payload.get("version") if isinstance(payload.get("version"), str) else None
+        norm_ver = f"{module}-{version}" if version is not None and version.isdigit() else version
+        archived_target: str | None = None
+        if norm_ver:
+            try:
+                ro_target = SequenceStore.open_readonly(norm_ver)
+                if ro_target.exists() and ro_target.is_version_archived():
+                    archived_target = norm_ver
+            except (ValueError, OSError):
+                archived_target = None
+        elif essay_id_error(module) is None:
+            for num in sequence_numbers(module):
+                cand_id = f"{module}-{num}"
+                try:
+                    ro_cand = SequenceStore.open_readonly(cand_id)
+                    if ro_cand.exists() and ro_cand.is_version_archived():
+                        archived_target = cand_id
+                        break
+                except (ValueError, OSError):
+                    continue
+        if archived_target is not None:
+            if tx_id and not store.is_version_archived():
+                store.discard_pending_tx(tx_id)
+            raise WorkflowGateError(
+                "version-archived-readonly",
+                (
+                    f"Version {archived_target} is finished and archived so your approved Word "
+                    "file stays protected. Start a new version to make changes."
+                ),
+                next_step="Upload your edited Word file or start a new version to make changes.",
+            )
         del_res = _run_legacy_action(
             lambda step, fp: essay_project_delete(
                 module=module,

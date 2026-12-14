@@ -968,6 +968,134 @@ def test_upload_file_roll_forward_true_refused_on_archived_version(
     assert not (v1_folder / "extra.pdf").exists()
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
 
+    # Also test file_path alias with rollForward=True!
+    res_alias = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "name": "extra-alias.pdf",
+            "file_path": str(extra_pdf),
+            "rollForward": True,
+        },
+    )
+    assert res_alias.is_error is True
+    assert res_alias.structured_content is not None
+    assert res_alias.structured_content["error_code"] == "version-archived-readonly"
+    assert not (v1_folder / "extra-alias.pdf").exists()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+
+def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conflicting essay_id/version delete targets and pre-compile staged deletes never delete archived V1."""
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9407")
+    # Create an active Version 2 so URB9407-2 exists and is NOT archived.
+    rolled = roll_forward_sequence(v1_id, target_stage=4)
+    v2_id = rolled["essay_id"]
+    assert v2_id == "URB9407-2"
+    v1_hashes_before = _snapshot_tree_hashes(v1_folder)
+
+    # 1. Adversarial mismatch with confirm=True: version="1" vs essay_id="URB9407-2" MUST refuse!
+    res_mismatch_confirm = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9407",
+            "version": "1",
+            "essay_id": v2_id,
+            "confirm": True,
+        },
+    )
+    assert res_mismatch_confirm.is_error is True
+    assert res_mismatch_confirm.structured_content is not None
+    assert res_mismatch_confirm.structured_content["error_code"] == "invalid-input"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 2. Adversarial mismatch on preview (confirm omitted) MUST also refuse!
+    res_mismatch_preview = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9407",
+            "version": "1",
+            "essay_id": v2_id,
+        },
+    )
+    assert res_mismatch_preview.is_error is True
+    assert res_mismatch_preview.structured_content is not None
+    assert res_mismatch_preview.structured_content["error_code"] == "invalid-input"
+    assert v1_folder.is_dir()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 3. Module-level delete while an archived version exists in the module MUST refuse!
+    res_mod_del = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9407",
+            "confirm": True,
+        },
+    )
+    assert res_mod_del.is_error is True
+    assert res_mod_del.structured_content is not None
+    assert res_mod_del.structured_content["error_code"] == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 4. Pre-compile staged delete on V2 -> compile & archive V2 -> confirm_action MUST refuse!
+    res_stage_del = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "URB9407", "version": "2"},
+    )
+    assert res_stage_del.is_error is False
+    assert res_stage_del.structured_content is not None
+    assert res_stage_del.structured_content["data"]["staged"] is True
+    staged_tx_id = res_stage_del.structured_content["data"]["tx_id"]
+
+    # Finish reviewing, approving, and compiling V2 so V2 becomes archived!
+    v2_ctx = inspect_for_review(v2_id)
+    v2_verdict = build_review_verdict(v2_ctx, passed=True)
+    record_review_verdict(v2_id, v2_verdict)
+    v2_store = SequenceStore(v2_id)
+    v2_store.approve_draft_for_compile(v2_verdict.ir_sha256, actor="student")
+    compile_deliverables(v2_id, store=v2_store)
+    assert SequenceStore.open_readonly(v2_id).is_version_archived() is True
+    v2_folder = work_dir(v2_id)
+    v2_hashes_before = _snapshot_tree_hashes(v2_folder)
+
+    # Confirming the pre-compile staged delete MUST refuse with version-archived-readonly!
+    res_confirm_del = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v2_id, "tx_id": staged_tx_id},
+    )
+    assert res_confirm_del.is_error is True
+    assert res_confirm_del.structured_content is not None
+    assert res_confirm_del.structured_content["error_code"] == "version-archived-readonly"
+    assert v2_folder.is_dir()
+    assert _snapshot_tree_hashes(v2_folder) == v2_hashes_before
+
+    # Also verify defense-in-depth inside _execute_confirmed_payload directly (even if hosted on an unarchived store)!
+    from essay_writer.engine.fsm import WorkflowGateError
+    from essay_writer.mcp.server_vnext import _execute_confirmed_payload
+
+    v3 = roll_forward_sequence(v2_id, target_stage=4)
+    v3_store = SequenceStore(v3["essay_id"])
+    with pytest.raises(WorkflowGateError) as exc_info:
+        _execute_confirmed_payload(
+            v3_store,
+            {
+                "kind": "delete_project",
+                "module": "URB9407",
+                "where": "grokbot",
+                "localPaths": None,
+                "version": "1",
+            },
+        )
+    assert exc_info.value.code == "version-archived-readonly"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
 
 def test_db_path_override_cannot_bypass_archived_immutability_on_clone_create_backups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
