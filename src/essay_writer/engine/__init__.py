@@ -27,6 +27,7 @@ from essay_writer.engine.fsm import (
     commit_section,
     compute_phase,
     next_section_slice,
+    require_drafting_stops,
     resume_status,
     skip_micro_writing_sheet,
 )
@@ -70,6 +71,7 @@ __all__ = [
     "load_verified_source_texts",
     "next_section_slice",
     "record_review_verdict",
+    "require_drafting_stops",
     "resume_status",
     "run_unified_gates",
     "skip_micro_writing_sheet",

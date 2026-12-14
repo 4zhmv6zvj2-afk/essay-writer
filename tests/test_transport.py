@@ -8,6 +8,7 @@ from pathlib import Path
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from essay_writer.mcp.server_vnext import WRITER_TOOL_NAMES
 from essay_writer.server import HANDLERS, build_server
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,19 +45,17 @@ def test_stdio_health(workspace):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 listed = await session.list_tools()
-                called = await session.call_tool("essay_health", {})
+                called = await session.call_tool("essay_system", {"action": "health"})
                 return listed, called
 
     listed, called = asyncio.run(run())
     names = {tool.name for tool in listed.tools}
-    assert names == set(HANDLERS)
-    assert "essay_stage" in names
-    assert "essay_download_remaining" in names
-    assert "essay_health" in names
-    assert "essay_draft_render_word" in names
-    assert "essay_research_full" in names
-    text = called.content[0].text
-    assert json.loads(text)["alive"] is True
+    assert names == set(WRITER_TOOL_NAMES)
+    assert "essay_review" not in names
+    assert called.is_error is False
+    assert called.structured_content is not None
+    assert called.structured_content["ok"] is True
+    assert called.structured_content["data"]["health"]["alive"] is True
 
 
 # Grok Build writes each tool to tools/<sanitized>.json and has dropped a tools/list

@@ -166,7 +166,9 @@ def is_legacy_readonly_folder(folder: Path) -> bool:
 
     Strictly read-only (metadata checks only). Returns True iff ``sequence.db`` does not
     exist in ``folder`` AND at least one legacy tracking artifact exists:
-    ``state.json``, ``draft.json``, ``sources.json``, ``tracking/stage.json``, or ``.drafts/``.
+    ``state.json``, ``draft.json``, ``sources.json``, ``tracking/stage.json``, or ``.drafts/``
+    (except when ``folder`` is a current vNext module root whose ``.drafts/`` is a leftover
+    directory alongside exclusively current ``versions/<n>/sequence.db`` folders).
     """
     target = Path(folder)
     if target.is_symlink() or not target.is_dir():
@@ -181,7 +183,27 @@ def is_legacy_readonly_folder(folder: Path) -> bool:
         if candidate.is_file() and not candidate.is_symlink():
             return True
     drafts_dir = target / _LEGACY_DRAFTS_DIRNAME
-    return drafts_dir.is_dir() and not drafts_dir.is_symlink()
+    if not (drafts_dir.is_dir() and not drafts_dir.is_symlink()):
+        return False
+    versions_dir = target / "versions"
+    if versions_dir.is_dir() and not versions_dir.is_symlink():
+        has_current_db = False
+        for child in versions_dir.iterdir():
+            if (
+                child.is_symlink()
+                or not child.is_dir()
+                or not child.name.isdigit()
+                or int(child.name) < 1
+            ):
+                continue
+            child_db = child / SEQUENCE_DB_NAME
+            if child_db.is_file() and not child_db.is_symlink():
+                has_current_db = True
+            elif is_legacy_readonly_folder(child):
+                return True
+        if has_current_db:
+            return False
+    return True
 
 
 def _is_macos_system_root_symlink(path: Path) -> bool:

@@ -22,18 +22,11 @@ def default_antigravity_plugin_dir() -> Path:
     return Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME
 
 
-def _entry_args(name: str, entry: dict[str, Any], *, vnext: bool = True) -> list[str]:
+def _entry_args(name: str, entry: dict[str, Any]) -> list[str]:
     raw_args = entry.get("args")
     if isinstance(raw_args, list) and all(isinstance(arg, str) for arg in raw_args):
-        args = list(raw_args)
-    else:
-        args = ["--reviewer"] if name == "essay-reviewer" else []
-    if vnext:
-        if "--vnext" not in args:
-            args = ["--vnext", *args]
-    else:
-        args = [arg for arg in args if arg != "--vnext"]
-    return args
+        return [arg for arg in raw_args if arg != "--vnext"]
+    return ["--reviewer"] if name == "essay-reviewer" else []
 
 
 def antigravity_launch_entry(
@@ -45,12 +38,14 @@ def antigravity_launch_entry(
 ) -> dict[str, Any]:
     """Build a local stdio MCP entry with an absolute executable path.
 
+    Bare ``essay-writer`` and ``essay-writer --reviewer`` launch the 7-tool vNext
+    servers by default everywhere (``--vnext`` remains an accepted CLI alias), so
+    emitted args stay clean without ``--vnext``.
     macOS GUI apps often launch with a minimal PATH, so relative commands fail.
     Never emits remote URL fields (`url`, `uri`, or `serverUrl`).
     """
+    del vnext
     module_args = ["-m", "essay_writer"]
-    if vnext:
-        module_args.append("--vnext")
     if name == "essay-reviewer":
         module_args.append("--reviewer")
     interpreter = serving_interpreter()
@@ -61,11 +56,11 @@ def antigravity_launch_entry(
     if found:
         return {
             "command": str(Path(found).resolve()),
-            "args": _entry_args(name, entry, vnext=vnext),
+            "args": _entry_args(name, entry),
         }
     script = writer_script()
     if script is not None:
-        return {"command": str(script), "args": _entry_args(name, entry, vnext=vnext)}
+        return {"command": str(script), "args": _entry_args(name, entry)}
     return {"command": str(Path(sys.executable).resolve()), "args": module_args}
 
 

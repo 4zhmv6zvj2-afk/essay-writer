@@ -411,10 +411,10 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
 
     writer_cmd = antigravity_launch_entry("essay-writer", entry_with_bad_fields)
     reviewer_cmd = antigravity_launch_entry("essay-reviewer", reviewer_entry)
-    assert writer_cmd == {"command": str(interp), "args": ["-m", "essay_writer", "--vnext"]}
+    assert writer_cmd == {"command": str(interp), "args": ["-m", "essay_writer"]}
     assert reviewer_cmd == {
         "command": str(interp),
-        "args": ["-m", "essay_writer", "--vnext", "--reviewer"],
+        "args": ["-m", "essay_writer", "--reviewer"],
     }
     assert antigravity_launch_entry("essay-writer", entry_with_bad_fields, vnext=False) == {
         "command": str(interp),
@@ -443,10 +443,10 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     reviewer_which = antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: str(link_bin)
     )
-    assert writer_which == {"command": str(real_bin.resolve()), "args": ["--vnext"]}
+    assert writer_which == {"command": str(real_bin.resolve()), "args": []}
     assert reviewer_which == {
         "command": str(real_bin.resolve()),
-        "args": ["--vnext", "--reviewer"],
+        "args": ["--reviewer"],
     }
     assert antigravity_launch_entry(
         "essay-writer", entry_with_bad_fields, which=lambda _name: str(link_bin), vnext=False
@@ -467,8 +467,8 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     reviewer_script_cmd = antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: None
     )
-    assert writer_script_cmd == {"command": str(script), "args": ["--vnext"]}
-    assert reviewer_script_cmd == {"command": str(script), "args": ["--vnext", "--reviewer"]}
+    assert writer_script_cmd == {"command": str(script), "args": []}
+    assert reviewer_script_cmd == {"command": str(script), "args": ["--reviewer"]}
     assert antigravity_launch_entry(
         "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
     ) == {"command": str(script), "args": []}
@@ -485,10 +485,10 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         "essay-reviewer", reviewer_entry, which=lambda _name: None
     )
     expected_exe = str(Path(sys.executable).resolve())
-    assert writer_sys == {"command": expected_exe, "args": ["-m", "essay_writer", "--vnext"]}
+    assert writer_sys == {"command": expected_exe, "args": ["-m", "essay_writer"]}
     assert reviewer_sys == {
         "command": expected_exe,
-        "args": ["-m", "essay_writer", "--vnext", "--reviewer"],
+        "args": ["-m", "essay_writer", "--reviewer"],
     }
     assert antigravity_launch_entry(
         "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
@@ -506,15 +506,15 @@ def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
 
     with_reviewer = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script))
     assert list(with_reviewer["mcpServers"]) == ["essay-writer", "essay-reviewer"]
-    assert with_reviewer["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
-    assert with_reviewer["mcpServers"]["essay-reviewer"]["args"] == ["--vnext", "--reviewer"]
+    assert with_reviewer["mcpServers"]["essay-writer"]["args"] == []
+    assert with_reviewer["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
     for server in with_reviewer["mcpServers"].values():
         assert Path(server["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(server)
 
     without_reviewer = render_plugin_mcp_config(reviewer=False, which=lambda _n: str(script))
     assert list(without_reviewer["mcpServers"]) == ["essay-writer"]
-    assert without_reviewer["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
+    assert without_reviewer["mcpServers"]["essay-writer"]["args"] == []
 
     legacy = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script), vnext=False)
     assert legacy["mcpServers"]["essay-writer"]["args"] == []
@@ -570,8 +570,8 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
 
     mcp_json = json.loads(mcp_path.read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer", "essay-reviewer"]
-    assert mcp_json["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
-    assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == ["--vnext", "--reviewer"]
+    assert mcp_json["mcpServers"]["essay-writer"]["args"] == []
+    assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
 
     # Explicit vnext=False writes legacy config and legacy skill.
     legacy_target = tmp_path / "legacy-essay-plugin"
@@ -596,7 +596,7 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     assert default_res["servers"] == ["essay-writer"]
     default_mcp = json.loads((expected_default / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(default_mcp["mcpServers"]) == ["essay-writer"]
-    assert default_mcp["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
+    assert default_mcp["mcpServers"]["essay-writer"]["args"] == []
 
     # Facade exports
     assert first_run.attach_antigravity_plugin is attach_antigravity_plugin
@@ -710,8 +710,8 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     assert payload["health_check"] == {"ok": True, "alive": True}
     assert len(payload["written"]) == 3
     mcp_out = json.loads((target / "mcp_config.json").read_text(encoding="utf-8"))
-    assert "--vnext" in mcp_out["mcpServers"]["essay-writer"]["args"]
-    assert "--vnext" in mcp_out["mcpServers"]["essay-reviewer"]["args"]
+    assert "--vnext" not in mcp_out["mcpServers"]["essay-writer"]["args"]
+    assert "--vnext" not in mcp_out["mcpServers"]["essay-reviewer"]["args"]
     assert "--reviewer" in mcp_out["mcpServers"]["essay-reviewer"]["args"]
 
     # Health failure returns exit code 1.
@@ -740,7 +740,7 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     assert server_payload["servers"] == ["essay-writer"]
     mcp_json = json.loads((target2 / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer"]
-    assert "--vnext" in mcp_json["mcpServers"]["essay-writer"]["args"]
+    assert "--vnext" not in mcp_json["mcpServers"]["essay-writer"]["args"]
 
 
 def test_usage_text_includes_antigravity_flags(capsys):

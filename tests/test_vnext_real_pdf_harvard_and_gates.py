@@ -30,7 +30,12 @@ from essay_writer.engine.evidence_verify import (
     load_verified_source_texts,
     verify_and_open_evidence,
 )
-from essay_writer.engine.fsm import Phase, commit_section, compute_phase
+from essay_writer.engine.fsm import (
+    Phase,
+    commit_section,
+    compute_phase,
+    skip_micro_writing_sheet,
+)
 from essay_writer.engine.gates import run_unified_gates
 from essay_writer.engine.reviewer import (
     build_review_verdict,
@@ -486,6 +491,22 @@ def test_fabricated_direct_quote_and_empty_printed_pages_blocked(
         base_dir=folder,
     )
     store.save_evidence(verified.catalog)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Rural travel equity requires dependable bus links.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Outer shift workers depend on bus routes.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="14"),),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
 
     # 3a. Fabricated >=4 word direct quote citing @S1 -> blocked!
     res_fab = commit_section(

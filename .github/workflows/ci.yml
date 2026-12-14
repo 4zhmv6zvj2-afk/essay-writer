@@ -352,10 +352,14 @@ jobs:
           "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/wheel-venv/bin/python" - <<'PY'
+          import anyio
           import json
           import os
           import pathlib
+          import sys
           import tempfile
+          from mcp import ClientSession
+          from mcp.client.stdio import StdioServerParameters, stdio_client
 
           import essay_writer
           from essay_writer.diagnostics.build_status import reset_status, tip_sheet
@@ -368,6 +372,8 @@ jobs:
               "FIRST-RUN.txt",
               "_vendor/VENDOR.json",
               "prompts/chat/tools.json",
+              "prompts/vnext/instructions.md",
+              "prompts/vnext/antigravity_skill.md",
               "runtime/mid-status.md",
               "runtime/referencing-harvard.md",
           ):
@@ -395,6 +401,50 @@ jobs:
           seq = opened["version_id"]
           body = essay_stage(seq, "1", "preview", "The corridor is the subject of this stage.")
           assert body.get("ok") is True, body
+
+          # Live stdio smoke check on installed wheel entry points (default 7-tool servers, no --vnext).
+          entry_bin = pathlib.Path(sys.executable).parent / "essay-writer"
+          assert entry_bin.is_file(), f"wheel console script missing: {entry_bin}"
+          smoke_home = pathlib.Path(tempfile.mkdtemp(prefix="ew-wheel-home-"))
+          smoke_ws = pathlib.Path(tempfile.mkdtemp(prefix="ew-wheel-vnext-"))
+          smoke_env = {
+              k: v
+              for k, v in os.environ.items()
+              if k in {"PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV"}
+          }
+          smoke_env["HOME"] = str(smoke_home)
+          smoke_env["ESSAY_WRITER_ROOT"] = str(smoke_ws)
+          smoke_env["PYTHONUTF8"] = "1"
+
+          async def _check_default_stdio() -> tuple[list[str], list[str]]:
+              writer_params = StdioServerParameters(command=str(entry_bin), args=[], env=smoke_env)
+              reviewer_params = StdioServerParameters(
+                  command=str(entry_bin), args=["--reviewer"], env=smoke_env
+              )
+              async with stdio_client(writer_params) as (w_read, w_write):
+                  async with ClientSession(w_read, w_write) as writer:
+                      w_init = await writer.initialize()
+                      assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
+                      w_tools = [t.name for t in (await writer.list_tools()).tools]
+                      assert w_tools == [
+                          "essay_project",
+                          "essay_intake",
+                          "essay_research",
+                          "essay_draft",
+                          "essay_compile",
+                          "essay_system",
+                      ], w_tools
+                      listed = await writer.call_tool("essay_project", {"action": "list"})
+                      assert listed.is_error is False, listed
+
+              async with stdio_client(reviewer_params) as (r_read, r_write):
+                  async with ClientSession(r_read, r_write) as reviewer:
+                      await reviewer.initialize()
+                      r_tools = [t.name for t in (await reviewer.list_tools()).tools]
+                      assert r_tools == ["essay_review"], r_tools
+              return w_tools, r_tools
+
+          writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
           print(
               "wheel smoke ok:",
               json.dumps(
@@ -404,6 +454,8 @@ jobs:
                       "handbook": checked["endnote"],
                       "draft_ok": True,
                       "seq": seq,
+                      "writer_tools": writer_tools,
+                      "reviewer_tools": reviewer_tools,
                   }
               ),
           )

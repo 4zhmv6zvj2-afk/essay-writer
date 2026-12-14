@@ -61,7 +61,7 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
        ```text
        uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity
        ```
-       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json` defaulting to `--vnext` for `essay-writer` and `--vnext --reviewer` for `essay-reviewer`, and `skills/essay-writer/SKILL.md` tailored to the 7-tool vNext surface under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
+       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json` launching the default 7-tool `essay-writer` and `essay-writer --reviewer` servers — with `--vnext` accepted as a compatibility alias — and `skills/essay-writer/SKILL.md` tailored to the 7-tool vNext surface under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
 
 Never install `grok` on the Mac. After the plugin is written, instruct the student to quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the newly attached MCP server loads.
 

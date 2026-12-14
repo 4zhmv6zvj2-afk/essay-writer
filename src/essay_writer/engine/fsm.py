@@ -686,6 +686,29 @@ def _require_drafting_stops(
         )
 
 
+def require_drafting_stops(
+    store: SequenceStore,
+    *,
+    contract: AssignmentContract | None = None,
+    claim_graph: ClaimGraph | None = None,
+) -> None:
+    """Enforce Stop 1 (plan approval) and Stop 3 (Micro Writing Sheet or explicit skip).
+
+    Raises ``WorkflowGateError`` with ``plan-approval-required`` if the contract or claim
+    graph is missing or unapproved, and ``writing-sheet-required`` while the Micro Writing
+    Sheet decision is still pending.
+    """
+    active_contract = contract if contract is not None else store.load_contract()
+    active_graph = claim_graph if claim_graph is not None else store.load_claim_graph()
+    if active_contract is None or active_graph is None:
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save both your assignment summary and section argument plan before starting to draft.",
+            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
+        )
+    _require_drafting_stops(store, active_contract)
+
+
 def next_section_slice(
     store: SequenceStore,
     section_id: str | None = None,
@@ -698,13 +721,7 @@ def next_section_slice(
     profile = store.load_profile()
     open_tickets_all = _open_revision_tickets(store)
 
-    if contract is None or claim_graph is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save both your assignment summary and section argument plan before starting to draft.",
-            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
-        )
-    _require_drafting_stops(store, contract)
+    require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     planned_ids = _planned_section_ids(claim_graph)
     drafted_set = set(_drafted_section_ids(manuscript))
@@ -935,8 +952,7 @@ def commit_section(
     profile = store.load_profile()
     claim_graph = store.load_claim_graph()
 
-    if contract is not None and claim_graph is not None:
-        _require_drafting_stops(store, contract)
+    require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     seed_notes = latest.seed_notes if latest is not None else ()
     section_seeds = tuple(note for note in seed_notes if note.section_id == section_id)
