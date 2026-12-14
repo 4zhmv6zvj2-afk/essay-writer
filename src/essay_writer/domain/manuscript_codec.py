@@ -1,0 +1,635 @@
+"""Pure deterministic bridge between Markdown / legacy pack dicts and ManuscriptIR."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, Final
+
+from essay_writer.domain.ir import (
+    CitationAnchor,
+    ManuscriptIR,
+    SectionIR,
+    SentenceOrigin,
+    SentenceUnit,
+    StudentSeedNote,
+    VisualBlock,
+    VisualKind,
+)
+
+_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[(@S[1-9]\d*(?:[^\]\n]{0,160}))\]")
+_CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
+    r"@S([1-9]\d*)(?:,\s*pp?\.\s*(\d+(?:\s*[-–—]\s*\d+)?))?"
+)
+_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
+_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
+_QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
+
+_ABBREVIATIONS: Final[frozenset[str]] = frozenset(
+    {
+        "e.g",
+        "i.e",
+        "etc",
+        "vs",
+        "cf",
+        "al",
+        "p",
+        "pp",
+        "no",
+        "nos",
+        "vol",
+        "vols",
+        "ed",
+        "eds",
+        "fig",
+        "figs",
+        "ch",
+        "sec",
+        "dr",
+        "mr",
+        "mrs",
+        "ms",
+        "prof",
+        "st",
+        "u.s",
+        "u.k",
+        "n.d",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+
+_STOPWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "about",
+        "after",
+        "again",
+        "against",
+        "also",
+        "been",
+        "before",
+        "being",
+        "between",
+        "both",
+        "could",
+        "does",
+        "from",
+        "have",
+        "into",
+        "more",
+        "most",
+        "much",
+        "only",
+        "other",
+        "over",
+        "same",
+        "should",
+        "some",
+        "such",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "under",
+        "very",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "with",
+        "would",
+    }
+)
+
+
+def strip_citation_markers(text: str) -> str:
+    """Remove bracketed and narrative @S# citation markers from prose."""
+    cleaned = _BRACKET_CITE_RE.sub(" ", text)
+    cleaned = _NARRATIVE_CITE_RE.sub(" ", cleaned)
+    return " ".join(cleaned.split())
+
+
+def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
+    """Extract ordered CitationAnchors from bracketed and narrative @S# markers."""
+    if "@S" not in text:
+        return ()
+
+    events: list[tuple[int, CitationAnchor]] = []
+    chars = list(text)
+
+    for match in _BRACKET_CITE_RE.finditer(text):
+        start, end = match.span()
+        raw_bracket = match.group(0)
+        inner = match.group(1)
+        for item_match in _CITE_ITEM_RE.finditer(inner):
+            sid = f"S{item_match.group(1)}"
+            page = item_match.group(2)
+            if page is not None:
+                page = " ".join(page.split())
+            events.append(
+                (
+                    start + item_match.start(),
+                    CitationAnchor(source_id=sid, page=page, raw_marker=raw_bracket),
+                )
+            )
+        for idx in range(start, end):
+            chars[idx] = " "
+
+    masked = "".join(chars)
+    for match in _NARRATIVE_CITE_RE.finditer(masked):
+        sid = f"S{match.group(1)}"
+        events.append(
+            (
+                match.start(),
+                CitationAnchor(source_id=sid, page=None, raw_marker=match.group(0)),
+            )
+        )
+
+    events.sort(key=lambda pair: pair[0])
+    return tuple(anchor for _, anchor in events)
+
+
+def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
+    """Return True if the period at dot_idx belongs to an abbreviation, initial, or decimal."""
+    if dot_idx > 0 and dot_idx + 1 < len(text):
+        if text[dot_idx - 1].isdigit() and text[dot_idx + 1].isdigit():
+            return True
+
+    # Scan backwards to find the token immediately before dot_idx.
+    start = dot_idx - 1
+    while start >= 0 and (text[start].isalpha() or text[start] == "."):
+        start -= 1
+    token = text[start + 1 : dot_idx]
+    if not token:
+        return False
+    lowered = token.lower()
+    if lowered in _ABBREVIATIONS:
+        return True
+    # Dotted initials/abbreviations like "e.g." or "U.S." or single capital initial "A."
+    if len(token) == 1 and token.isupper():
+        return True
+    if "." in token and all(len(part) <= 2 for part in token.split(".") if part):
+        return True
+    # Two-word "et al."
+    if lowered == "al":
+        prev_end = start
+        while prev_end >= 0 and text[prev_end].isspace():
+            prev_end -= 1
+        prev_start = prev_end
+        while prev_start >= 0 and text[prev_start].isalpha():
+            prev_start -= 1
+        if text[prev_start + 1 : prev_end + 1].lower() == "et":
+            return True
+    return False
+
+
+def split_sentences(paragraph: str) -> list[str]:
+    """Deterministically split a paragraph into sentences without breaking abbreviations or citations."""
+    text = " ".join(paragraph.strip().split())
+    if not text:
+        return []
+
+    sentences: list[str] = []
+    bracket_depth = 0
+    seg_start = 0
+    n = len(text)
+    i = 0
+
+    while i < n:
+        ch = text[i]
+        if ch == "[":
+            bracket_depth += 1
+            i += 1
+            continue
+        if ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            i += 1
+            continue
+
+        if bracket_depth == 0 and ch in ".?!":
+            if ch == "." and _is_abbreviation_period(text, i):
+                i += 1
+                continue
+
+            end = i + 1
+            while end < n and text[end] in "\"'”’)]":
+                end += 1
+
+            # Must be followed by whitespace (or end of string) to split.
+            if end < n and not text[end].isspace():
+                i += 1
+                continue
+
+            next_idx = end
+            while next_idx < n and text[next_idx].isspace():
+                next_idx += 1
+
+            if next_idx >= n:
+                chunk = text[seg_start:end].strip()
+                if chunk:
+                    sentences.append(chunk)
+                seg_start = n
+                break
+
+            next_ch = text[next_idx]
+            # Split if the next token looks like a sentence start (uppercase, quote, digit, @S, bracket).
+            if next_ch.isupper() or next_ch.isdigit() or next_ch in "\"'“‘([@":
+                chunk = text[seg_start:end].strip()
+                if chunk:
+                    sentences.append(chunk)
+                seg_start = next_idx
+                i = next_idx
+                continue
+
+            i = end
+            continue
+
+        i += 1
+
+    if seg_start < n:
+        tail = text[seg_start:].strip()
+        if tail:
+            sentences.append(tail)
+
+    return sentences
+
+
+def _content_stems(text: str) -> set[str]:
+    stripped = strip_citation_markers(text)
+    stems: set[str] = set()
+    for token in _WORD_RE.findall(stripped.lower()):
+        if len(token) < 4 or token in _STOPWORDS:
+            continue
+        stems.add(token[:5])
+    return stems
+
+
+def _is_direct_quote_sentence(text: str) -> bool:
+    stripped = strip_citation_markers(text).strip()
+    if not stripped:
+        return False
+    # Entire sentence wrapped in quotes.
+    if (stripped.startswith('"') and stripped.endswith(('"', '".', '?"', '!"'))) or (
+        stripped.startswith("“") and stripped.endswith(("”", "”.", "?”", "!”"))
+    ):
+        return True
+    quoted_chars = sum(len(m.group(0)) for m in _QUOTE_SPAN_RE.finditer(stripped))
+    return quoted_chars > 0 and (quoted_chars / len(stripped)) >= 0.7
+
+
+def _match_seed_note(
+    sentence_text: str,
+    seed_notes: Sequence[StudentSeedNote],
+) -> tuple[SentenceOrigin, StudentSeedNote | None]:
+    if _is_direct_quote_sentence(sentence_text):
+        return "quote", None
+    if not seed_notes:
+        return "assistant", None
+
+    sent_stems = _content_stems(sentence_text)
+    if not sent_stems:
+        return "assistant", None
+
+    best_seed: StudentSeedNote | None = None
+    best_score = 0.0
+    sent_words = _WORD_RE.findall(strip_citation_markers(sentence_text).lower())
+
+    for seed in seed_notes:
+        seed_stems = _content_stems(seed.raw_text)
+        if not seed_stems:
+            continue
+        overlap = len(sent_stems & seed_stems)
+        if overlap < 2 and len(seed_stems) >= 2:
+            continue
+        coverage = overlap / len(seed_stems)
+        if coverage >= 0.45 and coverage > best_score:
+            best_score = coverage
+            best_seed = seed
+
+    if best_seed is None:
+        return "assistant", None
+
+    if best_seed.kind == "complete_sentence":
+        seed_words = _WORD_RE.findall(strip_citation_markers(best_seed.raw_text).lower())
+        union = set(sent_words) | set(seed_words)
+        jaccard = (len(set(sent_words) & set(seed_words)) / len(union)) if union else 0.0
+        if jaccard >= 0.75:
+            return "student_complete", best_seed
+        return "student_repaired", best_seed
+    if best_seed.kind == "rough_sentence":
+        return "student_repaired", best_seed
+    return "student_expanded", best_seed
+
+
+def parse_section_markdown(
+    section_id: str,
+    heading: str,
+    body_markdown: str,
+    *,
+    heading_locked: bool = False,
+    seed_notes: Sequence[StudentSeedNote] = (),
+    visuals: Sequence[VisualBlock] = (),
+) -> SectionIR:
+    """Deterministically parse section Markdown into a typed SectionIR."""
+    normalized = body_markdown.replace("\r\n", "\n").replace("\r", "\n").strip()
+    section_seeds = [n for n in seed_notes if n.section_id == section_id] or list(seed_notes)
+
+    raw_paragraphs = _BLANK_LINE_RE.split(normalized) if normalized else []
+    paragraphs: list[tuple[SentenceUnit, ...]] = []
+
+    for p_idx, raw_para in enumerate(raw_paragraphs, start=1):
+        sentences = split_sentences(raw_para)
+        if not sentences:
+            continue
+        units: list[SentenceUnit] = []
+        for s_idx, sent_text in enumerate(sentences, start=1):
+            anchors = extract_citation_anchors(sent_text)
+            origin, matched_seed = _match_seed_note(sent_text, section_seeds)
+            units.append(
+                SentenceUnit(
+                    sentence_id=f"{section_id}.p{p_idx}.s{s_idx}",
+                    text=sent_text,
+                    origin=origin,
+                    locked_citations=anchors,
+                    source_note_id=matched_seed.note_id if matched_seed else None,
+                    source_note_text=matched_seed.raw_text if matched_seed else None,
+                )
+            )
+        if units:
+            paragraphs.append(tuple(units))
+
+    return SectionIR(
+        section_id=section_id,
+        heading=heading,
+        heading_locked_by_outline=heading_locked,
+        paragraphs=tuple(paragraphs),
+        visuals=tuple(visuals),
+    )
+
+
+def _render_visual_markdown(visual: VisualBlock) -> str:
+    lines = [f"**{visual.label}**"]
+    if visual.headers:
+        lines.append("| " + " | ".join(visual.headers) + " |")
+        lines.append("| " + " | ".join("---" for _ in visual.headers) + " |")
+    for row in visual.rows:
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+def manuscript_to_markdown(manuscript: ManuscriptIR) -> str:
+    """Render a ManuscriptIR cleanly to canonical Markdown."""
+    blocks: list[str] = []
+    if manuscript.title.strip():
+        blocks.append(f"# {manuscript.title.strip()}")
+
+    for section in manuscript.sections:
+        if section.heading.strip():
+            blocks.append(f"## {section.heading.strip()}")
+        for para in section.paragraphs:
+            rendered = " ".join(unit.text.strip() for unit in para if unit.text.strip())
+            if rendered:
+                blocks.append(rendered)
+        for visual in section.visuals:
+            blocks.append(_render_visual_markdown(visual))
+
+    return "\n\n".join(blocks)
+
+
+def _coerce_visual_block(
+    item: Mapping[str, Any],
+    *,
+    default_kind: VisualKind,
+    index: int,
+) -> VisualBlock:
+    raw_kind = item.get("kind")
+    kind: VisualKind = raw_kind if raw_kind in ("table", "figure") else default_kind
+    raw_label = item.get("label")
+    raw_title = item.get("title")
+    if isinstance(raw_label, str) and raw_label.strip():
+        label = raw_label.strip()
+    elif isinstance(raw_title, str) and raw_title.strip():
+        prefix = "Table" if kind == "table" else "Figure"
+        number = item.get("number", index)
+        label = f"{prefix} {number}. {raw_title.strip()}"
+    else:
+        prefix = "Table" if kind == "table" else "Figure"
+        label = f"{prefix} {index}"
+
+    visual_id = str(item.get("visual_id") or f"{kind}-{index}")
+
+    raw_label_cites = item.get("label_citations")
+    if isinstance(raw_label_cites, Sequence) and not isinstance(raw_label_cites, (str, bytes)):
+        label_citations = tuple(
+            c if isinstance(c, CitationAnchor) else CitationAnchor.from_dict(c)
+            for c in raw_label_cites
+        )
+    else:
+        label_citations = extract_citation_anchors(label)
+
+    raw_headers = item.get("headers") or ()
+    headers = (
+        tuple(str(h) for h in raw_headers)
+        if isinstance(raw_headers, Sequence) and not isinstance(raw_headers, (str, bytes))
+        else ()
+    )
+    raw_rows = item.get("rows") or ()
+    rows = (
+        tuple(tuple(str(cell) for cell in row) for row in raw_rows)
+        if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes))
+        else ()
+    )
+    return VisualBlock(
+        visual_id=visual_id,
+        kind=kind,
+        label=label,
+        label_citations=label_citations,
+        headers=headers,
+        rows=rows,
+    )
+
+
+def pack_to_manuscript(
+    sequence_id: str,
+    pack: Mapping[str, Any],
+    *,
+    contract_sha256: str = "",
+    evidence_sha256: str = "",
+    revision: int = 1,
+    seed_notes: Sequence[StudentSeedNote] = (),
+) -> ManuscriptIR:
+    """Convert an existing essay-writer pack dict into a typed ManuscriptIR."""
+    if not isinstance(pack, Mapping):
+        raise TypeError(f"pack must be a mapping, got {type(pack).__name__}")
+
+    raw_title = pack.get("title")
+    if not isinstance(raw_title, str) or not raw_title.strip():
+        raw_assessment = pack.get("assessment")
+        title = raw_assessment.strip() if isinstance(raw_assessment, str) else ""
+    else:
+        title = raw_title.strip()
+
+    parsed_seeds: list[StudentSeedNote] = list(seed_notes)
+    if not parsed_seeds:
+        raw_pack_seeds = pack.get("seed_notes")
+        if isinstance(raw_pack_seeds, Sequence) and not isinstance(raw_pack_seeds, (str, bytes)):
+            for item in raw_pack_seeds:
+                if isinstance(item, StudentSeedNote):
+                    parsed_seeds.append(item)
+                elif isinstance(item, Mapping):
+                    parsed_seeds.append(StudentSeedNote.from_dict(item))
+
+    raw_sections = pack.get("sections") or ()
+    if not isinstance(raw_sections, Sequence) or isinstance(raw_sections, (str, bytes)):
+        raise TypeError("pack['sections'] must be a sequence")
+
+    section_specs: list[tuple[str, str, str, bool, list[VisualBlock]]] = []
+    section_index_by_id: dict[str, int] = {}
+    section_index_by_heading: dict[str, int] = {}
+
+    for idx, raw_sec in enumerate(raw_sections, start=1):
+        if not isinstance(raw_sec, Mapping):
+            raise TypeError(f"pack['sections'][{idx - 1}] must be a mapping")
+        sec_id = str(raw_sec.get("section_id") or f"sec-{idx}")
+        heading = str(raw_sec.get("heading") or "")
+        body = str(raw_sec.get("body") or "")
+        locked = bool(raw_sec.get("heading_locked_by_outline", False))
+        sec_visuals: list[VisualBlock] = []
+        raw_sec_visuals = raw_sec.get("visuals")
+        if isinstance(raw_sec_visuals, Sequence) and not isinstance(raw_sec_visuals, (str, bytes)):
+            for v_idx, v_item in enumerate(raw_sec_visuals, start=1):
+                if isinstance(v_item, VisualBlock):
+                    sec_visuals.append(v_item)
+                elif isinstance(v_item, Mapping):
+                    sec_visuals.append(
+                        _coerce_visual_block(v_item, default_kind="table", index=v_idx)
+                    )
+        section_index_by_id[sec_id] = len(section_specs)
+        if heading.strip():
+            section_index_by_heading[heading.strip().casefold()] = len(section_specs)
+        section_specs.append((sec_id, heading, body, locked, sec_visuals))
+
+    # Attach top-level legacy tables/figures if not already embedded inside sections.
+    seen_visual_ids = {v.visual_id for _, _, _, _, sec_vis in section_specs for v in sec_vis}
+    visual_groups: tuple[tuple[str, VisualKind], ...] = (("tables", "table"), ("figures", "figure"))
+    for key, default_kind in visual_groups:
+        raw_items = pack.get(key)
+        if not isinstance(raw_items, Sequence) or isinstance(raw_items, (str, bytes)):
+            continue
+        for idx, item in enumerate(raw_items, start=1):
+            if not isinstance(item, Mapping):
+                continue
+            visual = _coerce_visual_block(item, default_kind=default_kind, index=idx)
+            if visual.visual_id in seen_visual_ids:
+                continue
+            seen_visual_ids.add(visual.visual_id)
+            target_idx: int | None = None
+            raw_target_id = item.get("section_id")
+            if isinstance(raw_target_id, str) and raw_target_id in section_index_by_id:
+                target_idx = section_index_by_id[raw_target_id]
+            else:
+                raw_after = item.get("after_section") or item.get("section")
+                if isinstance(raw_after, str):
+                    target_idx = section_index_by_heading.get(raw_after.strip().casefold())
+            if target_idx is None:
+                if not section_specs:
+                    section_specs.append(("sec-1", "", "", False, []))
+                target_idx = len(section_specs) - 1
+            section_specs[target_idx][4].append(visual)
+
+    sections = tuple(
+        parse_section_markdown(
+            sec_id,
+            heading,
+            body,
+            heading_locked=locked,
+            seed_notes=[s for s in parsed_seeds if s.section_id == sec_id],
+            visuals=sec_visuals,
+        )
+        for sec_id, heading, body, locked, sec_visuals in section_specs
+    )
+
+    raw_rejected = pack.get("rejected_source_ids") or ()
+    rejected_ids = tuple(str(sid) for sid in raw_rejected)
+
+    return ManuscriptIR(
+        sequence_id=sequence_id,
+        revision=revision,
+        contract_sha256=contract_sha256,
+        evidence_sha256=evidence_sha256,
+        title=title,
+        sections=sections,
+        rejected_source_ids=rejected_ids,
+        seed_notes=tuple(parsed_seeds),
+    )
+
+
+def manuscript_to_pack(manuscript: ManuscriptIR) -> dict[str, Any]:
+    """Convert a ManuscriptIR back into a legacy-compatible essay-writer pack dict."""
+    sections_out: list[dict[str, Any]] = []
+    tables_out: list[dict[str, Any]] = []
+    figures_out: list[dict[str, Any]] = []
+
+    for sec in manuscript.sections:
+        body = "\n\n".join(
+            " ".join(unit.text.strip() for unit in para if unit.text.strip())
+            for para in sec.paragraphs
+            if para
+        )
+        visuals_out = [v.to_dict() for v in sec.visuals]
+        sections_out.append(
+            {
+                "section_id": sec.section_id,
+                "heading": sec.heading,
+                "heading_locked_by_outline": sec.heading_locked_by_outline,
+                "body": body,
+                "visuals": visuals_out,
+            }
+        )
+        for visual in sec.visuals:
+            entry: dict[str, Any] = {
+                "visual_id": visual.visual_id,
+                "section_id": sec.section_id,
+                "kind": visual.kind,
+                "label": visual.label,
+                "title": visual.label,
+                "label_citations": [c.to_dict() for c in visual.label_citations],
+            }
+            if visual.headers:
+                entry["headers"] = list(visual.headers)
+            if visual.rows:
+                entry["rows"] = [list(r) for r in visual.rows]
+            if visual.kind == "table":
+                tables_out.append(entry)
+            else:
+                figures_out.append(entry)
+
+    return {
+        "sequence_id": manuscript.sequence_id,
+        "revision": manuscript.revision,
+        "ir_sha256": manuscript.ir_sha256,
+        "title": manuscript.title,
+        "sections": sections_out,
+        "tables": tables_out,
+        "figures": figures_out,
+        "rejected_source_ids": list(manuscript.rejected_source_ids),
+        "seed_notes": [seed.to_dict() for seed in manuscript.seed_notes],
+    }

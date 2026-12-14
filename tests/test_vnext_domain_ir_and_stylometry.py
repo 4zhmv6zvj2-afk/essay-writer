@@ -1,0 +1,910 @@
+"""Comprehensive tests for vNext PR 1: pure domain IR, stylometry, and manuscript codec."""
+
+from __future__ import annotations
+
+from dataclasses import fields, replace
+
+import pytest
+
+from essay_writer.domain import (
+    SCHEMA_VERSION,
+    AssignmentContract,
+    CitationAnchor,
+    ClaimGraph,
+    ClaimNode,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    GateFinding,
+    ManuscriptIR,
+    PendingAction,
+    ReviewVerdict,
+    RevisionDiff,
+    RevisionTicket,
+    RubricRow,
+    SectionIR,
+    SentenceUnit,
+    StudentSeedNote,
+    VisualBlock,
+    WordBand,
+    audit_student_voice_preservation,
+    audit_stylometry,
+    blend_profiles,
+    canonical_json,
+    classify_student_seed,
+    compute_stylometric_profile,
+    content_sha256,
+    esl_plain_profile,
+    extract_citation_anchors,
+    lint_claim_graph,
+    manuscript_to_markdown,
+    manuscript_to_pack,
+    pack_to_manuscript,
+    parse_section_markdown,
+    recommended_writing_sheet_points,
+    split_sentences,
+    standard_profile,
+    top_polish_highlights,
+)
+
+
+def _sample_manuscript(*, title: str = "Carbon Pricing and Rural Mobility") -> ManuscriptIR:
+    sec = SectionIR(
+        section_id="sec-1",
+        heading="Distributional Effects",
+        heading_locked_by_outline=True,
+        paragraphs=(
+            (
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s1",
+                    text="Fuel taxes raise daily commuting costs in rural counties [@S1, p. 14].",
+                    origin="assistant",
+                    locked_citations=(
+                        CitationAnchor(source_id="S1", page="14", raw_marker="[@S1, p. 14]"),
+                    ),
+                ),
+            ),
+        ),
+        visuals=(
+            VisualBlock(
+                visual_id="table-1",
+                kind="table",
+                label="Table 1. Rural fuel cost share by income quintile [@S1, p. 18]",
+                label_citations=(
+                    CitationAnchor(source_id="S1", page="18", raw_marker="[@S1, p. 18]"),
+                ),
+                headers=("Quintile", "Fuel Share"),
+                rows=(("Lowest", "9.4%"), ("Highest", "3.1%")),
+            ),
+        ),
+    )
+    seed = StudentSeedNote(
+        note_id="note-1",
+        section_id="sec-1",
+        kind="rough_sentence",
+        raw_text="The policy make people pay more for petrol [@S1]",
+        citation_ids=("S1",),
+    )
+    diff = RevisionDiff(
+        revision=1,
+        section_id="sec-1",
+        actor="student",
+        summary="Approved initial rural mobility note.",
+        timestamp_utc="2026-12-14T10:00:00Z",
+    )
+    return ManuscriptIR(
+        sequence_id="MOD1004AA-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title=title,
+        sections=(sec,),
+        rejected_source_ids=("S9",),
+        seed_notes=(seed,),
+        student_revision_log=(diff,),
+    )
+
+
+class TestDomainIRModels:
+    def test_all_ir_models_round_trip_and_canonical_hash(self) -> None:
+        word_band = WordBand(
+            min_words=1800,
+            max_words=2200,
+            target_words=2000,
+            tolerance=0.1,
+            exclude_in_text_citations=True,
+        )
+        assert WordBand.from_dict(word_band.to_dict()) == word_band
+
+        cover = CoverSpec(
+            required_fields=("Module Code", "Student Number"),
+            optional_fields=("Word Count",),
+            title_required=True,
+            registration_required=True,
+            layout_justified=True,
+        )
+        assert CoverSpec.from_dict(cover.to_dict()) == cover
+
+        rubric_row = RubricRow(
+            criterion="Critical Evaluation",
+            weight_percent=40.0,
+            top_band_description="Synthesizes competing empirical evidence with precision.",
+        )
+        assert RubricRow.from_dict(rubric_row.to_dict()) == rubric_row
+
+        contract = AssignmentContract(
+            brief_sha256="1" * 64,
+            rubric_sha256="2" * 64,
+            genre="essay",
+            question="Assess the distributional effects of carbon taxes on rural households.",
+            word_band=word_band,
+            cover_spec=cover,
+            required_headings=("Introduction", "Analysis", "Conclusion"),
+            rubric_criteria=(rubric_row,),
+            gather_floor=16,
+        )
+        assert contract.schema_version == SCHEMA_VERSION == 2
+        assert AssignmentContract.from_dict(contract.to_dict()) == contract
+        assert contract.content_sha256() == content_sha256(contract.to_dict())
+
+        profile = standard_profile()
+        assert type(profile).from_dict(profile.to_dict()) == profile
+
+        span = EvidenceSpanRef(source_id="S1", page="14", quote_or_fact="Fuel share rose 2.1%.")
+        assert EvidenceSpanRef.from_dict(span.to_dict()) == span
+
+        rec1 = EvidenceRecord(
+            source_id="S1",
+            title="Carbon Pricing in Rural Transport",
+            authors=("Smith, A.", "Patel, R."),
+            year="2024",
+            doi="10.1000/example.1",
+            locator="uploads/smith2024.pdf",
+            printed_pages=("14", "18"),
+            quotes=("Rural households spent twice the urban share on fuel.",),
+            key_findings=("Rebates offset regressive impacts when paid per adult.",),
+            retracted=False,
+        )
+        rec2 = EvidenceRecord(
+            source_id="S2",
+            title="Retracted Note",
+            authors=("Doe, J.",),
+            year="2023",
+            retracted=True,
+        )
+        catalog = EvidenceCatalog(records=(rec1, rec2))
+        assert EvidenceCatalog.from_dict(catalog.to_dict()) == catalog
+        assert "S1" in catalog
+        assert "S99" not in catalog
+        assert catalog.get("S1") == rec1
+        assert catalog.by_id("S2") == rec2
+        assert catalog.source_ids() == ("S1", "S2")
+        assert catalog.active_records() == (rec1,)
+
+        node = ClaimNode(
+            claim_id="C1",
+            section_id="sec-1",
+            claim_text="Unrebated fuel taxes hit low-income rural commuters hardest.",
+            rhetorical_move="argument",
+            evidence_refs=(span,),
+            student_note="Mention bus shortage in rural towns.",
+        )
+        graph = ClaimGraph(
+            thesis_or_purpose="Carbon taxes require targeted rebates to stay equitable.",
+            nodes=(node,),
+        )
+        assert ClaimGraph.from_dict(graph.to_dict()) == graph
+
+        manuscript = _sample_manuscript()
+        assert len(manuscript.ir_sha256) == 64
+        assert ManuscriptIR.from_dict(manuscript.to_dict()) == manuscript
+        assert manuscript.content_sha256() == manuscript.ir_sha256
+
+        finding = GateFinding(
+            code="stylometry-rlhf-crutches",
+            severity="advisory",
+            gate_group="stylometry",
+            message="RLHF cliché detected.",
+            section_id="sec-1",
+            sentence_id="sec-1.p1.s1",
+            excerpt="pivotal",
+            remediation="Use plain wording.",
+        )
+        assert GateFinding.from_dict(finding.to_dict()) == finding
+
+        ticket = RevisionTicket(
+            ticket_id="T1",
+            section_id="sec-1",
+            sentence_id="sec-1.p1.s1",
+            reason="Tighten wording",
+            excerpt="Fuel taxes raise daily commuting costs.",
+            suggested_action="Keep concise.",
+            status="open",
+            student_response=None,
+        )
+        assert RevisionTicket.from_dict(ticket.to_dict()) == ticket
+
+        verdict = ReviewVerdict(
+            ir_sha256=manuscript.ir_sha256,
+            passed=True,
+            rubric_rows=(rubric_row,),
+            craft_findings=(finding,),
+            revision_tickets=(ticket,),
+            reviewer_seat="reviewer",
+            created_at="2026-12-14T11:00:00Z",
+        )
+        assert ReviewVerdict.from_dict(verdict.to_dict()) == verdict
+
+        pending = PendingAction(
+            tx_id="tx-001",
+            action="commit_section",
+            summary="Save Distributional Effects draft",
+            diff_preview="+ 1 paragraph",
+            base_ir_sha256=manuscript.ir_sha256,
+            payload={"section_id": "sec-1", "nested": {"counts": [1, 2]}},
+            created_at="2026-12-14T11:05:00Z",
+        )
+        assert PendingAction.from_dict(pending.to_dict()) == pending
+        assert pending.payload["section_id"] == "sec-1"
+
+    def test_manuscript_ir_hash_is_deterministic_and_tamper_evident(self) -> None:
+        m1 = _sample_manuscript(title="Title A")
+        m2 = _sample_manuscript(title="Title A")
+        m3 = _sample_manuscript(title="Title B")
+        assert m1.ir_sha256 == m2.ir_sha256
+        assert m1.ir_sha256 != m3.ir_sha256
+        assert canonical_json({"b": 1, "a": 2}) == canonical_json({"a": 2, "b": 1})
+
+        tampered = m1.to_dict()
+        tampered["title"] = "Silent Edit"
+        with pytest.raises(ValueError, match="ir_sha256 mismatch"):
+            ManuscriptIR.from_dict(tampered)
+
+        rehashed = replace(m1, title="Updated Title", ir_sha256="")
+        assert rehashed.ir_sha256 != m1.ir_sha256
+
+    def test_pending_action_forbids_time_based_expiry(self) -> None:
+        field_names = {f.name for f in fields(PendingAction)}
+        assert "expires_at" not in field_names
+        with pytest.raises(ValueError, match="expires_at"):
+            PendingAction.from_dict(
+                {
+                    "tx_id": "tx-1",
+                    "action": "save",
+                    "summary": "Save",
+                    "diff_preview": "",
+                    "base_ir_sha256": "",
+                    "payload": {},
+                    "created_at": "2026-12-14T12:00:00Z",
+                    "expires_at": "2026-12-15T12:00:00Z",
+                }
+            )
+
+    def test_strict_runtime_validation_rejects_bad_inputs(self) -> None:
+        with pytest.raises(ValueError, match="source_id"):
+            EvidenceSpanRef(source_id="S0")
+        with pytest.raises(ValueError, match="source_id"):
+            CitationAnchor(source_id="source-1")
+        with pytest.raises(ValueError, match="genre"):
+            AssignmentContract(
+                brief_sha256="a" * 64,
+                rubric_sha256=None,
+                genre="blog",  # type: ignore[arg-type]
+                question="Question?",
+                word_band=WordBand(1000, 1500, 1200),
+                cover_spec=CoverSpec(required_fields=()),
+                required_headings=(),
+                rubric_criteria=(),
+                gather_floor=8,
+            )
+        with pytest.raises(ValueError, match="reviewer_seat"):
+            ReviewVerdict(
+                ir_sha256="a" * 64,
+                passed=True,
+                rubric_rows=(),
+                craft_findings=(),
+                revision_tickets=(),
+                reviewer_seat="writer",
+            )
+        with pytest.raises(ValueError, match="expected 2"):
+            VisualBlock(
+                visual_id="t1",
+                kind="table",
+                label="Table 1. Mismatch",
+                headers=("A", "B"),
+                rows=(("only-one",),),
+            )
+        with pytest.raises(ValueError, match="min_words"):
+            WordBand(min_words=2000, max_words=1500, target_words=1800)
+
+
+class TestClaimGraphLinter:
+    def test_flags_paper_stacking_template_symmetry_and_unreferenced_claims(self) -> None:
+        graph = ClaimGraph(
+            thesis_or_purpose="Rebates determine public acceptance of carbon taxes.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Study one reports higher rural fuel bills.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S1", "4"),),
+                ),
+                ClaimNode(
+                    claim_id="C2",
+                    section_id="sec-1",
+                    claim_text="Study two reports bus coverage gaps.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S2", "9"),),
+                ),
+                ClaimNode(
+                    claim_id="C3",
+                    section_id="sec-1",
+                    claim_text="Study three reports rebate uptake.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S3", "12"),),
+                ),
+                ClaimNode(
+                    claim_id="C4",
+                    section_id="sec-2",
+                    claim_text="Unsupported analytical synthesis.",
+                    rhetorical_move="synthesis",
+                    evidence_refs=(),
+                ),
+            ),
+        )
+        findings = lint_claim_graph(graph)
+        codes = {f.code for f in findings}
+        assert "claim-graph-paper-stacking" in codes
+        assert "claim-graph-template-symmetry" in codes
+        assert "claim-graph-unreferenced-claim" in codes
+        unreferenced = [f for f in findings if f.code == "claim-graph-unreferenced-claim"]
+        assert unreferenced[0].severity == "blocker"
+
+    def test_clean_synthesized_asymmetric_graph_passes_with_zero_findings(self) -> None:
+        graph = ClaimGraph(
+            thesis_or_purpose="Targeted rebates offset rural regressivity better than exemptions.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Cross-regional surveys confirm higher rural fuel shares.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S1", "4"), EvidenceSpanRef("S2", "8")),
+                ),
+                ClaimNode(
+                    claim_id="C2",
+                    section_id="sec-1",
+                    claim_text="However, household survey models understate carpooling shifts.",
+                    rhetorical_move="method_critique",
+                    evidence_refs=(EvidenceSpanRef("S3", "15"),),
+                ),
+                ClaimNode(
+                    claim_id="C3",
+                    section_id="sec-2",
+                    claim_text="Rural Welsh council bus trials illustrate alternative policy levers.",
+                    rhetorical_move="case_analysis",
+                    evidence_refs=(),
+                ),
+                ClaimNode(
+                    claim_id="C4",
+                    section_id="sec-2",
+                    claim_text="Combining direct rebates with transit funding balances both aims.",
+                    rhetorical_move="synthesis",
+                    evidence_refs=(EvidenceSpanRef("S1", "21"), EvidenceSpanRef("S3", "19")),
+                ),
+            ),
+        )
+        assert lint_claim_graph(graph) == []
+
+
+class TestWritingSheetScalingAndSeedClassifier:
+    @pytest.mark.parametrize(
+        ("words", "expected"),
+        [
+            (500, 2),
+            (1500, 2),
+            (1501, 3),
+            (3500, 3),
+            (3501, 4),
+            (5500, 4),
+            (5501, 5),
+            (7500, 5),
+            (7501, 6),
+            (12000, 6),
+        ],
+    )
+    def test_recommended_writing_sheet_points_table(self, words: int, expected: int) -> None:
+        assert recommended_writing_sheet_points(words) == expected
+
+    def test_recommended_writing_sheet_points_rejects_invalid_values(self) -> None:
+        with pytest.raises(ValueError):
+            recommended_writing_sheet_points(0)
+        with pytest.raises(ValueError):
+            recommended_writing_sheet_points(-100)
+        with pytest.raises(ValueError):
+            recommended_writing_sheet_points(True)  # type: ignore[arg-type]
+
+    def test_classify_student_seed(self) -> None:
+        assert classify_student_seed("- carbon tax hits rural drivers [@S2]") == "bullet"
+        assert classify_student_seed("carbon tax -> rural fuel bills up") == "bullet"
+        assert classify_student_seed("High rural fuel costs and poor bus links") == "bullet"
+        assert (
+            classify_student_seed(
+                "The policy make people pay more so many rural family cannot afford fuel"
+            )
+            == "rough_sentence"
+        )
+        assert (
+            classify_student_seed("the rebate helps low income households pay for fuel.")
+            == "rough_sentence"
+        )
+        assert (
+            classify_student_seed(
+                "The policy makes people pay more, so many rural families cannot afford fuel [@S2]."
+            )
+            == "complete_sentence"
+        )
+
+
+class TestStylometricProfiling:
+    def test_esl_plain_vs_ornate_prose_and_blending(self) -> None:
+        esl_sample = (
+            "Rural drivers pay more for petrol each week [@S1]. "
+            "Buses run only twice a day in many small towns. "
+            "So families keep older cars and spend more money on fuel. "
+            "Contact student@example.com for survey notes."
+        )
+        ornate_sample = (
+            "Consequently, the institutionalization of decarbonization mechanisms produces "
+            "disproportionate distributional vulnerability across peripheral populations "
+            "whenever compensatory fiscal redistribution remains administratively fragmented [@S1]. "
+            "Moreover, the infrastructural conceptualization of metropolitan electrification "
+            "systematically marginalizes agricultural communities whose operationalization of "
+            "daily mobility presupposes substantial vehicular dependency [@S2]."
+        )
+
+        esl_prof = compute_stylometric_profile(
+            [esl_sample], mode="student_samples", sample_hashes=("h1",)
+        )
+        ornate_prof = compute_stylometric_profile(
+            [ornate_sample], mode="student_samples", sample_hashes=("h2",)
+        )
+
+        assert ornate_prof.nominalization_rate > esl_prof.nominalization_rate
+        assert ornate_prof.long_word_rate > esl_prof.long_word_rate
+        assert ornate_prof.sentence_len_mean > esl_prof.sentence_len_mean
+        assert ornate_prof.clause_depth_mean > esl_prof.clause_depth_mean
+        assert "student@example.com" not in " ".join(esl_prof.scrubbed_excerpts)
+        assert "[redacted-email]" in " ".join(esl_prof.scrubbed_excerpts)
+
+        sheet_prof = compute_stylometric_profile(
+            ["@S1 argues that rural drivers need cash rebates right away."],
+            mode="writing_sheet",
+            sample_hashes=("h3",),
+        )
+        assert sheet_prof.integral_citation_ratio == 1.0
+
+        blended = blend_profiles(esl_prof, sheet_prof, sheet_weight=0.5)
+        assert blended.mode == "combined"
+        assert blended.sample_hashes == ("h1", "h3")
+        assert blended.nominalization_rate == pytest.approx(
+            (esl_prof.nominalization_rate + sheet_prof.nominalization_rate) / 2, abs=0.01
+        )
+
+
+class TestStylometryAuditAndNegativeContext:
+    def test_detects_all_five_stylometric_cluster_signals(self) -> None:
+        profile = esl_plain_profile()
+
+        # 1. Nominalization spike cluster
+        nom_body = (
+            "The institutionalization of decarbonization mechanisms accelerates the fragmentation "
+            "of infrastructural modernization and intensifies distributional vulnerability [@S1]. "
+            "Administrative rationalization and fiscal centralization constrain regional "
+            "diversification while exacerbating socioeconomic polarization across municipalities [@S2]. "
+            "Subsequent operationalization of regulatory standardization reveals organizational "
+            "discontinuation and accountability deterioration throughout implementation [@S3]."
+        )
+        # 2. Uniform cadence (6 sentences all exactly 16 words)
+        cadence_sents = [
+            "Local councils collect household fuel bills each winter to track regional energy costs across rural wards [@S1].",
+            "Regional planners review monthly diesel receipts each spring to measure farm transport spending across coastal towns [@S2].",
+            "National auditors inspect yearly rebate claims each autumn to verify direct payment delivery across border counties [@S3].",
+            "County officers record weekly transit fares each summer to compare rural travel budgets across valley routes [@S1].",
+            "Energy boards publish annual heating rates each winter to evaluate household relief schemes across upland farms [@S2].",
+            "Transit panels check hourly shuttle counts each autumn to assess commuter service access across market towns [@S3].",
+        ]
+        # 3. RLHF crutches outside quotes
+        rlhf_body = (
+            "Furthermore, this pivotal reform underscores the multifaceted tapestry of climate policy "
+            "— balancing rural budgets — while serving as a testament to state ambition [@S1]. "
+            "Moreover, it is worth noting that it could perhaps be argued that carbon taxes "
+            "not only cut emissions but also reshape transport [@S2]."
+        )
+        # 4. Opener symmetry (3 paragraphs starting identically)
+        opener_body = (
+            "In addition, rural counties rely heavily on diesel vans [@S1].\n\n"
+            "In addition, bus routes rarely connect small farms to clinics [@S2].\n\n"
+            "In addition, electric charging points remain scarce outside cities [@S3]."
+        )
+        # 5. Unsourced analytical filler (>160 words, 0 citations, generic filler)
+        filler_body = (
+            "In recent years, energy policy has become a complex and important issue across modern society. "
+            "Many people recognize that climate rules play a key role in shaping various outcomes today. "
+            "Overall, numerous challenges arise whenever governments adjust rules in a broad economic landscape. "
+            "It is clear that a wide range of factors affect how communities respond in this context. "
+            "Broadly speaking, significant shifts in public habits depend on various social and financial trends. "
+            "Generally, these complex dynamics have become crucial for leaders trying to manage overall change. "
+            "In recent years, modern society has faced numerous important questions about fairness and growth. "
+            "Many people agree that local conditions play a vital role across a wide range of regions. "
+            "Overall, it is clear that essential policy debates remain complex in today's changing landscape. "
+            "Broadly, significant adjustments take time because various groups experience different daily pressures. "
+            "Generally, these numerous challenges highlight why leaders consider broad social impact carefully. "
+            "In this context, various communities continue to adapt to significant changes across modern society today. "
+            "Overall, a wide range of factors will remain crucial as complex policy choices unfold globally."
+        )
+
+        manuscript = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Test Stylometry Signals",
+            sections=(
+                parse_section_markdown("sec-nom", "Nominalizations", nom_body),
+                parse_section_markdown("sec-cad", "Cadence", " ".join(cadence_sents)),
+                parse_section_markdown("sec-rlhf", "Crutches", rlhf_body),
+                parse_section_markdown("sec-open", "Openers", opener_body),
+                parse_section_markdown("sec-fill", "Policy Analysis", filler_body),
+            ),
+        )
+
+        findings = audit_stylometry(manuscript, profile, window_words=150)
+        codes = {f.code for f in findings}
+        assert "stylometry-nominalization-cluster" in codes
+        assert "stylometry-uniform-cadence" in codes
+        assert "stylometry-rlhf-crutches" in codes
+        assert "stylometry-opener-symmetry" in codes
+        assert "stylometry-unsourced-filler" in codes
+
+        highlights = top_polish_highlights(findings, limit=3)
+        assert len(highlights) == 3
+        assert highlights[0].code == "stylometry-rlhf-crutches"
+
+    def test_negative_context_quotes_and_clean_human_prose_pass_cleanly(self) -> None:
+        """Per CODING_STANDARDS.md §2: quoted AI-like words and natural human prose must NOT trigger."""
+        profile = standard_profile()
+        clean_body = (
+            'Smith wrote, "Furthermore, this pivotal reform underscores a multifaceted tapestry" [@S1, p. 12]. '
+            '"Moreover, it is worth noting that rural transit serves as a testament to local resilience" [@S2, p. 7]. '
+            "Still, raw household bills tell a plainer story. "
+            "Families in Powys spent 9.4% of weekly income on petrol after the 2022 duty rise, "
+            "whereas urban drivers in Cardiff spent 3.1% [@S1, p. 18]. "
+            "Why did the gap stay so wide? "
+            "Hourly bus links vanished on four rural routes during the same winter, leaving shift workers "
+            "with no practical way to drop a second car [@S2, p. 9; @S3, p. 4].\n\n"
+            "Direct rebates change that math quickly. "
+            "When British Columbia returned revenue per adult, low-income rural homes came out ahead by "
+            "year two [@S3, p. 11]. "
+            "Critics still point out that quarterly cheques lag behind weekly pump prices, "
+            "a timing friction that hurts cash-constrained tenants [@S2, p. 14]."
+        )
+        # Also test that an Introduction section with varied-length unsourced overview prose
+        # does NOT trigger stylometry-unsourced-filler.
+        intro_overview = (
+            "Carbon taxes spark sharp debate. "
+            "In recent years, energy policy has become a complex and important issue across modern society, "
+            "especially where rural drivers lack reliable public buses or rail lines. "
+            "Many people see high pump prices every week. "
+            "Overall, numerous challenges arise whenever governments adjust fuel rules across regions with very "
+            "different household incomes, road distances, and heating systems. "
+            "Fairness matters just as much as emissions. "
+            "It is clear that a wide range of factors affect how communities respond in this context, "
+            "from farm freight bills to winter commuting costs. "
+            "This essay tests that trade-off directly. "
+            "Broadly speaking, significant shifts in household budgets depend on whether tax revenue returns "
+            "to families quickly through per-adult cheques or disappears into general funds. "
+            "Timing shapes public trust. "
+            "Generally, these complex dynamics have become crucial for leaders trying to manage overall change "
+            "without pushing low-income rural towns into deeper transport hardship across the next decade. "
+            "The sections below weigh UK and Canadian data side by side."
+        )
+
+        manuscript = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Clean Academic Prose",
+            sections=(
+                parse_section_markdown("sec-intro", "Introduction", intro_overview),
+                parse_section_markdown("sec-body", "Rural Fuel Costs", clean_body),
+            ),
+        )
+        findings = audit_stylometry(manuscript, profile)
+        assert findings == []
+
+
+class TestStudentVoicePreservation:
+    def test_clean_esl_grammar_repair_passes_with_zero_findings(self) -> None:
+        profile = esl_plain_profile()
+        raw_seed = "The policy make people pay more, so many rural family cannot afford fuel [@S2]."
+        repaired = (
+            "The policy makes people pay more, so many rural families cannot afford fuel [@S2]."
+        )
+
+        manuscript = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="ESL Repair Pass",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Rural Impact",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s1",
+                                text=repaired,
+                                origin="student_repaired",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S2", page=None, raw_marker="[@S2]"),
+                                ),
+                                source_note_id="note-1",
+                                source_note_text=raw_seed,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            seed_notes=(
+                StudentSeedNote(
+                    note_id="note-1",
+                    section_id="sec-1",
+                    kind="rough_sentence",
+                    raw_text=raw_seed,
+                    citation_ids=("S2",),
+                ),
+            ),
+        )
+        assert audit_student_voice_preservation(manuscript, profile) == []
+
+    def test_ornate_rlhf_inflation_triggers_voice_register_inflation(self) -> None:
+        profile = esl_plain_profile()
+        raw_seed = "The policy make people pay more [@S2]"
+        inflated = (
+            "Consequently, the implementation of fiscal carbon instruments disproportionately "
+            "exacerbates socioeconomic vulnerability across rural populations [@S2]."
+        )
+
+        manuscript = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Register Inflation Fail",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Rural Impact",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s1",
+                                text=inflated,
+                                origin="student_expanded",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S2", page=None, raw_marker="[@S2]"),
+                                ),
+                                source_note_id="note-1",
+                                source_note_text=raw_seed,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            seed_notes=(
+                StudentSeedNote(
+                    note_id="note-1",
+                    section_id="sec-1",
+                    kind="rough_sentence",
+                    raw_text=raw_seed,
+                    citation_ids=("S2",),
+                ),
+            ),
+        )
+        findings = audit_student_voice_preservation(manuscript, profile)
+        codes = {f.code for f in findings}
+        assert "voice-register-inflation" in codes
+
+    def test_dropped_citation_and_overwritten_complete_sentence_flagged(self) -> None:
+        profile = standard_profile()
+        manuscript = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Dropped Citation and Overwrite",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Analysis",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s1",
+                                text="Rural fuel bills climbed quickly during winter [@S1].",
+                                origin="assistant",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S1", page=None, raw_marker="[@S1]"),
+                                ),
+                            ),
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s2",
+                                text=(
+                                    "Public transit subsidies can offset rising commuter fuel costs "
+                                    "across small regional municipalities [@S1]."
+                                ),
+                                origin="student_complete",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S1", page=None, raw_marker="[@S1]"),
+                                ),
+                                source_note_id="note-complete",
+                                source_note_text="Bus funding helps small towns cope with fuel prices.",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            seed_notes=(
+                StudentSeedNote(
+                    note_id="note-cite",
+                    section_id="sec-1",
+                    kind="bullet",
+                    raw_text="- rural fuel bills climbed in winter [@S2]",
+                    citation_ids=("S2",),
+                ),
+                StudentSeedNote(
+                    note_id="note-complete",
+                    section_id="sec-1",
+                    kind="complete_sentence",
+                    raw_text="Bus funding helps small towns cope with fuel prices.",
+                    citation_ids=(),
+                ),
+            ),
+        )
+        findings = audit_student_voice_preservation(manuscript, profile)
+        codes = {f.code for f in findings}
+        assert "voice-seed-dropped" in codes
+        assert "voice-complete-overwritten" in codes
+
+
+class TestManuscriptCodec:
+    def test_split_sentences_preserves_abbreviations_decimals_and_citations(self) -> None:
+        text = (
+            "As Dr. Smith et al. showed in Fig. 2 (e.g. rural routes), costs rose 3.14% "
+            "per quarter [@S1, p. 14; @S2, pp. 20-22]. "
+            "However, @S3 noted lower diesel taxes in U.K. towns. "
+            "Did rebates close the gap?"
+        )
+        sents = split_sentences(text)
+        assert len(sents) == 3
+        assert "Dr. Smith et al." in sents[0]
+        assert "Fig. 2 (e.g. rural routes)" in sents[0]
+        assert "3.14%" in sents[0]
+        assert "[@S1, p. 14; @S2, pp. 20-22]." in sents[0]
+        assert "However, @S3 noted lower diesel taxes in U.K. towns." == sents[1]
+        assert sents[2] == "Did rebates close the gap?"
+
+        anchors = extract_citation_anchors(text)
+        assert [(a.source_id, a.page) for a in anchors] == [
+            ("S1", "14"),
+            ("S2", "20-22"),
+            ("S3", None),
+        ]
+
+    def test_parse_section_markdown_links_seeds_and_quotes(self) -> None:
+        seed = StudentSeedNote(
+            note_id="n1",
+            section_id="sec-1",
+            kind="rough_sentence",
+            raw_text="The policy make rural drivers pay more for petrol [@S1]",
+            citation_ids=("S1",),
+        )
+        body = (
+            "The policy makes rural drivers pay more for petrol [@S1, p. 14]. "
+            '"Rural commuters spent double the urban share" [@S2, p. 7].'
+        )
+        sec = parse_section_markdown(
+            "sec-1",
+            "Rural Effects",
+            body,
+            heading_locked=True,
+            seed_notes=(seed,),
+        )
+        assert len(sec.paragraphs) == 1
+        s1, s2 = sec.paragraphs[0]
+        assert s1.origin == "student_repaired"
+        assert s1.source_note_id == "n1"
+        assert s1.source_note_text == seed.raw_text
+        assert s1.locked_citations[0].source_id == "S1"
+        assert s1.locked_citations[0].page == "14"
+        assert s2.origin == "quote"
+        assert s2.locked_citations[0].source_id == "S2"
+
+    def test_pack_round_trip_and_markdown_rendering(self) -> None:
+        pack = {
+            "title": "Carbon Pricing and Rural Mobility",
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Introduction",
+                    "heading_locked_by_outline": True,
+                    "body": "Carbon taxes shift fuel demand [@S1, p. 5].\n\nRural towns face steeper trips [@S2].",
+                },
+                {
+                    "section_id": "sec-2",
+                    "heading": "Evidence",
+                    "body": "Dr. Patel et al. found a 3.5% gap [@S2, pp. 11-12].",
+                },
+            ],
+            "tables": [
+                {
+                    "visual_id": "table-1",
+                    "section_id": "sec-2",
+                    "label": "Table 1. Fuel cost share by region [@S2, p. 12]",
+                    "headers": ["Region", "Share"],
+                    "rows": [["Rural", "9.4%"], ["Urban", "3.1%"]],
+                }
+            ],
+            "figures": [
+                {
+                    "visual_id": "fig-1",
+                    "after_section": "Introduction",
+                    "title": "Weekly commuting miles [@S1, p. 6]",
+                    "number": 1,
+                }
+            ],
+            "rejected_source_ids": ["S9"],
+        }
+
+        ir = pack_to_manuscript(
+            "MOD1004AA-1",
+            pack,
+            contract_sha256="c" * 64,
+            evidence_sha256="e" * 64,
+            revision=2,
+        )
+        assert ir.title == "Carbon Pricing and Rural Mobility"
+        assert ir.rejected_source_ids == ("S9",)
+        assert len(ir.sections) == 2
+        assert len(ir.sections[0].visuals) == 1
+        assert ir.sections[0].visuals[0].kind == "figure"
+        assert ir.sections[0].visuals[0].label_citations[0].source_id == "S1"
+        assert ir.sections[0].visuals[0].label_citations[0].page == "6"
+        assert len(ir.sections[1].visuals) == 1
+        assert ir.sections[1].visuals[0].label_citations[0].source_id == "S2"
+
+        rendered_md = manuscript_to_markdown(ir)
+        assert "# Carbon Pricing and Rural Mobility" in rendered_md
+        assert "## Introduction" in rendered_md
+        assert "**Table 1. Fuel cost share by region [@S2, p. 12]**" in rendered_md
+        assert "| Region | Share |" in rendered_md
+
+        round_tripped_pack = manuscript_to_pack(ir)
+        ir_again = pack_to_manuscript(
+            "MOD1004AA-1",
+            round_tripped_pack,
+            contract_sha256="c" * 64,
+            evidence_sha256="e" * 64,
+            revision=2,
+        )
+        assert ir_again == ir
+        assert ir_again.ir_sha256 == ir.ir_sha256

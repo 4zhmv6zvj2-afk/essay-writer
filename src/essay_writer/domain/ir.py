@@ -1,0 +1,1340 @@
+"""Pure, zero-I/O versioned Intermediate Representation (IR) for essay-writer vNext.
+
+Every model is an immutable frozen dataclass with strict runtime validation,
+deterministic canonical JSON serialization, and SHA-256 content hashing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Final, Literal
+
+SCHEMA_VERSION: Final[int] = 2
+
+Genre = Literal["essay", "report", "reflective_diary"]
+VoiceMode = Literal["student_samples", "writing_sheet", "combined", "esl_plain", "standard"]
+RhetoricalMove = Literal[
+    "argument",
+    "counter_evidence",
+    "method_critique",
+    "case_analysis",
+    "synthesis",
+]
+SeedKind = Literal["bullet", "rough_sentence", "complete_sentence"]
+SentenceOrigin = Literal[
+    "student_complete",
+    "student_repaired",
+    "student_expanded",
+    "quote",
+    "assistant",
+]
+VisualKind = Literal["table", "figure"]
+RevisionActor = Literal["student", "assistant", "system"]
+GateSeverity = Literal["blocker", "advisory"]
+GateGroup = Literal["citation", "contract", "preservation", "stylometry", "claim_graph"]
+TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
+
+_VALID_GENRES: Final[frozenset[str]] = frozenset({"essay", "report", "reflective_diary"})
+_VALID_VOICE_MODES: Final[frozenset[str]] = frozenset(
+    {"student_samples", "writing_sheet", "combined", "esl_plain", "standard"}
+)
+_VALID_RHETORICAL_MOVES: Final[frozenset[str]] = frozenset(
+    {"argument", "counter_evidence", "method_critique", "case_analysis", "synthesis"}
+)
+_EVIDENCE_REQUIRED_MOVES: Final[frozenset[str]] = frozenset(
+    {"argument", "counter_evidence", "method_critique", "synthesis"}
+)
+_VALID_SEED_KINDS: Final[frozenset[str]] = frozenset(
+    {"bullet", "rough_sentence", "complete_sentence"}
+)
+_VALID_SENTENCE_ORIGINS: Final[frozenset[str]] = frozenset(
+    {"student_complete", "student_repaired", "student_expanded", "quote", "assistant"}
+)
+_VALID_VISUAL_KINDS: Final[frozenset[str]] = frozenset({"table", "figure"})
+_VALID_ACTORS: Final[frozenset[str]] = frozenset({"student", "assistant", "system"})
+_VALID_SEVERITIES: Final[frozenset[str]] = frozenset({"blocker", "advisory"})
+_VALID_GATE_GROUPS: Final[frozenset[str]] = frozenset(
+    {"citation", "contract", "preservation", "stylometry", "claim_graph"}
+)
+_VALID_TICKET_STATUSES: Final[frozenset[str]] = frozenset(
+    {"open", "resolved", "accepted_as_is", "dismissed"}
+)
+
+SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d*\Z")
+_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
+
+
+def canonical_json(data: Any) -> str:
+    """Serialize a JSON-compatible value deterministically with sorted keys."""
+    return json.dumps(_unwrap_json(data), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def content_sha256(data: Any) -> str:
+    """Compute a deterministic SHA-256 hex digest of canonical JSON."""
+    return hashlib.sha256(canonical_json(data).encode("utf-8")).hexdigest()
+
+
+def is_valid_source_id(value: str) -> bool:
+    """Return True if value matches strict 1-based source ID syntax (S1, S2, ...)."""
+    return isinstance(value, str) and bool(SOURCE_ID_RE.match(value))
+
+
+def _unwrap_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _unwrap_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_unwrap_json(item) for item in value]
+    return value
+
+
+def _freeze_json_value(value: Any, name: str) -> Any:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{name} must be finite")
+        return value
+    if isinstance(value, Mapping):
+        frozen: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise TypeError(f"{name} mapping keys must be str")
+            frozen[k] = _freeze_json_value(v, f"{name}.{k}")
+        return MappingProxyType(frozen)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json_value(item, f"{name}[]") for item in value)
+    raise TypeError(f"{name} contains non-JSON-serializable value of type {type(value).__name__}")
+
+
+def _require_str(value: object, name: str, *, allow_empty: bool = False) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be str, got {type(value).__name__}")
+    if not allow_empty and not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
+
+
+def _require_optional_str(value: object, name: str, *, allow_empty: bool = True) -> str | None:
+    if value is None:
+        return None
+    return _require_str(value, name, allow_empty=allow_empty)
+
+
+def _require_bool(value: object, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be bool, got {type(value).__name__}")
+    return value
+
+
+def _require_int(value: object, name: str, *, min_value: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be int, got {type(value).__name__}")
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{name} must be >= {min_value}, got {value}")
+    return value
+
+
+def _require_float(
+    value: object,
+    name: str,
+    *,
+    min_value: float | None = None,
+    max_value: float | None = None,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be float, got {type(value).__name__}")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be finite")
+    if min_value is not None and num < min_value:
+        raise ValueError(f"{name} must be >= {min_value}, got {num}")
+    if max_value is not None and num > max_value:
+        raise ValueError(f"{name} must be <= {max_value}, got {num}")
+    return num
+
+
+def _require_enum(value: object, allowed: frozenset[str], name: str) -> str:
+    text = _require_str(value, name)
+    if text not in allowed:
+        raise ValueError(f"{name} must be one of {sorted(allowed)}, got {text!r}")
+    return text
+
+
+def _require_source_id(value: object, name: str = "source_id") -> str:
+    text = _require_str(value, name)
+    if not SOURCE_ID_RE.match(text):
+        raise ValueError(f"{name} must match ^S[1-9]\\d*$, got {text!r}")
+    return text
+
+
+def _require_str_tuple(
+    value: object, name: str, *, allow_empty_items: bool = False
+) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError(f"{name} must be a sequence of str, got {type(value).__name__}")
+    items = tuple(_require_str(item, f"{name}[]", allow_empty=allow_empty_items) for item in value)
+    return items
+
+
+def _require_typed_tuple[T](value: object, item_type: type[T], name: str) -> tuple[T, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError(
+            f"{name} must be a sequence of {item_type.__name__}, got {type(value).__name__}"
+        )
+    out: list[T] = []
+    for idx, item in enumerate(value):
+        if not isinstance(item, item_type):
+            raise TypeError(
+                f"{name}[{idx}] must be {item_type.__name__}, got {type(item).__name__}"
+            )
+        out.append(item)
+    return tuple(out)
+
+
+def _require_mapping(data: object, name: str) -> Mapping[str, Any]:
+    if not isinstance(data, Mapping):
+        raise TypeError(f"{name} must be a mapping, got {type(data).__name__}")
+    return data
+
+
+def _require_key(data: Mapping[str, Any], key: str, model: str) -> Any:
+    if key not in data:
+        raise ValueError(f"{model} missing required field {key!r}")
+    return data[key]
+
+
+class _IRModel:
+    """Shared deterministic serialization helpers for frozen IR models."""
+
+    def to_dict(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def canonical_json(self) -> str:
+        return canonical_json(self.to_dict())
+
+    def content_sha256(self) -> str:
+        return content_sha256(self.to_dict())
+
+
+@dataclass(frozen=True)
+class WordBand(_IRModel):
+    min_words: int
+    max_words: int
+    target_words: int
+    tolerance: float = 0.1
+    exclude_in_text_citations: bool = False
+
+    def __post_init__(self) -> None:
+        min_w = _require_int(self.min_words, "min_words", min_value=0)
+        max_w = _require_int(self.max_words, "max_words", min_value=1)
+        target_w = _require_int(self.target_words, "target_words", min_value=1)
+        tol = _require_float(self.tolerance, "tolerance", min_value=0.0, max_value=1.0)
+        _require_bool(self.exclude_in_text_citations, "exclude_in_text_citations")
+        if min_w > target_w or target_w > max_w:
+            raise ValueError(
+                f"word band must satisfy min_words <= target_words <= max_words "
+                f"(got {min_w}, {target_w}, {max_w})"
+            )
+        object.__setattr__(self, "tolerance", tol)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "min_words": self.min_words,
+            "max_words": self.max_words,
+            "target_words": self.target_words,
+            "tolerance": self.tolerance,
+            "exclude_in_text_citations": self.exclude_in_text_citations,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> WordBand:
+        m = _require_mapping(data, "WordBand")
+        return cls(
+            min_words=_require_key(m, "min_words", "WordBand"),
+            max_words=_require_key(m, "max_words", "WordBand"),
+            target_words=_require_key(m, "target_words", "WordBand"),
+            tolerance=m.get("tolerance", 0.1),
+            exclude_in_text_citations=m.get("exclude_in_text_citations", False),
+        )
+
+
+@dataclass(frozen=True)
+class CoverSpec(_IRModel):
+    required_fields: tuple[str, ...]
+    optional_fields: tuple[str, ...] = ()
+    title_required: bool = True
+    registration_required: bool = False
+    layout_justified: bool = True
+
+    def __post_init__(self) -> None:
+        req = _require_str_tuple(self.required_fields, "required_fields")
+        opt = _require_str_tuple(self.optional_fields, "optional_fields")
+        _require_bool(self.title_required, "title_required")
+        _require_bool(self.registration_required, "registration_required")
+        _require_bool(self.layout_justified, "layout_justified")
+        object.__setattr__(self, "required_fields", req)
+        object.__setattr__(self, "optional_fields", opt)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "required_fields": list(self.required_fields),
+            "optional_fields": list(self.optional_fields),
+            "title_required": self.title_required,
+            "registration_required": self.registration_required,
+            "layout_justified": self.layout_justified,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CoverSpec:
+        m = _require_mapping(data, "CoverSpec")
+        return cls(
+            required_fields=tuple(_require_key(m, "required_fields", "CoverSpec")),
+            optional_fields=tuple(m.get("optional_fields", ())),
+            title_required=m.get("title_required", True),
+            registration_required=m.get("registration_required", False),
+            layout_justified=m.get("layout_justified", True),
+        )
+
+
+@dataclass(frozen=True)
+class RubricRow(_IRModel):
+    criterion: str
+    weight_percent: float
+    top_band_description: str
+
+    def __post_init__(self) -> None:
+        _require_str(self.criterion, "criterion")
+        weight = _require_float(
+            self.weight_percent, "weight_percent", min_value=0.0, max_value=100.0
+        )
+        _require_str(self.top_band_description, "top_band_description", allow_empty=True)
+        object.__setattr__(self, "weight_percent", weight)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "criterion": self.criterion,
+            "weight_percent": self.weight_percent,
+            "top_band_description": self.top_band_description,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RubricRow:
+        m = _require_mapping(data, "RubricRow")
+        return cls(
+            criterion=_require_key(m, "criterion", "RubricRow"),
+            weight_percent=_require_key(m, "weight_percent", "RubricRow"),
+            top_band_description=_require_key(m, "top_band_description", "RubricRow"),
+        )
+
+
+@dataclass(frozen=True)
+class AssignmentContract(_IRModel):
+    brief_sha256: str
+    rubric_sha256: str | None
+    genre: Genre
+    question: str
+    word_band: WordBand
+    cover_spec: CoverSpec
+    required_headings: tuple[str, ...]
+    rubric_criteria: tuple[RubricRow, ...]
+    gather_floor: int
+    schema_version: int = SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        _require_str(self.brief_sha256, "brief_sha256")
+        _require_optional_str(self.rubric_sha256, "rubric_sha256", allow_empty=False)
+        _require_enum(self.genre, _VALID_GENRES, "genre")
+        _require_str(self.question, "question")
+        if not isinstance(self.word_band, WordBand):
+            raise TypeError(f"word_band must be WordBand, got {type(self.word_band).__name__}")
+        if not isinstance(self.cover_spec, CoverSpec):
+            raise TypeError(f"cover_spec must be CoverSpec, got {type(self.cover_spec).__name__}")
+        headings = _require_str_tuple(self.required_headings, "required_headings")
+        criteria = _require_typed_tuple(self.rubric_criteria, RubricRow, "rubric_criteria")
+        _require_int(self.gather_floor, "gather_floor", min_value=1)
+        version = _require_int(self.schema_version, "schema_version")
+        if version != SCHEMA_VERSION:
+            raise ValueError(f"schema_version must be {SCHEMA_VERSION}, got {version}")
+        object.__setattr__(self, "required_headings", headings)
+        object.__setattr__(self, "rubric_criteria", criteria)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "brief_sha256": self.brief_sha256,
+            "rubric_sha256": self.rubric_sha256,
+            "genre": self.genre,
+            "question": self.question,
+            "word_band": self.word_band.to_dict(),
+            "cover_spec": self.cover_spec.to_dict(),
+            "required_headings": list(self.required_headings),
+            "rubric_criteria": [row.to_dict() for row in self.rubric_criteria],
+            "gather_floor": self.gather_floor,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> AssignmentContract:
+        m = _require_mapping(data, "AssignmentContract")
+        raw_criteria = _require_key(m, "rubric_criteria", "AssignmentContract")
+        if not isinstance(raw_criteria, Sequence) or isinstance(raw_criteria, (str, bytes)):
+            raise TypeError("rubric_criteria must be a sequence")
+        return cls(
+            brief_sha256=_require_key(m, "brief_sha256", "AssignmentContract"),
+            rubric_sha256=m.get("rubric_sha256"),
+            genre=_require_key(m, "genre", "AssignmentContract"),
+            question=_require_key(m, "question", "AssignmentContract"),
+            word_band=WordBand.from_dict(_require_key(m, "word_band", "AssignmentContract")),
+            cover_spec=CoverSpec.from_dict(_require_key(m, "cover_spec", "AssignmentContract")),
+            required_headings=tuple(_require_key(m, "required_headings", "AssignmentContract")),
+            rubric_criteria=tuple(RubricRow.from_dict(row) for row in raw_criteria),
+            gather_floor=_require_key(m, "gather_floor", "AssignmentContract"),
+            schema_version=m.get("schema_version", SCHEMA_VERSION),
+        )
+
+
+@dataclass(frozen=True)
+class StylometricProfile(_IRModel):
+    mode: VoiceMode
+    sample_hashes: tuple[str, ...]
+    sentence_len_mean: float
+    sentence_len_std: float
+    clause_depth_mean: float
+    nominalization_rate: float
+    discourse_marker_rate: float
+    passive_voice_ratio: float
+    integral_citation_ratio: float
+    long_word_rate: float
+    scrubbed_excerpts: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_enum(self.mode, _VALID_VOICE_MODES, "mode")
+        hashes = _require_str_tuple(self.sample_hashes, "sample_hashes")
+        excerpts = _require_str_tuple(
+            self.scrubbed_excerpts, "scrubbed_excerpts", allow_empty_items=True
+        )
+        slm = _require_float(self.sentence_len_mean, "sentence_len_mean", min_value=0.0)
+        sls = _require_float(self.sentence_len_std, "sentence_len_std", min_value=0.0)
+        cdm = _require_float(self.clause_depth_mean, "clause_depth_mean", min_value=0.0)
+        nom = _require_float(self.nominalization_rate, "nominalization_rate", min_value=0.0)
+        dmr = _require_float(self.discourse_marker_rate, "discourse_marker_rate", min_value=0.0)
+        pvr = _require_float(
+            self.passive_voice_ratio, "passive_voice_ratio", min_value=0.0, max_value=1.0
+        )
+        icr = _require_float(
+            self.integral_citation_ratio, "integral_citation_ratio", min_value=0.0, max_value=1.0
+        )
+        lwr = _require_float(self.long_word_rate, "long_word_rate", min_value=0.0, max_value=100.0)
+        object.__setattr__(self, "sample_hashes", hashes)
+        object.__setattr__(self, "scrubbed_excerpts", excerpts)
+        object.__setattr__(self, "sentence_len_mean", slm)
+        object.__setattr__(self, "sentence_len_std", sls)
+        object.__setattr__(self, "clause_depth_mean", cdm)
+        object.__setattr__(self, "nominalization_rate", nom)
+        object.__setattr__(self, "discourse_marker_rate", dmr)
+        object.__setattr__(self, "passive_voice_ratio", pvr)
+        object.__setattr__(self, "integral_citation_ratio", icr)
+        object.__setattr__(self, "long_word_rate", lwr)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "sample_hashes": list(self.sample_hashes),
+            "sentence_len_mean": self.sentence_len_mean,
+            "sentence_len_std": self.sentence_len_std,
+            "clause_depth_mean": self.clause_depth_mean,
+            "nominalization_rate": self.nominalization_rate,
+            "discourse_marker_rate": self.discourse_marker_rate,
+            "passive_voice_ratio": self.passive_voice_ratio,
+            "integral_citation_ratio": self.integral_citation_ratio,
+            "long_word_rate": self.long_word_rate,
+            "scrubbed_excerpts": list(self.scrubbed_excerpts),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> StylometricProfile:
+        m = _require_mapping(data, "StylometricProfile")
+        return cls(
+            mode=_require_key(m, "mode", "StylometricProfile"),
+            sample_hashes=tuple(_require_key(m, "sample_hashes", "StylometricProfile")),
+            sentence_len_mean=_require_key(m, "sentence_len_mean", "StylometricProfile"),
+            sentence_len_std=_require_key(m, "sentence_len_std", "StylometricProfile"),
+            clause_depth_mean=_require_key(m, "clause_depth_mean", "StylometricProfile"),
+            nominalization_rate=_require_key(m, "nominalization_rate", "StylometricProfile"),
+            discourse_marker_rate=_require_key(m, "discourse_marker_rate", "StylometricProfile"),
+            passive_voice_ratio=_require_key(m, "passive_voice_ratio", "StylometricProfile"),
+            integral_citation_ratio=_require_key(
+                m, "integral_citation_ratio", "StylometricProfile"
+            ),
+            long_word_rate=_require_key(m, "long_word_rate", "StylometricProfile"),
+            scrubbed_excerpts=tuple(m.get("scrubbed_excerpts", ())),
+        )
+
+
+@dataclass(frozen=True)
+class EvidenceSpanRef(_IRModel):
+    source_id: str
+    page: str | None = None
+    quote_or_fact: str = ""
+
+    def __post_init__(self) -> None:
+        _require_source_id(self.source_id, "source_id")
+        _require_optional_str(self.page, "page", allow_empty=True)
+        _require_str(self.quote_or_fact, "quote_or_fact", allow_empty=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "page": self.page,
+            "quote_or_fact": self.quote_or_fact,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EvidenceSpanRef:
+        m = _require_mapping(data, "EvidenceSpanRef")
+        return cls(
+            source_id=_require_key(m, "source_id", "EvidenceSpanRef"),
+            page=m.get("page"),
+            quote_or_fact=m.get("quote_or_fact", ""),
+        )
+
+
+@dataclass(frozen=True)
+class EvidenceRecord(_IRModel):
+    source_id: str
+    title: str
+    authors: tuple[str, ...]
+    year: str
+    doi: str | None = None
+    locator: str = ""
+    printed_pages: tuple[str, ...] = ()
+    quotes: tuple[str, ...] = ()
+    key_findings: tuple[str, ...] = ()
+    retracted: bool = False
+
+    def __post_init__(self) -> None:
+        _require_source_id(self.source_id, "source_id")
+        _require_str(self.title, "title")
+        authors = _require_str_tuple(self.authors, "authors")
+        _require_str(self.year, "year", allow_empty=True)
+        _require_optional_str(self.doi, "doi", allow_empty=True)
+        _require_str(self.locator, "locator", allow_empty=True)
+        pages = _require_str_tuple(self.printed_pages, "printed_pages")
+        quotes = _require_str_tuple(self.quotes, "quotes", allow_empty_items=True)
+        findings = _require_str_tuple(self.key_findings, "key_findings", allow_empty_items=True)
+        _require_bool(self.retracted, "retracted")
+        object.__setattr__(self, "authors", authors)
+        object.__setattr__(self, "printed_pages", pages)
+        object.__setattr__(self, "quotes", quotes)
+        object.__setattr__(self, "key_findings", findings)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "title": self.title,
+            "authors": list(self.authors),
+            "year": self.year,
+            "doi": self.doi,
+            "locator": self.locator,
+            "printed_pages": list(self.printed_pages),
+            "quotes": list(self.quotes),
+            "key_findings": list(self.key_findings),
+            "retracted": self.retracted,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EvidenceRecord:
+        m = _require_mapping(data, "EvidenceRecord")
+        return cls(
+            source_id=_require_key(m, "source_id", "EvidenceRecord"),
+            title=_require_key(m, "title", "EvidenceRecord"),
+            authors=tuple(_require_key(m, "authors", "EvidenceRecord")),
+            year=_require_key(m, "year", "EvidenceRecord"),
+            doi=m.get("doi"),
+            locator=m.get("locator", ""),
+            printed_pages=tuple(m.get("printed_pages", ())),
+            quotes=tuple(m.get("quotes", ())),
+            key_findings=tuple(m.get("key_findings", ())),
+            retracted=m.get("retracted", False),
+        )
+
+
+@dataclass(frozen=True)
+class EvidenceCatalog(_IRModel):
+    records: tuple[EvidenceRecord, ...]
+    catalog_sha256: str = ""
+    _index: Mapping[str, EvidenceRecord] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        recs = _require_typed_tuple(self.records, EvidenceRecord, "records")
+        index: dict[str, EvidenceRecord] = {}
+        for rec in recs:
+            if rec.source_id in index:
+                raise ValueError(f"duplicate source_id in EvidenceCatalog: {rec.source_id!r}")
+            index[rec.source_id] = rec
+        object.__setattr__(self, "records", recs)
+        object.__setattr__(self, "_index", MappingProxyType(index))
+        raw_hash = _require_str(self.catalog_sha256, "catalog_sha256", allow_empty=True)
+        if not raw_hash:
+            computed = content_sha256({"records": [r.to_dict() for r in recs]})
+            object.__setattr__(self, "catalog_sha256", computed)
+
+    def get(self, source_id: str) -> EvidenceRecord | None:
+        return self._index.get(source_id)
+
+    def by_id(self, source_id: str) -> EvidenceRecord:
+        return self._index[source_id]
+
+    def __contains__(self, source_id: object) -> bool:
+        return isinstance(source_id, str) and source_id in self._index
+
+    def source_ids(self) -> tuple[str, ...]:
+        return tuple(rec.source_id for rec in self.records)
+
+    def active_records(self) -> tuple[EvidenceRecord, ...]:
+        return tuple(rec for rec in self.records if not rec.retracted)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "records": [rec.to_dict() for rec in self.records],
+            "catalog_sha256": self.catalog_sha256,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EvidenceCatalog:
+        m = _require_mapping(data, "EvidenceCatalog")
+        raw_records = _require_key(m, "records", "EvidenceCatalog")
+        if not isinstance(raw_records, Sequence) or isinstance(raw_records, (str, bytes)):
+            raise TypeError("records must be a sequence")
+        return cls(
+            records=tuple(EvidenceRecord.from_dict(r) for r in raw_records),
+            catalog_sha256=m.get("catalog_sha256", ""),
+        )
+
+
+@dataclass(frozen=True)
+class ClaimNode(_IRModel):
+    claim_id: str
+    section_id: str
+    claim_text: str
+    rhetorical_move: RhetoricalMove
+    evidence_refs: tuple[EvidenceSpanRef, ...]
+    student_note: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_str(self.claim_id, "claim_id")
+        _require_str(self.section_id, "section_id")
+        _require_str(self.claim_text, "claim_text")
+        _require_enum(self.rhetorical_move, _VALID_RHETORICAL_MOVES, "rhetorical_move")
+        refs = _require_typed_tuple(self.evidence_refs, EvidenceSpanRef, "evidence_refs")
+        _require_optional_str(self.student_note, "student_note", allow_empty=True)
+        object.__setattr__(self, "evidence_refs", refs)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "claim_id": self.claim_id,
+            "section_id": self.section_id,
+            "claim_text": self.claim_text,
+            "rhetorical_move": self.rhetorical_move,
+            "evidence_refs": [ref.to_dict() for ref in self.evidence_refs],
+            "student_note": self.student_note,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ClaimNode:
+        m = _require_mapping(data, "ClaimNode")
+        raw_refs = _require_key(m, "evidence_refs", "ClaimNode")
+        if not isinstance(raw_refs, Sequence) or isinstance(raw_refs, (str, bytes)):
+            raise TypeError("evidence_refs must be a sequence")
+        return cls(
+            claim_id=_require_key(m, "claim_id", "ClaimNode"),
+            section_id=_require_key(m, "section_id", "ClaimNode"),
+            claim_text=_require_key(m, "claim_text", "ClaimNode"),
+            rhetorical_move=_require_key(m, "rhetorical_move", "ClaimNode"),
+            evidence_refs=tuple(EvidenceSpanRef.from_dict(r) for r in raw_refs),
+            student_note=m.get("student_note"),
+        )
+
+
+@dataclass(frozen=True)
+class ClaimGraph(_IRModel):
+    thesis_or_purpose: str
+    nodes: tuple[ClaimNode, ...]
+
+    def __post_init__(self) -> None:
+        _require_str(self.thesis_or_purpose, "thesis_or_purpose")
+        nodes = _require_typed_tuple(self.nodes, ClaimNode, "nodes")
+        seen: set[str] = set()
+        for node in nodes:
+            if node.claim_id in seen:
+                raise ValueError(f"duplicate claim_id in ClaimGraph: {node.claim_id!r}")
+            seen.add(node.claim_id)
+        object.__setattr__(self, "nodes", nodes)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "thesis_or_purpose": self.thesis_or_purpose,
+            "nodes": [node.to_dict() for node in self.nodes],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ClaimGraph:
+        m = _require_mapping(data, "ClaimGraph")
+        raw_nodes = _require_key(m, "nodes", "ClaimGraph")
+        if not isinstance(raw_nodes, Sequence) or isinstance(raw_nodes, (str, bytes)):
+            raise TypeError("nodes must be a sequence")
+        return cls(
+            thesis_or_purpose=_require_key(m, "thesis_or_purpose", "ClaimGraph"),
+            nodes=tuple(ClaimNode.from_dict(n) for n in raw_nodes),
+        )
+
+
+@dataclass(frozen=True)
+class CitationAnchor(_IRModel):
+    source_id: str
+    page: str | None = None
+    raw_marker: str = ""
+
+    def __post_init__(self) -> None:
+        _require_source_id(self.source_id, "source_id")
+        _require_optional_str(self.page, "page", allow_empty=True)
+        _require_str(self.raw_marker, "raw_marker", allow_empty=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "page": self.page,
+            "raw_marker": self.raw_marker,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CitationAnchor:
+        m = _require_mapping(data, "CitationAnchor")
+        return cls(
+            source_id=_require_key(m, "source_id", "CitationAnchor"),
+            page=m.get("page"),
+            raw_marker=m.get("raw_marker", ""),
+        )
+
+
+@dataclass(frozen=True)
+class StudentSeedNote(_IRModel):
+    note_id: str
+    section_id: str
+    kind: SeedKind
+    raw_text: str
+    citation_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_str(self.note_id, "note_id")
+        _require_str(self.section_id, "section_id")
+        _require_enum(self.kind, _VALID_SEED_KINDS, "kind")
+        _require_str(self.raw_text, "raw_text")
+        cids = _require_str_tuple(self.citation_ids, "citation_ids")
+        for cid in cids:
+            _require_source_id(cid, "citation_ids[]")
+        object.__setattr__(self, "citation_ids", cids)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "note_id": self.note_id,
+            "section_id": self.section_id,
+            "kind": self.kind,
+            "raw_text": self.raw_text,
+            "citation_ids": list(self.citation_ids),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> StudentSeedNote:
+        m = _require_mapping(data, "StudentSeedNote")
+        return cls(
+            note_id=_require_key(m, "note_id", "StudentSeedNote"),
+            section_id=_require_key(m, "section_id", "StudentSeedNote"),
+            kind=_require_key(m, "kind", "StudentSeedNote"),
+            raw_text=_require_key(m, "raw_text", "StudentSeedNote"),
+            citation_ids=tuple(m.get("citation_ids", ())),
+        )
+
+
+@dataclass(frozen=True)
+class SentenceUnit(_IRModel):
+    sentence_id: str
+    text: str
+    origin: SentenceOrigin
+    locked_citations: tuple[CitationAnchor, ...] = ()
+    source_note_id: str | None = None
+    source_note_text: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_str(self.sentence_id, "sentence_id")
+        _require_str(self.text, "text")
+        _require_enum(self.origin, _VALID_SENTENCE_ORIGINS, "origin")
+        anchors = _require_typed_tuple(self.locked_citations, CitationAnchor, "locked_citations")
+        _require_optional_str(self.source_note_id, "source_note_id", allow_empty=False)
+        _require_optional_str(self.source_note_text, "source_note_text", allow_empty=True)
+        object.__setattr__(self, "locked_citations", anchors)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sentence_id": self.sentence_id,
+            "text": self.text,
+            "origin": self.origin,
+            "locked_citations": [anchor.to_dict() for anchor in self.locked_citations],
+            "source_note_id": self.source_note_id,
+            "source_note_text": self.source_note_text,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SentenceUnit:
+        m = _require_mapping(data, "SentenceUnit")
+        raw_anchors = m.get("locked_citations", ())
+        if not isinstance(raw_anchors, Sequence) or isinstance(raw_anchors, (str, bytes)):
+            raise TypeError("locked_citations must be a sequence")
+        return cls(
+            sentence_id=_require_key(m, "sentence_id", "SentenceUnit"),
+            text=_require_key(m, "text", "SentenceUnit"),
+            origin=_require_key(m, "origin", "SentenceUnit"),
+            locked_citations=tuple(CitationAnchor.from_dict(a) for a in raw_anchors),
+            source_note_id=m.get("source_note_id"),
+            source_note_text=m.get("source_note_text"),
+        )
+
+
+@dataclass(frozen=True)
+class VisualBlock(_IRModel):
+    visual_id: str
+    kind: VisualKind
+    label: str
+    label_citations: tuple[CitationAnchor, ...] = ()
+    headers: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_str(self.visual_id, "visual_id")
+        _require_enum(self.kind, _VALID_VISUAL_KINDS, "kind")
+        _require_str(self.label, "label")
+        cites = _require_typed_tuple(self.label_citations, CitationAnchor, "label_citations")
+        headers = _require_str_tuple(self.headers, "headers", allow_empty_items=True)
+        if isinstance(self.rows, (str, bytes)) or not isinstance(self.rows, Sequence):
+            raise TypeError(f"rows must be a sequence of rows, got {type(self.rows).__name__}")
+        clean_rows: list[tuple[str, ...]] = []
+        expected_cols = len(headers) if headers else None
+        for idx, row in enumerate(self.rows):
+            cells = _require_str_tuple(row, f"rows[{idx}]", allow_empty_items=True)
+            if expected_cols is None:
+                expected_cols = len(cells)
+            elif len(cells) != expected_cols:
+                raise ValueError(f"rows[{idx}] has {len(cells)} cells, expected {expected_cols}")
+            clean_rows.append(cells)
+        object.__setattr__(self, "label_citations", cites)
+        object.__setattr__(self, "headers", headers)
+        object.__setattr__(self, "rows", tuple(clean_rows))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "visual_id": self.visual_id,
+            "kind": self.kind,
+            "label": self.label,
+            "label_citations": [c.to_dict() for c in self.label_citations],
+            "headers": list(self.headers),
+            "rows": [list(row) for row in self.rows],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> VisualBlock:
+        m = _require_mapping(data, "VisualBlock")
+        raw_cites = m.get("label_citations", ())
+        if not isinstance(raw_cites, Sequence) or isinstance(raw_cites, (str, bytes)):
+            raise TypeError("label_citations must be a sequence")
+        raw_rows = m.get("rows", ())
+        if not isinstance(raw_rows, Sequence) or isinstance(raw_rows, (str, bytes)):
+            raise TypeError("rows must be a sequence")
+        return cls(
+            visual_id=_require_key(m, "visual_id", "VisualBlock"),
+            kind=_require_key(m, "kind", "VisualBlock"),
+            label=_require_key(m, "label", "VisualBlock"),
+            label_citations=tuple(CitationAnchor.from_dict(c) for c in raw_cites),
+            headers=tuple(m.get("headers", ())),
+            rows=tuple(tuple(row) for row in raw_rows),
+        )
+
+
+@dataclass(frozen=True)
+class SectionIR(_IRModel):
+    section_id: str
+    heading: str
+    heading_locked_by_outline: bool
+    paragraphs: tuple[tuple[SentenceUnit, ...], ...]
+    visuals: tuple[VisualBlock, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_str(self.section_id, "section_id")
+        _require_str(self.heading, "heading", allow_empty=True)
+        _require_bool(self.heading_locked_by_outline, "heading_locked_by_outline")
+        if isinstance(self.paragraphs, (str, bytes)) or not isinstance(self.paragraphs, Sequence):
+            raise TypeError(
+                f"paragraphs must be a sequence of paragraphs, got {type(self.paragraphs).__name__}"
+            )
+        clean_paras = tuple(
+            _require_typed_tuple(para, SentenceUnit, f"paragraphs[{idx}]")
+            for idx, para in enumerate(self.paragraphs)
+        )
+        visuals = _require_typed_tuple(self.visuals, VisualBlock, "visuals")
+        object.__setattr__(self, "paragraphs", clean_paras)
+        object.__setattr__(self, "visuals", visuals)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "heading": self.heading,
+            "heading_locked_by_outline": self.heading_locked_by_outline,
+            "paragraphs": [[unit.to_dict() for unit in para] for para in self.paragraphs],
+            "visuals": [v.to_dict() for v in self.visuals],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SectionIR:
+        m = _require_mapping(data, "SectionIR")
+        raw_paras = _require_key(m, "paragraphs", "SectionIR")
+        if not isinstance(raw_paras, Sequence) or isinstance(raw_paras, (str, bytes)):
+            raise TypeError("paragraphs must be a sequence")
+        raw_visuals = m.get("visuals", ())
+        if not isinstance(raw_visuals, Sequence) or isinstance(raw_visuals, (str, bytes)):
+            raise TypeError("visuals must be a sequence")
+        return cls(
+            section_id=_require_key(m, "section_id", "SectionIR"),
+            heading=_require_key(m, "heading", "SectionIR"),
+            heading_locked_by_outline=_require_key(m, "heading_locked_by_outline", "SectionIR"),
+            paragraphs=tuple(tuple(SentenceUnit.from_dict(u) for u in para) for para in raw_paras),
+            visuals=tuple(VisualBlock.from_dict(v) for v in raw_visuals),
+        )
+
+
+@dataclass(frozen=True)
+class RevisionDiff(_IRModel):
+    revision: int
+    section_id: str
+    actor: RevisionActor
+    summary: str
+    timestamp_utc: str
+
+    def __post_init__(self) -> None:
+        _require_int(self.revision, "revision", min_value=0)
+        _require_str(self.section_id, "section_id")
+        _require_enum(self.actor, _VALID_ACTORS, "actor")
+        _require_str(self.summary, "summary")
+        _require_str(self.timestamp_utc, "timestamp_utc")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "revision": self.revision,
+            "section_id": self.section_id,
+            "actor": self.actor,
+            "summary": self.summary,
+            "timestamp_utc": self.timestamp_utc,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RevisionDiff:
+        m = _require_mapping(data, "RevisionDiff")
+        return cls(
+            revision=_require_key(m, "revision", "RevisionDiff"),
+            section_id=_require_key(m, "section_id", "RevisionDiff"),
+            actor=_require_key(m, "actor", "RevisionDiff"),
+            summary=_require_key(m, "summary", "RevisionDiff"),
+            timestamp_utc=_require_key(m, "timestamp_utc", "RevisionDiff"),
+        )
+
+
+@dataclass(frozen=True)
+class ManuscriptIR(_IRModel):
+    sequence_id: str
+    revision: int
+    contract_sha256: str
+    evidence_sha256: str
+    title: str
+    sections: tuple[SectionIR, ...]
+    rejected_source_ids: tuple[str, ...] = ()
+    seed_notes: tuple[StudentSeedNote, ...] = ()
+    student_revision_log: tuple[RevisionDiff, ...] = ()
+    ir_sha256: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str(self.sequence_id, "sequence_id")
+        _require_int(self.revision, "revision", min_value=0)
+        _require_str(self.contract_sha256, "contract_sha256", allow_empty=True)
+        _require_str(self.evidence_sha256, "evidence_sha256", allow_empty=True)
+        _require_str(self.title, "title", allow_empty=True)
+        sections = _require_typed_tuple(self.sections, SectionIR, "sections")
+        rejected = _require_str_tuple(self.rejected_source_ids, "rejected_source_ids")
+        for sid in rejected:
+            _require_source_id(sid, "rejected_source_ids[]")
+        seeds = _require_typed_tuple(self.seed_notes, StudentSeedNote, "seed_notes")
+        rev_log = _require_typed_tuple(
+            self.student_revision_log, RevisionDiff, "student_revision_log"
+        )
+        object.__setattr__(self, "sections", sections)
+        object.__setattr__(self, "rejected_source_ids", rejected)
+        object.__setattr__(self, "seed_notes", seeds)
+        object.__setattr__(self, "student_revision_log", rev_log)
+
+        raw_hash = _require_str(self.ir_sha256, "ir_sha256", allow_empty=True)
+        computed = content_sha256(self._content_payload())
+        if not raw_hash:
+            object.__setattr__(self, "ir_sha256", computed)
+        else:
+            if not _SHA256_RE.match(raw_hash):
+                raise ValueError(f"ir_sha256 must be a 64-char hex sha256, got {raw_hash!r}")
+            if raw_hash != computed:
+                raise ValueError(f"ir_sha256 mismatch: expected {computed}, got {raw_hash}")
+
+    def _content_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "sequence_id": self.sequence_id,
+            "revision": self.revision,
+            "contract_sha256": self.contract_sha256,
+            "evidence_sha256": self.evidence_sha256,
+            "title": self.title,
+            "sections": [sec.to_dict() for sec in self.sections],
+            "rejected_source_ids": list(self.rejected_source_ids),
+            "seed_notes": [seed.to_dict() for seed in self.seed_notes],
+            "student_revision_log": [diff.to_dict() for diff in self.student_revision_log],
+        }
+
+    def content_sha256(self) -> str:
+        return self.ir_sha256
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = self._content_payload()
+        payload["ir_sha256"] = self.ir_sha256
+        return payload
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ManuscriptIR:
+        m = _require_mapping(data, "ManuscriptIR")
+        raw_sections = _require_key(m, "sections", "ManuscriptIR")
+        if not isinstance(raw_sections, Sequence) or isinstance(raw_sections, (str, bytes)):
+            raise TypeError("sections must be a sequence")
+        raw_seeds = m.get("seed_notes", ())
+        if not isinstance(raw_seeds, Sequence) or isinstance(raw_seeds, (str, bytes)):
+            raise TypeError("seed_notes must be a sequence")
+        raw_log = m.get("student_revision_log", ())
+        if not isinstance(raw_log, Sequence) or isinstance(raw_log, (str, bytes)):
+            raise TypeError("student_revision_log must be a sequence")
+        return cls(
+            sequence_id=_require_key(m, "sequence_id", "ManuscriptIR"),
+            revision=_require_key(m, "revision", "ManuscriptIR"),
+            contract_sha256=m.get("contract_sha256", ""),
+            evidence_sha256=m.get("evidence_sha256", ""),
+            title=_require_key(m, "title", "ManuscriptIR"),
+            sections=tuple(SectionIR.from_dict(s) for s in raw_sections),
+            rejected_source_ids=tuple(m.get("rejected_source_ids", ())),
+            seed_notes=tuple(StudentSeedNote.from_dict(n) for n in raw_seeds),
+            student_revision_log=tuple(RevisionDiff.from_dict(d) for d in raw_log),
+            ir_sha256=m.get("ir_sha256", ""),
+        )
+
+
+@dataclass(frozen=True)
+class GateFinding(_IRModel):
+    code: str
+    severity: GateSeverity
+    gate_group: GateGroup
+    message: str
+    section_id: str | None = None
+    sentence_id: str | None = None
+    excerpt: str = ""
+    remediation: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str(self.code, "code")
+        _require_enum(self.severity, _VALID_SEVERITIES, "severity")
+        _require_enum(self.gate_group, _VALID_GATE_GROUPS, "gate_group")
+        _require_str(self.message, "message")
+        _require_optional_str(self.section_id, "section_id", allow_empty=False)
+        _require_optional_str(self.sentence_id, "sentence_id", allow_empty=False)
+        _require_str(self.excerpt, "excerpt", allow_empty=True)
+        _require_str(self.remediation, "remediation", allow_empty=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "severity": self.severity,
+            "gate_group": self.gate_group,
+            "message": self.message,
+            "section_id": self.section_id,
+            "sentence_id": self.sentence_id,
+            "excerpt": self.excerpt,
+            "remediation": self.remediation,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> GateFinding:
+        m = _require_mapping(data, "GateFinding")
+        return cls(
+            code=_require_key(m, "code", "GateFinding"),
+            severity=_require_key(m, "severity", "GateFinding"),
+            gate_group=_require_key(m, "gate_group", "GateFinding"),
+            message=_require_key(m, "message", "GateFinding"),
+            section_id=m.get("section_id"),
+            sentence_id=m.get("sentence_id"),
+            excerpt=m.get("excerpt", ""),
+            remediation=m.get("remediation", ""),
+        )
+
+
+@dataclass(frozen=True)
+class RevisionTicket(_IRModel):
+    ticket_id: str
+    section_id: str
+    sentence_id: str | None
+    reason: str
+    excerpt: str
+    suggested_action: str
+    status: TicketStatus = "open"
+    student_response: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_str(self.ticket_id, "ticket_id")
+        _require_str(self.section_id, "section_id")
+        _require_optional_str(self.sentence_id, "sentence_id", allow_empty=False)
+        _require_str(self.reason, "reason")
+        _require_str(self.excerpt, "excerpt", allow_empty=True)
+        _require_str(self.suggested_action, "suggested_action")
+        _require_enum(self.status, _VALID_TICKET_STATUSES, "status")
+        _require_optional_str(self.student_response, "student_response", allow_empty=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ticket_id": self.ticket_id,
+            "section_id": self.section_id,
+            "sentence_id": self.sentence_id,
+            "reason": self.reason,
+            "excerpt": self.excerpt,
+            "suggested_action": self.suggested_action,
+            "status": self.status,
+            "student_response": self.student_response,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RevisionTicket:
+        m = _require_mapping(data, "RevisionTicket")
+        return cls(
+            ticket_id=_require_key(m, "ticket_id", "RevisionTicket"),
+            section_id=_require_key(m, "section_id", "RevisionTicket"),
+            sentence_id=m.get("sentence_id"),
+            reason=_require_key(m, "reason", "RevisionTicket"),
+            excerpt=m.get("excerpt", ""),
+            suggested_action=_require_key(m, "suggested_action", "RevisionTicket"),
+            status=m.get("status", "open"),
+            student_response=m.get("student_response"),
+        )
+
+
+@dataclass(frozen=True)
+class ReviewVerdict(_IRModel):
+    ir_sha256: str
+    passed: bool
+    rubric_rows: tuple[RubricRow, ...]
+    craft_findings: tuple[GateFinding, ...]
+    revision_tickets: tuple[RevisionTicket, ...]
+    reviewer_seat: str = "reviewer"
+    created_at: str = ""
+
+    def __post_init__(self) -> None:
+        _require_str(self.ir_sha256, "ir_sha256")
+        _require_bool(self.passed, "passed")
+        rows = _require_typed_tuple(self.rubric_rows, RubricRow, "rubric_rows")
+        findings = _require_typed_tuple(self.craft_findings, GateFinding, "craft_findings")
+        tickets = _require_typed_tuple(self.revision_tickets, RevisionTicket, "revision_tickets")
+        seat = _require_str(self.reviewer_seat, "reviewer_seat")
+        if seat != "reviewer":
+            raise ValueError(f"reviewer_seat must be 'reviewer', got {seat!r}")
+        _require_str(self.created_at, "created_at", allow_empty=True)
+        object.__setattr__(self, "rubric_rows", rows)
+        object.__setattr__(self, "craft_findings", findings)
+        object.__setattr__(self, "revision_tickets", tickets)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ir_sha256": self.ir_sha256,
+            "passed": self.passed,
+            "rubric_rows": [r.to_dict() for r in self.rubric_rows],
+            "craft_findings": [f.to_dict() for f in self.craft_findings],
+            "revision_tickets": [t.to_dict() for t in self.revision_tickets],
+            "reviewer_seat": self.reviewer_seat,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ReviewVerdict:
+        m = _require_mapping(data, "ReviewVerdict")
+        raw_rows = _require_key(m, "rubric_rows", "ReviewVerdict")
+        raw_findings = _require_key(m, "craft_findings", "ReviewVerdict")
+        raw_tickets = _require_key(m, "revision_tickets", "ReviewVerdict")
+        if not isinstance(raw_rows, Sequence) or isinstance(raw_rows, (str, bytes)):
+            raise TypeError("rubric_rows must be a sequence")
+        if not isinstance(raw_findings, Sequence) or isinstance(raw_findings, (str, bytes)):
+            raise TypeError("craft_findings must be a sequence")
+        if not isinstance(raw_tickets, Sequence) or isinstance(raw_tickets, (str, bytes)):
+            raise TypeError("revision_tickets must be a sequence")
+        return cls(
+            ir_sha256=_require_key(m, "ir_sha256", "ReviewVerdict"),
+            passed=_require_key(m, "passed", "ReviewVerdict"),
+            rubric_rows=tuple(RubricRow.from_dict(r) for r in raw_rows),
+            craft_findings=tuple(GateFinding.from_dict(f) for f in raw_findings),
+            revision_tickets=tuple(RevisionTicket.from_dict(t) for t in raw_tickets),
+            reviewer_seat=m.get("reviewer_seat", "reviewer"),
+            created_at=m.get("created_at", ""),
+        )
+
+
+@dataclass(frozen=True)
+class PendingAction(_IRModel):
+    """Durable unconfirmed preview with no time-based expiry (multi-day shutdown safe)."""
+
+    tx_id: str
+    action: str
+    summary: str
+    diff_preview: str
+    base_ir_sha256: str
+    payload: Mapping[str, Any]
+    created_at: str
+
+    def __post_init__(self) -> None:
+        _require_str(self.tx_id, "tx_id")
+        _require_str(self.action, "action")
+        _require_str(self.summary, "summary")
+        _require_str(self.diff_preview, "diff_preview", allow_empty=True)
+        _require_str(self.base_ir_sha256, "base_ir_sha256", allow_empty=True)
+        if not isinstance(self.payload, Mapping):
+            raise TypeError(f"payload must be a mapping, got {type(self.payload).__name__}")
+        frozen_payload = _freeze_json_value(self.payload, "payload")
+        _require_str(self.created_at, "created_at")
+        object.__setattr__(self, "payload", frozen_payload)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tx_id": self.tx_id,
+            "action": self.action,
+            "summary": self.summary,
+            "diff_preview": self.diff_preview,
+            "base_ir_sha256": self.base_ir_sha256,
+            "payload": _unwrap_json(self.payload),
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> PendingAction:
+        m = _require_mapping(data, "PendingAction")
+        if "expires_at" in m:
+            raise ValueError("PendingAction forbids time-based expiry ('expires_at')")
+        return cls(
+            tx_id=_require_key(m, "tx_id", "PendingAction"),
+            action=_require_key(m, "action", "PendingAction"),
+            summary=_require_key(m, "summary", "PendingAction"),
+            diff_preview=_require_key(m, "diff_preview", "PendingAction"),
+            base_ir_sha256=_require_key(m, "base_ir_sha256", "PendingAction"),
+            payload=_require_key(m, "payload", "PendingAction"),
+            created_at=_require_key(m, "created_at", "PendingAction"),
+        )
+
+
+def lint_claim_graph(graph: ClaimGraph) -> list[GateFinding]:
+    """Deterministically audit a ClaimGraph for stacking, symmetry, and missing evidence."""
+    findings: list[GateFinding] = []
+    nodes = graph.nodes
+    if not nodes:
+        return findings
+
+    # 1. Unreferenced claims on analytical/argument/critique/synthesis moves.
+    for node in nodes:
+        if node.rhetorical_move in _EVIDENCE_REQUIRED_MOVES and not node.evidence_refs:
+            findings.append(
+                GateFinding(
+                    code="claim-graph-unreferenced-claim",
+                    severity="blocker",
+                    gate_group="claim_graph",
+                    section_id=node.section_id,
+                    message=(
+                        f"Claim {node.claim_id} ({node.rhetorical_move}) has no evidence_refs."
+                    ),
+                    excerpt=node.claim_text[:160],
+                    remediation="Attach at least one verified EvidenceSpanRef (S# source) to this claim.",
+                )
+            )
+
+    # 2. Anti-paper-stacking: 3+ consecutive nodes each citing only a single unique source
+    # when multiple sources exist across the graph (or across the run).
+    all_sources = {ref.source_id for node in nodes for ref in node.evidence_refs}
+    if len(all_sources) >= 2:
+        run: list[ClaimNode] = []
+        run_sources: set[str] = set()
+
+        def _flush_stack_run() -> None:
+            if len(run) >= 3 and len(run_sources) >= 2:
+                ids = ", ".join(n.claim_id for n in run)
+                findings.append(
+                    GateFinding(
+                        code="claim-graph-paper-stacking",
+                        severity="advisory",
+                        gate_group="claim_graph",
+                        section_id=run[0].section_id,
+                        message=(
+                            f"Consecutive claims ({ids}) each cite only a single source "
+                            f"({', '.join(sorted(run_sources))}), indicating paper-by-paper stacking."
+                        ),
+                        excerpt=run[0].claim_text[:160],
+                        remediation="Synthesize at least two sources within a shared analytical point.",
+                    )
+                )
+
+        for node in nodes:
+            unique_sids = {ref.source_id for ref in node.evidence_refs}
+            if len(unique_sids) == 1:
+                run.append(node)
+                run_sources.update(unique_sids)
+            else:
+                _flush_stack_run()
+                run = []
+                run_sources = set()
+        _flush_stack_run()
+
+    # 3. Anti-template-symmetry: 3+ consecutive nodes sharing the exact same rhetorical_move.
+    sym_run: list[ClaimNode] = []
+
+    def _flush_sym_run() -> None:
+        if len(sym_run) >= 3:
+            ids = ", ".join(n.claim_id for n in sym_run)
+            move = sym_run[0].rhetorical_move
+            findings.append(
+                GateFinding(
+                    code="claim-graph-template-symmetry",
+                    severity="advisory",
+                    gate_group="claim_graph",
+                    section_id=sym_run[0].section_id,
+                    message=(
+                        f"{len(sym_run)} consecutive claims ({ids}) repeat the same "
+                        f"rhetorical move ({move!r})."
+                    ),
+                    excerpt=sym_run[0].claim_text[:160],
+                    remediation=(
+                        "Vary rhetorical moves (e.g., pair argument with counter_evidence, "
+                        "method_critique, case_analysis, or synthesis)."
+                    ),
+                )
+            )
+
+    for node in nodes:
+        if not sym_run or sym_run[-1].rhetorical_move == node.rhetorical_move:
+            sym_run.append(node)
+        else:
+            _flush_sym_run()
+            sym_run = [node]
+    _flush_sym_run()
+
+    return findings
