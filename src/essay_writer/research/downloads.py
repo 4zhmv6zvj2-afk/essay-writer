@@ -56,6 +56,7 @@ from essay_writer.research.download_state import (
     web_address,
 )
 from essay_writer.research.papers_to_download import rows_for_download
+from essay_writer.research.search_state import load_search_card
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
     DownloadDeliverables,
@@ -1053,7 +1054,6 @@ def _save_pdf(
 
 def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
-    from essay_writer.research.search_state import load_search_card
 
     state = load_download_state(essay_id)
     card = load_search_card(essay_id)

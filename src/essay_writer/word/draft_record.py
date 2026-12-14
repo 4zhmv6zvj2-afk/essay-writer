@@ -23,19 +23,41 @@ from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
-from essay_writer.citations.cite_open import page_printed_for_id, source_by_short_id
+from essay_writer.brief.assignment_gate import assignment_requirements, section_plan_for
+from essay_writer.citations import cite_open as _cite_open
+from essay_writer.citations.citation_limits import carry_subject_gap
+from essay_writer.citations.cite_open import (
+    page_printed_for_id,
+    source_by_short_id,
+)
 from essay_writer.citations.harvard import HarvardCatalog
-from essay_writer.citations.textutil import count_words
+from essay_writer.citations.textutil import WORD, abbreviation_before, count_words, sentences
 from essay_writer.citations.writer_markers import (
     MarkerScan,
     MarkerSpan,
     has_markers,
     parse_markers,
 )
+from essay_writer.model_contract import StripReport, prose_of
+from essay_writer.research.min_sources import (
+    assignment_floor,
+    cap_for_words,
+    load_gather,
+    rate_for_words,
+)
+from essay_writer.research.saved_sources import list_written, load_citation_list
+from essay_writer.research.sources import is_retracted_source, same_source
 from essay_writer.student_voice import prose_for_surface
-from essay_writer.word.docx_primitives import HASH_HEADING, heading_parts
+from essay_writer.word.docx_primitives import (
+    DOCX_OPEN_ERRORS,
+    HASH_HEADING,
+    extract_docx_body,
+    heading_parts,
+    open_docx_safe,
+)
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.user_place import finished_word_copies
 
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 _HEADING_LINE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
@@ -149,14 +171,12 @@ def band_edges(
 def _document_band(essay_id: str) -> dict[str, Any]:
     if not essay_id:
         return {}
-    from essay_writer.brief.assignment_gate import assignment_requirements
 
     band = assignment_requirements(essay_id).get("word_band")
     return dict(band) if isinstance(band, Mapping) else {}
 
 
 def _baseline_path(essay_id: str) -> Path | None:
-    from essay_writer.workspace.user_place import finished_word_copies
 
     try:
         copies = finished_word_copies(essay_id)
@@ -183,8 +203,6 @@ def _known_headings(
             if isinstance(heading, str) and heading.strip():
                 names.add(_key(heading))
     try:
-        from essay_writer.brief.assignment_gate import section_plan_for
-
         plan = section_plan_for(essay_id)
     except (OSError, ValueError):
         return names
@@ -203,11 +221,6 @@ def _read_opened(
     path = _baseline_path(essay_id)
     if path is None:
         return None
-    from essay_writer.word.docx_primitives import (
-        DOCX_OPEN_ERRORS,
-        extract_docx_body,
-        open_docx_safe,
-    )
 
     try:
         document = open_docx_safe(path)
@@ -276,7 +289,6 @@ def _waived_invented_sections(
     """Invented per-section caps the opened Word section already exceeds."""
     if not essay_id or not baseline_sections:
         return []
-    from essay_writer.brief.assignment_gate import section_plan_for
 
     plan = section_plan_for(essay_id)
     if not isinstance(plan, dict):
@@ -502,7 +514,6 @@ def record_from_pack(
 
 
 def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
-    from essay_writer.research.sources import same_source
 
     src_short = str(source.get("short_id") or "").strip()
     ent_short = str(entry.get("short_id") or "").strip()
@@ -600,11 +611,10 @@ def apply_opened_citation_cached(
     hydration: WordHydration | None = None,
 ) -> dict[str, Any]:
     """Run apply_opened_citation once per distinct source locator/fields within a hydration bundle."""
-    from essay_writer.citations.cite_open import apply_opened_citation
 
     active = hydration if hydration is not None else current_word_hydration(essay_id or "")
     if active is None:
-        return dict(apply_opened_citation(dict(source), essay_id))
+        return dict(_cite_open.apply_opened_citation(dict(source), essay_id))
     key = _opened_citation_key(source)
     if key[0]:
         cached = active.opened_citations.get(key)
@@ -612,7 +622,7 @@ def apply_opened_citation_cached(
             merged = dict(source)
             merged.update(cached)
             return merged
-    opened = dict(apply_opened_citation(dict(source), essay_id))
+    opened = dict(_cite_open.apply_opened_citation(dict(source), essay_id))
     if key[0]:
         active.opened_citations[key] = dict(opened)
     return opened
@@ -656,8 +666,6 @@ def resolve_saved_sources(
     elif active is not None and active.saved_entries is not None:
         entries = [dict(entry) for entry in active.saved_entries]
     elif essay_id:
-        from essay_writer.research.saved_sources import list_written, load_citation_list
-
         is_written = (
             active.written
             if active is not None and active.written is not None
@@ -769,8 +777,6 @@ def _resolve_prepare_sources(
         return resolve_saved_sources(essay_id, sources, hydration=active), None
 
     if essay_id:
-        from essay_writer.research.saved_sources import list_written
-
         is_written = (
             active.written
             if active is not None and active.written is not None
@@ -862,12 +868,6 @@ def _minimum_and_maximum(
     minimum_sources: int | None = None,
     maximum_sources: int | None = None,
 ) -> tuple[int | None, int | None]:
-    from essay_writer.research.min_sources import (
-        assignment_floor,
-        cap_for_words,
-        load_gather,
-        rate_for_words,
-    )
 
     floor_info = (
         assignment_floor(essay_id)
@@ -904,8 +904,6 @@ def _minimum_and_maximum(
         )
         has_written_list = False
         if not has_markers_in_record and not has_saved_short and essay_id:
-            from essay_writer.research.saved_sources import list_written
-
             has_written_list = list_written(essay_id)
         if not has_markers_in_record and not has_saved_short and not has_written_list:
             minimum = None
@@ -1100,8 +1098,6 @@ class PreparedDraft:
                 has_valid_cited_authors=False,
                 word_band=word_band,
             )
-
-        from essay_writer.research.sources import is_retracted_source
 
         issues: list[DraftIssue] = []
         distinct_ids: list[str] = []
@@ -1309,8 +1305,6 @@ def prepare_draft(
     elif dup_canon_error is not None:
         render_error = dup_canon_error
 
-    from essay_writer.research.sources import is_retracted_source
-
     cited_ids: list[str] = []
     seen_cited: set[str] = set()
 
@@ -1466,7 +1460,7 @@ def prepare_draft(
                 duplicate_keys=frozen_dups,
                 exclude_citations=exclude_citations,
             )
-            p_words = 0 if kind == "heading" else len(_WORD.findall(rendered))
+            p_words = 0 if kind == "heading" else len(WORD.findall(rendered))
             if kind in {"body", "bullet"}:
                 rendered_body_parts.append(rendered)
                 sec_words += p_words
@@ -1675,7 +1669,6 @@ def draft_word_count(essay_id: str, text: str) -> int | None:
 
 
 def _below_minimum_refusal(counted: int, low: int, high: int) -> dict[str, Any]:
-    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "word-band",
@@ -1712,7 +1705,6 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
 
 def _glued_period_comma(text: str) -> bool:
     """A full stop glued to a comma, except the stop that closes an abbreviation."""
-    from essay_writer.citations.textutil import abbreviation_before
 
     start = 0
     while True:
@@ -1736,7 +1728,6 @@ def _opening_is_bare_verb(text: str) -> bool:
 
 
 def _lowercase_sentence(text: str) -> bool:
-    from essay_writer.citations.textutil import sentences
 
     return any(_opening_is_bare_verb(sentence) for sentence in sentences(text))
 
@@ -1748,8 +1739,6 @@ def _bare_verb_line(text: str) -> bool:
 
 def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
     """Refuse an unreadable first draft."""
-    from essay_writer.model_contract import StripReport
-    from essay_writer.workspace.confirm import refuse
 
     if isinstance(text, StripReport):
         gap = text.subject_gap
@@ -1792,9 +1781,6 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     Evaluates the draft in a single pass through ``prepare_draft`` so citation
     caps and word-band floors share one parse and one requirements lookup.
     """
-    from essay_writer.citations.citation_limits import carry_subject_gap
-    from essay_writer.model_contract import StripReport, prose_of
-    from essay_writer.workspace.confirm import refuse
 
     gap = isinstance(text, StripReport) and text.subject_gap
     text = carry_subject_gap(text, gap)

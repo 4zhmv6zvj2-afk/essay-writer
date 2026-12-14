@@ -31,6 +31,7 @@ from essay_writer.brief.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.cover_spec import cover_residue_line, cover_stored_title
 from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
 from essay_writer.citations.textutil import count_words, is_reference_heading
@@ -48,6 +49,7 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.saved_sources import sources_path
 from essay_writer.student_voice import say
 from essay_writer.word import saved_draft as _saved_draft
+from essay_writer.word import word as _word_mod
 from essay_writer.word.docx_primitives import (
     COVER_WORD_COUNT_RE,
     WORD_TITLE_LIMIT,
@@ -59,11 +61,14 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.docx_primitives import (
     paragraph as add_paragraph,
 )
+from essay_writer.word.draft_length import student_review_text
 from essay_writer.word.draft_record import (
     band_edges,
     evaluate_word_band,
     exclude_citations_from_requirements,
 )
+from essay_writer.word.essay_draft import chat_docx, chat_word_metadata
+from essay_writer.word.gates import unquoted_exact
 from essay_writer.word.reference_gates import clear_review_references
 from essay_writer.word.review_state import (
     TOOL,
@@ -190,7 +195,6 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     """Compare the opened Word text with gathered files already stored. No new look-up."""
     if not text.strip():
         return {"ran": False, "matches": [], "pdfs": [], "unreadable": []}
-    from essay_writer.word.gates import unquoted_exact
 
     gathered: list[str] = []
     pdfs: list[str] = []
@@ -272,7 +276,6 @@ def _draft_does_assignment(record: dict[str, Any], opened_text: str) -> str:
 
 def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any]) -> str:
     """Overall judgement first, then claim checks against opened PDFs."""
-    from essay_writer.brief.basics_opening import basics_pass_lines
 
     record = essay_assignment_gate.read_assignment(essay_id)
     scores, format_line, _question_line = basics_pass_lines(essay_id)
@@ -379,7 +382,6 @@ def student_findings_text(findings: str) -> str:
     line that is only the structural marker are removed. A quoted model name
     stays. The stored note keeps the marker. A house heading is renamed.
     """
-    from essay_writer.word.draft_length import student_review_text
 
     cleaned = student_review_text(findings if isinstance(findings, str) else "")
     kept: list[str] = []
@@ -423,7 +425,6 @@ def write_findings_note(
     project folder under the mounted root is written when that root is
     visible. The chat names the project folder.
     """
-    from essay_writer.word.essay_draft import chat_docx
 
     project = module_code(essay_id)
     place = findings_place(essay_id, documents=documents)
@@ -696,15 +697,12 @@ def _cover_line_shown(folded: str, line: str) -> bool:
     return any(_phrase_in(folded, phrase) for phrase in phrases)
 
 
-_COVER_WORD_COUNT = COVER_WORD_COUNT_RE
-
-
 def _body_for_word_band(text: str) -> str:
     """Opened body for a word-count ask. Cover lines and the reference list stay out."""
     non_empty = [line.strip() for line in text.splitlines() if line.strip()]
     start = 0
     for idx, line in enumerate(non_empty[:10]):
-        if _COVER_WORD_COUNT.match(line):
+        if COVER_WORD_COUNT_RE.match(line):
             start = idx + 1
             break
     kept: list[str] = []
@@ -790,7 +788,7 @@ def _has_cover_title_line(text: str, module_id: str) -> bool:
     """True when the opened cover carries a real title line before Word count: N."""
     non_empty = [line.strip() for line in text.splitlines() if line.strip()]
     wc_idx = next(
-        (idx for idx, line in enumerate(non_empty[:10]) if _COVER_WORD_COUNT.match(line)),
+        (idx for idx, line in enumerate(non_empty[:10]) if COVER_WORD_COUNT_RE.match(line)),
         None,
     )
     if wc_idx is None:
@@ -1257,7 +1255,6 @@ def _write_stage6_first_draft_word(
     findings: str,
     body: dict[str, object],
 ) -> tuple[str, dict[str, object], str] | dict[str, object]:
-    from essay_writer.word.word import write_first_draft_word
 
     saved_draft = _saved_draft.intact_saved_first_draft(essay_id)
     if not isinstance(saved_draft, str) or not saved_draft.strip():
@@ -1266,7 +1263,7 @@ def _write_stage6_first_draft_word(
             "The saved draft is not intact. Ask me to show this step again.",
             next="Save an intact first draft first, then ask me to show this review step again.",
         )
-    written = write_first_draft_word(essay_id)
+    written = _word_mod.write_first_draft_word(essay_id)
     if written.get("wrote") is not True:
         reason = written.get("reason")
         if reason == "already-saved":
@@ -1353,7 +1350,6 @@ def _finalize_review_save_body(
     ready: dict[str, Any],
     body: dict[str, object],
 ) -> dict[str, object]:
-    from essay_writer.word.essay_draft import chat_word_metadata
 
     body["wrote"] = True
     body["stored"] = True

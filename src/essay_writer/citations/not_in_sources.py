@@ -22,6 +22,14 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.citations.textutil import fold_name, span_in_gathered_text
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
+from essay_writer.research.saved_sources import (
+    abstract_lookup_fields,
+    list_written,
+    raw_saved_entries,
+    same_lookup_value,
+    saved_source_id,
+)
+from essay_writer.research.search_state import verified_doi_lookup_field
 from essay_writer.research.sources import (
     ABSTRACT_KEPT,
     BIBLIO_FIELDS,
@@ -31,6 +39,8 @@ from essay_writer.research.sources import (
     LOOKUP_KEPT,
     canonical_doi,
     is_organisation_name,
+    is_retracted_source,
+    mint_source_id,
     split_natural_person,
     structured_authors,
 )
@@ -266,7 +276,6 @@ def _reconcilable_personal_author(claimed: str, remembered: str) -> bool:
 
 def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> str | None:
     """Stored lookup author for a canonical DOI that is verified in the gathered text."""
-    from essay_writer.research.search_state import verified_doi_lookup_field
 
     return verified_doi_lookup_field(essay_id, raw_doi, folded_text, "author")
 
@@ -314,7 +323,6 @@ def gather_source(
                 "reason": f"{label} uses a sample reference list. Those lines were not gathered.",
             }
         ]
-    from essay_writer.research.sources import is_retracted_source
 
     if is_retracted_source(raw):
         return None, [
@@ -447,8 +455,6 @@ def gather_source(
     canon_entry: dict[str, Any] | None = None
     conflicting_id_owner = False
     if essay_id:
-        from essay_writer.research.saved_sources import list_written, raw_saved_entries
-
         written_list = list_written(essay_id)
         if written_list:
             folded_loc = locator_key.casefold()
@@ -487,7 +493,6 @@ def gather_source(
     bv_folded = _norm_bv_text(text)
     collapsed_author_text = _fold_for_author_match(text)
     field_sources: dict[str, str] = {}
-    from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
     remembered_lookup = lookup_kept(essay_id, locator)
@@ -700,8 +705,6 @@ def gather_source(
         kept["field_sources"] = field_sources
     if issues:
         return None, issues
-    from essay_writer.research.saved_sources import saved_source_id
-    from essay_writer.research.sources import mint_source_id
 
     saved = saved_source_id(essay_id, kept["locator"])
     if saved:

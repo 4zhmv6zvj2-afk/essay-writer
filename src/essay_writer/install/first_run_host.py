@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sysconfig
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -22,7 +23,6 @@ from essay_writer.workspace.durable import replace_text
 
 def _writer_script_candidates() -> list[Path]:
     """Places pip may have written the essay-writer script."""
-    import sysconfig
 
     found: list[Path] = []
     for scheme in ("posix_user", "nt_user", None):

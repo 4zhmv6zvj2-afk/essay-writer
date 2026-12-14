@@ -37,6 +37,9 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any, Literal
 
+from essay_writer.diagnostics.incident import note
+from essay_writer.workspace import setup_store
+
 HTTP_SCHEMES = frozenset({"http", "https"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_REDIRECTS = 3
@@ -176,14 +179,9 @@ def _trusted_networks() -> tuple[ipaddress.IPv4Network, ...]:
     raw = os.environ.get(TRUSTED_EGRESS_ENV, "").strip()
     if not raw:
         try:
-            from essay_writer.workspace import setup_store
-        except ImportError:
+            raw = (setup_store.read_setup_secret(TRUSTED_EGRESS_ENV) or "").strip()
+        except Exception:  # noqa: BLE001 - a missing setting is not fatal
             raw = ""
-        else:
-            try:
-                raw = (setup_store.read_setup_secret(TRUSTED_EGRESS_ENV) or "").strip()
-            except Exception:  # noqa: BLE001 - a missing setting is not fatal
-                raw = ""
     if not raw:
         return ()
     networks: list[ipaddress.IPv4Network] = []
@@ -257,7 +255,6 @@ def _public_address(
 
 
 def _note_read(code: str, *, disposition: str) -> None:
-    from essay_writer.diagnostics.incident import note
 
     severity = "info" if disposition == "retry" else "warn"
     note(code, severity=severity, disposition=disposition, tool="read", step="fetch")

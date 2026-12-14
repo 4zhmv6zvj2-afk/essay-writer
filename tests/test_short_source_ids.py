@@ -545,7 +545,7 @@ def test_the_okavango_list_stays_without_authors(workspace) -> None:
 
 def test_the_issue_count_rule_has_one_helper() -> None:
     """The issue count is read by the one helper ``sources`` already ships, and not a second copy."""
-    assert saved_sources._issued_count is sources._issued_count
+    assert saved_sources.issued_count is sources.issued_count
     assert not hasattr(saved_sources, "_issued")
     assert not hasattr(saved_sources, "_previous_entry")
 

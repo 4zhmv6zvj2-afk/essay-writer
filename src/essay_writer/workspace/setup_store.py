@@ -23,20 +23,6 @@ SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
 _SETUP_LOCK = ".setup.lock"
 
 
-def _is_roam_root(path: Path) -> bool:
-    try:
-        resolved = path.expanduser().resolve()
-    except OSError:
-        resolved = Path(path.expanduser())
-    home = Path.home().resolve()
-    if resolved == home or resolved == (home / "Documents").resolve():
-        return True
-    if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
-        return True
-    parts = resolved.parts
-    return len(parts) == 3 and parts[1] == "Volumes"
-
-
 def secrets_path(record_path: Path) -> Path:
     return record_path.parent / "setup.secrets.json"
 
@@ -319,7 +305,7 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         return False
     if (
         _durable.repo_save_refused(resolved / "setup.secrets.json")
-        or _is_roam_root(resolved)
+        or _paths.is_roam_root(resolved)
         or _paths.refuse_internal_volume(resolved)
     ):
         return False

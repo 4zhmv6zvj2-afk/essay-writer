@@ -6,10 +6,7 @@ folder in that same step. That note is not a second student file.
 
 from __future__ import annotations
 
-import os
 import re
-import stat
-from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.brief_io import module_brief_text
@@ -22,6 +19,7 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.workspace.durable import read_json, replace_text, write_json
 from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import DamagedState
 
 _GLOSSARY = re.compile(r"\b(means|stands for|short for|that is)\b", re.IGNORECASE)
 _LOCATOR = re.compile(r"\b(available at|doi:|pp?\.\s*\d+)\b", re.IGNORECASE)
@@ -33,15 +31,10 @@ _VAGUE = re.compile(
     r"\b(?:many|some|various|several|often|generally|broadly|overall|others|significant|important)\b",
     re.IGNORECASE,
 )
-_COVER_META = re.compile(
-    r"^(?:word count|module|sequence|programme|program|student|registration|date)\s*:",
-    re.IGNORECASE,
-)
 _BRIEF_QUESTION = re.compile(
     r"^(?:assignment\s+question|question|prompt|task)\s*:\s*(.+)$",
     re.IGNORECASE,
 )
-_REFERENCE_HEADINGS = frozenset({"references", "bibliography", "reference list", "works cited"})
 _FINDING_SKIP = re.compile(
     r"^(?:overall judgement|verdict|pass|fail|summary|north star|claim checks|checks pass|"
     r"what the mark scheme scores|how to score high|top band|independent review|stage \d+|"
@@ -298,44 +291,6 @@ def note_edits(
     }
 
 
-def _read_bounded_markdown(path: Path, max_bytes: int = MAX_DOCX_TEXT_CHARS) -> str:
-    """Read a regular non-symlink UTF-8 markdown file within a strict byte limit."""
-    if path.is_symlink():
-        return ""
-    flags = os.O_RDONLY
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return ""
-    chunks: list[bytes] = []
-    total = 0
-    limit = max_bytes + 1
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
-            return ""
-        while total < limit:
-            chunk = os.read(fd, min(65536, limit - total))
-            if not chunk:
-                break
-            total += len(chunk)
-            chunks.append(chunk)
-    except OSError:
-        return ""
-    finally:
-        os.close(fd)
-    if total > max_bytes:
-        return ""
-    try:
-        return b"".join(chunks).decode("utf-8")
-    except UnicodeDecodeError:
-        return ""
-
-
 def draft_text(essay_id: str) -> str:
     """Text of the saved draft Word file, or first-draft.md when no Word file exists."""
     from essay_writer.word.saved_draft import saved_draft_text
@@ -385,7 +340,6 @@ def _brief_question(essay_id: str) -> str:
 def _stage6_note(essay_id: str) -> str:
     """Extract one concrete Stage 6 finding or review note, when present."""
     from essay_writer.word.review_state import eqr_record
-    from essay_writer.workspace.state import DamagedState
 
     try:
         rec6 = eqr_record(essay_id, "6")

@@ -25,6 +25,7 @@ from typing import Any, BinaryIO
 
 from essay_writer.diagnostics import redaction
 from essay_writer.install import first_run_host, first_run_mac, host_env
+from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import (
     RESIDUALS,
     Enable,
@@ -733,14 +734,13 @@ def ensure_grok(
     the report says grok-install-needs-consent. With consent and no pin it
     says grok-install-needs-hash and reports the downloaded file's hash.
     """
-    from essay_writer.install.setup import grokbuild_binary, grokbuild_version, unified_grok_2
 
-    binary = grokbuild_binary()
+    binary = _setup.grokbuild_binary()
     if binary:
-        version = grokbuild_version(binary)
+        version = _setup.grokbuild_version(binary)
         if not version:
             reason: str | None = "grok-version-missing"
-        elif not unified_grok_2(version):
+        elif not _setup.unified_grok_2(version):
             reason = GROK_VERSION_NOT_UNIFIED
         else:
             reason = None
@@ -793,8 +793,8 @@ def ensure_grok(
         report = _run_grok_installer(expected_sha256)
     if not isinstance(report, dict):
         report = {"returncode": 1}
-    binary = grokbuild_binary()
-    version = grokbuild_version(binary) if binary else None
+    binary = _setup.grokbuild_binary()
+    version = _setup.grokbuild_version(binary) if binary else None
     installer_reason = report.get("reason")
     if not binary:
         if installer_reason in {GROK_INSTALL_NEEDS_HASH, GROK_INSTALL_HASH_MISMATCH}:
@@ -803,7 +803,7 @@ def ensure_grok(
             reason = "grok-cli-missing"
     elif not version:
         reason = "grok-version-missing"
-    elif not unified_grok_2(version):
+    elif not _setup.unified_grok_2(version):
         reason = GROK_VERSION_NOT_UNIFIED
     elif report.get("returncode") != 0:
         reason = "grok-install-failed"

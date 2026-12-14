@@ -34,11 +34,14 @@ from typing import Annotated, Any, NamedTuple
 
 from pydantic import Field
 
+from essay_writer.brief import assignment_gate as _assignment_gate
+from essay_writer.brief import basics_opening as _basics_opening
 from essay_writer.brief.assignment_gate import (
     assignment_silence_gaps,
     north_star_gate,
     opening_card_lines,
     stage_contract_refusal,
+    store_brief_answer,
 )
 from essay_writer.brief.basics_opening import (
     BasicsOpening,
@@ -71,6 +74,7 @@ from essay_writer.specialists.grok_bot import (
     press_confirm_stage,
     typed_save_word,
 )
+from essay_writer.stages import stage_launch as _stage_launch
 from essay_writer.stages import stage_state
 from essay_writer.stages.follow_up import answer_encourage, attach_plan_encourage, student_facts
 from essay_writer.stages.late_chain import (
@@ -148,6 +152,8 @@ from essay_writer.stages.stage_state import (
 )
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
+from essay_writer.word import essay_draft as _essay_draft
+from essay_writer.word import review_state as _review_state
 from essay_writer.word.draft_from_review import stage5_draft_blockers
 from essay_writer.word.draft_record import finish_first_draft, first_draft_unreadable
 from essay_writer.word.essay_draft import (
@@ -612,8 +618,6 @@ def _pre_confirm_gate(
         and not minting
         and (args.formatAnswer is not None or args.questionAnswer is not None)
     ):
-        from essay_writer.brief.assignment_gate import store_brief_answer
-
         outcome = store_brief_answer(essay_id, args.formatAnswer, args.questionAnswer)
         if isinstance(outcome, dict):
             return outcome
@@ -766,10 +770,9 @@ def _guidance_pieces(
     ``lines`` is the opening this build already loaded. A call without them
     loads once for that ask.
     """
-    from essay_writer.brief.basics_opening import read_basics_opening
 
     if lines is None:
-        lines = read_basics_opening(essay_id).lines
+        lines = _basics_opening.read_basics_opening(essay_id).lines
     scores, format_line, question_line = lines
     blocks = [
         "\n".join((scores, format_line, question_line)),
@@ -853,9 +856,8 @@ def _prepare_stage_text(
     The returned opening is the one brief read for this build. Stage 5 returns
     none because that stage does not read the brief here.
     """
-    from essay_writer.brief.basics_opening import maybe_seed_basics_on_draft
 
-    text, basics_seeded, opening = maybe_seed_basics_on_draft(
+    text, basics_seeded, opening = _basics_opening.maybe_seed_basics_on_draft(
         args.essay_id,
         args.stage,
         args.step,
@@ -1132,11 +1134,10 @@ def _finish_stage5_text(
     if finished_draft.get("ready") is True:
         written = finished_draft.get("text")
         return written if isinstance(written, str) else text
-    from essay_writer.brief.assignment_gate import read_assignment
 
     named = [
         name
-        for name in (read_assignment(essay_id).get("named_entries") or [])
+        for name in (_assignment_gate.read_assignment(essay_id).get("named_entries") or [])
         if isinstance(name, str) and name.strip()
     ]
     block = finished_draft.get("block")
@@ -1221,9 +1222,7 @@ def _apply_stage_body_extensions(
                 writer_clears_left=writer_clears_left(),
             )
     if stage == "10" and step == SAVE:
-        from essay_writer.word.review_state import final_review
-
-        eqr_blocked, verdict = final_review(essay_id)
+        eqr_blocked, verdict = _review_state.final_review(essay_id)
         if eqr_blocked:
             return refuse(
                 "eqr",
@@ -1234,9 +1233,7 @@ def _apply_stage_body_extensions(
             )
     real_bib = True
     if stage == "critical-review":
-        from essay_writer.word.essay_draft import reconcile_before_4b
-
-        real_bib, check = real_4a_bibliography(essay_id), reconcile_before_4b(essay_id)
+        real_bib, check = real_4a_bibliography(essay_id), _essay_draft.reconcile_before_4b(essay_id)
         body["download_check"] = check
     return answers, edited, web_check, real_bib
 
@@ -1553,9 +1550,8 @@ def _deliver_annotated_bibliography(
             code="papers",
             reason=pending,
         )
-    from essay_writer.word.essay_draft import deliver_bibliography
 
-    delivery = deliver_bibliography(essay_id)
+    delivery = _essay_draft.deliver_bibliography(essay_id)
     if delivery is None:
         return _reoffer_confirm(
             essay_id,
@@ -1964,7 +1960,6 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
     """
     if stage not in _MID_RUN_STAGES:
         return
-    from essay_writer.stages.stage_launch import start_stage_mid
 
     if stage == "critical-review":
         action = four_b_action(essay_id)
@@ -1973,7 +1968,7 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
             return
         if action == "research":
             body["roll_forward_4b"] = "research"
-    started = start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
+    started = _stage_launch.start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
     if stage == "annotated-bibliography":
         host = body.get("mid_office_launch")
         if isinstance(host, dict):
@@ -2048,10 +2043,9 @@ def _collect_stage_misses(
             blocked_contract["stage"] = stage
             blocked_contract["step"] = step
             add(blocked_contract)
-    from essay_writer.brief.basics_opening import basics_pass_block
 
     def take_basics_refusal() -> None:
-        blocked_pass = basics_pass_block(essay_id, text)
+        blocked_pass = _basics_opening.basics_pass_block(essay_id, text)
         if not blocked_pass:
             return
         blocked_pass["stage"] = stage
@@ -2629,62 +2623,6 @@ def _mint_stage_allowed(pointer: Pointer, stage: str) -> bool:
     if current not in STAGE_ORDER:
         return False
     return next_stage(current) == stage
-
-
-def _hold_confirm(
-    essay_id: str,
-    stage: str,
-    genre: str | None,
-    pointer: Pointer,
-    card_digest: str | None,
-    opened: dict[str, Any] | None,
-    following: str,
-) -> dict[str, object]:
-    """The next card was not assigned. The progress record and the waiting card stay."""
-    reason = "The next Confirm card was not returned. This step was not saved."
-    code = "card"
-    if isinstance(opened, dict):
-        if isinstance(opened.get("reason"), str) and opened["reason"].strip():
-            reason = f"{opened['reason'].strip()} This step was not saved."
-        if isinstance(opened.get("refused"), str) and opened["refused"].strip():
-            code = opened["refused"].strip()
-    held = _reoffer_confirm(
-        essay_id,
-        stage,
-        genre,
-        pointer,
-        card_digest,
-        code=code,
-        reason=reason,
-    )
-    held["next_card_stage"] = following
-    held["advanced"] = False
-    held["stored"] = False
-    return held
-
-
-def _attach_minted_card(
-    body: dict[str, object],
-    opened: dict[str, object],
-    fields: dict[str, object],
-) -> dict[str, object]:
-    """Put the already-minted next card on a confirm that has been stored."""
-    body["repost"] = False
-    body["card"] = fields["card"]
-    body["cardAction"] = fields["cardAction"]
-    body["previewFingerprint"] = fields["previewFingerprint"]
-    chain = body.get("next_run") or body.get("blocked") or body.get("final_word")
-    nxt = opened.get("next")
-    if not chain and isinstance(nxt, str) and nxt.strip():
-        write_stage_next(body, nxt)
-    if "status" not in body:
-        status = opened.get("status")
-        if isinstance(status, list) and any(isinstance(line, str) and line for line in status):
-            body["status"] = [line for line in status if isinstance(line, str) and line]
-    questions = opened.get("questions")
-    if isinstance(questions, list) and questions:
-        body["questions"] = questions
-    return body
 
 
 def _mark_explicit_end(body: dict[str, object]) -> dict[str, object]:

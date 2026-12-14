@@ -12,10 +12,19 @@ import json
 import re
 from typing import Any
 
+from essay_writer.brief.assignment_gate import mark_scheme_text
+from essay_writer.brief.brief_checks import stated_word_totals, word_total_clash
+from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.citations.not_in_sources import gather_source
+from essay_writer.citations.textutil import word_band_from_brief_text
+from essay_writer.diagnostics import redaction as debug_log
+from essay_writer.model_contract import SEARCH_OPERATOR_RE
 from essay_writer.research.saved_sources import NO_PAPERS as NO_PAPERS
 from essay_writer.research.saved_sources import UNFINISHED as UNFINISHED
 from essay_writer.research.saved_sources import draft_block_reason
+from essay_writer.research.search_state import load_gather_record
 from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
+from essay_writer.workspace.paths import module_code, uploads_dir
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
@@ -66,7 +75,6 @@ _PART_SUBJECT = re.compile(
     r"references?|bibliography|appendix|appendices|contents|title page|cover page)\b"
 )
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
-_OPERATOR = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
 _UPLOAD_HEAD = re.compile(
     r"^(?P<author>.+?)\s+\((?P<year>1[0-9]{3}|20[0-9]{2})\)\s+"
     r"['\"]?(?P<title>.+?)['\"]?\.?\s*$"
@@ -88,7 +96,7 @@ def accept_smaller_questions(question: str, reply: Any = None) -> list[str]:
     seen = {_norm(confirmed)}
     for item in _reply_strings(reply):
         text = " ".join(item.split())
-        if not text or _OPERATOR.search(text):
+        if not text or SEARCH_OPERATOR_RE.search(text):
             continue
         key = _norm(text)
         if not key or key in seen:
@@ -102,10 +110,6 @@ def accept_smaller_questions(question: str, reply: Any = None) -> list[str]:
 
 def assignment_floor(essay_id: str) -> dict[str, Any]:
     """The stored floor for this sequence. A stated count wins over the word rate."""
-    from essay_writer.brief.assignment_gate import mark_scheme_text
-    from essay_writer.brief.brief_checks import stated_word_totals, word_total_clash
-    from essay_writer.brief.brief_io import module_brief_text
-    from essay_writer.citations.textutil import word_band_from_brief_text
 
     scheme = mark_scheme_text(essay_id)
     brief = module_brief_text(essay_id)
@@ -144,7 +148,6 @@ def is_gap(record: dict[str, Any]) -> bool:
 
 def countable_upload(essay_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     """A student file that would be kept and can be cited. The brief is not one."""
-    from essay_writer.citations.not_in_sources import gather_source
 
     if not isinstance(raw, dict):
         return None
@@ -167,7 +170,6 @@ _MAX_UPLOAD_HEADER_BYTES = 8192
 
 def saved_upload_records(essay_id: str) -> list[dict[str, Any]]:
     """Upload files whose own first line already names the author, year, and title."""
-    from essay_writer.workspace.paths import module_code, uploads_dir
 
     folder = uploads_dir(essay_id)
     if not folder.is_dir():
@@ -326,7 +328,6 @@ def exhaustion_sentence(essay_id: str) -> str:
 
 def load_gather(essay_id: str) -> dict[str, Any] | None:
     """The gather record on the saved source card. None when the card has none."""
-    from essay_writer.research.search_state import load_gather_record
 
     return load_gather_record(essay_id)
 
@@ -633,7 +634,6 @@ def _all_empty(questions: list[dict[str, Any]]) -> bool:
 
 
 def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
-    from essay_writer.diagnostics import redaction as debug_log
 
     lines: list[str] = []
     for item in questions:

@@ -11,7 +11,7 @@ from essay_writer.citations.cite_open import (
     printed_pages_for,
 )
 from essay_writer.citations.harvard import format_reference
-from essay_writer.citations.textutil import bare_surname, family_name, span_in_gathered_text
+from essay_writer.citations.textutil import WORD, bare_surname, family_name, span_in_gathered_text
 
 JOURNAL_SHAPE = (
     "Surname, Initial. (Year) 'Article title', Journal Title, "
@@ -41,7 +41,6 @@ ANNOTATION_FORMAT = " ".join(ANNOTATION_PARTS)
 
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 _PAGE = re.compile(r"\bpp?\.\s*([0-9]+(?:\s*[-–—]\s*[0-9]+)?)")
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 _INITIAL = re.compile(r"\b([A-Z])\.")
 _ABBREV = re.compile(r"\b(?:pp|p|vol|no|fig|Dr|Mr|Ms|Prof)\.", re.IGNORECASE)
 _ET_AL = re.compile(r"\bet al\.", re.IGNORECASE)
@@ -82,7 +81,7 @@ def _full_sentences(text: str) -> list[str]:
     found: list[str] = []
     for match in re.finditer(r"[^.!?]+[.!?]", protected):
         raw = match.group(0).replace("\x00", ".").strip()
-        if len(_WORD.findall(raw)) >= 4:
+        if len(WORD.findall(raw)) >= 4:
             found.append(raw)
     return found
 
@@ -146,7 +145,7 @@ def _cite_only(text: str, source: dict[str, Any], line: str) -> bool:
         and year in text
     ):
         bare = re.sub(r"['’]", " ", _drop_in_text(text, source))
-        return len(_WORD.findall(bare)) < 4
+        return len(WORD.findall(bare)) < 4
     return False
 
 

@@ -15,9 +15,12 @@ Quoted text is not cut.
 from __future__ import annotations
 
 import re
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
+from essay_writer.citations.citation_limits import cited_pairs
+from essay_writer.citations.textutil import sentences as split_sentences
+from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
 
@@ -69,7 +72,6 @@ def remember_limit(essay_id: str, limit: int) -> None:
     current = limit_for(essay_id)
     if current is not None and current <= limit:
         return
-    from datetime import datetime
 
     asked_at = datetime.now(UTC).replace(microsecond=0).isoformat()
     write_json(
@@ -93,8 +95,6 @@ def parse_limit(text: str | None) -> int | None:
 
 
 def _pairs(sentence: str) -> list[str]:
-    from essay_writer.citations.citation_limits import cited_pairs
-    from essay_writer.citations.writer_markers import marker_ids
 
     ids = marker_ids(sentence)
     if ids:
@@ -128,7 +128,6 @@ def shorten(text: str, limit: int = DEFAULT_LIMIT) -> tuple[str, dict[str, Any]]
     written = 0
     kept_count = 0
     paragraphs: list[str] = []
-    from essay_writer.citations.textutil import sentences as split_sentences
 
     for paragraph in text.split("\n"):
         if not paragraph.strip() or _HEADING.match(paragraph):

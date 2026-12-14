@@ -807,3 +807,21 @@ def locator_target(essay_id: str, locator: str) -> tuple[str, Path | None]:
     if parts[2] in {"state.json"}:
         raise ValueError("that file is not a source")
     return "brief", confine(essay_dir(essay_id), parts[2])
+
+
+def is_roam_root(path: Path) -> bool:
+    """True for home, whole Documents, a volume, or the Volumes folder.
+
+    A file inside those trees is not a roam root. Searching the tree is.
+    """
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        resolved = Path(path.expanduser())
+    home = Path.home().resolve()
+    if resolved == home or resolved == (home / "Documents").resolve():
+        return True
+    if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
+        return True
+    parts = resolved.parts
+    return len(parts) == 3 and parts[1] == "Volumes"

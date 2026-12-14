@@ -19,6 +19,7 @@ from essay_writer.citations.not_in_sources import (
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
+from essay_writer.research.search_state import verified_doi_lookup_field
 from essay_writer.research.sources import canonical_doi
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import ship_4a, ship_4b
@@ -133,7 +134,6 @@ def _reconcilable_title(claimed: str, remembered: str) -> bool:
 
 def _doi_lookup_title(essay_id: str, raw_doi: str | None, locator: str) -> str | None:
     """Stored lookup title for a canonical DOI verified in the gathered file text."""
-    from essay_writer.research.search_state import verified_doi_lookup_field
 
     try:
         _kind, path = locator_target(essay_id, locator)

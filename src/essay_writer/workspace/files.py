@@ -15,6 +15,9 @@ from essay_writer.citations.cite_open import (
     cached_pdf_text_path,
     read_gathered_text,
 )
+from essay_writer.citations.textutil import decode_stored_text
+from essay_writer.research.databases import database_view
+from essay_writer.research.saved_sources import writer_sources_lines
 from essay_writer.workspace.confirm import guard_write_door, refuse
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
@@ -768,7 +771,6 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
         if path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST:
             if path.stat().st_size > _SEQUENCE_READ_MAX_BYTES:
                 raise ValueError(f"{path.name} exceeds the maximum readable file size.")
-            from essay_writer.citations.textutil import decode_stored_text
 
             text = decode_stored_text(path.read_bytes())
         else:
@@ -845,8 +847,6 @@ def essay_originals(
                 "read_only": True,
                 "sequence_files": _sequence_files(essay_id),
             }
-        from essay_writer.research.databases import database_view
-        from essay_writer.research.saved_sources import writer_sources_lines
 
         upload_folder = uploads_dir(essay_id)
         uploads = _files(upload_folder)
@@ -922,8 +922,6 @@ def essay_originals(
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
     try:
-        from essay_writer.workspace.known_paths import research_file
-
         if research_file(essay_id, str(path)) is None:
             return refuse(
                 "invented",

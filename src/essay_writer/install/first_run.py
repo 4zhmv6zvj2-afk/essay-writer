@@ -13,6 +13,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from essay_writer.diagnostics.operator_event import (
+    handoff_outcome,
+    handoff_refuse_reason,
+    note_cli_handoff,
+)
 from essay_writer.install import (
     antigravity_plugin,
     first_run_host,
@@ -60,6 +65,7 @@ from essay_writer.install.first_run_mac import (
     choose_mac_handoff,
     copy_deliverable_to_mac,
     ensure_sequence_mac_folder,
+    essay_id_from_deliverable_path,
     friend_mac_home,
     mac_deliverables_dir,
     mac_deliverables_record,
@@ -251,12 +257,6 @@ def _parse(args: list[str]) -> dict[str, Any]:
 
 def _record_copy_handoff(copy_path: str | None, result: dict[str, Any]) -> None:
     """One ml-events row for --copy-to-mac. The stream stays off when debug is off."""
-    from essay_writer.diagnostics.operator_event import (
-        handoff_outcome,
-        handoff_refuse_reason,
-        note_cli_handoff,
-    )
-    from essay_writer.install.first_run_mac import essay_id_from_deliverable_path
 
     payload = result if isinstance(result, dict) else None
     essay_id = payload.get("essay_id") if isinstance(payload, dict) else None

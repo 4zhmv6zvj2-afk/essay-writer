@@ -31,6 +31,7 @@ from essay_writer.diagnostics.health import health_read
 from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.research import safe_url
+from essay_writer.workspace.durable import try_flock_nonblocking, unlock_fd
 
 REPO = "4zhmv6zvj2-afk/essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -410,11 +411,9 @@ def _acquire_update_lock(handle: BinaryIO) -> None:
         except OSError:
             raise UpdateError("another update is already running") from None
         return
-    import fcntl
-
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        try_flock_nonblocking(handle.fileno())
+    except (OSError, RuntimeError):
         raise UpdateError("another update is already running") from None
 
 
@@ -428,11 +427,9 @@ def _release_update_lock(handle: BinaryIO) -> None:
         except OSError:
             pass
         return
-    import fcntl
-
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except OSError:
+        unlock_fd(handle.fileno())
+    except (OSError, RuntimeError):
         pass
 
 

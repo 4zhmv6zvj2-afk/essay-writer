@@ -27,6 +27,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from essay_writer.specialists.grok_bot import (
+    accept_card_pick,
+    delete_confirm_card,
+    sequence_delete_speech,
+)
+from essay_writer.stages import stage_state as _stage_state
+from essay_writer.stages.next_step import saved_next
+from essay_writer.stages.stage_llm import STAGE_TITLES, brief_genre, stage_title, tracking_file
+from essay_writer.stages.stage_state import (
+    DAMAGED_COMMIT,
+    DamagedStageCommit,
+    init_cloned_sequence_pointer,
+    read_valid_pointer,
+    rebind_cloned_confirms,
+    snapshot_inherited_locks,
+)
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say, speak
 from essay_writer.word.docx_primitives import (
@@ -35,6 +51,8 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.docx_primitives import (
     rewrite_docx_token,
 )
+from essay_writer.word.review_state import eqr_verdict, essay_record_fingerprint
+from essay_writer.word.saved_draft import load_draft_json
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -337,7 +355,6 @@ def _brief_continue_title(module: str) -> str:
 
 def _continue_title(module: str, saved: int, state: dict[str, Any]) -> str:
     """Stored title from sequence draft.json, state.json, or module brief."""
-    from essay_writer.word.saved_draft import load_draft_json
 
     draft_obj = load_draft_json(folder=sequence_dir(module, saved), max_bytes=_MAX_DRAFT_JSON_BYTES)
     if isinstance(draft_obj, dict):
@@ -372,11 +389,6 @@ def _continue_title(module: str, saved: int, state: dict[str, Any]) -> str:
 
 def _continue_writing_stage(module: str, saved: int, saved_id: str) -> tuple[str, str] | None:
     """Read current writing stage and human-readable label from tracking/stage.json."""
-    from essay_writer.stages.stage_llm import STAGE_TITLES, brief_genre, stage_title
-    from essay_writer.stages.stage_state import (
-        DamagedStageCommit,
-        read_valid_pointer,
-    )
 
     try:
         data = read_valid_pointer(saved_id)
@@ -1276,8 +1288,6 @@ def _build_delete_body(
         "deleted_local": False,
     }
     if one_sequence is not None:
-        from essay_writer.specialists.grok_bot import sequence_delete_speech
-
         body["scope"] = "sequence"
         body["version"] = snapshot["versions"][0]
         body["next"] = sequence_delete_speech(body["version"], computer=chosen == WHERE_BOTH)
@@ -1321,7 +1331,6 @@ def _preview_delete_reply(
 ) -> dict[str, Any]:
     """Save the delete draft, attach the Confirm card, and return the preview reply."""
     body["digest"] = save_draft(module, DELETE, payload, fingerprint, root=draft_root)
-    from essay_writer.specialists.grok_bot import delete_confirm_card
 
     body["card"] = delete_confirm_card(
         module,
@@ -1346,7 +1355,6 @@ def _verify_delete_confirm(
     if ready.get("ok") is False:
         ready["step"] = SAVE
         return ready
-    from essay_writer.specialists.grok_bot import accept_card_pick
 
     blocked_card = accept_card_pick(card_action)
     if blocked_card:
@@ -1771,7 +1779,6 @@ def _prepare_cloned_state(
 
 
 def _snapshot_carried_notes(folder: Path, start_stage: str) -> dict[str, str]:
-    from essay_writer.stages.stage_llm import tracking_file
 
     start_idx = STAGE_ORDER.index(start_stage)
     notes: dict[str, str] = {}
@@ -1812,7 +1819,6 @@ def _extract_carried_eqr(
     parent_stage9_word_sha: str,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Build carried-forward review records without weakening Stage 6 or Stage 9/10 gates."""
-    from essay_writer.word.review_state import essay_record_fingerprint
 
     carried: dict[str, Any] = {}
     review_drafts: dict[str, str] = {}
@@ -1890,13 +1896,6 @@ def clone_sequence(
     kb1_staging = kb1_target.with_name(f".{child}.partial")
     published = False
     kb1_published = False
-    from essay_writer.stages.stage_state import (
-        DamagedStageCommit,
-        init_cloned_sequence_pointer,
-        rebind_cloned_confirms,
-        snapshot_inherited_locks,
-        stage_lock,
-    )
 
     try:
         _discard_tree(staging)
@@ -1910,8 +1909,6 @@ def clone_sequence(
         if start_stage != "1":
             start_idx = STAGE_ORDER.index(start_stage)
             if start_idx >= STAGE_ORDER.index("7"):
-                from essay_writer.word.review_state import eqr_verdict
-
                 parent_stage6_passed = eqr_verdict(old, "6") == "PASS"
             if start_stage == "10":
                 ready9, word_sha9 = parent_stage9_carry_ready(old, source)
@@ -1923,7 +1920,7 @@ def clone_sequence(
                 parent_stage9_word_sha = word_sha9
 
         if source.is_dir():
-            with stage_lock(old), state_lock(old):
+            with _stage_state.stage_lock(old), state_lock(old):
                 load_state(old)
                 shutil.copytree(
                     source,
@@ -2083,8 +2080,6 @@ def essay_sequence_new(
             next="Start from Step 1.",
         )
     if parent_id is not None and resolved_start_stage not in available_stages:
-        from essay_writer.stages.stage_llm import brief_genre, stage_title
-
         genre = brief_genre(parent_id)
         target_label = stage_title(resolved_start_stage, genre)
         rec_label = stage_title(recommended_stage, genre)
@@ -2144,8 +2139,6 @@ def essay_sequence_new(
                 f"This starts {child_id}. Say yes and I will create it. Nothing is written until then."
             )
         elif resolved_start_stage != "1":
-            from essay_writer.stages.stage_llm import brief_genre, stage_title
-
             label = stage_title(resolved_start_stage, brief_genre(parent_id))
             body["next"] = say(
                 f"This copies {parent_id} and starts {child_id} at {label}. "
@@ -2179,8 +2172,6 @@ def essay_sequence_new(
     if parent_number is None:
         save_state(child_id, empty_sequence_state(module, child, parent=None, reason="new"))
     else:
-        from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit
-
         try:
             clone_sequence(
                 module,
@@ -2244,9 +2235,6 @@ def essay_sequence_new(
         if isinstance(nxt, str) and nxt.strip():
             body["next"] = nxt
     else:
-        from essay_writer.stages.next_step import saved_next
-        from essay_writer.stages.stage_llm import brief_genre, stage_title
-
         body["next"] = saved_next(
             resolved_start_stage,
             stage_title(resolved_start_stage, brief_genre(child_id)),

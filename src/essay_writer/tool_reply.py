@@ -21,7 +21,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
+from essay_writer.diagnostics.build_status import reply_status, take_idle
+from essay_writer.diagnostics.debug_log import note_call
+from essay_writer.diagnostics.incident import call_frame, note, note_exception
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.stages.follow_up import append_encourage_speech
 from essay_writer.stages.next_step import (
     confirm_in_speech,
     may_speak_confirm,
@@ -35,6 +39,7 @@ from essay_writer.stages.next_step import (
 from essay_writer.student_voice import say, speak
 from essay_writer.workspace.durable import RepoSaveRefused, replace_text
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, workspace_root
+from essay_writer.workspace.projects import parse_sequence_id, sequence_id
 from essay_writer.workspace.state import refusal_for_damage
 
 ToolMode = Literal["writer", "reviewer"]
@@ -227,7 +232,6 @@ def ensure_refusal_next(body: dict[str, Any]) -> dict[str, Any]:
 
 def standing_heading_label(value: object, module: str | None = None) -> str | None:
     """Sequence id alone. A module prefix is dropped when the id already starts with it."""
-    from essay_writer.workspace.projects import parse_sequence_id, sequence_id
 
     if not isinstance(value, str):
         return None
@@ -364,7 +368,6 @@ def shape_student_reply(
             if not allow_confirm and confirm_in_speech(value):
                 continue
             body[key] = sanitize_progress_line(value, allow_confirm=allow_confirm, stage=stage)
-    from essay_writer.stages.follow_up import append_encourage_speech
 
     return append_encourage_speech(body)
 
@@ -376,7 +379,6 @@ def shape_writer_reply(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Shape a writer-seat tool reply: speak, status/idle, progress, curtain, refusal next, heading."""
-    from essay_writer.diagnostics.build_status import reply_status, take_idle
 
     spoken = speak(body)
     mid_started = spoken.get("mid_started") is True
@@ -435,8 +437,6 @@ def invoke_tool(
     attach_image: bool = False,
 ) -> Any:
     """Invoke one tool handler with tracing, damage-refusal, and mode-appropriate reply shaping."""
-    from essay_writer.diagnostics.debug_log import note_call
-    from essay_writer.diagnostics.incident import call_frame, note, note_exception
 
     with call_frame(name, arguments):
         try:

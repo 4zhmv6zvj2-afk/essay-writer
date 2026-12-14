@@ -17,46 +17,42 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.citations.textutil import fold_name
-from essay_writer.research.sources import stable_source_id
+from essay_writer.brief.assignment_gate import (
+    confirmed_question,
+    question_gap_line,
+    read_assignment,
+)
+from essay_writer.citations.cite_open import source_by_short_id
+from essay_writer.citations.textutil import COMMON_STOPWORDS, fold_name
+from essay_writer.citations.writer_markers import marker_ids
+from essay_writer.research.min_sources import assignment_floor, cap_for_words
+from essay_writer.research.sources import stable_source_id, token_overlap
+from essay_writer.stages.next_step import saved_next
+from essay_writer.stages.stage_llm import brief_genre, stage_title
+from essay_writer.stages.stage_state import saved_note_look
+from essay_writer.student_voice import say
 
 # The earlier step the student completes before any download is chosen.
 QUESTION_STEP = "question-confirm"
 PLAN_STEP = "plan"
 
-_STOP = frozenset(
+_STOP = COMMON_STOPWORDS | frozenset(
     {
-        "a",
-        "an",
-        "and",
         "are",
         "as",
         "at",
         "be",
         "by",
-        "for",
-        "from",
         "how",
-        "in",
         "into",
         "is",
         "it",
-        "its",
-        "of",
-        "on",
-        "or",
-        "that",
-        "the",
-        "their",
-        "this",
-        "to",
         "was",
         "were",
         "what",
         "when",
         "which",
         "who",
-        "with",
     }
 )
 
@@ -67,7 +63,6 @@ def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
     A stated count is the minimum. When it is above the rate cap, it is also
     the maximum. The rate is not added to the stated number.
     """
-    from essay_writer.research.min_sources import assignment_floor, cap_for_words
 
     floor = assignment_floor(essay_id)
     raw_floor = floor.get("floor")
@@ -157,8 +152,6 @@ def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str,
 
 def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
     """Distinct source ids the essay text cites via source markers."""
-    from essay_writer.citations.cite_open import source_by_short_id
-    from essay_writer.citations.writer_markers import marker_ids
 
     found: list[str] = []
     seen: set[str] = set()
@@ -219,14 +212,12 @@ def _work_id(work: dict[str, Any]) -> str:
 
 
 def _question_text(essay_id: str) -> str:
-    from essay_writer.brief.assignment_gate import confirmed_question
 
     return confirmed_question(essay_id)
 
 
 def _plan_text(essay_id: str) -> str:
     """The saved stage 3 plan. A draft note is not a saved plan."""
-    from essay_writer.stages.stage_state import saved_note_look
 
     return (saved_note_look(essay_id, "3") or "").strip()
 
@@ -277,12 +268,8 @@ def return_sentence(essay_id: str, step: str) -> str:
     The question sentence uses the same gap line the opening already speaks.
     """
     if step == PLAN_STEP:
-        from essay_writer.stages.next_step import saved_next
-        from essay_writer.stages.stage_llm import brief_genre, stage_title
-
         opening = saved_next("3", stage_title("3", brief_genre(essay_id)))
         return f"{opening} No papers are downloaded until that plan is saved."
-    from essay_writer.brief.assignment_gate import question_gap_line, read_assignment
 
     record = read_assignment(essay_id)
     gap = question_gap_line(essay_id, record.get("question"))
@@ -346,7 +333,6 @@ def download_hold(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any] 
     The caller then keeps the existing shortlist. This does not invent a
     question or a plan, and it does not fetch a file.
     """
-    from essay_writer.student_voice import say
 
     choice = choose_downloads(essay_id, works)
     step = choice.get("return_to")
@@ -363,7 +349,6 @@ def download_hold(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any] 
 
 def _on_shortlist(row: dict[str, Any], other: dict[str, Any]) -> bool:
     """True when the stable id matches, or the opened-file tokens overlap."""
-    from essay_writer.research.sources import token_overlap
 
     ident = stable_source_id(row)
     if ident and ident == stable_source_id(other):

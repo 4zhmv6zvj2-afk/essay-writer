@@ -11,6 +11,15 @@ from typing import Any, NamedTuple
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import assignment_gate, mark_scheme_text
+from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
+from essay_writer.brief.brief_io import (
+    begin_brief_ask,
+    brief_ask_active,
+    end_brief_ask,
+    keep_opening,
+    take_opening,
+)
+from essay_writer.stages.stage_state import seed_inherited_look
 from essay_writer.workspace.confirm import PREVIEW, refuse
 from essay_writer.workspace.state import load_state, save_state, state_lock
 
@@ -151,7 +160,6 @@ def _three_opening_lines(essay_id: str, record: dict[str, Any]) -> tuple[str, st
                 else:
                     snippet = re.sub(r"\s+", " ", line).strip()
                 break
-    from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
 
     # The assignment label picks the sentence. A later type uses the same label.
     kind = record.get("findings_opening")
@@ -180,13 +188,6 @@ def read_basics_opening(essay_id: str) -> BasicsOpening:
     One draft ask loads the assignment once. A later call in that ask reuses
     the opening. A call outside an ask loads once for itself.
     """
-    from essay_writer.brief.brief_io import (
-        begin_brief_ask,
-        brief_ask_active,
-        end_brief_ask,
-        keep_opening,
-        take_opening,
-    )
 
     own = None
     if not brief_ask_active():
@@ -315,7 +316,6 @@ def maybe_seed_basics_on_draft(
     lines = opening.lines
     if basics_pass_opens(text, lines) or basics_pass_replaced_wrong(text, lines):
         return text, False, opening
-    from essay_writer.stages.stage_state import seed_inherited_look
 
     seeded = seed_basics_look(essay_id, seed_inherited_look(essay_id, stage, text), lines)
     return seeded, seeded != text, opening

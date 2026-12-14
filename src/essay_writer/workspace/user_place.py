@@ -7,6 +7,8 @@ same place. A missing or renamed draft is a question, not a guess.
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 from essay_writer.workspace.durable import repo_save_refused
@@ -155,8 +157,6 @@ def documents_root(override: Path | None = None) -> Path | None:
     ESSAY_WRITER_ROOT stays the isolation switch for a test ledger; this
     function does not key on the test runner itself.
     """
-    import os
-    import sys
 
     if override is not None:
         return override

@@ -8,11 +8,13 @@ confirm. not in the sources still applies when the quotation is in neither text.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import mark_scheme_text, question_is_answered
+from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.workspace.paths import work_dir
 
 CRITICAL_REVIEW = "critical-review"
@@ -292,7 +294,6 @@ def scheme_section_titles(text: str) -> list[str]:
 
 
 def _plain_prose(text: str) -> str:
-    from essay_writer.citations.writer_markers import mask_markers
 
     stripped = _CITE.sub(" ", mask_markers(text))
     return re.sub(r"\s+", " ", stripped).strip().casefold()
@@ -477,7 +478,6 @@ def look_sections(text: str) -> list[dict[str, str]]:
 
 def stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
     """Critical review markdowns already on this sequence. Missing notes are not invented."""
-    import json
 
     folder = work_dir(essay_id) / "output" / "reviews"
     if not folder.is_dir():

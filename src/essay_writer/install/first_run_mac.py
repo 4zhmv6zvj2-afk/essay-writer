@@ -16,11 +16,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from essay_writer.diagnostics.build_status import saved_pack_status
 from essay_writer.install import host_env
+from essay_writer.install import quarantine as _quarantine
 from essay_writer.install.host_env import RESIDUALS, internal_volume, under
 from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
 from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
     refuse_repo_write,
@@ -233,15 +236,13 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
 
 
 def _mac_handoff_record_path() -> Path:
-    from essay_writer.workspace.setup_store import canonical_record_path
 
-    return canonical_record_path()
+    return setup_store.canonical_record_path()
 
 
 def _mac_handoff_store_path() -> Path:
-    from essay_writer.workspace.setup_store import secrets_path
 
-    return secrets_path(_mac_handoff_record_path())
+    return setup_store.secrets_path(_mac_handoff_record_path())
 
 
 def read_mac_handoff_dir() -> Path | None:
@@ -252,7 +253,6 @@ def read_mac_handoff_dir() -> Path | None:
         if not text or text.casefold() == "open":
             return None
         return Path(text).expanduser()
-    from essay_writer.workspace import setup_store
 
     stored = setup_store.read_setup_secret(MAC_HANDOFF_SECRET)
     if stored:
@@ -450,10 +450,9 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
         return {"ok": False, "reason": "The Mac handoff path is not a folder."}
     resolved = str(folder.resolve())
     record_path = _mac_handoff_record_path()
-    from essay_writer.workspace.setup_store import update_setup_secrets
 
     try:
-        update_setup_secrets(
+        setup_store.update_setup_secrets(
             lambda current: {**current, MAC_HANDOFF_SECRET: resolved},
             record_path=record_path,
             sync_record_booleans=False,
@@ -808,9 +807,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
         replaced = target.is_file()
         replace_bytes(target, _read_deliverable_bytes(path))
         if not generated or path.suffix.lower() == ".zip":
-            from essay_writer.install.quarantine import copy_mac_quarantine
-
-            copy_mac_quarantine(path, target)
+            _quarantine.copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)
     except OSError:
         return {
@@ -896,7 +893,6 @@ def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> d
         result["handoff"] = "stage-deliverables"
         result["essay_id"] = essay_id
         result["deliverables"] = [path.name for path in staged]
-        from essay_writer.diagnostics.build_status import saved_pack_status
 
         result["status"] = saved_pack_status(essay_id)
         ids: list[str] = []
@@ -932,7 +928,6 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
     An operator-named .docx or .zip crossing the same copy path keeps its
     marks: ``skipped`` and ``reason`` report that nothing was cleared.
     """
-    from essay_writer.install.quarantine import clear_mac_quarantine
 
     if not generated:
         return {
@@ -952,6 +947,6 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
             "skipped": True,
             "reason": "archive-keeps-quarantine",
         }
-    result = dict(clear_mac_quarantine(path))
+    result = dict(_quarantine.clear_mac_quarantine(path))
     result["skipped"] = False
     return result

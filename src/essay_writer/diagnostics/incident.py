@@ -22,6 +22,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from essay_writer import __version__, build_commit
+from essay_writer.tools import DOORS
+from essay_writer.workspace.durable import file_lock, refuse_repo_write
+from essay_writer.workspace.paths import (
+    ESSAY_ID,
+    SEQUENCE_ID,
+    SETUP_DIRNAME,
+    STAGE_POINTER_REL,
+    STATE_FILENAME,
+    workspace_root,
+)
+
 FILENAME = "incident.jsonl"
 ROTATED_NAME = "incident.jsonl.1"
 BUNDLE_NAME = "support.zip"
@@ -58,7 +70,6 @@ class _Frame:
 
 
 def incident_path() -> Path:
-    from essay_writer.workspace.paths import workspace_root
 
     return workspace_root() / FILENAME
 
@@ -69,7 +80,6 @@ def rotated_path() -> Path:
 
 @contextmanager
 def _incident_lock() -> Iterator[None]:
-    from essay_writer.workspace.durable import file_lock
 
     with _LOCK, file_lock(incident_path().with_name(f".{FILENAME}.lock"), file_mode=MODE):
         yield
@@ -230,7 +240,6 @@ def _commit(
     *,
     dedupe_file: bool,
 ) -> bool:
-    from essay_writer.workspace.durable import refuse_repo_write
 
     with _incident_lock():
         path = incident_path()
@@ -343,8 +352,6 @@ def _counts(blobs: list[bytes]) -> tuple[dict[str, int], dict[str, int], dict[st
 
 
 def _health() -> dict[str, Any]:
-    from essay_writer import __version__
-    from essay_writer.tools import DOORS
 
     return {
         "build": _build(),
@@ -355,13 +362,6 @@ def _health() -> dict[str, Any]:
 
 
 def _file_hashes() -> list[dict[str, str]]:
-    from essay_writer.workspace.paths import (
-        ESSAY_ID,
-        SETUP_DIRNAME,
-        STAGE_POINTER_REL,
-        STATE_FILENAME,
-        workspace_root,
-    )
 
     root = workspace_root() / SETUP_DIRNAME
     found: list[tuple[float, dict[str, str]]] = []
@@ -397,7 +397,7 @@ def _hash_row(
     module: str,
     state: Path,
     *,
-    pointer_rel: str = "tracking/stage.json",
+    pointer_rel: str = STAGE_POINTER_REL,
 ) -> tuple[float, dict[str, str]] | None:
     if not state.is_file():
         return None
@@ -424,7 +424,6 @@ def write_private_zip(
     compression: int = zipfile.ZIP_DEFLATED,
 ) -> None:
     """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
-    from essay_writer.workspace.durable import refuse_repo_write
 
     refuse_repo_write(dest)
     if dest.is_symlink():
@@ -472,7 +471,6 @@ def _build() -> str:
 
 
 def _read_build() -> str:
-    from essay_writer import build_commit
 
     value = build_commit()
     return value if isinstance(value, str) else ""
@@ -514,7 +512,6 @@ _MAX_SEQUENCE_LEN = 64
 
 
 def _sequence(arguments: dict[str, Any]) -> str:
-    from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
     for key in ("version_id", "essay_id"):
         value = arguments.get(key)
@@ -529,7 +526,6 @@ def _sequence(arguments: dict[str, Any]) -> str:
 
 
 def _kept_sequence(value: str) -> str:
-    from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
     if not isinstance(value, str):
         return ""

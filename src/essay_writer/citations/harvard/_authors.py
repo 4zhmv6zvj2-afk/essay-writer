@@ -12,10 +12,10 @@ from typing import Any
 
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.sources import (
-    _ET_AL_TAIL as _ET_AL,
+    AUTHOR_PARTICLES as PARTICLES,
 )
 from essay_writer.research.sources import (
-    AUTHOR_PARTICLES as PARTICLES,
+    ET_AL_TAIL as _ET_AL,
 )
 from essay_writer.research.sources import (
     author_year_present,

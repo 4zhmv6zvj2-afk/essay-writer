@@ -32,12 +32,15 @@ from essay_writer.brief.assignment_gate import (
     study_defaults_allowed,
 )
 from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
+from essay_writer.brief.brief_contract import MAPPED_TYPE_OVERLAY, UNMAPPED_REASON, has_mapping
 from essay_writer.prompt_content import (
     CHECKLIST_WALK,
     CRAFT_BY_STAGE,
     CRAFT_SECTIONS,
+    FIRST_DRAFT_NOTE,
     GENRE_GOALS,
     PRECEDENCE,
+    REVIEW_PROMPT,
     SHARED_REVISIT,
     SHARED_STAGE_LINES,
     SHARED_STAGE_RULES,
@@ -59,7 +62,7 @@ from essay_writer.stages.writing_basics import (
     revisit_note,
 )
 from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
-from essay_writer.workspace.paths import module_code
+from essay_writer.workspace.paths import STAGE_POINTER_REL, module_code
 
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000
@@ -123,7 +126,7 @@ DIARY_STAGE_TITLES: dict[str, str] = {
 }
 
 # Sequence-relative. essay_stage joins this onto the sequence work folder.
-POINTER_FILE = "tracking/stage.json"
+POINTER_FILE = STAGE_POINTER_REL
 RULES_SOURCE = "essay_writer.stages.stage_llm.stage_settings"
 
 # Canonical untrusted-content fence. The same sentences stand at the top of the
@@ -198,8 +201,6 @@ def stage_title(stage: str, genre: str | None = None) -> str:
         if titled:
             return titled
     elif isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
-        from essay_writer.brief.brief_contract import has_mapping
-
         if stage in {"2", "3"}:
             if has_mapping(genre):
                 return "Establish the kept decision" if stage == "2" else "Write the plan"
@@ -312,16 +313,8 @@ def _assemble_stage_overlay(
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the four-heading handoff."""
     if stage == "eqr":
-        from essay_writer.prompt_content import REVIEW_PROMPT
-
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
-        from essay_writer.brief.brief_contract import (
-            MAPPED_TYPE_OVERLAY,
-            UNMAPPED_REASON,
-            has_mapping,
-        )
-
         if not has_mapping(genre):
             return UNMAPPED_REASON
         return MAPPED_TYPE_OVERLAY
@@ -400,7 +393,6 @@ def stage_llm_note() -> str:
 
 def first_draft_note() -> str:
     """Writer specialist text. Stage settings do not keep a second copy."""
-    from essay_writer.prompt_content import FIRST_DRAFT_NOTE
 
     return FIRST_DRAFT_NOTE
 

@@ -108,6 +108,18 @@ def require_fcntl(module: Any = _UNSET) -> Any:
     return resolved
 
 
+def try_flock_nonblocking(fd: int) -> None:
+    """Acquire an exclusive non-blocking POSIX flock on ``fd`` (raises OSError if contended)."""
+    module = require_fcntl()
+    module.flock(fd, module.LOCK_EX | module.LOCK_NB)
+
+
+def unlock_fd(fd: int) -> None:
+    """Release a POSIX flock on ``fd``."""
+    module = require_fcntl()
+    module.flock(fd, module.LOCK_UN)
+
+
 def _held_locks() -> set[str]:
     held = getattr(_LOCKS, "held", None)
     if held is None:

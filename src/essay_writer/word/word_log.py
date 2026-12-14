@@ -7,6 +7,8 @@ from typing import Any
 
 from essay_writer.brief.cover_spec import cover_stored_title
 from essay_writer.student_voice import say
+from essay_writer.word.draft_record import first_draft_below_minimum
+from essay_writer.word.essay_draft import bibliography_sources
 from essay_writer.workspace.state import load_state
 
 QUIET_STEP = "Wait while the first draft is written."
@@ -84,8 +86,6 @@ def quiet_word_step(body: dict[str, Any], pack: dict[str, Any] | None) -> dict[s
         prose = draft_prose(pack)
         essay_id = body.get("essay_id")
         if isinstance(essay_id, str) and essay_id.strip():
-            from essay_writer.word.draft_record import first_draft_below_minimum
-
             short = first_draft_below_minimum(essay_id, prose)
             if short is not None:
                 reason = str(short.get("reason") or "")
@@ -167,7 +167,6 @@ def pack_sources(essay_id: str, pack: dict[str, Any]) -> list[dict[str, Any]]:
         stored = saved.get("sources")
         if isinstance(stored, list) and stored:
             return [item for item in stored if isinstance(item, dict)]
-    from essay_writer.word.essay_draft import bibliography_sources
 
     rows: list[dict[str, Any]] = []
     for item in bibliography_sources(essay_id):

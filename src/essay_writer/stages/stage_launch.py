@@ -13,8 +13,24 @@ import subprocess
 from collections.abc import Callable
 from typing import IO, Any
 
+from essay_writer.diagnostics.build_status import (
+    HEARTBEAT_SECONDS,
+    attach_launch_status,
+    begin_mid_build,
+    bind_job,
+    follow_mid_process,
+    live_mid_job,
+    register_mid_process,
+    signal_phase,
+    spawn_exit_status,
+)
+from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import RESIDUALS
+from essay_writer.research.saved_sources import writer_sources_lines
 from essay_writer.stages.stage_llm import RULES_SOURCE, stage_settings
+from essay_writer.word.draft_length import fit_critical_reviews
+from essay_writer.workspace.durable import RepoSaveRefused
+from essay_writer.workspace.voice_profile import load_voice_profile, render_voice_ceiling_block
 
 SOURCE = RULES_SOURCE
 REMOTE_CLOUD_BANNED = "remote-cloud-banned"
@@ -165,11 +181,6 @@ def _rules(
 def _voice_ceiling_for_stage(stage: str) -> str:
     if stage not in {"5", "6", "7", "8"}:
         return ""
-    from essay_writer.workspace.durable import RepoSaveRefused
-    from essay_writer.workspace.voice_profile import (
-        load_voice_profile,
-        render_voice_ceiling_block,
-    )
 
     try:
         profile = load_voice_profile()
@@ -197,8 +208,6 @@ def stage_launch(
     _refuse_fast(item)
     saved_sources: list[str] = []
     if essay_id and stage in {"5", "6", "7", "8", "9"}:
-        from essay_writer.research.saved_sources import writer_sources_lines
-
         saved_sources = writer_sources_lines(essay_id)
     voice_ceiling = _voice_ceiling_for_stage(stage) or None
     command = [
@@ -223,11 +232,8 @@ def stage_launch(
     if saved_sources:
         launch["saved_sources"] = saved_sources
     if stage == "5":
-        from essay_writer.word.draft_length import fit_critical_reviews
-
         window = item["context_window"] if budget is None else budget
         launch["context_fit"] = fit_critical_reviews(reviews, reopens=reopens, budget=window)
-    from essay_writer.diagnostics.build_status import attach_launch_status
 
     attach_launch_status(launch, stage)
     return launch
@@ -272,12 +278,11 @@ def spawn_grok(
     launch: Callable[[list[str]], tuple[Any, Any]] | None = None,
 ) -> dict[str, Any]:
     """Start the local Grok Build CLI with a pseudo-terminal stdio child."""
-    from essay_writer.install.setup import grokbuild_binary
 
     argv = [str(part) for part in command]
     if not valid_grok_argv(argv):
         return {"started": False, "reason": "not-grok-build", "command": argv}
-    binary = grokbuild_binary()
+    binary = _setup.grokbuild_binary()
     if not binary:
         return {"started": False, "reason": "grok-cli-missing", "command": argv}
     opener = open_mid_child if launch is None else launch
@@ -321,16 +326,6 @@ def start_stage_mid(
     report: Callable[[str, str], list[str]] | None = None,
 ) -> dict[str, Any]:
     """Start the Grok Build file-work job for one stage. Arm only when it starts."""
-    from essay_writer.diagnostics.build_status import (
-        HEARTBEAT_SECONDS,
-        begin_mid_build,
-        bind_job,
-        follow_mid_process,
-        live_mid_job,
-        register_mid_process,
-        signal_phase,
-        spawn_exit_status,
-    )
     from essay_writer.diagnostics.debug_log import note_mid_office
 
     activity = _MID_ACTIVITY.get(stage)
