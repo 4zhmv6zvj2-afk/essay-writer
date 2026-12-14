@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,9 @@ from essay_writer.citations.cite_open import open_for_citation, read_gathered_te
 from essay_writer.citations.textutil import count_words, is_reference_heading
 from essay_writer.citations.writer_markers import has_markers
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
+from essay_writer.domain.ir import ManuscriptIR, ReviewVerdict, RubricRow
+from essay_writer.domain.manuscript_codec import pack_to_manuscript, parse_section_markdown
+from essay_writer.domain.stylometry import audit_stylometry, standard_profile
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.model_contract import (
     CLAIM_CHECKS,
@@ -47,6 +51,7 @@ from essay_writer.model_contract import (
 from essay_writer.prompt_content import REVIEW_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.saved_sources import sources_path
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import say
 from essay_writer.word import saved_draft as _saved_draft
 from essay_writer.word import word as _word_mod
@@ -104,15 +109,22 @@ from essay_writer.workspace.confirm import (
     save_draft,
     writer_clears_left,
 )
+from essay_writer.workspace.durable import RepoSaveRefused, repo_save_refused
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
-from essay_writer.workspace.paths import module_code, sequence_write_error, work_dir
+from essay_writer.workspace.paths import (
+    module_code,
+    sequence_number,
+    sequence_write_error,
+    work_dir,
+)
 from essay_writer.workspace.state import guard_damaged_records, load_state, save_state, state_lock
 from essay_writer.workspace.user_place import (
     FINDINGS_UNMOUNTED,
     documents_root,
     findings_place,
 )
+from essay_writer.workspace.voice_profile import load_stylometric_profile
 
 STAGES = frozenset({"6", "9"})
 FIRST_DRAFT_WORD_LINE = "The first-draft Word file is saved from the draft that was reviewed."
@@ -1392,6 +1404,107 @@ def _finalize_review_save_body(
     return body
 
 
+def _sync_review_verdict_to_sequence_db(
+    *,
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    opened: Mapping[str, Any],
+    top_band: Mapping[str, Any] | None,
+) -> None:
+    """Persist a typed ReviewVerdict (sealed to ManuscriptIR ir_sha256) into sequence.db."""
+    if not isinstance(essay_id, str) or sequence_number(essay_id) is None:
+        return
+    try:
+        folder = work_dir(essay_id)
+    except ValueError:
+        return
+    if not folder.is_dir() or repo_save_refused(folder):
+        return
+    try:
+        store = SequenceStore(essay_id)
+        manuscript = store.load_latest_manuscript() if store.exists() else None
+        if manuscript is None:
+            state = load_state(essay_id)
+            saved_pack = state.get("saved_pack")
+            if isinstance(saved_pack, Mapping) and isinstance(saved_pack.get("sections"), list):
+                manuscript = pack_to_manuscript(essay_id, saved_pack)
+                manuscript = store.save_manuscript(
+                    manuscript,
+                    actor="system",
+                    summary=f"Captured saved_pack before Stage {stage} review verdict",
+                )
+            else:
+                opened_text = opened.get("text")
+                if isinstance(opened_text, str) and opened_text.strip():
+                    sec = parse_section_markdown("sec-1", "Draft", opened_text)
+                    manuscript = ManuscriptIR(
+                        sequence_id=essay_id,
+                        revision=1,
+                        contract_sha256="",
+                        evidence_sha256="",
+                        title=essay_id,
+                        sections=(sec,),
+                    )
+                    manuscript = store.save_manuscript(
+                        manuscript,
+                        actor="system",
+                        summary=f"Captured opened draft before Stage {stage} review verdict",
+                    )
+        if manuscript is None:
+            return
+
+        try:
+            stylo_profile = load_stylometric_profile()
+        except (ValueError, OSError, RepoSaveRefused):
+            stylo_profile = standard_profile()
+        craft_findings = tuple(audit_stylometry(manuscript, stylo_profile))
+
+        rubric_rows: list[RubricRow] = []
+        if isinstance(top_band, Mapping):
+            raw_rows = top_band.get("rows")
+            if isinstance(raw_rows, list):
+                for item in raw_rows:
+                    if not isinstance(item, Mapping):
+                        continue
+                    crit = str(item.get("criterion") or item.get("name") or "").strip()
+                    if not crit:
+                        continue
+                    raw_weight = item.get("weight_percent", item.get("weight", 0.0))
+                    weight = (
+                        float(raw_weight)
+                        if isinstance(raw_weight, (int, float))
+                        and not isinstance(raw_weight, bool)
+                        and 0.0 <= float(raw_weight) <= 100.0
+                        else 0.0
+                    )
+                    desc = str(item.get("top_band") or item.get("description") or "").strip()
+                    rubric_rows.append(
+                        RubricRow(
+                            criterion=crit,
+                            weight_percent=weight,
+                            top_band_description=desc,
+                        )
+                    )
+
+        typed_verdict = ReviewVerdict(
+            ir_sha256=manuscript.ir_sha256,
+            passed=(verdict == "PASS"),
+            rubric_rows=tuple(rubric_rows),
+            craft_findings=craft_findings,
+            revision_tickets=(),
+            reviewer_seat="reviewer",
+            created_at=now(),
+        )
+        store.save_review_verdict(
+            typed_verdict,
+            actor="reviewer",
+            summary=f"Stage {stage} independent review verdict: {verdict}",
+        )
+    except (ValueError, TypeError, OSError, RepoSaveRefused, RuntimeError):
+        return
+
+
 def _commit_review_save(
     *,
     essay_id: str,
@@ -1428,6 +1541,13 @@ def _commit_review_save(
         findings_file=findings_file,
         draft_text=draft_text,
         record_sha256=record_sha256,
+        top_band=top_band,
+    )
+    _sync_review_verdict_to_sequence_db(
+        essay_id=essay_id,
+        stage=stage,
+        verdict=verdict,
+        opened=opened,
         top_band=top_band,
     )
     consume_draft(essay_id, TOOL, payload)

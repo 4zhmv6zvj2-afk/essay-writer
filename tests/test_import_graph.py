@@ -1037,3 +1037,70 @@ def test_domain_package_is_pure_zero_io_leaf() -> None:
                     if root_mod in _FORBIDDEN_DOMAIN_IO_MODULES:
                         io_violations.append((mod_id, node.module))
     assert io_violations == []
+
+
+@pytest.mark.contract
+def test_sqlite3_is_owned_by_sequence_db() -> None:
+    """Only store/sequence_db.py may import sqlite3, and it enforces DELETE journal mode (never WAL)."""
+    importers: list[str] = []
+    for module_id, path in sorted(_modules().items()):
+        if module_id == "_vendor" or module_id.startswith("_vendor."):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(
+                alias.name == "sqlite3" or alias.name.startswith("sqlite3.") for alias in node.names
+            ):
+                importers.append(module_id)
+                break
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sqlite3":
+                importers.append(module_id)
+                break
+    assert importers == ["store.sequence_db"]
+
+    seq_db_source = (PACKAGE / "store" / "sequence_db.py").read_text(encoding="utf-8")
+    lowered = seq_db_source.lower()
+    assert "journal_mode = wal" not in lowered
+    assert "journal_mode=wal" not in lowered
+    assert "pragma journal_mode = delete" in lowered
+
+
+@pytest.mark.contract
+def test_engine_does_not_import_mcp() -> None:
+    """src/essay_writer/engine/ stays free of MCP transport and server imports."""
+    graph = import_graph()
+    assert "engine" in graph.modules
+    assert "engine.gates" in graph.modules
+    assert "store" in graph.modules
+    assert "store.sequence_db" in graph.modules
+
+    all_edges = graph.load_edges | graph.deferred_edges
+    server_edges = sorted(
+        (source, target)
+        for source, target in all_edges
+        if (source == "engine" or source.startswith("engine."))
+        and (target == "server" or target.startswith("server."))
+    )
+    assert server_edges == []
+
+    engine_dir = PACKAGE / "engine"
+    mcp_violations: list[tuple[str, str]] = []
+    for path in sorted(engine_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod == "mcp" or alias.name == "essay_writer.server":
+                        mcp_violations.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                root_mod = mod.split(".")[0]
+                if (
+                    root_mod == "mcp"
+                    or mod == "essay_writer.server"
+                    or mod.startswith("essay_writer.server.")
+                ):
+                    mcp_violations.append((mod_id, mod))
+    assert mcp_violations == []

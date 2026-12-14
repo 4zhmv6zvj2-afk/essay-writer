@@ -18,6 +18,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from essay_writer.domain.ir import StylometricProfile
+from essay_writer.domain.stylometry import (
+    compute_stylometric_profile,
+    esl_plain_profile,
+    standard_profile,
+)
 from essay_writer.install.first_run_mac import mac_deliverables_dir
 from essay_writer.student_voice import speak
 from essay_writer.word.docx_primitives import (
@@ -727,6 +733,24 @@ def extract_sample_excerpts(
     )
 
 
+def _build_stylometric_profile(
+    mode: str,
+    preset: str | None,
+    excerpts: Sequence[str],
+    *,
+    sample_hashes: Sequence[str] = (),
+) -> StylometricProfile:
+    if mode == "sample" and excerpts:
+        return compute_stylometric_profile(
+            excerpts,
+            mode="student_samples",
+            sample_hashes=sample_hashes,
+        )
+    if preset == "esl_plain":
+        return esl_plain_profile()
+    return standard_profile()
+
+
 def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
@@ -774,6 +798,16 @@ def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         return None
 
+    raw_stylo = data.get("stylometric_profile")
+    stylometric_dict: dict[str, Any]
+    if isinstance(raw_stylo, Mapping):
+        try:
+            stylometric_dict = StylometricProfile.from_dict(raw_stylo).to_dict()
+        except (TypeError, ValueError):
+            stylometric_dict = _build_stylometric_profile(mode, preset, excerpts).to_dict()
+    else:
+        stylometric_dict = _build_stylometric_profile(mode, preset, excerpts).to_dict()
+
     return {
         "version": version,
         "mode": mode,
@@ -782,7 +816,38 @@ def _validate_loaded_profile(data: object) -> dict[str, Any] | None:
         "excerpts": excerpts,
         "source_labels": source_labels,
         "updated_at": updated_at.strip(),
+        "stylometric_profile": stylometric_dict,
     }
+
+
+def load_stylometric_profile(
+    profile: Mapping[str, Any] | None = None,
+) -> StylometricProfile:
+    """Return a typed StylometricProfile from a voice profile dict or disk, falling back cleanly."""
+    loaded: Mapping[str, Any] | None = profile
+    if loaded is None:
+        try:
+            loaded = load_voice_profile()
+        except (ValueError, RepoSaveRefused):
+            loaded = None
+    if loaded is None:
+        return standard_profile()
+    raw_stylo = loaded.get("stylometric_profile")
+    if isinstance(raw_stylo, Mapping):
+        try:
+            return StylometricProfile.from_dict(raw_stylo)
+        except (TypeError, ValueError):
+            pass
+    mode = str(loaded.get("mode") or "preset")
+    preset_raw = loaded.get("preset")
+    preset = preset_raw if isinstance(preset_raw, str) else None
+    raw_excerpts = loaded.get("excerpts")
+    excerpts = (
+        [e for e in raw_excerpts if isinstance(e, str) and e.strip()]
+        if isinstance(raw_excerpts, Sequence) and not isinstance(raw_excerpts, (str, bytes))
+        else []
+    )
+    return _build_stylometric_profile(mode, preset, excerpts)
 
 
 def load_voice_profile() -> dict[str, Any] | None:
@@ -858,6 +923,8 @@ def save_voice_profile(
     if clean_mode == "sample" and not cleaned_excerpts and not cleaned_ceiling:
         raise ValueError("Sample voice profile requires at least one excerpt or ceiling rule.")
 
+    stylometric = _build_stylometric_profile(clean_mode, clean_preset, cleaned_excerpts)
+
     record: dict[str, Any] = {
         "version": VOICE_PROFILE_VERSION,
         "mode": clean_mode,
@@ -866,6 +933,7 @@ def save_voice_profile(
         "excerpts": cleaned_excerpts,
         "source_labels": cleaned_labels,
         "updated_at": _utc_now_iso(),
+        "stylometric_profile": stylometric.to_dict(),
     }
 
     target = voice_profile_path()
