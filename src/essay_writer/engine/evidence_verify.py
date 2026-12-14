@@ -226,6 +226,55 @@ def _open_verified_file(
     return text, (), False
 
 
+def inspect_downloaded_source(
+    essay_id: str,
+    locator: str,
+    *,
+    base_dir: Path | None = None,
+    offset: int = 0,
+    max_chars: int = 12000,
+) -> dict[str, Any]:
+    """Read-only inspection of a downloaded PDF or text file inside the essay folder.
+
+    Reuses ``_resolve_evidence_path`` (symlink-, traversal-, and hidden-path-safe),
+    ``file_sha256``, and ``_open_verified_file`` so callers get verified hashes,
+    printed page numbers, and extracted text slices directly through MCP.
+    """
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars <= 0:
+        raise ValueError("max_chars must be a positive integer.")
+
+    target = _resolve_evidence_path(
+        essay_id,
+        locator,
+        source_id="source",
+        base_dir=base_dir,
+    )
+    actual_sha = file_sha256(target)
+    text, printed_pages, is_pdf = _open_verified_file(
+        target,
+        essay_id,
+        source_id="source",
+        locator=locator,
+    )
+    total_chars = len(text)
+    clamped_offset = min(offset, total_chars)
+    effective_max = min(max_chars, 100_000)
+    sliced = text[clamped_offset : clamped_offset + effective_max]
+    truncated = (clamped_offset + len(sliced)) < total_chars
+    return {
+        "locator": locator.strip().replace("\\", "/"),
+        "file_sha256": actual_sha,
+        "is_pdf": is_pdf,
+        "printed_pages": list(printed_pages),
+        "total_chars": total_chars,
+        "offset": clamped_offset,
+        "truncated": truncated,
+        "text": sliced,
+    }
+
+
 def verify_and_open_evidence(
     essay_id: str,
     catalog: EvidenceCatalog,

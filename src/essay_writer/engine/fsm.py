@@ -700,11 +700,23 @@ def require_drafting_stops(
     """
     active_contract = contract if contract is not None else store.load_contract()
     active_graph = claim_graph if claim_graph is not None else store.load_claim_graph()
-    if active_contract is None or active_graph is None:
+    if active_contract is None and active_graph is None:
         raise WorkflowGateError(
             "plan-approval-required",
             "Save both your assignment summary and section argument plan before starting to draft.",
             next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
+        )
+    if active_contract is None:
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save your assignment summary and approve the plan before starting to draft.",
+            next_step="Save the assignment brief summary and approve the plan before starting to draft.",
+        )
+    if active_graph is None:
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save your section argument plan and approve the plan before starting to draft.",
+            next_step="Save the section argument plan and approve it before starting to draft.",
         )
     _require_drafting_stops(store, active_contract)
 
