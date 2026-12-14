@@ -7,6 +7,7 @@ zero imports from ``stages.*``, ``tools``, ``tool_reply``, ``word.review_state``
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -15,9 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.install.mac_handoff import (
+    mac_deliverables_dir,
     mac_deliverables_record,
+    recommended_mac_handoff_dir,
     sequence_mac_candidates,
 )
+from essay_writer.store.sequence_db import SequenceStore, is_legacy_readonly_folder
 from essay_writer.student_voice import say, speak
 from essay_writer.word.docx_primitives import (
     replace_sequence_token as _replace_token,
@@ -392,8 +396,123 @@ def _normalize_local_paths(local_paths: list[str] | str | None) -> list[str]:
     return [item.strip() for item in local_paths if isinstance(item, str) and item.strip()]
 
 
-def _validate_local_file(raw: str) -> tuple[Path | None, str | None]:
-    if "\x00" in raw:
+_DELETE_PREVIEW_DIRNAME = ".pending-delete"
+_MAC_OS_ROOT_SYMLINKS = frozenset({"var", "tmp", "etc"})
+
+
+def _delete_preview_fingerprint(
+    module: str,
+    seq_num: int | None,
+    where: str,
+    local_paths: list[Path],
+) -> str:
+    payload = {
+        "module": module,
+        "seq_num": seq_num,
+        "where": where,
+        "local_paths": sorted(str(p.resolve()) for p in local_paths),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+
+
+def _delete_ledger_path(fp: str) -> Path:
+    return workspace_root() / _DELETE_PREVIEW_DIRNAME / f"{fp}.json"
+
+
+def _save_delete_preview_ledger(
+    fp: str,
+    module: str,
+    seq_num: int | None,
+    where: str,
+    local_paths: list[Path],
+) -> None:
+    ledger = _delete_ledger_path(fp)
+    if ledger.parent.is_symlink() or ledger.is_symlink():
+        raise OSError("Delete preview ledger cannot be a symlink.")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "fingerprint": fp,
+        "module": module,
+        "seq_num": seq_num,
+        "where": where,
+        "local_paths": sorted(str(p.resolve()) for p in local_paths),
+        "created_at": now(),
+    }
+    replace_text(ledger, json.dumps(record, sort_keys=True) + "\n")
+
+
+def _verify_and_consume_delete_preview_ledger(
+    expected_fp: str,
+    supplied_fp: str | None,
+    module: str,
+    seq_num: int | None,
+    where: str,
+    local_paths: list[Path],
+) -> bool:
+    if supplied_fp is not None and supplied_fp.strip() != expected_fp:
+        return False
+    ledger = _delete_ledger_path(expected_fp)
+    if ledger.is_symlink() or not ledger.is_file():
+        return False
+    try:
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    expected_paths = sorted(str(p.resolve()) for p in local_paths)
+    if (
+        data.get("fingerprint") != expected_fp
+        or data.get("module") != module
+        or data.get("seq_num") != seq_num
+        or data.get("where") != where
+        or data.get("local_paths") != expected_paths
+    ):
+        return False
+    try:
+        ledger.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True
+
+
+def _allowed_local_delete_roots(module: str, seq_num: int | None) -> tuple[list[Path], set[Path]]:
+    roots: list[Path] = []
+    if seq_num is not None:
+        roots.append(sequence_dir(module, seq_num))
+    else:
+        roots.append(essay_dir(module))
+    for mac_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
+        if mac_root is not None:
+            roots.append(mac_root)
+    resolved_roots: list[Path] = []
+    for r in roots:
+        try:
+            resolved_roots.append(r.expanduser().resolve())
+        except OSError:
+            continue
+    allowed_exact: set[Path] = set()
+    ids = (
+        [sequence_id(module, seq_num)]
+        if seq_num is not None
+        else [sequence_id(module, num) for num in sequence_numbers(module)]
+    )
+    for sid in ids:
+        for raw in sequence_mac_candidates(sid):
+            try:
+                allowed_exact.add(Path(raw).expanduser().resolve())
+            except OSError:
+                continue
+    return resolved_roots, allowed_exact
+
+
+def _validate_local_file(
+    raw: str,
+    *,
+    allowed_roots: list[Path] | None = None,
+    allowed_exact: set[Path] | None = None,
+) -> tuple[Path | None, str | None]:
+    if "\x00" in raw or "\n" in raw or "\r" in raw:
         return None, "That local file path is not valid."
     path = Path(raw).expanduser()
     if ".." in path.parts or not path.is_absolute():
@@ -404,11 +523,33 @@ def _validate_local_file(raw: str) -> tuple[Path | None, str | None]:
         return None, "That path is on a protected volume and cannot be removed."
     if repo_save_refused(path):
         return None, "Files inside the code checkout cannot be removed."
-    for candidate in (path, *path.parents):
-        if candidate.is_symlink():
+    cur = path
+    while True:
+        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
+        if cur.is_symlink() and not is_os_root_link:
             return None, "Symbolic links cannot be removed."
+        if cur.parent == cur:
+            break
+        cur = cur.parent
     if not path.is_file():
         return None, f"Could not find {raw} on this computer."
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return None, "That local file path is not valid."
+    if any(part.startswith(".") for part in resolved.parts if part not in {"", "."}):
+        return None, "Hidden files cannot be removed."
+    if allowed_roots is not None or allowed_exact is not None:
+        in_exact = bool(allowed_exact and resolved in allowed_exact)
+        in_roots = bool(
+            allowed_roots
+            and any(resolved.is_relative_to(root) and resolved != root for root in allowed_roots)
+        )
+        if not (in_exact or in_roots):
+            return (
+                None,
+                "Only files inside this essay folder or your configured Documents/Essay Bot handoff folder can be removed.",
+            )
     return path, None
 
 
@@ -441,7 +582,6 @@ def vnext_project_delete(
     previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Zero-legacy delete for vNext sequences or modules (never writes .drafts/)."""
-    del previewFingerprint
     error = _module_error(module)
     if error:
         return _decline("essay-id", error, next="Give a valid module code and try again.")
@@ -519,6 +659,13 @@ def vnext_project_delete(
                 next="Check the sequence number and try again.",
             )
 
+    if not workspace_scope and module not in modules_on_disk():
+        return _decline(
+            "delete",
+            f"{module} is not on disk.",
+            next="Check your module list before deleting.",
+        )
+
     explicit_local = _normalize_local_paths(localPaths)
     resolved_local: list[Path] = []
     if local_scope:
@@ -531,8 +678,13 @@ def vnext_project_delete(
                 "Name each Word or zip file on your computer to remove.",
                 next="Provide the full file path(s) to remove.",
             )
+        allowed_roots, allowed_exact = _allowed_local_delete_roots(module, seq_num)
         for raw in candidates:
-            path, err = _validate_local_file(raw)
+            path, err = _validate_local_file(
+                raw,
+                allowed_roots=allowed_roots,
+                allowed_exact=allowed_exact,
+            )
             if err is not None or path is None:
                 return _decline("local-paths", err or "Invalid local path.", next="Check the path.")
             resolved_local.append(path)
@@ -543,6 +695,8 @@ def vnext_project_delete(
         if resolved_local
         else ""
     )
+
+    expected_fp = _delete_preview_fingerprint(module, seq_num, chosen_where, resolved_local)
 
     body: dict[str, Any] = {
         "ok": True,
@@ -567,17 +721,48 @@ def vnext_project_delete(
         body["scope"] = "module"
 
     if chosen_step == PREVIEW:
+        try:
+            _save_delete_preview_ledger(expected_fp, module, seq_num, chosen_where, resolved_local)
+        except OSError:
+            return _decline(
+                "delete",
+                "Could not prepare the delete preview safely.",
+                next="Check your workspace folder permissions and try again.",
+            )
+        body["previewFingerprint"] = expected_fp
         return speak(body)
+
+    if not _verify_and_consume_delete_preview_ledger(
+        expected_fp,
+        previewFingerprint,
+        module,
+        seq_num,
+        chosen_where,
+        resolved_local,
+    ):
+        return _decline(
+            "preview-required",
+            "Preview this delete request before confirming.",
+            next="Preview the delete first, then confirm.",
+        )
 
     removed_local: list[str] = []
     if local_scope:
         for path in resolved_local:
-            if any(candidate.is_symlink() for candidate in (path, *path.parents)):
-                return _decline(
-                    "local-paths",
-                    "Symbolic links cannot be removed.",
-                    next="Nothing further was removed.",
+            cur = path
+            while True:
+                is_os_root_link = (
+                    cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
                 )
+                if cur.is_symlink() and not is_os_root_link:
+                    return _decline(
+                        "local-paths",
+                        "Symbolic links cannot be removed.",
+                        next="Nothing further was removed.",
+                    )
+                if cur.parent == cur:
+                    break
+                cur = cur.parent
             if path.is_file():
                 path.unlink()
                 removed_local.append(str(path))
@@ -799,6 +984,25 @@ def vnext_upload_unassigned(
         return _decline("essay-id", err, next="Give a valid module code and try again.")
     if is_archived(mod):
         return _decline("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
+    if is_legacy_readonly_folder(essay_dir(mod)) or any(
+        is_legacy_readonly_folder(sequence_dir(mod, num)) for num in sequence_numbers(mod)
+    ):
+        return _decline(
+            "legacy-format-readonly",
+            f"{mod} was created in a previous version of Essay Writer and is kept read-only.",
+            next="Start a fresh essay in the new format before uploading.",
+        )
+    for num in sequence_numbers(mod):
+        try:
+            ro_cand = SequenceStore.open_readonly(sequence_id(mod, num))
+            if ro_cand.exists() and ro_cand.is_version_archived():
+                return _decline(
+                    "version-archived-readonly",
+                    f"Version {sequence_id(mod, num)} is finished and archived.",
+                    next="Pass an active essay_id to upload into a newer version.",
+                )
+        except (ValueError, OSError):
+            continue
     ws_root = workspace_root()
     src_root = unassigned_dir()
     if _chain_has_symlink(src_root, ws_root):

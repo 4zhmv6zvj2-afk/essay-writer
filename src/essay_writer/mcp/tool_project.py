@@ -238,7 +238,14 @@ def handle_project(
             seq_num = (max(existing_nums) + 1) if existing_nums else 1
         seq_id = f"{module_arg}-{seq_num}"
         folder = sequence_dir(module_arg, seq_num)
-        refused = legacy_readonly_refusal("essay_project", action, seq_id, args)
+        refused = legacy_readonly_refusal(
+            "essay_project",
+            action,
+            seq_id,
+            args,
+            extra_ids=(module_arg,),
+            check_module_versions=module_arg,
+        )
         if refused is not None:
             return refused
         archived_refused = version_archived_refusal("essay_project", action, seq_id, args)
@@ -411,33 +418,37 @@ def handle_project(
         if archived_refused is not None:
             return archived_refused
         requested_step = optional_str(args, "step")
-        confirmed = coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
+        preview_fp = optional_str(args, "previewFingerprint")
+        confirmed_module_delete = (
+            target_seq_id is None
+            and (coerce_bool(args.get("confirm"), default=False) or requested_step == "save")
+            and preview_fp is not None
+        )
 
-        if confirmed:
-            res = run_legacy_action(
-                lambda step, fp: essay_project_delete_fn(
+        if confirmed_module_delete:
+            res = dict(
+                essay_project_delete_fn(
                     module=delete_module,
-                    step=step,
+                    step="save",
                     where=where,
                     localPaths=local_paths_arg,
-                    version=effective_version,
-                    previewFingerprint=fp,
-                ),
-                requested_step="save",
-                preview_fingerprint=optional_str(args, "previewFingerprint"),
+                    version=None,
+                    previewFingerprint=preview_fp,
+                )
             )
             ok = res.get("ok") is True
             return make_result(
                 tool="essay_project",
                 action=action,
                 ok=ok,
+                error_code=None if ok else "delete-confirm-failed",
                 summary=legacy_summary(
                     res,
-                    f"Deleted {target_seq_id or delete_module}.",
+                    f"Deleted {delete_module}.",
                     "Could not delete that item.",
                 ),
-                next_step=legacy_next_step(res, "Check the essay or module details and try again."),
-                essay_id=target_seq_id,
+                next_step=legacy_next_step(res, "Preview the delete request first, then confirm."),
+                essay_id=None,
                 data={"result": res},
             )
 
@@ -499,22 +510,41 @@ def handle_project(
             summary=(
                 f"Ready to delete {delete_module}. Confirm explicitly before permanently removing it."
             ),
-            data={"needs_confirmation": True, "preview_summary": diff_summary},
+            data={
+                "needs_confirmation": True,
+                "preview_summary": diff_summary,
+                "previewFingerprint": optional_str(preview, "previewFingerprint"),
+            },
         )
 
     if action in {"export", "import"}:
         refused = legacy_readonly_refusal("essay_project", action, essay_id, args)
         if refused is not None:
             return refused
+        if action == "export":
+            archived_refused = version_archived_refusal("essay_project", action, essay_id, args)
+            if archived_refused is not None:
+                return archived_refused
         archive_path = optional_str(args, "archive_path")
         res = run_legacy_action(
-            lambda step, _fp: essay_handoff_fn(
-                action=action,
-                step=step,
-                essay_id=essay_id,
-                archive_path=archive_path,
+            lambda step, _fp: (
+                essay_handoff_fn(
+                    action=action,
+                    step=step,
+                    essay_id=essay_id,
+                    archive_path=archive_path,
+                    reject_legacy_versions=True,
+                )
+                if essay_handoff_fn is essay_handoff
+                else essay_handoff_fn(
+                    action=action,
+                    step=step,
+                    essay_id=essay_id,
+                    archive_path=archive_path,
+                )
             ),
             requested_step=optional_str(args, "step"),
+            auto_save=False,
         )
         ok = res.get("ok") is True
         fallback = (

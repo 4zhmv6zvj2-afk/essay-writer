@@ -57,18 +57,7 @@ def _is_under(path: Path, root: Path) -> bool:
     return True
 
 
-def repo_save_refused(path: Path) -> bool:
-    """True when a student save would land in the code checkout.
-
-    Product folders (Essay-writer, uploads, loose, KB1) stay allowed,
-    including when the cloud computer keeps them beside the checkout.
-    A save under src, tests, docs, or any other checkout file is refused.
-    """
-    try:
-        resolved = path.expanduser().resolve()
-    except OSError:
-        resolved = Path(path)
-    root = repo_root().resolve()
+def _resolved_repo_refused(resolved: Path, root: Path) -> bool:
     if resolved == root:
         return True
     if not _is_under(resolved, root):
@@ -84,6 +73,23 @@ def repo_save_refused(path: Path) -> bool:
     if parts[0] in _PRODUCT_ROOTS:
         return False
     return True
+
+
+def repo_save_refused(path: Path) -> bool:
+    """True when a student save would land in the code checkout.
+
+    Product folders (Essay-writer, uploads, loose, KB1) stay allowed,
+    including when the cloud computer keeps them beside the checkout.
+    A save under src, tests, docs, or any other checkout file is refused.
+    """
+    root = repo_root().resolve()
+    candidates: list[Path] = []
+    for raw in (Path(path), Path(path).expanduser()):
+        try:
+            candidates.append(raw.resolve())
+        except OSError:
+            candidates.append(raw)
+    return any(_resolved_repo_refused(cand, root) for cand in candidates)
 
 
 def refuse_repo_write(path: Path) -> None:

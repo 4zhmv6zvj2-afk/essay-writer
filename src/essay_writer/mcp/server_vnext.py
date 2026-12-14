@@ -446,8 +446,6 @@ async def _maybe_resolve_with_elicitation(
             res_data["draft_approved_for_compile"] = approved
             res_data["ready"] = False
 
-    wc_ack = args.get("word_count_acknowledged")
-    wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
     return make_result(
         tool=tool_name,
         action=action_name,
@@ -456,9 +454,7 @@ async def _maybe_resolve_with_elicitation(
         summary=resolution.message,
         essay_id=essay_id,
         phase=(
-            compute_phase(store, word_count_acknowledged=wc_ack_opt).value
-            if store.db_path.parent.exists() and store.exists()
-            else None
+            compute_phase(store).value if store.db_path.parent.exists() and store.exists() else None
         ),
         data=res_data,
     )
@@ -524,20 +520,46 @@ def dispatch_reviewer_tool(
         )
 
 
+def _reject_wire_db_path(
+    tool_name: str,
+    arguments: Mapping[str, Any] | None,
+) -> types.CallToolResult | None:
+    """Refuse any caller-supplied ``db_path`` argument over the MCP wire boundary."""
+    if not isinstance(arguments, Mapping) or "db_path" not in arguments:
+        return None
+    action = str(arguments.get("action") or "")
+    essay_id = optional_str(arguments, "essay_id")
+    return make_result(
+        tool=tool_name,
+        action=action or "unknown",
+        ok=False,
+        error_code="invalid-input",
+        summary="Custom database paths are not allowed.",
+        essay_id=essay_id,
+    )
+
+
 def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
-    meta = getattr(ctx, "meta", None)
-    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
-        return {"_meta": meta}
     session = getattr(ctx, "session", None)
     client_params = getattr(session, "client_params", None)
     caps = getattr(client_params, "capabilities", None)
-    if caps is None:
-        return None
-    if hasattr(caps, "model_dump"):
-        dumped = caps.model_dump(by_alias=True, exclude_none=True)
-        if isinstance(dumped, Mapping):
-            return dumped
-    return caps if isinstance(caps, Mapping) else None
+    session_caps: dict[str, Any] = {}
+    if caps is not None:
+        if hasattr(caps, "model_dump"):
+            dumped = caps.model_dump(by_alias=True, exclude_none=True)
+            if isinstance(dumped, Mapping):
+                session_caps = dict(dumped)
+        elif isinstance(caps, Mapping):
+            session_caps = dict(caps)
+
+    meta = getattr(ctx, "meta", None)
+    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
+        merged_meta_caps = dict(session_caps)
+        merged_meta_caps.update(meta["capabilities"])
+        merged_meta = dict(meta)
+        merged_meta["capabilities"] = merged_meta_caps
+        return {"_meta": merged_meta}
+    return session_caps or None
 
 
 def build_vnext_writer_server() -> Server[Any]:
@@ -549,6 +571,9 @@ def build_vnext_writer_server() -> Server[Any]:
         return types.ListToolsResult(tools=list(WRITER_TOOL_SPECS))
 
     async def _on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+        refused = _reject_wire_db_path(params.name, params.arguments)
+        if refused is not None:
+            return refused
         caps = _extract_request_capabilities(ctx)
         session = getattr(ctx, "session", None)
         request_id = getattr(ctx, "request_id", None)
@@ -579,6 +604,9 @@ def build_vnext_reviewer_server() -> Server[Any]:
         return types.ListToolsResult(tools=list(REVIEWER_TOOL_SPECS))
 
     async def _on_call_tool(_ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+        refused = _reject_wire_db_path(params.name, params.arguments)
+        if refused is not None:
+            return refused
         return dispatch_reviewer_tool(params.name, params.arguments)
 
     return Server(

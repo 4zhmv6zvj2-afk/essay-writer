@@ -25,6 +25,7 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
     is_sqlite_database_bytes,
+    sequence_db_path,
 )
 from essay_writer.student_voice import speak
 from essay_writer.word.draft_from_review import stored_critical_reviews
@@ -664,9 +665,29 @@ def _replace_bytes(path: Path, data: bytes) -> None:
 _SEQUENCE_BACKUP_FORMAT = "sequence_db_v1"
 
 
+def _validate_sequence_backup_db_path(essay_id: str, db_path: Path | None) -> Path | None:
+    if db_path is None:
+        return None
+    raw = str(db_path)
+    if "\x00" in raw or "\n" in raw or "\r" in raw or raw.startswith("~"):
+        raise ValueError("Custom database paths are not allowed.")
+    cand = Path(db_path)
+    if ".." in cand.parts or cand.name.casefold() != SEQUENCE_DB_NAME:
+        raise ValueError("Custom database paths are not allowed.")
+    expected = sequence_db_path(essay_id).resolve()
+    try:
+        resolved = cand.resolve()
+    except OSError as exc:
+        raise ValueError("Custom database paths are not allowed.") from exc
+    if resolved != expected:
+        raise ValueError("Backup database path must stay inside the active essay folder.")
+    return cand
+
+
 def _sequence_backups_root(essay_id: str, db_path: Path | None = None) -> Path:
-    if db_path is not None:
-        return Path(db_path).parent / "backups"
+    validated = _validate_sequence_backup_db_path(essay_id, db_path)
+    if validated is not None:
+        return validated.parent / "backups"
     return backups_dir(essay_id)
 
 
@@ -677,11 +698,12 @@ def create_sequence_backup(
     reason: str = "manual",
 ) -> dict[str, Any]:
     """Create a native single-database backup snapshot of ``sequence.db`` with SHA-256 manifest."""
-    store = SequenceStore(essay_id, db_path=db_path)
+    validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
+    store = SequenceStore(essay_id, db_path=validated_db)
     raw_db = store.read_db_bytes()
     if raw_db is None:
         raise FileNotFoundError(f"No saved essay database exists yet for {essay_id}.")
-    root = _sequence_backups_root(essay_id, db_path=db_path)
+    root = _sequence_backups_root(essay_id, db_path=validated_db)
     if root.is_symlink():
         raise OSError("The backups folder cannot be a symlink.")
     refuse_repo_write(root / "snapshot")
@@ -801,13 +823,14 @@ def restore_sequence_backup(
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Verify and atomically restore ``sequence.db`` from a snapshot with zero legacy file writes."""
+    validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
     verified = verify_sequence_backup(
         essay_id,
         snapshot_id,
-        db_path=db_path,
+        db_path=validated_db,
         expected_sha256=expected_sha256,
     )
-    store = SequenceStore(essay_id, db_path=db_path)
+    store = SequenceStore(essay_id, db_path=validated_db)
     store.restore_db_bytes(verified["sequence_db"])
     return {
         "ok": True,

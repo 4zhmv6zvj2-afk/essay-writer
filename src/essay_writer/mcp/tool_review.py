@@ -25,6 +25,7 @@ from essay_writer.engine.reviewer import (
     record_review_verdict,
 )
 from essay_writer.mcp.common import (
+    confine_db_path_for_sequence,
     legacy_readonly_refusal,
     make_result,
     optional_db_path,
@@ -212,15 +213,13 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
     refused = legacy_readonly_refusal("essay_review", action, seq_id, args)
     if refused is not None:
         return refused
-    db_path = optional_db_path(args)
-    wc_ack = args.get("word_count_acknowledged")
-    wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+    db_path = confine_db_path_for_sequence(seq_id, optional_db_path(args))
 
     if action == "inspect":
         ctx = inspect_for_review(
             seq_id,
             db_path=db_path,
-            word_count_acknowledged=wc_ack_opt,
+            word_count_acknowledged=None,
         )
         blockers_n = len(ctx.gate_report.blockers)
         advisories_n = len(ctx.gate_report.advisories)
@@ -270,7 +269,7 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
         ctx = inspect_for_review(
             seq_id,
             db_path=db_path,
-            word_count_acknowledged=wc_ack_opt,
+            word_count_acknowledged=None,
         )
 
         rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)

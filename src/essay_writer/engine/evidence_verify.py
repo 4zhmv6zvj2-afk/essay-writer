@@ -374,6 +374,7 @@ def load_verified_source_texts(
     evidence: EvidenceCatalog | None,
     *,
     base_dir: Path | None = None,
+    read_only: bool = True,
 ) -> LoadedEvidenceTexts:
     """Open every saved source file on disk and report blockers for missing or tampered files."""
     if evidence is None or not evidence.records:
@@ -465,6 +466,7 @@ def load_verified_source_texts(
                 essay_id,
                 source_id=rec.source_id,
                 locator=rec.locator,
+                read_only=read_only,
             )
         except (ValueError, OSError) as exc:
             blockers.append(

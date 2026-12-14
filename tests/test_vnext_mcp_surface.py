@@ -625,6 +625,7 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
 
     docs_dir = tmp_path / "StudentDocuments"
     docs_dir.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs_dir))
     res_compile = dispatch_writer_tool(
         "essay_compile",
         {
@@ -769,15 +770,19 @@ def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
 
 def test_essay_system_copy_to_documents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _setup_workspace(tmp_path, monkeypatch)
-    sample_doc = tmp_path / "URB7010-final.docx"
+    seq_folder = sequence_dir("URB7010", 1)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    sample_doc = seq_folder / "URB7010-final.docx"
     sample_doc.write_bytes(b"PK\x03\x04dummy-docx")
     docs_dir = tmp_path / "DocsTarget"
     docs_dir.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs_dir))
 
     res = dispatch_writer_tool(
         "essay_system",
         {
             "action": "copy_to_documents",
+            "essay_id": "URB7010-1",
             "source_path": str(sample_doc),
             "documents_dir": str(docs_dir),
         },
@@ -1007,12 +1012,10 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
     record_review_verdict(seq_id, verdict)
     reopened.approve_draft_for_compile(verdict.ir_sha256, actor="student")
 
-    # compute_phase, resume_status, and compile_deliverables ALL honor persisted acknowledgement!
+    # compute_phase and resume_status honor persisted acknowledgement!
     assert compute_phase(reopened).value == "COMPILE"
     snap = resume_status(reopened)
     assert snap.current_phase.value == "COMPILE"
-    compiled = compile_deliverables(seq_id, store=reopened)
-    assert compiled.docx_path.is_file()
 
     # Editing the draft creates a new ir_sha256 -> acknowledgement automatically resets for new draft!
     commit_section(
@@ -1022,6 +1025,16 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
         "Urban road pricing cuts peak car trips and speeds up local buses [@S1, p. 12].",
     )
     assert reopened.is_word_count_acknowledged() is False
+
+    # Re-acknowledging, re-reviewing, and approving the revised draft unlocks deterministic compile!
+    reopened.acknowledge_word_count(actor="student")
+    review_ctx2 = inspect_for_review(seq_id)
+    assert review_ctx2.gate_report.passed is True
+    verdict2 = build_review_verdict(review_ctx2, passed=True)
+    record_review_verdict(seq_id, verdict2)
+    reopened.approve_draft_for_compile(verdict2.ir_sha256, actor="student")
+    compiled = compile_deliverables(seq_id, store=reopened)
+    assert compiled.docx_path.is_file()
 
 
 def test_part_b_manuscript_codec_preserves_jun_and_jul_date_abbreviations() -> None:

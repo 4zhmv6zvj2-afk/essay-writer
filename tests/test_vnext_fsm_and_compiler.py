@@ -942,7 +942,7 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
     root = _setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7017", number=1)
     store = SequenceStore(seq_id)
-    store.save_contract(_sample_contract(min_words=5, required_headings=("Introduction",)))
+    store.save_contract(_sample_contract(min_words=500, required_headings=("Introduction",)))
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
     store.approve_plan(actor="student")
@@ -954,10 +954,15 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
         "Urban road charges cut peak traffic quickly [@S1, p. 12].",
         title="Gate Blocker Compile Guard",
     )
-    record_review_verdict(seq_id, build_review_verdict(inspect_for_review(seq_id), passed=True))
+    record_review_verdict(
+        seq_id,
+        build_review_verdict(
+            inspect_for_review(seq_id, word_count_acknowledged=True),
+            passed=True,
+        ),
+    )
 
-    # Tighten contract min_words after verdict so Gate 2 now blocks unless acknowledged.
-    store.save_contract(_sample_contract(min_words=500, required_headings=("Introduction",)))
+    # Without word-count acknowledgement, Gate 2 blocks compile even if a PASS verdict was recorded.
     with pytest.raises(CompileError) as exc_info:
         compile_deliverables(seq_id)
     assert exc_info.value.code == "gate-blockers"

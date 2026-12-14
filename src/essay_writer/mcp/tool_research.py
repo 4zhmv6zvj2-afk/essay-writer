@@ -215,6 +215,7 @@ def handle_research(
             ),
             requested_step=optional_str(args, "step"),
             preview_fingerprint=optional_str(args, "previewFingerprint"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(
@@ -246,6 +247,7 @@ def handle_research(
                 extra_candidates=extra_candidates,
             ),
             requested_step=optional_str(args, "step"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(
@@ -279,6 +281,7 @@ def handle_research(
             ),
             requested_step=optional_str(args, "step"),
             preview_fingerprint=optional_str(args, "previewFingerprint"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(
@@ -312,6 +315,7 @@ def handle_research(
             ),
             requested_step=optional_str(args, "step"),
             preview_fingerprint=optional_str(args, "previewFingerprint"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(
@@ -341,7 +345,7 @@ def handle_research(
             seq_id,
             contract=contract,
             candidate_papers=candidates,
-            base_dir=ro_store.db_path.parent,
+            base_dir=None,
         )
         phase = compute_phase(ro_store).value if ro_store.exists() else None
         return make_result(
@@ -408,7 +412,7 @@ def handle_research(
         verified = verify_and_open_evidence(
             seq_id,
             catalog,
-            base_dir=store.db_path.parent,
+            base_dir=None,
         )
         digest = store.save_evidence(verified.catalog, actor="assistant")
         phase = compute_phase(store).value

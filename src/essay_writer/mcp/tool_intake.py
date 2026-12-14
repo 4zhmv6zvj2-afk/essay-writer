@@ -25,6 +25,7 @@ from essay_writer.domain.stylometry import (
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.mcp.common import (
     coerce_bool,
+    confine_db_path_for_sequence,
     handle_roll_forward_request,
     has_non_docx_upload_hint,
     legacy_next_step,
@@ -34,10 +35,12 @@ from essay_writer.mcp.common import (
     optional_db_path,
     optional_str,
     parse_rubric_row,
+    refuse_absolute_symlink_chain,
     refuse_symlink_chain,
     require_str,
     run_legacy_action,
     store_for,
+    validate_upload_source_path,
     version_archived_refusal,
 )
 from essay_writer.research.min_sources import rate_for_words
@@ -46,6 +49,7 @@ from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import confine, unassigned_dir, work_dir, workspace_root
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.vnext_projects import (
     vnext_upload_unassigned as legacy_essay_intake,
 )
@@ -61,10 +65,11 @@ def _upload_file_to_vnext_folder(
     args: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
-    db_path = optional_db_path(args)
-    dest_root = db_path.parent if db_path is not None else work_dir(seq_id)
+    confine_db_path_for_sequence(seq_id, optional_db_path(args))
+    dest_root = work_dir(seq_id)
     if dest_root.is_symlink():
         raise OSError("The essay folder cannot be a symlink.")
+    refuse_absolute_symlink_chain(dest_root)
     refuse_repo_write(dest_root)
 
     source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
@@ -76,38 +81,65 @@ def _upload_file_to_vnext_folder(
     if source_raw:
         if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
             raise ValueError("That file path is not valid.")
+        if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+            raise ValueError("File paths cannot climb out of their folder.")
         raw_path = Path(source_raw).expanduser()
         if raw_path.is_absolute():
-            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
-                raise ValueError("File paths cannot climb out of their folder.")
+            refuse_absolute_symlink_chain(raw_path)
             src = raw_path
         else:
-            loose_cand = confine(unassigned_dir(), source_raw)
-            src = (
-                loose_cand
-                if loose_cand.exists() or loose_cand.is_symlink()
-                else confine(workspace_root(), source_raw)
-            )
+            loose_root = unassigned_dir()
+            ws_root = workspace_root()
+            if loose_root.is_symlink() or ws_root.is_symlink():
+                raise OSError("The uploads folder cannot be a symlink.")
+            raw_loose = loose_root / source_raw
+            if raw_loose.exists() or raw_loose.is_symlink():
+                refuse_symlink_chain(raw_loose, loose_root)
+                src = confine(loose_root, source_raw)
+            else:
+                raw_ws = ws_root / source_raw
+                if raw_ws.exists() or raw_ws.is_symlink():
+                    refuse_symlink_chain(raw_ws, ws_root)
+                src = confine(ws_root, source_raw)
     elif name is not None:
+        if "\x00" in name or "\n" in name or "\r" in name:
+            raise ValueError("That file name is not valid.")
         loose_root = unassigned_dir()
         if loose_root.is_symlink():
             raise OSError("The loose uploads folder cannot be a symlink.")
+        raw_loose = loose_root / name
+        refuse_symlink_chain(raw_loose, loose_root)
         src = confine(loose_root, name)
-        refuse_symlink_chain(src, loose_root)
     else:
         raise ValueError("Please provide the file name or source path to add.")
 
-    if src.is_symlink():
-        raise OSError("Uploaded files cannot be symlinks.")
-    if not src.is_file():
-        raise FileNotFoundError(src)
+    validate_upload_source_path(src, active_essay_id=seq_id)
 
-    target_rel = name if name else src.name
+    raw_target_arg = args.get("name")
+    target_rel = (
+        raw_target_arg if isinstance(raw_target_arg, str) and raw_target_arg.strip() else src.name
+    )
+    if "\x00" in target_rel or "\n" in target_rel or "\r" in target_rel:
+        raise ValueError("That target filename is not valid.")
+    target_parts = target_rel.replace("\\", "/").split("/")
+    if any(
+        part != part.strip() or not part.strip() or part.strip().startswith(".")
+        for part in target_parts
+    ):
+        raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
     dest_root.mkdir(parents=True, exist_ok=True)
-    target = confine(dest_root, target_rel)
+    target = confine(dest_root, target_rel.strip())
     refuse_symlink_chain(target, dest_root)
-    if target.name == SEQUENCE_DB_NAME:
-        raise ValueError("Cannot overwrite the internal essay database file directly.")
+    target_folded = target.name.strip().casefold()
+    if (
+        target_folded == SEQUENCE_DB_NAME
+        or target_folded.startswith(f"{SEQUENCE_DB_NAME}-")
+        or target_folded in {".sequence.db.lock", "incident.jsonl", *SETUP_SENSITIVE_FILES}
+        or target.name.startswith(".")
+    ):
+        raise ValueError(
+            "Cannot overwrite internal essay database or configuration files directly."
+        )
     refuse_repo_write(target)
 
     raw_bytes = src.read_bytes()
@@ -335,7 +367,15 @@ def handle_intake(
     """Handle all ``essay_intake`` actions."""
     action = require_str(args, "action")
     essay_id = optional_str(args, "essay_id")
-    refused = legacy_readonly_refusal("essay_intake", action, essay_id, args)
+    module_arg = optional_str(args, "module")
+    refused = legacy_readonly_refusal(
+        "essay_intake",
+        action,
+        essay_id,
+        args,
+        extra_ids=(module_arg,),
+        check_module_versions=module_arg if essay_id is None else None,
+    )
     if refused is not None:
         return refused
     is_roll_forward_upload = action == "upload_file" and coerce_bool(
@@ -344,7 +384,13 @@ def handle_intake(
     if action in {"save_contract", "voice_profile_save", "voice_profile_clear"} or (
         action == "upload_file" and not is_roll_forward_upload
     ):
-        archived_refused = version_archived_refusal("essay_intake", action, essay_id, args)
+        archived_refused = version_archived_refusal(
+            "essay_intake",
+            action,
+            essay_id,
+            args,
+            check_module_versions=module_arg if essay_id is None else None,
+        )
         if archived_refused is not None:
             return archived_refused
 
@@ -352,7 +398,7 @@ def handle_intake(
         seq_id = require_str(args, "essay_id", "an essay ID")
         files_res = essay_originals(essay_id=seq_id, action="list")
         store = store_for(seq_id, args, read_only=True)
-        folder_files = _list_ordinary_folder_files(store.db_path.parent)
+        folder_files = _list_ordinary_folder_files(work_dir(seq_id))
         saved_contract = store.load_contract() if store.exists() else None
         phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
         if saved_contract is not None:
@@ -484,6 +530,7 @@ def handle_intake(
             ),
             requested_step=optional_str(args, "step"),
             preview_fingerprint=optional_str(args, "previewFingerprint"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(
@@ -560,6 +607,7 @@ def handle_intake(
                 reading=reading,
             ),
             requested_step=optional_str(args, "step"),
+            auto_save=True,
         )
         ok = res.get("ok") is True
         return make_result(

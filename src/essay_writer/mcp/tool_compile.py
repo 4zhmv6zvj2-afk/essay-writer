@@ -68,15 +68,10 @@ def handle_compile(
         contract = ro_store.load_contract()
         evidence = ro_store.load_evidence()
         profile = ro_store.load_profile()
-        wc_ack = args.get("word_count_acknowledged")
         effective_wc_ack = (
-            wc_ack
-            if isinstance(wc_ack, bool)
-            else (
-                ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
-                if manuscript is not None
-                else False
-            )
+            ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
+            if manuscript is not None
+            else False
         )
         phase = compute_phase(ro_store, word_count_acknowledged=effective_wc_ack).value
         if manuscript is None:
@@ -207,11 +202,9 @@ def handle_compile(
 
     if action == "approve_draft":
         store = store_for(seq_id, args)
-        wc_ack = args.get("word_count_acknowledged")
-        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
         manuscript, gate_report, effective_wc_ack = validate_draft_ready_for_approval(
             store,
-            word_count_acknowledged=wc_ack_opt,
+            word_count_acknowledged=None,
         )
         verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
         contract = store.load_contract()
@@ -251,7 +244,8 @@ def handle_compile(
                 payload={
                     "kind": "approve_draft",
                     "ir_sha256": manuscript.ir_sha256,
-                    "word_count_acknowledged": effective_wc_ack,
+                    "contract_sha256": contract.content_sha256() if contract is not None else "",
+                    "evidence_sha256": evidence.catalog_sha256 if evidence is not None else "",
                 },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
@@ -303,20 +297,39 @@ def handle_compile(
         store = store_for(seq_id, args)
         output_dir_raw = optional_str(args, "output_dir")
         output_dir = Path(output_dir_raw) if output_dir_raw is not None else None
-        wc_ack = args.get("word_count_acknowledged")
-        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
         result = compile_deliverables_fn(
             seq_id,
             store=store,
             output_dir=output_dir,
-            word_count_acknowledged=wc_ack_opt,
+            word_count_acknowledged=None,
         )
         copied_docs: list[dict[str, Any]] = []
         if coerce_bool(args.get("copy_to_documents"), default=False):
             mac_dir_raw = optional_str(args, "documents_dir")
             mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
             for deliverable in (result.docx_path, result.findings_path, result.comments_path):
-                copied_docs.append(copy_deliverable_to_mac(deliverable, mac_dir=mac_dir))
+                copied_docs.append(
+                    copy_deliverable_to_mac(
+                        deliverable,
+                        mac_dir=mac_dir,
+                        confine_to_handoff_root=True,
+                    )
+                )
+            if any(item.get("ok") is not True for item in copied_docs):
+                return make_result(
+                    tool="essay_compile",
+                    action=action,
+                    ok=False,
+                    error_code="invalid-input",
+                    summary="Could not copy compiled deliverables to that Documents folder.",
+                    essay_id=seq_id,
+                    phase=compute_phase(store).value,
+                    data={
+                        "deliverables": result.to_dict(),
+                        "copied_to_documents": copied_docs,
+                        "version_archived": store.is_version_archived(),
+                    },
+                )
 
         summary = (
             f"Compiled your final Word files for {seq_id}: "
@@ -331,7 +344,7 @@ def handle_compile(
             ok=True,
             summary=summary,
             essay_id=seq_id,
-            phase=compute_phase(store, word_count_acknowledged=wc_ack_opt).value,
+            phase=compute_phase(store).value,
             data={
                 "deliverables": result.to_dict(),
                 "copied_to_documents": copied_docs,

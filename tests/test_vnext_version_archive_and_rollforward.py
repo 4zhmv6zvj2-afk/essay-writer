@@ -431,6 +431,7 @@ def test_compile_auto_archives_version_enforces_immutability_and_allows_reads(
 
     docs_out = tmp_path / "StudentDocs"
     docs_out.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs_out))
     res_copy = dispatch_writer_tool(
         "essay_system",
         {"action": "copy_to_documents", "essay_id": seq_id, "documents_dir": str(docs_out)},
