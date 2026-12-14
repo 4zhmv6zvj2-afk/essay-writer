@@ -344,3 +344,70 @@ def build_confirmation_prompt(
         "pending": request["fallback"],
         "message": (f"Preview ready: {pending.summary}. Confirm to save or discard to cancel."),
     }
+
+
+@dataclass(frozen=True)
+class ElicitationOutcome:
+    """Result of attempting live MCP Form Elicitation for a staged ``PendingAction``."""
+
+    attempted: bool
+    decision: ConfirmDecision | None
+    note: str = ""
+    fallback_reason: str | None = None
+
+
+async def attempt_form_elicitation(
+    pending: PendingAction,
+    *,
+    session: Any | None,
+    client_capabilities: Mapping[str, Any] | None = None,
+    related_request_id: Any | None = None,
+) -> ElicitationOutcome:
+    """Invoke ``session.elicit_form`` when supported by the host; return fallback outcome otherwise.
+
+    Never raises on unsupported hosts or transport/protocol failures so the durable
+    ``pending_tx`` row in ``sequence.db`` always survives cleanly for chat confirmation.
+    """
+    if not supports_elicitation(client_capabilities):
+        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="unsupported")
+    elicit_fn = getattr(session, "elicit_form", None)
+    if not callable(elicit_fn):
+        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="no_session")
+
+    request = build_elicitation_request(pending)
+    params = request["params"]
+    try:
+        response = await elicit_fn(
+            message=str(params["message"]),
+            requested_schema=dict(params["requestedSchema"]),
+            related_request_id=related_request_id,
+        )
+    except Exception:
+        return ElicitationOutcome(
+            attempted=True, decision=None, fallback_reason="elicitation_error"
+        )
+
+    raw_action = getattr(response, "action", None)
+    if raw_action is None and isinstance(response, Mapping):
+        raw_action = response.get("action")
+    raw_content = getattr(response, "content", None)
+    if raw_content is None and isinstance(response, Mapping):
+        raw_content = response.get("content")
+
+    if raw_action in {"decline", "cancel"}:
+        return ElicitationOutcome(attempted=True, decision="discard")
+    if raw_action == "accept":
+        content = raw_content if isinstance(raw_content, Mapping) else {}
+        decision_val = str(content.get("decision") or "").strip().casefold()
+        note_val = str(content.get("note") or "").strip()
+        if decision_val == "confirm":
+            return ElicitationOutcome(attempted=True, decision="confirm", note=note_val)
+        if decision_val == "discard":
+            return ElicitationOutcome(attempted=True, decision="discard", note=note_val)
+        return ElicitationOutcome(
+            attempted=True,
+            decision=None,
+            note=note_val,
+            fallback_reason="missing_decision",
+        )
+    return ElicitationOutcome(attempted=True, decision=None, fallback_reason="unexpected_response")

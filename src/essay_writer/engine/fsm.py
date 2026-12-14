@@ -43,7 +43,17 @@ from essay_writer.domain.stylometry import (
 )
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
-from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
+
+
+class WorkflowGateError(ValueError):
+    """Structured student-stop refusal raised when a required confirmation stop is pending."""
+
+    def __init__(self, code: str, message: str, *, next_step: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.next_step = next_step
 
 
 class Phase(StrEnum):
@@ -206,6 +216,10 @@ class ResumeSnapshot:
     review_passed_for_current_ir: bool
     recommended_sheet_points: int | None
     next_action_summary: str
+    plan_approved: bool = False
+    writing_sheet_status: WritingSheetStatus = "pending"
+    draft_approved_for_compile: bool = False
+    draft_status: str = "no_draft"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -220,6 +234,10 @@ class ResumeSnapshot:
             "review_passed_for_current_ir": self.review_passed_for_current_ir,
             "recommended_sheet_points": self.recommended_sheet_points,
             "next_action_summary": self.next_action_summary,
+            "plan_approved": self.plan_approved,
+            "writing_sheet_status": self.writing_sheet_status,
+            "draft_approved_for_compile": self.draft_approved_for_compile,
+            "draft_status": self.draft_status,
         }
 
 
@@ -267,6 +285,9 @@ class CommitSectionResult:
     gate_report: GateReport
     phase: Phase
     polish_highlights: tuple[GateFinding, ...]
+    draft_status: str = "draft_awaiting_student_approval"
+    student_approved: bool = False
+    actor: RevisionActor = "assistant"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -274,6 +295,9 @@ class CommitSectionResult:
             "gate_report": self.gate_report.to_dict(),
             "phase": self.phase.value,
             "polish_highlights": [finding.to_dict() for finding in self.polish_highlights],
+            "draft_status": self.draft_status,
+            "student_approved": self.student_approved,
+            "actor": self.actor,
         }
 
 
@@ -374,6 +398,8 @@ def compute_phase(
     claim_graph = store.load_claim_graph()
     if evidence is None or claim_graph is None:
         return Phase.EVIDENCE_GRAPH
+    if not store.is_plan_approved():
+        return Phase.EVIDENCE_GRAPH
 
     manuscript = store.load_latest_manuscript()
     if manuscript is None:
@@ -412,7 +438,14 @@ def compute_phase(
         return Phase.VERIFY_AND_REVISE
 
     passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-    if passing_verdict is None or not passing_verdict.passed:
+    if (
+        passing_verdict is None
+        or not passing_verdict.passed
+        or passing_verdict.reviewer_seat != "reviewer"
+    ):
+        return Phase.VERIFY_AND_REVISE
+
+    if not store.is_draft_approved_for_compile(manuscript.ir_sha256):
         return Phase.VERIFY_AND_REVISE
 
     return Phase.COMPILE
@@ -426,7 +459,12 @@ def _build_next_action_summary(
     pending_actions: Sequence[PendingAction],
     open_tickets: Sequence[RevisionTicket],
     recommended_points: int | None,
-    has_seed_notes: bool,
+    has_evidence: bool,
+    has_claim_graph: bool,
+    plan_approved: bool,
+    writing_sheet_status: WritingSheetStatus,
+    review_passed: bool,
+    draft_approved_for_compile: bool,
     gate_blockers_count: int,
 ) -> str:
     prefix = ""
@@ -443,21 +481,26 @@ def _build_next_action_summary(
         return prefix + "Add your assignment brief and marking criteria to set the essay contract."
 
     if current_phase is Phase.EVIDENCE_GRAPH:
+        if has_evidence and has_claim_graph and not plan_approved:
+            return (
+                prefix
+                + "Review your assignment summary and section argument plan, then approve the plan to begin drafting."
+            )
         return prefix + "Gather your opened sources and build the section argument plan."
 
     if current_phase is Phase.MICRO_SHEET_AND_DRAFTING:
-        if not drafted_ids and not has_seed_notes and recommended_points is not None:
-            next_sec = remaining_ids[0] if remaining_ids else "the first section"
+        if writing_sheet_status == "pending":
+            pts = recommended_points if recommended_points is not None else 3
             return (
                 prefix
-                + f"Optionally jot {recommended_points} quick rough points on your Micro Writing Sheet "
-                f"to anchor your voice, or start drafting {next_sec}."
+                + f"Jot {pts} quick rough points on your Micro Writing Sheet to anchor your voice "
+                "(or explicitly skip it) before drafting the first section."
             )
         next_sec = remaining_ids[0] if remaining_ids else "the next section"
         total = len(drafted_ids) + len(remaining_ids)
         return (
             prefix
-            + f"Draft the next remaining section ({next_sec}); {len(drafted_ids)} of {total} sections saved."
+            + f"Draft the next remaining section ({next_sec}); {len(drafted_ids)} of {total} draft sections saved."
         )
 
     if current_phase is Phase.VERIFY_AND_REVISE:
@@ -467,15 +510,41 @@ def _build_next_action_summary(
                 prefix
                 + f"Fix {gate_blockers_count} required draft {noun} before running independent review."
             )
+        if review_passed and not draft_approved_for_compile:
+            return (
+                prefix
+                + "Independent review passed. Read the draft and approve it to create your final Word documents."
+            )
         if open_tickets:
             noun = "note" if len(open_tickets) == 1 else "notes"
             return (
                 prefix
                 + f"Review {len(open_tickets)} open revision {noun}, then run independent review."
             )
-        return prefix + "All sections are drafted and checks pass. Run independent review next."
+        return prefix + "All draft sections are saved and checks pass. Run independent review next."
 
-    return prefix + "Independent review passed. Compile the final Word documents when ready."
+    return (
+        prefix
+        + "Independent review passed and you approved the draft. Compile the final Word documents when ready."
+    )
+
+
+def _derive_draft_status(
+    *,
+    drafted_ids: Sequence[str],
+    remaining_ids: Sequence[str],
+    review_passed: bool,
+    draft_approved_for_compile: bool,
+) -> str:
+    if not drafted_ids:
+        return "no_draft"
+    if remaining_ids:
+        return "draft_in_progress"
+    if review_passed and draft_approved_for_compile:
+        return "approved_for_compile"
+    if review_passed:
+        return "draft_awaiting_student_approval"
+    return "draft_awaiting_review"
 
 
 def resume_status(
@@ -497,9 +566,19 @@ def resume_status(
     drafted_set = set(drafted_ids)
     remaining_ids = tuple(sid for sid in planned_ids if sid not in drafted_set)
 
+    plan_approved = store.is_plan_approved()
+    writing_sheet_status = store.get_writing_sheet_status()
+
     latest_ir = manuscript.ir_sha256 if manuscript is not None else None
     passing_verdict = store.load_passing_verdict_for(latest_ir) if latest_ir is not None else None
-    review_passed = passing_verdict is not None and passing_verdict.passed
+    review_passed = (
+        passing_verdict is not None
+        and passing_verdict.passed
+        and passing_verdict.reviewer_seat == "reviewer"
+    )
+    draft_approved = (
+        store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
+    )
 
     effective_wc_ack = (
         store.is_word_count_acknowledged(latest_ir)
@@ -539,7 +618,12 @@ def resume_status(
         if contract is not None
         else None
     )
-    has_seed_notes = bool(manuscript is not None and manuscript.seed_notes)
+    draft_status = _derive_draft_status(
+        drafted_ids=drafted_ids,
+        remaining_ids=remaining_ids,
+        review_passed=review_passed,
+        draft_approved_for_compile=draft_approved,
+    )
     summary = _build_next_action_summary(
         current_phase=current_phase,
         drafted_ids=drafted_ids,
@@ -547,7 +631,12 @@ def resume_status(
         pending_actions=pending_actions,
         open_tickets=open_tickets,
         recommended_points=recommended_points,
-        has_seed_notes=has_seed_notes,
+        has_evidence=evidence is not None,
+        has_claim_graph=claim_graph is not None,
+        plan_approved=plan_approved,
+        writing_sheet_status=writing_sheet_status,
+        review_passed=review_passed,
+        draft_approved_for_compile=draft_approved,
         gate_blockers_count=gate_blockers_count,
     )
 
@@ -563,6 +652,10 @@ def resume_status(
         review_passed_for_current_ir=review_passed,
         recommended_sheet_points=recommended_points,
         next_action_summary=summary,
+        plan_approved=plan_approved,
+        writing_sheet_status=writing_sheet_status,
+        draft_approved_for_compile=draft_approved,
+        draft_status=draft_status,
     )
 
 
@@ -577,6 +670,33 @@ def next_section_slice(
     manuscript = store.load_latest_manuscript()
     profile = store.load_profile()
     open_tickets_all = _open_revision_tickets(store)
+
+    if contract is None or claim_graph is None:
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save both your assignment summary and section argument plan before starting to draft.",
+            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
+        )
+    if not store.is_plan_approved():
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Your assignment summary and section argument plan need your approval before drafting begins.",
+            next_step="Review the assignment summary and section argument plan, then approve the plan to unlock drafting.",
+        )
+
+    if store.get_writing_sheet_status() == "pending":
+        pts = recommended_writing_sheet_points(contract.word_band.target_words)
+        raise WorkflowGateError(
+            "writing-sheet-required",
+            (
+                f"Before drafting starts, present the quick {pts}-point Micro Writing Sheet "
+                "so the essay stays in the student's natural voice, or record an explicit skip."
+            ),
+            next_step=(
+                f"Offer the {pts}-point Micro Writing Sheet and import the student's notes, "
+                "or record an explicit student skip before starting the first section."
+            ),
+        )
 
     planned_ids = _planned_section_ids(claim_graph)
     drafted_set = set(_drafted_section_ids(manuscript))
@@ -750,6 +870,21 @@ def apply_micro_writing_sheet(
     return final_profile, saved_manuscript
 
 
+def skip_micro_writing_sheet(
+    store: SequenceStore,
+    *,
+    actor: str = "student",
+    reason: str = "",
+) -> WritingSheetStatus:
+    """Explicitly record that the student skipped the Micro Writing Sheet (Stop 3)."""
+    summary = (
+        f"Student explicitly skipped the Micro Writing Sheet ({reason.strip()})"
+        if isinstance(reason, str) and reason.strip()
+        else "Student explicitly skipped the Micro Writing Sheet"
+    )
+    return store.set_writing_sheet_status("skipped", actor=actor, summary=summary)
+
+
 def _merge_section(
     existing_sections: Sequence[SectionIR],
     new_section: SectionIR,
@@ -879,4 +1014,7 @@ def commit_section(
         gate_report=gate_report,
         phase=phase,
         polish_highlights=gate_report.polish_highlights,
+        draft_status="draft_awaiting_student_approval",
+        student_approved=False,
+        actor=actor,
     )

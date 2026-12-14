@@ -1027,7 +1027,7 @@ def run_unified_gates(
     source_texts_by_id: Mapping[str, str] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
     word_count_acknowledged: bool = False,
-    use_default_stylometry_profile: bool = False,
+    use_default_stylometry_profile: bool = True,
 ) -> GateReport:
     """Run all 4 deterministic gate groups in a single pass on ``manuscript``."""
     exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
@@ -1058,11 +1058,14 @@ def run_unified_gates(
         gate3_findings = audit_student_voice_preservation(manuscript, voice_profile)
 
     # Gate 4 — Sliding-Window Stylometric & Anti-Template Audit
+    # Always runs whenever the manuscript has prose (falling back to standard_profile()
+    # when no student voice profile is saved).
     gate4_findings: list[GateFinding] = []
-    if profile is not None:
-        gate4_findings = audit_stylometry(manuscript, profile)
-    elif use_default_stylometry_profile:
-        gate4_findings = audit_stylometry(manuscript, standard_profile())
+    if word_count > 0 and (profile is not None or use_default_stylometry_profile):
+        gate4_findings = audit_stylometry(
+            manuscript,
+            profile if profile is not None else standard_profile(),
+        )
 
     all_findings = [*gate1_findings, *gate2_findings, *gate3_findings, *gate4_findings]
     blockers = tuple(f for f in all_findings if f.severity == "blocker")

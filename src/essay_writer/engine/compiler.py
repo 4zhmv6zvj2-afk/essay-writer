@@ -395,6 +395,7 @@ def _build_provenance_payload(
         "cited_source_ids": list(gate_report.cited_ids),
         "opened_sources": opened_sources,
         "writing_sheet_seed_count": len(manuscript.seed_notes),
+        "student_approved_ir_sha256": manuscript.ir_sha256,
         "revision_log": [diff.to_dict() for diff in manuscript.student_revision_log],
         "review_seal": verdict.to_dict(),
         "compiled_at": compiled_at,
@@ -473,6 +474,14 @@ def compile_deliverables(
             f"Cannot compile while {len(gate_report.blockers)} required check(s) still fail: "
             f"{first_msg}",
             details={"blocker_codes": [b.code for b in gate_report.blockers]},
+        )
+
+    if not active_store.is_draft_approved_for_compile(manuscript.ir_sha256):
+        raise CompileError(
+            "student-approval-required",
+            "Independent review passed, but you have not approved this draft for final Word export yet. "
+            "Read the reviewed draft and confirm approval before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
         )
 
     prefix = module_code(essay_id)

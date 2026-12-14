@@ -579,6 +579,7 @@ def test_deleted_or_tampered_pdf_after_save_evidence_blocks_compile(
             ),
         )
     )
+    store.approve_plan(actor="student")
     commit_section(
         store,
         "sec-1",
@@ -586,10 +587,11 @@ def test_deleted_or_tampered_pdf_after_save_evidence_blocks_compile(
         "Road charges lowered downtown traffic delays by fifteen percent in the first year [@S1, p. 10].",
         title="Downtown Cordon Evaluation",
     )
-    # Pass independent review while PDF is intact.
+    # Pass independent review & Stop 4 student approval while PDF is intact.
     ctx = inspect_for_review(seq_id)
     assert ctx.gate_report.passed is True
     record_review_verdict(seq_id, build_review_verdict(ctx, passed=True))
+    store.approve_draft_for_compile(actor="student")
     assert compute_phase(store) is Phase.COMPILE
 
     # Case A: Tamper with PDF bytes on disk -> ready becomes False and compile raises gate-blockers!
@@ -762,6 +764,7 @@ def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
         {"action": "record_verdict", "essay_id": seq_id, "passed": True},
     )
     assert res_verdict.is_error is False
+    store.approve_draft_for_compile(actor="student")
 
     compiled = compile_deliverables(seq_id)
     paras = _docx_paragraphs(compiled.docx_path)

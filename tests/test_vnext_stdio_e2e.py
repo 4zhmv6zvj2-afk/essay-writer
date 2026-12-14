@@ -292,7 +292,17 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                         "nodes": _claim_nodes(),
                     },
                 )
-                assert cg_res["phase"] == "MICRO_SHEET_AND_DRAFTING"
+                assert cg_res["phase"] == "EVIDENCE_GRAPH"
+                assert cg_res["data"]["plan_approved"] is False
+
+                # Stop 1: Student approves brief + argument plan before drafting starts.
+                plan_res = await _call_ok(
+                    writer,
+                    "essay_research",
+                    {"action": "approve_plan", "essay_id": essay_id},
+                )
+                assert plan_res["phase"] == "MICRO_SHEET_AND_DRAFTING"
+                assert plan_res["data"]["plan_approved"] is True
 
                 sheet_res = await _call_ok(
                     writer,
@@ -456,6 +466,15 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                         )
                         assert verdict_res["data"]["verdict"]["passed"] is True
                         assert verdict_res["data"]["blocked_by_required_checks"] is False
+
+                # Stop 4: Student approves reviewed draft on writer subprocess #2 before compiling.
+                approved = await _call_ok(
+                    writer2,
+                    "essay_compile",
+                    {"action": "approve_draft", "essay_id": essay_id},
+                )
+                assert approved["phase"] == "COMPILE"
+                assert approved["data"]["student_approved"] is True
 
                 # Back on writer subprocess #2: compile deliverables & pack redacted support.zip.
                 support_zip = tmp_path / "support.zip"
