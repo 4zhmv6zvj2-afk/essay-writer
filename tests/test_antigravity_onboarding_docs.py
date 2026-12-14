@@ -106,12 +106,13 @@ def test_operator_instructions_reload_antigravity_after_attach_and_streamline_st
     assert "start a new chat" in step3_lower
     assert "mcp server loads" in step3_lower
     assert "without ever skipping confirm" not in step3_lower
-    assert "stage 5" in step3_lower and "no confirm card" in step3_lower
-    assert 'essay_projects(view="continue")' in step3
-    assert "essay_health" in step3
-    assert "essay_gates(essay_id=" in step3
+    assert 'essay_research(action="approve_plan")' in step3
+    assert 'essay_compile(action="approve_draft")' in step3
+    assert 'essay_project(action="list", view="continue")' in step3
+    assert 'essay_system(action="health")' in step3
+    assert 'essay_project(action="resume", essay_id=' in step3
     assert "download leftovers first" in step3_lower
-    assert "essay_download_remaining" in step3
+    assert 'essay_research(action="download_remaining")' in step3
 
     step4 = _section(
         doc,
@@ -123,7 +124,7 @@ def test_operator_instructions_reload_antigravity_after_attach_and_streamline_st
     assert "openalex-only" in step4_lower
     assert "acknowledge_skipped_searches=true" in step4
     assert "initial setup confirmation" in step4_lower
-    assert "right before stage 5" in step4_lower
+    assert "right before phase 3 drafting" in step4_lower
     assert "whenever the student asks" in step4_lower
     assert "lightweight" in step4_lower
 

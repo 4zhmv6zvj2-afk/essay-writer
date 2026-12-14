@@ -32,6 +32,7 @@ from essay_writer.citations.textutil import (  # noqa: E402
 )
 from essay_writer.citations.writer_markers import marker_ids, mask_markers  # noqa: E402
 from essay_writer.research.sources import AUTHOR_PARTICLES  # noqa: E402
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore  # noqa: E402
 from essay_writer.word.docx_primitives import (  # noqa: E402
     DOCX_OPEN_ERRORS,
     docx_style_names,
@@ -41,10 +42,37 @@ from essay_writer.word.docx_primitives import (  # noqa: E402
 from essay_writer.word.render import paragraph_segments  # noqa: E402
 from essay_writer.workspace.fingerprint import file_sha256  # noqa: E402
 
+_WORD_HASH_KEYS = ("word_sha256", "word_hash", "docx_sha256", "file_sha256", "essay_docx_sha256")
+
+
+def _sequence_db_word_hashes(sequence: Path) -> set[str]:
+    found: set[str] = set()
+    db_path = sequence / SEQUENCE_DB_NAME
+    if not db_path.is_file() or db_path.is_symlink():
+        return found
+    try:
+        store = SequenceStore(sequence.name or "sequence", db_path=db_path, read_only=True)
+        events = store.list_provenance()
+    except Exception:
+        return found
+    for event in events:
+        ev_type = str(event.get("event_type") or "").casefold()
+        if ev_type != "compiled" and "review" not in ev_type and "verdict" not in ev_type:
+            continue
+        details = event.get("details")
+        if not isinstance(details, dict):
+            continue
+        for key in _WORD_HASH_KEYS:
+            val = details.get(key)
+            if isinstance(val, str) and val.strip():
+                found.add(val.strip())
+    return found
+
 
 def _stored_review_word_hashes(sequence: Path) -> set[str]:
-    """Read-only lookup of stored Word SHA-256 digests from state.json reviews."""
-    found: set[str] = set()
+    """Read-only lookup of stored Word SHA-256 digests from sequence.db or legacy state.json."""
+    found = _sequence_db_word_hashes(sequence)
+
     state_path = sequence / "state.json"
     if not state_path.is_file():
         return found
@@ -59,7 +87,7 @@ def _stored_review_word_hashes(sequence: Path) -> set[str]:
         for entry in reviews.values():
             if not isinstance(entry, dict):
                 continue
-            for key in ("word_sha256", "word_hash", "docx_sha256", "file_sha256"):
+            for key in _WORD_HASH_KEYS:
                 val = entry.get(key)
                 if isinstance(val, str) and val.strip():
                     found.add(val.strip())

@@ -1,18 +1,18 @@
-# Stage 10 final Word
+# Final compiled Word
 
-The finished essay is the stage 10 Word file. It is written only after the reviewer records PASS for stage 9 on the current Word file. Stage 10 does not submit the essay.
+The finished essay is `<module>-final.docx`, compiled deterministically by Phase 5 (`essay_compile(action="compile")`) only after the isolated reviewer seals a passing verdict AND the student explicitly approves the reviewed draft (Stop 4). Compilation does not submit the essay.
 
 ## Sub-features
 
-- `final-review` records PASS for stage 9 against the current Word file.
-- `final-copy` writes `<module>-final.docx` under the stage 10 folder on the sequence.
-- `final-stop` leaves submission to the student.
+- `final-review` records a passing verdict via `essay_review(action="record_verdict", passed=true)` bound to the current draft revision.
+- `final-approve` records explicit Stop 4 student approval via `essay_compile(action="approve_draft")`.
+- `final-compile` writes `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` and leaves submission to the student.
 
 ## How to get to it (user POV)
 
-- Finish the first Word file and the later edit stages until stage 9 is the open stage.
-- Ask for the independent review of that Word file.
-- Confirm stage 10 after the review returns PASS. The chat names the final Word file on this sequence.
+- Finish drafting and pass independent review on the current draft.
+- Read the reviewed draft and approve it for Word export (Stop 4 popup or chat confirmation).
+- Compile the final Word deliverables and review the output files.
 - Submit the file yourself. The tool does not submit.
 
 ## Driving it with verify-essay-writer
@@ -20,19 +20,17 @@ The finished essay is the stage 10 Word file. It is written only after the revie
 Preconditions:
 
 - Doctor reports the installed package version on this student folder.
-- A current Word file already exists on the sequence, and stage 9 is the open stage.
-- The citation list for this sequence is already written.
+- All planned sections are saved in `sequence.db`, unified gates pass, and independent review has sealed a passing verdict for the latest manuscript revision.
 
-- **Review the current file.** Start `python -m essay_writer --reviewer` with the same `ESSAY_WRITER_ROOT`. Call `essay_review` for stage 9, `step` `preview` then `save`, against the Word file that is about to be finished. An older file, or a pass with no file, does not clear the write.
-- **Finish.** On the writer server, call `essay_stage` with `stage` `10`, `step` `preview`, then `step` `save`, using `cardAction` `save` and `previewFingerprint` from that preview. Stage 10 writes the final copy and does not submit.
-- **Proof.** The file is `Essay-writer/<module>/versions/<n>/output/<module>-10/<module>-final.docx`. A mark file `.stage10-copied.json` sits beside the working `output/<sequence-id>.docx` that was copied (not beside the final file). Both must be present. The final file is absent when stage 9 has no PASS.
+- **Approve the reviewed draft.** On the writer server, call `essay_compile(action="approve_draft")` (resolving the native Form Elicitation popup or `essay_draft(action="confirm_action", tx_id=...)` if staged).
+- **Compile deliverables.** Call `essay_compile(action="compile")`. Compilation writes `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` inside `Essay-writer/<module>/versions/<n>/` and does not submit.
+- **Proof.** Verify all four artifacts exist, `<module>-provenance.json` carries `docx_sha256` matching `<module>-final.docx` and `student_approved_ir_sha256`, and compiling without Stop 4 approval refuses with `student-approval-required`.
 
-`drive-research-gather` does not reach stage 10. A research-gather evidence pack is not proof of this feature. Run the calls above, or `verify-essay-writer conversations` for the synthetic golden path on the real doors.
+`drive-research-gather` does not reach final compilation. Run the calls above, or run the pytest vNext end-to-end suite for full proof.
 
 ## Gotchas
 
-- Stage 9 and stage 6 use the same reviewer. A stage 6 PASS does not clear stage 9.
-- The writer server has no `essay_review` tool. Looking for it there and then writing Word anyway fails this feature.
-- The final folder is `<module>-10` on the sequence, not a Documents path. Name Documents only when that folder is already on this computer.
-- Stage 10 does not submit. A run that uploads the file somewhere has left the student path.
-- The Build shell writes the same bytes through the same writer doors, using `essay-writer --stage-launch`. The file check above is the proof.
+- Editing even one word after review or Stop 4 approval invalidates both seals until re-reviewed and re-approved.
+- The writer server has no `essay_review` tool. Looking for it there and compiling anyway fails this feature.
+- Compiled files live in `Essay-writer/<module>/versions/<n>/`; copy to Documents only when the student asks (`essay_system(action="copy_to_documents")`).
+- Compilation never submits the essay to any external system.

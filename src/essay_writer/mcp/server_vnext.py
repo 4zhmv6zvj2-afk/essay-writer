@@ -39,6 +39,7 @@ from essay_writer.domain.ir import (
     EvidenceRecord,
     EvidenceSpanRef,
     GateFinding,
+    ManuscriptIR,
     RevisionTicket,
     RubricRow,
     StudentSeedNote,
@@ -73,7 +74,7 @@ from essay_writer.engine.fsm import (
     resume_status,
     skip_micro_writing_sheet,
 )
-from essay_writer.engine.gates import run_unified_gates
+from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.engine.reviewer import (
     build_review_verdict,
     inspect_for_review,
@@ -87,6 +88,7 @@ from essay_writer.mcp.confirm_mw import (
     build_confirmation_prompt,
     resolve_pending_action,
     stage_pending_action,
+    supports_elicitation,
 )
 from essay_writer.prompt_loader import raw as load_prompt_raw
 from essay_writer.research.downloads import essay_download_leftovers
@@ -1817,10 +1819,13 @@ def _handle_research(
                 next_step="Save the assignment brief summary and section argument plan first, then approve.",
             )
 
-        stage_preview = _coerce_bool(args.get("stage_preview"), default=False) or (
-            _optional_str(args, "step") == "preview"
+        stage_preview = (
+            _coerce_bool(args.get("stage_preview"), default=False)
+            or _optional_str(args, "step") == "preview"
+            or supports_elicitation(client_capabilities)
         )
         if stage_preview:
+            current_plan_sha = store.current_plan_sha256()
             preview_lines = [
                 f"Question: {contract.question}",
                 f"Word band: {contract.word_band.min_words}-{contract.word_band.max_words} words (target {contract.word_band.target_words})",
@@ -1832,7 +1837,7 @@ def _handle_research(
                 action="approve_plan",
                 summary=f"Approve brief and argument plan for {seq_id}",
                 diff_preview="\n".join(preview_lines),
-                payload={"kind": "approve_plan"},
+                payload={"kind": "approve_plan", "plan_sha256": current_plan_sha},
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
             return _make_result(
@@ -1956,9 +1961,82 @@ def _parse_visuals(raw: Any) -> tuple[VisualBlock, ...]:
     return tuple(VisualBlock.from_dict(item) for item in raw if isinstance(item, Mapping))
 
 
+def _validate_draft_ready_for_approval(
+    store: SequenceStore,
+    *,
+    expected_ir_sha256: str | None = None,
+    word_count_acknowledged: bool | None = None,
+) -> tuple[ManuscriptIR, GateReport, bool]:
+    """Verify manuscript presence, optional hash match, passing reviewer verdict, and live gates."""
+    manuscript = store.load_latest_manuscript()
+    if manuscript is None:
+        raise CompileError(
+            "missing-manuscript",
+            "No saved draft exists yet. Draft and review your sections before approving for Word export.",
+        )
+    if expected_ir_sha256 is not None:
+        cleaned = expected_ir_sha256.strip()
+        if not cleaned or cleaned != manuscript.ir_sha256:
+            raise CompileError(
+                "unreviewed-manuscript",
+                "Your draft changed since this approval preview was created. "
+                "Run independent review on the latest draft before approving it for Word export.",
+                details={"ir_sha256": manuscript.ir_sha256},
+            )
+    verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
+    if (
+        verdict is None
+        or not verdict.passed
+        or verdict.reviewer_seat != "reviewer"
+        or verdict.ir_sha256 != manuscript.ir_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            "This draft has changed or has not passed independent review yet. "
+            "Run independent review before approving it for Word export.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    contract = store.load_contract()
+    evidence = store.load_evidence()
+    profile = store.load_profile()
+    effective_wc_ack = (
+        word_count_acknowledged
+        if isinstance(word_count_acknowledged, bool)
+        else store.is_word_count_acknowledged(manuscript.ir_sha256)
+    )
+    loaded_evidence = load_verified_source_texts(
+        store.essay_id,
+        evidence,
+        base_dir=store.db_path.parent,
+    )
+    gate_report = run_unified_gates(
+        manuscript,
+        contract=contract,
+        evidence=evidence,
+        profile=profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
+        word_count_acknowledged=effective_wc_ack,
+    )
+    if not gate_report.passed:
+        first_msg = (
+            gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
+        )
+        raise CompileError(
+            "gate-blockers",
+            f"Cannot approve draft while {len(gate_report.blockers)} required check(s) still fail: "
+            f"{first_msg}",
+            details={"blocker_codes": [b.code for b in gate_report.blockers]},
+        )
+    return manuscript, gate_report, effective_wc_ack
+
+
 def _execute_confirmed_payload(
     store: SequenceStore,
     payload: Mapping[str, Any],
+    *,
+    tx_id: str | None = None,
 ) -> dict[str, Any]:
     kind = str(payload.get("kind") or "commit_section")
     if kind == "commit_section":
@@ -1977,22 +2055,69 @@ def _execute_confirmed_payload(
         )
         return res.to_dict()
     if kind == "approve_plan":
+        raw_plan_sha = payload.get("plan_sha256")
+        expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
+        current_plan_sha = store.current_plan_sha256()
+        if (
+            not expected_plan_sha
+            or current_plan_sha is None
+            or current_plan_sha != expected_plan_sha
+        ):
+            if tx_id:
+                store.discard_pending_tx(tx_id)
+            raise WorkflowGateError(
+                "plan-approval-required",
+                "Your assignment summary or argument plan changed after this approval preview was created. Review the updated plan and approve again.",
+                next_step="Review the updated plan and request approval again.",
+            )
         plan_sha = store.approve_plan(actor="student")
-        return {
+        contract = store.load_contract()
+        points = (
+            recommended_writing_sheet_points(contract.word_band.target_words)
+            if contract is not None
+            else None
+        )
+        approved_out: dict[str, Any] = {
             "plan_approved": True,
             "plan_approved_sha256": plan_sha,
             "phase": compute_phase(store).value,
         }
-    if kind == "approve_draft":
-        target_sha = (
-            str(payload["ir_sha256"]) if isinstance(payload.get("ir_sha256"), str) else None
-        )
-        approved_sha = store.approve_draft_for_compile(target_sha, actor="student")
+        if points is not None:
+            approved_out["recommended_sheet_points"] = points
+        return approved_out
+    if kind == "writing_sheet_skip":
+        reason = str(payload.get("reason") or "").strip()
+        status = skip_micro_writing_sheet(store, actor="student", reason=reason)
         return {
+            "writing_sheet_status": status,
+            "phase": compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
+        }
+    if kind == "approve_draft":
+        raw_target = payload.get("ir_sha256")
+        expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
+        wc_ack = payload.get("word_count_acknowledged")
+        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+        try:
+            manuscript, _gate_report, effective_wc_ack = _validate_draft_ready_for_approval(
+                store,
+                expected_ir_sha256=expected_ir_sha,
+                word_count_acknowledged=wc_ack_opt,
+            )
+        except CompileError as exc:
+            if tx_id and exc.code in {
+                "missing-manuscript",
+                "unreviewed-manuscript",
+                "gate-blockers",
+            }:
+                store.discard_pending_tx(tx_id)
+            raise
+        approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
+        return {
+            "ready": True,
             "student_approved": True,
             "draft_approved_for_compile": True,
             "ir_sha256": approved_sha,
-            "phase": compute_phase(store).value,
+            "phase": compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
         }
     if kind == "delete_project":
         module = str(payload["module"])
@@ -2120,6 +2245,38 @@ def _handle_draft(
 
     if action == "writing_sheet_skip":
         reason = _optional_str(args, "reason") or ""
+        stage_preview = (
+            _coerce_bool(args.get("stage_preview"), default=False)
+            or _optional_str(args, "step") == "preview"
+            or supports_elicitation(client_capabilities)
+        )
+        if stage_preview:
+            preview_lines = [
+                "You can skip the short Micro Writing Sheet and start drafting right away.",
+                "Plain academic style checks stay active automatically even when you skip.",
+            ]
+            if reason:
+                preview_lines.append(f"Reason: {reason}")
+            pending = stage_pending_action(
+                store,
+                action="writing_sheet_skip",
+                summary=f"Skip the Micro Writing Sheet for {seq_id} and start drafting",
+                diff_preview="\n".join(preview_lines),
+                payload={"kind": "writing_sheet_skip", "reason": reason},
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return _make_result(
+                tool="essay_draft",
+                action=action,
+                ok=True,
+                summary=(
+                    f"Ready to skip the Micro Writing Sheet for {seq_id} and unlock drafting. "
+                    "Confirm to start drafting now, or cancel to fill out the writing sheet first."
+                ),
+                essay_id=seq_id,
+                phase=compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            )
         status = skip_micro_writing_sheet(store, actor="student", reason=reason)
         phase = compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING"
         return _make_result(
@@ -2311,7 +2468,7 @@ def _handle_draft(
             store,
             tx_id,
             decision=decision,  # type: ignore[arg-type]
-            on_confirm=lambda payload: _execute_confirmed_payload(store, payload),
+            on_confirm=lambda payload: _execute_confirmed_payload(store, payload, tx_id=tx_id),
         )
         ok = resolution.status in {"confirmed", "discarded"}
         return _make_result(
@@ -2531,62 +2688,17 @@ def _handle_compile(
 
     if action == "approve_draft":
         store = _store_for(seq_id, args)
-        manuscript = store.load_latest_manuscript()
-        if manuscript is None:
-            raise CompileError(
-                "missing-manuscript",
-                "No saved draft exists yet. Draft and review your sections before approving for Word export.",
-            )
-        verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-        if (
-            verdict is None
-            or not verdict.passed
-            or verdict.reviewer_seat != "reviewer"
-            or verdict.ir_sha256 != manuscript.ir_sha256
-        ):
-            raise CompileError(
-                "unreviewed-manuscript",
-                "This draft has changed or has not passed independent review yet. "
-                "Run independent review before approving it for Word export.",
-                details={"ir_sha256": manuscript.ir_sha256},
-            )
-        contract = store.load_contract()
-        evidence = store.load_evidence()
-        profile = store.load_profile()
         wc_ack = args.get("word_count_acknowledged")
-        effective_wc_ack = (
-            wc_ack
-            if isinstance(wc_ack, bool)
-            else store.is_word_count_acknowledged(manuscript.ir_sha256)
+        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+        manuscript, gate_report, effective_wc_ack = _validate_draft_ready_for_approval(
+            store,
+            word_count_acknowledged=wc_ack_opt,
         )
-        loaded_evidence = load_verified_source_texts(
-            store.essay_id,
-            evidence,
-            base_dir=store.db_path.parent,
-        )
-        gate_report = run_unified_gates(
-            manuscript,
-            contract=contract,
-            evidence=evidence,
-            profile=profile,
-            gathered_texts=loaded_evidence.gathered_texts,
-            source_texts_by_id=loaded_evidence.texts_by_source_id,
-            disk_blockers=loaded_evidence.disk_blockers,
-            word_count_acknowledged=effective_wc_ack,
-        )
-        if not gate_report.passed:
-            first_msg = (
-                gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
-            )
-            raise CompileError(
-                "gate-blockers",
-                f"Cannot approve draft while {len(gate_report.blockers)} required check(s) still fail: "
-                f"{first_msg}",
-                details={"blocker_codes": [b.code for b in gate_report.blockers]},
-            )
 
-        stage_preview = _coerce_bool(args.get("stage_preview"), default=False) or (
-            _optional_str(args, "step") == "preview"
+        stage_preview = (
+            _coerce_bool(args.get("stage_preview"), default=False)
+            or _optional_str(args, "step") == "preview"
+            or supports_elicitation(client_capabilities)
         )
         if stage_preview:
             preview_lines = [
@@ -2600,7 +2712,11 @@ def _handle_compile(
                 action="approve_draft",
                 summary=f"Approve reviewed draft of {seq_id} for final Word export",
                 diff_preview="\n".join(preview_lines),
-                payload={"kind": "approve_draft", "ir_sha256": manuscript.ir_sha256},
+                payload={
+                    "kind": "approve_draft",
+                    "ir_sha256": manuscript.ir_sha256,
+                    "word_count_acknowledged": effective_wc_ack,
+                },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
             return _make_result(
@@ -3530,12 +3646,22 @@ async def _maybe_resolve_with_elicitation(
             data=updated_data,
         )
 
+    def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
+        effective_payload: Mapping[str, Any] = payload
+        if (
+            pending.action == "writing_sheet_skip"
+            and outcome.note
+            and not str(payload.get("reason") or "").strip()
+        ):
+            effective_payload = {**payload, "reason": outcome.note}
+        return _execute_confirmed_payload(store, effective_payload, tx_id=tx_id)
+
     try:
         resolution = resolve_pending_action(
             store,
             tx_id,
             decision=outcome.decision,
-            on_confirm=lambda payload: _execute_confirmed_payload(store, payload),
+            on_confirm=_on_confirm,
         )
     except Exception as exc:
         code, message, next_step = _format_student_error(exc)
@@ -3559,10 +3685,32 @@ async def _maybe_resolve_with_elicitation(
     if outcome.note:
         res_data["student_note"] = outcome.note
     if isinstance(resolution.result, Mapping):
-        for k in ("plan_approved", "student_approved", "draft_approved_for_compile", "ir_sha256"):
+        for k in (
+            "plan_approved",
+            "plan_approved_sha256",
+            "recommended_sheet_points",
+            "writing_sheet_status",
+            "ready",
+            "student_approved",
+            "draft_approved_for_compile",
+            "ir_sha256",
+        ):
             if k in resolution.result:
                 res_data[k] = resolution.result[k]
+    elif outcome.decision == "discard":
+        if pending.action == "approve_plan":
+            res_data["plan_approved"] = store.is_plan_approved()
+        elif pending.action == "writing_sheet_skip":
+            res_data["writing_sheet_status"] = store.get_writing_sheet_status()
+        elif pending.action == "approve_draft":
+            latest = store.load_latest_manuscript()
+            approved = latest is not None and store.is_draft_approved_for_compile(latest.ir_sha256)
+            res_data["student_approved"] = approved
+            res_data["draft_approved_for_compile"] = approved
+            res_data["ready"] = False
 
+    wc_ack = args.get("word_count_acknowledged")
+    wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
     return _make_result(
         tool=tool_name,
         action=action_name,
@@ -3570,7 +3718,9 @@ async def _maybe_resolve_with_elicitation(
         error_code=None if ok else f"tx-{resolution.status}",
         summary=resolution.message,
         essay_id=essay_id,
-        phase=compute_phase(store).value if store.exists() else None,
+        phase=compute_phase(store, word_count_acknowledged=wc_ack_opt).value
+        if store.exists()
+        else None,
         data=res_data,
     )
 
@@ -3637,7 +3787,7 @@ def dispatch_reviewer_tool(
 
 def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
     meta = getattr(ctx, "meta", None)
-    if isinstance(meta, Mapping):
+    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
         return {"_meta": meta}
     session = getattr(ctx, "session", None)
     client_params = getattr(session, "client_params", None)

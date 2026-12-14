@@ -1,10 +1,10 @@
-"""Essay Bot. Helpful friend.
+"""Essay Bot student-voice constants and legacy confirm-card helpers.
 
-One student-facing personality, whichever stage is calling. The confirm
-ledger stays in essay_writer.workspace.confirm. Sequence-delete speech and
-clickable Confirm cards live here; Basics-opening checks live in
-essay_writer.brief.basics_opening and MCP reply shaping lives in
-essay_writer.tool_reply.
+Holds the canonical chat-language rule (``LANGUAGE``) and clickable confirm-card
+helpers used by wrapped workspace utilities. The confirm ledger lives in
+``essay_writer.workspace.confirm``, Basics-opening checks live in
+``essay_writer.brief.basics_opening``, and vNext student-facing MCP replies are
+shaped in ``essay_writer.mcp.server_vnext``.
 """
 
 from __future__ import annotations

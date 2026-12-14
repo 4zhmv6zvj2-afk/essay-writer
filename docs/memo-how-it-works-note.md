@@ -2,40 +2,37 @@
 
 Essay-writer reference for one module id at a time. It sets out the research inputs, the preview-then-save rule, and the evidence rules.
 
-## research.full inputs
+## Research inputs
 
-The same inputs serve the short and the full research step, pointed at this essay's store.
+The research actions under `essay_research` (`search`, `download_remaining`, `check_pdfs`, `summarize`, `critical_review`, `save_evidence`, `save_claim_graph`, `approve_plan`) operate on one sequence at a time backed by `sequence.db`.
 
-- `step`: `preview` or `save`. Required on the write. Missing it is a refusal, not a silent save.
-- `topic`: the essay question. Required. The tool does not invent it.
-- `clarify_context`: `objective`, `background`, `issues`, and `guidance`. Each is an answer or `{"leave_open": true}`. `leave_open` is a person's choice. The tool never fills it in.
-- `packs`: optional, at most two names taken from `essay_health` `local_packs`. Those names are local subject-note markdown under `Essay-writer/<essay_id>/kb1/`. A name that is not on that list is refused. The tool does not invent a pack, and a named pack is not itself a citation.
-- `exclude_section_ids`: optional. Sections a person closed. A source in that list is not evidence.
-- `industry` and `host_voice`: optional context. They are stored on the preview so a change needs a fresh save. They are not evidence and they are not written into the reference list.
+- `essay_id`: the sequence ID (for example `MOD1004AA-1`). Required so sources never cross projects.
+- `topic` / `question`: the assignment question saved in `AssignmentContract`. The tool never invents it.
+- `clarify_context`: optional framing fields (`objective`, `background`, `issues`, and `guidance`) for `critical_review`, or `{"leave_open": true}` when the student leaves a field open.
+- `packs`: optional local subject-note names under `Essay-writer/<essay_id>/kb1/`. Unknown names are refused, and a pack is never itself a citation.
+- `exclude_section_ids`: optional closed sections excluded from evidence.
 
-`essay_research_summary` uses the same save rule and the same optional `packs`, `exclude_section_ids`, `industry`, and `host_voice`. It does not require `clarify_context`.
+`essay_research(action="summarize")` uses the same evidence rules without requiring `clarify_context`.
 
-## The write-and-save order
+## The five-phase order
 
-The human and the model take turns. A write is never one shot.
+The student and the model take turns across 5 phases with 3–4 meaningful student checkpoints (**Stop 1**: plan approval; **Stop 2**: missing PDFs if needed; **Stop 3**: Micro Writing Sheet or explicit skip; **Stop 4**: final draft approval before compile). On Form Elicitation–capable hosts, Stops 1, 3, and 4 open native checkpoint popups automatically (falling back cleanly to chat confirmation if unsupported).
 
-1. `essay_health` if the tool state is unclear. Do not invent that the tool is up.
-2. `essay_files` lists or reads uploads and the brief for **one** essay id.
-3. Research is `essay_research_summary` or `essay_research_full`.
-4. Call the write tool with `step: "preview"`. Stop. Show that preview to the person.
-5. Save only after an explicit yes on **that** preview: the same arguments with `step: "save"`.
-6. Never silent save. Never save a changed draft, topic, or source list. Preview again.
-7. Then `essay_draft_validate` (preview, then save), then `essay_draft_render_word` (preview, then save).
-8. `essay_revise` records feedback on the same essay. It does not write a new Word file and does not replace the Word save.
-9. `essay_copy_save` / `essay_copy_open` are a **saved copy** for that essay id. They are local to that essay id.
+1. `essay_system(action="health")` if tool state is unclear. Do not invent that the tool is up.
+2. `essay_intake(action="read_brief")` and `save_contract` read uploaded materials and store the assignment contract for **one** sequence ID.
+3. `essay_research(action="search" | "download_remaining" | "check_pdfs" | "summarize" | "critical_review" | "save_evidence" | "save_claim_graph" | "approve_plan")` gathers verified opened sources and records Stop 1 plan approval.
+4. `essay_draft(action="writing_sheet_create" | "writing_sheet_import" | "writing_sheet_skip")` records Stop 3, then `next_section` and `commit_section` draft one section at a time using `@S#` markers and unified gate checks (`gates`).
+5. `essay_review(action="inspect" | "record_verdict")` runs on the isolated read-only reviewer seat (`essay-writer --reviewer`) to seal a verdict to the exact draft revision.
+6. `essay_compile(action="preview" | "approve_draft" | "compile")` records Stop 4 student approval and deterministically compiles `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json`.
+7. `essay_project(action="resume" | "export" | "import")` resumes surviving progress or moves a verified handoff archive between devices.
 
-`essay_health` and `essay_files` are read-only. Every other tool above is preview-then-save.
+`essay_system(action="health")`, `essay_intake(action="read_brief")`, `essay_research(action="check_pdfs")`, `essay_draft(action="gates")`, `essay_compile(action="preview")`, and `essay_review(action="inspect")` are strictly read-only.
 
 ## Enough to start is not enough to close
 
-Answering the four clarify boxes only frames the question. That is enough to **start** full research. It is not enough to **close** the essay without gathered evidence.
+Framing the question is enough to **start** research. It is not enough to **close** or compile the essay without verified opened evidence.
 
-`essay_research_full` will not run until `clarify_context` has all four parts: `objective`, `background`, `issues`, and `guidance`. Each part is a non-empty answer or `{"leave_open": true}`.
+`essay_research(action="critical_review")` requires explicit framing answers or `{"leave_open": true}` for each clarify field when used.
 
 Those clarify answers are not sources. They cannot be cited. Evidence is still only what was gathered: an upload for this essay id, the assignment for this essay id, or a local subject note that was read, with the excerpt in hand.
 
