@@ -14,7 +14,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.specialists.grok_bot import LANGUAGE
+from essay_writer.install.first_run_host import (
+    BOT_SHARE_NAME as BOT_SHARE_NAME,
+)
+from essay_writer.install.first_run_host import (
+    bot_share_document as bot_share_document,
+)
 from essay_writer.tool_reply import invoke_tool
 
 SHELL_GROK_BOT = "grok_bot"
@@ -56,47 +61,6 @@ def writer_handlers() -> dict[str, Any]:
     from essay_writer.server import HANDLERS
 
     return HANDLERS
-
-
-BOT_SHARE_NAME = "essay-bot.share.json"
-
-
-def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
-    """Shareable Essay Bot JSON. MCP tables come from the shared template."""
-    return {
-        "name": "Essay Bot",
-        "host_note": (
-            "Template for Essay Bot. The person installing the tool publishes docs/templates/essay-bot.share.json "
-            "through the host share tool on this computer."
-        ),
-        "switched_on": True,
-        "instructions": "docs/templates/bot.md",
-        "chat_tone": {"language": LANGUAGE},
-        "front_office": "essay_writer.shells.front_office",
-        "handlers": "essay_writer.server.HANDLERS",
-        "mcpServers": servers,
-        "delete": {
-            "tool": "essay_project_delete",
-            "step": ["preview", "save"],
-            "where": ["grokbot", "local", "both"],
-            "localPaths": (
-                "where local needs each Word or zip path the student names. "
-                "where both, when localPaths is omitted, uses Word and zip paths already stored for that sequence, "
-                "or across every sequence when the whole module is deleted, "
-                "and the default handoff names when those files are already there. "
-                "Ask for a path only when none are there. "
-                "A path the caller names is the list. "
-                "Do not guess a path. Do not search Documents or home. "
-                "Show the computer list, including when it is empty."
-            ),
-            "version": (
-                "Optional version id, such as MOD1004AA-2. "
-                "Confirm removes only that version. "
-                "Omit it to remove the whole module."
-            ),
-            "skip_computer_list": False,
-        },
-    }
 
 
 def front_office() -> dict[str, Any]:

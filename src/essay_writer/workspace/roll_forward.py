@@ -96,3 +96,24 @@ def without_keepers[T](essay_id: str, rows: Sequence[T] | None) -> list[T]:
             continue
         found.append(row)
     return found
+
+
+def omit_keepers_from_card(essay_id: str, card: dict[str, Any]) -> dict[str, Any]:
+    """A kept paper is not dug again. Its recorded doi, title, and url stay."""
+    kept = keepers(essay_id)
+    if not kept:
+        return card
+
+    def held(row: dict[str, Any]) -> bool:
+        return any(same_paper(row, paper) for paper in kept)
+
+    for bucket in ("openalex", "consensus"):
+        block = card.get(bucket)
+        if isinstance(block, dict) and isinstance(block.get("hits"), list):
+            block["hits"] = [
+                hit for hit in block["hits"] if not (isinstance(hit, dict) and held(hit))
+            ]
+    unpaywall = card.get("unpaywall")
+    if isinstance(unpaywall, list):
+        card["unpaywall"] = [row for row in unpaywall if not (isinstance(row, dict) and held(row))]
+    return card

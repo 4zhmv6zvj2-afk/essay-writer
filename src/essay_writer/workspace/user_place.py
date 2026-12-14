@@ -11,6 +11,10 @@ import os
 import sys
 from pathlib import Path
 
+from essay_writer.install.mac_handoff import (
+    sequence_mac_deliverables_dir,
+    sequence_mac_handoff_place,
+)
 from essay_writer.workspace.durable import repo_save_refused
 from essay_writer.workspace.known_paths import is_roam_root
 from essay_writer.workspace.paths import (
@@ -177,11 +181,6 @@ def documents_root(override: Path | None = None) -> Path | None:
 
 
 def final_place(essay_id: str) -> str:
-    from essay_writer.install.first_run import (
-        sequence_mac_deliverables_dir,
-        sequence_mac_handoff_place,
-    )
-
     project = module_code(essay_id)
     if sequence_mac_deliverables_dir(essay_id) is not None:
         return sequence_mac_handoff_place(essay_id, f"{project}-final.docx")
@@ -189,11 +188,6 @@ def final_place(essay_id: str) -> str:
 
 
 def comments_place(essay_id: str) -> str:
-    from essay_writer.install.first_run import (
-        sequence_mac_deliverables_dir,
-        sequence_mac_handoff_place,
-    )
-
     project = module_code(essay_id)
     if sequence_mac_deliverables_dir(essay_id) is not None:
         return sequence_mac_handoff_place(essay_id, f"{project}-comments.docx")
@@ -240,8 +234,6 @@ def finished_word_copies(
     if root is None:
         return copies
     project = module_code(essay_id)
-    from essay_writer.install.first_run import sequence_mac_deliverables_dir
-
     seq_mac = sequence_mac_deliverables_dir(essay_id)
     if seq_mac is not None:
         documents_copy = seq_mac / f"{project}-final.docx"

@@ -16,14 +16,13 @@ import stat
 import tempfile
 import threading
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__, build_commit
-from essay_writer.tools import DOORS
 from essay_writer.workspace.durable import file_lock, refuse_repo_write
 from essay_writer.workspace.paths import (
     ESSAY_ID,
@@ -37,6 +36,15 @@ from essay_writer.workspace.paths import (
 FILENAME = "incident.jsonl"
 ROTATED_NAME = "incident.jsonl.1"
 BUNDLE_NAME = "support.zip"
+DEFAULT_DOORS: tuple[str, ...] = (
+    "essay_project",
+    "essay_intake",
+    "essay_research",
+    "essay_draft",
+    "essay_compile",
+    "essay_system",
+    "essay_review",
+)
 MODE = 0o600
 MAX_LINES = 200
 MAX_BYTES = 256 * 1024
@@ -195,10 +203,12 @@ def pack_support_zip(
     dest: Path,
     incident_members: list[tuple[str, bytes]],
     extra: list[tuple[str, bytes]],
+    *,
+    doors: Sequence[str] | None = None,
 ) -> list[str]:
     """Zip the incident members, health, file hashes, extras, and the manifest."""
     counts, severity, soft = _counts([payload for _name, payload in incident_members])
-    health = json.dumps(_health(), sort_keys=True).encode("utf-8") + b"\n"
+    health = json.dumps(_health(doors=doors), sort_keys=True).encode("utf-8") + b"\n"
     files = json.dumps(_file_hashes(), sort_keys=True).encode("utf-8") + b"\n"
     members: list[tuple[str, bytes]] = [
         *incident_members,
@@ -351,11 +361,11 @@ def _counts(blobs: list[bytes]) -> tuple[dict[str, int], dict[str, int], dict[st
     return counts, severity, soft
 
 
-def _health() -> dict[str, Any]:
-
+def _health(*, doors: Sequence[str] | None = None) -> dict[str, Any]:
+    door_names = list(doors) if doors is not None else list(DEFAULT_DOORS)
     return {
         "build": _build(),
-        "doors": [door["tool"] for door in DOORS if isinstance(door.get("tool"), str)],
+        "doors": door_names,
         "prompt": _prompt(),
         "version": __version__,
     }

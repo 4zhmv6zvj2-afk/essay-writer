@@ -1,0 +1,957 @@
+"""Pure, deterministic Word (.docx) rendering from a marker draft record.
+
+Zero imports from legacy 10-stage workflow modules (``stages.*``, ``tools``,
+``tool_reply``, ``word.validate``, ``word.gates``, ``word.review``, ``word.revise``,
+``word.review_state``, ``word.saved_draft``, ``word.draft_record``,
+``workspace.confirm``, or ``workspace.state``).
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+from essay_writer.brief.cover_spec import cover_stored_title
+from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.textutil import WORD, is_reference_heading
+from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
+from essay_writer.research.sources import is_retracted_source
+from essay_writer.student_voice import prose_for_surface, strip_word_labels
+from essay_writer.word.docx_primitives import (
+    HASH_HEADING,
+    WORD_TITLE_LIMIT,
+    WORD_TITLE_SPARE,
+    EmptyFooter,
+    document_title,
+    drop_stale_styles_with_effects,
+    flat_title,
+    font,
+    hanging_paragraph,
+    heading_parts,
+    paragraph,
+    style_document,
+)
+
+if TYPE_CHECKING:
+    from docx.document import Document as DocumentType
+
+_BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
+_RULE_ONLY = re.compile(r"^[-*•\s]+$")
+
+
+def _clean_text(value: object) -> str:
+    return (
+        str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
+    )
+
+
+def _is_seq(value: object) -> TypeGuard[Sequence[Any]]:
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+
+
+def _bullet_item_text(text: str) -> str | None:
+    match = _BULLET_LINE.match(text)
+    if match is None:
+        return None
+    item = match.group(1)
+    if _RULE_ONLY.fullmatch(item):
+        return None
+    return item
+
+
+def validate_table_grid(
+    raw_headers: object,
+    raw_rows: object,
+    *,
+    allow_sequence: bool = False,
+    table_index: int | None = None,
+) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
+    """Validate optional structured table headers and rows."""
+    if raw_headers is None and raw_rows is None:
+        return None, None, None
+
+    def _is_container(value: object) -> bool:
+        if allow_sequence:
+            return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+        return isinstance(value, list)
+
+    clean_headers: list[str] | None = None
+    if raw_headers is not None:
+        if (
+            not _is_container(raw_headers)
+            or not isinstance(raw_headers, Sequence)
+            or not raw_headers
+            or not all(isinstance(cell, str) for cell in raw_headers)
+            or not any(cell.strip() for cell in raw_headers)
+        ):
+            msg = (
+                f"tables[{table_index}].headers must be a non-empty list of text cells."
+                if table_index is not None
+                else "Draft table headers must be a non-empty list of text cells."
+            )
+            return None, None, msg
+        clean_headers = [cell.strip() for cell in raw_headers]
+    clean_rows: list[list[str]] | None = None
+    if raw_rows is not None:
+        if not _is_container(raw_rows) or not isinstance(raw_rows, Sequence) or not raw_rows:
+            msg = (
+                f"tables[{table_index}].rows must be a non-empty list of rows."
+                if table_index is not None
+                else "Draft table rows must be a non-empty list of rows."
+            )
+            return None, None, msg
+        expected_cols = len(clean_headers) if clean_headers is not None else None
+        clean_rows = []
+        for row_idx, row in enumerate(raw_rows):
+            if (
+                not _is_container(row)
+                or not isinstance(row, Sequence)
+                or not row
+                or not all(isinstance(cell, str) for cell in row)
+            ):
+                msg = (
+                    f"tables[{table_index}].rows[{row_idx}] must be a non-empty list of text cells."
+                    if table_index is not None
+                    else "Each draft table row must be a non-empty list of text cells."
+                )
+                return None, None, msg
+            if expected_cols is None:
+                expected_cols = len(row)
+            elif len(row) != expected_cols:
+                msg = (
+                    f"tables[{table_index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}."
+                    if table_index is not None
+                    else "Draft table rows must match the table column count."
+                )
+                return None, None, msg
+            clean_rows.append([cell.strip() for cell in row])
+    return clean_headers, clean_rows, None
+
+
+def footer_has_page(document: DocumentType) -> bool:
+    """True when the first section footer carries a Word PAGE field."""
+    xml = document.sections[0].footer._element.xml
+    return "PAGE" in xml and "instrText" in xml
+
+
+def first_essay_paragraph(sections: object) -> str:
+    """The paragraph the essay body starts with.
+
+    A short section heading is not that paragraph. A heading longer than
+    the Word title limit is the opening paragraph itself.
+    """
+    if not isinstance(sections, list):
+        return ""
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        heading = flat_title(section.get("heading"))
+        if is_reference_heading(heading):
+            continue
+        if len(heading) > WORD_TITLE_LIMIT:
+            return heading
+        body = section.get("body")
+        if not isinstance(body, str):
+            continue
+        for line in body.splitlines():
+            flat = flat_title(line)
+            if flat:
+                return flat
+    return ""
+
+
+def cover_without_opening(lines: list[str], sections: object) -> list[str]:
+    """Leave the essay's first paragraph out of the cover.
+
+    That paragraph stays in the essay, once. A short cover line that is not
+    the same paragraph stays.
+    """
+    opening = first_essay_paragraph(sections)
+    if not opening:
+        return list(lines)
+    kept: list[str] = []
+    dropped = False
+    for line in lines:
+        if not dropped and flat_title(line) == opening:
+            dropped = True
+            continue
+        kept.append(line)
+    return kept
+
+
+@dataclass(frozen=True)
+class _RenderedCitation:
+    visible: str
+    field_items: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class _RenderParagraph:
+    surface_text: str
+    kind: Literal["body", "bullet", "heading", "empty"]
+    heading_level: int
+    surface_scan: MarkerScan
+
+
+@dataclass(frozen=True)
+class _RenderSection:
+    heading_level: int
+    heading_surface: str
+    heading_surface_scan: MarkerScan
+    paragraphs: tuple[_RenderParagraph, ...]
+
+
+@dataclass(frozen=True)
+class _PreparedRender:
+    sources: tuple[dict[str, Any], ...]
+    sections: tuple[_RenderSection, ...]
+    cited_ids: tuple[str, ...]
+    catalog: HarvardCatalog
+    word_count: int
+    by_lookup: Mapping[str, dict[str, Any]]
+    duplicate_keys: frozenset[str]
+    render_error: str | None
+
+    def require_renderable(self) -> _PreparedRender:
+        if self.render_error is not None:
+            raise ValueError(self.render_error)
+        return self
+
+    def render_span(self, span: MarkerSpan) -> _RenderedCitation:
+        items: list[tuple[str, str]] = []
+        for item in span.items:
+            if item.source_id in self.duplicate_keys:
+                raise ValueError(f"{item.source_id}: duplicate source id.")
+            src = self.by_lookup.get(item.source_id)
+            if src is None:
+                raise ValueError(f"{item.source_id}: that source is not on the list.")
+            canon = _clean_text(src.get("source_id"))
+            if not canon:
+                raise ValueError(f"{item.source_id}: missing source id.")
+            items.append((canon, item.page))
+        visible = self.catalog.cite(span)
+        return _RenderedCitation(visible=visible, field_items=tuple(items))
+
+    def listed_reference_ids(self) -> tuple[str, ...]:
+        omitted = {
+            _clean_text(row.get("source_id"))
+            for row in self.sources
+            if row.get("omit_reference") is True
+        }
+        return tuple(cid for cid in self.cited_ids if cid not in omitted)
+
+
+def _index_render_sources(
+    sources: Sequence[Mapping[str, Any]],
+) -> tuple[
+    tuple[dict[str, Any], ...],
+    dict[str, dict[str, Any]],
+    set[str],
+    str | None,
+]:
+    if not _is_seq(sources):
+        return (), {}, set(), "Sources must be a sequence."
+    if any(not isinstance(item, Mapping) for item in sources):
+        return (), {}, set(), "Each source must be an object."
+
+    prepared: list[dict[str, Any]] = []
+    by_lookup: dict[str, dict[str, Any]] = {}
+    dups: set[str] = set()
+    canons: set[str] = set()
+    dup_canon_error: str | None = None
+
+    for src in sources:
+        row = dict(src)
+        short_id = _clean_text(row.get("short_id"))
+        canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
+        if canon:
+            if canon in canons:
+                if dup_canon_error is None:
+                    dup_canon_error = f"{canon}: two sources share one source id."
+            else:
+                canons.add(canon)
+            row["source_id"] = canon
+        prepared.append(row)
+        key = short_id or canon
+        if key in by_lookup:
+            dups.add(key)
+        elif key:
+            by_lookup[key] = row
+
+    return tuple(prepared), by_lookup, dups, dup_canon_error
+
+
+def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
+    chunks: list[str] = []
+    for visual in visuals:
+        if not isinstance(visual, Mapping):
+            continue
+        label = visual.get("label")
+        if isinstance(label, str) and label.strip():
+            chunks.append(label)
+        raw_headers = visual.get("headers")
+        if _is_seq(raw_headers):
+            chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
+        raw_rows = visual.get("rows")
+        if _is_seq(raw_rows):
+            for row in raw_rows:
+                if _is_seq(row):
+                    chunks.extend(cell for cell in row if isinstance(cell, str))
+    return chunks
+
+
+def _render_surface_text(
+    text: str,
+    scan: MarkerScan,
+    *,
+    catalog: HarvardCatalog,
+    by_lookup: Mapping[str, dict[str, Any]],
+    duplicate_keys: frozenset[str],
+    exclude_citations: bool,
+) -> str:
+    if not scan.spans:
+        return text
+    out = text
+    for span in reversed(scan.spans):
+        if exclude_citations:
+            replacement = " "
+        else:
+            if any(
+                item.source_id in duplicate_keys or item.source_id not in by_lookup
+                for item in span.items
+            ):
+                continue
+            replacement = catalog.cite(span)
+        out = out[: span.start] + replacement + out[span.end :]
+    return out
+
+
+def _prepare_render_draft(
+    sections: Sequence[Mapping[str, Any]],
+    *,
+    sources: Sequence[Mapping[str, Any]],
+    visuals: Sequence[Mapping[str, Any]],
+    exclude_citations: bool,
+) -> _PreparedRender:
+    prepared_sources, by_lookup, dups, source_error = _index_render_sources(sources)
+    render_error: str | None = source_error
+
+    cited_ids: list[str] = []
+    seen_cited: set[str] = set()
+
+    def _collect_scan(scan: MarkerScan) -> None:
+        nonlocal render_error
+        if scan.broken and render_error is None:
+            render_error = f"Unreadable citation marker: {scan.broken[0]}"
+        for span in scan.spans:
+            for item in span.items:
+                if item.source_id in dups:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: duplicate source id."
+                    continue
+                src = by_lookup.get(item.source_id)
+                if src is None:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: that source is not on the list."
+                    continue
+                if is_retracted_source(src):
+                    if render_error is None:
+                        render_error = (
+                            f"{item.source_id}: that source has been retracted and cannot be cited."
+                        )
+                    continue
+                canon = _clean_text(src.get("source_id"))
+                if not canon:
+                    if render_error is None:
+                        render_error = f"{item.source_id}: missing source id."
+                    continue
+                if canon not in seen_cited:
+                    seen_cited.add(canon)
+                    cited_ids.append(canon)
+
+    staged_sections: list[
+        tuple[
+            int,
+            str,
+            MarkerScan,
+            list[tuple[str, Literal["body", "bullet", "heading", "empty"], int, MarkerScan]],
+        ]
+    ] = []
+
+    for sec in sections:
+        heading = str(sec["heading"])
+        heading_scan = parse_markers(heading)
+        _collect_scan(heading_scan)
+        if heading.strip():
+            h_level, h_text = heading_parts(heading)
+            heading_surface = prose_for_surface(h_text, "word")
+            heading_surface_scan = (
+                heading_scan if heading_surface == heading else parse_markers(heading_surface)
+            )
+            if heading_surface_scan.broken and render_error is None:
+                render_error = f"Unreadable citation marker: {heading_surface_scan.broken[0]}"
+        else:
+            h_level = 1
+            heading_surface = ""
+            heading_surface_scan = MarkerScan("", (), ())
+
+        para_specs: list[
+            tuple[str, Literal["body", "bullet", "heading", "empty"], int, MarkerScan]
+        ] = []
+        for raw_para in sec["paragraphs"]:
+            raw_scan = parse_markers(raw_para)
+            _collect_scan(raw_scan)
+            if not raw_para.strip():
+                para_specs.append(("", "empty", 0, MarkerScan("", (), ())))
+                continue
+            cleaned_para = prose_for_surface(raw_para, "word")
+            if not cleaned_para.strip():
+                para_specs.append(("", "empty", 0, MarkerScan("", (), ())))
+                continue
+            if HASH_HEADING.match(cleaned_para.strip()):
+                p_level, p_htext = heading_parts(cleaned_para)
+                surf_scan = parse_markers(p_htext)
+                if surf_scan.broken and render_error is None:
+                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                para_specs.append((p_htext, "heading", p_level, surf_scan))
+                continue
+            bullet = _bullet_item_text(cleaned_para)
+            if bullet is not None:
+                surf_scan = parse_markers(bullet)
+                if surf_scan.broken and render_error is None:
+                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                para_specs.append((bullet, "bullet", 0, surf_scan))
+                continue
+            surf_scan = raw_scan if cleaned_para == raw_para else parse_markers(cleaned_para)
+            if surf_scan.broken and render_error is None:
+                render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+            para_specs.append((cleaned_para, "body", 0, surf_scan))
+
+        staged_sections.append((h_level, heading_surface, heading_surface_scan, para_specs))
+
+    for chunk in _visual_text_chunks(visuals):
+        _collect_scan(parse_markers(chunk))
+
+    catalog = HarvardCatalog.from_sources(prepared_sources, cited_ids=cited_ids)
+    frozen_dups = frozenset(dups)
+
+    evaluated_sections: list[_RenderSection] = []
+    total_words = 0
+    for h_level, heading_surface, heading_surface_scan, para_specs in staged_sections:
+        evaluated_paras: list[_RenderParagraph] = []
+        for surface_text, kind, p_level, surf_scan in para_specs:
+            if kind == "empty":
+                evaluated_paras.append(
+                    _RenderParagraph(
+                        surface_text="",
+                        kind="empty",
+                        heading_level=0,
+                        surface_scan=surf_scan,
+                    )
+                )
+                continue
+            rendered = _render_surface_text(
+                surface_text,
+                surf_scan,
+                catalog=catalog,
+                by_lookup=by_lookup,
+                duplicate_keys=frozen_dups,
+                exclude_citations=exclude_citations,
+            )
+            if kind != "heading":
+                total_words += len(WORD.findall(rendered))
+            evaluated_paras.append(
+                _RenderParagraph(
+                    surface_text=surface_text,
+                    kind=kind,
+                    heading_level=p_level,
+                    surface_scan=surf_scan,
+                )
+            )
+        evaluated_sections.append(
+            _RenderSection(
+                heading_level=h_level,
+                heading_surface=heading_surface,
+                heading_surface_scan=heading_surface_scan,
+                paragraphs=tuple(evaluated_paras),
+            )
+        )
+
+    return _PreparedRender(
+        sources=prepared_sources,
+        sections=tuple(evaluated_sections),
+        cited_ids=tuple(cited_ids),
+        catalog=catalog,
+        word_count=total_words,
+        by_lookup=by_lookup,
+        duplicate_keys=frozen_dups,
+        render_error=render_error,
+    )
+
+
+def _validate_table_grid_strict(
+    raw_headers: object,
+    raw_rows: object,
+    *,
+    strict: bool = True,
+) -> tuple[list[str] | None, list[list[str]] | None]:
+    clean_headers, clean_rows, error = validate_table_grid(
+        raw_headers, raw_rows, allow_sequence=True
+    )
+    if error is not None:
+        if strict:
+            raise ValueError(error)
+        return None, None
+    return clean_headers, clean_rows
+
+
+def _style_table_header_row(row: Any) -> None:
+    """Mark a table header row to repeat across pages and give it light neutral shading."""
+    tr_pr = row._tr.get_or_add_trPr()
+    if tr_pr.find(qn("w:tblHeader")) is None:
+        tr_pr.append(OxmlElement("w:tblHeader"))
+    for cell in row.cells:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        if tc_pr.find(qn("w:shd")) is None:
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), "EDEDED")
+            tc_pr.append(shd)
+
+
+def _render_span_text(
+    para: Any,
+    text: str,
+    prepared: _PreparedRender,
+    size: int,
+    *,
+    bold: bool = False,
+    scan: MarkerScan | None = None,
+    strict_markers: bool = True,
+) -> None:
+    active_scan = scan if scan is not None else parse_markers(text)
+    if active_scan.broken:
+        if strict_markers:
+            raise ValueError(f"Unreadable citation marker: {active_scan.broken[0]}")
+        font(para.add_run(text), size, bold=bold)
+        return
+
+    def _quote(raw: str) -> str:
+        return raw.replace("\\", "\\\\").replace('"', '\\"')
+
+    cursor = 0
+    for span in active_scan.spans:
+        if span.start > cursor:
+            font(para.add_run(text[cursor : span.start]), size, bold=bold)
+        try:
+            citation = prepared.render_span(span)
+        except ValueError:
+            if strict_markers:
+                raise
+            font(para.add_run(text[span.start : span.end]), size, bold=bold)
+            cursor = span.end
+            continue
+        items = citation.field_items
+        parts = [f'CITATION "{_quote(items[0][0])}" \\p "{_quote(items[0][1])}"']
+        parts.extend(f'\\m "{_quote(sid)}" \\p "{_quote(pg)}"' for sid, pg in items[1:])
+        for kind, node in (
+            ("begin", None),
+            (None, " " + " ".join(parts) + " "),
+            ("separate", None),
+        ):
+            el = OxmlElement("w:fldChar" if kind else "w:instrText")
+            el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+            if node is not None:
+                el.text = node
+            para.add_run()._r.append(el)
+        font(para.add_run(citation.visible), size, bold=bold)
+        end_el = OxmlElement("w:fldChar")
+        end_el.set(qn("w:fldCharType"), "end")
+        para.add_run()._r.append(end_el)
+        cursor = span.end
+    if cursor < len(text):
+        font(para.add_run(text[cursor:]), size, bold=bold)
+
+
+def _render_visual_table(
+    document: DocumentType,
+    headers: Sequence[str] | None,
+    rows: Sequence[Sequence[str]] | None,
+    body_pt: int,
+    *,
+    prepared: _PreparedRender | None = None,
+    strict_markers: bool = True,
+) -> None:
+    """Render a styled python-docx table with optional bold header row and cell citation support."""
+    cols = len(headers) if headers else (len(rows[0]) if rows else 0)
+    total_rows = (1 if headers else 0) + (len(rows) if rows else 0)
+    if cols <= 0 or total_rows <= 0:
+        return
+    table = document.add_table(rows=total_rows, cols=cols)
+    if "Table Grid" in document.styles:
+        table.style = "Table Grid"
+
+    def _fill_row(doc_row: Any, values: Sequence[str], *, bold: bool) -> None:
+        for col_idx, raw_value in enumerate(values[:cols]):
+            cell = doc_row.cells[col_idx]
+            para = cell.paragraphs[0]
+            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.15
+            cleaned = prose_for_surface(raw_value, "word")
+            if not cleaned:
+                continue
+            if prepared is not None:
+                _render_span_text(
+                    para,
+                    cleaned,
+                    prepared,
+                    body_pt,
+                    bold=bold,
+                    strict_markers=strict_markers,
+                )
+            else:
+                font(para.add_run(cleaned), body_pt, bold=bold)
+
+    row_offset = 0
+    if headers:
+        _style_table_header_row(table.rows[0])
+        _fill_row(table.rows[0], headers, bold=True)
+        row_offset = 1
+    if rows:
+        for idx, data_row in enumerate(rows):
+            _fill_row(table.rows[row_offset + idx], data_row, bold=False)
+
+
+def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    if not isinstance(draft, Mapping):
+        raise ValueError("The draft record is not readable.")
+    title, raw_sec = draft.get("title"), draft.get("sections")
+    if not isinstance(title, str) or not _is_seq(raw_sec):
+        raise ValueError("The draft record is not readable.")
+    sections: list[dict[str, Any]] = []
+    for sec in raw_sec:
+        if not isinstance(sec, Mapping) or not isinstance(sec.get("heading"), str):
+            raise ValueError("The draft record is not readable.")
+        paras = sec.get("paragraphs")
+        if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
+            raise ValueError("The draft record is not readable.")
+        sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
+    visuals: list[dict[str, Any]] = []
+    for kind in ("figures", "tables"):
+        raw = draft.get(kind)
+        if raw is None:
+            continue
+        if not _is_seq(raw):
+            raise ValueError(f"Draft {kind} must be a sequence.")
+        for item in raw:
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Draft {kind} entries must be objects.")
+            label = _clean_text(item.get("label"))
+            if not label or not isinstance(item.get("label"), str):
+                raise ValueError(f"Draft {kind} entry is invalid.")
+            entry: dict[str, Any] = {"label": label}
+            src_line = item.get("source_line")
+            if isinstance(src_line, str) and src_line.strip():
+                entry["source_line"] = src_line.strip()
+            if kind == "tables" and (
+                item.get("headers") is not None or item.get("rows") is not None
+            ):
+                headers, rows = _validate_table_grid_strict(
+                    item.get("headers"), item.get("rows"), strict=True
+                )
+                if headers is not None:
+                    entry["headers"] = headers
+                if rows is not None:
+                    entry["rows"] = rows
+            visuals.append(entry)
+    return title.strip(), sections, visuals
+
+
+def render_cover_lines(
+    title: str,
+    sections: Sequence[Mapping[str, Any]],
+    req: Mapping[str, Any],
+    counted: int,
+) -> list[str]:
+    """Cover lines from requirements: title, programme, module, and counted words (never a student name)."""
+    alts = (
+        cover_stored_title(req.get(k)) or _clean_text(req.get(k))
+        for k in ("title", "assignment_title", "question")
+    )
+    resolved = cover_stored_title(title) or next((v for v in alts if v), "") or _clean_text(title)
+    programme_raw = _clean_text(req.get("programme"))
+    programme = (
+        programme_raw
+        if not programme_raw or programme_raw.casefold().startswith("programme:")
+        else f"Programme: {programme_raw}"
+    )
+    mod_base = _clean_text(req.get("module")) or _clean_text(req.get("module_code"))
+    mod_title = _clean_text(req.get("module_title"))
+    if mod_base and mod_title and mod_title.casefold() not in mod_base.casefold():
+        mod = f"{mod_base} {mod_title}"
+    else:
+        mod = mod_base or mod_title
+    candidates = [item for item in dict.fromkeys((resolved, programme, mod)) if item]
+    tp = req.get("title_page")
+    if isinstance(tp, Mapping) and tp.get("registration"):
+        reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
+        if reg:
+            candidates.append(f"Registration number: {reg}")
+    if isinstance(tp, Mapping) and tp.get("name") == "required":
+        candidates.append("Name:")
+    if isinstance(tp, Mapping):
+        raw_fields = req.get("title_page_fields")
+        if isinstance(raw_fields, Mapping):
+            by_lower = {
+                str(k).strip().casefold(): _clean_text(v)
+                for k, v in raw_fields.items()
+                if isinstance(k, str)
+            }
+            for label in tp.get("labels") or ():
+                if not isinstance(label, str) or not label.strip():
+                    continue
+                val = by_lower.get(label.strip().rstrip(":").strip().casefold())
+                if val and val not in candidates:
+                    candidates.append(val)
+    candidates.append(f"Word count: {counted}")
+    sec_dicts = [
+        {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+        for s in sections
+    ]
+    return cover_without_opening(candidates, sec_dicts)
+
+
+def _extract_reference_lines(raw: object) -> list[str]:
+    if isinstance(raw, str) and raw.strip():
+        return [line.strip() for line in raw.splitlines() if line.strip()]
+    if _is_seq(raw):
+        return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
+    return []
+
+
+def _render_references_section(
+    document: DocumentType,
+    prepared: _PreparedRender,
+    draft: Mapping[str, Any],
+    requirements: Mapping[str, Any],
+    *,
+    head_pt: int,
+    body_pt: int,
+) -> None:
+    """Emit References from explicit markdown, cited markers, or marker-less fallback references."""
+    explicit_markdown = _extract_reference_lines(
+        draft.get("references_markdown")
+    ) or _extract_reference_lines(requirements.get("references_markdown"))
+    listed_ids = prepared.listed_reference_ids()
+    run_rows: list[tuple[tuple[str, bool], ...]] = []
+    if explicit_markdown:
+        for raw_line in explicit_markdown:
+            cleaned = strip_word_labels(raw_line)
+            if not cleaned.strip():
+                continue
+            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+    elif listed_ids:
+        for entry in prepared.catalog.reference_entries(listed_ids):
+            if strip_word_labels(entry.text).strip():
+                run_rows.append(tuple(entry.runs))
+    elif not prepared.cited_ids:
+        fallback_lines = _extract_reference_lines(requirements.get("fallback_references"))
+        for raw_line in fallback_lines:
+            cleaned = strip_word_labels(raw_line)
+            if not cleaned.strip():
+                continue
+            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+    if not run_rows and requirements.get("include_empty_references_heading") is not True:
+        return
+    ref_h = document.add_heading("References", level=1)
+    ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+    for run in ref_h.runs:
+        font(run, head_pt, bold=True)
+    for runs in run_rows:
+        para = hanging_paragraph(document)
+        for piece_text, italic in runs:
+            piece = strip_word_labels(piece_text)
+            if piece:
+                font(para.add_run(piece), body_pt, italic=italic)
+
+
+def render_word_document(
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+    *,
+    strict_body_markers: bool = True,
+    footer_check: Callable[[DocumentType], bool] | None = None,
+) -> tuple[bytes, int]:
+    """Build an essay .docx in memory and return ``(docx_bytes, counted_words)``."""
+    if not isinstance(requirements, Mapping):
+        raise ValueError("Requirements must be an object.")
+    title, sections, visuals = _validate_draft(draft)
+
+    excl = requirements.get("exclude_in_text_citations")
+    if not isinstance(excl, bool):
+        band = requirements.get("word_band")
+        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
+
+    prepared = _prepare_render_draft(
+        sections,
+        sources=sources,
+        visuals=visuals,
+        exclude_citations=excl is True,
+    )
+    if strict_body_markers:
+        prepared = prepared.require_renderable()
+    counted = prepared.word_count
+
+    raw_layout = requirements.get("page_layout")
+    layout = dict(raw_layout) if isinstance(raw_layout, Mapping) else {}
+    body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
+    justify = layout.get("justify") is True
+
+    explicit_cover = requirements.get("cover_lines")
+    if _is_seq(explicit_cover):
+        sec_dicts = [
+            {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+            for s in sections
+        ]
+        cover = cover_without_opening([str(item) for item in explicit_cover], sec_dicts)
+    else:
+        cover = render_cover_lines(title, sections, requirements, counted)
+    document = Document()
+    style_document(document, page_layout=layout, different_first_page=bool(cover))
+    if not (footer_check or footer_has_page)(document):
+        raise EmptyFooter()
+
+    explicit_title = requirements.get("document_title")
+    if isinstance(explicit_title, str) and explicit_title.strip():
+        doc_t = explicit_title
+    else:
+        first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
+        q_txt = _clean_text(requirements.get("question"))
+        mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(
+            requirements.get("module")
+        )
+        doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
+    document.core_properties.title = doc_t
+    for idx, line in enumerate(cover):
+        paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
+    if cover:
+        document.add_page_break()
+
+    for sec in prepared.sections:
+        if sec.heading_surface.strip():
+            hpara = document.add_heading("", level=sec.heading_level)
+            hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+            _render_span_text(
+                hpara,
+                sec.heading_surface,
+                prepared,
+                head_pt,
+                bold=True,
+                scan=sec.heading_surface_scan,
+                strict_markers=strict_body_markers,
+            )
+        for para_block in sec.paragraphs:
+            if para_block.kind == "empty":
+                continue
+            if para_block.kind == "heading":
+                hpara = document.add_heading("", level=para_block.heading_level)
+                hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+                _render_span_text(
+                    hpara,
+                    para_block.surface_text,
+                    prepared,
+                    head_pt,
+                    bold=True,
+                    scan=para_block.surface_scan,
+                    strict_markers=strict_body_markers,
+                )
+                continue
+            if para_block.kind == "bullet":
+                bpara = document.add_paragraph(style="List Bullet")
+                bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                bpara.paragraph_format.line_spacing = 1.5
+                _render_span_text(
+                    bpara,
+                    para_block.surface_text,
+                    prepared,
+                    body_pt,
+                    scan=para_block.surface_scan,
+                    strict_markers=strict_body_markers,
+                )
+                continue
+            para = document.add_paragraph()
+            para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.5
+            _render_span_text(
+                para,
+                para_block.surface_text,
+                prepared,
+                body_pt,
+                scan=para_block.surface_scan,
+                strict_markers=strict_body_markers,
+            )
+
+    for visual in visuals:
+        label_text = prose_for_surface(visual["label"], "word")
+        if label_text and label_text.strip():
+            vpara = document.add_paragraph()
+            vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            vpara.paragraph_format.line_spacing = 1.5
+            _render_span_text(
+                vpara,
+                label_text,
+                prepared,
+                body_pt,
+                bold=True,
+                strict_markers=True,
+            )
+        if visual.get("headers") is not None or visual.get("rows") is not None:
+            _render_visual_table(
+                document,
+                visual.get("headers"),
+                visual.get("rows"),
+                body_pt,
+                prepared=prepared,
+                strict_markers=True,
+            )
+        if visual.get("source_line"):
+            paragraph(document, visual["source_line"], size=body_pt)
+
+    _render_references_section(
+        document,
+        prepared,
+        draft,
+        requirements,
+        head_pt=head_pt,
+        body_pt=body_pt,
+    )
+
+    drop_stale_styles_with_effects(document)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue(), counted
+
+
+def render_word(
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> bytes:
+    """Render an essay .docx from a marker draft record, sources, and requirements."""
+    docx_bytes, _counted = render_word_document(
+        draft,
+        sources,
+        requirements,
+        strict_body_markers=True,
+    )
+    return docx_bytes

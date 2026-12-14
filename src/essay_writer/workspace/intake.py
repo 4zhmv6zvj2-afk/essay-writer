@@ -30,8 +30,8 @@ from essay_writer.citations.textutil import (
     REFERENCE_HEADINGS,
     decode_stored_text,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.databases import remember_databases
-from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 from essay_writer.student_voice import say
 from essay_writer.word.docx_primitives import (
     MAX_DOCX_TABLE_CELLS,

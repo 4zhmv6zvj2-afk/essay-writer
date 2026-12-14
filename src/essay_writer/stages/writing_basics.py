@@ -17,20 +17,7 @@ from essay_writer.prompt_content import (
     REPORT_REVISIT,
     SHARED_REVISIT,
 )
-
-STAGE_ORDER: tuple[str, ...] = (
-    "1",
-    "2",
-    "3",
-    "annotated-bibliography",
-    "critical-review",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "10",
-)
+from essay_writer.workspace.paths import STAGE_ORDER as STAGE_ORDER
 
 
 def basics_lines(stage: str, genre: str | None = None) -> tuple[str, ...]:

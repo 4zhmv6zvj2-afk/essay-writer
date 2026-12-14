@@ -41,6 +41,19 @@ SETUP_DIRNAME = "Essay-writer"
 ARCHIVED_NAME = "archived.json"
 STATE_FILENAME = "state.json"
 STAGE_POINTER_REL = "tracking/stage.json"
+STAGE_ORDER: tuple[str, ...] = (
+    "1",
+    "2",
+    "3",
+    "annotated-bibliography",
+    "critical-review",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+)
 # Grok Bot keeps durable files on its cloud computer, in /workspace.
 CLOUD_WORKSPACE = Path("/workspace")
 

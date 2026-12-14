@@ -23,8 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.install.first_run_mac import copy_deliverable_to_mac
-from essay_writer.stages.stage_state import has_pointer_or_commit, load_pointer
+from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import (
     PREVIEW,
@@ -43,6 +42,7 @@ from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     SCHEME_NAMES,
     SEQUENCE_ID,
+    STAGE_POINTER_REL,
     confine,
     essay_dir,
     essay_id_error,
@@ -59,16 +59,18 @@ from essay_writer.workspace.paths import (
     workspace_root,
     write_last_saved,
 )
-from essay_writer.workspace.projects import rewrite_sequence_tree, stage_name
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_BASENAMES
 from essay_writer.workspace.state import (
+    STAGE_COMMIT,
     DamagedState,
     guard_damaged_records,
     load_state,
     parse_state_bytes,
+    raise_if_journal_damaged,
     state_file_refusal,
     write_staged_state,
 )
+from essay_writer.workspace.vnext_projects import rewrite_sequence_tree, stage_name
 
 TOOL = "essay_handoff"
 HANDOFF_FORMAT = "essay-writer-sequence-handoff"
@@ -96,8 +98,27 @@ _CHUNK_BYTES = 65_536
 
 
 def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
-    if has_pointer_or_commit(essay_id):
-        current = load_pointer(essay_id).get("current")
+    root = work_dir(essay_id)
+    pointer_file = root / STAGE_POINTER_REL
+    commit_file = root / STAGE_COMMIT
+    if pointer_file.is_file() or commit_file.is_file():
+        raise_if_journal_damaged(root)
+        current: object = None
+        if commit_file.is_file():
+            try:
+                commit_data = json.loads(commit_file.read_text(encoding="utf-8"))
+                ptr = commit_data.get("pointer") if isinstance(commit_data, dict) else None
+                if isinstance(ptr, dict):
+                    current = ptr.get("current")
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                current = None
+        elif pointer_file.is_file():
+            try:
+                ptr_data = json.loads(pointer_file.read_text(encoding="utf-8"))
+                if isinstance(ptr_data, dict):
+                    current = ptr_data.get("current")
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                current = None
         if isinstance(current, str) and current.strip():
             return current.strip()
     return stage_name(load_state(essay_id))

@@ -28,11 +28,11 @@ from essay_writer.domain.stylometry import (
     classify_student_seed,
     recommended_writing_sheet_points,
 )
-from essay_writer.install.first_run_mac import (
+from essay_writer.install.mac_handoff import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
 )
-from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,

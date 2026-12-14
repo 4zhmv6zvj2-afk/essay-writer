@@ -84,7 +84,6 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.new_version import omit_keepers_from_card
 from essay_writer.workspace.paths import (
     bind_workspace_root,
     bound_workspace_root,
@@ -93,6 +92,7 @@ from essay_writer.workspace.paths import (
     uploads_dir,
     work_dir,
 )
+from essay_writer.workspace.roll_forward import omit_keepers_from_card
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"

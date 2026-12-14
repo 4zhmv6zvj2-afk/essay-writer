@@ -43,7 +43,7 @@ from essay_writer.word.docx_primitives import (
     paragraph,
     style_document,
 )
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
 from essay_writer.workspace.paths import module_code, work_dir
 

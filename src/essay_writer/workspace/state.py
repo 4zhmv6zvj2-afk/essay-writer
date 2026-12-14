@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 from essay_writer.diagnostics.incident import note
-from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.paths import (
+    STAGE_ORDER,
     STATE_FILENAME,
     module_code,
     sequence_number,

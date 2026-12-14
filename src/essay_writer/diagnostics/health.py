@@ -14,6 +14,7 @@ from essay_writer.brief.programme import (
     referencing_record,
 )
 from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
+from essay_writer.diagnostics.vnext_health import health_read as health_read
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.resolvers import unpaywall_email
 from essay_writer.research.search import openalex_status
@@ -44,27 +45,6 @@ from essay_writer.workspace.projects import (
     strip_duplicate_card_ids,
 )
 from essay_writer.workspace.state import STATE_DAMAGED, inspect_state
-
-
-def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
-    """Did essay_health pass? The short read install, update, and attach share.
-
-    It only reads a payload the caller already has. The caller that ran the
-    check still decides what to do with a failed read, and none of them
-    combines this with the install write.
-    """
-    health = payload if isinstance(payload, dict) else {}
-    doors = health.get("doors")
-    tool_count = len(doors) if isinstance(doors, list) else 0
-    version = health.get("version")
-    alive = health.get("alive")
-    return {
-        "ok": bool(health.get("ok") and alive and tool_count > 0),
-        "tool": "essay_health",
-        "alive": alive,
-        "tool_count": tool_count,
-        "version": version if isinstance(version, str) else None,
-    }
 
 
 def _discover() -> list[str]:
