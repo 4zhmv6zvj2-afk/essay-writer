@@ -136,13 +136,39 @@ def module_sequence_label(
     return module
 
 
+def canonical_version_number(raw: object) -> int | None:
+    """Return a positive int only for strict canonical ASCII version numbers (no leading zeros)."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text or not text.isascii() or not text.isdigit() or text.startswith("0"):
+        return None
+    num = int(text)
+    return num if num >= 1 else None
+
+
 def parse_sequence_id(value: object) -> tuple[str, int] | None:
     if not isinstance(value, str) or "-" not in value:
         return None
     module, _, raw = value.rpartition("-")
-    if essay_id_error(module) or not raw.isdigit() or int(raw) < 1:
+    num = canonical_version_number(raw)
+    if essay_id_error(module) or num is None or raw != str(num):
         return None
-    return module, int(raw)
+    return module, num
+
+
+def normalize_version_target(module: str, raw: object) -> str | None:
+    """Normalize a strict canonical version number or sequence ID for ``module``, or return None."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    num = canonical_version_number(text)
+    if num is not None:
+        return sequence_id(module, num)
+    parsed = parse_sequence_id(text)
+    if parsed is not None and parsed[0] == module:
+        return sequence_id(parsed[0], parsed[1])
+    return None
 
 
 def strip_duplicate_card_ids(row: dict[str, Any]) -> dict[str, Any]:
@@ -435,8 +461,9 @@ def vnext_project_delete(
     seq_num: int | None = None
     if version is not None and str(version).strip():
         raw_ver = str(version).strip()
-        if raw_ver.isdigit() and int(raw_ver) >= 1:
-            seq_num = int(raw_ver)
+        bare_num = canonical_version_number(raw_ver)
+        if bare_num is not None:
+            seq_num = bare_num
         else:
             parsed = parse_sequence_id(raw_ver)
             if parsed is None or parsed[0] != module:
@@ -650,8 +677,9 @@ def vnext_sequence_clone(
     parent_num: int
     if parent is not None and str(parent).strip():
         raw_parent = str(parent).strip()
-        if raw_parent.isdigit() and int(raw_parent) >= 1:
-            parent_num = int(raw_parent)
+        bare_parent = canonical_version_number(raw_parent)
+        if bare_parent is not None:
+            parent_num = bare_parent
         else:
             parsed = parse_sequence_id(raw_parent)
             if parsed is None or parsed[0] != module:

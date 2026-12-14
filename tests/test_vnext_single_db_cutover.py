@@ -445,12 +445,7 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
     )
     assert res_approve_draft.is_error is False, res_approve_draft
 
-    res_compile = dispatch_writer_tool("essay_compile", {"action": "compile", "essay_id": seq_id})
-    assert res_compile.is_error is False, res_compile
-    assert (folder / "URB8010-final.docx").is_file()
-    _assert_zero_legacy_tracking_files(folder)
-
-    # 6. Native sequence.db backup create -> list -> modify -> restore via pending_tx!
+    # 6. Native sequence.db backup create -> list -> modify -> restore via pending_tx (while editable)!
     res_bkp_create = dispatch_writer_tool(
         "essay_system", {"action": "backups", "essay_id": seq_id, "mode": "create"}
     )
@@ -515,6 +510,13 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
     )
     assert res_corrupt.is_error is True
     assert SequenceStore(seq_id).load_latest_manuscript().ir_sha256 == rev1_sha  # type: ignore[union-attr]
+
+    # 7. Compile final deliverables -> automatically archives Version 1 read-only!
+    res_compile = dispatch_writer_tool("essay_compile", {"action": "compile", "essay_id": seq_id})
+    assert res_compile.is_error is False, res_compile
+    assert (folder / "URB8010-final.docx").is_file()
+    assert SequenceStore.open_readonly(seq_id).is_version_archived() is True
+    _assert_zero_legacy_tracking_files(folder)
 
 
 # ---------------------------------------------------------------------------

@@ -20,8 +20,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from docx import Document
-
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -40,6 +38,7 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,
     drop_stale_styles_with_effects,
+    new_docx,
     paragraph,
     style_document,
 )
@@ -251,7 +250,7 @@ def _render_findings_docx(
     gate_report: GateReport,
     contract: AssignmentContract | None,
 ) -> bytes:
-    document = Document()
+    document = new_docx()
     style_document(document)
     document.core_properties.title = f"{prefix} Independent Review Findings"
 
@@ -319,7 +318,7 @@ def _render_comments_docx(
     revision_log: Sequence[RevisionDiff],
     revision_tickets: Sequence[RevisionTicket],
 ) -> bytes:
-    document = Document()
+    document = new_docx()
     style_document(document)
     document.core_properties.title = f"{prefix} Revision and Editorial Notes"
 
@@ -419,6 +418,13 @@ def compile_deliverables(
     active_store = store if store is not None else SequenceStore(essay_id)
     dest_dir = Path(output_dir) if output_dir is not None else work_dir(essay_id)
     refuse_repo_write(dest_dir)
+
+    if active_store.is_version_archived():
+        raise CompileError(
+            "version-archived-readonly",
+            f"Version {active_store.essay_id} is finished and archived so your approved Word file stays protected. "
+            "Start a new version to make changes.",
+        )
 
     manuscript = active_store.load_latest_manuscript()
     if manuscript is None:
@@ -527,6 +533,30 @@ def compile_deliverables(
     replace_bytes(findings_path, findings_bytes)
     replace_bytes(comments_path, comments_bytes)
 
+    def _portable_deliverable_ref(path: Path) -> str:
+        try:
+            if path.parent.resolve() == active_store.db_path.parent.resolve():
+                return path.name
+        except OSError:
+            pass
+        try:
+            if path.resolve().is_relative_to(workspace_root().resolve()):
+                return relative(path)
+        except OSError:
+            pass
+        return path.name
+
+    active_store.record_compiled(
+        manuscript.ir_sha256,
+        deliverables={
+            "docx_path": _portable_deliverable_ref(docx_path),
+            "findings_path": _portable_deliverable_ref(findings_path),
+            "comments_path": _portable_deliverable_ref(comments_path),
+            "provenance_path": _portable_deliverable_ref(provenance_path),
+        },
+    )
+    active_store.mark_version_archived(manuscript.ir_sha256, actor="system")
+
     active_store.append_provenance(
         "compiled",
         actor="system",
@@ -554,29 +584,6 @@ def compile_deliverables(
     )
     provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
     replace_text(provenance_path, provenance_text)
-
-    def _portable_deliverable_ref(path: Path) -> str:
-        try:
-            if path.parent.resolve() == active_store.db_path.parent.resolve():
-                return path.name
-        except OSError:
-            pass
-        try:
-            if path.resolve().is_relative_to(workspace_root().resolve()):
-                return relative(path)
-        except OSError:
-            pass
-        return path.name
-
-    active_store.record_compiled(
-        manuscript.ir_sha256,
-        deliverables={
-            "docx_path": _portable_deliverable_ref(docx_path),
-            "findings_path": _portable_deliverable_ref(findings_path),
-            "comments_path": _portable_deliverable_ref(comments_path),
-            "provenance_path": _portable_deliverable_ref(provenance_path),
-        },
-    )
 
     return CompileResult(
         docx_path=docx_path,

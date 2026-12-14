@@ -125,6 +125,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     archive_module_direct,
+    normalize_version_target,
     unarchive_module_direct,
 )
 from essay_writer.workspace.vnext_projects import (
@@ -282,6 +283,9 @@ def _default_next_step_for_code(error_code: str | None) -> str:
         "legacy-format-readonly": (
             "You can finish editing your existing Word drafts directly in Microsoft Word, or start "
             "a fresh essay in the new format using those same brief and PDF files."
+        ),
+        "version-archived-readonly": (
+            "Upload your edited Word file or start a new version to make changes."
         ),
     }
     if error_code and error_code in mapping:
@@ -561,6 +565,94 @@ def _legacy_readonly_refusal(
     )
 
 
+def _version_archived_refusal(
+    tool: str,
+    action: str,
+    essay_id: str | None,
+    args: Mapping[str, Any],
+    *,
+    check_essay_id: bool = True,
+    check_module_versions: str | None = None,
+) -> types.CallToolResult | None:
+    """Refuse any mutating action on a completed, archived version without touching its database."""
+    matched_seq_id: str | None = None
+    archived_info: dict[str, Any] = {}
+
+    db_path = _optional_db_path(args)
+    if db_path is not None:
+        fallback_id = (
+            essay_id.strip()
+            if isinstance(essay_id, str) and essay_id.strip()
+            else (db_path.parent.name or "archived-version")
+        )
+        try:
+            ro_override = SequenceStore.open_readonly(fallback_id, db_path=db_path)
+            if ro_override.exists() and ro_override.is_version_archived():
+                matched_seq_id = ro_override.get_meta("sequence_id") or fallback_id
+                archived_info = ro_override.version_archived_info()
+        except (ValueError, OSError):
+            pass
+
+    if matched_seq_id is None and check_essay_id and isinstance(essay_id, str) and essay_id.strip():
+        seq_id = essay_id.strip()
+        try:
+            ro_store = SequenceStore.open_readonly(seq_id)
+            if ro_store.exists() and ro_store.is_version_archived():
+                matched_seq_id = seq_id
+                archived_info = ro_store.version_archived_info()
+        except (ValueError, OSError):
+            pass
+
+    if (
+        matched_seq_id is None
+        and isinstance(check_module_versions, str)
+        and check_module_versions.strip()
+        and essay_id_error(check_module_versions.strip()) is None
+    ):
+        mod = check_module_versions.strip()
+        for num in sequence_numbers(mod):
+            cand_id = f"{mod}-{num}"
+            try:
+                ro_cand = SequenceStore.open_readonly(cand_id)
+                if ro_cand.exists() and ro_cand.is_version_archived():
+                    matched_seq_id = cand_id
+                    archived_info = ro_cand.version_archived_info()
+                    break
+            except (ValueError, OSError):
+                continue
+
+    if matched_seq_id is None:
+        return None
+    diagnostics_incident.note(
+        "version-archived-readonly",
+        severity="info",
+        disposition="refuse",
+        tool=tool,
+        step=action.replace("_", "-"),
+        sequence=matched_seq_id,
+    )
+    return _make_result(
+        tool=tool,
+        action=action,
+        ok=False,
+        error_code="version-archived-readonly",
+        essay_id=matched_seq_id,
+        phase="COMPLETE",
+        summary=(
+            f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
+            "Start a new version to make changes."
+        ),
+        next_step="Upload your edited Word file or start a new version to make changes.",
+        data={
+            "read_only": True,
+            "version_archived": True,
+            "archived_at": archived_info.get("archived_at"),
+            "format": "current",
+            "status_label": "Completed (archived)",
+        },
+    )
+
+
 def _discover_projects(
     *,
     view: str = "continue",
@@ -598,6 +690,7 @@ def _discover_projects(
                 db_file = child / SEQUENCE_DB_NAME
                 if db_file.is_file() and not db_file.is_symlink():
                     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
+                    version_archived = ro_store.is_version_archived()
                     phase = compute_phase(ro_store).value
                     contract = ro_store.load_contract()
                     ms = ro_store.load_latest_manuscript()
@@ -606,17 +699,25 @@ def _discover_projects(
                         title = ms.title.strip()
                     elif contract is not None and contract.question.strip():
                         title = contract.question.strip()
-                    projects.append(
-                        {
-                            "essay_id": seq_id,
-                            "module": mod_dir.name,
-                            "format": "current",
-                            "status_label": "Current",
-                            "read_only": False,
-                            "phase": phase,
-                            "title": title,
-                        }
+                    compiled_deliverables = (
+                        ro_store.load_compiled_deliverables(ms.ir_sha256)
+                        if ms is not None
+                        and (version_archived or ro_store.is_compiled_for(ms.ir_sha256))
+                        else {}
                     )
+                    entry: dict[str, Any] = {
+                        "essay_id": seq_id,
+                        "module": mod_dir.name,
+                        "format": "current",
+                        "version_archived": version_archived,
+                        "status_label": "Completed (archived)" if version_archived else "Current",
+                        "read_only": version_archived,
+                        "phase": phase,
+                        "title": title,
+                    }
+                    if compiled_deliverables:
+                        entry["compiled_deliverables"] = compiled_deliverables
+                    projects.append(entry)
                 elif is_legacy_readonly_folder(child):
                     projects.append(
                         {
@@ -921,8 +1022,15 @@ def _handle_project(
             )
         module = _optional_str(args, "module")
         projects = _discover_projects(view=view, module=module)
-        current_count = sum(1 for item in projects if not item.get("read_only"))
-        legacy_count = sum(1 for item in projects if item.get("read_only"))
+        current_count = sum(1 for item in projects if item.get("format") == "current")
+        archived_version_count = sum(
+            1
+            for item in projects
+            if item.get("format") == "current" and item.get("version_archived") is True
+        )
+        legacy_count = sum(
+            1 for item in projects if item.get("format") == "previous_version_readonly"
+        )
         if not projects:
             summary = "No essay projects found yet. Tell me your module code to start a new essay."
         elif legacy_count > 0 and current_count > 0:
@@ -933,6 +1041,11 @@ def _handle_project(
         elif legacy_count > 0:
             summary = (
                 f"Found {legacy_count} essay project(s) from a previous version (kept read-only)."
+            )
+        elif archived_version_count > 0:
+            summary = (
+                f"Found {current_count} essay project(s) "
+                f"({archived_version_count} completed and archived)."
             )
         else:
             summary = f"Found {current_count} essay project(s)."
@@ -964,6 +1077,9 @@ def _handle_project(
         refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
         if refused is not None:
             return refused
+        archived_refused = _version_archived_refusal("essay_project", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
         mod_dir = essay_dir(module_arg)
         if mod_dir.is_symlink() or folder.parent.is_symlink() or folder.is_symlink():
             raise OSError("Essay project folders cannot be symlinks.")
@@ -1012,15 +1128,21 @@ def _handle_project(
                 "draft_approved_for_compile": snapshot.draft_approved_for_compile,
                 "draft_status": snapshot.draft_status,
                 "compiled_deliverables": dict(snapshot.compiled_deliverables),
+                "version_archived": snapshot.version_archived,
             },
         )
 
     if action == "clone":
         clone_module = _require_str(args, "module", "a module code")
         parent = _optional_str(args, "parent")
-        norm_parent = (
-            f"{clone_module}-{parent}" if parent is not None and parent.isdigit() else parent
-        )
+        norm_parent: str | None = None
+        if parent is not None:
+            norm_parent = normalize_version_target(clone_module, parent)
+            if norm_parent is None:
+                raise ValueError(
+                    f"{parent} is not a valid version for {clone_module}. "
+                    f"Give a version such as 1 or {clone_module}-1."
+                )
         refused = _legacy_readonly_refusal(
             "essay_project",
             action,
@@ -1030,12 +1152,23 @@ def _handle_project(
         )
         if refused is not None:
             return refused
+        # Cloning an archived parent into a fresh child version is allowed, but a caller-supplied
+        # db_path pointing at an archived database must never be mutated.
+        archived_db_refused = _version_archived_refusal(
+            "essay_project",
+            action,
+            essay_id or norm_parent,
+            args,
+            check_essay_id=False,
+        )
+        if archived_db_refused is not None:
+            return archived_db_refused
         start_stage = _optional_str(args, "start_stage")
         res = _run_legacy_action(
             lambda step, fp: essay_sequence_new(
                 module=clone_module,
                 step=step,
-                parent=parent,
+                parent=norm_parent,
                 start_stage=start_stage,
                 previewFingerprint=fp,
             ),
@@ -1045,7 +1178,17 @@ def _handle_project(
         ok = res.get("ok") is True
         cloned_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id") or essay_id
         if ok and res.get("wrote") is True and cloned_id:
-            _store_for(cloned_id, args).initialize()
+            # Always bind strictly to the newly created child sequence.db (never a caller db_path).
+            cloned_store = SequenceStore(cloned_id)
+            if cloned_store.exists():
+                parent_resolved = _optional_str(res, "parent") or norm_parent or f"{clone_module}-1"
+                cloned_store.reset_for_roll_forward(
+                    cloned_id,
+                    target_stage=4,
+                    parent_id=parent_resolved,
+                )
+            else:
+                cloned_store.initialize()
         return _make_result(
             tool="essay_project",
             action=action,
@@ -1122,10 +1265,29 @@ def _handle_project(
         local_paths = args.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = _optional_str(args, "version")
-        norm_version = (
-            f"{delete_module}-{version}" if version is not None and version.isdigit() else version
-        )
-        target_seq_id = essay_id or norm_version
+        norm_version: str | None = None
+        if version is not None:
+            norm_version = normalize_version_target(delete_module, version)
+            if norm_version is None:
+                raise ValueError(
+                    f"{version} is not a valid version for {delete_module}. "
+                    f"Give a version such as 1 or {delete_module}-1."
+                )
+        norm_essay_id: str | None = None
+        if essay_id is not None:
+            norm_essay_id = normalize_version_target(delete_module, essay_id)
+            if norm_essay_id is None:
+                raise ValueError(
+                    f"{essay_id} is not a valid version for {delete_module}. "
+                    f"Give a version such as {delete_module}-1."
+                )
+        if norm_essay_id is not None and norm_version is not None and norm_essay_id != norm_version:
+            raise ValueError(
+                f"Conflicting essay targets ({norm_essay_id} vs {norm_version}). "
+                "Specify only one version to delete."
+            )
+        target_seq_id = norm_version or norm_essay_id
+        effective_version = target_seq_id
         refused = _legacy_readonly_refusal(
             "essay_project",
             action,
@@ -1136,6 +1298,15 @@ def _handle_project(
         )
         if refused is not None:
             return refused
+        archived_refused = _version_archived_refusal(
+            "essay_project",
+            action,
+            target_seq_id,
+            args,
+            check_module_versions=None if target_seq_id else delete_module,
+        )
+        if archived_refused is not None:
+            return archived_refused
         requested_step = _optional_str(args, "step")
         confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
 
@@ -1146,7 +1317,7 @@ def _handle_project(
                     step=step,
                     where=where,
                     localPaths=local_paths_arg,
-                    version=version,
+                    version=effective_version,
                     previewFingerprint=fp,
                 ),
                 requested_step="save",
@@ -1158,12 +1329,14 @@ def _handle_project(
                 action=action,
                 ok=ok,
                 summary=_legacy_summary(
-                    res, f"Deleted {version or delete_module}.", "Could not delete that item."
+                    res,
+                    f"Deleted {target_seq_id or delete_module}.",
+                    "Could not delete that item.",
                 ),
                 next_step=_legacy_next_step(
                     res, "Check the essay or module details and try again."
                 ),
-                essay_id=essay_id or version,
+                essay_id=target_seq_id,
                 data={"result": res},
             )
 
@@ -1172,7 +1345,7 @@ def _handle_project(
             step="preview",
             where=where,
             localPaths=local_paths_arg,
-            version=version,
+            version=effective_version,
         )
         if preview.get("ok") is not True:
             return _make_result(
@@ -1184,11 +1357,10 @@ def _handle_project(
                 next_step=_legacy_next_step(
                     preview, "Check the module name and what you want removed, then try again."
                 ),
-                essay_id=essay_id or version,
+                essay_id=target_seq_id,
                 data={"result": preview},
             )
 
-        target_seq_id = essay_id or version
         diff_summary = _legacy_summary(
             preview, f"Delete {target_seq_id or delete_module}", "Could not delete that item."
         )
@@ -1204,7 +1376,7 @@ def _handle_project(
                     "module": delete_module,
                     "where": where,
                     "localPaths": local_paths_arg,
-                    "version": version,
+                    "version": effective_version,
                 },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
@@ -1473,6 +1645,10 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
     refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
     if refused is not None:
         return refused
+    if action in {"save_contract", "voice_profile_save", "voice_profile_clear", "upload_file"}:
+        archived_refused = _version_archived_refusal("essay_intake", action, essay_id, args)
+        if archived_refused is not None:
+            return archived_refused
 
     if action == "read_brief":
         seq_id = _require_str(args, "essay_id", "an essay ID")
@@ -1787,6 +1963,18 @@ def _handle_research(
     refused = _legacy_readonly_refusal("essay_research", action, seq_id, args)
     if refused is not None:
         return refused
+    if action in {
+        "search",
+        "download_remaining",
+        "summarize",
+        "critical_review",
+        "save_evidence",
+        "save_claim_graph",
+        "approve_plan",
+    }:
+        archived_refused = _version_archived_refusal("essay_research", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
 
     if action == "search":
         query = _require_str(args, "query", "a search query")
@@ -2481,13 +2669,52 @@ def _execute_confirmed_payload(
         local_paths = payload.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = payload.get("version") if isinstance(payload.get("version"), str) else None
+        norm_ver: str | None = None
+        if version is not None and version.strip():
+            norm_ver = normalize_version_target(module, version)
+            if norm_ver is None:
+                if tx_id and not store.is_version_archived():
+                    store.discard_pending_tx(tx_id)
+                raise ValueError(
+                    f"{version.strip()} is not a valid version for {module}. "
+                    f"Give a version such as 1 or {module}-1."
+                )
+        archived_target: str | None = None
+        if norm_ver:
+            try:
+                ro_target = SequenceStore.open_readonly(norm_ver)
+                if ro_target.exists() and ro_target.is_version_archived():
+                    archived_target = norm_ver
+            except (ValueError, OSError):
+                archived_target = None
+        elif essay_id_error(module) is None:
+            for num in sequence_numbers(module):
+                cand_id = f"{module}-{num}"
+                try:
+                    ro_cand = SequenceStore.open_readonly(cand_id)
+                    if ro_cand.exists() and ro_cand.is_version_archived():
+                        archived_target = cand_id
+                        break
+                except (ValueError, OSError):
+                    continue
+        if archived_target is not None:
+            if tx_id and not store.is_version_archived():
+                store.discard_pending_tx(tx_id)
+            raise WorkflowGateError(
+                "version-archived-readonly",
+                (
+                    f"Version {archived_target} is finished and archived so your approved Word "
+                    "file stays protected. Start a new version to make changes."
+                ),
+                next_step="Upload your edited Word file or start a new version to make changes.",
+            )
         del_res = _run_legacy_action(
             lambda step, fp: essay_project_delete(
                 module=module,
                 step=step,
                 where=where,
                 localPaths=local_paths_arg,
-                version=version,
+                version=norm_ver,
                 previewFingerprint=fp,
             ),
             requested_step="save",
@@ -2547,7 +2774,20 @@ def _handle_draft(
     refused = _legacy_readonly_refusal("essay_draft", action, seq_id, args)
     if refused is not None:
         return refused
-    store = _store_for(seq_id, args)
+    if action in {
+        "writing_sheet_create",
+        "writing_sheet_import",
+        "writing_sheet_skip",
+        "next_section",
+        "commit_section",
+        "confirm_action",
+        "discard_action",
+        "acknowledge_word_count",
+    }:
+        archived_refused = _version_archived_refusal("essay_draft", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
+    store = _store_for(seq_id, args, read_only=(action == "gates"))
 
     if action == "writing_sheet_create":
         contract = store.load_contract() if store.exists() else None
@@ -2934,6 +3174,10 @@ def _handle_compile(
     refused = _legacy_readonly_refusal("essay_compile", action, seq_id, args)
     if refused is not None:
         return refused
+    if action in {"approve_draft", "compile"}:
+        archived_refused = _version_archived_refusal("essay_compile", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
 
     if action == "preview":
         ro_store = _store_for(seq_id, args, read_only=True)
@@ -3001,9 +3245,20 @@ def _handle_compile(
             and verdict.ir_sha256 == manuscript.ir_sha256
         )
         student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-        compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
-        ready = gate_report.passed and review_passed and student_approved
-        if ready and compiled:
+        version_archived = ro_store.is_version_archived()
+        compiled = version_archived or ro_store.is_compiled_for(manuscript.ir_sha256)
+        compiled_deliverables = (
+            ro_store.load_compiled_deliverables(manuscript.ir_sha256) if compiled else {}
+        )
+        ready = not version_archived and gate_report.passed and review_passed and student_approved
+        if version_archived:
+            draft_status = "compiled"
+            summary = (
+                f"Version {seq_id} ({gate_report.word_count} words) is finished and archived "
+                "(read-only) so your approved Word file stays protected. Start a new version "
+                "to make changes."
+            )
+        elif ready and compiled:
             draft_status = "compiled"
             summary = (
                 f"Your final Word essay ({gate_report.word_count} words) is already compiled "
@@ -3042,6 +3297,9 @@ def _handle_compile(
             phase=phase,
             data={
                 "ready": ready,
+                "compiled": compiled,
+                "version_archived": version_archived,
+                "compiled_deliverables": compiled_deliverables,
                 "review_passed": review_passed,
                 "student_approved": student_approved,
                 "draft_approved_for_compile": student_approved,
@@ -3156,6 +3414,7 @@ def _handle_compile(
             data={
                 "deliverables": result.to_dict(),
                 "copied_to_documents": copied_docs,
+                "version_archived": True,
             },
         )
 
@@ -3311,6 +3570,9 @@ def _handle_system(
         db_override = _optional_db_path(args)
         mode = _optional_str(args, "mode") or "list"
         if mode == "create":
+            archived_refused = _version_archived_refusal("essay_system", action, seq_id, args)
+            if archived_refused is not None:
+                return archived_refused
             reason = _optional_str(args, "reason") or "manual"
             created = create_sequence_backup(seq_id, db_path=db_override, reason=reason)
             return _make_result(
@@ -3337,6 +3599,9 @@ def _handle_system(
                 data={"snapshots": snaps},
             )
         if mode == "restore":
+            archived_refused = _version_archived_refusal("essay_system", action, seq_id, args)
+            if archived_refused is not None:
+                return archived_refused
             snapshot_id = _require_str(args, "snapshot", "the backup snapshot name to restore")
             verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
             store = _store_for(seq_id, args)
@@ -3639,6 +3904,9 @@ def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
         )
 
     if action == "record_verdict":
+        archived_refused = _version_archived_refusal("essay_review", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
         if not isinstance(args.get("passed"), bool):
             raise ValueError(
                 "Please specify passed as true or false when recording a review verdict."
