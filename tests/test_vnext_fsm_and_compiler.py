@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from helpers import make_standard_pdf
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -66,7 +67,51 @@ def _make_sequence(root: Path, module: str = "URB7010", number: int = 1) -> tupl
     seq_id = f"{module}-{number}"
     folder = sequence_dir(module, number)
     folder.mkdir(parents=True, exist_ok=True)
+    _plant_sample_pdfs(folder)
     return seq_id, folder
+
+
+def _plant_sample_pdfs(folder: Path) -> None:
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "smith-2023.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "12",
+                    "Urban Congestion Pricing in Practice",
+                    "Peak traffic dropped by 18 percent across the inner cordon.",
+                ],
+                ["13", "Bus lane travel times improved across all monitored corridors."],
+                ["14", "Dedicated cordon receipts funded regional bus expansion."],
+            ]
+        )
+    )
+    (sources_dir / "jones-2024.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "4",
+                    "Rural Commuter Equity Impacts",
+                    "Household expenditure survey across outer districts.",
+                ],
+                ["5", "Rural shift workers lacked viable early-morning bus alternatives."],
+                ["6", "Targeted fare discounts reduced commuter cost burdens."],
+            ]
+        )
+    )
+    (sources_dir / "patel-2021.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "20",
+                    "Unrelated Coastal Freight Logistics",
+                    "Port dredging improved shipping turnaround.",
+                ],
+                ["21", "Bulk vessel waiting times declined by nine hours."],
+            ]
+        )
+    )
 
 
 def _sample_contract(
@@ -75,6 +120,7 @@ def _sample_contract(
     max_words: int = 2500,
     target_words: int = 2000,
     required_headings: tuple[str, ...] = ("Introduction", "Equity Analysis", "Conclusion"),
+    gather_floor: int = 3,
 ) -> AssignmentContract:
     return AssignmentContract(
         brief_sha256="a" * 64,
@@ -86,7 +132,13 @@ def _sample_contract(
             max_words=max_words,
             target_words=target_words,
         ),
-        cover_spec=CoverSpec(required_fields=("Module", "Title")),
+        cover_spec=CoverSpec(
+            required_fields=("Module", "Title"),
+            field_values=(
+                ("Module", "URB7010"),
+                ("Title", "Urban Congestion Pricing and Rural Commuter Equity"),
+            ),
+        ),
         required_headings=required_headings,
         rubric_criteria=(
             RubricRow(
@@ -100,7 +152,7 @@ def _sample_contract(
                 top_band_description="Accurate Harvard citations tied to printed page numbers.",
             ),
         ),
-        gather_floor=8,
+        gather_floor=gather_floor,
     )
 
 
@@ -113,10 +165,14 @@ def _sample_evidence() -> EvidenceCatalog:
                 authors=("Smith, J.",),
                 year="2023",
                 doi="10.1000/example.s1",
-                locator="uploads/URB7010/smith-2023.pdf",
+                locator="sources/smith-2023.pdf",
                 printed_pages=("12", "13", "14"),
                 quotes=("Peak traffic dropped by 18 percent across the inner cordon.",),
                 key_findings=("Peak car trips fell 18 percent after cordon launch.",),
+                journal="Transport Policy",
+                volume="128",
+                issue="2",
+                pages="12-14",
             ),
             EvidenceRecord(
                 source_id="S2",
@@ -124,10 +180,14 @@ def _sample_evidence() -> EvidenceCatalog:
                 authors=("Jones, A.", "Lee, K."),
                 year="2024",
                 doi="10.1000/example.s2",
-                locator="uploads/URB7010/jones-2024.pdf",
+                locator="sources/jones-2024.pdf",
                 printed_pages=("4", "5", "6"),
                 quotes=("Rural shift workers lacked viable early-morning bus alternatives.",),
                 key_findings=("Low-income outer commuters paid a higher income share.",),
+                journal="Journal of Transport Geography",
+                volume="114",
+                issue="1",
+                pages="4-6",
             ),
             EvidenceRecord(
                 source_id="S3",
@@ -135,9 +195,13 @@ def _sample_evidence() -> EvidenceCatalog:
                 authors=("Patel, R.",),
                 year="2021",
                 doi="10.1000/example.s3",
-                locator="uploads/URB7010/patel-2021.pdf",
+                locator="sources/patel-2021.pdf",
                 printed_pages=("20", "21"),
                 key_findings=("Port dredging improved shipping turnaround.",),
+                journal="Maritime Economics",
+                volume="23",
+                issue="4",
+                pages="20-21",
             ),
         )
     )

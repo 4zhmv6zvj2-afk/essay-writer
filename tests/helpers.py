@@ -700,3 +700,58 @@ def docx_citation_fields(path) -> list[dict]:
             elif state == 2:
                 vis.extend(t.text for t in run.findall(qn("w:t")) if t.text)
     return out
+
+
+def make_standard_pdf(pages: list[list[str]]) -> bytes:
+    """Build a valid multi-page PDF 1.6 document with Helvetica text and xref offsets."""
+    objects: dict[int, bytes] = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    }
+    page_ids: list[int] = []
+    next_id = 4
+    for page_lines in pages:
+        content_id = next_id
+        page_id = next_id + 1
+        next_id += 2
+        page_ids.append(page_id)
+        if page_lines:
+            ops = ["BT", "/F1 12 Tf", "72 720 Td"]
+            for idx, line in enumerate(page_lines):
+                if idx > 0:
+                    ops.append("0 -18 Td")
+                escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                ops.append(f"({escaped}) Tj")
+            ops.append("ET")
+            stream = "\n".join(ops).encode("latin-1")
+        else:
+            stream = b""
+        objects[content_id] = (
+            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
+        )
+        objects[page_id] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+        ).encode("ascii")
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
+
+    max_id = max(objects)
+    out = bytearray(b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n")
+    offsets: dict[int, int] = {}
+    for obj_id in range(1, max_id + 1):
+        offsets[obj_id] = len(out)
+        out.extend(f"{obj_id} 0 obj\n".encode("ascii"))
+        out.extend(objects[obj_id])
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {max_id + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for obj_id in range(1, max_id + 1):
+        out.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        (f"trailer\n<< /Size {max_id + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").encode(
+            "ascii"
+        )
+    )
+    return bytes(out)

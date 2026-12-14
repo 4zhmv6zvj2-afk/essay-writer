@@ -1,0 +1,631 @@
+"""Disk-verified evidence opening and downloaded-PDF checks for essay-writer vNext.
+
+Enforces the hard rule: if a source file is not downloaded and opened on disk
+inside the essay folder, it cannot be saved as verified evidence or cited in a
+compiled essay. Reuses ``citations/cite_open.py`` for all PDF/text extraction
+(zero duplicate PDF parsing) and stays strictly free of MCP/server imports.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final
+
+from essay_writer.citations.cite_open import (
+    open_for_citation,
+    page_span_printed,
+    pdf_magic,
+    read_gathered_text,
+)
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    EvidenceCatalog,
+    EvidenceRecord,
+    GateFinding,
+)
+from essay_writer.domain.manuscript_codec import quote_appears_in_text
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import research_file
+from essay_writer.workspace.paths import (
+    essay_dir,
+    kb1_module_dir,
+    locator_target,
+    uploads_dir,
+    work_dir,
+)
+
+_WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
+_NON_ALNUM_RE: Final[re.Pattern[str]] = re.compile(r"[^a-z0-9]+")
+_SKIP_SCAN_DIRS: Final[frozenset[str]] = frozenset(
+    {
+        "backups",
+        "extracted-text",
+        "output",
+        "student-outline",
+        "tracking",
+    }
+)
+
+
+@dataclass(frozen=True)
+class VerifiedEvidenceBundle:
+    """Verified catalog bound to on-disk SHA-256 digests, printed pages, and opened texts."""
+
+    catalog: EvidenceCatalog
+    texts_by_source_id: Mapping[str, str]
+    gathered_texts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LoadedEvidenceTexts:
+    """Opened on-disk texts for saved evidence plus hard blockers for missing/changed files."""
+
+    gathered_texts: tuple[str, ...]
+    texts_by_source_id: Mapping[str, str]
+    disk_blockers: tuple[GateFinding, ...]
+
+
+def _validate_locator_parts(locator: str, source_id: str) -> list[str]:
+    if not isinstance(locator, str) or not locator.strip():
+        raise ValueError(
+            f"Source @{source_id} could not be verified because no downloaded file path was provided."
+        )
+    raw = locator.strip().replace("\\", "/")
+    if "\x00" in raw:
+        raise ValueError(
+            f"Source @{source_id} has an invalid file path containing null bytes ({locator!r})."
+        )
+    if raw.startswith("/") or raw.startswith("~") or _WINDOWS_DRIVE_RE.match(raw):
+        raise ValueError(
+            f"Source @{source_id} must use a relative path inside the essay folder, not an absolute path ({locator!r})."
+        )
+    parts = [part for part in raw.split("/") if part not in ("", ".")]
+    if not parts:
+        raise ValueError(
+            f"Source @{source_id} could not be verified because its downloaded file path is empty."
+        )
+    if any(part == ".." for part in parts):
+        raise ValueError(
+            f"Source @{source_id} file path cannot escape the essay folder ({locator!r})."
+        )
+    if any(part.startswith(".") for part in parts):
+        raise ValueError(
+            f"Source @{source_id} file path cannot reference hidden files or folders ({locator!r})."
+        )
+    return parts
+
+
+def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str) -> Path:
+    if base.is_symlink():
+        raise ValueError(
+            f"Source @{source_id} could not be verified because the essay folder is a symlink."
+        )
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(
+                f"Source @{source_id} cannot use a symlinked file or folder ({part!r})."
+            )
+    base_resolved = base.resolve()
+    target_resolved = cur.resolve()
+    if not target_resolved.is_relative_to(base_resolved):
+        raise ValueError(f"Source @{source_id} file path escapes the essay folder.")
+    return target_resolved
+
+
+def _workspace_locator_target_no_symlink(
+    essay_id: str,
+    locator: str,
+    parts: Sequence[str],
+    *,
+    source_id: str,
+) -> Path | None:
+    try:
+        kind, target = locator_target(essay_id, locator)
+    except ValueError:
+        return None
+    if target is None:
+        return None
+    if kind == "upload":
+        return _confine_no_symlink(uploads_dir(essay_id), parts[2:], source_id=source_id)
+    if kind == "kb1-file":
+        if parts[0] == "kb1":
+            return _confine_no_symlink(kb1_module_dir(essay_id), parts[2:], source_id=source_id)
+        return _confine_no_symlink(essay_dir(essay_id) / "kb1", parts[3:], source_id=source_id)
+    if kind == "brief":
+        return _confine_no_symlink(essay_dir(essay_id), parts[2:], source_id=source_id)
+    return None
+
+
+def _resolve_evidence_path(
+    essay_id: str,
+    locator: str,
+    *,
+    source_id: str,
+    base_dir: Path | None = None,
+) -> Path:
+    parts = _validate_locator_parts(locator, source_id)
+    default_work = work_dir(essay_id)
+    root = Path(base_dir) if base_dir is not None else default_work
+
+    candidate = _confine_no_symlink(root, parts, source_id=source_id)
+    target = candidate
+    if not candidate.exists() and parts[0] in {"uploads", "Essay-writer", "kb1"}:
+        use_workspace_lookup = base_dir is None
+        if not use_workspace_lookup:
+            try:
+                use_workspace_lookup = root.resolve() == default_work.resolve()
+            except OSError:
+                use_workspace_lookup = False
+        if use_workspace_lookup:
+            ws_target = _workspace_locator_target_no_symlink(
+                essay_id, locator, parts, source_id=source_id
+            )
+            if ws_target is not None:
+                target = ws_target
+
+    if not target.exists():
+        raise ValueError(
+            f"Source @{source_id} could not be verified because its downloaded file was not found "
+            f"in the essay folder ({locator})."
+        )
+    if target.is_dir() or not target.is_file():
+        raise ValueError(
+            f"Source @{source_id} could not be verified because its locator does not point to a "
+            f"regular file ({locator})."
+        )
+    try:
+        size = target.stat().st_size
+    except OSError as exc:
+        raise ValueError(
+            f"Source @{source_id} could not be read from disk ({locator}): {exc}"
+        ) from exc
+    if size <= 0:
+        raise ValueError(
+            f"Source @{source_id} could not be verified because the downloaded file is empty ({locator})."
+        )
+    return target
+
+
+def _open_verified_file(
+    target: Path,
+    essay_id: str,
+    *,
+    source_id: str,
+    locator: str,
+) -> tuple[str, tuple[str, ...], bool]:
+    """Open an already-confined file via ``cite_open`` and return ``(text, printed_pages, is_pdf)``."""
+    cite_essay_id: str | None = None
+    try:
+        if research_file(essay_id, str(target)) is not None:
+            cite_essay_id = essay_id
+    except ValueError:
+        cite_essay_id = None
+
+    if target.suffix.lower() == ".pdf":
+        opened = open_for_citation(target, cite_essay_id)
+        text = opened.text
+        if not text.strip():
+            raise ValueError(
+                f"Source @{source_id} could not be verified because no readable text could be "
+                f"extracted from the PDF ({locator})."
+            )
+        return text, opened.printed_pages, True
+
+    text = read_gathered_text(target, cite_essay_id)
+    if not text.strip():
+        raise ValueError(
+            f"Source @{source_id} could not be verified because no readable text could be "
+            f"extracted from the downloaded file ({locator})."
+        )
+    return text, (), False
+
+
+def verify_and_open_evidence(
+    essay_id: str,
+    catalog: EvidenceCatalog,
+    *,
+    base_dir: Path | None = None,
+) -> VerifiedEvidenceBundle:
+    """Verify every source in ``catalog`` against a real downloaded file on disk.
+
+    Refuses missing files, symlinks, path traversal, empty files, hash mismatches,
+    fabricated PDF pages, and quotes not present in the opened source text.
+    """
+    if not isinstance(catalog, EvidenceCatalog):
+        raise TypeError(f"catalog must be EvidenceCatalog, got {type(catalog).__name__}")
+
+    verified_records: list[EvidenceRecord] = []
+    texts_map: dict[str, str] = {}
+    gathered_list: list[str] = []
+
+    for rec in catalog.records:
+        target = _resolve_evidence_path(
+            essay_id,
+            rec.locator,
+            source_id=rec.source_id,
+            base_dir=base_dir,
+        )
+        actual_sha = file_sha256(target)
+        if rec.file_sha256 and rec.file_sha256 != actual_sha:
+            raise ValueError(
+                f"Source @{rec.source_id} could not be verified because its downloaded file hash "
+                f"does not match the file on disk ({rec.locator})."
+            )
+
+        text, extracted_pages, is_pdf = _open_verified_file(
+            target,
+            essay_id,
+            source_id=rec.source_id,
+            locator=rec.locator,
+        )
+
+        verified_pages = rec.printed_pages
+        if is_pdf:
+            if not rec.printed_pages:
+                verified_pages = extracted_pages
+            else:
+                if not extracted_pages:
+                    raise ValueError(
+                        f"Source @{rec.source_id} claims printed page(s) {', '.join(rec.printed_pages)}, "
+                        f"but no printed page numbers were found in the opened PDF ({rec.locator})."
+                    )
+                missing_pages = [
+                    p for p in rec.printed_pages if not page_span_printed(p, extracted_pages)
+                ]
+                if missing_pages:
+                    raise ValueError(
+                        f"Source @{rec.source_id} claims printed page(s) {', '.join(missing_pages)} "
+                        f"not found in the opened PDF ({rec.locator}; found pages: "
+                        f"{', '.join(extracted_pages[:10])})."
+                    )
+
+        for quote in rec.quotes:
+            if quote.strip() and not quote_appears_in_text(quote, text):
+                raise ValueError(
+                    f"Source @{rec.source_id} contains a quote that was not found in the opened "
+                    f"file ({rec.locator})."
+                )
+
+        verified_rec = replace(
+            rec,
+            file_sha256=actual_sha,
+            printed_pages=verified_pages,
+        )
+        verified_records.append(verified_rec)
+        texts_map[rec.source_id] = text
+        gathered_list.append(text)
+
+    verified_catalog = EvidenceCatalog(records=tuple(verified_records))
+    return VerifiedEvidenceBundle(
+        catalog=verified_catalog,
+        texts_by_source_id=MappingProxyType(texts_map),
+        gathered_texts=tuple(gathered_list),
+    )
+
+
+def load_verified_source_texts(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+) -> LoadedEvidenceTexts:
+    """Open every saved source file on disk and report blockers for missing or tampered files."""
+    if evidence is None or not evidence.records:
+        return LoadedEvidenceTexts(
+            gathered_texts=(),
+            texts_by_source_id=MappingProxyType({}),
+            disk_blockers=(),
+        )
+
+    texts_map: dict[str, str] = {}
+    gathered_list: list[str] = []
+    blockers: list[GateFinding] = []
+
+    for rec in evidence.records:
+        if not rec.locator.strip():
+            blockers.append(
+                GateFinding(
+                    code="citation-unopened-source",
+                    severity="blocker",
+                    gate_group="citation",
+                    message=(
+                        f"Source @{rec.source_id} ({rec.title}) has no downloaded file path on disk."
+                    ),
+                    remediation=(
+                        "Download the full-text file into the essay folder and re-save verified evidence."
+                    ),
+                )
+            )
+            continue
+
+        try:
+            target = _resolve_evidence_path(
+                essay_id,
+                rec.locator,
+                source_id=rec.source_id,
+                base_dir=base_dir,
+            )
+        except (ValueError, OSError) as exc:
+            blockers.append(
+                GateFinding(
+                    code="citation-unopened-source",
+                    severity="blocker",
+                    gate_group="citation",
+                    message=str(exc),
+                    excerpt=rec.locator[:180],
+                    remediation=(
+                        "Download the full-text file into the essay folder and re-save verified evidence."
+                    ),
+                )
+            )
+            continue
+
+        try:
+            actual_sha = file_sha256(target)
+        except OSError as exc:
+            blockers.append(
+                GateFinding(
+                    code="citation-unopened-source",
+                    severity="blocker",
+                    gate_group="citation",
+                    message=f"Source @{rec.source_id} could not be read on disk ({rec.locator}): {exc}",
+                    excerpt=rec.locator[:180],
+                    remediation="Check that the downloaded source file is readable and re-verify it.",
+                )
+            )
+            continue
+
+        if rec.file_sha256 and actual_sha != rec.file_sha256:
+            blockers.append(
+                GateFinding(
+                    code="citation-source-changed",
+                    severity="blocker",
+                    gate_group="citation",
+                    message=(
+                        f"Downloaded file for source @{rec.source_id} ({rec.locator}) changed on disk "
+                        "after verification."
+                    ),
+                    excerpt=rec.locator[:180],
+                    remediation=(
+                        "Re-run evidence verification after replacing or updating a downloaded source file."
+                    ),
+                )
+            )
+            continue
+
+        try:
+            text, _pages, _is_pdf = _open_verified_file(
+                target,
+                essay_id,
+                source_id=rec.source_id,
+                locator=rec.locator,
+            )
+        except (ValueError, OSError) as exc:
+            blockers.append(
+                GateFinding(
+                    code="citation-unopened-source",
+                    severity="blocker",
+                    gate_group="citation",
+                    message=str(exc),
+                    excerpt=rec.locator[:180],
+                    remediation=(
+                        "Replace the unreadable file with a text-readable downloaded PDF or document."
+                    ),
+                )
+            )
+            continue
+
+        texts_map[rec.source_id] = text
+        gathered_list.append(text)
+
+    return LoadedEvidenceTexts(
+        gathered_texts=tuple(gathered_list),
+        texts_by_source_id=MappingProxyType(texts_map),
+        disk_blockers=tuple(blockers),
+    )
+
+
+def _is_valid_pdf_file(path: Path) -> bool:
+    if path.is_symlink() or not path.is_file() or path.suffix.lower() != ".pdf":
+        return False
+    try:
+        if path.stat().st_size <= 0:
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(1024)
+    except OSError:
+        return False
+    return pdf_magic(head)
+
+
+def _scan_pdf_dir_no_symlink(
+    folder: Path,
+    *,
+    prefix: str,
+    recursive: bool,
+    out: list[str],
+    seen_real: set[Path],
+) -> None:
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    try:
+        entries = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
+    except OSError:
+        return
+    for entry in entries:
+        name = entry.name
+        if name.startswith(".") or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            if not recursive:
+                continue
+            if name.casefold() in _SKIP_SCAN_DIRS or name.endswith("-read-parts"):
+                continue
+            sub_prefix = f"{prefix}/{name}" if prefix else name
+            _scan_pdf_dir_no_symlink(
+                entry,
+                prefix=sub_prefix,
+                recursive=True,
+                out=out,
+                seen_real=seen_real,
+            )
+            continue
+        if not _is_valid_pdf_file(entry):
+            continue
+        real = entry.resolve()
+        if real in seen_real:
+            continue
+        seen_real.add(real)
+        rel_name = f"{prefix}/{name}" if prefix else name
+        out.append(rel_name)
+
+
+def _slug(value: str) -> str:
+    return _NON_ALNUM_RE.sub("", value.casefold())
+
+
+def _paper_matches_downloaded(
+    paper: Mapping[str, Any],
+    downloaded_files: Sequence[str],
+) -> bool:
+    lowered_paths = {p.replace("\\", "/").casefold() for p in downloaded_files}
+    lowered_names = {Path(p).name.casefold() for p in downloaded_files}
+    file_slugs = [_slug(Path(p).stem) for p in downloaded_files]
+
+    for key in ("locator", "filename", "file", "path"):
+        val = paper.get(key)
+        if isinstance(val, str) and val.strip():
+            norm = val.strip().replace("\\", "/").casefold()
+            if norm in lowered_paths or Path(norm).name in lowered_names:
+                return True
+
+    doi = paper.get("doi")
+    if isinstance(doi, str) and doi.strip():
+        doi_slug = _slug(doi)
+        if len(doi_slug) >= 6 and any(doi_slug in fs for fs in file_slugs):
+            return True
+
+    title = paper.get("title")
+    if isinstance(title, str) and title.strip():
+        title_slug = _slug(title)
+        if len(title_slug) >= 8 and any(
+            (len(fs) >= 8 and (fs in title_slug or title_slug[:18] in fs)) for fs in file_slugs
+        ):
+            return True
+
+    return False
+
+
+def check_downloaded_pdfs(
+    essay_id: str,
+    *,
+    contract: AssignmentContract | None,
+    candidate_papers: Sequence[Mapping[str, Any]] = (),
+    base_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Check real downloaded PDFs in the essay folder against ``contract.gather_floor``.
+
+    Auto-passes (``needs_student_download=False``) when enough real full-text PDFs
+    are already on disk, and lists missing/paywalled candidate papers when more
+    downloads are needed via the student's university library.
+    """
+    default_work = work_dir(essay_id)
+    root = Path(base_dir) if base_dir is not None else default_work
+
+    downloaded_files: list[str] = []
+    seen_real: set[Path] = set()
+
+    _scan_pdf_dir_no_symlink(
+        root,
+        prefix="",
+        recursive=False,
+        out=downloaded_files,
+        seen_real=seen_real,
+    )
+    for sub in ("sources", "papers"):
+        _scan_pdf_dir_no_symlink(
+            root / sub,
+            prefix=sub,
+            recursive=True,
+            out=downloaded_files,
+            seen_real=seen_real,
+        )
+
+    include_uploads = base_dir is None
+    if not include_uploads:
+        try:
+            include_uploads = root.resolve() == default_work.resolve()
+        except OSError:
+            include_uploads = False
+    if include_uploads:
+        up_dir = uploads_dir(essay_id)
+        _scan_pdf_dir_no_symlink(
+            up_dir,
+            prefix=f"uploads/{up_dir.name}",
+            recursive=True,
+            out=downloaded_files,
+            seen_real=seen_real,
+        )
+
+    missing_papers: list[dict[str, Any]] = []
+    for paper in candidate_papers:
+        if not isinstance(paper, Mapping):
+            continue
+        if _paper_matches_downloaded(paper, downloaded_files):
+            continue
+        missing_entry: dict[str, Any] = {
+            "title": str(paper.get("title") or "Untitled paper").strip(),
+            "authors": paper.get("authors") or paper.get("author") or "",
+            "year": str(paper.get("year") or "").strip(),
+            "doi": str(paper.get("doi") or "").strip() or None,
+            "url": str(paper.get("url") or "").strip() or None,
+            "reason": "Not yet downloaded on disk; download the full-text PDF via your university library.",
+        }
+        missing_papers.append(missing_entry)
+
+    gather_floor = contract.gather_floor if contract is not None else 0
+    downloaded_count = len(downloaded_files)
+    if gather_floor > 0:
+        needs_student_download = downloaded_count < gather_floor
+    else:
+        needs_student_download = bool(missing_papers) or downloaded_count == 0
+
+    if not needs_student_download:
+        if gather_floor > 0:
+            summary = (
+                f"Found {downloaded_count} downloaded PDF(s) on disk, meeting the requirement of "
+                f"{gather_floor}. Ready to verify and read sources."
+            )
+        else:
+            summary = f"Found {downloaded_count} downloaded PDF(s) on disk. Ready to verify and read sources."
+    else:
+        if gather_floor > 0:
+            short = max(0, gather_floor - downloaded_count)
+            base_msg = (
+                f"Found {downloaded_count} of {gather_floor} required PDF(s) on disk. "
+                f"Please download at least {short} more full-text PDF(s) via your university library "
+                "into the essay folder."
+            )
+        else:
+            base_msg = (
+                "No full-text PDFs were found in the essay folder yet. "
+                "Please download the needed full-text PDF(s) via your university library."
+            )
+        if missing_papers:
+            base_msg += f" ({len(missing_papers)} candidate paper(s) still missing on disk.)"
+        summary = base_msg
+
+    return {
+        "needs_student_download": needs_student_download,
+        "downloaded_count": downloaded_count,
+        "gather_floor": gather_floor,
+        "downloaded_files": downloaded_files,
+        "missing_papers": missing_papers,
+        "summary": summary,
+    }

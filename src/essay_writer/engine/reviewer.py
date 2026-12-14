@@ -26,6 +26,7 @@ from essay_writer.domain.ir import (
     RubricRow,
     StylometricProfile,
 )
+from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -82,11 +83,19 @@ def inspect_for_review(
         if word_count_acknowledged is None
         else word_count_acknowledged
     )
+    loaded_evidence = load_verified_source_texts(
+        ro_store.essay_id,
+        evidence,
+        base_dir=ro_store.db_path.parent,
+    )
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
         use_default_stylometry_profile=True,
     )

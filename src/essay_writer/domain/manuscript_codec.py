@@ -25,6 +25,42 @@ _NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
+_ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:\[\.\.\.\]|\.\.\.|…)\s*")
+
+
+def normalize_quote_text(text: str) -> str:
+    """Normalize whitespace and straight/curly quotes for deterministic quote verification."""
+    cleaned = (
+        text.replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u00a0", " ")
+    )
+    return " ".join(cleaned.split()).strip().casefold()
+
+
+def quote_appears_in_text(quote: str, source_text: str) -> bool:
+    """Return True if ``quote`` appears inside ``source_text`` after quote/whitespace normalization."""
+    norm_source = normalize_quote_text(source_text)
+    if not norm_source:
+        return False
+    norm_quote = normalize_quote_text(quote)
+    if not norm_quote:
+        return False
+    if norm_quote in norm_source:
+        return True
+    segments = [seg.strip() for seg in _ELLIPSIS_SPLIT_RE.split(norm_quote) if seg.strip()]
+    if len(segments) <= 1:
+        return False
+    cursor = 0
+    for seg in segments:
+        pos = norm_source.find(seg, cursor)
+        if pos < 0:
+            return False
+        cursor = pos + len(seg)
+    return True
+
 
 _ABBREVIATIONS: Final[frozenset[str]] = frozenset(
     {
@@ -250,6 +286,33 @@ def split_sentences(paragraph: str) -> list[str]:
                     sentences.append(chunk)
                 seg_start = n
                 break
+
+            # Keep a trailing bracketed citation [@S#...] attached to the sentence it cites.
+            cite_match = _BRACKET_CITE_RE.match(text, next_idx)
+            if cite_match is not None:
+                cite_end = cite_match.end()
+                if cite_end < n and text[cite_end] in ".?!":
+                    i = cite_end
+                    continue
+                after_cite = cite_end
+                while after_cite < n and text[after_cite].isspace():
+                    after_cite += 1
+                if after_cite >= n:
+                    chunk = text[seg_start:cite_end].strip()
+                    if chunk:
+                        sentences.append(chunk)
+                    seg_start = n
+                    break
+                after_ch = text[after_cite]
+                if after_ch.isupper() or after_ch.isdigit() or after_ch in "\"'“‘(@":
+                    chunk = text[seg_start:cite_end].strip()
+                    if chunk:
+                        sentences.append(chunk)
+                    seg_start = after_cite
+                    i = after_cite
+                    continue
+                i = cite_end
+                continue
 
             next_ch = text[next_idx]
             # Split if the next token looks like a sentence start (uppercase, quote, digit, @S, bracket).

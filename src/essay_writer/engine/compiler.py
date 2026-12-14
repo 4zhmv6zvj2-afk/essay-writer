@@ -34,7 +34,8 @@ from essay_writer.domain.ir import (
     RubricRow,
 )
 from essay_writer.domain.manuscript_codec import manuscript_to_pack
-from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.engine.evidence_verify import load_verified_source_texts
+from essay_writer.engine.gates import GateReport, blocked_cover_field_keys, run_unified_gates
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,
@@ -127,10 +128,33 @@ def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str
             "author": author_text,
             "year": rec.year,
         }
+        if rec.journal:
+            entry["journal"] = rec.journal
+            entry["container"] = rec.journal
+        if rec.volume:
+            entry["volume"] = rec.volume
+        if rec.issue:
+            entry["issue"] = rec.issue
+        if rec.pages:
+            entry["pages"] = rec.pages
+        if rec.publisher:
+            entry["publisher"] = rec.publisher
+        if rec.place:
+            entry["place"] = rec.place
+        if rec.edition:
+            entry["edition"] = rec.edition
+        if rec.url:
+            entry["url"] = rec.url
+        if rec.accessed:
+            entry["accessed"] = rec.accessed
+        if rec.source_type:
+            entry["source_type"] = rec.source_type
         if rec.doi:
             entry["doi"] = rec.doi
         if rec.locator:
             entry["locator"] = rec.locator
+        if rec.printed_pages:
+            entry["printed_pages"] = list(rec.printed_pages)
         if rec.retracted:
             entry["retracted"] = True
         rows.append(entry)
@@ -155,6 +179,59 @@ def _build_word_requirements(
         requirements["page_layout"] = {
             "justify": contract.cover_spec.layout_justified,
         }
+        cover = contract.cover_spec
+        if cover.field_values:
+            blocked_keys = (
+                {k.casefold() for k in blocked_cover_field_keys(cover)}
+                if cover.anonymous_marking
+                else set()
+            )
+            labels: list[str] = []
+            title_page_fields: dict[str, str] = {}
+            tp_spec: dict[str, Any] = {}
+            for raw_key, raw_val in cover.field_values:
+                key_clean = raw_key.strip().rstrip(":").strip()
+                val_clean = raw_val.strip()
+                if not key_clean or not val_clean:
+                    continue
+                if key_clean.casefold() in blocked_keys:
+                    continue
+                norm_k = " ".join(key_clean.casefold().replace("_", " ").replace("-", " ").split())
+                if norm_k in {"programme", "program"}:
+                    requirements["programme"] = val_clean
+                    continue
+                if norm_k == "module title":
+                    requirements["module_title"] = val_clean
+                    continue
+                if norm_k in {"module code", "module"}:
+                    requirements["module_code"] = val_clean
+                    continue
+                if norm_k in {"title", "assignment title", "essay title"}:
+                    requirements["title"] = val_clean
+                    continue
+                if norm_k in {
+                    "registration number",
+                    "student number",
+                    "student id",
+                    "student no",
+                    "candidate number",
+                }:
+                    if cover.registration_required or not cover.anonymous_marking:
+                        tp_spec["registration"] = True
+                        requirements["registration_number"] = val_clean
+                    continue
+                display = (
+                    val_clean
+                    if val_clean.casefold().startswith(f"{key_clean.casefold()}:")
+                    else f"{key_clean}: {val_clean}"
+                )
+                labels.append(key_clean)
+                title_page_fields[key_clean] = display
+            if labels:
+                tp_spec["labels"] = labels
+                requirements["title_page_fields"] = title_page_fields
+            if tp_spec:
+                requirements["title_page"] = tp_spec
     return requirements
 
 
@@ -372,11 +449,19 @@ def compile_deliverables(
         if word_count_acknowledged is None
         else word_count_acknowledged
     )
+    loaded_evidence = load_verified_source_texts(
+        active_store.essay_id,
+        evidence,
+        base_dir=active_store.db_path.parent,
+    )
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )
     if not gate_report.passed:

@@ -75,6 +75,7 @@ def _sample_contract(
     target_words: int = 100,
     required_headings: tuple[str, ...] = ("Introduction", "Analysis"),
     exclude_citations: bool = False,
+    gather_floor: int = 2,
 ) -> AssignmentContract:
     return AssignmentContract(
         brief_sha256="a" * 64,
@@ -87,7 +88,13 @@ def _sample_contract(
             target_words=target_words,
             exclude_in_text_citations=exclude_citations,
         ),
-        cover_spec=CoverSpec(required_fields=("Module", "Title")),
+        cover_spec=CoverSpec(
+            required_fields=("Module", "Title"),
+            field_values=(
+                ("Module", "URB7010"),
+                ("Title", "Congestion Pricing and Commuter Fairness"),
+            ),
+        ),
         required_headings=required_headings,
         rubric_criteria=(
             RubricRow(
@@ -96,7 +103,7 @@ def _sample_contract(
                 top_band_description="Sustained synthesis across multiple empirical sources.",
             ),
         ),
-        gather_floor=8,
+        gather_floor=gather_floor,
     )
 
 
@@ -569,8 +576,8 @@ def test_unified_gates_gate1_unquoted_exact_vs_quoted_copy() -> None:
 
 def test_unified_gates_gate2_contract_word_band_and_headings() -> None:
     ms = _sample_manuscript(
-        body_intro="Short intro [@S1, p. 12].",
-        body_analysis="Short analysis [@S2, p. 5].",
+        body_intro="Peak car trips fell after cordon pricing [@S1, p. 12].",
+        body_analysis="Outer commuters faced higher daily travel costs [@S2, p. 5].",
     )
     strict_contract = _sample_contract(
         min_words=100,
@@ -591,7 +598,12 @@ def test_unified_gates_gate2_contract_word_band_and_headings() -> None:
         target_words=200,
         required_headings=("Introduction", "Analysis"),
     )
-    ack_report = run_unified_gates(ms, contract=ack_contract, word_count_acknowledged=True)
+    ack_report = run_unified_gates(
+        ms,
+        contract=ack_contract,
+        evidence=_sample_evidence(),
+        word_count_acknowledged=True,
+    )
     assert ack_report.passed is True
     assert any(f.code == "contract-word-count-acknowledged" for f in ack_report.advisories)
 
