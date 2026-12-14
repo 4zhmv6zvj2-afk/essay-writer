@@ -580,6 +580,79 @@ class SequenceStore:
             )
         return saved
 
+    def save_writing_sheet_import(
+        self,
+        profile: StylometricProfile,
+        manuscript: ManuscriptIR,
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> ManuscriptIR:
+        """Atomically persist calibrated voice profile, Writing Sheet seed notes, and provenance."""
+        if not isinstance(profile, StylometricProfile):
+            raise TypeError(f"profile must be StylometricProfile, got {type(profile).__name__}")
+        if not isinstance(manuscript, ManuscriptIR):
+            raise TypeError(f"manuscript must be ManuscriptIR, got {type(manuscript).__name__}")
+        now = _utc_now_iso()
+        profile_json = profile.canonical_json()
+        with self._write_tx() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at)
+                VALUES (1, ?, ?)
+                """,
+                (profile_json, now),
+            )
+            row = conn.execute("SELECT MAX(revision) FROM manuscript_revisions").fetchone()
+            max_rev = int(row[0]) if row is not None and row[0] is not None else None
+            if max_rev is None:
+                target_rev = manuscript.revision if manuscript.revision >= 1 else 1
+            elif manuscript.revision <= max_rev:
+                target_rev = max_rev + 1
+            else:
+                target_rev = manuscript.revision
+
+            if target_rev != manuscript.revision:
+                saved = ManuscriptIR(
+                    sequence_id=manuscript.sequence_id,
+                    revision=target_rev,
+                    contract_sha256=manuscript.contract_sha256,
+                    evidence_sha256=manuscript.evidence_sha256,
+                    title=manuscript.title,
+                    sections=manuscript.sections,
+                    rejected_source_ids=manuscript.rejected_source_ids,
+                    seed_notes=manuscript.seed_notes,
+                    student_revision_log=manuscript.student_revision_log,
+                )
+            else:
+                saved = manuscript
+
+            conn.execute(
+                """
+                INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
+            )
+            conn.execute(
+                "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
+                (saved.ir_sha256,),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="writing_sheet_imported",
+                actor=actor,
+                summary=summary or f"Imported {len(saved.seed_notes)} Micro Writing Sheet note(s)",
+                details={
+                    "revision": saved.revision,
+                    "ir_sha256": saved.ir_sha256,
+                    "seed_note_count": len(saved.seed_notes),
+                    "profile_mode": profile.mode,
+                },
+                created_at=now,
+            )
+        return saved
+
     def load_latest_manuscript(self) -> ManuscriptIR | None:
         with self._read_conn() as conn:
             if conn is None:
