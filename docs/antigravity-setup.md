@@ -61,7 +61,7 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
        ```text
        uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity
        ```
-       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
+       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json` defaulting to `--vnext` for `essay-writer` and `--vnext --reviewer` for `essay-reviewer`, and `skills/essay-writer/SKILL.md` tailored to the 7-tool vNext surface under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
 
 Never install `grok` on the Mac. After the plugin is written, instruct the student to quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the newly attached MCP server loads.
 
@@ -89,7 +89,7 @@ Students do not need Terminal or GitHub to update to a newer release. Open **Ant
 
 > Check if there is a newer version of Essay Writer and update it for me. Ask before installing anything and do not ask me to open Terminal.
 
-Behind the scenes, Antigravity runs `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer --check-update` quietly, asks for one-click confirmation via `ask_question`, and then runs `essay-writer --update`. The updater verifies `SHA256SUMS`, installs the new release into the existing `.venv`, automatically refreshes `~/.gemini/config/plugins/essay-writer` (`plugin.json`, `mcp_config.json`, and `skills/essay-writer/SKILL.md`), and leaves saved essays, settings, keys, and `~/Documents/Essay Bot` untouched. After updating, quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the updated MCP server loads.
+Behind the scenes, on the default vNext plugin Antigravity checks and applies updates directly via `essay_system(action="update")` (and on legacy installs runs `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer --check-update` quietly), asks for one-click confirmation via `ask_question`, and then runs `essay_system(action="update", mode="apply", confirm=true)` (or `essay-writer --update`). The updater verifies `SHA256SUMS`, installs the new release into the existing `.venv`, automatically refreshes `~/.gemini/config/plugins/essay-writer` (`plugin.json`, `mcp_config.json`, and `skills/essay-writer/SKILL.md`), and leaves saved essays, settings, keys, and `~/Documents/Essay Bot` untouched. After updating, quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the updated MCP server loads.
 
 ## Moving an Essay Between Grok Bot and Antigravity App
 

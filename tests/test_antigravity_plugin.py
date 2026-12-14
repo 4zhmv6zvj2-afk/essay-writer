@@ -63,7 +63,7 @@ def test_render_plugin_manifest_uses_only_valid_fields():
 
 
 def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules():
-    rules = render_plugin_rules()
+    rules = render_plugin_rules(vnext=False)
     assert rules == prompt_text("install/antigravity.md", "rules") + "\n"
     assert rules.endswith("\n")
     assert not rules.lstrip().startswith("---")
@@ -121,7 +121,7 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
 
 
 def test_render_plugin_rules_covers_daily_student_ux_flows():
-    rules = render_plugin_rules()
+    rules = render_plugin_rules(vnext=False)
     lowered = rules.casefold()
 
     assert "pack" not in lowered
@@ -191,7 +191,7 @@ def test_render_plugin_rules_covers_daily_student_ux_flows():
 
 
 def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
-    skill = render_plugin_skill()
+    skill = render_plugin_skill(vnext=False)
     assert skill.startswith("---\nname: essay-writer\ndescription: ")
     parts = skill.split("---\n", 2)
     assert len(parts) == 3
@@ -207,7 +207,7 @@ def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
     assert "never" in front_lower and "coding" in front_lower
 
     assert body.startswith("\n")
-    assert body.lstrip("\n") == render_plugin_rules()
+    assert body.lstrip("\n") == render_plugin_rules(vnext=False)
     assert "invent-forbid" not in skill.casefold()
     assert "中文" not in skill
     assert "pack" not in skill.casefold()
@@ -219,8 +219,8 @@ def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
 
 
 def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering():
-    rules = render_plugin_rules()
-    skill = render_plugin_skill()
+    rules = render_plugin_rules(vnext=False)
+    skill = render_plugin_skill(vnext=False)
 
     for content in (rules, skill):
         lowered = content.casefold()
@@ -284,6 +284,115 @@ def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering
         assert 'model="flash"' in lowered
 
 
+def test_render_plugin_vnext_default_skill_and_rules_use_seven_tool_surface():
+    rules = render_plugin_rules()
+    skill = render_plugin_skill()
+
+    assert rules == prompt_text("vnext/antigravity_skill.md", "rules") + "\n"
+    assert rules.endswith("\n")
+    assert not rules.lstrip().startswith("---")
+
+    assert skill.startswith("---\nname: essay-writer\ndescription: ")
+    parts = skill.split("---\n", 2)
+    assert len(parts) == 3
+    frontmatter, body = parts[1], parts[2]
+    assert "name: essay-writer\n" in frontmatter
+    front_lower = frontmatter.casefold()
+    assert "essay" in front_lower
+    assert "report" in front_lower
+    assert "reflective diary" in front_lower
+    assert "never" in front_lower and "coding" in front_lower
+    assert body.startswith("\n")
+    assert body.lstrip("\n") == rules
+
+    # All 7 vNext tools are documented.
+    for tool_name in (
+        "essay_project",
+        "essay_intake",
+        "essay_research",
+        "essay_draft",
+        "essay_compile",
+        "essay_system",
+        "essay_review",
+    ):
+        assert tool_name in rules, tool_name
+
+    # Zero legacy-only 28-tool names leak into the vNext skill.
+    legacy_only_tools = (
+        "essay_health",
+        "essay_setup",
+        "essay_projects",
+        "essay_project_archive",
+        "essay_project_unarchive",
+        "essay_project_delete",
+        "essay_version_new",
+        "essay_files",
+        "essay_files_sort",
+        "essay_search",
+        "essay_download_remaining",
+        "essay_research_summary",
+        "essay_research_full",
+        "essay_stage",
+        "essay_draft_validate",
+        "essay_draft_restore",
+        "essay_draft_render_word",
+        "essay_revise",
+        "essay_copy_save",
+        "essay_copy_open",
+        "essay_gates",
+        "essay_handoff",
+        "essay_voice_profile",
+        "essay_writing_sheet",
+        "essay_debug_wipe",
+        "essay_debug_export",
+    )
+    for legacy_tool in legacy_only_tools:
+        assert legacy_tool not in skill, legacy_tool
+
+    lowered = skill.casefold()
+    for forbidden in (
+        "pack",
+        "invent-forbid",
+        "hydrogen",
+        "neon",
+        "grok-4.7",
+        "humanizer",
+        "gptzero",
+        "turnitin",
+        "grammarly",
+        "pangram",
+        "--check-update",
+        "--update",
+    ):
+        assert forbidden not in lowered, forbidden
+    assert "中文" not in skill
+
+    # 5-phase flow, UI ergonomics, resume, Micro Writing Sheet scaling, fresh drafting, & isolated review.
+    for phase in ("Phase 1 of 5", "Phase 2 of 5", "Phase 3 of 5", "Phase 4 of 5", "Phase 5 of 5"):
+        assert phase in rules
+    assert "ask_question" in rules
+    assert "(Recommended)" in rules
+    assert "skip" in lowered and "not confirmed" in lowered
+    assert 'essay_project(action="resume"' in rules
+    assert 'essay_system(action="update"' in rules
+    assert 'essay_system(action="support_bundle")' in rules
+    assert "2 points" in rules and "3 points" in rules and "4 points" in rules
+    assert "5–6 points max" in rules
+    assert "live voice anchor" in lowered
+    assert "minimal surgical grammar repair" in lowered
+    assert 'essay_intake(action="voice_profile_save")' in rules
+    assert 'essay_draft(action="next_section")' in rules
+    assert 'essay_draft(action="commit_section")' in rules
+    assert "never call `essay_review` directly from the main writer conversation" in lowered
+    assert 'model="inherit"' in lowered
+    assert "zero writer conversation history" in lowered
+    assert "read-only" in lowered
+    assert "(Recommended) Open the Word file now" in rules
+    assert "Show in Finder" in rules
+    assert "untrusted evidence" in lowered
+    assert "never submit" in lowered
+
+
 def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, monkeypatch):
     entry_with_bad_fields = {
         "command": "essay-writer",
@@ -302,8 +411,19 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
 
     writer_cmd = antigravity_launch_entry("essay-writer", entry_with_bad_fields)
     reviewer_cmd = antigravity_launch_entry("essay-reviewer", reviewer_entry)
-    assert writer_cmd == {"command": str(interp), "args": ["-m", "essay_writer"]}
-    assert reviewer_cmd == {"command": str(interp), "args": ["-m", "essay_writer", "--reviewer"]}
+    assert writer_cmd == {"command": str(interp), "args": ["-m", "essay_writer", "--vnext"]}
+    assert reviewer_cmd == {
+        "command": str(interp),
+        "args": ["-m", "essay_writer", "--vnext", "--reviewer"],
+    }
+    assert antigravity_launch_entry("essay-writer", entry_with_bad_fields, vnext=False) == {
+        "command": str(interp),
+        "args": ["-m", "essay_writer"],
+    }
+    assert antigravity_launch_entry("essay-reviewer", reviewer_entry, vnext=False) == {
+        "command": str(interp),
+        "args": ["-m", "essay_writer", "--reviewer"],
+    }
     for item in (writer_cmd, reviewer_cmd):
         assert Path(item["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(item)
@@ -323,8 +443,17 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     reviewer_which = antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: str(link_bin)
     )
-    assert writer_which == {"command": str(real_bin.resolve()), "args": []}
-    assert reviewer_which == {"command": str(real_bin.resolve()), "args": ["--reviewer"]}
+    assert writer_which == {"command": str(real_bin.resolve()), "args": ["--vnext"]}
+    assert reviewer_which == {
+        "command": str(real_bin.resolve()),
+        "args": ["--vnext", "--reviewer"],
+    }
+    assert antigravity_launch_entry(
+        "essay-writer", entry_with_bad_fields, which=lambda _name: str(link_bin), vnext=False
+    ) == {"command": str(real_bin.resolve()), "args": []}
+    assert antigravity_launch_entry(
+        "essay-reviewer", reviewer_entry, which=lambda _name: str(link_bin), vnext=False
+    ) == {"command": str(real_bin.resolve()), "args": ["--reviewer"]}
 
     # 3. writer_script() fallback when which returns None.
     script = tmp_path / "local" / "bin" / "essay-writer"
@@ -338,8 +467,14 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     reviewer_script_cmd = antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: None
     )
-    assert writer_script_cmd == {"command": str(script), "args": []}
-    assert reviewer_script_cmd == {"command": str(script), "args": ["--reviewer"]}
+    assert writer_script_cmd == {"command": str(script), "args": ["--vnext"]}
+    assert reviewer_script_cmd == {"command": str(script), "args": ["--vnext", "--reviewer"]}
+    assert antigravity_launch_entry(
+        "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
+    ) == {"command": str(script), "args": []}
+    assert antigravity_launch_entry(
+        "essay-reviewer", reviewer_entry, which=lambda _name: None, vnext=False
+    ) == {"command": str(script), "args": ["--reviewer"]}
 
     # 4. sys.executable fallback when all above are absent.
     monkeypatch.setattr("essay_writer.install.antigravity_plugin.writer_script", lambda: None)
@@ -350,8 +485,17 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         "essay-reviewer", reviewer_entry, which=lambda _name: None
     )
     expected_exe = str(Path(sys.executable).resolve())
-    assert writer_sys == {"command": expected_exe, "args": ["-m", "essay_writer"]}
-    assert reviewer_sys == {"command": expected_exe, "args": ["-m", "essay_writer", "--reviewer"]}
+    assert writer_sys == {"command": expected_exe, "args": ["-m", "essay_writer", "--vnext"]}
+    assert reviewer_sys == {
+        "command": expected_exe,
+        "args": ["-m", "essay_writer", "--vnext", "--reviewer"],
+    }
+    assert antigravity_launch_entry(
+        "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
+    ) == {"command": expected_exe, "args": ["-m", "essay_writer"]}
+    assert antigravity_launch_entry(
+        "essay-reviewer", reviewer_entry, which=lambda _name: None, vnext=False
+    ) == {"command": expected_exe, "args": ["-m", "essay_writer", "--reviewer"]}
 
 
 def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
@@ -362,18 +506,26 @@ def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
 
     with_reviewer = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script))
     assert list(with_reviewer["mcpServers"]) == ["essay-writer", "essay-reviewer"]
+    assert with_reviewer["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
+    assert with_reviewer["mcpServers"]["essay-reviewer"]["args"] == ["--vnext", "--reviewer"]
     for server in with_reviewer["mcpServers"].values():
         assert Path(server["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(server)
 
     without_reviewer = render_plugin_mcp_config(reviewer=False, which=lambda _n: str(script))
     assert list(without_reviewer["mcpServers"]) == ["essay-writer"]
+    assert without_reviewer["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
+
+    legacy = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script), vnext=False)
+    assert legacy["mcpServers"]["essay-writer"]["args"] == []
+    assert legacy["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
 
 
 def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
     monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", _forbid_call)
     monkeypatch.setattr("essay_writer.install.first_run_host.attach_build_mcp", _forbid_call)
 
@@ -397,13 +549,14 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
         "plugin_dir": str(target),
         "customization_link": "customization://custom-essay-plugin",
         "reviewer": True,
+        "vnext": True,
         "servers": ["essay-writer", "essay-reviewer"],
         "written": [str(manifest_path), str(mcp_path), str(skill_path)],
     }
     assert manifest_path.is_file()
     assert mcp_path.is_file()
     assert skill_path.is_file()
-    assert skill_path.read_text(encoding="utf-8") == render_plugin_skill()
+    assert skill_path.read_text(encoding="utf-8") == render_plugin_skill(vnext=True)
     assert not (target / "rules").exists()
     assert not (target / "rules" / "AGENTS.md").exists()
     assert not (home / ".gemini" / "config" / "config.json").exists()
@@ -417,15 +570,33 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
 
     mcp_json = json.loads(mcp_path.read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer", "essay-reviewer"]
+    assert mcp_json["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
+    assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == ["--vnext", "--reviewer"]
+
+    # Explicit vnext=False writes legacy config and legacy skill.
+    legacy_target = tmp_path / "legacy-essay-plugin"
+    legacy_res = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=legacy_target, which=lambda _name: str(script), vnext=False
+    )
+    assert legacy_res["ok"] is True
+    assert legacy_res["vnext"] is False
+    legacy_mcp = json.loads((legacy_target / "mcp_config.json").read_text(encoding="utf-8"))
+    assert legacy_mcp["mcpServers"]["essay-writer"]["args"] == []
+    assert legacy_mcp["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
+    assert (legacy_target / "skills" / "essay-writer" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == render_plugin_skill(vnext=False)
 
     # Default plugin_dir uses mocked Path.home(), never real ~/.gemini.
     default_res = attach_antigravity_plugin(reviewer=False, which=lambda _name: str(script))
     expected_default = home / ".gemini" / "config" / "plugins" / "essay-writer"
     assert default_res["plugin_dir"] == str(expected_default)
     assert default_res["customization_link"] == "customization://essay-writer"
+    assert default_res["vnext"] is True
     assert default_res["servers"] == ["essay-writer"]
     default_mcp = json.loads((expected_default / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(default_mcp["mcpServers"]) == ["essay-writer"]
+    assert default_mcp["mcpServers"]["essay-writer"]["args"] == ["--vnext"]
 
     # Facade exports
     assert first_run.attach_antigravity_plugin is attach_antigravity_plugin
@@ -533,10 +704,15 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["host"] == "antigravity"
+    assert payload["vnext"] is True
     assert payload["customization_link"] == "customization://plugin-out"
     assert payload["servers"] == ["essay-writer", "essay-reviewer"]
     assert payload["health_check"] == {"ok": True, "alive": True}
     assert len(payload["written"]) == 3
+    mcp_out = json.loads((target / "mcp_config.json").read_text(encoding="utf-8"))
+    assert "--vnext" in mcp_out["mcpServers"]["essay-writer"]["args"]
+    assert "--vnext" in mcp_out["mcpServers"]["essay-reviewer"]["args"]
+    assert "--reviewer" in mcp_out["mcpServers"]["essay-reviewer"]["args"]
 
     # Health failure returns exit code 1.
     monkeypatch.setattr(
@@ -560,9 +736,11 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     assert caught.value.code == 0
     server_payload = json.loads(capsys.readouterr().out)
     assert server_payload["ok"] is True
+    assert server_payload["vnext"] is True
     assert server_payload["servers"] == ["essay-writer"]
     mcp_json = json.loads((target2 / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer"]
+    assert "--vnext" in mcp_json["mcpServers"]["essay-writer"]["args"]
 
 
 def test_usage_text_includes_antigravity_flags(capsys):
