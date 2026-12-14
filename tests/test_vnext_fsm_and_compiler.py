@@ -312,11 +312,13 @@ def test_full_five_phase_lifecycle_to_deterministic_compile(
     )
     store.save_profile(past_profile, actor="student")
 
-    # Phase 2: EVIDENCE_GRAPH
+    # Phase 2: EVIDENCE_GRAPH (stays in EVIDENCE_GRAPH until Stop 1 plan approval!)
     assert compute_phase(store) is Phase.EVIDENCE_GRAPH
     store.save_evidence(_sample_evidence(), actor="system")
     assert compute_phase(store) is Phase.EVIDENCE_GRAPH
     store.save_claim_graph(_sample_claim_graph(), actor="assistant")
+    assert compute_phase(store) is Phase.EVIDENCE_GRAPH
+    store.approve_plan(actor="student")
 
     # Phase 3: MICRO_SHEET_AND_DRAFTING
     assert compute_phase(store) is Phase.MICRO_SHEET_AND_DRAFTING
@@ -425,6 +427,10 @@ def test_full_five_phase_lifecycle_to_deterministic_compile(
     record_review_verdict(seq_id, verdict)
     assert store.list_manuscript_revisions() == revisions_before_review
 
+    # Stop 4: student approves reviewed draft before COMPILE unlocks.
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
+    store.approve_draft_for_compile(res3.manuscript.ir_sha256, actor="student")
+
     # Phase 5: COMPILE
     assert compute_phase(store) is Phase.COMPILE
     snap5 = resume_status(store)
@@ -496,6 +502,7 @@ def test_sudden_shutdown_and_multiday_resume_with_surviving_pending_tx(
     store.save_contract(_sample_contract())
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
     commit_section(
         store,
         "sec-intro",
@@ -593,6 +600,7 @@ def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
     store.save_contract(_sample_contract(min_words=20))
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
 
     commit_section(
         store,
@@ -617,6 +625,7 @@ def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
     ctx1 = inspect_for_review(seq_id)
     v1 = build_review_verdict(ctx1, passed=True)
     record_review_verdict(seq_id, v1)
+    store.approve_draft_for_compile(v1.ir_sha256, actor="student")
     assert compute_phase(store) is Phase.COMPILE
 
     # Edit ONE word after Reviewer PASS -> ir_sha256 changes -> compile MUST refuse!
@@ -637,10 +646,11 @@ def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
     with pytest.raises(ValueError, match="ir_sha256"):
         record_review_verdict(seq_id, v1)
 
-    # Fresh Reviewer PASS on the new ir_sha256 unlocks deterministic compilation.
+    # Fresh Reviewer PASS + Stop 4 student approval on the new ir_sha256 unlocks compilation.
     ctx2 = inspect_for_review(seq_id)
     v2 = build_review_verdict(ctx2, passed=True)
     record_review_verdict(seq_id, v2)
+    store.approve_draft_for_compile(v2.ir_sha256, actor="student")
     result = compile_deliverables(seq_id)
     assert result.ir_sha256 == edited.manuscript.ir_sha256
     assert result.docx_path.is_file()
@@ -862,6 +872,7 @@ def test_revision_slice_surfaces_existing_markdown_and_open_tickets(
     store.save_contract(_sample_contract(min_words=15))
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
 
     # Standalone Micro Writing Sheet without prior past-sample profile sets mode="writing_sheet".
     sheet_profile, _ir = apply_micro_writing_sheet(store, (_sample_seed_notes()[0],))
@@ -938,6 +949,7 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
         compile_deliverables(seq_id)
     assert exc_info.value.code == "gate-blockers"
 
-    # With explicit acknowledgement, compile proceeds deterministically.
+    # With explicit acknowledgement and Stop 4 student approval, compile proceeds deterministically.
+    store.approve_draft_for_compile(actor="student")
     compiled = compile_deliverables(seq_id, word_count_acknowledged=True)
     assert compiled.docx_path.is_file()

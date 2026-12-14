@@ -416,7 +416,20 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
     )
     sc_cg = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_research"), res_cg)
     assert sc_cg["ok"] is True
-    assert sc_cg["phase"] == "MICRO_SHEET_AND_DRAFTING"
+    assert sc_cg["phase"] == "EVIDENCE_GRAPH"
+    assert sc_cg["data"]["plan_approved"] is False
+
+    # Stop 1: Student approves brief + argument plan -> transitions to MICRO_SHEET_AND_DRAFTING.
+    res_plan_ok = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": "URB7010-1"},
+    )
+    sc_plan_ok = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_research"), res_plan_ok
+    )
+    assert sc_plan_ok["ok"] is True
+    assert sc_plan_ok["phase"] == "MICRO_SHEET_AND_DRAFTING"
+    assert sc_plan_ok["data"]["plan_approved"] is True
 
     res_lint = dispatch_writer_tool(
         "essay_research",
@@ -574,6 +587,26 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
     assert sc_verdict["data"]["verdict"]["passed"] is True
     assert sc_verdict["data"]["verdict"]["reviewer_seat"] == "reviewer"
     _assert_plain_english(res_verdict)
+
+    # Stop 4: Before student approval, compile preview reports ready=False; approving unlocks COMPILE.
+    res_prev_unapproved = dispatch_writer_tool(
+        "essay_compile", {"action": "preview", "essay_id": "URB7010-1"}
+    )
+    sc_prev_unapproved = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_compile"), res_prev_unapproved
+    )
+    assert sc_prev_unapproved["data"]["ready"] is False
+    assert sc_prev_unapproved["data"]["review_passed"] is True
+    assert sc_prev_unapproved["data"]["student_approved"] is False
+
+    res_approve_draft = dispatch_writer_tool(
+        "essay_compile", {"action": "approve_draft", "essay_id": "URB7010-1"}
+    )
+    sc_approve_draft = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_compile"), res_approve_draft
+    )
+    assert sc_approve_draft["ok"] is True
+    assert sc_approve_draft["phase"] == "COMPILE"
 
     # Phase 5: Compile preview -> ready=True, then deterministic compile
     res_prev_after = dispatch_writer_tool(
@@ -908,6 +941,7 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
             ),
         )
     )
+    store.approve_plan(actor="student")
     commit_res = commit_section(
         store,
         "sec-1",
@@ -935,6 +969,7 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
     )
     verdict = build_review_verdict(review_ctx, passed=True)
     record_review_verdict(seq_id, verdict)
+    reopened.approve_draft_for_compile(verdict.ir_sha256, actor="student")
 
     # compute_phase, resume_status, and compile_deliverables ALL honor persisted acknowledgement!
     assert compute_phase(reopened).value == "COMPILE"

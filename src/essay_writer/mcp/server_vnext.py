@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -59,11 +59,13 @@ from essay_writer.engine.evidence_verify import (
 )
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
+    WorkflowGateError,
     apply_micro_writing_sheet,
     commit_section,
     compute_phase,
     next_section_slice,
     resume_status,
+    skip_micro_writing_sheet,
 )
 from essay_writer.engine.gates import run_unified_gates
 from essay_writer.engine.reviewer import (
@@ -75,6 +77,7 @@ from essay_writer.install.first_run_mac import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.confirm_mw import (
+    attempt_form_elicitation,
     build_confirmation_prompt,
     resolve_pending_action,
     stage_pending_action,
@@ -188,32 +191,112 @@ def vnext_reviewer_instructions() -> str:
     return _REVIEWER_INSTRUCTIONS
 
 
-def sanitize_student_text(text: str) -> str:
+_DEFAULT_ERROR_SUMMARY: Final[str] = "That step could not be completed right now."
+_DEFAULT_ERROR_NEXT_STEP: Final[str] = (
+    "Review the message above and try that step again, or ask to pack a support zip."
+)
+_LEGACY_FINGERPRINT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
+    r"[^.!?\n]*previewFingerprint[^.!?\n]*[.!?]?",
+    re.IGNORECASE,
+)
+
+
+def sanitize_student_text(text: str, *, fallback: str = "Done.") -> str:
     """Guarantee calm, plain-English student prose free of tracebacks, hashes, and jargon."""
     if not isinstance(text, str) or not text.strip():
-        return "Done."
+        return fallback
     cleaned = _TRACEBACK_RE.sub("", text).strip()
+    cleaned = _LEGACY_FINGERPRINT_SENTENCE_RE.sub("", cleaned).strip()
     cleaned = _SQLITE_ERR_RE.sub("storage issue", cleaned)
     cleaned = _SHA256_HEX_RE.sub("the current draft version", cleaned)
     for pattern, replacement in _JARGON_SUBS:
         cleaned = pattern.sub(replacement, cleaned)
     cleaned = " ".join(cleaned.splitlines()).strip() if "\n\n\n" in cleaned else cleaned.strip()
-    return cleaned or "Done."
+    return cleaned or fallback
 
 
-def _format_student_error(exc: BaseException) -> tuple[str, str]:
-    """Map internal exceptions to calm plain-English student messages and stable error codes."""
+def _default_next_step_for_code(error_code: str | None) -> str:
+    mapping: dict[str, str] = {
+        "missing-manuscript": "Draft and save at least one section first, then try compiling again.",
+        "missing-sequence": "Create or resume an essay project first, then try that step again.",
+        "unreviewed-manuscript": (
+            "Run independent review on the latest saved draft first, then approve it for Word export."
+        ),
+        "student-approval-required": (
+            "Read the reviewed draft and approve it for final Word export, then compile again."
+        ),
+        "gate-blockers": (
+            "Fix the flagged citation, source, or assignment checks in your draft and run independent review again."
+        ),
+        "word-render-failed": (
+            "Check your draft formatting and verified sources, then try compiling again or pack a support zip."
+        ),
+        "plan-approval-required": (
+            "Review the assignment summary and section argument plan, then approve the plan to begin drafting."
+        ),
+        "writing-sheet-required": (
+            "Offer the quick Micro Writing Sheet to capture a few rough points, or record an explicit skip."
+        ),
+        "reviewer-seat-required": (
+            "Run independent review on the separate reviewer connection so the draft stays read-only."
+        ),
+        "writer-seat-only": "Switch back to the writer connection to edit or compile the essay.",
+        "unknown-action": "Pick one of the supported actions listed above and try again.",
+        "unknown-tool": "Use one of the available Essay Writer tools and try again.",
+        "invalid-mode": "Pick one of the supported modes listed above and try again.",
+        "invalid-input": "Check the missing or invalid detail mentioned above and try that step again.",
+        "not-found": "Check the essay name or file path, or list your essays to choose an existing one.",
+        "repo-write-refused": "Use your normal essay folder outside the application directory and try again.",
+        "symlink-refused": "Move or copy the file into a regular folder (not a shortcut or alias) and try again.",
+        "storage-error": "Wait a moment and try again, or ask to pack a privacy-scrubbed support zip.",
+        "io-error": "Check that the file is not locked in another app and folder permissions allow saving, then try again.",
+        "tx-stale": "Generate a fresh preview against the latest draft before confirming.",
+        "tx-missing": "Create a new preview first, then confirm or discard it.",
+    }
+    if error_code and error_code in mapping:
+        return mapping[error_code]
+    return _DEFAULT_ERROR_NEXT_STEP
+
+
+def _default_compile_error_message(code: str) -> str:
+    defaults = {
+        "missing-manuscript": "No saved draft exists yet.",
+        "unreviewed-manuscript": "This draft has changed or has not passed independent review yet.",
+        "student-approval-required": (
+            "Independent review passed, but you have not approved this draft for final Word export yet."
+        ),
+        "gate-blockers": "Some required citation, source, or assignment checks still need fixing.",
+        "word-render-failed": "The final Word files could not be generated right now.",
+    }
+    return defaults.get(code, "Could not finish compiling the Word files right now.")
+
+
+def _format_student_error(exc: BaseException) -> tuple[str, str, str]:
+    """Map internal exceptions to calm plain-English messages, stable codes, and next steps."""
+    if isinstance(exc, WorkflowGateError):
+        msg = sanitize_student_text(exc.message, fallback=_DEFAULT_ERROR_SUMMARY)
+        step = sanitize_student_text(exc.next_step, fallback=_default_next_step_for_code(exc.code))
+        return exc.code, msg, step
     if isinstance(exc, CompileError):
-        return exc.code, sanitize_student_text(exc.message)
+        code = (
+            exc.code.strip() if isinstance(exc.code, str) and exc.code.strip() else "compile-error"
+        )
+        fallback_msg = _default_compile_error_message(code)
+        msg = sanitize_student_text(exc.message, fallback=fallback_msg)
+        if msg == "Done.":
+            msg = fallback_msg
+        return code, msg, _default_next_step_for_code(code)
     if isinstance(exc, RepoSaveRefused):
         return (
             "repo-write-refused",
             "Files cannot be saved inside the application folder. Please use your normal essay folder.",
+            _default_next_step_for_code("repo-write-refused"),
         )
     if isinstance(exc, FileNotFoundError):
         return (
             "not-found",
             "That essay or file could not be found yet. Check the essay name or create it first.",
+            _default_next_step_for_code("not-found"),
         )
     exc_mod = type(exc).__module__ or ""
     exc_name = type(exc).__name__
@@ -221,25 +304,30 @@ def _format_student_error(exc: BaseException) -> tuple[str, str]:
         return (
             "storage-error",
             "Your essay record could not be updated right now. Please try again, or ask me to pack a support zip.",
+            _default_next_step_for_code("storage-error"),
         )
     if isinstance(exc, (ValueError, TypeError, KeyError)):
-        msg = sanitize_student_text(str(exc))
+        fallback_msg = "Some required details were missing or formatted unexpectedly. Please check and try again."
+        msg = sanitize_student_text(str(exc), fallback=fallback_msg)
         if not msg or msg == "Done.":
-            msg = "Some required details were missing or formatted unexpectedly. Please check and try again."
-        return "invalid-input", msg
+            msg = fallback_msg
+        return "invalid-input", msg, _default_next_step_for_code("invalid-input")
     if isinstance(exc, OSError):
         if "symlink" in str(exc).lower():
             return (
                 "symlink-refused",
                 "For safety, linked folders or shortcuts cannot be used here. Choose a regular folder instead.",
+                _default_next_step_for_code("symlink-refused"),
             )
         return (
             "io-error",
             "A file could not be read or saved right now. Please check folder permissions and try again.",
+            _default_next_step_for_code("io-error"),
         )
     return (
         "unexpected-error",
         "Something unexpected happened on that step. Please try again, or ask me to pack a support zip.",
+        _DEFAULT_ERROR_NEXT_STEP,
     )
 
 
@@ -249,6 +337,7 @@ def _base_output_schema(extra_properties: Mapping[str, Any] | None = None) -> di
         "tool": {"type": "string"},
         "action": {"type": "string"},
         "summary": {"type": "string"},
+        "next_step": {"type": ["string", "null"]},
         "error_code": {"type": ["string", "null"]},
         "essay_id": {"type": ["string", "null"]},
         "phase": {"type": ["string", "null"]},
@@ -273,15 +362,39 @@ def _make_result(
     essay_id: str | None = None,
     phase: str | None = None,
     error_code: str | None = None,
+    next_step: str | None = None,
     data: Mapping[str, Any] | None = None,
     extra: Mapping[str, Any] | None = None,
 ) -> types.CallToolResult:
-    student_text = sanitize_student_text(summary)
+    if ok:
+        student_text = sanitize_student_text(summary)
+        clean_next: str | None = None
+        if isinstance(next_step, str) and next_step.strip():
+            candidate_next = sanitize_student_text(next_step, fallback="")
+            if candidate_next and candidate_next != "Done.":
+                clean_next = candidate_next
+        display_text = student_text
+    else:
+        student_text = sanitize_student_text(summary, fallback=_DEFAULT_ERROR_SUMMARY)
+        if student_text == "Done.":
+            student_text = _DEFAULT_ERROR_SUMMARY
+        fallback_next = _default_next_step_for_code(error_code)
+        raw_next = next_step if isinstance(next_step, str) and next_step.strip() else fallback_next
+        clean_next = sanitize_student_text(raw_next, fallback=fallback_next)
+        if not clean_next or clean_next == "Done.":
+            clean_next = fallback_next
+        display_text = (
+            f"{student_text} Next step: {clean_next}"
+            if clean_next.casefold() not in student_text.casefold()
+            else student_text
+        )
+
     structured: dict[str, Any] = {
         "ok": ok,
         "tool": tool,
         "action": action,
         "summary": student_text,
+        "next_step": clean_next,
         "error_code": error_code,
         "essay_id": essay_id,
         "phase": phase,
@@ -291,7 +404,7 @@ def _make_result(
         for key, value in extra.items():
             structured[key] = value
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=student_text)],
+        content=[types.TextContent(type="text", text=display_text)],
         structured_content=structured,
         is_error=not ok,
     )
@@ -331,11 +444,60 @@ def _coerce_bool(value: Any, *, default: bool = False) -> bool:
 
 
 def _legacy_summary(result: Mapping[str, Any], fallback_ok: str, fallback_err: str) -> str:
-    for key in ("next", "reason", "message", "summary"):
+    ok = result.get("ok") is True
+    keys = (
+        ("next", "message", "summary", "reason") if ok else ("reason", "message", "summary", "next")
+    )
+    for key in keys:
         val = result.get(key)
         if isinstance(val, str) and val.strip():
-            return val.strip()
-    return fallback_ok if result.get("ok") is True else fallback_err
+            cleaned = sanitize_student_text(val, fallback="")
+            if cleaned and cleaned != "Done.":
+                return cleaned
+    return fallback_ok if ok else fallback_err
+
+
+def _legacy_next_step(result: Mapping[str, Any], fallback_err_next: str) -> str | None:
+    if result.get("ok") is True:
+        return None
+    raw_next = result.get("next")
+    if isinstance(raw_next, str) and raw_next.strip():
+        cleaned = sanitize_student_text(raw_next, fallback="")
+        if cleaned and cleaned != "Done.":
+            return cleaned
+    return fallback_err_next
+
+
+def _run_legacy_action(
+    call_fn: Callable[[str, str | None], Mapping[str, Any]],
+    *,
+    requested_step: str | None = None,
+    preview_fingerprint: str | None = None,
+    auto_save: bool = True,
+) -> dict[str, Any]:
+    """Execute a wrapped legacy 2-step helper cleanly without bouncing students into confirm cards."""
+    if requested_step == "preview":
+        return dict(call_fn("preview", None))
+    if requested_step == "save":
+        if preview_fingerprint:
+            return dict(call_fn("save", preview_fingerprint))
+        first = dict(call_fn("preview", None))
+        if first.get("ok") is not True or first.get("wrote") is True or first.get("stored") is True:
+            return first
+        if first.get("sequence_pick") or first.get("roll_forward_ask"):
+            return first
+        fp = _optional_str(first, "previewFingerprint")
+        return dict(call_fn("save", fp))
+
+    first = dict(call_fn("preview", None))
+    if not auto_save:
+        return first
+    if first.get("ok") is not True or first.get("wrote") is True or first.get("stored") is True:
+        return first
+    if first.get("sequence_pick") or first.get("roll_forward_ask"):
+        return first
+    fp = _optional_str(first, "previewFingerprint")
+    return dict(call_fn("save", fp))
 
 
 def _scrub_json_value(value: Any) -> Any:
@@ -426,7 +588,11 @@ def _build_scrubbed_sequence_snapshot(
 # ---------------------------------------------------------------------------
 
 
-def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
+def _handle_project(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
     action = _require_str(args, "action")
     essay_id = _optional_str(args, "essay_id")
 
@@ -441,19 +607,22 @@ def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=ok,
             summary=summary,
+            next_step=_legacy_next_step(
+                res, "Try listing projects again or check your workspace setup."
+            ),
             essay_id=essay_id,
             data={"result": res},
             extra={"projects": res.get("projects", [])},
         )
 
     if action == "create":
-        module = _require_str(args, "module", "a module code (for example URB7010)")
+        module_arg = _require_str(args, "module", "a module code (for example URB7010)")
         direct = _coerce_bool(args.get("direct"), default=False)
         if direct:
             number = args.get("number")
             seq_num = int(number) if isinstance(number, int) and number >= 1 else 1
-            seq_id = f"{module}-{seq_num}"
-            folder = sequence_dir(module, seq_num)
+            seq_id = f"{module_arg}-{seq_num}"
+            folder = sequence_dir(module_arg, seq_num)
             refuse_repo_write(folder)
             folder.mkdir(parents=True, exist_ok=True)
             store = _store_for(seq_id, args)
@@ -468,10 +637,14 @@ def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
                 phase=phase,
                 data={"essay_id": seq_id, "folder": str(folder)},
             )
-        res = essay_sequence_new(
-            module=module,
-            step=_optional_str(args, "step") or "preview",
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        res = _run_legacy_action(
+            lambda step, fp: essay_sequence_new(
+                module=module_arg,
+                step=step,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         created_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id")
@@ -479,7 +652,7 @@ def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
             _store_for(created_id, args).initialize()
         summary = _legacy_summary(
             res,
-            f"Prepared new essay under {module}.",
+            f"Created essay {created_id or module_arg}.",
             "Could not create that essay.",
         )
         return _make_result(
@@ -487,6 +660,9 @@ def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=ok,
             summary=summary,
+            next_step=_legacy_next_step(
+                res, "Check the module code and try creating the essay again."
+            ),
             essay_id=created_id,
             data={"result": res},
         )
@@ -510,90 +686,210 @@ def _handle_project(args: Mapping[str, Any]) -> types.CallToolResult:
                 "remaining_section_ids": list(snapshot.remaining_section_ids),
                 "pending_actions": [p.to_dict() for p in snapshot.pending_actions],
                 "review_passed_for_current_ir": snapshot.review_passed_for_current_ir,
+                "plan_approved": snapshot.plan_approved,
+                "writing_sheet_status": snapshot.writing_sheet_status,
+                "draft_approved_for_compile": snapshot.draft_approved_for_compile,
+                "draft_status": snapshot.draft_status,
             },
         )
 
     if action == "clone":
-        module = _require_str(args, "module", "a module code")
-        res = essay_sequence_new(
-            module=module,
-            step=_optional_str(args, "step") or "preview",
-            parent=_optional_str(args, "parent"),
-            start_stage=_optional_str(args, "start_stage"),
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        clone_module = _require_str(args, "module", "a module code")
+        parent = _optional_str(args, "parent")
+        start_stage = _optional_str(args, "start_stage")
+        res = _run_legacy_action(
+            lambda step, fp: essay_sequence_new(
+                module=clone_module,
+                step=step,
+                parent=parent,
+                start_stage=start_stage,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
+        cloned_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id") or essay_id
+        if ok and res.get("wrote") is True and cloned_id:
+            _store_for(cloned_id, args).initialize()
         return _make_result(
             tool="essay_project",
             action=action,
             ok=ok,
             summary=_legacy_summary(
-                res, "Prepared a new copy of your essay.", "Could not clone that essay."
+                res, "Created a new copy of your essay.", "Could not clone that essay."
             ),
-            essay_id=_optional_str(res, "essay_id") or essay_id,
+            next_step=_legacy_next_step(
+                res, "Check the module code and parent essay, then try again."
+            ),
+            essay_id=cloned_id,
             data={"result": res},
         )
 
     if action == "archive":
-        module = _require_str(args, "module", "a module code")
-        res = essay_project_archive(module=module, step=_optional_str(args, "step") or "preview")
-        ok = res.get("ok") is True
-        return _make_result(
-            tool="essay_project",
-            action=action,
-            ok=ok,
-            summary=_legacy_summary(res, f"Archived {module}.", f"Could not archive {module}."),
-            data={"result": res},
+        archive_module = _require_str(args, "module", "a module code")
+        res = _run_legacy_action(
+            lambda step, _fp: essay_project_archive(module=archive_module, step=step),
+            requested_step=_optional_str(args, "step"),
         )
-
-    if action == "unarchive":
-        module = _require_str(args, "module", "a module code")
-        res = essay_project_unarchive(module=module, step=_optional_str(args, "step") or "preview")
         ok = res.get("ok") is True
         return _make_result(
             tool="essay_project",
             action=action,
             ok=ok,
             summary=_legacy_summary(
-                res, f"Restored {module} from archive.", f"Could not restore {module}."
+                res, f"Archived {archive_module}.", f"Could not archive {archive_module}."
+            ),
+            next_step=_legacy_next_step(res, "Check the module code and try archiving again."),
+            data={"result": res},
+        )
+
+    if action == "unarchive":
+        unarchive_module = _require_str(args, "module", "a module code")
+        res = _run_legacy_action(
+            lambda step, _fp: essay_project_unarchive(module=unarchive_module, step=step),
+            requested_step=_optional_str(args, "step"),
+        )
+        ok = res.get("ok") is True
+        return _make_result(
+            tool="essay_project",
+            action=action,
+            ok=ok,
+            summary=_legacy_summary(
+                res,
+                f"Restored {unarchive_module} from archive.",
+                f"Could not restore {unarchive_module}.",
+            ),
+            next_step=_legacy_next_step(
+                res, "Check the archived module code and try restoring again."
             ),
             data={"result": res},
         )
 
     if action == "delete":
-        module = _require_str(args, "module", "a module code")
+        delete_module = _require_str(args, "module", "a module code")
+        where = _optional_str(args, "where")
         local_paths = args.get("localPaths")
-        res = essay_project_delete(
-            module=module,
-            step=_optional_str(args, "step") or "preview",
-            where=_optional_str(args, "where"),
-            localPaths=local_paths if isinstance(local_paths, (list, str)) else None,
-            version=_optional_str(args, "version"),
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
+        version = _optional_str(args, "version")
+        requested_step = _optional_str(args, "step")
+        confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
+
+        if confirmed:
+            res = _run_legacy_action(
+                lambda step, fp: essay_project_delete(
+                    module=delete_module,
+                    step=step,
+                    where=where,
+                    localPaths=local_paths_arg,
+                    version=version,
+                    previewFingerprint=fp,
+                ),
+                requested_step="save",
+                preview_fingerprint=_optional_str(args, "previewFingerprint"),
+            )
+            ok = res.get("ok") is True
+            return _make_result(
+                tool="essay_project",
+                action=action,
+                ok=ok,
+                summary=_legacy_summary(
+                    res, f"Deleted {version or delete_module}.", "Could not delete that item."
+                ),
+                next_step=_legacy_next_step(
+                    res, "Check the essay or module details and try again."
+                ),
+                essay_id=essay_id or version,
+                data={"result": res},
+            )
+
+        preview = essay_project_delete(
+            module=delete_module,
+            step="preview",
+            where=where,
+            localPaths=local_paths_arg,
+            version=version,
         )
-        ok = res.get("ok") is True
+        if preview.get("ok") is not True:
+            return _make_result(
+                tool="essay_project",
+                action=action,
+                ok=False,
+                error_code="delete-preview-failed",
+                summary=_legacy_summary(preview, "", "Could not prepare that delete request."),
+                next_step=_legacy_next_step(
+                    preview, "Check the module name and what you want removed, then try again."
+                ),
+                essay_id=essay_id or version,
+                data={"result": preview},
+            )
+
+        target_seq_id = essay_id or version
+        diff_summary = _legacy_summary(
+            preview, f"Delete {target_seq_id or delete_module}", "Could not delete that item."
+        )
+        if target_seq_id:
+            store = _store_for(target_seq_id, args)
+            pending = stage_pending_action(
+                store,
+                action="delete_project",
+                summary=f"Delete {target_seq_id}",
+                diff_preview=diff_summary,
+                payload={
+                    "kind": "delete_project",
+                    "module": delete_module,
+                    "where": where,
+                    "localPaths": local_paths_arg,
+                    "version": version,
+                },
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return _make_result(
+                tool="essay_project",
+                action=action,
+                ok=True,
+                summary=(
+                    f"Ready to delete {target_seq_id}. Confirm to permanently remove it, or discard to keep it."
+                ),
+                essay_id=target_seq_id,
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            )
+
         return _make_result(
             tool="essay_project",
             action=action,
-            ok=ok,
-            summary=_legacy_summary(res, "Updated delete request.", "Could not delete that item."),
-            data={"result": res},
+            ok=True,
+            summary=(
+                f"Ready to delete {delete_module}. Confirm explicitly before permanently removing it."
+            ),
+            data={"needs_confirmation": True, "preview_summary": diff_summary},
         )
 
     if action in {"export", "import"}:
-        res = essay_handoff(
-            action=action,
-            step=_optional_str(args, "step") or "preview",
-            essay_id=essay_id,
-            archive_path=_optional_str(args, "archive_path"),
+        archive_path = _optional_str(args, "archive_path")
+        res = _run_legacy_action(
+            lambda step, _fp: essay_handoff(
+                action=action,
+                step=step,
+                essay_id=essay_id,
+                archive_path=archive_path,
+            ),
+            requested_step=_optional_str(args, "step"),
         )
         ok = res.get("ok") is True
-        fallback = "Prepared essay export." if action == "export" else "Prepared essay import."
+        fallback = (
+            "Exported your essay handoff bundle."
+            if action == "export"
+            else "Imported your essay handoff bundle."
+        )
         return _make_result(
             tool="essay_project",
             action=action,
             ok=ok,
             summary=_legacy_summary(res, fallback, f"Could not {action} that essay."),
+            next_step=_legacy_next_step(
+                res, f"Check the essay ID or archive path and try {action} again."
+            ),
             essay_id=essay_id,
             data={"result": res},
         )
@@ -818,10 +1114,14 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
         )
 
     if action == "voice_profile_clear":
-        res = essay_voice_profile(
-            action="clear",
-            step=_optional_str(args, "step") or "preview",
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        res = _run_legacy_action(
+            lambda step, fp: essay_voice_profile(
+                action="clear",
+                step=step,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -830,29 +1130,40 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
             ok=ok,
             summary=_legacy_summary(
                 res,
-                "Updated your writing voice profile.",
+                "Cleared your saved writing voice profile.",
                 "Could not clear the writing voice profile.",
             ),
+            next_step=_legacy_next_step(res, "Check your voice profile and try clearing again."),
             essay_id=essay_id,
             data={"result": res},
         )
 
     if action == "upload_file":
         name = _require_str(args, "name", "the file name to add")
-        res = legacy_essay_intake(
-            name=name,
-            step=_optional_str(args, "step") or "preview",
-            module=_optional_str(args, "module"),
-            create=_coerce_bool(args.get("create"), default=False),
-            rollForward=_coerce_bool(args.get("rollForward"), default=False),
-            reading=_optional_str(args, "reading"),
+        module = _optional_str(args, "module")
+        create_flag = _coerce_bool(args.get("create"), default=False)
+        roll_forward = _coerce_bool(args.get("rollForward"), default=False)
+        reading = _optional_str(args, "reading")
+        res = _run_legacy_action(
+            lambda step, _fp: legacy_essay_intake(
+                name=name,
+                step=step,
+                module=module,
+                create=create_flag,
+                rollForward=roll_forward,
+                reading=reading,
+            ),
+            requested_step=_optional_str(args, "step"),
         )
         ok = res.get("ok") is True
         return _make_result(
             tool="essay_intake",
             action=action,
             ok=ok,
-            summary=_legacy_summary(res, f"Processed file {name}.", f"Could not add {name}."),
+            summary=_legacy_summary(res, f"Added file {name}.", f"Could not add {name}."),
+            next_step=_legacy_next_step(
+                res, f"Check that {name} is attached or in your uploads folder, then try again."
+            ),
             essay_id=_optional_str(res, "essay_id") or essay_id,
             data={"result": res},
         )
@@ -927,19 +1238,28 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
     return ClaimGraph(thesis_or_purpose=thesis, nodes=tuple(nodes))
 
 
-def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
+def _handle_research(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
 
     if action == "search":
         query = _require_str(args, "query", "a search query")
         smaller = args.get("smallerQuestions")
-        res = essay_dig(
-            essay_id=seq_id,
-            query=query,
-            step=_optional_str(args, "step") or "preview",
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
-            smallerQuestions=smaller if isinstance(smaller, list) else None,
+        smaller_arg = smaller if isinstance(smaller, list) else None
+        res = _run_legacy_action(
+            lambda step, fp: essay_dig(
+                essay_id=seq_id,
+                query=query,
+                step=step,
+                previewFingerprint=fp,
+                smallerQuestions=smaller_arg,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -949,14 +1269,20 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
             summary=_legacy_summary(
                 res, f"Ran source search for {seq_id}.", "Could not run the source search."
             ),
+            next_step=_legacy_next_step(
+                res, "Check your search query and internet connection, then try searching again."
+            ),
             essay_id=seq_id,
             data={"result": res},
         )
 
     if action == "download_remaining":
-        res = essay_download_leftovers(
-            essay_id=seq_id,
-            step=_optional_str(args, "step") or "preview",
+        res = _run_legacy_action(
+            lambda step, _fp: essay_download_leftovers(
+                essay_id=seq_id,
+                step=step,
+            ),
+            requested_step=_optional_str(args, "step"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -968,18 +1294,28 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
                 "Checked remaining papers to download.",
                 "Could not download remaining papers.",
             ),
+            next_step=_legacy_next_step(
+                res, "Run check_pdfs to see which papers still need library PDFs."
+            ),
             essay_id=seq_id,
             data={"result": res},
         )
 
     if action == "summarize":
-        res = essay_research_summary(
-            essay_id=seq_id,
-            topic=_optional_str(args, "topic"),
-            step=_optional_str(args, "step") or "preview",
-            sources=args.get("sources") if isinstance(args.get("sources"), list) else None,
-            claims=args.get("claims") if isinstance(args.get("claims"), list) else None,
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        topic = _optional_str(args, "topic")
+        sources_arg = args.get("sources") if isinstance(args.get("sources"), list) else None
+        claims_arg = args.get("claims") if isinstance(args.get("claims"), list) else None
+        res = _run_legacy_action(
+            lambda step, fp: essay_research_summary(
+                essay_id=seq_id,
+                topic=topic,
+                step=step,
+                sources=sources_arg,
+                claims=claims_arg,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -987,21 +1323,32 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=ok,
             summary=_legacy_summary(
-                res, "Prepared your source summary.", "Could not summarize sources."
+                res, "Saved your source summary.", "Could not summarize sources."
+            ),
+            next_step=_legacy_next_step(
+                res, "Make sure verified sources are saved first, then try summarizing again."
             ),
             essay_id=seq_id,
             data={"result": res},
         )
 
     if action == "critical_review":
-        res = essay_research_full(
-            essay_id=seq_id,
-            topic=_optional_str(args, "topic"),
-            step=_optional_str(args, "step") or "preview",
-            sources=args.get("sources") if isinstance(args.get("sources"), list) else None,
-            claims=args.get("claims") if isinstance(args.get("claims"), list) else None,
-            reviews=args.get("reviews") if isinstance(args.get("reviews"), list) else None,
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        topic = _optional_str(args, "topic")
+        sources_arg = args.get("sources") if isinstance(args.get("sources"), list) else None
+        claims_arg = args.get("claims") if isinstance(args.get("claims"), list) else None
+        reviews_arg = args.get("reviews") if isinstance(args.get("reviews"), list) else None
+        res = _run_legacy_action(
+            lambda step, fp: essay_research_full(
+                essay_id=seq_id,
+                topic=topic,
+                step=step,
+                sources=sources_arg,
+                claims=claims_arg,
+                reviews=reviews_arg,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -1009,7 +1356,10 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=ok,
             summary=_legacy_summary(
-                res, "Prepared your critical review pack.", "Could not build critical reviews."
+                res, "Saved your critical review notes.", "Could not build critical reviews."
+            ),
+            next_step=_legacy_next_step(
+                res, "Check your opened sources and try building the critical review again."
             ),
             essay_id=seq_id,
             data={"result": res},
@@ -1074,12 +1424,13 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
         if warnings:
             summary = (
                 f"Saved your argument plan ({len(graph.nodes)} claims), with {len(warnings)} "
-                "structure tip(s) to make sections less repetitive before drafting."
+                "structure tip(s) to make sections less repetitive. "
+                "Review the brief and argument plan with the student and approve the plan before drafting."
             )
         else:
             summary = (
                 f"Saved your argument plan ({len(graph.nodes)} claims) for {seq_id}. "
-                "Ready for the Micro Writing Sheet or section-by-section drafting."
+                "Review the brief and argument plan with the student and approve the plan before drafting."
             )
         return _make_result(
             tool="essay_research",
@@ -1091,6 +1442,70 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
             data={
                 "claim_graph": graph.to_dict(),
                 "lint_warnings": [w.to_dict() for w in warnings],
+                "plan_approved": False,
+            },
+        )
+
+    if action == "approve_plan":
+        store = _store_for(seq_id, args)
+        contract = store.load_contract()
+        loaded_graph = store.load_claim_graph()
+        if contract is None or loaded_graph is None:
+            raise WorkflowGateError(
+                "plan-approval-required",
+                "Save both your assignment summary and section argument plan before approving the plan.",
+                next_step="Save the assignment brief summary and section argument plan first, then approve.",
+            )
+
+        stage_preview = _coerce_bool(args.get("stage_preview"), default=False) or (
+            _optional_str(args, "step") == "preview"
+        )
+        if stage_preview:
+            preview_lines = [
+                f"Question: {contract.question}",
+                f"Word band: {contract.word_band.min_words}-{contract.word_band.max_words} words (target {contract.word_band.target_words})",
+                f"Thesis / purpose: {loaded_graph.thesis_or_purpose}",
+                f"Planned claims: {len(loaded_graph.nodes)}",
+            ]
+            pending = stage_pending_action(
+                store,
+                action="approve_plan",
+                summary=f"Approve brief and argument plan for {seq_id}",
+                diff_preview="\n".join(preview_lines),
+                payload={"kind": "approve_plan"},
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return _make_result(
+                tool="essay_research",
+                action=action,
+                ok=True,
+                summary=(
+                    f"Brief and argument plan for {seq_id} are ready for your approval. "
+                    "Confirm to lock the plan and unlock drafting, or discard to revise first."
+                ),
+                essay_id=seq_id,
+                phase=compute_phase(store).value,
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            )
+
+        plan_sha = store.approve_plan(actor="student")
+        phase = compute_phase(store).value
+        points = recommended_writing_sheet_points(contract.word_band.target_words)
+        return _make_result(
+            tool="essay_research",
+            action=action,
+            ok=True,
+            summary=(
+                f"Approved your brief and section argument plan for {seq_id}. "
+                f"Next, jot {points} quick rough points on your Micro Writing Sheet (or explicitly skip it) before drafting."
+            ),
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "staged": False,
+                "plan_approved": True,
+                "plan_approved_sha256": plan_sha,
+                "recommended_sheet_points": points,
             },
         )
 
@@ -1124,7 +1539,7 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
         error_code="unknown-action",
         summary=(
             "Choose a research action: search, download_remaining, check_pdfs, summarize, "
-            "critical_review, save_evidence, save_claim_graph, or lint_claim_graph."
+            "critical_review, save_evidence, save_claim_graph, approve_plan, or lint_claim_graph."
         ),
         essay_id=seq_id,
     )
@@ -1181,7 +1596,7 @@ def _parse_visuals(raw: Any) -> tuple[VisualBlock, ...]:
     return tuple(VisualBlock.from_dict(item) for item in raw if isinstance(item, Mapping))
 
 
-def _execute_confirmed_draft_payload(
+def _execute_confirmed_payload(
     store: SequenceStore,
     payload: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -1201,6 +1616,61 @@ def _execute_confirmed_draft_payload(
             word_count_acknowledged=wc_ack if isinstance(wc_ack, bool) else None,
         )
         return res.to_dict()
+    if kind == "approve_plan":
+        plan_sha = store.approve_plan(actor="student")
+        return {
+            "plan_approved": True,
+            "plan_approved_sha256": plan_sha,
+            "phase": compute_phase(store).value,
+        }
+    if kind == "approve_draft":
+        target_sha = (
+            str(payload["ir_sha256"]) if isinstance(payload.get("ir_sha256"), str) else None
+        )
+        approved_sha = store.approve_draft_for_compile(target_sha, actor="student")
+        return {
+            "student_approved": True,
+            "draft_approved_for_compile": True,
+            "ir_sha256": approved_sha,
+            "phase": compute_phase(store).value,
+        }
+    if kind == "delete_project":
+        module = str(payload["module"])
+        where = payload.get("where") if isinstance(payload.get("where"), str) else None
+        local_paths = payload.get("localPaths")
+        local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
+        version = payload.get("version") if isinstance(payload.get("version"), str) else None
+        del_res = _run_legacy_action(
+            lambda step, fp: essay_project_delete(
+                module=module,
+                step=step,
+                where=where,
+                localPaths=local_paths_arg,
+                version=version,
+                previewFingerprint=fp,
+            ),
+            requested_step="save",
+        )
+        if del_res.get("ok") is not True:
+            raise ValueError(
+                _legacy_summary(del_res, "", "Could not complete that delete request.")
+            )
+        return {"result": del_res}
+    if kind == "restore_backup":
+        snapshot_id = str(payload["snapshot"])
+        restore_res = _run_legacy_action(
+            lambda step, _fp: essay_pack_restore(
+                essay_id=store.essay_id,
+                snapshot=snapshot_id,
+                step=step,
+            ),
+            requested_step="save",
+        )
+        if restore_res.get("ok") is not True:
+            raise ValueError(
+                _legacy_summary(restore_res, "", "Could not restore that backup snapshot.")
+            )
+        return {"result": restore_res}
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
 
 
@@ -1223,16 +1693,25 @@ def _handle_draft(
             if isinstance(word_target, int) and word_target > 0
             else None
         )
-        res = essay_writing_sheet(
-            essay_id=seq_id,
-            action="create",
-            step=_optional_str(args, "step") or "preview",
-            title=_optional_str(args, "title")
-            or (contract.question if contract is not None else None),
-            sections=args.get("sections") if isinstance(args.get("sections"), list) else None,
-            word_target=word_target if isinstance(word_target, (int, str)) else None,
-            voice_hint=_optional_str(args, "voice_hint"),
-            previewFingerprint=_optional_str(args, "previewFingerprint"),
+        title_arg = _optional_str(args, "title") or (
+            contract.question if contract is not None else None
+        )
+        sections_arg = args.get("sections") if isinstance(args.get("sections"), list) else None
+        wt_arg = word_target if isinstance(word_target, (int, str)) else None
+        voice_hint = _optional_str(args, "voice_hint")
+        res = _run_legacy_action(
+            lambda step, fp: essay_writing_sheet(
+                essay_id=seq_id,
+                action="create",
+                step=step,
+                title=title_arg,
+                sections=sections_arg,
+                word_target=wt_arg,
+                voice_hint=voice_hint,
+                previewFingerprint=fp,
+            ),
+            requested_step=_optional_str(args, "step"),
+            preview_fingerprint=_optional_str(args, "previewFingerprint"),
         )
         ok = res.get("ok") is True
         point_note = (
@@ -1240,7 +1719,7 @@ def _handle_draft(
         )
         summary = _legacy_summary(
             res,
-            f"Prepared your 1-page Micro Writing Sheet.{point_note}",
+            f"Created your 1-page Micro Writing Sheet.{point_note}",
             "Could not create the writing sheet.",
         )
         return _make_result(
@@ -1248,21 +1727,46 @@ def _handle_draft(
             action=action,
             ok=ok,
             summary=summary,
+            next_step=_legacy_next_step(
+                res, "Check the essay sections and try creating the Micro Writing Sheet again."
+            ),
             essay_id=seq_id,
             phase=compute_phase(store).value if store.exists() else None,
             data={"result": res, "recommended_points": rec_points},
+        )
+
+    if action == "writing_sheet_skip":
+        reason = _optional_str(args, "reason") or ""
+        status = skip_micro_writing_sheet(store, actor="student", reason=reason)
+        phase = compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING"
+        return _make_result(
+            tool="essay_draft",
+            action=action,
+            ok=True,
+            summary=(
+                "Skipped the Micro Writing Sheet for now and unlocked section drafting. "
+                "Plain academic style checks stay active automatically."
+            ),
+            essay_id=seq_id,
+            phase=phase,
+            data={"writing_sheet_status": status},
         )
 
     if action == "writing_sheet_import":
         notes = _parse_seed_notes_from_args(args)
         legacy_res: dict[str, Any] | None = None
         if not notes:
-            legacy_res = essay_writing_sheet(
-                essay_id=seq_id,
-                action="import",
-                step=_optional_str(args, "step") or "save",
-                source_path=_optional_str(args, "source_path"),
-                previewFingerprint=_optional_str(args, "previewFingerprint"),
+            source_path = _optional_str(args, "source_path")
+            legacy_res = _run_legacy_action(
+                lambda step, fp: essay_writing_sheet(
+                    essay_id=seq_id,
+                    action="import",
+                    step=step,
+                    source_path=source_path,
+                    previewFingerprint=fp,
+                ),
+                requested_step=_optional_str(args, "step"),
+                preview_fingerprint=_optional_str(args, "previewFingerprint"),
             )
             if legacy_res.get("ok") is not True:
                 return _make_result(
@@ -1274,6 +1778,10 @@ def _handle_draft(
                         legacy_res,
                         "Imported your writing sheet.",
                         "Could not read notes from that writing sheet.",
+                    ),
+                    next_step=_legacy_next_step(
+                        legacy_res,
+                        "Save your notes in the Micro Writing Sheet Word file and try importing again, or explicitly skip it.",
                     ),
                     essay_id=seq_id,
                     data={"result": legacy_res},
@@ -1308,6 +1816,7 @@ def _handle_draft(
                         phase=compute_phase(store).value,
                         data={
                             "imported_count": len(loaded_ms.seed_notes),
+                            "writing_sheet_status": store.get_writing_sheet_status(),
                             "stylometric_profile": loaded_profile.to_dict(),
                             "manuscript_revision": loaded_ms.revision,
                             "ir_sha256": loaded_ms.ir_sha256,
@@ -1346,6 +1855,7 @@ def _handle_draft(
             phase=phase,
             data={
                 "imported_count": len(notes),
+                "writing_sheet_status": store.get_writing_sheet_status(),
                 "stylometric_profile": profile.to_dict(),
                 "manuscript_revision": saved_ms.revision,
                 "ir_sha256": saved_ms.ir_sha256,
@@ -1439,17 +1949,17 @@ def _handle_draft(
         highlights_n = len(commit_res.polish_highlights)
         if blockers_n > 0:
             summary = (
-                f"Saved '{heading}' (body: {commit_res.gate_report.word_count} words). "
-                f"{blockers_n} required check(s) need fixing before review."
+                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+                f"{blockers_n} required check(s) need fixing before independent review."
             )
         elif highlights_n > 0:
             summary = (
-                f"Saved '{heading}' (body: {commit_res.gate_report.word_count} words). "
+                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
                 f"All required checks passed, with {highlights_n} optional polish suggestion(s)."
             )
         else:
             summary = (
-                f"Saved '{heading}' (body: {commit_res.gate_report.word_count} words). "
+                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
                 "All required checks passed cleanly."
             )
         return _make_result(
@@ -1463,6 +1973,9 @@ def _handle_draft(
                 "staged": False,
                 "revision": commit_res.manuscript.revision,
                 "ir_sha256": commit_res.manuscript.ir_sha256,
+                "draft_status": commit_res.draft_status,
+                "student_approved": commit_res.student_approved,
+                "actor": commit_res.actor,
                 "gate_report": commit_res.gate_report.to_dict(),
                 "polish_highlights": [h.to_dict() for h in commit_res.polish_highlights],
             },
@@ -1475,7 +1988,7 @@ def _handle_draft(
             store,
             tx_id,
             decision=decision,  # type: ignore[arg-type]
-            on_confirm=lambda payload: _execute_confirmed_draft_payload(store, payload),
+            on_confirm=lambda payload: _execute_confirmed_payload(store, payload),
         )
         ok = resolution.status in {"confirmed", "discarded"}
         return _make_result(
@@ -1559,8 +2072,8 @@ def _handle_draft(
         error_code="unknown-action",
         summary=(
             "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
-            "next_section, commit_section, confirm_action, discard_action, "
-            "acknowledge_word_count, or gates."
+            "writing_sheet_skip, next_section, commit_section, confirm_action, "
+            "discard_action, acknowledge_word_count, or gates."
         ),
         essay_id=seq_id,
     )
@@ -1571,7 +2084,11 @@ def _handle_draft(
 # ---------------------------------------------------------------------------
 
 
-def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
+def _handle_compile(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
 
@@ -1610,7 +2127,13 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
                 summary="No drafted sections exist yet. Finish drafting before compiling to Word.",
                 essay_id=seq_id,
                 phase=phase,
-                data={"ready": False, "review_passed": False, "blockers": []},
+                data={
+                    "ready": False,
+                    "review_passed": False,
+                    "student_approved": False,
+                    "draft_status": "no_draft",
+                    "blockers": [],
+                },
             )
         loaded_evidence = load_verified_source_texts(
             ro_store.essay_id,
@@ -1634,21 +2157,31 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
             and verdict.reviewer_seat == "reviewer"
             and verdict.ir_sha256 == manuscript.ir_sha256
         )
-        ready = gate_report.passed and review_passed
+        student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        ready = gate_report.passed and review_passed and student_approved
         if ready:
+            draft_status = "approved_for_compile"
             summary = (
-                f"Your essay ({gate_report.word_count} words) passed all required checks and "
-                "independent review. Ready to compile the final Word files."
+                f"Your essay ({gate_report.word_count} words) passed all required checks, "
+                "independent review, and your approval. Ready to compile the final Word files."
             )
         elif not gate_report.passed:
+            draft_status = "draft_awaiting_review"
             summary = (
                 f"Not ready to compile yet: {len(gate_report.blockers)} required check(s) "
                 "must be fixed first."
             )
-        else:
+        elif not review_passed:
+            draft_status = "draft_awaiting_review"
             summary = (
                 "All automated checks passed, but independent review has not sealed the current "
                 "draft yet. Run independent review before compiling."
+            )
+        else:
+            draft_status = "draft_awaiting_student_approval"
+            summary = (
+                f"Independent review passed ({gate_report.word_count} words). "
+                "Read the draft and approve it before creating your final Word files."
             )
         return _make_result(
             tool="essay_compile",
@@ -1660,10 +2193,121 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
             data={
                 "ready": ready,
                 "review_passed": review_passed,
+                "student_approved": student_approved,
+                "draft_approved_for_compile": student_approved,
+                "draft_status": draft_status,
                 "ir_sha256": manuscript.ir_sha256,
                 "word_count": gate_report.word_count,
                 "blockers": [b.to_dict() for b in gate_report.blockers],
                 "advisories": [a.to_dict() for a in gate_report.advisories],
+            },
+        )
+
+    if action == "approve_draft":
+        store = _store_for(seq_id, args)
+        manuscript = store.load_latest_manuscript()
+        if manuscript is None:
+            raise CompileError(
+                "missing-manuscript",
+                "No saved draft exists yet. Draft and review your sections before approving for Word export.",
+            )
+        verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
+        if (
+            verdict is None
+            or not verdict.passed
+            or verdict.reviewer_seat != "reviewer"
+            or verdict.ir_sha256 != manuscript.ir_sha256
+        ):
+            raise CompileError(
+                "unreviewed-manuscript",
+                "This draft has changed or has not passed independent review yet. "
+                "Run independent review before approving it for Word export.",
+                details={"ir_sha256": manuscript.ir_sha256},
+            )
+        contract = store.load_contract()
+        evidence = store.load_evidence()
+        profile = store.load_profile()
+        wc_ack = args.get("word_count_acknowledged")
+        effective_wc_ack = (
+            wc_ack
+            if isinstance(wc_ack, bool)
+            else store.is_word_count_acknowledged(manuscript.ir_sha256)
+        )
+        loaded_evidence = load_verified_source_texts(
+            store.essay_id,
+            evidence,
+            base_dir=store.db_path.parent,
+        )
+        gate_report = run_unified_gates(
+            manuscript,
+            contract=contract,
+            evidence=evidence,
+            profile=profile,
+            gathered_texts=loaded_evidence.gathered_texts,
+            source_texts_by_id=loaded_evidence.texts_by_source_id,
+            disk_blockers=loaded_evidence.disk_blockers,
+            word_count_acknowledged=effective_wc_ack,
+        )
+        if not gate_report.passed:
+            first_msg = (
+                gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
+            )
+            raise CompileError(
+                "gate-blockers",
+                f"Cannot approve draft while {len(gate_report.blockers)} required check(s) still fail: "
+                f"{first_msg}",
+                details={"blocker_codes": [b.code for b in gate_report.blockers]},
+            )
+
+        stage_preview = _coerce_bool(args.get("stage_preview"), default=False) or (
+            _optional_str(args, "step") == "preview"
+        )
+        if stage_preview:
+            preview_lines = [
+                f"Title: {manuscript.title}",
+                f"Body words: {gate_report.word_count}",
+                f"Sections: {len(manuscript.sections)}",
+                f"Cited verified sources: {len(gate_report.cited_ids)}",
+            ]
+            pending = stage_pending_action(
+                store,
+                action="approve_draft",
+                summary=f"Approve reviewed draft of {seq_id} for final Word export",
+                diff_preview="\n".join(preview_lines),
+                payload={"kind": "approve_draft", "ir_sha256": manuscript.ir_sha256},
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return _make_result(
+                tool="essay_compile",
+                action=action,
+                ok=True,
+                summary=(
+                    f"Your reviewed draft for {seq_id} ({gate_report.word_count} words) is ready for final approval. "
+                    "Confirm to unlock final Word compilation, or discard to make edits first."
+                ),
+                essay_id=seq_id,
+                phase=compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            )
+
+        approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
+        phase = compute_phase(store, word_count_acknowledged=effective_wc_ack).value
+        return _make_result(
+            tool="essay_compile",
+            action=action,
+            ok=True,
+            summary=(
+                f"Approved your reviewed draft for {seq_id} ({gate_report.word_count} words). "
+                "Ready to compile your final Word files."
+            ),
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "staged": False,
+                "ready": True,
+                "student_approved": True,
+                "draft_approved_for_compile": True,
+                "ir_sha256": approved_sha,
             },
         )
 
@@ -1711,7 +2355,7 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
         action=action,
         ok=False,
         error_code="unknown-action",
-        summary="Choose a compile action: preview or compile.",
+        summary="Choose a compile action: preview, approve_draft, or compile.",
         essay_id=seq_id,
     )
 
@@ -1721,7 +2365,11 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
 # ---------------------------------------------------------------------------
 
 
-def _handle_system(args: Mapping[str, Any]) -> types.CallToolResult:
+def _handle_system(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
     action = _require_str(args, "action")
     essay_id = _optional_str(args, "essay_id")
 
@@ -1738,23 +2386,33 @@ def _handle_system(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=alive,
             summary=summary,
+            next_step=None if alive else "Run setup or pack a support zip to inspect the issue.",
             essay_id=essay_id,
             data={"health": res},
         )
 
     if action == "setup":
-        res = essay_setup(
-            install_grokbuild=_coerce_bool(args.get("install_grokbuild"), default=False),
-            app_path=_optional_str(args, "app_path"),
-            kb1_path=_optional_str(args, "kb1_path"),
-            step=_optional_str(args, "step") or "preview",
-            consensus_api_key=_optional_str(args, "consensus_api_key"),
-            unpaywall_email=_optional_str(args, "unpaywall_email"),
-            openalex_api_key=_optional_str(args, "openalex_api_key"),
-            acknowledge_skipped_searches=_coerce_bool(
-                args.get("acknowledge_skipped_searches"), default=False
+        install_gb = _coerce_bool(args.get("install_grokbuild"), default=False)
+        app_path = _optional_str(args, "app_path")
+        kb1_path = _optional_str(args, "kb1_path")
+        consensus_api_key = _optional_str(args, "consensus_api_key")
+        unpaywall_email = _optional_str(args, "unpaywall_email")
+        openalex_api_key = _optional_str(args, "openalex_api_key")
+        ack_skipped = _coerce_bool(args.get("acknowledge_skipped_searches"), default=False)
+        consensus_plan = _optional_str(args, "consensus_plan")
+        res = _run_legacy_action(
+            lambda step, _fp: essay_setup(
+                install_grokbuild=install_gb,
+                app_path=app_path,
+                kb1_path=kb1_path,
+                step=step,
+                consensus_api_key=consensus_api_key,
+                unpaywall_email=unpaywall_email,
+                openalex_api_key=openalex_api_key,
+                acknowledge_skipped_searches=ack_skipped,
+                consensus_plan=consensus_plan,
             ),
-            consensus_plan=_optional_str(args, "consensus_plan"),
+            requested_step=_optional_str(args, "step"),
         )
         ok = res.get("ok") is True
         return _make_result(
@@ -1762,7 +2420,10 @@ def _handle_system(args: Mapping[str, Any]) -> types.CallToolResult:
             action=action,
             ok=ok,
             summary=_legacy_summary(
-                res, "Checked your Essay Writer setup.", "Could not update setup right now."
+                res, "Saved your Essay Writer setup.", "Could not update setup right now."
+            ),
+            next_step=_legacy_next_step(
+                res, "Check the workspace folder settings and try setup again."
             ),
             data={"setup": res},
         )
@@ -1850,23 +2511,73 @@ def _handle_system(args: Mapping[str, Any]) -> types.CallToolResult:
             )
         if mode == "restore":
             snapshot_id = _require_str(args, "snapshot", "the backup snapshot name to restore")
-            res = essay_pack_restore(
-                essay_id=seq_id,
-                snapshot=snapshot_id,
-                step=_optional_str(args, "step") or "preview",
+            requested_step = _optional_str(args, "step")
+            confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
+            if confirmed:
+                res = _run_legacy_action(
+                    lambda step, _fp: essay_pack_restore(
+                        essay_id=seq_id,
+                        snapshot=snapshot_id,
+                        step=step,
+                    ),
+                    requested_step="save",
+                )
+                ok = res.get("ok") is True
+                return _make_result(
+                    tool="essay_system",
+                    action=action,
+                    ok=ok,
+                    summary=_legacy_summary(
+                        res,
+                        f"Restored backup snapshot {snapshot_id} for {seq_id}.",
+                        "Could not restore that backup snapshot.",
+                    ),
+                    next_step=_legacy_next_step(
+                        res, "List available backups and choose a valid snapshot to restore."
+                    ),
+                    essay_id=seq_id,
+                    data={"result": res},
+                )
+
+            preview = essay_pack_restore(essay_id=seq_id, snapshot=snapshot_id, step="preview")
+            if preview.get("ok") is not True:
+                return _make_result(
+                    tool="essay_system",
+                    action=action,
+                    ok=False,
+                    error_code="restore-preview-failed",
+                    summary=_legacy_summary(preview, "", "Could not prepare that backup restore."),
+                    next_step=_legacy_next_step(
+                        preview, "List available backups and pick a healthy snapshot."
+                    ),
+                    essay_id=seq_id,
+                    data={"result": preview},
+                )
+
+            store = _store_for(seq_id, args)
+            diff_preview = _legacy_summary(
+                preview,
+                f"Restore snapshot {snapshot_id} for {seq_id}",
+                "Could not prepare that backup restore.",
             )
-            ok = res.get("ok") is True
+            pending = stage_pending_action(
+                store,
+                action="restore_backup",
+                summary=f"Restore backup snapshot {snapshot_id} for {seq_id}",
+                diff_preview=diff_preview,
+                payload={"kind": "restore_backup", "snapshot": snapshot_id},
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
             return _make_result(
                 tool="essay_system",
                 action=action,
-                ok=ok,
-                summary=_legacy_summary(
-                    res,
-                    f"Processed backup restore for {seq_id}.",
-                    "Could not restore that backup snapshot.",
+                ok=True,
+                summary=(
+                    f"Ready to restore backup snapshot {snapshot_id} for {seq_id}. "
+                    "Confirm to overwrite the current draft state, or discard to keep your current draft."
                 ),
                 essay_id=seq_id,
-                data={"result": res},
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
             )
         return _make_result(
             tool="essay_system",
@@ -2115,6 +2826,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "where": {"type": "string"},
                 "version": {"type": "string"},
                 "archive_path": {"type": "string"},
+                "confirm": {"type": "boolean"},
                 "previewFingerprint": {"type": "string"},
                 "db_path": {"type": "string"},
             },
@@ -2128,6 +2840,10 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "remaining_section_ids": {"type": "array", "items": {"type": "string"}},
                 "pending_actions": {"type": "array"},
                 "review_passed_for_current_ir": {"type": "boolean"},
+                "plan_approved": {"type": "boolean"},
+                "writing_sheet_status": {"type": "string"},
+                "draft_approved_for_compile": {"type": "boolean"},
+                "draft_status": {"type": "string"},
             }
         ),
     ),
@@ -2206,6 +2922,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                         "critical_review",
                         "save_evidence",
                         "save_claim_graph",
+                        "approve_plan",
                         "lint_claim_graph",
                     ],
                 },
@@ -2214,6 +2931,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "smallerQuestions": {"type": "array", "items": {"type": "string"}},
                 "topic": {"type": "string"},
                 "step": {"type": "string"},
+                "stage_preview": {"type": "boolean"},
                 "candidate_papers": {"type": "array"},
                 "evidence": {"type": "object"},
                 "records": {"type": "array"},
@@ -2244,6 +2962,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                     "enum": [
                         "writing_sheet_create",
                         "writing_sheet_import",
+                        "writing_sheet_skip",
                         "next_section",
                         "commit_section",
                         "confirm_action",
@@ -2261,6 +2980,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "visuals": {"type": "array"},
                 "title": {"type": "string"},
                 "summary": {"type": "string"},
+                "reason": {"type": "string"},
                 "stage_preview": {"type": "boolean"},
                 "tx_id": {"type": "string"},
                 "seed_notes": {"type": "array"},
@@ -2289,12 +3009,14 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         input_schema={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["preview", "compile"]},
+                "action": {"type": "string", "enum": ["preview", "approve_draft", "compile"]},
                 "essay_id": {"type": "string"},
                 "output_dir": {"type": "string"},
                 "word_count_acknowledged": {"type": "boolean"},
                 "copy_to_documents": {"type": "boolean"},
                 "documents_dir": {"type": "string"},
+                "stage_preview": {"type": "boolean"},
+                "step": {"type": "string"},
                 "db_path": {"type": "string"},
             },
             "required": ["action", "essay_id"],
@@ -2407,17 +3129,17 @@ def dispatch_writer_tool(
 
     try:
         if name == "essay_project":
-            return _handle_project(args)
+            return _handle_project(args, client_capabilities=client_capabilities)
         if name == "essay_intake":
             return _handle_intake(args)
         if name == "essay_research":
-            return _handle_research(args)
+            return _handle_research(args, client_capabilities=client_capabilities)
         if name == "essay_draft":
             return _handle_draft(args, client_capabilities=client_capabilities)
         if name == "essay_compile":
-            return _handle_compile(args)
+            return _handle_compile(args, client_capabilities=client_capabilities)
         if name == "essay_system":
-            return _handle_system(args)
+            return _handle_system(args, client_capabilities=client_capabilities)
         return _make_result(
             tool=name,
             action=action or "unknown",
@@ -2427,15 +3149,141 @@ def dispatch_writer_tool(
             essay_id=essay_id,
         )
     except Exception as exc:
-        code, message = _format_student_error(exc)
+        code, message, next_step = _format_student_error(exc)
         return _make_result(
             tool=name,
             action=action or "unknown",
             ok=False,
             error_code=code,
             summary=message,
+            next_step=next_step,
             essay_id=essay_id,
         )
+
+
+async def _maybe_resolve_with_elicitation(
+    result: types.CallToolResult,
+    *,
+    arguments: Mapping[str, Any] | None,
+    client_capabilities: Mapping[str, Any] | None,
+    session: Any | None,
+    related_request_id: Any | None,
+) -> types.CallToolResult:
+    """Invoke live MCP Form Elicitation for staged previews when supported, with durable fallback."""
+    if result.is_error or not isinstance(result.structured_content, Mapping):
+        return result
+    structured = dict(result.structured_content)
+    data = structured.get("data")
+    if not isinstance(data, Mapping) or data.get("staged") is not True:
+        return result
+    tx_id = data.get("tx_id")
+    essay_id = structured.get("essay_id")
+    if not isinstance(tx_id, str) or not tx_id.strip():
+        return result
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return result
+
+    args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
+    store = _store_for(essay_id, args)
+    pending = store.load_pending_tx(tx_id)
+    if pending is None:
+        return result
+
+    outcome = await attempt_form_elicitation(
+        pending,
+        session=session,
+        client_capabilities=client_capabilities,
+        related_request_id=related_request_id,
+    )
+    tool_name = str(structured.get("tool") or "essay_draft")
+    action_name = str(structured.get("action") or "confirm_action")
+
+    if outcome.decision is None:
+        # Clean durable fallback: keep pending_tx in sequence.db and advertise chat_fallback.
+        updated_data = dict(data)
+        raw_conf = updated_data.get("confirmation")
+        if isinstance(raw_conf, Mapping):
+            conf = dict(raw_conf)
+            conf["mode"] = "chat_fallback"
+            if outcome.fallback_reason:
+                conf["fallback_reason"] = outcome.fallback_reason
+            updated_data["confirmation"] = conf
+        return _make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=True,
+            summary=str(structured.get("summary") or f"Preview ready: {pending.summary}."),
+            essay_id=essay_id,
+            phase=structured.get("phase") if isinstance(structured.get("phase"), str) else None,
+            data=updated_data,
+        )
+
+    try:
+        resolution = resolve_pending_action(
+            store,
+            tx_id,
+            decision=outcome.decision,
+            on_confirm=lambda payload: _execute_confirmed_payload(store, payload),
+        )
+    except Exception as exc:
+        code, message, next_step = _format_student_error(exc)
+        return _make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=False,
+            error_code=code,
+            summary=message,
+            next_step=next_step,
+            essay_id=essay_id,
+        )
+
+    ok = resolution.status in {"confirmed", "discarded"}
+    res_data: dict[str, Any] = {
+        "staged": False,
+        "elicitation_resolved": True,
+        "decision": outcome.decision,
+        "resolution": resolution.to_dict(),
+    }
+    if outcome.note:
+        res_data["student_note"] = outcome.note
+    if isinstance(resolution.result, Mapping):
+        for k in ("plan_approved", "student_approved", "draft_approved_for_compile", "ir_sha256"):
+            if k in resolution.result:
+                res_data[k] = resolution.result[k]
+
+    return _make_result(
+        tool=tool_name,
+        action=action_name,
+        ok=ok,
+        error_code=None if ok else f"tx-{resolution.status}",
+        summary=resolution.message,
+        essay_id=essay_id,
+        phase=compute_phase(store).value if store.exists() else None,
+        data=res_data,
+    )
+
+
+async def dispatch_writer_tool_async(
+    name: str,
+    arguments: Mapping[str, Any] | None = None,
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+    session: Any | None = None,
+    related_request_id: Any | None = None,
+) -> types.CallToolResult:
+    """Async writer dispatcher supporting live MCP Form Elicitation with durable fallback."""
+    result = dispatch_writer_tool(
+        name,
+        arguments,
+        client_capabilities=client_capabilities,
+    )
+    return await _maybe_resolve_with_elicitation(
+        result,
+        arguments=arguments,
+        client_capabilities=client_capabilities,
+        session=session,
+        related_request_id=related_request_id,
+    )
 
 
 def dispatch_reviewer_tool(
@@ -2463,13 +3311,14 @@ def dispatch_reviewer_tool(
     try:
         return _handle_review(args)
     except Exception as exc:
-        code, message = _format_student_error(exc)
+        code, message, next_step = _format_student_error(exc)
         return _make_result(
             tool=name,
             action=action or "unknown",
             ok=False,
             error_code=code,
             summary=message,
+            next_step=next_step,
             essay_id=essay_id,
         )
 
@@ -2500,7 +3349,15 @@ def build_vnext_writer_server() -> Server[Any]:
 
     async def _on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         caps = _extract_request_capabilities(ctx)
-        return dispatch_writer_tool(params.name, params.arguments, client_capabilities=caps)
+        session = getattr(ctx, "session", None)
+        request_id = getattr(ctx, "request_id", None)
+        return await dispatch_writer_tool_async(
+            params.name,
+            params.arguments,
+            client_capabilities=caps,
+            session=session,
+            related_request_id=request_id,
+        )
 
     return Server(
         name="essay-writer",

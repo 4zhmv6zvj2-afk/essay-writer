@@ -26,7 +26,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -39,6 +39,7 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
     StylometricProfile,
     canonical_json,
+    content_sha256,
     is_valid_source_id,
 )
 from essay_writer.domain.manuscript_codec import pack_to_manuscript
@@ -49,6 +50,11 @@ from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import read_folder_state
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
+WritingSheetStatus = Literal["pending", "imported", "skipped"]
+_VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
+_PLAN_APPROVED_META_KEY: Final[str] = "plan_approved_sha256"
+_WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
+_DRAFT_APPROVED_META_KEY: Final[str] = "draft_approved_ir_sha256"
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 _SQLITE_MIN_BYTES: Final[int] = 100
@@ -142,6 +148,15 @@ _SCHEMA_SQL: Final[tuple[str, ...]] = (
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def _compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) -> str:
+    return content_sha256(
+        {
+            "contract_sha256": contract.content_sha256(),
+            "claim_graph_sha256": claim_graph.content_sha256(),
+        }
+    )
 
 
 def sequence_db_path(essay_id: str) -> Path:
@@ -411,6 +426,7 @@ class SequenceStore:
                 """,
                 (digest, payload, now),
             )
+            conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="contract_saved",
@@ -533,6 +549,7 @@ class SequenceStore:
                 """,
                 (payload, now),
             )
+            conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="claim_graph_saved",
@@ -599,6 +616,10 @@ class SequenceStore:
             conn.execute(
                 "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
                 (saved.ir_sha256,),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_DRAFT_APPROVED_META_KEY, saved.ir_sha256),
             )
             self._insert_provenance(
                 conn,
@@ -671,6 +692,14 @@ class SequenceStore:
             conn.execute(
                 "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
                 (saved.ir_sha256,),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_DRAFT_APPROVED_META_KEY, saved.ir_sha256),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_WRITING_SHEET_STATUS_META_KEY, "imported"),
             )
             self._insert_provenance(
                 conn,
@@ -1032,6 +1061,154 @@ class SequenceStore:
                 return False
             target_sha = latest.ir_sha256
         stored = self.get_meta("word_count_acknowledged_ir_sha256")
+        return bool(stored and stored == target_sha)
+
+    def current_plan_sha256(self) -> str | None:
+        """Return the combined SHA-256 of the saved contract and claim graph, or None."""
+        contract = self.load_contract()
+        claim_graph = self.load_claim_graph()
+        if contract is None or claim_graph is None:
+            return None
+        return _compute_plan_sha256(contract, claim_graph)
+
+    def approve_plan(
+        self,
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> str:
+        """Bind explicit student Stop 1 approval to the current brief + argument plan."""
+        contract = self.load_contract()
+        claim_graph = self.load_claim_graph()
+        if contract is None or claim_graph is None:
+            raise ValueError(
+                "Save both your assignment summary and section argument plan before approving the plan."
+            )
+        plan_sha = _compute_plan_sha256(contract, claim_graph)
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_PLAN_APPROVED_META_KEY, plan_sha),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="plan_approved",
+                actor=actor,
+                summary=summary
+                or "Student approved the assignment summary and section argument plan",
+                details={
+                    "plan_approved_sha256": plan_sha,
+                    "contract_sha256": contract.content_sha256(),
+                    "claim_graph_sha256": claim_graph.content_sha256(),
+                },
+                created_at=now,
+            )
+        return plan_sha
+
+    def is_plan_approved(self) -> bool:
+        """Return True when the current saved contract and claim graph are explicitly approved."""
+        current_sha = self.current_plan_sha256()
+        if current_sha is None:
+            return False
+        stored = self.get_meta(_PLAN_APPROVED_META_KEY)
+        return bool(stored and stored == current_sha)
+
+    def get_writing_sheet_status(self) -> WritingSheetStatus:
+        """Return persisted Stop 3 Micro Writing Sheet status ('pending', 'imported', or 'skipped')."""
+        stored = self.get_meta(_WRITING_SHEET_STATUS_META_KEY)
+        if stored == "imported":
+            return "imported"
+        if stored == "skipped":
+            return "skipped"
+        latest = self.load_latest_manuscript()
+        if latest is not None and latest.seed_notes:
+            return "imported"
+        return "pending"
+
+    def set_writing_sheet_status(
+        self,
+        status: WritingSheetStatus,
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> WritingSheetStatus:
+        """Persist Stop 3 Micro Writing Sheet status with provenance."""
+        if status not in _VALID_WRITING_SHEET_STATUSES:
+            raise ValueError(
+                f"writing_sheet_status must be one of {sorted(_VALID_WRITING_SHEET_STATUSES)}, got {status!r}"
+            )
+        now = _utc_now_iso()
+        event_type = (
+            "writing_sheet_skipped" if status == "skipped" else "writing_sheet_status_updated"
+        )
+        default_summary = (
+            "Student explicitly skipped the Micro Writing Sheet"
+            if status == "skipped"
+            else f"Updated Micro Writing Sheet status to {status}"
+        )
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_WRITING_SHEET_STATUS_META_KEY, status),
+            )
+            self._insert_provenance(
+                conn,
+                event_type=event_type,
+                actor=actor,
+                summary=summary or default_summary,
+                details={"writing_sheet_status": status},
+                created_at=now,
+            )
+        return status
+
+    def approve_draft_for_compile(
+        self,
+        ir_sha256: str | None = None,
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> str:
+        """Bind explicit student Stop 4 approval to the exact reviewed manuscript ``ir_sha256``."""
+        latest = self.load_latest_manuscript()
+        if latest is None:
+            raise ValueError(
+                "No saved draft exists yet. Draft and review your sections before approving for Word export."
+            )
+        target_sha = (
+            ir_sha256.strip()
+            if isinstance(ir_sha256, str) and ir_sha256.strip()
+            else latest.ir_sha256
+        )
+        if target_sha != latest.ir_sha256:
+            raise ValueError(
+                "Your draft changed since you checked it. Review the latest draft before approving."
+            )
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_DRAFT_APPROVED_META_KEY, target_sha),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="draft_approved_for_compile",
+                actor=actor,
+                summary=summary or "Student approved the reviewed draft for final Word export",
+                details={"ir_sha256": target_sha, "revision": latest.revision},
+                created_at=now,
+            )
+        return target_sha
+
+    def is_draft_approved_for_compile(self, ir_sha256: str | None = None) -> bool:
+        """Return True when the given (or latest) manuscript revision has explicit student compile approval."""
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            if latest is None:
+                return False
+            target_sha = latest.ir_sha256
+        stored = self.get_meta(_DRAFT_APPROVED_META_KEY)
         return bool(stored and stored == target_sha)
 
     def export_debug_snapshot(self) -> dict[str, Any]:

@@ -22,11 +22,13 @@ from essay_writer.engine.fsm import (
     ResumeSnapshot,
     SectionExecutor,
     SectionSlice,
+    WorkflowGateError,
     apply_micro_writing_sheet,
     commit_section,
     compute_phase,
     next_section_slice,
     resume_status,
+    skip_micro_writing_sheet,
 )
 from essay_writer.engine.gates import (
     GateReport,
@@ -55,6 +57,7 @@ __all__ = [
     "SectionExecutor",
     "SectionSlice",
     "VerifiedEvidenceBundle",
+    "WorkflowGateError",
     "apply_micro_writing_sheet",
     "blocked_cover_field_keys",
     "build_review_verdict",
@@ -69,5 +72,6 @@ __all__ = [
     "record_review_verdict",
     "resume_status",
     "run_unified_gates",
+    "skip_micro_writing_sheet",
     "verify_and_open_evidence",
 ]
