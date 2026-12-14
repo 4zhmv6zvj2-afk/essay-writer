@@ -316,17 +316,21 @@ def test_post_compile_complete_phase_on_resume_and_invalidation_on_edit(
     assert pre_snap.current_phase is Phase.COMPILE
     assert pre_snap.draft_status == "approved_for_compile"
 
-    # After compile: phase is COMPLETE, COMPILE is in completed_phases, draft_status is compiled
+    # After compile: phase is COMPLETE, COMPILE is in completed_phases, draft_status is compiled,
+    # and the completed version is automatically archived read-only.
     compiled = compile_deliverables(seq_id, store=store)
     assert store.is_compiled_for(compiled.ir_sha256) is True
+    assert store.is_version_archived() is True
     assert compute_phase(store) is Phase.COMPLETE
 
     post_snap = resume_status(store)
     assert post_snap.current_phase is Phase.COMPLETE
+    assert post_snap.version_archived is True
     assert Phase.COMPILE in post_snap.completed_phases
     assert post_snap.draft_status == "compiled"
     assert post_snap.compiled_deliverables.get("docx_path") == str(compiled.docx_path)
     assert "compiled" in post_snap.next_action_summary.casefold()
+    assert "archived" in post_snap.next_action_summary.casefold()
     assert "when ready" not in post_snap.next_action_summary.casefold()
 
     # Via MCP essay_project(action="resume"): returns COMPLETE phase, compiled draft_status, deliverables
@@ -336,14 +340,48 @@ def test_post_compile_complete_phase_on_resume_and_invalidation_on_edit(
     assert sc_resume["ok"] is True
     assert sc_resume["phase"] == "COMPLETE"
     assert sc_resume["draft_status"] == "compiled"
+    assert sc_resume["version_archived"] is True
     resume_data = sc_resume["data"]["resume"]
     assert resume_data["current_phase"] == "COMPLETE"
+    assert resume_data["version_archived"] is True
     assert "COMPILE" in resume_data["completed_phases"]
     assert resume_data["compiled_deliverables"]["docx_path"] == str(compiled.docx_path)
 
-    # Editing a section clears compiled_ir_sha256 & draft_approved_ir_sha256 -> VERIFY_AND_REVISE!
+    # Direct MCP commit_section on compiled/archived Version 1 MUST be refused (version-archived-readonly)
+    # and Version 1 stays COMPLETE & archived!
+    refused_edit = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-intro",
+            "heading": "Introduction",
+            "body_markdown": (
+                "Peak cordon pricing cuts central car traffic and supports faster local buses "
+                "for outer-borough commuters across the wider metro region [@S1, p. 7]."
+            ),
+        },
+    )
+    assert refused_edit.is_error is True
+    assert refused_edit.structured_content is not None
+    assert refused_edit.structured_content["error_code"] == "version-archived-readonly"
+    assert store.is_version_archived() is True
+    assert compute_phase(store) is Phase.COMPLETE
+
+    # Low-level save_manuscript invalidation still clears compiled/approval flags on an unarchived store.
+    from essay_writer.engine.roll_forward import roll_forward_sequence
+
+    rolled = roll_forward_sequence(seq_id, target_stage=4)
+    v2_id = rolled["essay_id"]
+    v2_store = SequenceStore(v2_id)
+    v2_ctx = inspect_for_review(v2_id)
+    v2_verdict = build_review_verdict(v2_ctx, passed=True)
+    record_review_verdict(v2_id, v2_verdict)
+    v2_store.approve_draft_for_compile(v2_verdict.ir_sha256, actor="student")
+    v2_store.record_compiled(v2_verdict.ir_sha256, deliverables={"docx_path": "URB9020-final.docx"})
+    assert compute_phase(v2_store) is Phase.COMPLETE
     commit_section(
-        store,
+        v2_store,
         "sec-intro",
         "Introduction",
         (
@@ -352,10 +390,10 @@ def test_post_compile_complete_phase_on_resume_and_invalidation_on_edit(
             "Dedicated bus revenue reduces daily travel gaps across lower-income corridors [@S1, p. 8]."
         ),
     )
-    assert store.is_compiled_for() is False
-    assert store.is_draft_approved_for_compile() is False
-    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
-    after_edit_snap = resume_status(store)
+    assert v2_store.is_compiled_for() is False
+    assert v2_store.is_draft_approved_for_compile() is False
+    assert compute_phase(v2_store) is Phase.VERIFY_AND_REVISE
+    after_edit_snap = resume_status(v2_store)
     assert after_edit_snap.current_phase is Phase.VERIFY_AND_REVISE
     assert Phase.COMPILE not in after_edit_snap.completed_phases
     assert after_edit_snap.draft_status == "draft_awaiting_review"

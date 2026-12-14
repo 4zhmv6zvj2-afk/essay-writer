@@ -59,6 +59,12 @@ _WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
 _DRAFT_APPROVED_META_KEY: Final[str] = "draft_approved_ir_sha256"
 _COMPILED_IR_META_KEY: Final[str] = "compiled_ir_sha256"
 _COMPILED_DELIVERABLES_META_KEY: Final[str] = "compiled_deliverables_json"
+_WORD_COUNT_ACK_META_KEY: Final[str] = "word_count_acknowledged_ir_sha256"
+_VERSION_ARCHIVED_META_KEY: Final[str] = "version_archived"
+_VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
+_VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
+_CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
+_DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 _SQLITE_MIN_BYTES: Final[int] = 100
@@ -476,6 +482,7 @@ class SequenceStore:
                 (digest, payload, now),
             )
             conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
+            conn.execute("DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="contract_saved",
@@ -599,6 +606,7 @@ class SequenceStore:
                 (payload, now),
             )
             conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
+            conn.execute("DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="claim_graph_saved",
@@ -679,6 +687,7 @@ class SequenceStore:
                 "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
                 (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, saved.ir_sha256),
             )
+            conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="manuscript_saved",
@@ -768,6 +777,7 @@ class SequenceStore:
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_WRITING_SHEET_STATUS_META_KEY, "imported"),
             )
+            conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
             self._insert_provenance(
                 conn,
                 event_type="writing_sheet_imported",
@@ -1107,7 +1117,7 @@ class SequenceStore:
         with self._write_tx() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                ("word_count_acknowledged_ir_sha256", target_sha),
+                (_WORD_COUNT_ACK_META_KEY, target_sha),
             )
             self._insert_provenance(
                 conn,
@@ -1127,7 +1137,7 @@ class SequenceStore:
             if latest is None:
                 return False
             target_sha = latest.ir_sha256
-        stored = self.get_meta("word_count_acknowledged_ir_sha256")
+        stored = self.get_meta(_WORD_COUNT_ACK_META_KEY)
         return bool(stored and stored == target_sha)
 
     def current_plan_sha256(self) -> str | None:
@@ -1219,6 +1229,11 @@ class SequenceStore:
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_WRITING_SHEET_STATUS_META_KEY, status),
             )
+            if status in {"imported", "skipped"}:
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?",
+                    (_DRAFTING_REOPEN_REQUIRED_META_KEY,),
+                )
             self._insert_provenance(
                 conn,
                 event_type=event_type,
@@ -1348,6 +1363,231 @@ class SequenceStore:
             else:
                 resolved[k] = str(workspace_root() / ref)
         return resolved
+
+    # --- Per-version completion archiving & roll-forward state ---
+
+    def is_version_archived(self) -> bool:
+        """Return True when this specific version has been completed and archived read-only."""
+        return self.get_meta(_VERSION_ARCHIVED_META_KEY) == "1"
+
+    def version_archived_info(self) -> dict[str, Any]:
+        """Return per-version archive status, UTC timestamp, and sealed IR digest."""
+        with self._read_conn() as conn:
+            if conn is None:
+                return {"archived": False, "archived_at": None, "ir_sha256": None}
+            rows = conn.execute(
+                "SELECT key, value FROM meta WHERE key IN (?, ?, ?)",
+                (
+                    _VERSION_ARCHIVED_META_KEY,
+                    _VERSION_ARCHIVED_AT_META_KEY,
+                    _VERSION_ARCHIVED_IR_META_KEY,
+                ),
+            ).fetchall()
+        found = {str(k): str(v) for k, v in rows}
+        archived = found.get(_VERSION_ARCHIVED_META_KEY) == "1"
+        return {
+            "archived": archived,
+            "archived_at": found.get(_VERSION_ARCHIVED_AT_META_KEY) if archived else None,
+            "ir_sha256": found.get(_VERSION_ARCHIVED_IR_META_KEY) if archived else None,
+        }
+
+    def mark_version_archived(
+        self,
+        ir_sha256: str,
+        *,
+        actor: str = "system",
+    ) -> dict[str, Any]:
+        """Atomically mark this completed version archived (read-only) with provenance."""
+        if not isinstance(ir_sha256, str) or not ir_sha256.strip():
+            raise ValueError("ir_sha256 must be a non-empty string.")
+        target_sha = ir_sha256.strip()
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_VERSION_ARCHIVED_META_KEY, "1"),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_VERSION_ARCHIVED_AT_META_KEY, now),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_VERSION_ARCHIVED_IR_META_KEY, target_sha),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="version_archived",
+                actor=actor,
+                summary=f"Archived completed version {self._essay_id}",
+                details={"ir_sha256": target_sha, "archived_at": now},
+                created_at=now,
+            )
+        return {"archived": True, "archived_at": now, "ir_sha256": target_sha}
+
+    def is_contract_reopen_required(self) -> bool:
+        """Return True when a Stage 1 roll-forward requires re-confirming the contract."""
+        return self.get_meta(_CONTRACT_REOPEN_REQUIRED_META_KEY) == "1"
+
+    def is_drafting_reopen_required(self) -> bool:
+        """Return True when a Stage 3 roll-forward requires revisiting drafting/writing sheet."""
+        return self.get_meta(_DRAFTING_REOPEN_REQUIRED_META_KEY) == "1"
+
+    def reset_for_roll_forward(
+        self,
+        child_sequence_id: str,
+        *,
+        target_stage: int,
+        imported_manuscript: ManuscriptIR | None = None,
+        parent_id: str,
+        imported_docx_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically reset a cloned child ``sequence.db`` for a roll-forward target stage (1-4)."""
+        if not isinstance(child_sequence_id, str) or not child_sequence_id.strip():
+            raise ValueError("child_sequence_id must be a non-empty string.")
+        if isinstance(target_stage, bool) or target_stage not in (1, 2, 3, 4):
+            raise ValueError(f"target_stage must be 1, 2, 3, or 4; got {target_stage!r}")
+        if not isinstance(parent_id, str) or not parent_id.strip():
+            raise ValueError("parent_id must be a non-empty string.")
+        if imported_manuscript is not None and not isinstance(imported_manuscript, ManuscriptIR):
+            raise TypeError(
+                f"imported_manuscript must be ManuscriptIR or None, got {type(imported_manuscript).__name__}"
+            )
+
+        child_id = child_sequence_id.strip()
+        parent_clean = parent_id.strip()
+        from_docx = imported_manuscript is not None
+        now = _utc_now_iso()
+
+        with self._write_tx() as conn:
+            self._essay_id = child_id
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                ("sequence_id", child_id),
+            )
+
+            # Always clear completion, archive, approvals, verdicts, word-count acks, and pending previews.
+            clear_keys = (
+                _VERSION_ARCHIVED_META_KEY,
+                _VERSION_ARCHIVED_AT_META_KEY,
+                _VERSION_ARCHIVED_IR_META_KEY,
+                _COMPILED_IR_META_KEY,
+                _COMPILED_DELIVERABLES_META_KEY,
+                _DRAFT_APPROVED_META_KEY,
+                _WORD_COUNT_ACK_META_KEY,
+                "word_count_acknowledged",
+            )
+            conn.executemany("DELETE FROM meta WHERE key = ?", [(k,) for k in clear_keys])
+            conn.execute("DELETE FROM review_verdicts")
+            conn.execute("DELETE FROM pending_tx")
+
+            # Stage-specific FSM reset rules.
+            if target_stage == 1:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (_CONTRACT_REOPEN_REQUIRED_META_KEY, "1"),
+                )
+                conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                )
+            elif target_stage == 2:
+                conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                )
+            elif target_stage == 3:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (_DRAFTING_REOPEN_REQUIRED_META_KEY, "1"),
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
+                )
+            else:  # target_stage == 4
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,)
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                )
+
+            # Determine manuscript to store cleanly at revision 1 for the new version.
+            source_ms = imported_manuscript
+            if source_ms is None:
+                row = conn.execute(
+                    """
+                    SELECT payload_json FROM manuscript_revisions
+                    ORDER BY revision DESC
+                    LIMIT 1
+                    """
+                ).fetchone()
+                if row is not None:
+                    source_ms = ManuscriptIR.from_dict(json.loads(row[0]))
+
+            saved_ir_sha: str | None = None
+            conn.execute("DELETE FROM manuscript_revisions")
+            if source_ms is not None:
+                fresh_ms = ManuscriptIR(
+                    sequence_id=child_id,
+                    revision=1,
+                    contract_sha256=source_ms.contract_sha256,
+                    evidence_sha256=source_ms.evidence_sha256,
+                    title=source_ms.title,
+                    sections=source_ms.sections,
+                    rejected_source_ids=source_ms.rejected_source_ids,
+                    seed_notes=source_ms.seed_notes,
+                    student_revision_log=source_ms.student_revision_log,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (fresh_ms.revision, fresh_ms.ir_sha256, fresh_ms.canonical_json(), now),
+                )
+                saved_ir_sha = fresh_ms.ir_sha256
+
+                if target_stage == 4:
+                    ws_row = conn.execute(
+                        "SELECT value FROM meta WHERE key = ?",
+                        (_WRITING_SHEET_STATUS_META_KEY,),
+                    ).fetchone()
+                    ws_val = str(ws_row[0]) if ws_row is not None else ""
+                    if ws_val not in {"imported", "skipped"} and not fresh_ms.seed_notes:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                            (_WRITING_SHEET_STATUS_META_KEY, "skipped"),
+                        )
+
+            actor = "student" if from_docx else "system"
+            self._insert_provenance(
+                conn,
+                event_type="rolled_forward",
+                actor=actor,
+                summary=f"Created {child_id} from {parent_clean} at Stage {target_stage}",
+                details={
+                    "parent_id": parent_clean,
+                    "child_sequence_id": child_id,
+                    "target_stage": target_stage,
+                    "from_docx": from_docx,
+                    "imported_docx_sha256": imported_docx_sha256,
+                    "ir_sha256": saved_ir_sha,
+                },
+                created_at=now,
+            )
+
+        return {
+            "child_sequence_id": child_id,
+            "parent_id": parent_clean,
+            "target_stage": target_stage,
+            "from_docx": from_docx,
+            "imported_docx_sha256": imported_docx_sha256,
+            "ir_sha256": saved_ir_sha,
+        }
 
     def export_debug_snapshot(self) -> dict[str, Any]:
         """Return a pure JSON-serializable snapshot of all tables (unscrubbed; callers scrub)."""

@@ -241,6 +241,7 @@ class ResumeSnapshot:
     draft_approved_for_compile: bool = False
     draft_status: str = "no_draft"
     compiled_deliverables: Mapping[str, str] = MappingProxyType({})
+    version_archived: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -260,6 +261,7 @@ class ResumeSnapshot:
             "draft_approved_for_compile": self.draft_approved_for_compile,
             "draft_status": self.draft_status,
             "compiled_deliverables": dict(self.compiled_deliverables),
+            "version_archived": self.version_archived,
         }
 
 
@@ -412,8 +414,11 @@ def compute_phase(
     word_count_acknowledged: bool | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
+    if store.is_version_archived():
+        return Phase.COMPLETE
+
     contract = store.load_contract()
-    if contract is None:
+    if contract is None or store.is_contract_reopen_required():
         return Phase.INGEST_CONTRACT
 
     evidence = store.load_evidence()
@@ -422,6 +427,9 @@ def compute_phase(
         return Phase.EVIDENCE_GRAPH
     if not store.is_plan_approved():
         return Phase.EVIDENCE_GRAPH
+
+    if store.is_drafting_reopen_required():
+        return Phase.MICRO_SHEET_AND_DRAFTING
 
     manuscript = store.load_latest_manuscript()
     if manuscript is None:
@@ -491,6 +499,7 @@ def _build_next_action_summary(
     review_passed: bool,
     draft_approved_for_compile: bool,
     gate_blockers_count: int,
+    version_archived: bool = False,
 ) -> str:
     prefix = ""
     if pending_actions:
@@ -549,6 +558,13 @@ def _build_next_action_summary(
         return prefix + "All draft sections are saved and checks pass. Run independent review next."
 
     if current_phase is Phase.COMPLETE:
+        if version_archived:
+            return (
+                prefix
+                + "This version is finished, compiled, and archived (read-only) so your approved "
+                "Word file stays protected. Upload your edited Word file or start a new version "
+                "to make changes."
+            )
         return prefix + "Your final Word essay is compiled and ready to review and submit."
 
     return (
@@ -564,7 +580,10 @@ def _derive_draft_status(
     review_passed: bool,
     draft_approved_for_compile: bool,
     compiled: bool = False,
+    version_archived: bool = False,
 ) -> str:
+    if version_archived:
+        return "compiled"
     if not drafted_ids:
         return "no_draft"
     if remaining_ids:
@@ -610,10 +629,11 @@ def resume_status(
     draft_approved = (
         store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
     )
+    version_archived = store.is_version_archived()
     compiled = store.is_compiled_for(latest_ir) if latest_ir is not None else False
     compiled_deliverables = (
         MappingProxyType(store.load_compiled_deliverables(latest_ir))
-        if compiled and latest_ir is not None
+        if (compiled or version_archived) and latest_ir is not None
         else MappingProxyType({})
     )
 
@@ -661,6 +681,7 @@ def resume_status(
         review_passed=review_passed,
         draft_approved_for_compile=draft_approved,
         compiled=compiled and current_phase is Phase.COMPLETE,
+        version_archived=version_archived,
     )
     summary = _build_next_action_summary(
         current_phase=current_phase,
@@ -676,6 +697,7 @@ def resume_status(
         review_passed=review_passed,
         draft_approved_for_compile=draft_approved,
         gate_blockers_count=gate_blockers_count,
+        version_archived=version_archived,
     )
 
     return ResumeSnapshot(
@@ -695,6 +717,7 @@ def resume_status(
         draft_approved_for_compile=draft_approved,
         draft_status=draft_status,
         compiled_deliverables=compiled_deliverables,
+        version_archived=version_archived,
     )
 
 
