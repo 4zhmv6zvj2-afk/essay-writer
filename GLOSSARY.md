@@ -33,7 +33,7 @@ The separate pass-or-fail verification gate at stages 6 and 9 that inspects the 
 _Avoid_: Quality check, EQR audit, peer review
 
 **Reviewer Seat**:
-The exclusive role authorized to record or clear an independent review verdict; the writer seat is always refused.
+The physically isolated read-only MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) authorized to inspect saved drafts and record an independent review verdict; the default 6-tool writer server (`essay-writer`) always refuses `essay_review`.
 _Avoid_: Reviewer mode, grader role, reviewer persona
 
 **Stage Launch**:

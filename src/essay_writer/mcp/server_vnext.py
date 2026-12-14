@@ -69,6 +69,7 @@ from essay_writer.engine.fsm import (
     commit_section,
     compute_phase,
     next_section_slice,
+    require_drafting_stops,
     resume_status,
     skip_micro_writing_sheet,
 )
@@ -120,10 +121,10 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.projects import (
-    essay_project_archive,
+    archive_module_direct,
     essay_project_delete,
-    essay_project_unarchive,
     essay_sequence_new,
+    unarchive_module_direct,
 )
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.voice_profile import (
@@ -1026,15 +1027,23 @@ def _handle_project(
 
     if action == "archive":
         archive_module = _require_str(args, "module", "a module code")
-        res = _run_legacy_action(
-            lambda step, _fp: essay_project_archive(module=archive_module, step=step),
-            requested_step=_optional_str(args, "step"),
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            essay_id or archive_module,
+            args,
+            extra_ids=(archive_module,),
+            check_module_versions=archive_module,
         )
+        if refused is not None:
+            return refused
+        res = archive_module_direct(archive_module)
         ok = res.get("ok") is True
         return _make_result(
             tool="essay_project",
             action=action,
             ok=ok,
+            error_code=None if ok else str(res.get("refused") or "archive-failed"),
             summary=_legacy_summary(
                 res, f"Archived {archive_module}.", f"Could not archive {archive_module}."
             ),
@@ -1044,15 +1053,23 @@ def _handle_project(
 
     if action == "unarchive":
         unarchive_module = _require_str(args, "module", "a module code")
-        res = _run_legacy_action(
-            lambda step, _fp: essay_project_unarchive(module=unarchive_module, step=step),
-            requested_step=_optional_str(args, "step"),
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            essay_id or unarchive_module,
+            args,
+            extra_ids=(unarchive_module,),
+            check_module_versions=unarchive_module,
         )
+        if refused is not None:
+            return refused
+        res = unarchive_module_direct(unarchive_module)
         ok = res.get("ok") is True
         return _make_result(
             tool="essay_project",
             action=action,
             ok=ok,
+            error_code=None if ok else str(res.get("refused") or "unarchive-failed"),
             summary=_legacy_summary(
                 res,
                 f"Restored {unarchive_module} from archive.",
@@ -2200,6 +2217,7 @@ def _handle_draft(
             _optional_str(args, "step") == "preview"
         )
         if stage_preview:
+            require_drafting_stops(store)
             payload: dict[str, Any] = {
                 "kind": "commit_section",
                 "section_id": section_id,
@@ -2831,19 +2849,6 @@ def _handle_system(
             )
         if mode == "restore":
             snapshot_id = _require_str(args, "snapshot", "the backup snapshot name to restore")
-            requested_step = _optional_str(args, "step")
-            confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
-            if confirmed:
-                restored = restore_sequence_backup(seq_id, snapshot_id, db_path=db_override)
-                return _make_result(
-                    tool="essay_system",
-                    action=action,
-                    ok=True,
-                    summary=f"Restored backup snapshot {snapshot_id} for {seq_id}.",
-                    essay_id=seq_id,
-                    data={"result": restored},
-                )
-
             verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
             store = _store_for(seq_id, args)
             diff_preview = (

@@ -1008,10 +1008,12 @@ def test_server_vnext_cli_flags_and_builders(monkeypatch: pytest.MonkeyPatch) ->
         legacy_server, "run_vnext_reviewer_stdio", lambda: called.append("reviewer")
     )
 
+    legacy_server.main([])
+    legacy_server.main(["--reviewer"])
     legacy_server.main(["--vnext"])
     legacy_server.main(["--vnext", "--reviewer"])
     legacy_server.main(["--reviewer", "--vnext"])
-    assert called == ["writer", "reviewer", "reviewer"]
+    assert called == ["writer", "reviewer", "writer", "reviewer", "reviewer"]
 
     assert legacy_server.build_vnext_server().name == "essay-writer"
     assert legacy_server.build_vnext_review_server().name == "essay-reviewer"
@@ -1041,16 +1043,6 @@ def test_vnext_delegated_actions_and_edge_branches(
         is False
     )
 
-    monkeypatch.setattr(
-        server_vnext,
-        "essay_project_archive",
-        lambda **_kw: {"ok": True, "next": "Archived preview."},
-    )
-    monkeypatch.setattr(
-        server_vnext,
-        "essay_project_unarchive",
-        lambda **_kw: {"ok": True, "next": "Unarchived preview."},
-    )
     monkeypatch.setattr(
         server_vnext,
         "essay_project_delete",

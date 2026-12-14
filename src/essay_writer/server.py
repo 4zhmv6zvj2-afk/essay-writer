@@ -393,11 +393,8 @@ def main(argv: list[str] | None = None) -> None:
     if args == ["--vnext"]:
         run_vnext_writer_stdio()
         return
-    if args in (["--vnext", "--reviewer"], ["--reviewer", "--vnext"]):
+    if args in (["--reviewer"], ["--vnext", "--reviewer"], ["--reviewer", "--vnext"]):
         run_vnext_reviewer_stdio()
-        return
-    if args == ["--reviewer"]:
-        build_review_server().run(transport="stdio")
         return
     if first_run_request(args):
         from essay_writer.install.first_run import main as first_run_main
@@ -486,7 +483,7 @@ def main(argv: list[str] | None = None) -> None:
             "--attach-antigravity [--plugin-dir FOLDER] [--no-reviewer] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
-    build_server().run(transport="stdio")
+    run_vnext_writer_stdio()
 
 
 def tool_names() -> list[str]:

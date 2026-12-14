@@ -686,6 +686,24 @@ def _require_drafting_stops(
         )
 
 
+def require_drafting_stops(
+    store: SequenceStore,
+    *,
+    contract: AssignmentContract | None = None,
+    claim_graph: ClaimGraph | None = None,
+) -> None:
+    """Enforce Stop 1 (plan approval) and Stop 3 (Micro Writing Sheet or explicit skip).
+
+    When both an AssignmentContract and ClaimGraph exist for the sequence, raises
+    ``WorkflowGateError`` until Stop 1 and Stop 3 have been cleared.
+    """
+    active_contract = contract if contract is not None else store.load_contract()
+    active_graph = claim_graph if claim_graph is not None else store.load_claim_graph()
+    if active_contract is None or active_graph is None:
+        return
+    _require_drafting_stops(store, active_contract)
+
+
 def next_section_slice(
     store: SequenceStore,
     section_id: str | None = None,
@@ -935,8 +953,7 @@ def commit_section(
     profile = store.load_profile()
     claim_graph = store.load_claim_graph()
 
-    if contract is not None and claim_graph is not None:
-        _require_drafting_stops(store, contract)
+    require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     seed_notes = latest.seed_notes if latest is not None else ()
     section_seeds = tuple(note for note in seed_notes if note.section_id == section_id)

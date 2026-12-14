@@ -199,18 +199,18 @@ def _claim_nodes() -> list[dict[str, Any]]:
 
 
 def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path: Path) -> None:
-    """Spawn real --vnext writer and --vnext --reviewer stdio MCP subprocesses end-to-end."""
+    """Spawn bare default writer and --reviewer stdio MCP subprocesses end-to-end."""
     env, fake_home, ws_root = _isolated_stdio_env(tmp_path)
     essay_id = "URB7010-1"
 
     writer_params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "essay_writer", "--vnext"],
+        args=["-m", "essay_writer"],
         env=env,
     )
     reviewer_params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "essay_writer", "--vnext", "--reviewer"],
+        args=["-m", "essay_writer", "--reviewer"],
         env=env,
     )
 
@@ -540,3 +540,33 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
     assert snap_data["sequence_id"] == essay_id
     assert str(fake_home) not in snap_text
     assert str(ws_root) not in snap_text
+
+
+def test_vnext_flag_remains_accepted_stdio_compatibility_alias(tmp_path: Path) -> None:
+    """Explicit --vnext and --vnext --reviewer remain accepted aliases serving the 7-tool surface."""
+    env, _fake_home, _ws_root = _isolated_stdio_env(tmp_path)
+    writer_alias = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "essay_writer", "--vnext"],
+        env=env,
+    )
+    reviewer_alias = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "essay_writer", "--vnext", "--reviewer"],
+        env=env,
+    )
+
+    async def _check_aliases() -> None:
+        async with stdio_client(writer_alias) as (w_read, w_write):
+            async with ClientSession(w_read, w_write) as writer:
+                await writer.initialize()
+                w_tools = await writer.list_tools()
+                assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
+
+        async with stdio_client(reviewer_alias) as (r_read, r_write):
+            async with ClientSession(r_read, r_write) as reviewer:
+                await reviewer.initialize()
+                r_tools = await reviewer.list_tools()
+                assert tuple(t.name for t in r_tools.tools) == REVIEWER_TOOL_NAMES
+
+    anyio.run(_check_aliases)
