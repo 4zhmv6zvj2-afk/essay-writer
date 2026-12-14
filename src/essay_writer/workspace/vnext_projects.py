@@ -183,10 +183,8 @@ def stage_name(state: dict[str, Any]) -> str:
     ):
         return "validated"
     research = state.get("research") or {}
-    if research.get("full"):
-        return "research-full"
-    if research.get("summary"):
-        return "research-summary"
+    if research.get("summary") or research.get("full"):
+        return "research"
     return "open"
 
 

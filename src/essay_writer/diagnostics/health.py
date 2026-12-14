@@ -17,6 +17,7 @@ from essay_writer.stages.stage_state import (
     load_pointer,
 )
 from essay_writer.tools import DOORS
+from essay_writer.workspace import setup_store as setup_store
 
 _LEGACY_SEQUENCE: tuple[str, ...] = (
     "essay_health",
