@@ -26,6 +26,7 @@ _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
 _ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:\[\.\.\.\]|\.\.\.|…)\s*")
+_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*\d{1,4}\t+")
 
 
 def normalize_quote_text(text: str) -> str:
@@ -40,13 +41,8 @@ def normalize_quote_text(text: str) -> str:
     return " ".join(cleaned.split()).strip().casefold()
 
 
-def quote_appears_in_text(quote: str, source_text: str) -> bool:
-    """Return True if ``quote`` appears inside ``source_text`` after quote/whitespace normalization."""
-    norm_source = normalize_quote_text(source_text)
-    if not norm_source:
-        return False
-    norm_quote = normalize_quote_text(quote)
-    if not norm_quote:
+def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
+    if not norm_source or not norm_quote:
         return False
     if norm_quote in norm_source:
         return True
@@ -60,6 +56,19 @@ def quote_appears_in_text(quote: str, source_text: str) -> bool:
             return False
         cursor = pos + len(seg)
     return True
+
+
+def quote_appears_in_text(quote: str, source_text: str) -> bool:
+    """Return True if ``quote`` appears inside ``source_text`` after quote/whitespace normalization."""
+    norm_quote = normalize_quote_text(quote)
+    if not norm_quote:
+        return False
+    if _quote_matches_normalized(norm_quote, normalize_quote_text(source_text)):
+        return True
+    stripped_margin = _MARGIN_LINE_NUM_RE.sub("", source_text)
+    if stripped_margin != source_text:
+        return _quote_matches_normalized(norm_quote, normalize_quote_text(stripped_margin))
+    return False
 
 
 _ABBREVIATIONS: Final[frozenset[str]] = frozenset(

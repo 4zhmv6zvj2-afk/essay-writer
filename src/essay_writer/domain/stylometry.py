@@ -1001,7 +1001,7 @@ def _audit_rlhf_crutches(
                     section_id=section.section_id,
                     sentence_id=first_hit_sentence.sentence_id,
                     message=(
-                        f"RLHF discourse crutches detected outside direct quotes: "
+                        f"Overused stock transition phrases detected outside direct quotes: "
                         f"{', '.join(unique_labels)}."
                     ),
                     excerpt=first_hit_sentence.text[:180],

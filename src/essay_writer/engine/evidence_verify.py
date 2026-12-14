@@ -75,6 +75,12 @@ def _subject_label(source_id: str | None) -> str:
     return "The requested file"
 
 
+def _file_path_subject(source_id: str | None) -> str:
+    if isinstance(source_id, str) and source_id.strip():
+        return f"Source @{source_id.strip()} file path"
+    return "The requested file path"
+
+
 def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
     subject = _subject_label(source_id)
     if not isinstance(locator, str) or not locator.strip():
@@ -94,10 +100,12 @@ def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
             f"{subject} could not be verified because its downloaded file path is empty."
         )
     if any(part == ".." for part in parts):
-        raise ValueError(f"{subject} file path cannot escape the essay folder ({locator!r}).")
+        raise ValueError(
+            f"{_file_path_subject(source_id)} cannot escape the essay folder ({locator!r})."
+        )
     if any(part.startswith(".") for part in parts):
         raise ValueError(
-            f"{subject} file path cannot reference hidden files or folders ({locator!r})."
+            f"{_file_path_subject(source_id)} cannot reference hidden files or folders ({locator!r})."
         )
     return parts
 
@@ -114,7 +122,7 @@ def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str 
     base_resolved = base.resolve()
     target_resolved = cur.resolve()
     if not target_resolved.is_relative_to(base_resolved):
-        raise ValueError(f"{subject} file path escapes the essay folder.")
+        raise ValueError(f"{_file_path_subject(source_id)} escapes the essay folder.")
     return target_resolved
 
 

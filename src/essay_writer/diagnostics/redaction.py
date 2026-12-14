@@ -41,7 +41,7 @@ DEBUG_WIPE_TOOL = "essay_debug_wipe"
 DEBUG_EXPORT_TOOL = "essay_debug_export"
 REDACTED = "[redacted]"
 FERRY_ZIP_TIP = (
-    "For a Grok Build research run, use zip-for-ferry: call essay_debug_export "
+    'For a Grok Build research run, use zip-for-ferry: call essay_system(action="support_bundle") '
     "and hand over that zip. Do not paste a truncated run log into chat."
 )
 

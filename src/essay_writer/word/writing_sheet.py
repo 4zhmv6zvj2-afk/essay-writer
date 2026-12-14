@@ -1258,6 +1258,7 @@ def create_writing_sheet_docx(
     word_target: str | int | None = None,
     voice_hint: str | None = None,
     dest_dir: Path | None = None,
+    copy_to_documents: bool = True,
 ) -> dict[str, Any]:
     """Build and write ``writing-sheet.docx`` directly into the essay folder without legacy tracking files."""
     if not isinstance(title, str) or not _clean_text(title):
@@ -1286,7 +1287,7 @@ def create_writing_sheet_docx(
     )
     backups: list[Path] = []
     if dest_dir is None:
-        backups = _backup_existing_writing_sheets(essay_id, include_mac=True)
+        backups = _backup_existing_writing_sheets(essay_id, include_mac=copy_to_documents)
         written = write_writing_sheet(
             essay_id,
             title=clean_title,
@@ -1295,7 +1296,7 @@ def create_writing_sheet_docx(
             voice_hint=effective_hint,
             backup_existing=False,
         )
-        mac_copy = copy_deliverable_to_mac(written)
+        mac_copy = copy_deliverable_to_mac(written) if copy_to_documents else {"copied": False}
     else:
         document = _build_writing_sheet_document(
             title=clean_title,

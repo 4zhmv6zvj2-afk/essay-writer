@@ -45,7 +45,7 @@ from essay_writer.word.docx_primitives import (
 )
 from essay_writer.word.render import render_word
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
-from essay_writer.workspace.paths import module_code, work_dir
+from essay_writer.workspace.paths import module_code, relative, work_dir, workspace_root
 
 
 def _utc_now_iso() -> str:
@@ -554,6 +554,29 @@ def compile_deliverables(
     )
     provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
     replace_text(provenance_path, provenance_text)
+
+    def _portable_deliverable_ref(path: Path) -> str:
+        try:
+            if path.parent.resolve() == active_store.db_path.parent.resolve():
+                return path.name
+        except OSError:
+            pass
+        try:
+            if path.resolve().is_relative_to(workspace_root().resolve()):
+                return relative(path)
+        except OSError:
+            pass
+        return path.name
+
+    active_store.record_compiled(
+        manuscript.ir_sha256,
+        deliverables={
+            "docx_path": _portable_deliverable_ref(docx_path),
+            "findings_path": _portable_deliverable_ref(findings_path),
+            "comments_path": _portable_deliverable_ref(comments_path),
+            "provenance_path": _portable_deliverable_ref(provenance_path),
+        },
+    )
 
     return CompileResult(
         docx_path=docx_path,
