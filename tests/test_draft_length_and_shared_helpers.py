@@ -148,7 +148,7 @@ def test_user_place_chat_place_master_word_and_finished_copies(
     """user_place formats safe chat places, resolves master docx choices, and lists known copies."""
     assert user_place.chat_place(None) == user_place.CHAT_PLACE
     assert user_place.chat_place("") == user_place.CHAT_PLACE
-    assert user_place.chat_place("/Volumes/External/Essay") == user_place.NAMED_PLACE
+    assert user_place.chat_place("/Volumes/ResearchDrive/Essay") == user_place.NAMED_PLACE
     assert user_place.chat_place("Documents/Essays")
 
     seq = open_sequence()
