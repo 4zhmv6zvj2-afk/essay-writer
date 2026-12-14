@@ -14,23 +14,27 @@ Nothing here fetches a file or invents a work, a question, or a plan.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
 from essay_writer.brief.assignment_gate import (
+    assignment_requirements,
     confirmed_question,
     question_gap_line,
     read_assignment,
+    study_defaults_allowed,
 )
+from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
+from essay_writer.brief.brief_contract import has_mapping
 from essay_writer.citations.cite_open import source_by_short_id
 from essay_writer.citations.textutil import COMMON_STOPWORDS, fold_name
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.min_sources import assignment_floor, cap_for_words
 from essay_writer.research.sources import stable_source_id, token_overlap
-from essay_writer.stages.next_step import saved_next
-from essay_writer.stages.stage_llm import brief_genre, stage_title
-from essay_writer.stages.stage_state import saved_note_look
 from essay_writer.student_voice import say
+from essay_writer.workspace.paths import STAGE_POINTER_REL, module_code, work_dir
+from essay_writer.workspace.state import STAGE_COMMIT, raise_if_journal_damaged
 
 # The earlier step the student completes before any download is chosen.
 QUESTION_STEP = "question-confirm"
@@ -216,10 +220,75 @@ def _question_text(essay_id: str) -> str:
     return confirmed_question(essay_id)
 
 
+def _plan_genre(essay_id: str) -> str | None:
+    record = assignment_requirements(essay_id)
+    if record.get("active") is True:
+        prescribed = record.get("format")
+        if not isinstance(prescribed, str) or not prescribed.strip():
+            return None
+        name = prescribed.strip().casefold()
+        return "diary" if name == "reflective diary" else name
+    parsed = brief_file_genre(essay_id)
+    if isinstance(parsed, str) and parsed.strip():
+        return parsed.strip().casefold()
+    if study_defaults_allowed(essay_id):
+        genre = BRIEF_GENRE.get(module_code(essay_id), {}).get("genre")
+        if genre in {"essay", "report"}:
+            return genre
+    return None
+
+
+def _plan_stage_title(genre: str | None) -> str:
+    if genre == "diary":
+        return "Write a diary plan"
+    if genre == "report":
+        return "Write a report plan"
+    if genre == "essay":
+        return "Write an essay plan"
+    if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
+        return "Write the plan" if has_mapping(genre) else "Brief mapping missing"
+    return "Write the plan"
+
+
 def _plan_text(essay_id: str) -> str:
     """The saved stage 3 plan. A draft note is not a saved plan."""
-
-    return (saved_note_look(essay_id, "3") or "").strip()
+    root = work_dir(essay_id)
+    pointer_file = root / STAGE_POINTER_REL
+    commit_file = root / STAGE_COMMIT
+    if pointer_file.is_file() or commit_file.is_file():
+        raise_if_journal_damaged(root)
+        saved: list[Any] = []
+        if commit_file.is_file():
+            try:
+                commit_data = json.loads(commit_file.read_text(encoding="utf-8"))
+                ptr = commit_data.get("pointer") if isinstance(commit_data, dict) else None
+                if isinstance(ptr, dict) and isinstance(ptr.get("saved"), list):
+                    saved = ptr["saved"]
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                saved = []
+        elif pointer_file.is_file():
+            try:
+                ptr_data = json.loads(pointer_file.read_text(encoding="utf-8"))
+                if isinstance(ptr_data, dict) and isinstance(ptr_data.get("saved"), list):
+                    saved = ptr_data["saved"]
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                saved = []
+        if "3" not in saved:
+            return ""
+    note_file = root / "tracking" / "3.md"
+    if not note_file.is_file():
+        return ""
+    try:
+        text = note_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    marker = "\n## Final look\n\n"
+    if marker not in text:
+        return ""
+    header, body = text.split(marker, 1)
+    if "\n## " in header or "Status: final" not in header.splitlines():
+        return ""
+    return body.removesuffix("\n").strip()
 
 
 def _argument_overlap(work: dict[str, Any], question: str, plan: str) -> int:
@@ -268,7 +337,8 @@ def return_sentence(essay_id: str, step: str) -> str:
     The question sentence uses the same gap line the opening already speaks.
     """
     if step == PLAN_STEP:
-        opening = saved_next("3", stage_title("3", brief_genre(essay_id)))
+        title = _plan_stage_title(_plan_genre(essay_id))
+        opening = f"Start {title} in this chat."
         return f"{opening} No papers are downloaded until that plan is saved."
 
     record = read_assignment(essay_id)

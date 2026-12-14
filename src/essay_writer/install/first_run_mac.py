@@ -7,90 +7,76 @@ clearing on a copy is scoped to paths the product generated.
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import json
 import os
-import stat
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from essay_writer.diagnostics.build_status import saved_pack_status
-from essay_writer.install import host_env
-from essay_writer.install import quarantine as _quarantine
-from essay_writer.install.host_env import RESIDUALS, internal_volume, under
-from essay_writer.prompt_loader import text
-from essay_writer.student_voice import say
-from essay_writer.workspace import paths as essay_paths
-from essay_writer.workspace import setup_store
-from essay_writer.workspace.durable import (
-    RepoSaveRefused,
-    refuse_repo_write,
-    replace_bytes,
-    replace_text,
-    repo_save_refused,
+from essay_writer.install import mac_handoff
+from essay_writer.install.host_env import RESIDUALS
+from essay_writer.install.mac_handoff import (
+    DELIVERABLE_SUFFIXES,
+    KNOWN_MAC_DELIVERABLE_NAMES,
+    MAC_DELIVERABLES_NAME,
+    MAC_DIRNAME,
+    MAC_FOUR_WAY_CARD,
+    MAC_FOUR_WAY_FRIEND_SPEECH,
+    MAC_HANDOFF_SECRET,
+    MAC_NOT_MOUNTED_CHAT,
+    MAC_RESIDUAL,
+    MAX_DELIVERABLE_BYTES,
+    RECOMMENDED_MAC_HANDOFF_NAME,
+    STAGE_DELIVERABLES,
+    UPGRADE_REREAD_MARKER,
+    UPGRADE_REREAD_SPEECH,
+    attach_friend_upgrade_fo_card,
+    essay_id_from_deliverable_path,
+    mac_deliverables_record,
+    read_mac_handoff_dir,
+    remember_mac_deliverable,
+    sequence_mac_handoff_place,
+    upgrade_reread_tip_sha,
 )
-from essay_writer.workspace.known_paths import is_roam_root
-from essay_writer.workspace.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
+from essay_writer.workspace.paths import work_dir
 
-MAC_DIRNAME = "Essay-writer-deliverables"
-MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
-RECOMMENDED_MAC_HANDOFF_NAME = "Essay Bot"
-MAC_FOUR_WAY_CARD = text("install/operator.md", "four_way_card")
-MAC_FOUR_WAY_FRIEND_SPEECH = text("install/operator.md", "four_way_friend")
-MAC_DELIVERABLES_NAME = "mac-deliverables.json"
-# Four research stage deliverables written into output/ for a sequence.
-_STAGE_DELIVERABLES = (
-    "annotation.docx",
-    "download-list.docx",
-    "papers.zip",
-    "critical-reviews.zip",
-)
-# Names copy_to_mac writes for a sequence. Not a directory listing.
-KNOWN_MAC_DELIVERABLE_NAMES = (
-    *_STAGE_DELIVERABLES,
-    "writing-sheet.docx",
-)
-DELIVERABLE_SUFFIXES = frozenset({".docx", ".zip"})
-MAX_DELIVERABLE_BYTES = 200 * 1024 * 1024
-_READ_CHUNK_BYTES = 64 * 1024
-_SYSTEM_EXACT_ROOTS = (
-    Path("/"),
-    Path("/", "tmp"),
-    Path("/", "var"),
-    Path("/", "var", "tmp"),
-    Path("/", "Applications"),
-    Path("/", "Library"),
-    Path("/", "opt"),
-    Path("/", "root"),
-    Path("/", "Users"),
-    Path("/", "home"),
-)
-_SYSTEM_TREE_ROOTS = (
-    Path("/", "etc"),
-    Path("/", "private", "etc"),
-    Path("/", "System"),
-    Path("/", "usr"),
-    Path("/", "bin"),
-    Path("/", "sbin"),
-    Path("/", "dev"),
-    Path("/", "proc"),
-    Path("/", "sys"),
-    Path("/", "boot"),
-)
+_STAGE_DELIVERABLES = STAGE_DELIVERABLES
 
-MAC_RESIDUAL = (
-    "No Mac folder is available. Set ESSAY_WRITER_MAC_DIR to a folder on the Mac. "
-    "This helper only copies an existing .docx or .zip."
-)
-MAC_NOT_MOUNTED_CHAT = (
-    "The Mac folder is not available now. "
-    "The file stays in the chat and on this sequence. "
-    "You can ask the person installing the tool to set up the Mac folder, or copy the file yourself."
-)
-UPGRADE_REREAD_SPEECH = text("install/operator.md", "upgrade_reread")
-UPGRADE_REREAD_MARKER = ".essay-writer-upgrade-reread.json"
+__all__ = [
+    "DELIVERABLE_SUFFIXES",
+    "KNOWN_MAC_DELIVERABLE_NAMES",
+    "MAC_DELIVERABLES_NAME",
+    "MAC_DIRNAME",
+    "MAC_FOUR_WAY_CARD",
+    "MAC_FOUR_WAY_FRIEND_SPEECH",
+    "MAC_HANDOFF_SECRET",
+    "MAC_NOT_MOUNTED_CHAT",
+    "MAC_RESIDUAL",
+    "MAX_DELIVERABLE_BYTES",
+    "RECOMMENDED_MAC_HANDOFF_NAME",
+    "UPGRADE_REREAD_MARKER",
+    "UPGRADE_REREAD_SPEECH",
+    "attach_friend_upgrade_fo_card",
+    "build_deliverable_handoff",
+    "choose_mac_handoff",
+    "copy_deliverable_to_mac",
+    "ensure_sequence_mac_folder",
+    "essay_id_from_deliverable_path",
+    "friend_mac_home",
+    "mac_deliverables_dir",
+    "mac_deliverables_record",
+    "module_mac_deliverables_dir",
+    "module_shared_mac_deliverables_dir",
+    "read_mac_handoff_dir",
+    "recommended_mac_handoff_dir",
+    "remember_mac_deliverable",
+    "remember_mac_handoff_dir",
+    "sequence_mac_candidates",
+    "sequence_mac_deliverables_dir",
+    "sequence_mac_handoff_place",
+    "upgrade_reread_tip_sha",
+    "visible_canonical_mac_handoff_dir",
+    "write_stage_deliverables",
+]
 
 
 def _process_home() -> Path:
@@ -119,720 +105,97 @@ def _one_mounted_mac_home() -> Path | None:
 
 
 def friend_mac_home(*, discover_mounted: bool = True) -> Path | None:
-    """Home folder on the friend's Mac when this computer can already see it.
-
-    Darwin uses this process home. Grok Bot Linux does not: that home is the
-    bot computer. A mounted Mac home is ESSAY_WRITER_MAC_HOME when that
-    directory already exists, or the one /Users home this computer can see.
-    This function does not create the home. Tests that must assert an unmounted
-    Mac pass ``discover_mounted=False`` or replace ``_one_mounted_mac_home``.
-    """
-    if host_env.on_mac():
-        home = _process_home()
-        return home if home.is_dir() else None
-    override = os.environ.get("ESSAY_WRITER_MAC_HOME")
-    if override is not None:
-        text = override.strip()
-        if not text or text.casefold() == "open":
-            return None
-        home = Path(text).expanduser()
-        return home if home.is_dir() else None
-    if not discover_mounted:
-        return None
-    return _one_mounted_mac_home()
+    """Home folder on the friend's Mac when this computer can already see it."""
+    return mac_handoff.friend_mac_home(
+        discover_mounted=discover_mounted,
+        process_home_fn=_process_home,
+        mounted_home_fn=_one_mounted_mac_home,
+    )
 
 
 def recommended_mac_handoff_dir() -> Path | None:
     """Documents/Essay Bot on the friend's Mac. Not the Grok Bot Linux home."""
-    home = friend_mac_home()
-    if home is None:
-        return None
-    return home / "Documents" / RECOMMENDED_MAC_HANDOFF_NAME
+    return mac_handoff.recommended_mac_handoff_dir(home_fn=friend_mac_home)
 
 
 def visible_canonical_mac_handoff_dir() -> Path | None:
     """Documents/Essay Bot when this computer already sees that folder on the Mac."""
-    target = recommended_mac_handoff_dir()
-    if target is None or not target.is_dir():
-        return None
-    return target
-
-
-def upgrade_reread_tip_sha() -> str:
-    """Stable id for the one-shot upgrade FO card. PR bodies cite this."""
-    return hashlib.sha256(UPGRADE_REREAD_SPEECH.encode("utf-8")).hexdigest()[:12]
-
-
-def _upgrade_reread_marker_path(root: Path) -> Path:
-    return Path(root) / UPGRADE_REREAD_MARKER
-
-
-def _take_upgrade_reread_card(root: Path) -> str | None:
-    path = _upgrade_reread_marker_path(root)
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = {}
-        if isinstance(data, dict) and data.get("shown") is True:
-            return None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Install state, not a student save. A checkout-shaped install keeps the dotfile.
-        replace_text(
-            path,
-            json.dumps({"shown": True}, indent=2) + "\n",
-            host_config=True,
-        )
-    except (OSError, RepoSaveRefused):
-        return UPGRADE_REREAD_SPEECH
-    return UPGRADE_REREAD_SPEECH
-
-
-def attach_friend_upgrade_fo_card(result: dict[str, Any], *, root: Path) -> dict[str, Any]:
-    """One-shot operator card after friend install or Custom MCP upgrade. Not student chat."""
-    if not result.get("ok"):
-        return result
-    card = _take_upgrade_reread_card(root)
-    if card:
-        result["fo_card"] = card
-        result["upgrade_reread_tip_sha"] = upgrade_reread_tip_sha()
-    return result
-
-
-def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
-    """Where a handoff path is created. The second value blocks a Linux mkdir."""
-    raw = str(path).strip()
-    if raw.casefold() == "open":
-        return Path(raw), None
-    if host_env.on_mac():
-        if raw.startswith("~") or Path(raw).is_absolute():
-            return Path(raw).expanduser(), None
-        home = friend_mac_home()
-        if home is None:
-            return None, "mac-not-mounted"
-        return home / raw, None
-    home = friend_mac_home()
-    if raw.startswith("~"):
-        if home is None:
-            return None, "mac-not-mounted"
-        rest = raw[1:].lstrip("/")
-        return (home / rest) if rest else home, None
-    folder = Path(raw).expanduser()
-    if not folder.is_absolute():
-        if home is None:
-            return None, "mac-not-mounted"
-        return home / folder, None
-    process = _process_home()
-    cloud = essay_paths.CLOUD_WORKSPACE
-    if under(folder, process):
-        if home is None:
-            return None, "mac-not-mounted"
-        tail = folder.resolve().relative_to(process.resolve())
-        return home / tail, None
-    if under(folder, cloud):
-        return None, "mac-not-mounted"
-    return folder, None
-
-
-def _mac_handoff_record_path() -> Path:
-
-    return setup_store.canonical_record_path()
-
-
-def _mac_handoff_store_path() -> Path:
-
-    return setup_store.secrets_path(_mac_handoff_record_path())
-
-
-def read_mac_handoff_dir() -> Path | None:
-    """Mac handoff folder from ESSAY_WRITER_MAC_DIR or setup.secrets.json."""
-    override = os.environ.get(MAC_HANDOFF_SECRET)
-    if override is not None:
-        text = override.strip()
-        if not text or text.casefold() == "open":
-            return None
-        return Path(text).expanduser()
-
-    stored = setup_store.read_setup_secret(MAC_HANDOFF_SECRET)
-    if stored:
-        return Path(stored).expanduser()
-    return None
-
-
-_SKIP_HANDOFF = frozenset({"later", "skip", "decline"})
-_OK_HANDOFF = frozenset({"ok", "okay", "confirm"})
-_ANOTHER_HANDOFF = frozenset({"another", "another folder", "another path"})
-
-
-def choose_mac_handoff(choice: str, *, folder: str | None = None) -> dict[str, Any]:
-    """Apply the four-way Mac card. OK and a named folder are created on the Mac.
-
-    Later, skip, and decline do not create a folder and do not set
-    ESSAY_WRITER_MAC_DIR. Grok Bot and Grok Build both call this function.
-    """
-    text = choice.strip()
-    folded = text.casefold()
-    if folded in _SKIP_HANDOFF:
-        return {
-            "ok": True,
-            "remembered": False,
-            "created": False,
-            "choice": "skip",
-            "chat_only": True,
-            "mac_folder_ready": False,
-        }
-    if folded in _OK_HANDOFF or folded == f"documents/{RECOMMENDED_MAC_HANDOFF_NAME}".casefold():
-        target = recommended_mac_handoff_dir()
-        if target is None:
-            return {
-                "ok": False,
-                "remembered": False,
-                "created": False,
-                "choice": "ok",
-                "reason": "mac-not-mounted",
-                "chat_only": False,
-                "mac_folder_ready": False,
-            }
-        result = remember_mac_handoff_dir(target)
-        result["choice"] = "ok"
-        result["remembered"] = bool(result.get("ok"))
-        result["created"] = bool(result.get("ok"))
-        result["chat_only"] = False
-        result["mac_folder_ready"] = bool(result.get("ok"))
-        return result
-    if folded in _ANOTHER_HANDOFF and (not isinstance(folder, str) or not folder.strip()):
-        return {
-            "ok": False,
-            "remembered": False,
-            "created": False,
-            "choice": "another",
-            "reason": "Name the Mac folder.",
-            "chat_only": False,
-            "mac_folder_ready": False,
-        }
-    named = folder.strip() if folded in _ANOTHER_HANDOFF and isinstance(folder, str) else text
-    if not named:
-        return {
-            "ok": False,
-            "remembered": False,
-            "created": False,
-            "reason": "Name the Mac folder.",
-            "chat_only": False,
-            "mac_folder_ready": False,
-        }
-    result = remember_mac_handoff_dir(named)
-    result["choice"] = "another"
-    result["remembered"] = bool(result.get("ok"))
-    result["created"] = bool(result.get("ok"))
-    result["chat_only"] = False
-    result["mac_folder_ready"] = bool(result.get("ok"))
-    return result
-
-
-def _validate_mac_handoff_dir(folder: Path, *, raw: str | None = None) -> str | None:
-    """Reject traversal, NUL, symlinks, repo, roam roots, internal volumes, and system/workspace roots."""
-    if (raw is not None and "\x00" in raw) or "\x00" in str(folder):
-        return "That Mac handoff folder path is not valid."
-    if (raw is not None and ".." in Path(raw.replace("\\", "/")).parts) or ".." in folder.parts:
-        return "That Mac handoff folder path is not valid."
-    for candidate in (folder, *folder.parents):
-        try:
-            if candidate.is_symlink():
-                return "The Mac handoff folder cannot be or sit inside a symbolic link."
-        except OSError:
-            return "That Mac handoff folder path is not valid."
-    if internal_volume(folder):
-        return "That folder is not a copy path on this computer."
-    if repo_save_refused(folder):
-        return "The code checkout is not a Mac handoff folder."
-    if is_roam_root(folder):
-        return "Name a dedicated Mac handoff folder, not home, whole Documents, or whole Volumes."
-    try:
-        resolved = folder.expanduser().resolve()
-    except (OSError, ValueError):
-        return "That Mac handoff folder path is not valid."
-    system_exact: set[Path] = set()
-    for candidate in (*_SYSTEM_EXACT_ROOTS, Path(tempfile.gettempdir())):
-        try:
-            system_exact.add(candidate.resolve())
-        except OSError:
-            system_exact.add(candidate)
-    if resolved in system_exact:
-        return "Choose a dedicated Mac handoff folder, not a system directory."
-    for tree in _SYSTEM_TREE_ROOTS:
-        try:
-            tree_resolved = tree.resolve()
-        except OSError:
-            tree_resolved = tree
-        if resolved == tree_resolved or resolved.is_relative_to(tree_resolved):
-            return "Choose a dedicated Mac handoff folder, not a system directory."
-    workspace_roots = [workspace_root(), kb1_root()]
-    if essay_paths.CLOUD_WORKSPACE.is_dir():
-        workspace_roots.append(essay_paths.CLOUD_WORKSPACE)
-    for root in workspace_roots:
-        try:
-            root_resolved = root.resolve()
-        except OSError:
-            continue
-        if resolved == root_resolved:
-            return "Choose a Mac handoff folder outside the essay workspace root."
-    try:
-        ws_resolved = workspace_root().resolve()
-    except OSError:
-        ws_resolved = None
-    if ws_resolved is not None:
-        for sub in (SETUP_DIRNAME, "uploads", "loose", "KB1"):
-            sub_resolved = (ws_resolved / sub).resolve()
-            if resolved == sub_resolved or resolved.is_relative_to(sub_resolved):
-                return "Choose a Mac handoff folder outside the essay workspace."
-    return None
-
-
-def _read_deliverable_bytes(path: Path) -> bytes:
-    """Read a regular deliverable file with O_NOFOLLOW and a hard byte cap."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    if hasattr(os, "O_NONBLOCK"):
-        flags |= os.O_NONBLOCK
-    fd = os.open(path, flags)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError("deliverable is not a regular file")
-        if st.st_size > MAX_DELIVERABLE_BYTES:
-            raise OSError("deliverable exceeds size cap")
-        handle = os.fdopen(fd, "rb")
-        fd = -1
-        with handle:
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = handle.read(_READ_CHUNK_BYTES)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_DELIVERABLE_BYTES:
-                    raise OSError("deliverable exceeds size cap")
-                chunks.append(chunk)
-            return b"".join(chunks)
-    finally:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+    return mac_handoff.visible_canonical_mac_handoff_dir(recommended_fn=recommended_mac_handoff_dir)
 
 
 def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
-    """Remember the Mac handoff folder for copy_to_mac and mac_deliverables_dir.
+    """Remember the Mac handoff folder for copy_to_mac and mac_deliverables_dir."""
+    return mac_handoff.remember_mac_handoff_dir(
+        path,
+        home_fn=friend_mac_home,
+        process_home_fn=_process_home,
+    )
 
-    The folder is created on the friend's Mac. A Grok Bot Linux home path is
-    not created and is not stored as ESSAY_WRITER_MAC_DIR.
-    """
-    raw = str(path)
-    if "\x00" in raw or ".." in Path(raw.replace("\\", "/")).parts:
-        return {"ok": False, "reason": "That Mac handoff folder path is not valid."}
-    located, blocked = _folder_on_friend_mac(path)
-    if blocked:
-        return {"ok": False, "reason": blocked, "remembered": False, "created": False}
-    folder = located if located is not None else Path(path).expanduser()
-    if folder.name.casefold() == "open":
-        return {
-            "ok": False,
-            "reason": "Name the Mac handoff folder. The word open is not a folder.",
-        }
-    unsafe = _validate_mac_handoff_dir(folder, raw=raw)
-    if unsafe is not None:
-        return {"ok": False, "reason": unsafe}
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return {"ok": False, "reason": str(exc)}
-    if not folder.is_dir():
-        return {"ok": False, "reason": "The Mac handoff path is not a folder."}
-    resolved = str(folder.resolve())
-    record_path = _mac_handoff_record_path()
 
-    try:
-        setup_store.update_setup_secrets(
-            lambda current: {**current, MAC_HANDOFF_SECRET: resolved},
-            record_path=record_path,
-            sync_record_booleans=False,
-            mirror_beside=True,
-        )
-    except (OSError, RepoSaveRefused) as exc:
-        return {"ok": False, "reason": str(exc), "path": resolved}
-    return {"ok": True, "path": resolved}
+def choose_mac_handoff(choice: str, *, folder: str | None = None) -> dict[str, Any]:
+    """Apply the four-way Mac card. OK and a named folder are created on the Mac."""
+    return mac_handoff.choose_mac_handoff(
+        choice,
+        folder=folder,
+        recommended_fn=recommended_mac_handoff_dir,
+        remember_fn=remember_mac_handoff_dir,
+    )
 
 
 def mac_deliverables_dir(*, read_remembered: bool | None = None) -> Path | None:
-    """Mac handoff root: ESSAY_WRITER_MAC_DIR, else visible Documents/Essay Bot on the Mac.
-
-    ``read_remembered`` is an explicit policy. The default reads the remembered
-    folder from setup.secrets.json unless ESSAY_WRITER_ROOT isolates this run to
-    a test ledger; a caller that must not consult it passes False. The
-    documented ESSAY_WRITER_MAC_DIR override still wins.
-    """
-    override = os.environ.get(MAC_HANDOFF_SECRET)
-    if override is not None:
-        text = override.strip()
-        if not text or text.casefold() == "open":
-            return None
-        return Path(text).expanduser()
-    if read_remembered is None:
-        read_remembered = not os.environ.get("ESSAY_WRITER_ROOT")
-    remembered = read_mac_handoff_dir() if read_remembered else None
-    if remembered is not None:
-        return remembered
-    return visible_canonical_mac_handoff_dir()
+    """Mac handoff root: ESSAY_WRITER_MAC_DIR, else visible Documents/Essay Bot on the Mac."""
+    return mac_handoff.mac_deliverables_dir(
+        read_remembered=read_remembered,
+        read_fn=read_mac_handoff_dir,
+        visible_fn=visible_canonical_mac_handoff_dir,
+    )
 
 
 def module_mac_deliverables_dir(module: str) -> Path | None:
     """Documents/Essay Bot/<module> when the Mac handoff root is remembered."""
-    if not isinstance(module, str) or not module.strip():
-        return None
-    base = mac_deliverables_dir()
-    if base is None:
-        return None
-    return base / module.strip()
+    return mac_handoff.module_mac_deliverables_dir(module, mac_dir_fn=mac_deliverables_dir)
 
 
 def module_shared_mac_deliverables_dir(essay_id: str) -> Path | None:
     """Documents/Essay Bot/<module>/shared for module-common Mac copies."""
-    if not isinstance(essay_id, str) or not essay_id.strip():
-        return None
-    module = essay_paths.module_code(essay_id.strip())
-    parent = module_mac_deliverables_dir(module)
-    if parent is None:
-        return None
-    return parent / "shared"
+    return mac_handoff.module_shared_mac_deliverables_dir(essay_id, mac_dir_fn=mac_deliverables_dir)
 
 
 def sequence_mac_deliverables_dir(essay_id: str) -> Path | None:
     """Documents/Essay Bot/<module>/<essay_id> when the Mac handoff root is remembered."""
     if not isinstance(essay_id, str) or not essay_id.strip():
         return None
-    module = essay_paths.module_code(essay_id.strip())
-    parent = module_mac_deliverables_dir(module)
+    parent = module_mac_deliverables_dir(mac_handoff.essay_paths.module_code(essay_id.strip()))
     if parent is None:
         return None
     return parent / essay_id.strip()
 
 
-def sequence_mac_handoff_place(essay_id: str, leaf: str) -> str:
-    """Chat display path under Documents/Essay Bot/<module>/<essay_id>/."""
-    text = essay_id.strip()
-    module = essay_paths.module_code(text)
-    return f"Documents/Essay Bot/{module}/{text}/{leaf}"
-
-
 def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
     """Create module, shared, and per-sequence Mac folders. Stage 1 Confirm calls this."""
-    module_dir = module_mac_deliverables_dir(essay_paths.module_code(essay_id))
-    shared_dir = module_shared_mac_deliverables_dir(essay_id)
-    folder = sequence_mac_deliverables_dir(essay_id)
-    if folder is None or module_dir is None or shared_dir is None:
-        return {
-            "ok": True,
-            "created": False,
-            "remembered": False,
-            "reason": "mac-not-mounted",
-        }
-    for target in (module_dir, shared_dir, folder):
-        if internal_volume(target):
-            return {
-                "ok": False,
-                "created": False,
-                "remembered": True,
-                "reason": "That folder is not a copy path on this computer.",
-            }
-    existed = folder.is_dir()
-    try:
-        module_dir.mkdir(parents=True, exist_ok=True)
-        shared_dir.mkdir(parents=True, exist_ok=True)
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return {
-            "ok": False,
-            "created": False,
-            "remembered": True,
-            "reason": "Could not create the Mac copy folder.",
-        }
-    if not folder.is_dir():
-        return {
-            "ok": False,
-            "created": False,
-            "remembered": True,
-            "reason": "The Mac copy path is not a folder.",
-        }
-    return {
-        "ok": True,
-        "created": not existed,
-        "remembered": True,
-        "path": str(folder.resolve()),
-        "module_path": str(module_dir.resolve()),
-        "shared_path": str(shared_dir.resolve()),
-    }
-
-
-def _mac_copy_folder(source: Path, mac_dir: Path | None) -> Path | None:
-    if mac_dir is not None:
-        return Path(mac_dir).expanduser()
-    essay_id = essay_id_from_deliverable_path(source)
-    if essay_id:
-        seq_folder = sequence_mac_deliverables_dir(essay_id)
-        if seq_folder is not None:
-            return seq_folder
-    return mac_deliverables_dir()
-
-
-def mac_deliverables_record(essay_id: str) -> Path:
-    """Where this sequence remembers Mac copies. One file. No folder listing."""
-
-    return work_dir(essay_id) / MAC_DELIVERABLES_NAME
-
-
-def remember_mac_deliverable(source: Path, target: Path) -> None:
-    """Store one copied Word or zip path on the sequence it came from."""
-    essay_id = essay_id_from_deliverable_path(source)
-    if not essay_id or target.suffix.lower() not in DELIVERABLE_SUFFIXES:
-        return
-    try:
-        expanded = target.expanduser()
-    except OSError:
-        return
-    if expanded.is_symlink() or not expanded.is_file():
-        return
-    try:
-        resolved = expanded.resolve()
-    except OSError:
-        return
-    if internal_volume(resolved):
-        return
-    for root in (workspace_root(), kb1_root()):
-        try:
-            base = root.resolve()
-        except OSError:
-            base = root
-        if resolved == base or resolved.is_relative_to(base):
-            return
-    path = mac_deliverables_record(essay_id)
-    try:
-        refuse_repo_write(path)
-    except RepoSaveRefused:
-        return
-    existing: list[str] = []
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = {}
-        raw = data.get("paths") if isinstance(data, dict) else None
-        if isinstance(raw, list):
-            existing = [item for item in raw if isinstance(item, str) and item.strip()]
-    stored = str(resolved)
-    if stored not in existing:
-        existing.append(stored)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        replace_text(path, json.dumps({"paths": existing}, indent=2) + "\n")
-    except OSError:
-        return
-
-
-def _safe_mac_candidate(raw: str) -> str | None:
-    text = raw.strip()
-    if not text or "\x00" in text:
-        return None
-    expanded = Path(text).expanduser()
-    if ".." in expanded.parts or not expanded.is_absolute():
-        return None
-    if expanded.suffix.lower() not in DELIVERABLE_SUFFIXES:
-        return None
-    if internal_volume(expanded) or repo_save_refused(expanded):
-        return None
-    for candidate in (expanded, *expanded.parents):
-        if candidate.is_symlink():
-            return None
-    try:
-        resolved = expanded.resolve()
-        for root in (workspace_root(), kb1_root()):
-            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
-                return None
-    except OSError:
-        return None
-    return text
+    return mac_handoff.ensure_sequence_mac_folder(
+        essay_id,
+        mac_dir_fn=mac_deliverables_dir,
+        shared_dir_fn=module_shared_mac_deliverables_dir,
+    )
 
 
 def sequence_mac_candidates(essay_id: str) -> list[str]:
-    """Saved copy_to_mac paths, then exact default names in the Mac handoff folder.
-
-    Does not list Documents, home, or the handoff folder.
-    """
-    found: list[str] = []
-    seen: set[str] = set()
-
-    def add(raw: str) -> None:
-        text = raw.strip()
-        if not text or text in seen:
-            return
-        seen.add(text)
-        found.append(text)
-
-    record = mac_deliverables_record(essay_id)
-    if record.is_file():
-        try:
-            data = json.loads(record.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = None
-        paths = data.get("paths") if isinstance(data, dict) else None
-        if isinstance(paths, list):
-            for item in paths:
-                if isinstance(item, str):
-                    safe = _safe_mac_candidate(item)
-                    if safe is not None:
-                        add(safe)
-    folder = sequence_mac_deliverables_dir(essay_id)
-    if folder is not None:
-        try:
-            base = folder.expanduser()
-        except OSError:
-            base = folder
-        if not base.is_absolute():
-            base = base.resolve()
-        for name in (f"{essay_id}.docx", *KNOWN_MAC_DELIVERABLE_NAMES):
-            add(str(base / name))
-    return found
+    """Saved copy_to_mac paths, then exact default names in the Mac handoff folder."""
+    return mac_handoff.sequence_mac_candidates(essay_id, mac_dir_fn=mac_deliverables_dir)
 
 
 def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dict[str, Any]:
-    """Copy an existing .docx or .zip onto the Mac. Other files stay where they are.
-
-    A directory copies each Word file and zip sitting directly in it. Quarantine
-    and provenance are only cleared on a copy the product generated for a
-    sequence (a path under ``Essay-writer/<module>/versions/<n>``); an
-    operator-named file keeps its marks and the report says the clearing was
-    skipped.
-    """
-    if "\x00" in str(source):
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(source),
-            "reason": "That deliverable path is not valid.",
-        }
-    path = Path(source).expanduser()
-    if path.is_symlink():
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Symbolic links are not copied.",
-        }
-    if path.is_dir():
-        files = [
-            child
-            for child in sorted(path.iterdir())
-            if not child.is_symlink()
-            and child.is_file()
-            and child.suffix.lower() in DELIVERABLE_SUFFIXES
-        ]
-        copies = [copy_deliverable_to_mac(child, mac_dir=mac_dir) for child in files]
-        return {
-            "ok": all(item.get("ok", False) for item in copies) if copies else True,
-            "copied": any(item.get("copied") for item in copies),
-            "source": str(path),
-            "files": copies,
-        }
-    if path.suffix.lower() not in DELIVERABLE_SUFFIXES:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Only a Word .docx or a .zip is copied.",
-        }
-    if not path.is_file():
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "That deliverable is not a file.",
-        }
-    generated = _app_generated_deliverable(path)
-    folder = _mac_copy_folder(path, mac_dir)
-    if folder is None:
-        return {
-            "ok": True,
-            "copied": False,
-            "source": str(path),
-            "reason": "mac-not-mounted",
-            "residual": MAC_RESIDUAL,
-            "next": say(MAC_NOT_MOUNTED_CHAT),
-        }
-    raw_mac = str(mac_dir) if mac_dir is not None else None
-    unsafe = _validate_mac_handoff_dir(folder, raw=raw_mac)
-    if unsafe is not None:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": unsafe,
-        }
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / path.name
-        if target.is_symlink():
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "The Mac copy path is a symbolic link.",
-            }
-        if target.exists() and not target.is_file():
-            return {
-                "ok": False,
-                "copied": False,
-                "source": str(path),
-                "reason": "The Mac copy path is a folder.",
-            }
-        if path.resolve() == target.resolve():
-            cleared = _clear_delivered(target, generated=generated)
-            remember_mac_deliverable(path, target)
-            return {
-                "ok": True,
-                "copied": True,
-                "source": str(path),
-                "path": str(target),
-                "already": True,
-                "quarantine": cleared,
-            }
-        replaced = target.is_file()
-        replace_bytes(target, _read_deliverable_bytes(path))
-        if not generated or path.suffix.lower() == ".zip":
-            _quarantine.copy_mac_quarantine(path, target)
-        cleared = _clear_delivered(target, generated=generated)
-    except OSError:
-        return {
-            "ok": False,
-            "copied": False,
-            "source": str(path),
-            "reason": "Could not copy the deliverable to the Mac folder.",
-        }
-    remember_mac_deliverable(path, target)
-    return {
-        "ok": True,
-        "copied": True,
-        "source": str(path),
-        "path": str(target),
-        "replaced": replaced,
-        "quarantine": cleared,
-    }
-
-
-def _app_generated_deliverable(path: Path) -> bool:
-    """True when the product wrote this path for a sequence."""
-    try:
-        return essay_id_from_deliverable_path(path) is not None
-    except (OSError, ValueError):
-        return False
+    """Copy an existing .docx or .zip onto the Mac. Other files stay where they are."""
+    return mac_handoff.copy_deliverable_to_mac(
+        source,
+        mac_dir=mac_dir,
+        mac_dir_fn=mac_deliverables_dir,
+        seq_dir_fn=sequence_mac_deliverables_dir,
+        remember_fn=remember_mac_deliverable,
+        max_bytes=MAX_DELIVERABLE_BYTES,
+        open_fn=os.open,
+    )
 
 
 def _mac_missing(result: dict[str, Any]) -> bool:
@@ -842,21 +205,6 @@ def _mac_missing(result: dict[str, Any]) -> bool:
     if isinstance(files, list):
         return any(isinstance(item, dict) and _mac_missing(item) for item in files)
     return False
-
-
-def essay_id_from_deliverable_path(source: Path) -> str | None:
-    """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
-    if source.is_symlink():
-        return None
-    try:
-        root = (workspace_root() / essay_paths.SETUP_DIRNAME).resolve()
-        rel = source.expanduser().resolve().relative_to(root).parts
-    except (OSError, ValueError):
-        return None
-    if len(rel) >= 3 and essay_paths.ESSAY_ID.fullmatch(rel[0]) and rel[1] == "versions":
-        if rel[2].isdigit() and int(rel[2]) >= 1:
-            return f"{rel[0]}-{int(rel[2])}"
-    return None
 
 
 def write_stage_deliverables(essay_id: str) -> list[str]:
@@ -919,34 +267,4 @@ def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> d
     extra = " ".join(notes)
     prior = result.get("residual")
     result["residual"] = f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
-    return result
-
-
-def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
-    """Clear quarantine and provenance on an app-generated Documents copy.
-
-    An operator-named .docx or .zip crossing the same copy path keeps its
-    marks: ``skipped`` and ``reason`` report that nothing was cleared.
-    """
-
-    if not generated:
-        return {
-            "ok": True,
-            "cleared": [],
-            "absent": [],
-            "noop": True,
-            "skipped": True,
-            "reason": "not-an-app-deliverable",
-        }
-    if Path(path).suffix.lower() == ".zip":
-        return {
-            "ok": True,
-            "cleared": [],
-            "absent": [],
-            "noop": True,
-            "skipped": True,
-            "reason": "archive-keeps-quarantine",
-        }
-    result = dict(_quarantine.clear_mac_quarantine(path))
-    result["skipped"] = False
     return result

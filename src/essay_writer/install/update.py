@@ -27,7 +27,7 @@ from typing import Any, BinaryIO
 
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
-from essay_writer.diagnostics.health import health_read
+from essay_writer.diagnostics.vnext_health import health_read
 from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.research import safe_url

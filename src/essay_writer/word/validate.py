@@ -71,6 +71,7 @@ from essay_writer.word.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
+from essay_writer.word.render import validate_table_grid
 from essay_writer.word.word_log import infer_source_origin
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
@@ -900,75 +901,6 @@ def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
                 }
             )
     return notes
-
-
-def validate_table_grid(
-    raw_headers: object,
-    raw_rows: object,
-    *,
-    allow_sequence: bool = False,
-    table_index: int | None = None,
-) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
-    """Validate optional structured table headers and rows."""
-    if raw_headers is None and raw_rows is None:
-        return None, None, None
-
-    def _is_container(value: object) -> bool:
-        if allow_sequence:
-            return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
-        return isinstance(value, list)
-
-    clean_headers: list[str] | None = None
-    if raw_headers is not None:
-        if (
-            not _is_container(raw_headers)
-            or not isinstance(raw_headers, Sequence)
-            or not raw_headers
-            or not all(isinstance(cell, str) for cell in raw_headers)
-            or not any(cell.strip() for cell in raw_headers)
-        ):
-            msg = (
-                f"tables[{table_index}].headers must be a non-empty list of text cells."
-                if table_index is not None
-                else "Draft table headers must be a non-empty list of text cells."
-            )
-            return None, None, msg
-        clean_headers = [cell.strip() for cell in raw_headers]
-    clean_rows: list[list[str]] | None = None
-    if raw_rows is not None:
-        if not _is_container(raw_rows) or not isinstance(raw_rows, Sequence) or not raw_rows:
-            msg = (
-                f"tables[{table_index}].rows must be a non-empty list of rows."
-                if table_index is not None
-                else "Draft table rows must be a non-empty list of rows."
-            )
-            return None, None, msg
-        expected_cols = len(clean_headers) if clean_headers is not None else None
-        clean_rows = []
-        for row_idx, row in enumerate(raw_rows):
-            if (
-                not _is_container(row)
-                or not isinstance(row, Sequence)
-                or not row
-                or not all(isinstance(cell, str) for cell in row)
-            ):
-                msg = (
-                    f"tables[{table_index}].rows[{row_idx}] must be a non-empty list of text cells."
-                    if table_index is not None
-                    else "Each draft table row must be a non-empty list of text cells."
-                )
-                return None, None, msg
-            if expected_cols is None:
-                expected_cols = len(row)
-            elif len(row) != expected_cols:
-                msg = (
-                    f"tables[{table_index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}."
-                    if table_index is not None
-                    else "Draft table rows must match the table column count."
-                )
-                return None, None, msg
-            clean_rows.append([cell.strip() for cell in row])
-    return clean_headers, clean_rows, None
 
 
 def _table_structure(

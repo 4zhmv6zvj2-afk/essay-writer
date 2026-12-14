@@ -22,13 +22,13 @@ from mcp.server.lowlevel import Server
 from essay_writer import __version__
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction
-from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.pack_backup import (
     create_sequence_backup,
     list_sequence_backups,
     restore_sequence_backup,
     verify_sequence_backup,
 )
+from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -79,7 +79,7 @@ from essay_writer.engine.reviewer import (
     inspect_for_review,
     record_review_verdict,
 )
-from essay_writer.install.first_run_mac import copy_deliverable_to_mac
+from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.confirm_mw import (
@@ -105,7 +105,6 @@ from essay_writer.word.writing_sheet import (
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.intake import essay_intake as legacy_essay_intake
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SETUP_DIRNAME,
@@ -120,13 +119,20 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.workspace.projects import (
+from essay_writer.workspace.sequence_handoff import essay_handoff
+from essay_writer.workspace.vnext_projects import (
     archive_module_direct,
-    essay_project_delete,
-    essay_sequence_new,
     unarchive_module_direct,
 )
-from essay_writer.workspace.sequence_handoff import essay_handoff
+from essay_writer.workspace.vnext_projects import (
+    vnext_project_delete as essay_project_delete,
+)
+from essay_writer.workspace.vnext_projects import (
+    vnext_sequence_clone as essay_sequence_new,
+)
+from essay_writer.workspace.vnext_projects import (
+    vnext_upload_unassigned as legacy_essay_intake,
+)
 from essay_writer.workspace.voice_profile import (
     essay_voice_profile,
     load_saved_stylometric_profile,
@@ -2907,6 +2913,7 @@ def _handle_system(
             dest,
             redacted_incidents,
             [("sequence-snapshot.json", snapshot_bytes)],
+            doors=(*WRITER_TOOL_NAMES, *REVIEWER_TOOL_NAMES),
         )
         return _make_result(
             tool="essay_system",

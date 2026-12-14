@@ -800,11 +800,18 @@ _PERSISTED_STORE_OWNERS: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "sources.json": (
         "research.saved_sources",
-        frozenset({"research.saved_sources", "workspace.files", "workspace.sequence_handoff"}),
+        frozenset(
+            {
+                "research.saved_sources",
+                "store.sequence_db",
+                "workspace.files",
+                "workspace.sequence_handoff",
+            }
+        ),
     ),
     "draft.json": (
         "word.saved_draft",
-        frozenset({"word.saved_draft", "workspace.files"}),
+        frozenset({"word.saved_draft", "store.sequence_db", "workspace.files"}),
     ),
     "stage.json": (
         "workspace.paths",
@@ -878,7 +885,6 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
         ("citations.cite_open", "word.docx_primitives"),
         ("citations.harvard._verify", "citations.harvard._docx"),
         ("diagnostics.build_status", "diagnostics.debug_log"),
-        ("install.first_run_host", "shells"),
         ("install.first_run_install", "diagnostics.health"),
         ("install.first_run_mac", "word.essay_draft"),
         ("install.python_bootstrap", "install.first_run"),
@@ -895,14 +901,12 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
         ("stages.stage7", "word.saved_draft"),
         ("stages.stage_launch", "diagnostics.debug_log"),
         ("word.docx_primitives", "brief.assignment_gate"),
-        ("word.essay_draft", "install.first_run"),
         ("word.reference_gates", "citations.harvard._docx"),
         ("word.word", "tool_reply"),
         ("word.word_log", "diagnostics.debug_log"),
         ("workspace.new_version", "install.first_run"),
         ("workspace.projects", "install.first_run"),
         ("workspace.projects", "stages.stage_run"),
-        ("workspace.user_place", "install.first_run"),
     }
 )
 
@@ -1211,3 +1215,86 @@ def test_mcp_layer_is_thin_transport_shell() -> None:
                         deprecated_literal_hits.append((mod_id, deprecated))
     assert import_violations == []
     assert deprecated_literal_hits == []
+
+
+_VNEXT_RUNTIME_ROOT_PREFIXES = (
+    "mcp.server_vnext",
+    "engine",
+    "store",
+    "domain",
+    "install.antigravity_plugin",
+    "install.first_run_host",
+)
+
+_BANNED_LEGACY_10_STAGE_MODULES = frozenset(
+    {
+        "stages",
+        "tools",
+        "tool_reply",
+        "word.validate",
+        "word.gates",
+        "word.review",
+        "word.revise",
+        "word.review_state",
+        "workspace.copy",
+    }
+)
+
+
+def _is_vnext_root(module_id: str) -> bool:
+    return any(
+        module_id == prefix or module_id.startswith(prefix + ".")
+        for prefix in _VNEXT_RUNTIME_ROOT_PREFIXES
+    )
+
+
+def _is_banned_legacy_module(module_id: str) -> bool:
+    return module_id in _BANNED_LEGACY_10_STAGE_MODULES or module_id.startswith("stages.")
+
+
+def _shortest_banned_paths(
+    roots: list[str],
+    edges: frozenset[tuple[str, str]],
+) -> list[str]:
+    from collections import deque
+
+    adjacent: dict[str, list[str]] = defaultdict(list)
+    for source, target in sorted(edges):
+        adjacent[source].append(target)
+
+    violations: list[str] = []
+    for root in roots:
+        queue: deque[tuple[str, tuple[str, ...]]] = deque([(root, (root,))])
+        seen: set[str] = {root}
+        while queue:
+            current, path = queue.popleft()
+            for nxt in adjacent.get(current, ()):
+                if nxt in seen:
+                    continue
+                next_path = (*path, nxt)
+                if _is_banned_legacy_module(nxt):
+                    violations.append(" -> ".join(next_path))
+                    seen.add(nxt)
+                    continue
+                seen.add(nxt)
+                queue.append((nxt, next_path))
+    return violations
+
+
+@pytest.mark.contract
+def test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules() -> None:
+    """Live 7-tool vNext runtime has zero transitive imports of legacy 10-stage modules."""
+    graph = import_graph()
+    assert CYCLE_BREAKERS == frozenset()
+    assert MUTUAL_PAIRS == frozenset()
+
+    roots = sorted(mod for mod in graph.modules if _is_vnext_root(mod))
+    assert "mcp.server_vnext" in roots
+    assert "install.antigravity_plugin" in roots
+    assert "install.first_run_host" in roots
+
+    all_edges = graph.load_edges | graph.deferred_edges
+    violations = _shortest_banned_paths(roots, all_edges)
+    assert violations == [], (
+        "vNext runtime transitively imports legacy 10-stage modules:\n" + "\n".join(violations)
+    )

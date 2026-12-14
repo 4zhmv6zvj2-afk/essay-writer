@@ -52,9 +52,13 @@ def test_product_terms_stay_english():
 
 def test_ac3_build_covered_fo_template_path_uses_one_language_source():
     """AC3. FO share JSON and shells read grok_bot.LANGUAGE only."""
+    share_owner = Path(inspect.getfile(bot_share_document))
+    share_src = share_owner.read_text(encoding="utf-8")
+    assert "from essay_writer.specialists.grok_bot import LANGUAGE" in share_src
+    assert '"language": LANGUAGE' in share_src or '"language": LANGUAGE,' in share_src
     shells_src = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
-    assert "from essay_writer.specialists.grok_bot import LANGUAGE" in shells_src
-    assert '"language": LANGUAGE' in shells_src or '"language": LANGUAGE,' in shells_src
+    assert "bot_share_document" in shells_src
+    assert "LANGUAGE =" not in shells_src
     assert front_office()["handlers"] is not None
     fo_src = inspect.getsource(front_office)
     assert "LANGUAGE" not in fo_src

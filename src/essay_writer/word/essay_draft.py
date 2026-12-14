@@ -36,6 +36,7 @@ from essay_writer.citations.cite_open import (
     read_gathered_text,
 )
 from essay_writer.citations.harvard import format_reference
+from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import saved_sources as _saved_sources
 from essay_writer.research.download_state import (
@@ -61,7 +62,6 @@ from essay_writer.research.saved_sources import (
     stored_entries,
 )
 from essay_writer.research.sources import TOKEN_MIN, slug
-from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -78,7 +78,7 @@ from essay_writer.word.docx_primitives import (
     save_docx,
     style_document,
 )
-from essay_writer.word.draft_length import student_review_text, trim_model_line
+from essay_writer.word.draft_length import HOUSE_MODEL, student_review_text, trim_model_line
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import (
     NEW_FILE_MODE,
@@ -1089,8 +1089,6 @@ def ship_4b(
         )
     archive = _output(essay_id) / REVIEWS_ZIP_NAME
     _write_zip(archive, members)
-    from essay_writer.install.first_run import copy_deliverable_to_mac
-
     mac_copy = copy_deliverable_to_mac(archive)
     messages = [item for item in presented.get("already") or [] if isinstance(item, str) and item]
     short = exhaustion_sentence(essay_id)

@@ -512,6 +512,7 @@ def support_bundle() -> dict[str, Any]:
             diagnostics_incident.incident_path().parent / diagnostics_incident.BUNDLE_NAME,
             redacted,
             [],
+            doors=[door["tool"] for door in DOORS if isinstance(door.get("tool"), str)],
         )
     except Exception:
         return speak(

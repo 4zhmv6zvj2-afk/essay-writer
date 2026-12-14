@@ -24,7 +24,7 @@ from essay_writer.domain.stylometry import (
     esl_plain_profile,
     standard_profile,
 )
-from essay_writer.install.first_run_mac import mac_deliverables_dir
+from essay_writer.install.mac_handoff import mac_deliverables_dir
 from essay_writer.student_voice import speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,

@@ -40,12 +40,12 @@ from essay_writer.domain.ir import (
     canonical_json,
     content_sha256,
 )
-from essay_writer.research.saved_sources import SOURCES_NAME
-from essay_writer.word.saved_draft import DRAFT_JSON_NAME
 from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import STAGE_POINTER_REL, STATE_FILENAME, work_dir
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
+SOURCES_NAME: Final[str] = "sources.json"
+DRAFT_JSON_NAME: Final[str] = "draft.json"
 _LEGACY_DRAFTS_DIRNAME: Final[str] = ".drafts"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})

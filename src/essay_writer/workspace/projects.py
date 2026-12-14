@@ -104,6 +104,12 @@ from essay_writer.workspace.state import (
     state_lock,
     write_staged_state,
 )
+from essay_writer.workspace.vnext_projects import (
+    archive_module_direct as archive_module_direct,
+)
+from essay_writer.workspace.vnext_projects import (
+    unarchive_module_direct as unarchive_module_direct,
+)
 
 SEQUENCE_NEW = "essay_version_new"
 ARCHIVE = "essay_project_archive"
@@ -671,89 +677,6 @@ def _delete_pin(module: str) -> dict[str, Any]:
             sequence_id(module, number): tree_pin(sequence_dir(module, number))
             for number in sequence_numbers(module)
         },
-    }
-
-
-def archive_module_direct(module: str) -> dict[str, Any]:
-    """Archive a module atomically via archived.json without creating legacy .drafts/ files."""
-    error = _module_error(module)
-    if error:
-        return refuse(
-            "essay-id",
-            error,
-            next="Give a valid module code, then ask to archive it again.",
-        )
-    mod_dir = essay_dir(module)
-    if mod_dir.is_symlink():
-        raise OSError("Module folder cannot be a symlink.")
-    blocked = guard_write_door(mod_dir)
-    if blocked:
-        return blocked
-    if module not in modules_on_disk():
-        return refuse(
-            "archive",
-            f"{module} is not on disk.",
-            next="Check your module list and choose a module that exists before archiving.",
-        )
-    if is_archived(module):
-        return refuse(
-            "archive",
-            f"{module} is already archived.",
-            next="No change is needed; unarchive the module if you want to work on it again.",
-        )
-    path = archived_path(module)
-    if path.is_symlink():
-        raise OSError("Archive marker cannot be a symlink.")
-    snapshot = _snapshot(module)
-    marker = {
-        "module": module,
-        "archived_at": now(),
-        "versions": snapshot["versions"],
-    }
-    replace_text(path, json.dumps(marker, indent=2) + "\n", mkdir=True)
-    return {
-        "ok": True,
-        "module": module,
-        "versions": snapshot["versions"],
-        "wrote": True,
-        "stored": True,
-        "archived": True,
-    }
-
-
-def unarchive_module_direct(module: str) -> dict[str, Any]:
-    """Unarchive a module cleanly without creating legacy .drafts/ files."""
-    error = _module_error(module)
-    if error:
-        return refuse(
-            "essay-id",
-            error,
-            next="Give a valid module code, then ask to unarchive it again.",
-        )
-    mod_dir = essay_dir(module)
-    if mod_dir.is_symlink():
-        raise OSError("Module folder cannot be a symlink.")
-    blocked = guard_write_door(mod_dir)
-    if blocked:
-        return blocked
-    if not is_archived(module):
-        return refuse(
-            "unarchive",
-            f"{module} is not archived.",
-            next="No change is needed; this module is already active.",
-        )
-    path = archived_path(module)
-    if path.is_symlink():
-        raise OSError("Archive marker cannot be a symlink.")
-    snapshot = _snapshot(module)
-    path.unlink()
-    return {
-        "ok": True,
-        "module": module,
-        "versions": snapshot["versions"],
-        "wrote": True,
-        "stored": True,
-        "archived": False,
     }
 
 
