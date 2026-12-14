@@ -36,6 +36,7 @@ from essay_writer.engine.fsm import (
     compute_phase,
     next_section_slice,
     resume_status,
+    skip_micro_writing_sheet,
 )
 from essay_writer.engine.reviewer import (
     build_review_verdict,
@@ -856,6 +857,9 @@ def test_compile_refuses_checkout_output_dir(
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=5, required_headings=("Introduction",)))
     store.save_evidence(_sample_evidence())
+    store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
     commit_section(
         store,
         "sec-intro",
@@ -940,6 +944,9 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=5, required_headings=("Introduction",)))
     store.save_evidence(_sample_evidence())
+    store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
     commit_section(
         store,
         "sec-intro",

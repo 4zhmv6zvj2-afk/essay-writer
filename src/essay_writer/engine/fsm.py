@@ -694,13 +694,18 @@ def require_drafting_stops(
 ) -> None:
     """Enforce Stop 1 (plan approval) and Stop 3 (Micro Writing Sheet or explicit skip).
 
-    When both an AssignmentContract and ClaimGraph exist for the sequence, raises
-    ``WorkflowGateError`` until Stop 1 and Stop 3 have been cleared.
+    Raises ``WorkflowGateError`` with ``plan-approval-required`` if the contract or claim
+    graph is missing or unapproved, and ``writing-sheet-required`` while the Micro Writing
+    Sheet decision is still pending.
     """
     active_contract = contract if contract is not None else store.load_contract()
     active_graph = claim_graph if claim_graph is not None else store.load_claim_graph()
     if active_contract is None or active_graph is None:
-        return
+        raise WorkflowGateError(
+            "plan-approval-required",
+            "Save both your assignment summary and section argument plan before starting to draft.",
+            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
+        )
     _require_drafting_stops(store, active_contract)
 
 
@@ -716,13 +721,7 @@ def next_section_slice(
     profile = store.load_profile()
     open_tickets_all = _open_revision_tickets(store)
 
-    if contract is None or claim_graph is None:
-        raise WorkflowGateError(
-            "plan-approval-required",
-            "Save both your assignment summary and section argument plan before starting to draft.",
-            next_step="Save the assignment brief summary and section argument plan, then approve the plan.",
-        )
-    _require_drafting_stops(store, contract)
+    require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     planned_ids = _planned_section_ids(claim_graph)
     drafted_set = set(_drafted_section_ids(manuscript))

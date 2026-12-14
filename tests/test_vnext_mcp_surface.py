@@ -31,7 +31,12 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.engine.compiler import compile_deliverables
-from essay_writer.engine.fsm import commit_section, compute_phase, resume_status
+from essay_writer.engine.fsm import (
+    commit_section,
+    compute_phase,
+    resume_status,
+    skip_micro_writing_sheet,
+)
 from essay_writer.engine.reviewer import (
     build_review_verdict,
     inspect_for_review,
@@ -842,6 +847,35 @@ def test_part_b_confirm_mw_preserves_pending_tx_when_on_confirm_raises(
     sequence_dir("URB7010", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
     store.initialize()
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Does urban transit lower peak congestion?",
+            word_band=WordBand(min_words=5, max_words=500, target_words=100),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(),
+            gather_floor=1,
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Urban transit lowers peak congestion.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Transit reduces peak road congestion.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1"),),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
 
     pending = stage_pending_action(
         store,
@@ -1140,6 +1174,49 @@ def test_vnext_delegated_actions_and_edge_branches(
         },
     )
     assert res_md.is_error is False
+
+    assert (
+        dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": seq_id,
+                "question": "Do bus lanes cut morning delays?",
+                "min_words": 5,
+                "max_words": 500,
+                "target_words": 100,
+                "gather_floor": 1,
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": seq_id,
+                "thesis_or_purpose": "Bus lanes cut morning delays.",
+                "nodes": [
+                    {
+                        "claim_id": "c1",
+                        "section_id": "sec-1",
+                        "claim_text": "Dedicated bus lanes speed up morning trips.",
+                        "rhetorical_move": "argument",
+                        "evidence_refs": [{"source_id": "S1"}],
+                    }
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_id},
+        ).is_error
+        is False
+    )
 
     res_stage = dispatch_writer_tool(
         "essay_draft",

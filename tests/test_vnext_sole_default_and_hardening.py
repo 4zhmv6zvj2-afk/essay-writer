@@ -553,3 +553,165 @@ def test_stage_preview_commit_section_rejected_before_stop1_and_stop3_with_zero_
     assert res_allowed.structured_content is not None
     assert res_allowed.structured_content["data"]["staged"] is True
     assert len(store.list_pending_tx()) == 1
+
+
+def test_archive_unarchive_allows_vnext_module_with_leftover_root_drafts_but_refuses_mixed_and_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A current vNext module root with a leftover .drafts/ dir archives/unarchives cleanly
+    while leaving sequence.db byte-identical; mixed and pure-legacy modules stay strictly read-only."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Case 1: Current vNext module with leftover root .drafts/essay_project_archive/consumed.json
+    mod_current = "URB8106"
+    res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": mod_current})
+    assert res_create.is_error is False, res_create
+    mod_current_root = essay_dir(mod_current)
+    seq_db_file = work_dir(f"{mod_current}-1") / SEQUENCE_DB_NAME
+    assert seq_db_file.is_file()
+    db_bytes_before = seq_db_file.read_bytes()
+
+    leftover_dir = mod_current_root / ".drafts" / "essay_project_archive"
+    leftover_dir.mkdir(parents=True, exist_ok=True)
+    (leftover_dir / "consumed.json").write_text('{"module": "URB8106"}\n', encoding="utf-8")
+
+    res_arch = dispatch_writer_tool("essay_project", {"action": "archive", "module": mod_current})
+    assert res_arch.is_error is False, res_arch
+    assert res_arch.structured_content is not None
+    assert res_arch.structured_content["ok"] is True
+    assert archived_path(mod_current).is_file()
+    assert seq_db_file.read_bytes() == db_bytes_before
+
+    res_unarch = dispatch_writer_tool(
+        "essay_project", {"action": "unarchive", "module": mod_current}
+    )
+    assert res_unarch.is_error is False, res_unarch
+    assert res_unarch.structured_content is not None
+    assert res_unarch.structured_content["ok"] is True
+    assert not archived_path(mod_current).exists()
+    assert seq_db_file.read_bytes() == db_bytes_before
+
+    # Case 2: Mixed module (versions/1/sequence.db + legacy versions/2/draft.json + root .drafts/)
+    mod_mixed = "URB8107"
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "create", "module": mod_mixed}).is_error
+        is False
+    )
+    mixed_v2 = sequence_dir(mod_mixed, 2)
+    mixed_v2.mkdir(parents=True, exist_ok=True)
+    (mixed_v2 / "draft.json").write_text(
+        '{"title": "Older draft", "sections": []}\n', encoding="utf-8"
+    )
+    mixed_drafts = essay_dir(mod_mixed) / ".drafts" / "essay_project_archive"
+    mixed_drafts.mkdir(parents=True, exist_ok=True)
+    (mixed_drafts / "consumed.json").write_text('{"module": "URB8107"}\n', encoding="utf-8")
+    mixed_before = _snapshot_tree_hashes(essay_dir(mod_mixed))
+
+    res_mixed_arch = dispatch_writer_tool(
+        "essay_project", {"action": "archive", "module": mod_mixed}
+    )
+    assert res_mixed_arch.is_error is True
+    assert res_mixed_arch.structured_content is not None
+    assert res_mixed_arch.structured_content["error_code"] == "legacy-format-readonly"
+    assert _snapshot_tree_hashes(essay_dir(mod_mixed)) == mixed_before
+
+    # Case 3: Pure legacy module root with only .drafts/ (no versions/*/sequence.db)
+    mod_pure_legacy = "URB8108"
+    legacy_root = essay_dir(mod_pure_legacy)
+    (legacy_root / ".drafts" / "essay_project_archive").mkdir(parents=True, exist_ok=True)
+    (legacy_root / ".drafts" / "essay_project_archive" / "consumed.json").write_text(
+        '{"module": "URB8108"}\n', encoding="utf-8"
+    )
+    legacy_before = _snapshot_tree_hashes(legacy_root)
+
+    res_pure_arch = dispatch_writer_tool(
+        "essay_project", {"action": "archive", "module": mod_pure_legacy}
+    )
+    assert res_pure_arch.is_error is True
+    assert res_pure_arch.structured_content is not None
+    assert res_pure_arch.structured_content["error_code"] == "legacy-format-readonly"
+    assert _snapshot_tree_hashes(legacy_root) == legacy_before
+
+
+def test_commit_section_and_stage_preview_rejected_on_fresh_sequence_without_contract_or_claim_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh sequences missing contract, claim graph, or both must reject both stage_preview=True
+    (with zero pending_tx rows) and direct commit_section with plan-approval-required."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Case 1: Fresh sequence with NO contract and NO claim graph.
+    res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB8109"})
+    assert res_create.is_error is False, res_create
+    seq_id = "URB8109-1"
+    store = SequenceStore(seq_id)
+
+    res_stage_empty = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "body_markdown": "Early draft on fresh sequence with no contract or plan [@S1].",
+            "stage_preview": True,
+        },
+    )
+    assert res_stage_empty.is_error is True
+    assert res_stage_empty.structured_content is not None
+    assert res_stage_empty.structured_content["ok"] is False
+    assert res_stage_empty.structured_content["error_code"] == "plan-approval-required"
+    assert store.list_pending_tx() == []
+
+    with pytest.raises(WorkflowGateError) as exc_direct:
+        commit_section(
+            store,
+            "sec-1",
+            "Introduction",
+            "Direct commit on fresh sequence with no contract or plan [@S1].",
+        )
+    assert exc_direct.value.code == "plan-approval-required"
+    assert store.load_latest_manuscript() is None
+
+    # Case 2: Sequence with contract ONLY (no claim graph yet).
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Does congestion pricing lower emissions fairly?",
+            word_band=WordBand(min_words=15, max_words=1500, target_words=1000),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(),
+            gather_floor=1,
+        ),
+        actor="student",
+    )
+
+    res_stage_no_graph = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "body_markdown": "Early draft with contract only and no argument plan [@S1].",
+            "stage_preview": True,
+        },
+    )
+    assert res_stage_no_graph.is_error is True
+    assert res_stage_no_graph.structured_content is not None
+    assert res_stage_no_graph.structured_content["ok"] is False
+    assert res_stage_no_graph.structured_content["error_code"] == "plan-approval-required"
+    assert store.list_pending_tx() == []
+
+    with pytest.raises(WorkflowGateError) as exc_no_graph:
+        commit_section(
+            store,
+            "sec-1",
+            "Introduction",
+            "Direct commit with contract only and no argument plan [@S1].",
+        )
+    assert exc_no_graph.value.code == "plan-approval-required"
+    assert store.load_latest_manuscript() is None
