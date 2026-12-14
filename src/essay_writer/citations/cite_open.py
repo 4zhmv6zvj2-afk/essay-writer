@@ -1107,11 +1107,25 @@ def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
     return bytes(masked)
 
 
-_PAGE_OF = re.compile(r"^\s*page\s+(\d{1,4})\s+of\s+\d{1,4}\s*$", re.IGNORECASE)
+_PAGE_OF = re.compile(r"^\s*page\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$", re.IGNORECASE)
+_BARE_PAGE_OF = re.compile(r"^\s*([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$", re.IGNORECASE)
 _EDGE_PAGE_OF = re.compile(
-    r"(?:^|\s{2,}|\t|\s*[|·•—–-]\s*)(?:page\s+)?([1-9]\d{0,3})\s+of\s+[1-9]\d{0,3}\s*$",
+    r"(?:^|\s{2,}|\t|\s*[|·•—–-]\s*)(?:page\s+)?([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
     re.IGNORECASE,
 )
+_EDGE_LEADING_PAGE_OF = re.compile(
+    r"^\s*(?:page\s+)?([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})(?:\s{2,}|\t|\s*[|·•—–-]\s*)\S",
+    re.IGNORECASE,
+)
+_EDGE_EXPLICIT_PAGE_OF = re.compile(
+    r"\bpage\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
+    re.IGNORECASE,
+)
+_EDGE_RUNNING_PAGE_OF = re.compile(
+    r"^(?P<prefix>.+?)\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
+    re.IGNORECASE,
+)
+_MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
 _EDGE_PAGE_LABEL = re.compile(
     r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
     re.IGNORECASE,
@@ -1227,12 +1241,56 @@ _NON_FOLIO_AFTER = _MONTH_WORDS | frozenset(
 )
 
 
+def _valid_page_of(page_str: str, total_str: str) -> str | None:
+    page_num = int(page_str)
+    total_num = int(total_str)
+    if 1 <= page_num <= total_num and total_num >= 2:
+        return str(page_num)
+    return None
+
+
+def _extract_page_of(line: str, *, is_edge: bool) -> str | None:
+    """Return N from a valid 'N of M' or 'Page N of M' indicator (1 <= N <= M, M >= 2)."""
+    explicit_standalone = _PAGE_OF.match(line)
+    if explicit_standalone is not None:
+        return _valid_page_of(explicit_standalone.group(1), explicit_standalone.group(2))
+    if not is_edge:
+        return None
+    bare = _BARE_PAGE_OF.match(line)
+    if bare is not None:
+        return _valid_page_of(bare.group(1), bare.group(2))
+    edge_tail = _EDGE_PAGE_OF.search(line)
+    if edge_tail is not None:
+        return _valid_page_of(edge_tail.group(1), edge_tail.group(2))
+    edge_lead = _EDGE_LEADING_PAGE_OF.match(line)
+    if edge_lead is not None:
+        return _valid_page_of(edge_lead.group(1), edge_lead.group(2))
+    explicit_tail = _EDGE_EXPLICIT_PAGE_OF.search(line)
+    if explicit_tail is not None:
+        return _valid_page_of(explicit_tail.group(1), explicit_tail.group(2))
+    running = _EDGE_RUNNING_PAGE_OF.match(line)
+    if running is not None:
+        candidate = _valid_page_of(running.group(2), running.group(3))
+        if candidate is not None:
+            prefix_tokens = running.group("prefix").split()
+            prev = prefix_tokens[-1].rstrip(",.;:)") if prefix_tokens else ""
+            prev_clean = prev.casefold()
+            if (
+                prev
+                and prev_clean not in _NON_FOLIO_BEFORE
+                and not prev_clean.endswith(("©", "(c)"))
+            ):
+                if prev[-1].isdigit() or prev[0].isupper() or prev_clean == "al":
+                    return candidate
+    return None
+
+
 def _edge_folio_tokens(line: str) -> list[str]:
     """Extract folio candidates from a page's top/bottom header or footer edge line."""
     tokens: list[str] = []
-    page_of = _EDGE_PAGE_OF.search(line)
+    page_of = _extract_page_of(line, is_edge=True)
     if page_of is not None:
-        tokens.append(page_of.group(1))
+        tokens.append(page_of)
         return tokens
     labeled = _EDGE_PAGE_LABEL.fullmatch(line)
     if labeled is not None:
@@ -1268,23 +1326,58 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         seen_on_page: set[str] = set()
         candidates: list[str] = []
+        margin_indices = {idx for idx, line in enumerate(lines) if _MARGIN_LINE_NUM.match(line)}
+        has_margin_line_numbers = len(margin_indices) >= 3
         edge_indices = {0, 1, len(lines) - 2, len(lines) - 1} if lines else set()
+        page_of_edge_indices = (
+            {0, 1, 2, len(lines) - 3, len(lines) - 2, len(lines) - 1} if lines else set()
+        )
+        if has_margin_line_numbers:
+            non_margin = [idx for idx in range(len(lines)) if idx not in margin_indices]
+            if non_margin:
+                edge_indices.update(non_margin[:2])
+                edge_indices.update(non_margin[-2:])
+                page_of_edge_indices.update(non_margin[:3])
+                page_of_edge_indices.update(non_margin[-3:])
+
+        # Prefer explicit header/footer 'N of M' / 'Page N of M' page indicators
+        # over spurious body numbers like figure axis ticks or margin line numbers.
+        page_of_hits: list[str] = []
         for line_idx, token in enumerate(lines):
+            if has_margin_line_numbers and line_idx in margin_indices:
+                continue
+            hit = _extract_page_of(token, is_edge=line_idx in page_of_edge_indices)
+            if hit is not None and hit not in seen_on_page:
+                seen_on_page.add(hit)
+                page_of_hits.append(hit)
+        if page_of_hits:
+            page_candidates.append(page_of_hits)
+            continue
+
+        edge_hits: list[str] = []
+        body_hits: list[str] = []
+        for line_idx, token in enumerate(lines):
+            if has_margin_line_numbers and line_idx in margin_indices:
+                continue
+            is_edge = line_idx in edge_indices
             extracted: list[str] = []
-            if re.fullmatch(r"\d{1,4}", token):
+            if re.fullmatch(r"[1-9]\d{0,3}", token):
                 extracted.append(token)
-            else:
-                # A Word export prints its folio as "Page 32 of 40". That
-                # leading number is the page the file prints.
-                page_of = _PAGE_OF.match(token)
-                if page_of is not None:
-                    extracted.append(page_of.group(1))
-                elif line_idx in edge_indices:
-                    extracted.extend(_edge_folio_tokens(token))
+            elif is_edge:
+                extracted.extend(_edge_folio_tokens(token))
             for item in extracted:
                 if item not in seen_on_page:
                     seen_on_page.add(item)
-                    candidates.append(item)
+                    if is_edge:
+                        edge_hits.append(item)
+                    else:
+                        body_hits.append(item)
+        has_non_year_edge = any(not _YEAR_TOKEN.fullmatch(tok) for tok in edge_hits)
+        if has_non_year_edge:
+            candidates.extend(edge_hits)
+        else:
+            candidates.extend(edge_hits)
+            candidates.extend(body_hits)
         page_candidates.append(candidates)
 
     page_nums = [{int(tok) for tok in cands} for cands in page_candidates]

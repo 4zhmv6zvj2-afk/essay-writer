@@ -41,7 +41,12 @@ from essay_writer.domain.ir import (
     content_sha256,
 )
 from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
-from essay_writer.workspace.paths import STAGE_POINTER_REL, STATE_FILENAME, work_dir
+from essay_writer.workspace.paths import (
+    STAGE_POINTER_REL,
+    STATE_FILENAME,
+    work_dir,
+    workspace_root,
+)
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 SOURCES_NAME: Final[str] = "sources.json"
@@ -52,6 +57,8 @@ _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "im
 _PLAN_APPROVED_META_KEY: Final[str] = "plan_approved_sha256"
 _WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
 _DRAFT_APPROVED_META_KEY: Final[str] = "draft_approved_ir_sha256"
+_COMPILED_IR_META_KEY: Final[str] = "compiled_ir_sha256"
+_COMPILED_DELIVERABLES_META_KEY: Final[str] = "compiled_deliverables_json"
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 _SQLITE_MIN_BYTES: Final[int] = 100
@@ -663,6 +670,15 @@ class SequenceStore:
                 "DELETE FROM meta WHERE key = ? AND value != ?",
                 (_DRAFT_APPROVED_META_KEY, saved.ir_sha256),
             )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_COMPILED_IR_META_KEY, saved.ir_sha256),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND NOT EXISTS "
+                "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
+                (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, saved.ir_sha256),
+            )
             self._insert_provenance(
                 conn,
                 event_type="manuscript_saved",
@@ -738,6 +754,15 @@ class SequenceStore:
             conn.execute(
                 "DELETE FROM meta WHERE key = ? AND value != ?",
                 (_DRAFT_APPROVED_META_KEY, saved.ir_sha256),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_COMPILED_IR_META_KEY, saved.ir_sha256),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND NOT EXISTS "
+                "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
+                (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, saved.ir_sha256),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
@@ -1252,6 +1277,77 @@ class SequenceStore:
             target_sha = latest.ir_sha256
         stored = self.get_meta(_DRAFT_APPROVED_META_KEY)
         return bool(stored and stored == target_sha)
+
+    def record_compiled(
+        self,
+        ir_sha256: str,
+        *,
+        deliverables: Mapping[str, str] | None = None,
+    ) -> str:
+        """Persist compiled state bound to ``ir_sha256`` (auto-invalidated on later edits)."""
+        if not isinstance(ir_sha256, str) or not ir_sha256.strip():
+            raise ValueError("ir_sha256 must be a non-empty string.")
+        target_sha = ir_sha256.strip()
+        deliverables_clean = (
+            {
+                str(k): str(v)
+                for k, v in deliverables.items()
+                if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+            }
+            if deliverables is not None
+            else {}
+        )
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_COMPILED_IR_META_KEY, target_sha),
+            )
+            if deliverables_clean:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (_COMPILED_DELIVERABLES_META_KEY, canonical_json(deliverables_clean)),
+                )
+            else:
+                conn.execute("DELETE FROM meta WHERE key = ?", (_COMPILED_DELIVERABLES_META_KEY,))
+        return target_sha
+
+    def is_compiled_for(self, ir_sha256: str | None = None) -> bool:
+        """Return True when the given (or latest) manuscript revision has been compiled."""
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            if latest is None:
+                return False
+            target_sha = latest.ir_sha256
+        stored = self.get_meta(_COMPILED_IR_META_KEY)
+        return bool(stored and stored == target_sha)
+
+    def load_compiled_deliverables(self, ir_sha256: str | None = None) -> dict[str, str]:
+        """Return resolved deliverable paths for the compiled revision, or ``{}`` if not compiled."""
+        if not self.is_compiled_for(ir_sha256):
+            return {}
+        raw = self.get_meta(_COMPILED_DELIVERABLES_META_KEY)
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        resolved: dict[str, str] = {}
+        for k, v in parsed.items():
+            if not isinstance(k, str) or not isinstance(v, str) or not v.strip():
+                continue
+            ref = v.strip()
+            candidate = Path(ref)
+            if candidate.is_absolute():
+                resolved[k] = ref
+            elif "/" not in ref and "\\" not in ref:
+                resolved[k] = str(self._db_path.parent / ref)
+            else:
+                resolved[k] = str(workspace_root() / ref)
+        return resolved
 
     def export_debug_snapshot(self) -> dict[str, Any]:
         """Return a pure JSON-serializable snapshot of all tables (unscrubbed; callers scrub)."""

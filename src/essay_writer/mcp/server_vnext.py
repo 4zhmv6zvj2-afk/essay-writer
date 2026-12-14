@@ -1011,6 +1011,7 @@ def _handle_project(
                 "writing_sheet_status": snapshot.writing_sheet_status,
                 "draft_approved_for_compile": snapshot.draft_approved_for_compile,
                 "draft_status": snapshot.draft_status,
+                "compiled_deliverables": dict(snapshot.compiled_deliverables),
             },
         )
 
@@ -1289,6 +1290,65 @@ def _parse_rubric_row(item: Mapping[str, Any]) -> RubricRow:
     return RubricRow.from_dict(normalized)
 
 
+def _extract_field_values_dict(
+    raw_values: Any, *, field_name: str = "field_values"
+) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if raw_values is None:
+        return out
+    if isinstance(raw_values, Mapping):
+        for raw_k, raw_v in raw_values.items():
+            if not isinstance(raw_k, str) or not raw_k.strip():
+                raise ValueError(f"{field_name} keys must be non-empty strings.")
+            if not isinstance(raw_v, str):
+                raise ValueError(f"{field_name}[{raw_k!r}] must be a string.")
+            out[raw_k.strip()] = raw_v.strip()
+        return out
+    if isinstance(raw_values, Sequence) and not isinstance(raw_values, (str, bytes)):
+        for idx, pair in enumerate(raw_values):
+            if isinstance(pair, (str, bytes)) or not isinstance(pair, Sequence) or len(pair) != 2:
+                raise ValueError(f"{field_name}[{idx}] must be a [key, value] string pair.")
+            if not isinstance(pair[0], str) or not pair[0].strip():
+                raise ValueError(f"{field_name}[{idx}][0] must be a non-empty string.")
+            if not isinstance(pair[1], str):
+                raise ValueError(f"{field_name}[{idx}][1] must be a string.")
+            out[pair[0].strip()] = pair[1].strip()
+        return out
+    raise ValueError(f"{field_name} must be an object mapping cover field names to strings.")
+
+
+def _normalize_cover_spec_dict(raw_cover_spec: Mapping[str, Any]) -> dict[str, Any]:
+    spec = dict(raw_cover_spec)
+    raw_req = spec.get("required_fields")
+    if isinstance(raw_req, Mapping):
+        req_keys: list[str] = []
+        extracted_values: dict[str, str] = {}
+        for raw_k, raw_v in raw_req.items():
+            if not isinstance(raw_k, str) or not raw_k.strip():
+                raise ValueError("cover_spec.required_fields keys must be non-empty strings.")
+            key_clean = raw_k.strip()
+            req_keys.append(key_clean)
+            if raw_v is None:
+                continue
+            if not isinstance(raw_v, str):
+                raise ValueError(
+                    f"cover_spec.required_fields[{key_clean!r}] must be a string value (or null)."
+                )
+            val_clean = raw_v.strip()
+            if val_clean:
+                extracted_values[key_clean] = val_clean
+        explicit_values = _extract_field_values_dict(
+            spec.get("field_values"), field_name="cover_spec.field_values"
+        )
+        merged_values = dict(extracted_values)
+        merged_values.update(explicit_values)
+        spec["required_fields"] = req_keys
+        spec["field_values"] = merged_values
+    elif "required_fields" not in spec:
+        spec["required_fields"] = []
+    return spec
+
+
 def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_contract = args.get("contract")
     if isinstance(raw_contract, Mapping):
@@ -1301,6 +1361,9 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
                 _parse_rubric_row(item).to_dict() if isinstance(item, Mapping) else item
                 for item in raw_nested_rubric
             ]
+        raw_nested_cover = normalized_contract.get("cover_spec")
+        if isinstance(raw_nested_cover, Mapping):
+            normalized_contract["cover_spec"] = _normalize_cover_spec_dict(raw_nested_cover)
         return AssignmentContract.from_dict(normalized_contract)
 
     question = _require_str(args, "question", "the assignment question or prompt")
@@ -1315,18 +1378,56 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         str(h).strip() for h in raw_headings if isinstance(h, str) and h.strip()
     )
 
-    raw_cover = args.get("cover_fields") or ()
-    cover_fields = tuple(str(f).strip() for f in raw_cover if isinstance(f, str) and f.strip())
-
-    raw_cover_values = args.get("cover_field_values") or args.get("field_values") or ()
-    cover_field_values: tuple[tuple[str, str], ...] = ()
-    if isinstance(raw_cover_values, Mapping):
-        cover_field_values = tuple(
-            sorted(
-                (str(k).strip(), str(v).strip())
-                for k, v in raw_cover_values.items()
-                if isinstance(k, str) and k.strip() and isinstance(v, str)
+    raw_cover_spec = args.get("cover_spec")
+    if isinstance(raw_cover_spec, Mapping):
+        normalized_cover = _normalize_cover_spec_dict(raw_cover_spec)
+        if "registration_required" not in normalized_cover and "registration_required" in args:
+            normalized_cover["registration_required"] = _coerce_bool(
+                args.get("registration_required"), default=False
             )
+        if "layout_justified" not in normalized_cover:
+            normalized_cover["layout_justified"] = _coerce_bool(
+                args.get("layout_justified"), default=False
+            )
+        if "anonymous_marking" not in normalized_cover and "anonymous_marking" in args:
+            normalized_cover["anonymous_marking"] = _coerce_bool(
+                args.get("anonymous_marking"), default=False
+            )
+        raw_top_values = args.get("cover_field_values") or args.get("field_values")
+        if raw_top_values is not None:
+            merged_fv = _extract_field_values_dict(
+                normalized_cover.get("field_values"), field_name="cover_spec.field_values"
+            )
+            merged_fv.update(
+                _extract_field_values_dict(raw_top_values, field_name="cover_field_values")
+            )
+            normalized_cover["field_values"] = merged_fv
+        cover_spec = CoverSpec.from_dict(normalized_cover)
+    else:
+        raw_cover = args.get("cover_fields")
+        extracted_cover_values: dict[str, str] = {}
+        if isinstance(raw_cover, Mapping):
+            coerced = _normalize_cover_spec_dict({"required_fields": raw_cover})
+            cover_fields = tuple(coerced["required_fields"])
+            extracted_cover_values = dict(coerced.get("field_values") or {})
+        else:
+            raw_cover_seq = raw_cover or ()
+            cover_fields = tuple(
+                str(f).strip() for f in raw_cover_seq if isinstance(f, str) and f.strip()
+            )
+
+        raw_cover_values = args.get("cover_field_values") or args.get("field_values")
+        if raw_cover_values is not None:
+            extracted_cover_values.update(
+                _extract_field_values_dict(raw_cover_values, field_name="cover_field_values")
+            )
+        cover_field_values = tuple(sorted(extracted_cover_values.items()))
+        cover_spec = CoverSpec(
+            required_fields=cover_fields,
+            registration_required=_coerce_bool(args.get("registration_required"), default=False),
+            layout_justified=_coerce_bool(args.get("layout_justified"), default=False),
+            anonymous_marking=_coerce_bool(args.get("anonymous_marking"), default=False),
+            field_values=cover_field_values,
         )
 
     raw_rubric = args.get("rubric_criteria") or ()
@@ -1359,13 +1460,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
             target_words=target_words,
             exclude_in_text_citations=exclude_cites,
         ),
-        cover_spec=CoverSpec(
-            required_fields=cover_fields,
-            registration_required=_coerce_bool(args.get("registration_required"), default=False),
-            layout_justified=_coerce_bool(args.get("layout_justified"), default=False),
-            anonymous_marking=_coerce_bool(args.get("anonymous_marking"), default=False),
-            field_values=cover_field_values,
-        ),
+        cover_spec=cover_spec,
         required_headings=required_headings,
         rubric_criteria=tuple(rubric_rows),
         gather_floor=gather_floor,
@@ -1591,15 +1686,45 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
 # ---------------------------------------------------------------------------
 
 
+def _normalize_evidence_record_dict(item: Mapping[str, Any]) -> dict[str, Any]:
+    rec = dict(item)
+    if "year" in rec:
+        raw_year = rec["year"]
+        if isinstance(raw_year, bool):
+            raise ValueError(
+                "Evidence record 'year' cannot be a boolean; provide a 4-digit year such as '2023'."
+            )
+        if isinstance(raw_year, int):
+            if not (1000 <= raw_year <= 2100):
+                raise ValueError(
+                    f"Evidence record 'year' must be a valid 4-digit publication year (1000-2100), got {raw_year}."
+                )
+            rec["year"] = str(raw_year)
+    if "key_findings" not in rec and "findings" in rec:
+        rec["key_findings"] = rec["findings"]
+    return rec
+
+
 def _build_evidence_from_args(args: Mapping[str, Any]) -> EvidenceCatalog:
     raw_ev = args.get("evidence")
     if isinstance(raw_ev, Mapping):
-        return EvidenceCatalog.from_dict(raw_ev)
+        normalized_ev = dict(raw_ev)
+        raw_nested_records = normalized_ev.get("records")
+        if isinstance(raw_nested_records, Sequence) and not isinstance(
+            raw_nested_records, (str, bytes)
+        ):
+            normalized_ev["records"] = [
+                _normalize_evidence_record_dict(item) if isinstance(item, Mapping) else item
+                for item in raw_nested_records
+            ]
+        return EvidenceCatalog.from_dict(normalized_ev)
     raw_records = args.get("records")
     if not isinstance(raw_records, Sequence) or isinstance(raw_records, (str, bytes)):
         raise ValueError("Please provide a list of verified source records.")
     records = tuple(
-        EvidenceRecord.from_dict(item) for item in raw_records if isinstance(item, Mapping)
+        EvidenceRecord.from_dict(_normalize_evidence_record_dict(item))
+        for item in raw_records
+        if isinstance(item, Mapping)
     )
     if not records:
         raise ValueError("At least one verified source record is required.")
@@ -2448,6 +2573,7 @@ def _handle_draft(
         wt_arg = word_target if isinstance(word_target, (int, str)) else None
         voice_hint = _optional_str(args, "voice_hint")
         db_override = _optional_db_path(args)
+        copy_to_documents = _coerce_bool(args.get("copy_to_documents"), default=True)
         created = create_writing_sheet_docx(
             seq_id,
             title=title_arg,
@@ -2455,6 +2581,7 @@ def _handle_draft(
             word_target=wt_arg,
             voice_hint=voice_hint,
             dest_dir=db_override.parent if db_override is not None else None,
+            copy_to_documents=copy_to_documents,
         )
         point_note = (
             f" Aim for about {rec_points} quick rough points." if rec_points is not None else ""
@@ -2874,8 +3001,15 @@ def _handle_compile(
             and verdict.ir_sha256 == manuscript.ir_sha256
         )
         student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
         ready = gate_report.passed and review_passed and student_approved
-        if ready:
+        if ready and compiled:
+            draft_status = "compiled"
+            summary = (
+                f"Your final Word essay ({gate_report.word_count} words) is already compiled "
+                "and ready to review and submit."
+            )
+        elif ready:
             draft_status = "approved_for_compile"
             summary = (
                 f"Your essay ({gate_report.word_count} words) passed all required checks, "
@@ -3335,6 +3469,133 @@ def _handle_system(
 # ---------------------------------------------------------------------------
 
 
+def _parse_review_craft_findings(raw_findings: Any) -> tuple[GateFinding, ...]:
+    if raw_findings is None:
+        return ()
+    if isinstance(raw_findings, (str, bytes)) or not isinstance(raw_findings, Sequence):
+        raise ValueError(
+            "craft_findings must be a list of finding objects or plain-English strings."
+        )
+    parsed: list[GateFinding] = []
+    for idx, item in enumerate(raw_findings):
+        if isinstance(item, str):
+            text = item.strip()
+            if not text:
+                continue
+            parsed.append(
+                GateFinding(
+                    code="review-craft",
+                    severity="advisory",
+                    gate_group="stylometry",
+                    message=text,
+                )
+            )
+            continue
+        if isinstance(item, Mapping):
+            normalized = dict(item)
+            if "message" not in normalized:
+                for alias in ("note", "finding", "text", "comment"):
+                    val = normalized.get(alias)
+                    if isinstance(val, str) and val.strip():
+                        normalized["message"] = val.strip()
+                        break
+            normalized.setdefault("code", "review-craft")
+            normalized.setdefault("severity", "advisory")
+            normalized.setdefault("gate_group", "stylometry")
+            parsed.append(GateFinding.from_dict(normalized))
+            continue
+        raise ValueError(
+            f"craft_findings[{idx}] must be a finding object or plain-English string, "
+            f"got {type(item).__name__}."
+        )
+    return tuple(parsed)
+
+
+def _parse_review_rubric_rows(
+    raw_rubric: Any,
+    *,
+    contract: AssignmentContract | None,
+) -> tuple[RubricRow, ...]:
+    if raw_rubric is None:
+        return ()
+    if isinstance(raw_rubric, (str, bytes)) or not isinstance(raw_rubric, Sequence):
+        raise ValueError("rubric_rows must be a list of rubric criterion objects.")
+    contract_by_criterion: dict[str, RubricRow] = (
+        {row.criterion.strip().casefold(): row for row in contract.rubric_criteria}
+        if contract is not None
+        else {}
+    )
+    parsed: list[RubricRow] = []
+    assessment_fields: tuple[tuple[str, str], ...] = (
+        ("band", "Band"),
+        ("score", "Score"),
+        ("status", "Status"),
+        ("evidence", "Evidence"),
+        ("feedback", "Feedback"),
+        ("assessment", "Assessment"),
+        ("comments", "Comments"),
+    )
+    for idx, item in enumerate(raw_rubric):
+        if not isinstance(item, Mapping):
+            raise ValueError(
+                f"rubric_rows[{idx}] must be an object with 'criterion', got {type(item).__name__}."
+            )
+        normalized = dict(item)
+        raw_criterion = normalized.get("criterion")
+        if not isinstance(raw_criterion, str) or not raw_criterion.strip():
+            raise ValueError(f"rubric_rows[{idx}] must include a non-empty 'criterion' string.")
+        matched_contract = contract_by_criterion.get(raw_criterion.strip().casefold())
+        if "weight_percent" not in normalized and "weight" not in normalized:
+            normalized["weight_percent"] = (
+                matched_contract.weight_percent if matched_contract is not None else 0.0
+            )
+        assessment_parts: list[str] = []
+        for field_key, label in assessment_fields:
+            raw_val = normalized.get(field_key)
+            if isinstance(raw_val, bool):
+                assessment_parts.append(f"{label}: {'yes' if raw_val else 'no'}")
+            elif isinstance(raw_val, (int, float)):
+                assessment_parts.append(f"{label}: {raw_val}")
+            elif isinstance(raw_val, str) and raw_val.strip():
+                assessment_parts.append(f"{label}: {raw_val.strip()}")
+        assessment_summary = " | ".join(assessment_parts)
+
+        base_desc = ""
+        for desc_key in ("top_band_description", "description", "details"):
+            val = normalized.get(desc_key)
+            if isinstance(val, str) and val.strip():
+                base_desc = val.strip()
+                break
+        if base_desc and assessment_summary:
+            normalized["top_band_description"] = f"{base_desc} [{assessment_summary}]"
+        elif assessment_summary:
+            normalized["top_band_description"] = assessment_summary
+        elif base_desc:
+            normalized["top_band_description"] = base_desc
+        elif matched_contract is not None:
+            normalized["top_band_description"] = matched_contract.top_band_description
+        else:
+            normalized["top_band_description"] = ""
+
+        parsed.append(_parse_rubric_row(normalized))
+    return tuple(parsed)
+
+
+def _parse_review_tickets(raw_tickets: Any) -> tuple[RevisionTicket, ...]:
+    if raw_tickets is None:
+        return ()
+    if isinstance(raw_tickets, (str, bytes)) or not isinstance(raw_tickets, Sequence):
+        raise ValueError("revision_tickets must be a list of revision ticket objects.")
+    parsed: list[RevisionTicket] = []
+    for idx, item in enumerate(raw_tickets):
+        if not isinstance(item, Mapping):
+            raise ValueError(
+                f"revision_tickets[{idx}] must be a revision ticket object, got {type(item).__name__}."
+            )
+        parsed.append(RevisionTicket.from_dict(item))
+    return tuple(parsed)
+
+
 def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
     action = _require_str(args, "action")
     seq_id = _require_str(args, "essay_id", "an essay ID")
@@ -3389,18 +3650,9 @@ def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             word_count_acknowledged=wc_ack_opt,
         )
 
-        raw_rubric = args.get("rubric_rows") or ()
-        rubric_rows = tuple(
-            _parse_rubric_row(item) for item in raw_rubric if isinstance(item, Mapping)
-        )
-        raw_findings = args.get("craft_findings") or ()
-        extra_findings = tuple(
-            GateFinding.from_dict(item) for item in raw_findings if isinstance(item, Mapping)
-        )
-        raw_tickets = args.get("revision_tickets") or ()
-        revision_tickets = tuple(
-            RevisionTicket.from_dict(item) for item in raw_tickets if isinstance(item, Mapping)
-        )
+        rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)
+        extra_findings = _parse_review_craft_findings(args.get("craft_findings"))
+        revision_tickets = _parse_review_tickets(args.get("revision_tickets"))
 
         verdict = build_review_verdict(
             ctx,
@@ -3507,6 +3759,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "writing_sheet_status": {"type": "string"},
                 "draft_approved_for_compile": {"type": "boolean"},
                 "draft_status": {"type": "string"},
+                "compiled_deliverables": {"type": "object"},
             }
         ),
     ),
@@ -3697,6 +3950,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "source_path": {"type": "string"},
                 "word_target": {"type": ["integer", "string"]},
                 "voice_hint": {"type": "string"},
+                "copy_to_documents": {"type": "boolean"},
                 "word_count_acknowledged": {"type": "boolean"},
                 "step": {"type": "string"},
                 "previewFingerprint": {"type": "string"},
@@ -3792,8 +4046,61 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "action": {"type": "string", "enum": ["inspect", "record_verdict"]},
                 "essay_id": {"type": "string"},
                 "passed": {"type": "boolean"},
-                "rubric_rows": {"type": "array"},
-                "craft_findings": {"type": "array"},
+                "rubric_rows": {
+                    "type": "array",
+                    "description": (
+                        "Rubric criterion evaluations. Accepts standard rubric rows "
+                        "(criterion, weight_percent, top_band_description) and/or reviewer "
+                        "assessment fields (band, status, evidence, feedback)."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion": {"type": "string"},
+                            "weight_percent": {"type": "number"},
+                            "weight": {"type": "number"},
+                            "top_band_description": {"type": "string"},
+                            "description": {"type": "string"},
+                            "details": {"type": "string"},
+                            "band": {"type": "string"},
+                            "status": {"type": "string"},
+                            "evidence": {"type": "string"},
+                            "feedback": {"type": "string"},
+                        },
+                        "required": ["criterion"],
+                        "additionalProperties": True,
+                    },
+                },
+                "craft_findings": {
+                    "type": "array",
+                    "description": (
+                        "Editorial and craft notes as plain-English strings or GateFinding objects "
+                        "({code, severity, gate_group, message, section_id, sentence_id, excerpt, remediation})."
+                    ),
+                    "items": {
+                        "type": ["string", "object"],
+                        "properties": {
+                            "code": {"type": "string"},
+                            "severity": {"type": "string", "enum": ["blocker", "advisory"]},
+                            "gate_group": {
+                                "type": "string",
+                                "enum": [
+                                    "citation",
+                                    "contract",
+                                    "preservation",
+                                    "stylometry",
+                                    "claim_graph",
+                                ],
+                            },
+                            "message": {"type": "string"},
+                            "section_id": {"type": ["string", "null"]},
+                            "sentence_id": {"type": ["string", "null"]},
+                            "excerpt": {"type": "string"},
+                            "remediation": {"type": "string"},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
                 "revision_tickets": {"type": "array"},
                 "word_count_acknowledged": {"type": "boolean"},
                 "db_path": {"type": "string"},

@@ -57,13 +57,14 @@ class WorkflowGateError(ValueError):
 
 
 class Phase(StrEnum):
-    """Canonical 5-phase workflow states for essay-writer vNext."""
+    """Canonical workflow states for essay-writer vNext."""
 
     INGEST_CONTRACT = "INGEST_CONTRACT"
     EVIDENCE_GRAPH = "EVIDENCE_GRAPH"
     MICRO_SHEET_AND_DRAFTING = "MICRO_SHEET_AND_DRAFTING"
     VERIFY_AND_REVISE = "VERIFY_AND_REVISE"
     COMPILE = "COMPILE"
+    COMPLETE = "COMPLETE"
 
 
 PHASE_ORDER: Final[tuple[Phase, ...]] = (
@@ -72,6 +73,7 @@ PHASE_ORDER: Final[tuple[Phase, ...]] = (
     Phase.MICRO_SHEET_AND_DRAFTING,
     Phase.VERIFY_AND_REVISE,
     Phase.COMPILE,
+    Phase.COMPLETE,
 )
 
 STUDENT_NOTE_INSTRUCTIONS: Final[str] = (
@@ -238,6 +240,7 @@ class ResumeSnapshot:
     writing_sheet_status: WritingSheetStatus = "pending"
     draft_approved_for_compile: bool = False
     draft_status: str = "no_draft"
+    compiled_deliverables: Mapping[str, str] = MappingProxyType({})
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -256,6 +259,7 @@ class ResumeSnapshot:
             "writing_sheet_status": self.writing_sheet_status,
             "draft_approved_for_compile": self.draft_approved_for_compile,
             "draft_status": self.draft_status,
+            "compiled_deliverables": dict(self.compiled_deliverables),
         }
 
 
@@ -466,6 +470,9 @@ def compute_phase(
     if not store.is_draft_approved_for_compile(manuscript.ir_sha256):
         return Phase.VERIFY_AND_REVISE
 
+    if store.is_compiled_for(manuscript.ir_sha256):
+        return Phase.COMPLETE
+
     return Phase.COMPILE
 
 
@@ -541,6 +548,9 @@ def _build_next_action_summary(
             )
         return prefix + "All draft sections are saved and checks pass. Run independent review next."
 
+    if current_phase is Phase.COMPLETE:
+        return prefix + "Your final Word essay is compiled and ready to review and submit."
+
     return (
         prefix
         + "Independent review passed and you approved the draft. Compile the final Word documents when ready."
@@ -553,11 +563,14 @@ def _derive_draft_status(
     remaining_ids: Sequence[str],
     review_passed: bool,
     draft_approved_for_compile: bool,
+    compiled: bool = False,
 ) -> str:
     if not drafted_ids:
         return "no_draft"
     if remaining_ids:
         return "draft_in_progress"
+    if compiled and review_passed and draft_approved_for_compile:
+        return "compiled"
     if review_passed and draft_approved_for_compile:
         return "approved_for_compile"
     if review_passed:
@@ -596,6 +609,12 @@ def resume_status(
     )
     draft_approved = (
         store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
+    )
+    compiled = store.is_compiled_for(latest_ir) if latest_ir is not None else False
+    compiled_deliverables = (
+        MappingProxyType(store.load_compiled_deliverables(latest_ir))
+        if compiled and latest_ir is not None
+        else MappingProxyType({})
     )
 
     effective_wc_ack = (
@@ -641,6 +660,7 @@ def resume_status(
         remaining_ids=remaining_ids,
         review_passed=review_passed,
         draft_approved_for_compile=draft_approved,
+        compiled=compiled and current_phase is Phase.COMPLETE,
     )
     summary = _build_next_action_summary(
         current_phase=current_phase,
@@ -674,6 +694,7 @@ def resume_status(
         writing_sheet_status=writing_sheet_status,
         draft_approved_for_compile=draft_approved,
         draft_status=draft_status,
+        compiled_deliverables=compiled_deliverables,
     )
 
 
