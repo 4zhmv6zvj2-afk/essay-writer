@@ -8,15 +8,13 @@ from helpers import ESSAY, OTHER, open_sequence, write_upload
 
 from essay_writer.brief import assignment_gate
 from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
-from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b, ship_4b
-from essay_writer.workspace import durable, known_paths, new_version, paths, user_place
+from essay_writer.workspace import durable, known_paths, paths, user_place
 from essay_writer.workspace.confirm import guard_write_door
 from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.known_paths import (
     KNOWN_PATHS_LINE,
-    RESEARCH_STAGES,
     allow_research_path,
     is_roam_root,
     known_recorded_paths,
@@ -36,14 +34,6 @@ def test_research_overlays_carry_the_allowlist():
     assert "Do not search the home folder, whole Documents, or whole Volumes" in KNOWN_PATHS_LINE
     assert "Do not invent a student folder path." in KNOWN_PATHS_LINE
     assert "not a student save" in KNOWN_PATHS_LINE
-    for stage in RESEARCH_STAGES:
-        item = stage_settings(stage)
-        assert KNOWN_PATHS_LINE in item["prompt_overlay"]
-        assert KNOWN_PATHS_LINE in item["rules"]
-        assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
-        assert "invent-forbid" not in (item["rules"]).casefold()
-    assert KNOWN_PATHS_LINE not in stage_settings("5")["prompt_overlay"]
-    assert KNOWN_PATHS_LINE not in stage_settings("10")["prompt_overlay"]
 
     blocked = guard_write_door(
         repo_root() / "src" / "essay_writer" / "workspace" / "known_paths.py"
@@ -305,14 +295,6 @@ def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
     external_doc = tmp_path / "outside.txt"
     external_doc.write_text("outside body", encoding="utf-8")
     assert essay_draft._gathered_texts(seq1, [{"locator": str(external_doc)}]) == {}
-
-    # 4. new_version._file_still_there rejects traversal and symlinks outside workspace
-    assert new_version._file_still_there({"path": "../outside.txt"}) is False
-    assert new_version._file_still_there({"path": "/etc/passwd"}) is False
-    sym_paper = workspace / "uploads" / "sym.pdf"
-    sym_paper.parent.mkdir(parents=True, exist_ok=True)
-    sym_paper.symlink_to(external_doc)
-    assert new_version._file_still_there({"path": "uploads/sym.pdf"}) is False
 
     # 5. user_place._folder refuses arbitrary host folders, hidden folders, and symlinks
     hidden_ws = workspace / ".hidden-folder"

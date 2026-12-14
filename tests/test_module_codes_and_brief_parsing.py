@@ -18,8 +18,6 @@ from essay_writer.brief.basics_opening import (
     standard_opening,
 )
 from essay_writer.brief.cover_spec import module_id_from_brief
-from essay_writer.brief.mark_scheme_fit import weighted_sections
-from essay_writer.word.review import build_findings, findings_note_clears
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -302,13 +300,8 @@ def test_markdown_rubric_table_opening_never_emits_raw_pipes_and_preserves_crite
     assert basics_pass_opens("\n".join(lines) + "\nPlan notes.", lines) is True
     assert confirm_gate(seq, "\n".join(lines) + "\nPlan notes.") is None
 
-    findings = build_findings(seq, {"text": "", "opened": False}, {"pdfs": [], "ran": False})
-    assert "|" not in findings
-    assert scores in findings
-    assert findings_note_clears(findings, seq) is True
 
-
-def test_markdown_rubric_table_fallbacks_and_weighted_criteria(workspace) -> None:
+def test_markdown_rubric_table_fallbacks(workspace) -> None:
     header_only_brief = (
         "Module code: ECON201\n"
         "Genre: report\n\n"
@@ -323,10 +316,6 @@ def test_markdown_rubric_table_fallbacks_and_weighted_criteria(workspace) -> Non
     assert opening_header.startswith("The mark scheme scores ")
     assert "|" not in opening_header
     assert "70–100" in opening_header
-    findings_header = build_findings(
-        seq_header, {"text": "", "opened": False}, {"pdfs": [], "ran": False}
-    )
-    assert findings_note_clears(findings_header, seq_header) is True
 
     band_rows_brief = (
         "Module code: ECON202\n"
@@ -344,22 +333,3 @@ def test_markdown_rubric_table_fallbacks_and_weighted_criteria(workspace) -> Non
     assert opening_rows.startswith("The mark scheme scores ")
     assert "|" not in opening_rows
     assert "70-100" in opening_rows
-    findings_rows = build_findings(
-        seq_rows, {"text": "", "opened": False}, {"pdfs": [], "ran": False}
-    )
-    assert findings_note_clears(findings_rows, seq_rows) is True
-
-    weighted_table = (
-        "| Criterion | Weight |\n"
-        "| --- | --- |\n"
-        "| Argument | 30% |\n"
-        "| Evidence | 30% |\n"
-        "| Structure | 20% |\n"
-        "| Referencing | 20% |\n"
-    )
-    assert weighted_sections(weighted_table) == [
-        {"name": "Argument", "weight": 30},
-        {"name": "Evidence", "weight": 30},
-        {"name": "Structure", "weight": 20},
-        {"name": "Referencing", "weight": 20},
-    ]

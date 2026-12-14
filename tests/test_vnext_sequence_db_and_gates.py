@@ -38,7 +38,7 @@ from essay_writer.store.sequence_db import (
     is_legacy_readonly_folder,
     sequence_db_path,
 )
-from essay_writer.word.word import _finalize_word_save
+from essay_writer.word.render import render_word
 from essay_writer.word.writing_sheet import (
     extract_student_seed_notes,
     recommended_point_count,
@@ -770,38 +770,25 @@ def test_writing_sheet_recommended_point_count_and_seed_note_extraction() -> Non
 def test_word_finalize_save_does_not_dual_write_to_sequence_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import importlib.util
+
     root = _setup_workspace(tmp_path, monkeypatch)
     seq_id, folder = _make_sequence_folder(root)
-    output_dir = folder / "output"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    docx_path = output_dir / f"{seq_id}.docx"
-    docx_path.write_bytes(b"PK\x03\x04placeholder")
+    assert importlib.util.find_spec("essay_writer.word.word") is None
 
     pack = {
-        "title": "Congestion Pricing Legacy Save Test",
+        "title": "Congestion Pricing Pure Render Test",
         "sections": [
             {
                 "heading": "Introduction",
-                "body": "Peak traffic dropped after congestion pricing started [@S1].",
+                "paragraphs": ["Peak traffic dropped after congestion pricing started."],
             }
         ],
     }
-    report = {"files": {}}
-    body: dict[str, object] = {}
-    res = _finalize_word_save(
-        seq_id,
-        pack,
-        report,
-        stage="10",
-        identity="pack-digest-1",
-        target=docx_path,
-        digest="draft-digest-1",
-        payload={"essay_id": seq_id, "pack": pack, "format": "docx"},
-        body=body,
-    )
-    assert res["ok"] is True
+    docx_bytes = render_word(pack, [], {})
+    assert docx_bytes.startswith(b"PK\x03\x04")
 
-    # Single-database cutover: legacy Word save stays isolated and never writes sequence.db.
+    # Pure Word rendering never writes or mutates sequence.db on disk.
     store = SequenceStore.open_readonly(seq_id)
     assert not store.exists()
     assert not (folder / SEQUENCE_DB_NAME).exists()

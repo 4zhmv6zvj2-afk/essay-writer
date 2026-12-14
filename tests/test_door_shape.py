@@ -1,6 +1,6 @@
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.diagnostics.health import essay_health
+from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 from essay_writer.research.research import essay_research_full, essay_research_summary
 
 

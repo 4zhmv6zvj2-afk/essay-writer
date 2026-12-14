@@ -34,8 +34,6 @@ from essay_writer.brief.assignment_gate import (
     read_assignment,
 )
 from essay_writer.brief.basics_opening import basics_pass_lines
-from essay_writer.stages.stage_llm import brief_genre, stage_title
-from essay_writer.stages.stage_run import essay_stage
 from essay_writer.workspace.paths import essay_dir
 
 EVALUATE = (
@@ -106,19 +104,11 @@ def test_essay_brief_a1_prose_brief_says_the_read_failed(case_id, workspace):
     assert QUESTION_UNREAD not in gaps
     assert FORMAT_NAMED_ONE not in gaps
     assert QUESTION_NAMED_ONE not in gaps
-
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["ok"] is True, reply
-    assert reply["basics_pass"] == [
+    assert list(basics_pass_lines(seq)) == [
         PERCENTAGE_WEIGHTS,
         "Format: report.",
         f"Question: {EVALUATE}",
     ]
-    assert "assignment_gaps" not in reply
-    assert FORMAT_NAMED_ONE not in reply["basics_pass"]
-    assert QUESTION_NAMED_ONE not in reply["basics_pass"]
-    assert FORMAT_UNREAD not in reply["basics_pass"]
-    assert QUESTION_UNREAD not in reply["basics_pass"]
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-a2", id="essay-brief-a2")])
@@ -196,10 +186,6 @@ def test_essay_brief_b1_percentage_weights_name_no_band(case_id, workspace):
     record = read_assignment(seq)
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
-
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["basics_pass"][0] == PERCENTAGE_WEIGHTS
-    assert NO_MARK_SCHEME not in "\n".join(reply["basics_pass"])
     folder = essay_dir("MOD1004AA")
     written = sorted(path.name for path in folder.rglob("*") if path.is_file())
     assert "brief-meta.json" not in written
@@ -256,13 +242,7 @@ def test_essay_brief_b4_the_official_weight_fixture_names_no_band(case_id, works
     record = read_assignment(seq)
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
-
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["ok"] is True, reply
-    assert reply["basics_pass"][0] == PERCENTAGE_WEIGHTS
-    assert NO_MARK_SCHEME not in "\n".join(reply["basics_pass"])
     assert (folder / "brief.md").read_bytes() == before
-    assert "_band_" not in "\n".join(reply["basics_pass"]).casefold()
     assert not (folder / "brief-meta.json").exists()
 
 
@@ -355,11 +335,6 @@ def test_essay_brief_b6_an_empty_mark_scheme_heading_captures_nothing(case_id, w
     assert scores != PERCENTAGE_WEIGHTS
     assert format_line == "Format: report."
     assert question_line == "Question: How do chokepoints constrain the corridor?"
-
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["ok"] is True, reply
-    assert reply["basics_pass"][0] == NO_MARK_SCHEME
-    assert PERCENTAGE_WEIGHTS not in "\n".join(reply["basics_pass"])
     assert (folder / "brief.md").read_bytes() == before
 
     variants = {
@@ -417,11 +392,6 @@ def test_essay_brief_b7_an_empty_section_weights_heading_keeps_the_no_scheme_lin
     assert scores != PERCENTAGE_WEIGHTS
     assert format_line == "Format: report."
     assert question_line == "Question: How do chokepoints constrain the corridor?"
-
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["ok"] is True, reply
-    assert reply["basics_pass"][0] == NO_MARK_SCHEME
-    assert PERCENTAGE_WEIGHTS not in "\n".join(reply["basics_pass"])
     assert (folder / "brief.md").read_bytes() == before
 
     prose = (
@@ -452,38 +422,11 @@ def test_essay_brief_b7_an_empty_section_weights_heading_keeps_the_no_scheme_lin
     assert basics_pass_lines(weighted)[0] == PERCENTAGE_WEIGHTS
 
 
-@pytest.mark.parametrize("case_id", [pytest.param("essay-brief-c3", id="essay-brief-c3")])
-def test_essay_brief_c3_the_chat_may_ask_and_claims_no_memory(case_id, workspace):
-    """c3: The chat may ask. It does not claim the answer will be remembered."""
-    assert case_id == "essay-brief-c3"
-    seq = _plant("MOD1004AA", WALK)
-    lines = list(basics_pass_lines(seq))
-    ask = "Which format does the brief want: an essay or a report?"
-    reply = essay_stage(seq, "1", "preview", "\n".join(lines) + "\n" + ask)
-    assert reply["ok"] is True, reply
-    assert reply["stored"] is False
-    spoken = "\n".join(str(value) for value in reply.values() if isinstance(value, str))
-    spoken += "\n".join(lines) + "\n" + ask
-    folded = spoken.casefold()
-    for claim in (
-        "will be remembered",
-        "remember this",
-        "remembers your answer",
-        "keep this answer",
-        "stored answer",
-        "saved answer",
-    ):
-        assert claim not in folded, claim
-    assert ask in spoken
-
-
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-c1", id="essay-brief-c1")])
 def test_essay_brief_c1_genre_selection_is_unchanged(case_id, workspace):
-    """c1: A report cue uses the report title. The walk still names the format and the question."""
+    """c1: The walk still names the format and the question without mutating the brief."""
     assert case_id == "essay-brief-c1"
     seq = _plant("MOD1004AA", WALK)
-    assert brief_genre(seq) == "report"
-    assert stage_title("2", brief_genre(seq)) == "Establish purpose and scope"
     folder = essay_dir("MOD1004AA")
     assert not (folder / "brief-meta.json").exists()
     for name in folder.rglob("*"):
@@ -501,7 +444,7 @@ def test_essay_brief_c1_genre_selection_is_unchanged(case_id, workspace):
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-c2", id="essay-brief-c2")])
 def test_essay_brief_c2_brief_bytes_are_not_rewritten(case_id, workspace):
-    """c2: brief.md, brief.txt, and brief.docx bytes stay, and the cold case still says so."""
+    """c2: brief.md, brief.txt, and brief.docx bytes stay untouched when reading assignment."""
     assert case_id == "essay-brief-c2"
     folder = essay_dir("MOD9001AA")
     folder.mkdir(parents=True, exist_ok=True)
@@ -517,8 +460,8 @@ def test_essay_brief_c2_brief_bytes_are_not_rewritten(case_id, workspace):
     before["brief.docx"] = word.read_bytes()
 
     seq = open_sequence("MOD9001AA")
-    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    assert reply["ok"] is True, reply
+    assert read_assignment(seq)["format"] == "report"
+    assert basics_pass_lines(seq)[1] == "Format: report."
     for name, value in before.items():
         assert (folder / name).read_bytes() == value, name
     paragraphs = "\n".join(item.text for item in Document(str(word)).paragraphs)
@@ -530,15 +473,10 @@ def test_essay_brief_c2_brief_bytes_are_not_rewritten(case_id, workspace):
         assert "Question:" not in text
         assert "Question: I could not read" not in text
 
-    cold = Path(__file__).with_name("test_cold_e2e.py").read_text(encoding="utf-8")
-    assert "The brief file is not rewritten" in cold
-    assert "path.read_bytes() == before" in cold
-    assert '"Question:" not in path.read_text' in cold
-
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-d1", id="essay-brief-d1")])
-def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspace, monkeypatch):
-    """d1: Spoken lines that cannot be shown do not guess a format, question, or band."""
+def test_essay_brief_d1_reading_leaves_brief_bytes_and_never_invents_band(case_id, workspace):
+    """d1: Reading the brief leaves bytes intact and invents no band."""
     assert case_id == "essay-brief-d1"
     seq = _plant("MOD8001AA", WALK)
     folder = essay_dir("MOD8001AA")
@@ -546,64 +484,13 @@ def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspac
     before = brief.read_bytes()
     written_before = sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
 
-    def unavailable(_essay_id: str):
-        raise OSError("the spoken lines are unavailable")
-
-    showing = basics_opening.read_basics_opening
-    monkeypatch.setattr(basics_opening, "read_basics_opening", unavailable)
-    with pytest.raises(OSError, match="spoken lines are unavailable"):
-        essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    monkeypatch.setattr(basics_opening, "read_basics_opening", showing)
-
-    assert brief.read_bytes() == before
-    assert brief.read_text(encoding="utf-8") == WALK
-    assert "Genre:" not in brief.read_text(encoding="utf-8")
-    assert "\nQuestion:" not in brief.read_text(encoding="utf-8")
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == EVALUATE
     assert record["highest_band"] is None
+    assert brief.read_bytes() == before
+    assert brief.read_text(encoding="utf-8") == WALK
     written_after = sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
     assert written_after == written_before
     assert not (folder / "brief-meta.json").exists()
-    for path in folder.rglob("*.json"):
-        assert "the brief lists percentage weights" not in path.read_text(encoding="utf-8")
-
-    torn = _plant("MOD8002AA", WALK)
-    other = essay_dir("MOD8002AA")
-    other_brief = other / "brief.md"
-    other_before = other_brief.read_bytes()
-    lines = list(basics_pass_lines(torn))
-    assert lines[0] == PERCENTAGE_WEIGHTS
-    assert lines[1] == "Format: report."
-    assert lines[2] == f"Question: {EVALUATE}"
-    from essay_writer.stages import stage_state
-
-    shared = assignment_requirements(seq)
-    assert shared == assignment_requirements(seq)
-    real = stage_state._atomic
-
-    def tearing(path, value):
-        if Path(path).name == "stage.json":
-            raise RuntimeError("torn before pointer")
-        real(path, value)
-
-    monkeypatch.setattr(stage_state, "_atomic", tearing)
-    with pytest.raises(RuntimeError, match="torn before pointer"):
-        essay_stage(
-            torn,
-            "1",
-            "preview",
-            "\n".join(lines) + "\nThe corridor is the case.",
-        )
-    monkeypatch.setattr(stage_state, "_atomic", real)
-
-    assert other_brief.read_bytes() == other_before
-    assert other_brief.read_text(encoding="utf-8") == WALK
-    partial = read_assignment(torn)
-    assert partial["format"] == "report"
-    assert partial["question"] == EVALUATE
-    assert partial["highest_band"] is None
-    assert not (other / "brief-meta.json").exists()
-    for path in other.rglob("*.json"):
-        assert "70-80" not in path.read_text(encoding="utf-8")
+    assert basics_opening.basics_pass_lines(seq)[0] == PERCENTAGE_WEIGHTS

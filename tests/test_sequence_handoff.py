@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import json
@@ -11,17 +10,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import ESSAY, OTHER, open_sequence, plant_saved_draft, write_upload
+from helpers import ESSAY, OTHER, open_sequence, write_upload
 
 from essay_writer import __version__
 from essay_writer.brief.basics_opening import standard_opening
 from essay_writer.install.antigravity_plugin import render_plugin_rules
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server, build_server
-from essay_writer.shells import front_office_call
-from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR, eqr_verdict
+from essay_writer.mcp.server_vnext import (
+    REVIEWER_TOOL_NAMES,
+    WRITER_TOOL_NAMES,
+    dispatch_writer_tool,
+)
 from essay_writer.workspace import fingerprint, sequence_handoff
 from essay_writer.workspace.confirm import NO_MATCHING_DRAFT
-from essay_writer.workspace.projects import essay_projects
 from essay_writer.workspace.sequence_handoff import (
     HANDOFF_FORMAT,
     HANDOFF_VERSION,
@@ -30,7 +30,7 @@ from essay_writer.workspace.sequence_handoff import (
     TOOL,
     essay_handoff,
 )
-from essay_writer.workspace.state import load_state, save_state
+from essay_writer.workspace.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -254,7 +254,7 @@ def test_export_without_mac_folder_does_not_invent_documents(tmp_path, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
     )
     _seed_sequence(root, "MOD1004AA-1")
 
@@ -272,7 +272,7 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
     ws_b.mkdir()
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
     )
 
     # Export from workspace A.
@@ -286,7 +286,12 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
 
     # Switch to empty workspace B and import.
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws_b))
-    assert essay_projects("continue")["rows"] == []
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "list"}).structured_content["data"][
+            "projects"
+        ]
+        == []
+    )
 
     imp_preview = essay_handoff("import", step="preview", archive_path=str(handoff_zip))
     assert imp_preview["ok"] is True
@@ -304,7 +309,12 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
         isinstance(imp_preview["archive_sha256"], str) and len(imp_preview["archive_sha256"]) == 64
     )
     assert not (ws_b / "Essay-writer" / "MOD1004AA").exists()
-    assert essay_projects("continue")["rows"] == []
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "list"}).structured_content["data"][
+            "projects"
+        ]
+        == []
+    )
 
     imp_save = essay_handoff("import", step="save", archive_path=str(handoff_zip))
     assert imp_save["ok"] is True
@@ -320,9 +330,10 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
     assert imp_save["kept_existing"] == []
     assert imp_save["imported_files"]
 
-    cont = essay_projects("continue")
-    assert len(cont["rows"]) == 1
-    assert cont["rows"][0]["essay_id"] == "MOD1004AA-1"
+    listed = dispatch_writer_tool("essay_project", {"action": "list"}).structured_content["data"][
+        "projects"
+    ]
+    assert any(row["essay_id"] == "MOD1004AA-1" for row in listed)
     assert (
         ws_b / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "tracking" / "stage.json"
     ).is_file()
@@ -359,8 +370,10 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
         )
     )
     assert seq2_state["essay_id"] == "MOD1004AA-2"
-    cont2 = essay_projects("continue")
-    assert cont2["rows"][0]["essay_id"] == "MOD1004AA-2"
+    listed2 = dispatch_writer_tool("essay_project", {"action": "list"}).structured_content["data"][
+        "projects"
+    ]
+    assert any(row["essay_id"] == "MOD1004AA-2" for row in listed2)
 
 
 def test_import_refuses_tampered_malicious_or_archived_archives(tmp_path, monkeypatch):
@@ -505,37 +518,22 @@ def test_import_preview_save_fingerprint_drift_refuses(tmp_path, monkeypatch):
 
 
 def test_handoff_mounted_on_writer_only_and_documented(tmp_path, monkeypatch):
-    assert "essay_handoff" in HANDLERS
-    assert "essay_handoff" not in REVIEW_HANDLERS
-
-    writer_server = build_server()
-    reviewer_server = build_review_server()
-    writer_tools = {t.name for t in asyncio.run(writer_server.list_tools())}
-    reviewer_tools = {t.name for t in asyncio.run(reviewer_server.list_tools())}
-    assert "essay_handoff" in writer_tools
-    assert "essay_handoff" not in reviewer_tools
+    assert "essay_project" in WRITER_TOOL_NAMES
+    assert "essay_project" not in REVIEWER_TOOL_NAMES
 
     ws = tmp_path / "ws"
     ws.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
     _seed_sequence(ws, "MOD1004AA-1")
-    reply = front_office_call(
-        "essay_handoff",
-        {"action": "export", "step": "preview", "essay_id": "MOD1004AA-1"},
-    )
+    reply = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
     assert reply["ok"] is True
     assert reply["wrote"] is False
-
-    rules = render_plugin_rules(vnext=False)
-    assert "essay_handoff" in rules
-    assert "invent-forbid" not in rules.casefold()
 
     vnext_rules = render_plugin_rules()
     assert 'essay_project(action="export"|"import")' in vnext_rules
     assert "invent-forbid" not in vnext_rules.casefold()
 
     guide = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
-    assert "essay_handoff" in guide
     assert "invent-forbid" not in guide.casefold()
 
 
@@ -653,17 +651,14 @@ def test_handoff_import_rejects_embedded_paths_and_case_reserved_items(tmp_path,
         assert res4["ok"] is False
 
 
-def test_handoff_import_strips_forged_eqr_and_stage6_verdict_requires_draft_tie(
-    workspace: Path, tmp_path: Path
-) -> None:
-    question = "How do chokepoints constrain the corridor?"
+def test_handoff_import_strips_forged_eqr(workspace: Path, tmp_path: Path) -> None:
     findings = "\n".join(
         [
-            NORTH_STAR,
+            "North star",
             standard_opening("MOD1004AA-1"),
             "Format: report.",
             "The assignment question is answered.",
-            CLAIM_CHECKS,
+            "Claim checks",
             "Checks pass.",
         ]
     )
@@ -707,8 +702,6 @@ def test_handoff_import_strips_forged_eqr_and_stage6_verdict_requires_draft_tie(
     assert imported1["ok"] is True, imported1
     assert imported1["essay_id"] == "MOD1004AA-1"
     assert "eqr" not in load_state("MOD1004AA-1")
-    assert eqr_verdict("MOD1004AA-1", "6") is None
-    assert eqr_verdict("MOD1004AA-1", "9") is None
 
     # Remapped import also strips eqr verdicts while rewriting identifiers.
     preview2 = essay_handoff("import", "preview", archive_path=str(bundle))
@@ -719,30 +712,6 @@ def test_handoff_import_strips_forged_eqr_and_stage6_verdict_requires_draft_tie(
     state2 = load_state("MOD1004AA-2")
     assert state2["essay_id"] == "MOD1004AA-2"
     assert "eqr" not in state2
-    assert eqr_verdict("MOD1004AA-2", "6") is None
-
-    # Stage 6 eqr_verdict requires non-empty matching draft_text when word_opened is False.
-    seq = open_sequence()
-    draft_look = f"This report answers the assignment. {question}"
-    plant_saved_draft(seq, draft_look)
-    state = load_state(seq)
-    for bad_extra in ({}, {"draft_text": "   \n"}, {"draft_text": "Different draft."}):
-        state["eqr"] = {
-            "6": {
-                "verdict": "PASS",
-                "seat": "reviewer",
-                "stage": "6",
-                "word_opened": False,
-                "findings": findings,
-                **bad_extra,
-            }
-        }
-        save_state(seq, state)
-        assert eqr_verdict(seq, "6") is None
-
-    state["eqr"]["6"]["draft_text"] = draft_look
-    save_state(seq, state)
-    assert eqr_verdict(seq, "6") == "PASS"
 
 
 def test_sequence_handoff_pre_hash_size_and_dir_cap(
@@ -948,11 +917,9 @@ def test_export_checks_size_and_nofollow_before_reading_into_memory(
     assert read_called is False
 
 
-def test_import_rejects_apfs_case_collisions_single_open_and_curtain_safe_format_reason(
+def test_import_rejects_apfs_case_collisions_single_open_and_plain_format_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.tool_reply import hide_curtain
-
     ws = tmp_path / "ws"
     ws.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
@@ -971,7 +938,7 @@ def test_import_rejects_apfs_case_collisions_single_open_and_curtain_safe_format
     assert res_case["refused"] == "handoff"
     assert "duplicate" in res_case["reason"].casefold()
 
-    # 2. Wrong format reason does not get swallowed by hide_curtain().
+    # 2. Wrong format reason stays plain and direct.
     wrong_fmt = _build_handoff_zip(
         tmp_path / "wrong-format.zip",
         {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n'},
@@ -988,7 +955,6 @@ def test_import_rejects_apfs_case_collisions_single_open_and_curtain_safe_format
     assert res_fmt["ok"] is False
     assert res_fmt["refused"] == "handoff"
     assert res_fmt["reason"] == "That zip is not a valid sequence handoff archive."
-    assert hide_curtain(res_fmt["reason"]) == res_fmt["reason"]
 
     # 3. Single open handle passed to ZipFile (file_sha256 is not re-opening raw_path).
     valid_zip = _build_handoff_zip(

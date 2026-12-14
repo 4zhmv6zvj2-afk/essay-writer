@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 
+from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
+from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.engine.gates import run_unified_gates
 from essay_writer.research import resolvers, search
 from essay_writer.research.saved_sources import _present_entry
 from essay_writer.research.sources import is_retracted_source
-from essay_writer.word.draft_record import check_record_citations
-from essay_writer.word.gates import evaluate_gates
-from essay_writer.word.validate import inspect_pack
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 
 
 def test_openalex_search_marks_retracted_and_excludes_from_downloads_and_abstracts(
@@ -200,46 +200,46 @@ def test_strict_hard_refusal_across_citations_gates_validate_render_and_saved_so
         ],
     }
 
-    # 1. check_record_citations refuses retracted citation
-    cite_report = check_record_citations(draft, [retracted_source])
-    assert cite_report["ok"] is False
-    assert any(issue["code"] == "retracted-source" for issue in cite_report["issues"])
-
-    # 2. evaluate_gates fails Gate 7 (citations) and Gate 9 (references)
-    gate_report = evaluate_gates(
-        "MOD1004AA-1",
-        pack={
-            "title": "Coastal adaptation",
-            "sections": [{"heading": "Introduction", "paragraphs": ["Policy shifted [@S1]."]}],
-            "sources": [retracted_source],
-        },
+    # 1. Unified vNext gates add a retracted-source blocker
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title=retracted_source["title"],
+                authors=(retracted_source["author"],),
+                year=retracted_source["year"],
+                doi=retracted_source["doi"],
+                retracted=True,
+                file_sha256="a" * 64,
+            ),
+        )
     )
-    assert gate_report["ok"] is False
-    gates_by_name = {item["name"]: item for item in gate_report["gates"]}
-    assert gates_by_name["citations"]["passed"] is False
-    assert "retracted" in gates_by_name["citations"]["reason"].casefold()
-    assert gates_by_name["references"]["passed"] is False
-    assert "retracted" in gates_by_name["references"]["reason"].casefold()
-
-    # 3. inspect_pack adds a retracted-source blocker
-    pack_report = inspect_pack(
-        "MOD1004AA-1",
-        {
-            "essay_id": "MOD1004AA-1",
-            "format": "docx",
-            "referencing": "harvard",
-            "title": "Coastal adaptation",
-            "sections": [{"heading": "Introduction", "body": "Policy shifted [@S1]."}],
-            "sources": [retracted_source],
-        },
+    section = parse_section_markdown(
+        section_id="sec-1",
+        heading="Introduction",
+        body_markdown="Policy shifted [@S1].",
+        heading_locked=False,
     )
-    assert any(blocker["code"] == "retracted-source" for blocker in pack_report["blockers"])
+    ir = ManuscriptIR(
+        sequence_id="MOD1004AA-1",
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Coastal adaptation",
+        sections=(section,),
+    )
+    gate_report = run_unified_gates(ir, evidence=catalog)
+    assert gate_report.passed is False
+    assert any(
+        b.code == "citation-retracted-source" and "retracted" in b.message.casefold()
+        for b in gate_report.blockers
+    )
 
-    # 4. render_word refuses to build a .docx citing a retracted source
+    # 2. render_word refuses to build a .docx citing a retracted source
     with pytest.raises(ValueError, match="retracted"):
         render_word(draft, [retracted_source], {"module": "MOD1004AA"})
 
-    # 5. saved_sources marks retracted entries unusable
+    # 3. saved_sources marks retracted entries unusable
     presented = _present_entry("MOD1004AA-1", dict(retracted_source))
     assert presented["usable"] is False
     assert presented["retracted"] is True

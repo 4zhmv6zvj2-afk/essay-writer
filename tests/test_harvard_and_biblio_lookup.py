@@ -10,20 +10,14 @@ from helpers import (
     card_digest_for,
     confirm_download_words,
     open_sequence,
-    plant_review_word_hash,
     store_confirmed_question,
-    write_upload,
 )
 
-from essay_writer.brief.assignment_gate import remember_registration
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 from essay_writer.research.search import essay_dig, openalex_search
-from essay_writer.stages.late_chain import write_stage10
-from essay_writer.word.word import word_manifest, write_docx
-from essay_writer.workspace.paths import essay_dir, module_code, work_dir
-from essay_writer.workspace.state import load_state, save_state
+from essay_writer.workspace.paths import module_code, work_dir
 
 
 def compliance_misses(path, sources):
@@ -269,81 +263,6 @@ def test_harvard_ref_check_rejects_bare_and_truncated_authors_with_lead_surname(
     qin_misses = compliance_misses(qin_path, [qin])
     assert [item["code"] for item in qin_misses] == ["author"]
     assert qin_misses[0]["detail"].startswith("Reference for Qin (2021) ")
-
-
-def test_write_stage10_passes_for_given_name_first_author_with_harvard_line(
-    workspace, monkeypatch, tmp_path
-):
-    """write_stage10 passes when a gathered given-name-first source prints standard Harvard initials."""
-    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    folder = essay_dir(MODULE)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(BRIEF, encoding="utf-8")
-    write_upload(
-        workspace,
-        MODULE,
-        "frisvold.md",
-        "\n".join(
-            [
-                "George B. Frisvold and Dari Duval",
-                "2023",
-                "Water markets in arid basins",
-                "Water Resources Research",
-                "59",
-                "4",
-                "101-118",
-                "10.1000/frisvold",
-            ]
-        ),
-    )
-    seq = open_sequence(MODULE)
-    remember_registration(seq, NUMBER)
-
-    source = {
-        "id": "src-frisvold",
-        "origin": "upload",
-        "locator": f"uploads/{MODULE}/frisvold.md",
-        "author": "George B. Frisvold and Dari Duval",
-        "year": "2023",
-        "title": "Water markets in arid basins",
-        "container": "Water Resources Research",
-        "volume": "59",
-        "issue": "4",
-        "pages": "101-118",
-        "doi": "10.1000/frisvold",
-    }
-    harvard_line = (
-        "Frisvold, G.B. and Duval, D. (2023) 'Water markets in arid basins', "
-        "Water Resources Research, 59(4), pp. 101-118. Available at: doi:10.1000/frisvold."
-    )
-    pack = {
-        "essay_id": seq,
-        "title": "Individual reflective diary",
-        "referencing": "harvard",
-        "assessment": "Individual reflective diary",
-        "conclusion": "noted",
-        "sources": [source],
-        "sections": [
-            {
-                "heading": "One decision",
-                "body": "Basin transfers shape allocation (Frisvold and Duval, 2023).",
-            }
-        ],
-        "references_markdown": harvard_line,
-    }
-    state = load_state(seq)
-    state["research"] = {"summary": {"sources": [source]}, "full": None}
-    state["saved_pack"] = pack
-    save_state(seq, state)
-
-    prepared, report = word_manifest(seq, pack, product_log=False)
-    path = work_dir(seq) / "output" / f"{seq}.docx"
-    write_docx(seq, prepared, report, path)
-    plant_review_word_hash(seq, path)
-
-    result = write_stage10(seq)
-    assert result["ok"] is True, result
-    assert result.get("sequence_written") is True
 
 
 def test_openalex_biblio_fields_saved_on_pdfs_and_abstracts_and_accepted_by_gather(

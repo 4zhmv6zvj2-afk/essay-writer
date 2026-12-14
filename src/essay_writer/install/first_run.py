@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from essay_writer.diagnostics.build_status import saved_pack_status
 from essay_writer.diagnostics.operator_event import (
     handoff_outcome,
     handoff_refuse_reason,
@@ -22,8 +23,8 @@ from essay_writer.install import (
     antigravity_plugin,
     first_run_host,
     first_run_install,
-    first_run_mac,
     host_env,
+    mac_handoff,
 )
 from essay_writer.install.antigravity_plugin import (
     attach_antigravity_plugin,
@@ -54,7 +55,8 @@ from essay_writer.install.first_run_install import (
     install_self_check,
     install_uploaded_copy,
 )
-from essay_writer.install.first_run_mac import (
+from essay_writer.install.host_env import RESIDUALS, HostEnv, first_run_prompt, package_root
+from essay_writer.install.mac_handoff import (
     DELIVERABLE_SUFFIXES,
     MAC_DELIVERABLES_NAME,
     MAC_FOUR_WAY_CARD,
@@ -80,7 +82,7 @@ from essay_writer.install.first_run_mac import (
     upgrade_reread_tip_sha,
     visible_canonical_mac_handoff_dir,
 )
-from essay_writer.install.host_env import HostEnv, first_run_prompt, package_root
+from essay_writer.workspace.paths import work_dir
 
 __all__ = [
     # CLI and install entry points.
@@ -272,6 +274,61 @@ def _record_copy_handoff(copy_path: str | None, result: dict[str, Any]) -> None:
     )
 
 
+def _mac_missing(result: dict[str, Any]) -> bool:
+    if result.get("reason") == "mac-not-mounted":
+        return True
+    files = result.get("files")
+    if isinstance(files, list):
+        return any(isinstance(item, dict) and _mac_missing(item) for item in files)
+    return False
+
+
+def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> dict[str, Any]:
+    """Copy existing stage deliverables for a sequence, or copy one docx/zip to Mac."""
+    essay_id = essay_id_from_deliverable_path(source)
+    if essay_id:
+        folder = work_dir(essay_id) / "output"
+        staged = [
+            folder / name for name in mac_handoff.STAGE_DELIVERABLES if (folder / name).is_file()
+        ]
+        copies = [dict(copy_deliverable_to_mac(path, mac_dir=mac_dir)) for path in staged]
+        result: dict[str, Any] = {
+            "ok": all(item.get("ok", False) for item in copies) if copies else True,
+            "copied": any(item.get("copied") for item in copies),
+            "files": copies,
+            "source": str(staged[0].parent) if staged else "",
+            "handoff": "stage-deliverables",
+            "essay_id": essay_id,
+            "deliverables": [path.name for path in staged],
+            "status": saved_pack_status(essay_id),
+        }
+        ids: list[str] = []
+        notes: list[str] = []
+        if _mac_missing(result):
+            ids.append("mac-handoff")
+            notes.append(RESIDUALS["mac-handoff"])
+        result["residual_ids"] = ids
+        extra = " ".join(notes)
+        prior = result.get("residual")
+        result["residual"] = (
+            f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+        )
+        return result
+
+    result = dict(copy_deliverable_to_mac(source, mac_dir=mac_dir))
+    result["handoff"] = "copy_deliverable_to_mac"
+    ids = ["deliverable-packing"]
+    notes = [RESIDUALS["deliverable-packing"]]
+    if _mac_missing(result):
+        ids.append("mac-handoff")
+        notes.append(RESIDUALS["mac-handoff"])
+    result["residual_ids"] = ids
+    extra = " ".join(notes)
+    prior = result.get("residual")
+    result["residual"] = f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -289,9 +346,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if parsed["action"] == "remember_mac":
-        result = first_run_mac.choose_mac_handoff(parsed["mac_handoff"])
+        result = mac_handoff.choose_mac_handoff(parsed["mac_handoff"])
     elif parsed["action"] == "copy":
-        result = first_run_mac.build_deliverable_handoff(Path(parsed["copy_path"]))
+        result = build_deliverable_handoff(Path(parsed["copy_path"]))
         _record_copy_handoff(parsed["copy_path"], result)
     elif parsed["action"] == "attach_antigravity":
         result = antigravity_plugin.attach_antigravity_plugin(
@@ -321,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
             if not health_check.get("ok"):
                 result["ok"] = False
                 result["reason"] = "essay_health did not pass after attach."
-            first_run_mac.attach_friend_upgrade_fo_card(result, root=root)
+            mac_handoff.attach_friend_upgrade_fo_card(result, root=root)
     else:
         upload = Path(parsed["upload"]) if parsed["upload"] else None
         dest = Path(parsed["dest"]) if parsed["dest"] else None

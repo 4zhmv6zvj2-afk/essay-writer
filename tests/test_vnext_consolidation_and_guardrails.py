@@ -26,12 +26,12 @@ import pytest
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.pack_backup import (
     backups_dir,
     essay_pack_restore,
     snapshot_after_stage_save,
 )
+from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 from essay_writer.domain.ir import (
     ManuscriptIR,
     ReviewVerdict,

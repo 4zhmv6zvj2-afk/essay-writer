@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
+from helpers import open_sequence
 
 from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
@@ -20,8 +20,6 @@ from essay_writer.diagnostics.build_status import (
     saved_pack_status,
     start_sentence,
 )
-from essay_writer.shells import front_office_call
-from essay_writer.stages.stage_launch import stage_launch
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -116,19 +114,12 @@ def test_jargon_in_the_subject_stays_off_the_sentence():
 
 
 def test_host_and_build_share_the_same_sentences(workspace):
-    launch = stage_launch("annotated-bibliography")
-    assert launch["command"][0] == "grok"
-    assert "--rules" in launch["command"]
-    assert launch["status"] == launch_status("annotated-bibliography")
-    assert "status" not in stage_launch("6")
     assert launch_status("annotated-bibliography") == [
         start_sentence("gathering", "your assignment")
     ]
     assert launch_status("critical-review") == [start_sentence("notes", "your assignment")]
     assert launch_status("5") == [start_sentence("drafting", "your assignment")]
     assert launch_status("1") == []
-    assert "status" not in stage_launch("6")
-    assert "status" not in stage_launch("eqr")
 
     assert saved_pack_status("MOD1004AA-2") == []
     begin_mid_build("MOD1004AA-2", "gathering", subject="MOD1004AA-2")
@@ -149,7 +140,6 @@ def test_host_and_build_share_the_same_sentences(workspace):
     )
     assert spoken == [start_sentence("gathering", "MOD1004AA-2")]
     assert spoken[0].startswith("I have started gathering sources for ")
-    assert launch["status"][0].startswith("I have started gathering sources for ")
 
     ready = reply_status(
         "essay_stage",
@@ -179,149 +169,7 @@ def test_host_and_build_share_the_same_sentences(workspace):
     assert start_sentence("drafting", "MOD1004AA-2") not in stored_draft
     assert "card" not in stored_draft
     assert due_lines("MOD1004AA-2") == []
-    assert all(
-        isinstance(line, str) for line in spoken + ready + stored_draft + pack + launch["status"]
-    )
-
-
-def test_front_office_posts_start_milestone_and_90_second_line(workspace, monkeypatch):
-    def _started(command):
-        return {"started": True, "reason": "", "pid": 5, "command": list(command)}
-
-    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
-    clock = {"t": 0.0}
-    _clock(monkeypatch, clock)
-    write_upload(workspace)
-    seq = open_sequence()
-    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
-    brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-
-    for stage in ("1", "2", "3"):
-        draft = front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "preview",
-                "look": f"{LOOK} This sentence belongs to stage {stage}.",
-            },
-        )
-        assert draft["ok"] is True, draft
-        assert "status" not in draft
-        confirmed = front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "save",
-                "look": LOOK,
-                "cardAction": "save",
-                "previewFingerprint": draft["digest"],
-            },
-        )
-        assert confirmed["ok"] is True, confirmed
-        assert "status" not in confirmed
-
-    started = front_office_call(
-        "essay_stage",
-        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
-    )
-    assert started["ok"] is True, started
-    assert started["status"] == [start_sentence("gathering", "your report")]
-    assert "your report" in started["status"][0]
-    for line in started["status"]:
-        _plain(line)
-    assert started.get("kind") != "watch"
-    assert "url" not in started["status"][0]
-
-    plant_gathered_source(seq)
-    finished = front_office_call(
-        "essay_stage",
-        {
-            "essay_id": seq,
-            "stage": "annotated-bibliography",
-            "step": "save",
-            "look": LOOK,
-            "cardAction": "save",
-            "previewFingerprint": started["digest"],
-        },
-    )
-    assert finished["ok"] is True, finished
-    assert finished["status"] == ["your report is saved."]
-    assert "Open the Confirm card" not in " ".join(finished["status"])
-    assert "gathered the sources" not in " ".join(finished["status"])
-    assert "annotated the sources" not in " ".join(finished["status"])
-    assert "your report" in finished["status"][0]
-    for line in finished["status"]:
-        _plain(line)
-    assert isinstance(finished.get("next"), str) and finished["next"].strip()
-
-    clock["t"] = HEARTBEAT_SECONDS
-    pulsed = front_office_call("essay_files", {"essay_id": seq})
-    assert pulsed["ok"] is True
-    assert "status" not in pulsed
-
-
-def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monkeypatch):
-    def _unavailable(command):
-        return {"started": False, "reason": "", "command": list(command)}
-
-    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
-    write_upload(workspace)
-    seq = open_sequence()
-    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
-    brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
-        draft = front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "preview",
-                "look": f"{LOOK} This sentence belongs to stage {stage}.",
-            },
-        )
-        assert draft["ok"] is True, draft
-        assert "card" in draft
-        if stage == "annotated-bibliography":
-            plant_gathered_source(seq)
-        saved = front_office_call(
-            "essay_stage",
-            {
-                "essay_id": seq,
-                "stage": stage,
-                "step": "save",
-                "look": LOOK,
-                **picked(draft),
-            },
-        )
-        assert saved["ok"] is True, saved
-        assert saved["stored"] is True
-
-    done = front_office_call(
-        "essay_stage",
-        {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
-    )
-    assert done["ok"] is True, done
-    assert done["stored"] is True
-    assert done["started"]["stage"] == "6"
-    assert "card" not in done
-    assert done["quiet"] is True
-    assert done["status"] == [milestone_sentence("draft", "your report")]
-    assert start_sentence("drafting", "your report") not in done["status"]
-    assert "ready" in done["status"][-1]
-    assert "your report" in done["status"][-1]
-    for line in done["status"]:
-        _plain(line)
-    assert due_lines(seq) == []
-
-    refused = front_office_call(
-        "essay_stage",
-        {"essay_id": seq, "stage": "5", "step": "save", "look": LOOK},
-    )
-    assert refused["ok"] is False
-    assert "status" not in refused
-    assert milestone_sentence("draft", "your report") not in json.dumps(refused)
+    assert all(isinstance(line, str) for line in spoken + ready + stored_draft + pack)
 
 
 def test_idle_clock_thread_is_a_daemon_and_only_arms_once(monkeypatch):

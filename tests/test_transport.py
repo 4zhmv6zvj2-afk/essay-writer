@@ -8,25 +8,26 @@ from pathlib import Path
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from essay_writer.mcp.server_vnext import WRITER_TOOL_NAMES
-from essay_writer.server import HANDLERS, build_server
+from essay_writer.mcp.server_vnext import (
+    WRITER_TOOL_NAMES,
+    WRITER_TOOL_SPECS,
+    build_vnext_writer_server,
+    dispatch_writer_tool,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_in_process_health_tool(workspace):
-    server = build_server()
-
-    async def run():
-        tools = await server.list_tools()
-        result = await server.call_tool("essay_health", {})
-        return tools, result
-
-    tools, result = asyncio.run(run())
-    assert {tool.name for tool in tools} == set(HANDLERS)
-    payload = json.loads(result.content[0].text)
-    assert payload["alive"] is True
-    assert payload["essay_ids"] == []
+    server = build_vnext_writer_server()
+    assert server.name == "essay-writer"
+    assert {tool.name for tool in WRITER_TOOL_SPECS} == set(WRITER_TOOL_NAMES)
+    result = dispatch_writer_tool("essay_system", {"action": "health"})
+    assert result.is_error is False
+    assert result.structured_content is not None
+    assert result.structured_content["ok"] is True
+    assert result.structured_content["data"]["health"]["alive"] is True
+    assert result.structured_content["data"]["health"]["essay_ids"] == []
 
 
 def test_stdio_health(workspace):
@@ -58,26 +59,20 @@ def test_stdio_health(workspace):
     assert called.structured_content["data"]["health"]["alive"] is True
 
 
-# Grok Build writes each tool to tools/<sanitized>.json and has dropped a tools/list
-# near 220KB. Dots become underscores. Both later doors must survive that path.
+# Host clients write each tool to tools/<sanitized>.json and can drop large tools/list payloads.
 _HOST_FILE = re.compile(r"[^a-zA-Z0-9_-]")
 _HOST_CATALOG_BUDGET = 120_000
 
 
-def test_host_catalog_keeps_stage_and_leftovers():
-    server = build_server()
-
-    async def run():
-        return await server.list_tools()
-
-    tools = asyncio.run(run())
+def test_host_catalog_stays_compact_with_unique_sanitized_names():
+    tools = list(WRITER_TOOL_SPECS)
     names = {tool.name for tool in tools}
-    assert names == set(HANDLERS)
-    assert "essay_stage" in names
-    assert "essay_download_remaining" in names
+    assert names == set(WRITER_TOOL_NAMES)
+    assert "essay_draft" in names
+    assert "essay_compile" in names
     payload = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools]
     assert len(json.dumps(payload).encode()) < _HOST_CATALOG_BUDGET
     files = [_HOST_FILE.sub("_", name) for name in names]
     assert len(files) == len(set(files))
-    assert "essay_stage" in files
-    assert "essay_download_remaining" in files
+    assert "essay_draft" in files
+    assert "essay_compile" in files

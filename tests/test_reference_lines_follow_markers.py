@@ -11,13 +11,10 @@ import essay_writer.citations.harvard as harvard
 import essay_writer.citations.textutil as textutil
 import essay_writer.research.papers_to_download as essay_cites
 import essay_writer.research.saved_sources as citation_list
-import essay_writer.stages.late_chain as late_chain
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.papers_to_download import cited_source_ids
 from essay_writer.research.saved_sources import load_citation_list, stored_reference_lines
-from essay_writer.stages.late_chain import _draft_reference_lines
 from essay_writer.word.essay_draft import ship_4b
-from essay_writer.word.reference_gates import stage10_reference_block
 
 NOTE = "The opened file states the limit, and the year is the one stored on the list."
 
@@ -72,7 +69,6 @@ def _ship_rows(seq: str, rows: list[dict[str, str]]) -> dict[str, dict]:
 def test_reference_line_matchers_do_not_call_prose_citation_reader():
     targets = (
         (citation_list, "stored_reference_lines"),
-        (late_chain, "_draft_reference_lines"),
         (harvard, "uncovered_markers"),
         (essay_cites, "cited_source_ids"),
     )
@@ -112,7 +108,6 @@ def test_prose_only_selects_no_line_gap_or_source_id(workspace):
         )
         is None
     )
-    assert _draft_reference_lines(seq, prose) == []
     catalog = HarvardCatalog.from_sources(list(by_short.values()))
     stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
     assert catalog.uncovered_markers([], [prose], stored_references=stored_refs) == []
@@ -148,7 +143,6 @@ def test_source_markers_select_stored_lines_and_source_ids(workspace):
         [],
         {"essay_id": seq, "sections": [{"heading": "Body", "body": marked}]},
     ) == [s1_ref]
-    assert _draft_reference_lines(seq, marked) == [s1_ref]
     assert cited_source_ids(
         marked,
         [{"id": "src-smith", "short_id": "S1", "author": "Smith, A.", "year": "2020"}],
@@ -160,7 +154,6 @@ def test_source_markers_select_stored_lines_and_source_ids(workspace):
         [smith],
         {"essay_id": seq, "sections": [{"heading": "Body", "body": unmarked}]},
     ) == [s1_ref]
-    assert _draft_reference_lines(seq, unmarked) == []
 
 
 def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
@@ -200,14 +193,3 @@ def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
     )
     assert s9_gaps_no_seq
     assert any("S9" in gap for gap in s9_gaps_no_seq)
-
-    refused = stage10_reference_block(
-        [],
-        {"essay_id": seq, "references_markdown": s1_ref},
-        [{"heading": "Body", "body": "The corridor held [@S9]."}],
-    )
-    assert refused is not None
-    assert refused["refused"] == "references-cites"
-    reason = str(refused.get("reason") or "")
-    assert "The References list does not include every citation in the text." in reason
-    assert "S9" in reason

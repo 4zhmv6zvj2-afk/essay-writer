@@ -13,7 +13,6 @@ from docx.oxml.ns import qn
 from helpers import open_sequence
 from openxml_audit import OpenXmlValidator
 
-from essay_writer.brief.outline_primary import outline_primary, read_outline
 from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES, open_docx_safe
 from essay_writer.word.writing_sheet import (
     DRAFT_LABEL,
@@ -318,19 +317,16 @@ def test_report_round_trip_and_outline_primary_compatibility(workspace: Path) ->
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "student-outline.md").write_text(md, encoding="utf-8")
 
-    assert outline_primary(essay_id) is True
-    parsed = read_outline(essay_id)
-    assert parsed is not None
-    assert parsed["headings"] == [
+    for heading in (
         "1. Executive Summary",
         "2. Supply Chain Bottlenecks",
         "3. Recommendations",
         "4. Conclusion",
-    ]
-    assert parsed["words"] == extracted["total_words"]
+    ):
+        assert f"## {heading}" in md
     for paras in drafts.values():
         for para in paras:
-            assert para in parsed["prose"]
+            assert para in md
 
 
 def test_resilience_when_draft_label_deleted_or_typed_inline_or_guide_end_removed() -> None:
@@ -824,7 +820,7 @@ def test_writing_sheet_refuses_zero_word_import_and_backs_up_student_prose_on_cr
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Importing a 0-word writing sheet refuses cleanly; recreating over student prose creates a backup."""
-    from essay_writer.install.first_run_mac import MAC_HANDOFF_SECRET, sequence_mac_deliverables_dir
+    from essay_writer.install.mac_handoff import MAC_HANDOFF_SECRET, sequence_mac_deliverables_dir
 
     mac_dir = tmp_path / "MacDeliverables"
     mac_dir.mkdir()

@@ -6,24 +6,22 @@ AC3: a real asked field still prints an empty label, and a banned name stays off
 AC4: registration, module, assignment title, and word count stay when the brief asks.
 """
 
-import hashlib
+import io
 from pathlib import Path
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_references
+from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
+    assignment_requirements,
     pack_with_registration,
     remember_registration,
     title_page_cover_lines,
 )
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.diary import named_entries
-from essay_writer.shells import front_office_call
-from essay_writer.stages.late_chain import write_stage10
-from essay_writer.word.word import write_docx
-from essay_writer.workspace.paths import essay_dir, work_dir
-from essay_writer.workspace.state import load_state, save_state
+from essay_writer.word.render import render_word
+from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -99,14 +97,7 @@ def _write(text: str) -> None:
 
 
 def _kick() -> str:
-    args = {"module": MODULE, "step": "preview"}
-    draft = front_office_call("essay_version_new", args)
-    assert draft["ok"] is True, draft
-    args["step"] = "save"
-    args["previewFingerprint"] = draft["previewFingerprint"]
-    opened = front_office_call("essay_version_new", args)
-    assert opened["ok"] is True, opened
-    return opened["version_id"]
+    return open_sequence(MODULE)
 
 
 def _pack(seq: str) -> dict:
@@ -208,60 +199,38 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
     assert "Draft" not in lines
 
 
-def test_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
-    """AC1. Stage 10 Word has one cover. The assignment title is on that cover, once."""
-    documents = tmp_path / "Documents"
-    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+def test_rendered_word_has_one_cover_block(workspace):
+    """AC1. Rendered Word has one cover. The assignment title is on that cover, once."""
     _write(BRIEF)
     seq = _kick()
     assert remember_registration(seq, NUMBER) == NUMBER
-    pack = _pack(seq)
-    report = _report(pack)
-    stage = work_dir(seq) / "output" / f"{seq}.docx"
-    write_docx(seq, pack, report, stage)
-    first_cover = _cover(stage)
-    assert "Student address:" in first_cover
-    state = load_state(seq)
-    bare = dict(pack)
-    assert "registration_number" not in bare
-    complete = dict(bare)
-    complete["title_page_fields"] = {"Student address": ADDRESS}
-    # Four short entries sit outside the 2,000-word band. The person has accepted that.
-    complete["word_count_acknowledged"] = True
-    state["saved_pack"] = with_word_references(complete)
-    save_state(seq, state)
-    plant_reviewed_word(seq, state["saved_pack"])
-    final = write_stage10(seq)
-    assert final["copied"] is True, final
-    final_path = mac_handoff_sequence_dir(documents, seq) / f"{MODULE}-final.docx"
-    assert final_path.is_file()
-    assert seq == f"{MODULE}-1"
-    for path in (stage, final_path):
-        cover = _cover(path)
-        assert _stable(cover) == "\n".join(
-            [
-                MODULE_TITLE,
-                MODULE,
-                ASSIGNMENT,
-                f"Registration number: {NUMBER}",
-                "Word count:",
-                ADDRESS,
-                f"{MODULE}-1",
-            ]
-        )
-        assert hashlib.sha256(_stable(cover).encode()).hexdigest() == COVER_SHA
-        document = Document(str(path))
-        texts = [paragraph.text for paragraph in document.paragraphs]
-        assert texts.count(ASSIGNMENT) == 1
-        assert not any(text.strip() == "Draft" for text in texts)
-        assert NAME not in "\n".join(texts)
-        headings = [
-            paragraph.text
-            for paragraph in document.paragraphs
-            if paragraph.style is not None and paragraph.style.name.startswith("Heading")
-        ]
-        assert headings[: len(ENTRIES)] == list(ENTRIES)
-        assert headings[-1] == "References"
-        joined = "\n".join(texts)
-        for fragment in _FRAGMENTS:
-            assert fragment not in joined
+    pack = pack_with_registration(seq, _pack(seq))
+    pack["title_page_fields"] = {"Student address": ADDRESS}
+    req = dict(assignment_requirements(seq))
+    req["registration_number"] = NUMBER
+    req["title_page_fields"] = {"Student address": ADDRESS}
+    draft = {
+        "title": ASSIGNMENT,
+        "sections": [
+            {"heading": sec["heading"], "paragraphs": [sec["body"]]} for sec in pack["sections"]
+        ],
+    }
+    raw = render_word(draft, [], req)
+    doc = Document(io.BytesIO(raw))
+    lines = title_page_cover_lines(seq, pack, _report(pack))
+    assert f"Registration number: {NUMBER}" in lines
+    assert ADDRESS in lines
+    assert NAME not in "\n".join(lines)
+    texts = [paragraph.text for paragraph in doc.paragraphs]
+    assert texts.count(ASSIGNMENT) == 1
+    assert not any(text.strip() == "Draft" for text in texts)
+    assert NAME not in "\n".join(texts)
+    headings = [
+        paragraph.text
+        for paragraph in doc.paragraphs
+        if paragraph.style is not None and paragraph.style.name.startswith("Heading")
+    ]
+    assert headings[: len(ENTRIES)] == list(ENTRIES)
+    joined = "\n".join(texts)
+    for fragment in _FRAGMENTS:
+        assert fragment not in joined

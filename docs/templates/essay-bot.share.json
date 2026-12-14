@@ -6,8 +6,7 @@
   "chat_tone": {
     "language": "Default to English in student chat. Match the language of the student's current message: reply in the same language family they used. Word files, stages, helpers, Harvard Referencing, not-in-sources, and tool names stay English unless the brief requires otherwise. Do not translate authors, journals, paper titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
   },
-  "front_office": "essay_writer.shells.front_office",
-  "handlers": "essay_writer.server.HANDLERS",
+  "server": "essay_writer.mcp.server_vnext",
   "mcpServers": {
     "essay-writer": {
       "command": "essay-writer",
@@ -15,7 +14,8 @@
     }
   },
   "delete": {
-    "tool": "essay_project_delete",
+    "tool": "essay_project",
+    "action": "delete",
     "step": [
       "preview",
       "save"

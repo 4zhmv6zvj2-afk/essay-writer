@@ -6,11 +6,10 @@ import base64
 import json
 from pathlib import Path
 
-from helpers import open_sequence
+from helpers import open_sequence, unquoted_exact
 
 from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import read_gathered_text
-from essay_writer.word.gates import unquoted_exact
 
 # Pre-built AES-128 (ISO 32000-1 V=4/R=4) owner-locked PDF with an empty user password
 # containing:

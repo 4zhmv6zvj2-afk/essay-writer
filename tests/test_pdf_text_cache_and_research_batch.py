@@ -6,7 +6,14 @@ import json
 import zipfile
 from pathlib import Path
 
-from helpers import CLARIFY_OPEN, TOPIC, open_sequence, store_confirmed_question, write_upload
+from helpers import (
+    CLARIFY_OPEN,
+    TOPIC,
+    open_sequence,
+    store_confirmed_question,
+    unquoted_exact,
+    write_upload,
+)
 
 from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import (
@@ -15,7 +22,6 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.research import essay_research_full
-from essay_writer.word.gates import unquoted_exact
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import essay_dir, work_dir
 

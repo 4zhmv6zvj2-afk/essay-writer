@@ -62,228 +62,6 @@ def test_render_plugin_manifest_uses_only_valid_fields():
     ]
 
 
-def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules():
-    rules = render_plugin_rules(vnext=False)
-    assert rules == prompt_text("install/antigravity.md", "rules") + "\n"
-    assert rules.endswith("\n")
-    assert not rules.lstrip().startswith("---")
-    assert "invent-forbid" not in rules.casefold()
-
-    lowered = rules.casefold()
-    assert "student's language" in lowered
-    assert "中文" not in rules
-    assert "pack" not in lowered
-    assert "terminal" in lowered
-    assert "essay_health" in rules
-    assert "essay_setup" in rules
-    assert "~/Library/Application Support/EssayWriter/app" in rules
-    assert "~/Library/Application Support/EssayWriter/KB1" in rules
-    assert "~/.essay-writer/setup.json" in rules
-    assert "setup.secrets.json" in rules
-    assert "~/Documents/Essay Bot" in rules
-    assert "essay-writer --remember-mac-dir ok" in rules
-    assert "essay-writer --set-keys" in rules
-    assert "--set-keys --key" in rules
-    assert "paste" in lowered and "chat" in lowered
-    assert "acknowledge_skipped_searches" in rules
-    assert "consensus" in lowered
-    assert "unpaywall" in lowered
-    assert "openalex" in lowered
-    assert "confirm" in lowered
-    assert "never submit" in lowered or "do not submit" in lowered
-    assert "essay_review" in rules
-    assert "define_subagent" in rules or "invoke_subagent" in rules
-    assert "stage 6" in lowered and "stage 9" in lowered
-    assert "stage 4b" in lowered
-    assert "(recommended)" in lowered
-    assert 'model="flash"' in lowered
-    assert 'model="inherit"' in lowered
-    assert "batches of 3 to 4" in lowered
-    assert "inherit" in lowered
-    assert "essay_files" in rules
-    assert "essay_gates" in rules
-    assert "essay_projects" in rules
-    assert 'essay_voice_profile(action="read")' in rules
-    assert "essay_copy_open" not in rules
-    assert "essay_stage(read)" not in rules
-    assert "essay_research_full" in rules
-    assert "essay_draft_validate" in rules
-    assert "failed_gates" in rules
-    assert "previewfingerprint" in lowered
-    assert "cardaction" in lowered
-    assert "ask_question" in rules
-    assert "is_multi_select" in rules
-    assert "unnumbered" in lowered
-    assert "skip" in lowered and "not confirmed" in lowered
-    assert "--check-update" in rules
-    assert "--update" in rules
-    assert "customization://essay-writer" in rules
-
-
-def test_render_plugin_rules_covers_daily_student_ux_flows():
-    rules = render_plugin_rules(vnext=False)
-    lowered = rules.casefold()
-
-    assert "pack" not in lowered
-    assert "invent-forbid" not in lowered
-    assert "中文" not in rules
-
-    # 1. Streamlined Quick Start onboarding.
-    assert "quick start" in lowered
-    assert "~/Documents/Essay Bot" in rules
-    assert "skip for now" in lowered or "skip-for-now" in lowered
-    assert "essay_setup" in rules
-    assert "acknowledge_skipped_searches" in rules
-    assert "acknowledge_skipped_searches=true" in rules
-    assert "without an extra refusal loop" in lowered
-    assert "right before stage 5" in lowered
-    assert "first-run setup" in lowered
-
-    # 2. Step progress header, slow-step heads-up, and action-oriented buttons.
-    assert "step x of 10" in lowered
-    assert "Step 4a of 10 — Annotated bibliography" in rules
-    assert "Step 4b of 10 — Critical review" in rules
-    assert "progress notes" in lowered and "multi-batch" in lowered
-    assert "heads-up" in lowered
-    assert "first draft" in lowered
-    assert "action-oriented" in lowered
-
-    # 3. Chat drag-and-drop PDF/DOCX ingestion.
-    assert "case study" in lowered
-    assert "company report" in lowered
-    assert "paywalled" in lowered
-    assert "upload folder" in lowered
-    assert "essay_intake" in rules
-
-    # 4. Stage 4a paywall choice card.
-    assert "stage 4a" in lowered
-    assert "download leftovers first" in lowered
-    assert "essay_download_remaining" in rules
-    assert "university library" in lowered
-    assert "open-access" in lowered
-    assert "clickable" in lowered and "link" in lowered
-
-    # 5. Guided resume across chats.
-    assert 'essay_projects(view="continue")' in rules
-    assert "essay_health" in rules
-    assert "essay_gates(essay_id=" in rules
-    assert "essay_version_new" in rules
-    assert "switch" in lowered and "fresh version" in lowered
-
-    # 5b. Stage 5 auto-save exception.
-    assert "stage 5" in lowered and "no confirm card" in lowered
-    assert "without skipping any confirm gate or auto-saving:" not in lowered
-    assert "stage 5's preview-save exception" in lowered
-
-    # 6. 1-click Stage 10 finish card.
-    assert "stage 10" in lowered
-    assert "(Recommended) Open the Word file now" in rules
-    assert "Show in Finder" in rules
-    assert "open -R" in rules
-    assert "Done for now" in rules
-    assert "submission" in lowered
-
-    # 7. Silent self-healing for mechanical internal gate refusals.
-    assert "self-heal" in lowered or "silently" in lowered
-    assert "word-band" in lowered or "word band" in lowered
-    assert "marker" in lowered
-    assert "jargon" in lowered
-
-
-def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
-    skill = render_plugin_skill(vnext=False)
-    assert skill.startswith("---\nname: essay-writer\ndescription: ")
-    parts = skill.split("---\n", 2)
-    assert len(parts) == 3
-    frontmatter = parts[1]
-    body = parts[2]
-    assert "name: essay-writer\n" in frontmatter
-    assert "description:" in frontmatter
-    front_lower = frontmatter.casefold()
-    assert "essay" in front_lower
-    assert "report" in front_lower
-    assert "reflective diary" in front_lower
-    assert "update" in front_lower
-    assert "never" in front_lower and "coding" in front_lower
-
-    assert body.startswith("\n")
-    assert body.lstrip("\n") == render_plugin_rules(vnext=False)
-    assert "invent-forbid" not in skill.casefold()
-    assert "中文" not in skill
-    assert "pack" not in skill.casefold()
-    assert "(Recommended)" in skill
-    assert 'Model="flash"' in skill
-    assert "3 to 4 parallel" in skill
-    assert "inherit" in skill
-    assert "ask_question" in skill
-
-
-def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering():
-    rules = render_plugin_rules(vnext=False)
-    skill = render_plugin_skill(vnext=False)
-
-    for content in (rules, skill):
-        lowered = content.casefold()
-        assert "pack" not in lowered
-        assert "invent-forbid" not in lowered
-        assert "中文" not in content
-        for codename in ("hydrogen", "neon", "grok-4.7"):
-            assert codename not in lowered
-
-        # Stage 4a & Stage 4b two-tier run_workflow with invoke_subagent fallback.
-        assert "run_workflow" in content
-        assert "flash_lite" in content
-        assert "stage 4a" in lowered and "stage 4b" in lowered
-        assert "3 to 4 parallel" in lowered
-        assert "batches of 3 to 4" in lowered
-        assert "invoke_subagent" in content
-        assert "source_id" in content
-        assert "needs_visual_check" in content
-        assert "extracted_text" in content
-        assert "page_image" in content
-        assert "eyeballing" in lowered
-        assert "without naming any model" in lowered
-
-        # Post-Stage 4b evidence-grounded debate swarm.
-        assert "swarm" in lowered
-        assert "argumentative tension" in lowered
-        assert "never by word count" in lowered
-        assert "student-outline.md" in content
-        assert "student-outline/" in content
-        assert "reflective diar" in lowered and "descriptive report" in lowered
-        assert "advocate" in lowered
-        assert "challenger" in lowered
-        assert "brief-auditor" in lowered
-        assert 'swarm(action="models")' in content
-        assert "sources.json" in content
-        assert "fork" in lowered
-        assert "essay_stage" in content
-        assert "evidence map" in lowered
-        assert "kill" in lowered
-
-        # Single-writer Stage 5 and Stage 8.
-        assert "stage 5" in lowered and "stage 8" in lowered
-        assert "single main writer" in lowered or "single writer" in lowered
-        assert "never swarm-draft" in lowered
-
-        # Strict Stage 6 and Stage 9 independent review isolation.
-        assert "never call `essay_review` directly from the main writer chat" in lowered
-        assert "never share a swarm board" in lowered
-        assert "persistent swarm board" in lowered
-        assert "inside a fresh stage 9" in lowered
-        assert "never directly from the main essay conversation" in lowered
-        assert "claim-auditor" in lowered
-        assert "craft-spotter" in lowered
-        assert "rubric-marker" in lowered
-        assert "cross-model" in lowered
-        assert "1 cross-check round" in lowered
-
-        # Portable role-based model binding.
-        assert "never hardcode model codenames" in lowered
-        assert 'model="inherit"' in lowered
-        assert 'model="flash"' in lowered
-
-
 def test_render_plugin_vnext_default_skill_and_rules_use_seven_tool_surface():
     rules = render_plugin_rules()
     skill = render_plugin_skill()
@@ -416,14 +194,6 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         "command": str(interp),
         "args": ["-m", "essay_writer", "--reviewer"],
     }
-    assert antigravity_launch_entry("essay-writer", entry_with_bad_fields, vnext=False) == {
-        "command": str(interp),
-        "args": ["-m", "essay_writer"],
-    }
-    assert antigravity_launch_entry("essay-reviewer", reviewer_entry, vnext=False) == {
-        "command": str(interp),
-        "args": ["-m", "essay_writer", "--reviewer"],
-    }
     for item in (writer_cmd, reviewer_cmd):
         assert Path(item["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(item)
@@ -448,12 +218,6 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         "command": str(real_bin.resolve()),
         "args": ["--reviewer"],
     }
-    assert antigravity_launch_entry(
-        "essay-writer", entry_with_bad_fields, which=lambda _name: str(link_bin), vnext=False
-    ) == {"command": str(real_bin.resolve()), "args": []}
-    assert antigravity_launch_entry(
-        "essay-reviewer", reviewer_entry, which=lambda _name: str(link_bin), vnext=False
-    ) == {"command": str(real_bin.resolve()), "args": ["--reviewer"]}
 
     # 3. writer_script() fallback when which returns None.
     script = tmp_path / "local" / "bin" / "essay-writer"
@@ -469,12 +233,6 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     )
     assert writer_script_cmd == {"command": str(script), "args": []}
     assert reviewer_script_cmd == {"command": str(script), "args": ["--reviewer"]}
-    assert antigravity_launch_entry(
-        "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
-    ) == {"command": str(script), "args": []}
-    assert antigravity_launch_entry(
-        "essay-reviewer", reviewer_entry, which=lambda _name: None, vnext=False
-    ) == {"command": str(script), "args": ["--reviewer"]}
 
     # 4. sys.executable fallback when all above are absent.
     monkeypatch.setattr("essay_writer.install.antigravity_plugin.writer_script", lambda: None)
@@ -490,12 +248,6 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         "command": expected_exe,
         "args": ["-m", "essay_writer", "--reviewer"],
     }
-    assert antigravity_launch_entry(
-        "essay-writer", entry_with_bad_fields, which=lambda _name: None, vnext=False
-    ) == {"command": expected_exe, "args": ["-m", "essay_writer"]}
-    assert antigravity_launch_entry(
-        "essay-reviewer", reviewer_entry, which=lambda _name: None, vnext=False
-    ) == {"command": expected_exe, "args": ["-m", "essay_writer", "--reviewer"]}
 
 
 def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
@@ -515,10 +267,6 @@ def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
     without_reviewer = render_plugin_mcp_config(reviewer=False, which=lambda _n: str(script))
     assert list(without_reviewer["mcpServers"]) == ["essay-writer"]
     assert without_reviewer["mcpServers"]["essay-writer"]["args"] == []
-
-    legacy = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script), vnext=False)
-    assert legacy["mcpServers"]["essay-writer"]["args"] == []
-    assert legacy["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
 
 
 def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch):
@@ -549,14 +297,13 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
         "plugin_dir": str(target),
         "customization_link": "customization://custom-essay-plugin",
         "reviewer": True,
-        "vnext": True,
         "servers": ["essay-writer", "essay-reviewer"],
         "written": [str(manifest_path), str(mcp_path), str(skill_path)],
     }
     assert manifest_path.is_file()
     assert mcp_path.is_file()
     assert skill_path.is_file()
-    assert skill_path.read_text(encoding="utf-8") == render_plugin_skill(vnext=True)
+    assert skill_path.read_text(encoding="utf-8") == render_plugin_skill()
     assert not (target / "rules").exists()
     assert not (target / "rules" / "AGENTS.md").exists()
     assert not (home / ".gemini" / "config" / "config.json").exists()
@@ -573,26 +320,11 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     assert mcp_json["mcpServers"]["essay-writer"]["args"] == []
     assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
 
-    # Explicit vnext=False writes legacy config and legacy skill.
-    legacy_target = tmp_path / "legacy-essay-plugin"
-    legacy_res = attach_antigravity_plugin(
-        reviewer=True, plugin_dir=legacy_target, which=lambda _name: str(script), vnext=False
-    )
-    assert legacy_res["ok"] is True
-    assert legacy_res["vnext"] is False
-    legacy_mcp = json.loads((legacy_target / "mcp_config.json").read_text(encoding="utf-8"))
-    assert legacy_mcp["mcpServers"]["essay-writer"]["args"] == []
-    assert legacy_mcp["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
-    assert (legacy_target / "skills" / "essay-writer" / "SKILL.md").read_text(
-        encoding="utf-8"
-    ) == render_plugin_skill(vnext=False)
-
     # Default plugin_dir uses mocked Path.home(), never real ~/.gemini.
     default_res = attach_antigravity_plugin(reviewer=False, which=lambda _name: str(script))
     expected_default = home / ".gemini" / "config" / "plugins" / "essay-writer"
     assert default_res["plugin_dir"] == str(expected_default)
     assert default_res["customization_link"] == "customization://essay-writer"
-    assert default_res["vnext"] is True
     assert default_res["servers"] == ["essay-writer"]
     default_mcp = json.loads((expected_default / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(default_mcp["mcpServers"]) == ["essay-writer"]
@@ -704,7 +436,6 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["host"] == "antigravity"
-    assert payload["vnext"] is True
     assert payload["customization_link"] == "customization://plugin-out"
     assert payload["servers"] == ["essay-writer", "essay-reviewer"]
     assert payload["health_check"] == {"ok": True, "alive": True}
@@ -736,7 +467,6 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     assert caught.value.code == 0
     server_payload = json.loads(capsys.readouterr().out)
     assert server_payload["ok"] is True
-    assert server_payload["vnext"] is True
     assert server_payload["servers"] == ["essay-writer"]
     mcp_json = json.loads((target2 / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer"]

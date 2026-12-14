@@ -8,7 +8,6 @@ from essay_writer.brief.assignment_gate import (
     remember_registration,
 )
 from essay_writer.brief.cover_spec import print_cover_row, title_page_spec
-from essay_writer.word.word import cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
@@ -71,5 +70,4 @@ def test_ac5_scheme_only_title_page_ask_is_asked_cover_row(workspace):
     assert custom[0].label == "Student address"
     assert custom[0].value == ""
     assert print_cover_row(custom[0]) == "Student address:"
-    lines = cover_lines(seq, pack, report)
-    assert "Student address:" in lines
+    assert any(print_cover_row(row) == "Student address:" for row in rows)

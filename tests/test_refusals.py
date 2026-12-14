@@ -8,16 +8,13 @@ import re
 from pathlib import Path
 
 import pytest
-from helpers import open_sequence
 
 from essay_writer.citations.cite_open import open_for_citation
 from essay_writer.diagnostics.incident import incident_path, note
-from essay_writer.stages.stage_state import load_pointer
+from essay_writer.mcp.server_vnext import sanitize_student_text
 from essay_writer.student_voice import say
-from essay_writer.tool_reply import REFUSAL_NEXT_FALLBACK, ensure_refusal_next, hide_curtain
 from essay_writer.word.docx_primitives import WORD_TITLE_SPARE, document_title
 from essay_writer.workspace.confirm import RefusalBase, refuse
-from essay_writer.workspace.paths import work_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "essay_writer"
@@ -193,8 +190,8 @@ def test_every_refuse_call_supplies_plain_english_next() -> None:
             if not stripped or " " not in stripped:
                 bad_literals.append(f"{rel}:{node.lineno}: empty or bare token {raw!r}")
                 continue
-            if not cleaned or hide_curtain(cleaned) != cleaned:
-                bad_literals.append(f"{rel}:{node.lineno}: fails curtain check {raw!r}")
+            if not cleaned or sanitize_student_text(cleaned, fallback="") != cleaned:
+                bad_literals.append(f"{rel}:{node.lineno}: fails plain-English check {raw!r}")
                 continue
             if _JARGON.search(cleaned) or _TOOL_NAME.search(cleaned) or _IDENTIFIER.search(cleaned):
                 bad_literals.append(f"{rel}:{node.lineno}: fails jargon check {cleaned!r}")
@@ -203,7 +200,7 @@ def test_every_refuse_call_supplies_plain_english_next() -> None:
 
 
 def test_refuse_requires_non_empty_next_and_keeps_fallback(workspace) -> None:
-    """refuse() requires a non-empty keyword-only next string; tool_reply keeps raw-dict fallback."""
+    """refuse() requires a non-empty keyword-only next string."""
     del workspace
     assert "next" in RefusalBase.__required_keys__
 
@@ -229,19 +226,6 @@ def test_refuse_requires_non_empty_next_and_keeps_fallback(workspace) -> None:
     assert valid["refused"] == "preview"
     assert valid["next"] == "Ask me to show this step first, then save."
     assert set(valid) == RefusalBase.__required_keys__
-
-    raw_bare = ensure_refusal_next({"ok": False, "refused": "raw-test", "reason": "bare-token"})
-    assert raw_bare["next"] == REFUSAL_NEXT_FALLBACK
-
-    raw_reason = ensure_refusal_next(
-        {
-            "ok": False,
-            "refused": "raw-test",
-            "reason": "Choose an open essay before continuing.",
-            "next": "",
-        }
-    )
-    assert raw_reason["next"] == "Choose an open essay before continuing."
 
 
 def test_a_literal_refusal_names_a_next_step() -> None:
@@ -280,36 +264,6 @@ def test_a_fallback_is_recorded_with_debug_off(workspace, monkeypatch) -> None:
     assert match[0]["tool"] == "word"
     assert match[0]["message"] == ""
     assert "essay" not in incident_path().read_text(encoding="utf-8").casefold()
-
-
-def test_a_non_utf8_pointer_is_not_rewritten(workspace) -> None:
-    seq = open_sequence()
-    path = work_dir(seq) / "tracking" / "stage.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\xff\n")
-    loaded = load_pointer(seq)
-    assert loaded["current"] == "1"
-    assert path.read_bytes() == b"\xff\n"
-    codes = [
-        json.loads(line)["code"]
-        for line in incident_path().read_text(encoding="utf-8").splitlines()
-    ]
-    assert "pointer-damaged" in codes
-
-
-def test_a_damaged_pointer_is_not_rewritten(workspace) -> None:
-    seq = open_sequence()
-    path = work_dir(seq) / "tracking" / "stage.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{not json", encoding="utf-8")
-    loaded = load_pointer(seq)
-    assert loaded["current"] == "1"
-    assert path.read_text(encoding="utf-8") == "{not json"
-    codes = [
-        json.loads(line)["code"]
-        for line in incident_path().read_text(encoding="utf-8").splitlines()
-    ]
-    assert "pointer-damaged" in codes
 
 
 def test_an_unwritten_gap_keeps_the_pages(workspace, monkeypatch) -> None:
@@ -372,7 +326,7 @@ def test_a_bare_exception_pass_names_its_reason() -> None:
 
 @pytest.mark.contract
 def test_literal_refusal_reason_and_next_survive_hide_curtain() -> None:
-    """No literal refusal reason or next string in src is silently swallowed by hide_curtain()."""
+    """No literal refusal reason or next string in src is silently swallowed by sanitize_student_text()."""
     swallowed: list[str] = []
     for path, node in _all_refuse_calls():
         rel = path.relative_to(ROOT).as_posix()
@@ -385,7 +339,7 @@ def test_literal_refusal_reason_and_next_survive_hide_curtain() -> None:
         for field_name, expr in fields:
             if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
                 cleaned = say(expr.value.strip())
-                if not cleaned or hide_curtain(cleaned) != cleaned:
+                if not cleaned or sanitize_student_text(cleaned, fallback="") != cleaned:
                     swallowed.append(f"{rel}:{node.lineno} {field_name}={expr.value!r}")
     assert swallowed == [], "\n".join(swallowed)
 

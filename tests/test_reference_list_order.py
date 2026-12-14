@@ -9,7 +9,7 @@ from pathlib import Path
 from docx import Document
 
 from essay_writer.citations.harvard import HarvardCatalog, format_reference
-from essay_writer.word.word import render_word
+from essay_writer.word.render import render_word
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:

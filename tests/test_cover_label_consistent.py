@@ -13,17 +13,17 @@ from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
+    cover_field_rows,
     pack_with_registration,
     read_assignment,
     remember_registration,
 )
 from essay_writer.brief.cover_spec import (
     cover_label_kept,
+    print_cover_row,
     scrub_title_page_labels,
     title_page_spec,
 )
-from essay_writer.word.validate import missing_title_fields
-from essay_writer.word.word import cover_lines
 from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
@@ -83,7 +83,8 @@ def test_cover_prints_asked_custom_label_not_band_crumbs(workspace):
     _write(BRIEF)
     seq = open_sequence(MODULE)
     pack = pack_with_registration(seq, _pack(seq))
-    lines = cover_lines(seq, pack, _report(pack))
+    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
+    lines = [print_cover_row(row) for row in rows]
     assert "Student address:" in lines
     assert all("consistent" not in line.casefold() for line in lines)
 
@@ -119,7 +120,8 @@ def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
     assert "Consistent" not in scrubbed["labels"]
     assert scrubbed["labels"] == ["Student address"]
     pack = pack_with_registration(seq, _pack(seq))
-    missing = missing_title_fields(seq, pack, _report(pack))
+    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
+    missing = [row.label for row in rows if row.kind == "asked" and not row.value]
     lowered = [item.casefold() for item in missing]
     assert "consistent" not in lowered
     assert "clear" not in lowered
@@ -134,13 +136,14 @@ def test_ac3_real_cover_field_still_required_when_empty(workspace):
     seq = open_sequence(MODULE)
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = pack_with_registration(seq, _pack(seq))
-    missing = missing_title_fields(seq, pack, _report(pack))
+    rows = cover_field_rows(seq, pack, _report(pack), essay=False)
+    missing = [row.label for row in rows if row.kind == "asked" and not row.value]
     assert "student address" in [item.casefold() for item in missing]
     filled = dict(pack)
     filled["title_page_fields"] = {"Student address": "12 Quay Road"}
-    assert "student address" not in [
-        item.casefold() for item in missing_title_fields(seq, filled, _report(filled))
-    ]
+    filled_rows = cover_field_rows(seq, filled, _report(filled), essay=False)
+    filled_missing = [row.label for row in filled_rows if row.kind == "asked" and not row.value]
+    assert "student address" not in [item.casefold() for item in filled_missing]
 
 
 def test_build_and_cursor_share_scrubbed_assignment_requirements(workspace):

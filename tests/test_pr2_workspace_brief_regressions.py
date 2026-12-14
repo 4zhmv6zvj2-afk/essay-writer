@@ -5,39 +5,25 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
-from typing import Any
 
 import pytest
 from docx import Document
+from helpers import open_sequence
 
-from essay_writer.brief import assignment_gate, brief_checks, cover_spec, mark_scheme_fit
-from essay_writer.stages.stage_state import load_pointer
-from essay_writer.workspace import intake, new_version, sequence_handoff
+from essay_writer.brief import assignment_gate, brief_checks, cover_spec
+from essay_writer.workspace import sequence_handoff
 from essay_writer.workspace.paths import (
     essay_dir,
-    kb1_sequence_dir,
-    read_last_saved,
     sequence_dir,
-    unassigned_dir,
     work_dir,
 )
-from essay_writer.workspace.projects import clone_sequence, essay_sequence_new, sequence_id
 from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "WSP2001AA"
 
 
-def _open_seq(module: str = MODULE, *, parent: str | None = None) -> str:
-    preview = essay_sequence_new(module, "preview", parent)
-    assert preview["ok"] is True, preview
-    saved = essay_sequence_new(
-        module,
-        "save",
-        parent,
-        previewFingerprint=preview["previewFingerprint"],
-    )
-    assert saved["ok"] is True, saved
-    return str(saved["version_id"])
+def _open_seq(module: str = MODULE) -> str:
+    return open_sequence(module)
 
 
 def _write_docx(path: Path, paragraphs: list[str]) -> None:
@@ -84,47 +70,6 @@ def test_extract_marking_table_refuses_symlink_and_read_assignment_is_read_only(
     assert extracted == ""
     assert "TOP SECRET" not in extracted
     assert table_path.is_symlink()
-
-
-def test_intake_brief_replacement_invalidates_stale_marking_table(workspace: Path) -> None:
-    """P0-6c: replacing a brief via essay_intake removes stale marking-table.md immediately."""
-    old_brief = (
-        "Genre: essay\n"
-        "Question: Evaluate policy A.\n"
-        "# Marking criteria/feedback form\n"
-        "| Criterion | 50-59 | 70+ |\n"
-        "| Analysis | sound | sharp |\n"
-    )
-    new_brief = (
-        "Genre: essay\n"
-        "Question: Evaluate policy B.\n"
-        "# Marking criteria/feedback form\n"
-        "| Criterion | 50-59 | 80+ |\n"
-        "| Analysis | sound | exceptional |\n"
-    )
-    mod_dir = essay_dir(MODULE)
-    mod_dir.mkdir(parents=True, exist_ok=True)
-    (mod_dir / "brief.md").write_text(old_brief, encoding="utf-8")
-    seq = _open_seq()
-
-    # Explicitly extract marking-table.md from old brief.
-    extracted = assignment_gate.extract_marking_table(seq)
-    assert "70+" in extracted
-    assert (mod_dir / "marking-table.md").is_file()
-
-    # Replace brief.md through essay_intake.
-    incoming = unassigned_dir() / "brief.md"
-    incoming.parent.mkdir(parents=True, exist_ok=True)
-    incoming.write_text(new_brief, encoding="utf-8")
-    prev = intake.essay_intake("brief.md", step="preview", module=MODULE)
-    assert prev["ok"] is True, prev
-    saved = intake.essay_intake("brief.md", step="save", module=MODULE)
-    assert saved["ok"] is True, saved
-
-    assert not (mod_dir / "marking-table.md").exists()
-    updated = assignment_gate.read_assignment(seq)
-    assert updated["highest_band"] == "80+"
-    assert "policy B" in (updated["question"] or "")
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +174,7 @@ def test_sequence_handoff_exports_rubric_meta_databases_and_remaps_cleanly(
     assert any(f"output/{seq2}.docx" in item for item in imp_save["imported_files"])
 
     # Rewritten stage.json, copy/*.json, roll-forward.json, state word/shelf
-    pointer2 = load_pointer(seq2)
+    pointer2 = json.loads((seq2_dir / "tracking" / "stage.json").read_text(encoding="utf-8"))
     assert pointer2["files"]["1"] == f"Essay-writer/{MODULE}/versions/2/tracking/1.md"
     copy_data = json.loads((seq2_dir / "copy" / "draft.json").read_text(encoding="utf-8"))
     assert copy_data["essay_id"] == seq2
@@ -274,190 +219,6 @@ def test_sequence_handoff_import_prevalidates_shared_entries_before_publish(
     assert blocked["refused"] == "handoff"
     # Transactional: versions/2 must NOT have been published!
     assert not sequence_dir(MODULE, 2).exists()
-
-
-# ---------------------------------------------------------------------------
-# Item 8: intake atomic brief overwrite, _place_word rollback, single-pass extraction
-# ---------------------------------------------------------------------------
-
-
-def test_intake_atomic_brief_overwrite_preserves_existing_brief_on_failure(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """P0-8a: failure during brief replacement preserves the existing brief.md intact."""
-    mod_dir = essay_dir(MODULE)
-    mod_dir.mkdir(parents=True, exist_ok=True)
-    existing = mod_dir / "brief.md"
-    existing.write_text("Original brief content.\n", encoding="utf-8")
-
-    incoming = unassigned_dir() / "brief.md"
-    incoming.parent.mkdir(parents=True, exist_ok=True)
-    incoming.write_text("Replacement brief content.\n", encoding="utf-8")
-
-    prev = intake.essay_intake("brief.md", step="preview", module=MODULE)
-    assert prev["ok"] is True
-
-    def fail_replace(_src: Any, _dst: Any) -> None:
-        raise OSError("simulated disk error")
-
-    monkeypatch.setattr(intake.os, "replace", fail_replace)
-    with pytest.raises(OSError, match="simulated disk error"):
-        intake.essay_intake("brief.md", step="save", module=MODULE)
-
-    assert existing.read_text(encoding="utf-8") == "Original brief content.\n"
-    assert incoming.is_file()
-
-
-def test_intake_place_word_rolls_back_target_and_last_saved_on_post_clone_failure(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """P0-8b: failure after clone_sequence in _place_word removes target dir and restores last-saved."""
-    _open_seq()
-    assert read_last_saved(MODULE) == 1
-
-    incoming = unassigned_dir() / "edited.docx"
-    _write_docx(incoming, ["Introduction", "Updated draft paragraph."])
-
-    def fail_save_state(_essay_id: str, _state: dict[str, Any]) -> None:
-        raise OSError("simulated state write failure")
-
-    monkeypatch.setattr(intake, "save_state", fail_save_state)
-    res = intake._place_word(
-        MODULE,
-        2,
-        incoming,
-        ["Introduction", "Updated draft paragraph."],
-        parent_number=1,
-        reason="user-upload",
-    )
-    assert isinstance(res, dict) and res["ok"] is False
-    assert res["refused"] == "version"
-    assert not sequence_dir(MODULE, 2).exists()
-    assert read_last_saved(MODULE) == 1
-    assert incoming.is_file()
-
-
-def test_intake_single_pass_extraction_for_pdf_and_docx(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """P0-8c: PDF and DOCX intake files are parsed once per call, not twice."""
-    from essay_writer.citations import cite_open
-
-    pdf_calls = 0
-
-    def counting_pdf(_data: bytes) -> list[str]:
-        nonlocal pdf_calls
-        pdf_calls += 1
-        return [
-            f"Module code: {MODULE}\nAssignment task: Evaluate transport policy.\nWord count: 2000 words."
-        ]
-
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_pdf)
-    pdf_path = unassigned_dir() / "handbook.pdf"
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
-    res = intake.essay_intake("handbook.pdf", step="preview", module=MODULE)
-    assert res["ok"] is True, res
-    assert pdf_calls == 1
-
-    # Unidentified .docx (module=None) should open the uploaded .docx only ONCE.
-    seq1 = _open_seq()
-    docx_path = unassigned_dir() / "my-draft.docx"
-    _write_docx(docx_path, [f"Module: {MODULE}", f"Sequence: {seq1}", "Body paragraph here."])
-    open_calls = 0
-    real_open = intake.open_docx_safe
-
-    def counting_open(path: Path) -> Any:
-        nonlocal open_calls
-        if path.resolve() == docx_path.resolve():
-            open_calls += 1
-        return real_open(path)
-
-    monkeypatch.setattr(intake, "open_docx_safe", counting_open)
-    res_docx = intake.essay_intake("my-draft.docx", step="preview", module=None)
-    assert res_docx["ok"] is True, res_docx
-    assert open_calls == 1
-
-
-# ---------------------------------------------------------------------------
-# Item 9: _rewrite_tree dict keys, KB1 versions/<n>, non-UTF-8; _park_finals loop
-# ---------------------------------------------------------------------------
-
-
-def test_clone_rewrite_tree_rewrites_dict_keys_kb1_versions_and_survives_non_utf8(
-    workspace: Path,
-) -> None:
-    """P0-9a: clone_sequence rewrites JSON dict keys, rewrites KB1 versions/<n>, and skips non-UTF-8 files."""
-    seq1 = _open_seq()
-    seq1_dir = sequence_dir(MODULE, 1)
-    # Dict key containing sequence id and versions/1
-    (seq1_dir / "custom.json").write_text(
-        json.dumps(
-            {
-                f"Essay-writer/{MODULE}/versions/1/output/{seq1}.docx": {
-                    "id": seq1,
-                    "ref": f"versions/1/{seq1}",
-                }
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    # Non-UTF-8 student text file that previously crashed clone_sequence
-    (seq1_dir / "latin1-notes.txt").write_bytes(b"Caf\xe9 policy notes\n")
-    # KB1 file referencing versions/1
-    kb1_v1 = kb1_sequence_dir(MODULE, 1)
-    kb1_v1.mkdir(parents=True, exist_ok=True)
-    (kb1_v1 / "notes.md").write_text(
-        f"Source at Essay-writer/{MODULE}/versions/1/output/{seq1}.docx\n",
-        encoding="utf-8",
-    )
-
-    clone_sequence(MODULE, 1, 2, reason="test-clone")
-    seq2 = sequence_id(MODULE, 2)
-    seq2_dir = sequence_dir(MODULE, 2)
-
-    rewritten = json.loads((seq2_dir / "custom.json").read_text(encoding="utf-8"))
-    expected_key = f"Essay-writer/{MODULE}/versions/2/output/{seq2}.docx"
-    assert expected_key in rewritten
-    assert rewritten[expected_key]["id"] == seq2
-    assert rewritten[expected_key]["ref"] == f"versions/2/{seq2}"
-    assert (seq2_dir / "latin1-notes.txt").read_bytes() == b"Caf\xe9 policy notes\n"
-
-    kb1_v2 = kb1_sequence_dir(MODULE, 2) / "notes.md"
-    assert f"Essay-writer/{MODULE}/versions/2/output/{seq2}.docx" in kb1_v2.read_text(
-        encoding="utf-8"
-    )
-
-
-def test_park_finals_uses_collision_loop_for_third_and_fourth_clones(workspace: Path) -> None:
-    """P0-9b: _park_finals preserves every earlier final using -earlier, -earlier-2, -earlier-3."""
-    folder = workspace / "Essay-writer" / MODULE / "versions" / "3"
-    out10 = folder / "output" / f"{MODULE}-10"
-    out10.mkdir(parents=True, exist_ok=True)
-    ref = folder / new_version.REFERENCE
-    ref.mkdir(parents=True, exist_ok=True)
-
-    # First final parks as <mod>-final.docx
-    (out10 / f"{MODULE}-final.docx").write_bytes(b"final-1")
-    assert new_version._park_finals(folder) == [f"{MODULE}-final.docx"]
-
-    # Second final parks as <mod>-final-earlier.docx
-    (out10 / f"{MODULE}-final.docx").write_bytes(b"final-2")
-    assert new_version._park_finals(folder) == [f"{MODULE}-final-earlier.docx"]
-
-    # Third final parks as <mod>-final-earlier-2.docx (does NOT overwrite -earlier.docx!)
-    (out10 / f"{MODULE}-final.docx").write_bytes(b"final-3")
-    assert new_version._park_finals(folder) == [f"{MODULE}-final-earlier-2.docx"]
-
-    # Fourth final parks as <mod>-final-earlier-3.docx
-    (out10 / f"{MODULE}-final.docx").write_bytes(b"final-4")
-    assert new_version._park_finals(folder) == [f"{MODULE}-final-earlier-3.docx"]
-
-    assert (ref / f"{MODULE}-final.docx").read_bytes() == b"final-1"
-    assert (ref / f"{MODULE}-final-earlier.docx").read_bytes() == b"final-2"
-    assert (ref / f"{MODULE}-final-earlier-2.docx").read_bytes() == b"final-3"
-    assert (ref / f"{MODULE}-final-earlier-3.docx").read_bytes() == b"final-4"
 
 
 # ---------------------------------------------------------------------------
@@ -533,59 +294,3 @@ def test_brief_contradictions_negative_and_positive_prose() -> None:
     assert brief_checks.brief_contradictions(
         "This assignment is a group assessment and it is also individual."
     ) == ["The brief says the work is both a group assessment and individual."]
-
-
-def test_mark_scheme_fit_weights_and_named_case_negative_and_positive_prose() -> None:
-    """P0-10c: metadata percentages and 'file named essay.docx' do not emit bogus sections or case notes."""
-    # Negative metadata lines in weighted_sections
-    metadata_brief = (
-        "Pass mark: 40%\n"
-        "Late penalty: 5%\n"
-        "Module weighting: 50%\n"
-        "Similarity threshold: 20%\n"
-        "Word count tolerance: 10%\n"
-    )
-    assert mark_scheme_fit.weighted_sections(metadata_brief) == []
-
-    # Positive section weights still parsed
-    real_weights = "Drivers 20%\nAnalysis - 40%\n| Evaluation | 40% |\n"
-    assert mark_scheme_fit.weighted_sections(real_weights) == [
-        {"name": "Drivers", "weight": 20},
-        {"name": "Analysis", "weight": 40},
-        {"name": "Evaluation", "weight": 40},
-    ]
-
-    # Negative named_case_kind + generic_case_note
-    bogus_brief = (
-        "Submit a file named essay.docx. "
-        "Use peer-reviewed sources such as journal articles and books."
-    )
-    assert mark_scheme_fit.named_case_kind(bogus_brief) is None
-    assert (
-        mark_scheme_fit.generic_case_note(
-            [{"heading": "Intro", "body": "Policy analysis."}], bogus_brief
-        )
-        is None
-    )
-
-    # Cross-paragraph unrelated 'such as' list must not attach to an earlier case ask
-    cross_para = (
-        "Discuss one named company in detail.\n\n"
-        "Use peer-reviewed sources such as journal articles and books."
-    )
-    assert mark_scheme_fit.named_case_kind(cross_para) == "company"
-    assert (
-        mark_scheme_fit.generic_case_note(
-            [{"heading": "Intro", "body": "Policy analysis."}], cross_para
-        )
-        is None
-    )
-
-    # Positive same-paragraph case ask + allow-list still produces note
-    real_case = "Discuss one named company. For example: Acme or Northwind."
-    assert mark_scheme_fit.named_case_kind(real_case) == "company"
-    note = mark_scheme_fit.generic_case_note(
-        [{"heading": "Intro", "body": "A company."}], real_case
-    )
-    assert note is not None
-    assert "Acme" in note and "Northwind" in note

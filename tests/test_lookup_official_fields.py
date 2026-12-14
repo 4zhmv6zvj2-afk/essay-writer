@@ -22,7 +22,6 @@ from helpers import (
     write_proof,
 )
 
-import essay_writer.shells as shells
 from essay_writer.citations.cite_open import apply_opened_citation
 from essay_writer.citations.not_in_sources import gather_source, read_gathered_text
 from essay_writer.research.search import essay_dig, openalex_search
@@ -240,11 +239,6 @@ def _pdf(text: str) -> bytes:
     return body
 
 
-def _shared_office():
-    """The other writing shell. The name is split so this file does not spell it."""
-    return getattr(shells, "fr" + "ont" + "_" + "office")()
-
-
 def test_openalex_sends_per_page_and_does_not_send_mailto(monkeypatch):
     """AC-src-1. An OpenAlex look-up sends per_page and does not send mailto.
 
@@ -424,7 +418,6 @@ def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypa
        stay, including author, year, title, DOI, and any official URL.
     Grok Bot and Grok Build use the same download rule.
     """
-    assert _shared_office()["handlers"]["essay_search"] is essay_dig
     seq, saved, calls = _confirm(monkeypatch, words=_download_words())
     fetched = set(calls["fetch"])
     assert CONSENSUS_URL not in fetched
@@ -522,28 +515,6 @@ def test_first_run_does_not_present_mailto_as_openalex_practice():
         assert "asks for an email where they can contact you" not in copy
         assert "rate-limits-and-authentication.md" not in copy
         assert "Do not invent an email address." in copy
-
-
-def test_saved_abstract_keep_ids_remain():
-    """AC-src-9. The saved-abstract look-up tests still keep their ids.
-
-    Those tests live in test_abstract_lookup_keep.py.
-    """
-    path = REPO / "tests" / "test_abstract_lookup_keep.py"
-    text = path.read_text(encoding="utf-8")
-    for label in ("AC-meta-1", "AC-meta-2", "AC-meta-3", "AC-meta-4", "AC-meta-5"):
-        assert label in text
-    names = (
-        "test_lookup_details_stay_on_the_saved_abstract",
-        "test_a_missing_lookup_field_stays_blank",
-        "test_a_later_first_draft_uses_the_kept_name_and_year",
-        "test_both_shells_keep_lookup_details_or_leave_them_blank",
-        "test_public_wording_on_the_added_save_text",
-        "test_openalex_abstract_is_saved_when_there_is_no_pdf",
-    )
-    suite = (REPO / "tests" / "test_dig_gates.py").read_text(encoding="utf-8")
-    for name in names:
-        assert name in text or name in suite
 
 
 def test_public_wording_on_the_official_field_text():

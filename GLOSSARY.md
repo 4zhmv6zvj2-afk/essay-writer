@@ -5,19 +5,19 @@ A confirm-gated academic writing workflow that guides a student through research
 ## Language
 
 **Sequence**:
-A numbered essay, report, or reflective diary workspace tied to a module code and managed end-to-end across stages.
+A numbered essay, report, or reflective diary workspace tied to a module code (for example `MOD1011AA-1`) and persisted in one `sequence.db` file across all five workflow phases.
 _Avoid_: Session, job, project
 
-**Stage**:
-One of the ten ordered steps in a sequence, from assignment analysis through final Word output.
-_Avoid_: Phase, step, round
+**Phase**:
+One of the five deterministic states in a sequence (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, and `COMPILE`).
+_Avoid_: Stage, round, pass
 
 **Brief**:
 The student's assignment instructions and optional mark scheme for a module, governing format, word band, and section shape.
 _Avoid_: Prompt, spec, instructions
 
 **Opened Source**:
-A gathered local PDF whose actual page text, printed page numbers, author line, and publication year have been read to verify citations.
+A gathered local PDF (or text file) inside the essay folder whose actual page text, printed page numbers, author line, and publication year have been read on disk to verify citations and record its `file_sha256`.
 _Avoid_: Downloaded file, raw attachment, PDF document
 
 **Canonical Source**:
@@ -29,23 +29,19 @@ The minimum number of distinct canonical sources required before writing, taken 
 _Avoid_: Source quota, target count, search threshold
 
 **Independent Review**:
-The separate pass-or-fail verification gate at stages 6 and 9 that inspects the saved draft or opened Word file against gathered text and assignment requirements.
+The separate pass-or-fail verification gate run on the isolated reviewer seat that inspects the saved `ManuscriptIR`, opened sources, and 4-group gate report before sealing a verdict to `ir_sha256`.
 _Avoid_: Quality check, EQR audit, peer review
 
 **Reviewer Seat**:
-The physically isolated read-only MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) authorized to inspect saved drafts and record an independent review verdict; the default 6-tool writer server (`essay-writer`) always refuses `essay_review`.
+The physically isolated read-only MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) authorized to inspect saved drafts and record an independent review verdict; the 6-tool writer server (`essay-writer`) always refuses `essay_review`.
 _Avoid_: Reviewer mode, grader role, reviewer persona
 
-**Stage Launch**:
-Preparing and starting one local file-work stage with its model, reasoning effort, guidance rules, and terminal stream.
-_Avoid_: Host launch, cursor launch, shell wrapper
-
 **Mac Deliverable Handoff**:
-Copying finished Word files and source archives for a sequence or standalone file into the student's mounted Mac folder without modifying files in place.
+Copying finished Word files and source archives for a sequence or standalone file into the student's mounted Mac folder (`Documents/Essay Bot/<module>/<essay id>/`) without modifying files in place, clearing quarantine attributes on product-generated Word outputs.
 _Avoid_: Build handoff, quarantine copy, loose transfer
 
 **First-Run Setup**:
-Installing an uploaded distribution, verifying its checksum, configuring the file-work host, and remembering the Mac handoff folder.
+Installing an uploaded distribution, verifying its checksum, configuring the host MCP servers (`--attach-antigravity` or `--attach-mcp`), and remembering the Mac handoff folder.
 _Avoid_: Boot script, setup runner, bootstrapper
 
 **Cover Spec**:
@@ -65,16 +61,12 @@ The Cite Them Right author-date citation and reference-list system enforced acro
 _Avoid_: Bibliography style, citation formatting, ref style
 
 **Citation Marker**:
-A source-id placeholder (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or narrative `@S3`) written in drafts so Word export resolves exact in-text citations and reference entries from saved sources.
+A source-id placeholder (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or narrative `@S3`) written in drafts so deterministic Word compilation resolves exact in-text citations and reference entries from verified sources.
 _Avoid_: Inline tag, citation token, short-id placeholder
 
 **Roll-Forward**:
-Creating a new numbered sequence version from an existing sequence by carrying forward kept sources, brief state, and confirmed structure while pruning dropped works.
+Creating a new numbered sequence version from an existing sequence while leaving parent versions untouched on disk.
 _Avoid_: Version clone, sequence copy, carry-over
-
-**Inherited Lock**:
-A thesis, purpose, or structure commitment carried over from a prior version or confirmed stage that remains fixed unless explicitly reopened.
-_Avoid_: Sticky lock, carried lock, legacy commitment
 
 **Manuscript IR**:
 The canonical, versioned intermediate representation of an essay's sections, sentence provenance, locked citation anchors, student seed notes, and revision log, sealed by a deterministic SHA-256 content hash (`ir_sha256`).

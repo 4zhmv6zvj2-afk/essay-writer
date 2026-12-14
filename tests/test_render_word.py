@@ -1,4 +1,4 @@
-"""Tests for `essay_writer.word.word.render_word` against contract rules and recorded runs."""
+"""Tests for `essay_writer.word.render.render_word` against contract rules and recorded runs."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from helpers import recorded_marker_draft
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
 from essay_writer.citations.writer_markers import parse_markers
-from essay_writer.word.word import empty_footer_refusal, render_word
+from essay_writer.word.render import footer_has_page, render_word
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
@@ -159,7 +159,7 @@ def test_render_word_single_narrative_matches_citation_field_fixture(tmp_path: P
     data = render_word(draft, _synth_sources(), {"module": "SYN6004AA", "question": "Sample Draft"})
     out = tmp_path / "out.docx"
     out.write_bytes(data)
-    assert empty_footer_refusal(out) is None
+    assert footer_has_page(Document(str(out))) is True
     assert "<w:sdt" not in _doc_xml(data)
     assert _extract_fields(Document(io.BytesIO(data))) == _extract_fields(Document(FIELD_DOC))
 
@@ -253,7 +253,7 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     data = render_word(draft, sources, {**req, "student_name": sentinel, "title_page": tp})
     out = tmp_path / f"{brief}.docx"
     out.write_bytes(data)
-    assert empty_footer_refusal(out) is None
+    assert footer_has_page(Document(str(out))) is True
     assert "<w:sdt" not in _doc_xml(data) and sentinel not in _doc_xml(data)
     doc = Document(io.BytesIO(data))
     assert doc.core_properties.author == doc.core_properties.last_modified_by == ""

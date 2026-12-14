@@ -19,7 +19,6 @@ from essay_writer.brief.brief_io import (
     keep_opening,
     take_opening,
 )
-from essay_writer.stages.stage_state import seed_inherited_look
 from essay_writer.workspace.confirm import PREVIEW, refuse
 from essay_writer.workspace.state import load_state, save_state, state_lock
 
@@ -317,7 +316,7 @@ def maybe_seed_basics_on_draft(
     if basics_pass_opens(text, lines) or basics_pass_replaced_wrong(text, lines):
         return text, False, opening
 
-    seeded = seed_basics_look(essay_id, seed_inherited_look(essay_id, stage, text), lines)
+    seeded = seed_basics_look(essay_id, text, lines)
     return seeded, seeded != text, opening
 
 

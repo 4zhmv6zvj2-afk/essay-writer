@@ -140,7 +140,7 @@ def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     assert "--attach-antigravity" in section
     assert "~/.essay-writer/setup.json" in section
     assert "~/Documents/Essay Bot" in section
-    assert "essay_handoff" in section
+    assert 'essay_project(action="export" | "import")' in section
 
     blocks = re.findall(r"```text\n(.*?)\n```", section, flags=re.DOTALL)
     assert blocks, "expected a copy-ready ```text prompt block in README.md"

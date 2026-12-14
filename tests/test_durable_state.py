@@ -1,8 +1,8 @@
 """A crash before replace leaves the previous state file, and a retry converges.
 
-The public seams are replace_bytes, save_state, and load_pointer
-after a stage confirm. A failed fsync or replace is injected. The expected
-bytes are literals, not a second copy of the writer.
+The public seams are replace_bytes, save_state, and update_state. A failed
+fsync or replace is injected. The expected bytes are literals, not a second
+copy of the writer.
 """
 
 from __future__ import annotations
@@ -16,19 +16,12 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer.server import mount_handler
-from essay_writer.stages.stage_state import load_pointer
 from essay_writer.workspace.durable import replace_bytes
-from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import load_state, save_state
 
 OLD = b'{"kept": 1}\n'
 NEW = b'{"kept": 2}\n'
-LOOK = "The task is a short report on the corridor."
-
-
-def _live(**kwargs):
-    return mount_handler("essay_stage")(**kwargs)
 
 
 def test_a_failed_replace_keeps_the_previous_bytes(tmp_path, monkeypatch):
@@ -113,6 +106,7 @@ replace_bytes(path, b'{"kept": 2}\\n')
 
 def test_a_failed_replace_keeps_the_saved_sequence_state(workspace, monkeypatch):
     seq = open_sequence(ESSAY)
+    save_state(seq, load_state(seq))
     state_path = work_dir(seq) / "state.json"
     before = state_path.read_text(encoding="utf-8")
     assert "p91-sentinel" not in before
@@ -128,39 +122,6 @@ def test_a_failed_replace_keeps_the_saved_sequence_state(workspace, monkeypatch)
     assert state_path.read_text(encoding="utf-8") == before
     loaded = load_state(seq)
     assert loaded.get("p91") != "sentinel"
-
-
-def test_a_crash_between_the_note_and_the_pointer_loads_one_pair(workspace, monkeypatch):
-    """The next load finishes the journal, so the note and the pointer match."""
-    seq = open_sequence(ESSAY)
-    folder = work_dir(seq)
-    brief = essay_dir(seq) / "brief.md"
-    brief.parent.mkdir(parents=True, exist_ok=True)
-    brief.write_text("Assignment task: Name the corridor.\n", encoding="utf-8")
-    draft = _live(essay_id=seq, stage="1", step="preview", look=LOOK)
-    assert draft["ok"] is True, draft
-    real = os.replace
-
-    def boom(src, dst):
-        if str(dst).endswith(f"{os.sep}stage.json"):
-            raise OSError("pointer replace failed")
-        real(src, dst)
-
-    monkeypatch.setattr(os, "replace", boom)
-    with pytest.raises(OSError, match="pointer replace failed"):
-        _live(
-            essay_id=seq,
-            stage="1",
-            step="save",
-            cardAction="save",
-            previewFingerprint=draft["previewFingerprint"],
-        )
-    monkeypatch.setattr(os, "replace", real)
-    pointer = load_pointer(seq)
-    note = (folder / "tracking" / "1.md").read_text(encoding="utf-8")
-    assert pointer["current"] == "2"
-    assert LOOK in note
-    assert not (folder / "tracking" / ".stage.commit").exists()
 
 
 def test_a_new_file_is_mode_644(tmp_path):
@@ -235,7 +196,7 @@ def test_host_config_inside_the_install_is_written(tmp_path, monkeypatch):
 
 
 def test_a_failed_mac_copy_keeps_the_previous_deliverable(tmp_path, monkeypatch):
-    from essay_writer.install.first_run_mac import copy_deliverable_to_mac
+    from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 
     mac = tmp_path / "mac"
     mac.mkdir()

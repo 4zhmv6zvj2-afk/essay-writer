@@ -578,7 +578,7 @@ def test_copy_to_mac_takes_word_and_zip_only(tmp_path, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     # The unmounted branch is explicit: a test never discovers the real home.
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None
+        "essay_writer.install.mac_handoff.mac_deliverables_dir", lambda **_kwargs: None
     )
     mac = tmp_path / "mac"
     folder = tmp_path / "output"
@@ -826,13 +826,13 @@ def test_friend_mac_home_takes_an_explicit_mounted_discovery_policy(tmp_path, mo
     mounted = tmp_path / "Users" / "friend"
     mounted.mkdir(parents=True)
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._one_mounted_mac_home", lambda: mounted)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._one_mounted_mac_home", lambda: mounted)
 
     assert friend_mac_home() == mounted
     assert friend_mac_home(discover_mounted=False) is None
 
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: tmp_path)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._process_home", lambda: tmp_path)
     assert friend_mac_home() == tmp_path
 
 
@@ -843,11 +843,9 @@ def test_mac_deliverables_dir_takes_an_explicit_remembered_read_policy(tmp_path,
     remembered.mkdir()
     canonical = tmp_path / "canonical"
     canonical.mkdir()
+    monkeypatch.setattr("essay_writer.install.mac_handoff.read_mac_handoff_dir", lambda: remembered)
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.read_mac_handoff_dir", lambda: remembered
-    )
-    monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.visible_canonical_mac_handoff_dir", lambda: canonical
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: canonical
     )
 
     assert mac_deliverables_dir() == remembered
@@ -873,7 +871,7 @@ def test_quarantine_clearing_is_scoped_to_app_generated_deliverables(tmp_path, m
 
     monkeypatch.setattr(quarantine, "clear_mac_quarantine", fake_clear)
     monkeypatch.setattr(
-        "essay_writer.install.first_run_mac.remember_mac_deliverable", lambda *_a, **_k: None
+        "essay_writer.install.mac_handoff.remember_mac_deliverable", lambda *_a, **_k: None
     )
     mac = tmp_path / "mac"
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))

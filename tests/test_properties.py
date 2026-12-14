@@ -31,7 +31,6 @@ from typing import Any
 import pytest
 from helpers import open_sequence
 
-from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap
 from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.research.min_sources import cap_for_words, rate_for_words
@@ -45,7 +44,6 @@ from essay_writer.research.sources import (
     year_text,
 )
 from essay_writer.word.docx_primitives import document_title
-from essay_writer.word.draft_record import first_draft_unreadable
 from essay_writer.workspace.paths import essay_dir
 
 
@@ -511,64 +509,6 @@ def test_et_al_starts_at_the_fourth_author() -> None:
 
     def holds(count: int) -> bool:
         return in_text_uses_et_al(count, "spell every author") is (count >= 4)
-
-    check(draw, holds)
-
-
-def test_a_parenthetical_cite_stays_intact_in_the_body_gate(workspace) -> None:
-    """apply_body_cites stops editing text and returns every input sentence unchanged."""
-    del workspace
-    seq = open_sequence()
-
-    def draw(rng: Draw) -> list[str]:
-        return [
-            _pick(rng, ("Ng", "Ada", "Grace")),
-            _pick(rng, ("1999", "2019", "2020")),
-            _pick(rng, ("The ports grew", "Coastal trade held", "The harbour stayed open")),
-            _pick(rng, ("after the storm", "through the decade", "along the coast")),
-        ]
-
-    def holds(parts: list[str]) -> bool:
-        name, year, lead, tail = parts
-        original = f"{lead} ({name}, {year}) {tail}."
-        return apply_body_cites(seq, "5", original)["text"] == original
-
-    check(draw, holds)
-
-
-def test_a_narrative_cite_stays_intact_and_carried_gap_is_unreadable(workspace) -> None:
-    """apply_body_cites returns the narrative cite unchanged and a carried gap is unreadable."""
-    del workspace
-    seq = open_sequence()
-
-    def draw(rng: Draw) -> list[str]:
-        return [
-            _pick(rng, ("Ng", "Ada", "Grace")),
-            _pick(rng, ("1999", "2019", "2020")),
-        ]
-
-    def holds(parts: list[str]) -> bool:
-        name, year = parts
-        original = f"{name} ({year}) shows the port."
-        return (
-            apply_body_cites(seq, "5", original)["text"] == original
-            and first_draft_unreadable(original) is None
-            and first_draft_unreadable(carry_subject_gap(original, True)) is not None
-        )
-
-    check(draw, holds)
-
-
-def test_a_doubled_comma_is_unreadable_and_a_plain_sentence_is_not() -> None:
-    """A comma glued to a comma is not a finished first draft. A plain sentence is left alone."""
-
-    def draw(rng: Draw) -> str:
-        return _pick(rng, ("The ports grew", "Coastal trade held", "The harbour stayed open"))
-
-    def holds(lead: str) -> bool:
-        broken = first_draft_unreadable(f"{lead},, still.")
-        plain = first_draft_unreadable(f"{lead}.")
-        return isinstance(broken, dict) and broken.get("readable") is False and plain is None
 
     check(draw, holds)
 

@@ -1,6 +1,5 @@
 """Mac Essay Bot folder on OK. Stable ids: AC1, AC2, AC3, AC4."""
 
-import inspect
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,6 @@ from essay_writer.install.first_run import (
 )
 from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stages.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -30,8 +28,8 @@ def _bot_and_mac(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
-    monkeypatch.setattr("essay_writer.install.first_run_mac._one_mounted_mac_home", lambda: None)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._process_home", lambda: linux)
+    monkeypatch.setattr("essay_writer.install.mac_handoff._one_mounted_mac_home", lambda: None)
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
@@ -135,9 +133,6 @@ def test_ac4_prompts_still_say_the_four_way_card():
         assert MAC_FOUR_WAY_CARD in text
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
-    source = inspect.getsource(stage_launch)
-    assert "choose_mac_handoff" not in source
-    assert "remember_mac" not in source
 
 
 def _prompt_copies(name: str) -> tuple[str, str]:

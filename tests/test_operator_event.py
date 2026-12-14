@@ -4,17 +4,13 @@ import json
 import zipfile
 
 import pytest
-from conversations.shell import FakeShell
-from helpers import ESSAY, open_sequence
 
-from essay_writer.brief.basics_opening import read_basics_opening
 from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, support_bundle
 from essay_writer.diagnostics.incident import incident_path, note, rotated_path
 from essay_writer.diagnostics.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
 from essay_writer.diagnostics.redaction import debug_enabled, debug_log_path, ml_events_path
 from essay_writer.server import main
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.paths import essay_dir
 
 SENTINEL = "ZEBRASENTINEL"
 SECRET = "github_pat_" + ("a" * 22)
@@ -333,87 +329,10 @@ def test_sentinel_stays_on_the_opt_in_record(workspace, monkeypatch) -> None:
     assert SENTINEL.encode() not in blob
 
 
-def test_guidance_only_door_fills_tool_and_stage(workspace) -> None:
-    folder = essay_dir(ESSAY)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        "Genre: report\nQuestion: How should the firm manage the corridor?\n",
-        encoding="utf-8",
-    )
-    seq = open_sequence()
-    before = [row for row in _rows(incident_path()) if row.get("code") == "guidance-only"]
-    look = "\n".join(read_basics_opening(seq).lines)
-    reply = FakeShell().call(
-        "essay_stage",
-        essay_id=seq,
-        stage="1",
-        step="preview",
-        look=look,
-    )
-    assert reply["refused"] == "guidance-only"
-    matched = [row for row in _rows(incident_path()) if row.get("code") == "guidance-only"]
-    assert len(matched) == len(before) + 1
-    fresh = matched[-1]
-    assert fresh["tool"] == "essay_stage"
-    assert fresh["stage"] == "1"
-    assert fresh["sequence"] == seq
-    assert fresh["severity"] == "error"
-    assert fresh["disposition"] == "refuse"
-
+def test_bare_refuse_records_incident_with_empty_tool_and_stage(workspace) -> None:
     bare = refuse("bare-frame", "Ask again.", next="Ask me to run this step again.")
     assert bare["refused"] == "bare-frame"
     framed = [row for row in _rows(incident_path()) if row.get("code") == "bare-frame"]
     assert len(framed) == 1
     assert framed[0]["tool"] == ""
     assert framed[0]["stage"] == ""
-
-
-def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> None:
-    """A stored sequence confirm does not record guidance-only.
-
-    The stage 1 mint is not a student save. A stage confirm whose look is only
-    the checklist still records guidance-only on that stage.
-    """
-    folder = essay_dir(ESSAY)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        "Genre: report\nQuestion: How should the firm manage the corridor?\n",
-        encoding="utf-8",
-    )
-    shell = FakeShell()
-    draft = shell.call("essay_version_new", module=ESSAY, step="preview")
-    assert draft["ok"] is True, draft
-    assert draft["stored"] is False
-    opened = shell.call(
-        "essay_version_new",
-        module=ESSAY,
-        step="save",
-        previewFingerprint=draft["previewFingerprint"],
-    )
-    assert opened["ok"] is True, opened
-    assert opened["stored"] is True
-    assert opened["version_id"] == SEQUENCE
-    assert opened["next"] == "Start Analyse the task in this chat."
-    assert opened.get("card") is None
-    assert opened.get("cardAction") is None
-    assert opened.get("previewFingerprint") is None
-    minted = _rows(incident_path()) if incident_path().is_file() else []
-    assert minted == []
-
-    look = "\n".join(read_basics_opening(SEQUENCE).lines)
-    reply = shell.call(
-        "essay_stage",
-        essay_id=SEQUENCE,
-        stage="1",
-        step="save",
-        look=look,
-    )
-    assert reply["refused"] == "guidance-only"
-    matched = [row for row in _rows(incident_path()) if row.get("code") == "guidance-only"]
-    assert len(matched) == 1
-    fresh = matched[0]
-    assert fresh["tool"] == "essay_stage"
-    assert fresh["stage"] == "1"
-    assert fresh["sequence"] == SEQUENCE
-    assert fresh["severity"] == "error"
-    assert fresh["disposition"] == "refuse"

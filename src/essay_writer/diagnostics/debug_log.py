@@ -1,7 +1,7 @@
 """Opt-in operator run-log export, wipe, support bundle, and call tracing.
 
 Sits above ``diagnostics/redaction.py``, ``diagnostics/operator_event.py``, and
-``diagnostics/health.py`` with strictly downward dependencies.
+``diagnostics/vnext_health.py`` with strictly downward dependencies.
 """
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.cover_spec import cover_stored_title, real_title
-from essay_writer.diagnostics import health as diagnostics_health
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import operator_event, redaction
+from essay_writer.diagnostics import vnext_health as diagnostics_health
 from essay_writer.diagnostics.redaction import (
     DEBUG_WIPE_TOOL,
     FERRY_ZIP_TIP,
@@ -40,7 +40,6 @@ from essay_writer.diagnostics.redaction import (
     valid_log_essay_id,
 )
 from essay_writer.student_voice import speak
-from essay_writer.tools import DOORS
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import SETUP_DIRNAME, relative, work_dir, workspace_root
@@ -200,7 +199,7 @@ def wipe_debug_log_file() -> bool:
 
 
 def _tool_count() -> int:
-    return len(DOORS)
+    return len(diagnostics_health.VNEXT_HEALTH_DOORS)
 
 
 def _health_land_snapshot() -> bytes | None:
@@ -209,7 +208,7 @@ def _health_land_snapshot() -> bytes | None:
     if not isinstance(land, str) or not land.strip() or land.strip().casefold() == "unknown":
         return None
     try:
-        health = diagnostics_health.essay_health()
+        health = diagnostics_health.vnext_essay_health()
     except Exception:
         return None
     if not isinstance(health, dict) or health.get("alive") is not True:
@@ -260,7 +259,7 @@ def _disk_pack_paths(essay_ids: set[str]) -> set[str]:
 def _health_run_ids() -> tuple[set[str], set[str]]:
     """Essay and pack ids already on the health record. Empty when health is down."""
     try:
-        health = diagnostics_health.essay_health()
+        health = diagnostics_health.vnext_essay_health()
     except Exception:
         return set(), set()
     if not isinstance(health, dict) or health.get("alive") is not True:
@@ -512,7 +511,11 @@ def support_bundle() -> dict[str, Any]:
             diagnostics_incident.incident_path().parent / diagnostics_incident.BUNDLE_NAME,
             redacted,
             [],
-            doors=[door["tool"] for door in DOORS if isinstance(door.get("tool"), str)],
+            doors=[
+                door["tool"]
+                for door in diagnostics_health.VNEXT_HEALTH_DOORS
+                if isinstance(door.get("tool"), str)
+            ],
         )
     except Exception:
         return speak(

@@ -36,7 +36,6 @@ from essay_writer.diagnostics.build_status import (
 from essay_writer.research import downloads, safe_url, search
 from essay_writer.research.downloads import leftover_addresses, run_downloads
 from essay_writer.research.search import essay_dig
-from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.workspace.confirm import card_digest
 from essay_writer.workspace.paths import uploads_dir, work_dir
 from essay_writer.workspace.state import load_state, save_state
@@ -746,35 +745,14 @@ def test_mid_office_process_cleanup_on_complete_job_replacement_and_sigkill_fall
         procs.extend([p_old, p_new])
         assert _pid_alive(p_old.pid) and _pid_alive(p_new.pid)
 
-        def spawn_old(command: list[str]) -> dict[str, Any]:
-            return {
-                "started": True,
-                "reason": "",
-                "pid": p_old.pid,
-                "command": list(command),
-                "stdout": None,
-                "proc": p_old,
-            }
-
-        def spawn_new(command: list[str]) -> dict[str, Any]:
-            return {
-                "started": True,
-                "reason": "",
-                "pid": p_new.pid,
-                "command": list(command),
-                "stdout": None,
-                "proc": p_new,
-            }
-
-        started1 = start_stage_mid(seq, "5", spawn=spawn_old)
-        assert started1["started"] is True
-        # finish_step closes session WITHOUT killing p_old (preserving AC3!)
+        build_status.register_mid_process(seq, p_old)
+        # finish_step closes session WITHOUT killing p_old
         finish_step(seq, "draft")
         assert _pid_alive(p_old.pid)
 
-        # Replacement launch on same sequence terminates lingering p_old and tracks p_new
-        started2 = start_stage_mid(seq, "6", spawn=spawn_new)
-        assert started2["started"] is True
+        # Registering a replacement process on the same sequence terminates lingering p_old
+        build_status.terminate_mid_process(seq, grace_seconds=0.2)
+        build_status.register_mid_process(seq, p_new)
         assert _wait_dead(p_old.pid), "replacement launch did not terminate previous child"
         assert _pid_alive(p_new.pid)
 

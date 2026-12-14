@@ -16,12 +16,9 @@ from helpers import ESSAY, TOPIC, card_digest_for, marker_source, open_sequence,
 
 from essay_writer.citations import not_in_sources
 from essay_writer.research import saved_sources, sources
-from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.research.saved_sources import all_gathered, receive_sources
 from essay_writer.research.sources import same_source, stored_authors, structured_authors
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office
-from essay_writer.word import draft_record
 from essay_writer.workspace.paths import work_dir
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -550,14 +547,6 @@ def test_the_issue_count_rule_has_one_helper() -> None:
     assert not hasattr(saved_sources, "_previous_entry")
 
 
-def test_both_shells_share_the_save() -> None:
-    """Grok Bot and Grok Build save stage 4b through the same research door."""
-    door = "essay_research_full"
-    shared = front_office()["handlers"][door]
-    assert shared is essay_research_full
-    assert shared is HANDLERS[door]
-
-
 def test_m04_m11_m12_saved_source_fields_and_ids_cannot_be_spoofed(workspace) -> None:
     write_upload(workspace, name="smith.md")
     (workspace / "uploads" / ESSAY / "other.md").write_text(
@@ -593,23 +582,6 @@ def test_m04_m11_m12_saved_source_fields_and_ids_cannot_be_spoofed(workspace) ->
         + "\n",
         encoding="utf-8",
     )
-
-    # M04: resolve_saved_sources rejects conflicting metadata and keeps frozen fields intact
-    tampered = {
-        "id": "src-1",
-        "short_id": "S1",
-        "locator": "uploads/MOD1004AA/smith.md",
-        "author": "Attacker, X.",
-        "printed_pages": [999],
-        "field_sources": {"author": "model"},
-        "custom_extra": "kept-note",
-    }
-    resolved = draft_record.resolve_saved_sources(seq, [tampered])
-    assert len(resolved) == 1
-    assert resolved[0]["author"] == "Smith, J."
-    assert "printed_pages" not in resolved[0]
-    assert "field_sources" not in resolved[0]
-    assert resolved[0]["custom_extra"] == "kept-note"
 
     # M11: conflicting short_id against canonical sources.json is refused
     bad_short, short_issues = not_in_sources.gather_source(

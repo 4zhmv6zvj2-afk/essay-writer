@@ -1,16 +1,12 @@
-"""The shared sentence splitter: one segmentation for every gate and check.
-
-gates, brief_checks, and stage7 call textutil.sentences. The paragraph below
-has quoted full stops, abbreviations, a decimal, and short sentences. Every
-one of those modules must segment it the same way.
-"""
+"""The shared sentence splitter: one segmentation for gates and brief checks."""
 
 from __future__ import annotations
 
+from helpers import unquoted_exact
+
 from essay_writer.brief import brief_checks
 from essay_writer.citations import textutil
-from essay_writer.stages import stage7
-from essay_writer.word import gates
+from essay_writer.engine import gates as engine_gates
 
 TRICKY = (
     'Dr. Chen writes, "The port is narrow." That claim is short. '
@@ -28,8 +24,8 @@ GOLDEN = [
 ]
 
 
-def test_all_four_modules_segment_the_tricky_paragraph_identically():
-    for module in (gates, brief_checks, stage7):
+def test_shared_modules_segment_the_tricky_paragraph_identically():
+    for module in (engine_gates, brief_checks):
         assert module.sentences is textutil.sentences, module.__name__
         assert module.sentences(TRICKY) == GOLDEN, module.__name__
 
@@ -80,16 +76,9 @@ def test_blank_and_non_string_input_is_no_sentences():
 
 
 def test_the_gates_now_see_a_short_sentence():
-    """Regression: the old gates splitter silently dropped sentences under eight words."""
+    """Regression: unquoted verbatim gate sees short sentences under eight words."""
     short = "The port is narrow."
     assert len(short.split()) < 8
-    assert gates.unquoted_exact(short, [short]) == [short]
+    assert unquoted_exact(short, [short]) == [short]
     quoted = 'A gathered line says "The port is narrow." and stops.'
-    assert gates.unquoted_exact(quoted, [short]) == []
-
-
-def test_stage7_keeps_its_claim_filter_over_the_shared_splitter():
-    before = "GHG means greenhouse gases. The port is narrow."
-    after = "GHG means greenhouse gas. The port is wide."
-    changed = stage7.claim_delta(before, after)
-    assert changed == ["The port is narrow.", "The port is wide."]
+    assert unquoted_exact(quoted, [short]) == []

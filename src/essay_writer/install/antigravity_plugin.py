@@ -15,6 +15,7 @@ from essay_writer.prompt_loader import text
 from essay_writer.workspace.durable import replace_text
 
 PLUGIN_NAME = "essay-writer"
+SKILL_PROMPT_PATH = "vnext/antigravity_skill.md"
 
 
 def default_antigravity_plugin_dir() -> Path:
@@ -34,17 +35,15 @@ def antigravity_launch_entry(
     entry: dict[str, Any],
     *,
     which: Callable[[str], str | None] | None = None,
-    vnext: bool = True,
 ) -> dict[str, Any]:
     """Build a local stdio MCP entry with an absolute executable path.
 
-    Bare ``essay-writer`` and ``essay-writer --reviewer`` launch the 7-tool vNext
-    servers by default everywhere (``--vnext`` remains an accepted CLI alias), so
-    emitted args stay clean without ``--vnext``.
+    Bare ``essay-writer`` and ``essay-writer --reviewer`` launch the 7-tool
+    servers by default everywhere (``--vnext`` remains an accepted CLI alias),
+    so emitted args stay clean without ``--vnext``.
     macOS GUI apps often launch with a minimal PATH, so relative commands fail.
     Never emits remote URL fields (`url`, `uri`, or `serverUrl`).
     """
-    del vnext
     module_args = ["-m", "essay_writer"]
     if name == "essay-reviewer":
         module_args.append("--reviewer")
@@ -89,7 +88,6 @@ def render_plugin_mcp_config(
     *,
     reviewer: bool = True,
     which: Callable[[str], str | None] | None = None,
-    vnext: bool = True,
 ) -> dict[str, Any]:
     """Build mcp_config.json from the shared placeholder template."""
     template = mcp_template()
@@ -97,29 +95,25 @@ def render_plugin_mcp_config(
     if not isinstance(writer, dict):
         raise ValueError("The essay-writer MCP entry is missing.")
     servers: dict[str, dict[str, Any]] = {
-        "essay-writer": antigravity_launch_entry("essay-writer", writer, which=which, vnext=vnext)
+        "essay-writer": antigravity_launch_entry("essay-writer", writer, which=which)
     }
     if reviewer:
         review = template.get("essay-reviewer")
         if not isinstance(review, dict):
             raise ValueError("The essay-reviewer MCP entry is missing.")
-        servers["essay-reviewer"] = antigravity_launch_entry(
-            "essay-reviewer", review, which=which, vnext=vnext
-        )
+        servers["essay-reviewer"] = antigravity_launch_entry("essay-reviewer", review, which=which)
     return {"mcpServers": servers}
 
 
-def render_plugin_rules(*, vnext: bool = True) -> str:
+def render_plugin_rules() -> str:
     """Plain markdown rules body without YAML frontmatter."""
-    prompt_path = "vnext/antigravity_skill.md" if vnext else "install/antigravity.md"
-    return text(prompt_path, "rules") + "\n"
+    return text(SKILL_PROMPT_PATH, "rules") + "\n"
 
 
-def render_plugin_skill(*, vnext: bool = True) -> str:
+def render_plugin_skill() -> str:
     """Skill markdown with YAML frontmatter for <plugin_dir>/skills/essay-writer/SKILL.md."""
-    prompt_path = "vnext/antigravity_skill.md" if vnext else "install/antigravity.md"
-    frontmatter = text(prompt_path, "skill").strip()
-    return f"{frontmatter}\n\n{render_plugin_rules(vnext=vnext)}"
+    frontmatter = text(SKILL_PROMPT_PATH, "skill").strip()
+    return f"{frontmatter}\n\n{render_plugin_rules()}"
 
 
 def _remove_legacy_agents_rules(target: Path) -> None:
@@ -139,7 +133,6 @@ def attach_antigravity_plugin(
     reviewer: bool = True,
     plugin_dir: Path | None = None,
     which: Callable[[str], str | None] | None = None,
-    vnext: bool = True,
 ) -> dict[str, Any]:
     """Write plugin.json, mcp_config.json, and skills/essay-writer/SKILL.md into the plugin directory.
 
@@ -162,11 +155,11 @@ def attach_antigravity_plugin(
                 "reason": "Antigravity plugin path cannot be a symbolic link.",
             }
     try:
-        mcp_config = render_plugin_mcp_config(reviewer=reviewer, which=which, vnext=vnext)
+        mcp_config = render_plugin_mcp_config(reviewer=reviewer, which=which)
     except ValueError as exc:
         return {"ok": False, "host": "antigravity", "reason": str(exc)}
     manifest = render_plugin_manifest()
-    skill = render_plugin_skill(vnext=vnext)
+    skill = render_plugin_skill()
 
     manifest_path = target / "plugin.json"
     mcp_path = target / "mcp_config.json"
@@ -195,7 +188,6 @@ def attach_antigravity_plugin(
         "plugin_dir": str(target),
         "customization_link": f"customization://{target.name}",
         "reviewer": reviewer,
-        "vnext": vnext,
         "servers": list(servers),
         "written": [str(manifest_path), str(mcp_path), str(skill_path)],
     }

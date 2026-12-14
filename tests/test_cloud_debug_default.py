@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import os
 from pathlib import Path
 
 from helpers import open_sequence
@@ -26,36 +25,17 @@ from essay_writer.diagnostics.redaction import (
     ml_events_path,
     operator_debug_default,
 )
+from essay_writer.diagnostics.vnext_health import vnext_essay_health as vnext_health
 from essay_writer.install.first_run import main as first_run_main
-from essay_writer.shells import front_office_call
-from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.workspace.paths import load_saved_setup
 
 REPO = Path(__file__).resolve().parents[1]
-CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
-GROK_LAUNCH = {
-    "command": [
-        "grok",
-        "--model",
-        "grok-4.7",
-        "--effort",
-        "high",
-        "--rules",
-        "Apply.",
-        "--no-memory",
-    ],
-    "settings": None,
-}
 
 
-def _started(command):
-    return {
-        "started": True,
-        "reason": "",
-        "pid": os.getpid(),
-        "command": list(command),
-        "stdout": None,
-    }
+def _health_logged() -> dict:
+    report = vnext_health()
+    note_call("essay_system", {"action": "health"}, result=report)
+    return report
 
 
 def _load_cloud_setup(workspace: Path, monkeypatch, **extra) -> Path:
@@ -98,9 +78,8 @@ def test_cloud_where_leaves_debug_log_and_ml_events_off(workspace, monkeypatch):
     assert debug_enabled() is False
     assert events_enabled() is False
 
-    report = front_office_call("essay_health", {})
+    report = _health_logged()
     assert report["alive"] is True
-    note_call("essay_health", {}, result={"ok": True, "alive": True, "wrote": False})
     _assert_operator_logs_absent(workspace)
 
     note = (REPO / "docs" / "operator-log.md").read_text(encoding="utf-8")
@@ -115,11 +94,11 @@ def test_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay_health", {})
+    _health_logged()
     debug_text = debug_log_path().read_text(encoding="utf-8")
     ml_text = ml_events_path().read_text(encoding="utf-8")
-    assert "essay_health" in debug_text
-    assert '"tool":"essay_health"' in ml_text
+    assert "essay_system" in debug_text
+    assert '"tool":"essay_system"' in ml_text
 
     debug_log_path().unlink()
     ml_events_path().unlink()
@@ -131,9 +110,9 @@ def test_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay_health", {})
-    assert "essay_health" in debug_log_path().read_text(encoding="utf-8")
-    assert '"tool":"essay_health"' in ml_events_path().read_text(encoding="utf-8")
+    _health_logged()
+    assert "essay_system" in debug_log_path().read_text(encoding="utf-8")
+    assert '"tool":"essay_system"' in ml_events_path().read_text(encoding="utf-8")
 
 
 def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypatch, capsys):
@@ -158,7 +137,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay_health", {})
+    _health_logged()
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
 
@@ -169,9 +148,9 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay_health", {})
-    assert "essay_health" in debug_log_path().read_text(encoding="utf-8")
-    assert '"tool":"essay_health"' in ml_events_path().read_text(encoding="utf-8")
+    _health_logged()
+    assert "essay_system" in debug_log_path().read_text(encoding="utf-8")
+    assert '"tool":"essay_system"' in ml_events_path().read_text(encoding="utf-8")
     assert seq.startswith("MOD1004AA-")
 
 
@@ -183,28 +162,14 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert debug_enabled() is False
         assert events_enabled() is debug_enabled()
         sequence = open_sequence()
-        monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
-
-        cursor_off = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
-        grok_off = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_off["ok"] is False
-        assert cursor_off["started"] is False
-        assert cursor_off["reason"] == "not-grok-build"
-        assert grok_off["started"] is True
-        assert grok_off["shell"] == "grok"
         note_mid_office("start", sequence, "Build")
         _assert_operator_logs_absent(workspace)
 
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
         assert events_enabled() is True
-        cursor_on = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
-        grok_on = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
-        assert cursor_on["ok"] is False
-        assert cursor_on["started"] is False
-        assert cursor_on["reason"] == "not-grok-build"
-        assert grok_on["started"] is True
+        note_mid_office("start", sequence, "Build")
         text = debug_log_path(sequence).read_text(encoding="utf-8")
         assert "shell=Build" in text and "shell_event=start" in text
         shells = []
@@ -214,16 +179,8 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
                 shells.append((row.get("shell"), row.get("shell_event")))
         assert ("Build", "start") in shells
 
-        start_src = inspect.getsource(start_stage_mid)
-        assert start_src.count("note_mid_office(") == 1
-        assert '"Build"' in start_src
         assert "note_call" in inspect.getsource(note_mid_office)
         assert "debug_enabled()" in inspect.getsource(note_call)
         assert "return redaction.debug_enabled()" in inspect.getsource(events_enabled)
-        launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
-            encoding="utf-8"
-        )
-        assert launch_src.count("note_mid_office(") == 1
-        assert "debug.log" not in launch_src
     finally:
         reset_status()

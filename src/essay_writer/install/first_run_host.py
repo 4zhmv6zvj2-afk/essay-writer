@@ -35,11 +35,11 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
         "switched_on": True,
         "instructions": "docs/templates/bot.md",
         "chat_tone": {"language": LANGUAGE},
-        "front_office": "essay_writer.shells.front_office",
-        "handlers": "essay_writer.server.HANDLERS",
+        "server": "essay_writer.mcp.server_vnext",
         "mcpServers": servers,
         "delete": {
-            "tool": "essay_project_delete",
+            "tool": "essay_project",
+            "action": "delete",
             "step": ["preview", "save"],
             "where": ["grokbot", "local", "both"],
             "localPaths": (

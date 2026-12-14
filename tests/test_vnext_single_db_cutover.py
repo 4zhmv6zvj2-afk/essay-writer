@@ -43,8 +43,6 @@ from essay_writer.mcp import server_vnext
 from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
 from essay_writer.store import sequence_db as sequence_db_mod
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
-from essay_writer.word import review as legacy_review_mod
-from essay_writer.word import word as legacy_word_mod
 from essay_writer.word import writing_sheet as legacy_ws_mod
 from essay_writer.word.writing_sheet import WRITING_SHEET_NAME, essay_writing_sheet
 from essay_writer.workspace.paths import (
@@ -232,37 +230,15 @@ def test_commit_section_enforces_plan_approval_and_writing_sheet_directly(
 def test_legacy_migration_and_dual_write_hooks_are_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import importlib.util
+
     _setup_workspace(tmp_path, monkeypatch)
     assert not hasattr(sequence_db_mod, "migrate_legacy_sequence")
-    assert not hasattr(legacy_word_mod, "_sync_manuscript_to_sequence_db")
-    assert not hasattr(legacy_review_mod, "_sync_review_verdict_to_sequence_db")
+    assert importlib.util.find_spec("essay_writer.word.word") is None
+    assert importlib.util.find_spec("essay_writer.word.review") is None
     assert not hasattr(legacy_ws_mod, "_sync_writing_sheet_to_sequence_db")
 
-    # Legacy _finalize_word_save no longer creates or mutates sequence.db.
-    seq_id = "URB8002-1"
-    folder = sequence_dir("URB8002", 1)
-    (folder / "output").mkdir(parents=True, exist_ok=True)
-    docx_path = folder / "output" / f"{seq_id}.docx"
-    docx_path.write_bytes(b"PK\x03\x04placeholder")
-    pack = {
-        "title": "Legacy Word Only",
-        "sections": [{"heading": "Intro", "body": "Legacy prose body [@S1]."}],
-    }
-    res = legacy_word_mod._finalize_word_save(
-        seq_id,
-        pack,
-        {"files": {}},
-        stage="10",
-        identity="pack-digest-1",
-        target=docx_path,
-        digest="draft-digest-1",
-        payload={"essay_id": seq_id, "pack": pack, "format": "docx"},
-        body={},
-    )
-    assert res["ok"] is True
-    assert not (folder / SEQUENCE_DB_NAME).exists()
-
-    # Legacy essay_writing_sheet import no longer creates or mutates sequence.db.
+    # Standalone essay_writing_sheet import no longer creates or mutates sequence.db.
     ws_seq = "URB8003-1"
     ws_folder = sequence_dir("URB8003", 1)
     ws_folder.mkdir(parents=True, exist_ok=True)

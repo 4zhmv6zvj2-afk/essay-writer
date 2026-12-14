@@ -421,15 +421,13 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
 
 
 def _current_stage(seq: str) -> str | None:
-    from essay_writer.stages.stage_state import load_pointer
+    from essay_writer.engine.fsm import compute_phase
+    from essay_writer.store.sequence_db import SequenceStore
 
-    pointer = load_pointer(seq)
-    if not isinstance(pointer, dict):
+    store = SequenceStore.open_readonly(seq)
+    if not store.exists():
         return None
-    stage = pointer.get("current")
-    if isinstance(stage, str) and stage:
-        return stage
-    return None
+    return compute_phase(store).value
 
 
 def _fault_malformed(shell: Any, seq: str, root: Path, persona: PersonaName) -> FaultResult | Stop:
@@ -494,9 +492,8 @@ def _fault_timeout(shell: Any, seq: str, root: Path, persona: PersonaName) -> Fa
     code = (
         "import os, sys\n"
         "os.environ['ESSAY_WRITER_RESOLVERS'] = 'off'\n"
-        "from conversations.fixtures import QUESTION\n"
-        "from essay_writer.server import HANDLERS\n"
-        "HANDLERS['essay_search'](essay_id=sys.argv[1], query=QUESTION, step='preview')\n"
+        "from essay_writer.mcp.server_vnext import dispatch_writer_tool\n"
+        "dispatch_writer_tool('essay_research', {'action': 'search', 'essay_id': sys.argv[1], 'query': 'maritime trade', 'step': 'preview'})\n"
     )
     before = _line_count(root)
     proc = subprocess.Popen(

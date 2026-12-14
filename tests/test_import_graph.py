@@ -18,16 +18,11 @@ list still fails, even when both directions are deferred.
 from __future__ import annotations
 
 import ast
-import os
-import subprocess
-import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-
-import essay_writer.stages.stage_run as stage_run
 
 pytestmark = pytest.mark.contract
 
@@ -36,29 +31,17 @@ PACKAGE = REPO / "src" / "essay_writer"
 PACKAGE_NAME = "essay_writer"
 
 # Directed (importer, imported). Hoisting any pair to module level cycles the
-# load graph. Includes the map-only specialists.researcher → research.research edge.
+# load graph.
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset()
 
 # Undirected pairs, stored sorted. load and defer both count.
 MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset()
-
-STAGE_LAYERS = frozenset(
-    {
-        "stages.stage_notes",
-        "stages.stage_state",
-    }
-)
-STAGE_RUN_IMPORTS = (
-    ("server", "module", ("essay_stage",)),
-    ("workspace.projects", "function", ("door_card_reply",)),
-)
 
 
 class ImportGraph(NamedTuple):
     modules: frozenset[str]
     load_edges: frozenset[tuple[str, str]]
     deferred_edges: frozenset[tuple[str, str]]
-    stage_run_imports: tuple[tuple[str, str, tuple[str, ...]], ...]
 
 
 def _module_id(path: Path) -> str:
@@ -235,7 +218,6 @@ def import_graph() -> ImportGraph:
     packages = {name for name, path in files.items() if path.name == "__init__.py"}
     load: set[tuple[str, str]] = set()
     deferred: set[tuple[str, str]] = set()
-    stage_hits: list[tuple[str, str, tuple[str, ...]]] = []
     for module_id, path in files.items():
         walker = _Walker()
         walker.visit(ast.parse(path.read_text(encoding="utf-8")))
@@ -251,13 +233,10 @@ def import_graph() -> ImportGraph:
                     load.add((module_id, target))
                 elif kind == "function":
                     deferred.add((module_id, target))
-            if "stages.stage_run" in targets:
-                stage_hits.append((module_id, kind, _import_names(node)))
     return ImportGraph(
         modules=frozenset(modules),
         load_edges=frozenset(load),
         deferred_edges=frozenset(deferred),
-        stage_run_imports=tuple(sorted(stage_hits)),
     )
 
 
@@ -353,14 +332,20 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "brief" in graph.modules
     assert "citations" in graph.modules
     assert "diagnostics" in graph.modules
+    assert "domain" in graph.modules
+    assert "engine" in graph.modules
     assert "install" in graph.modules
+    assert "mcp" in graph.modules
     assert "research" in graph.modules
     assert "specialists" in graph.modules
-    assert "stages" in graph.modules
-    assert "tools" in graph.modules
+    assert "store" in graph.modules
     assert "prompts" in graph.modules
     assert "word" in graph.modules
     assert "workspace" in graph.modules
+    assert "stages" not in graph.modules
+    assert "tools" not in graph.modules
+    assert "tool_reply" not in graph.modules
+    assert "shells" not in graph.modules
 
 
 def test_load_graph_is_a_dag() -> None:
@@ -386,30 +371,6 @@ def test_direct_mutual_pairs_match_the_allowlist() -> None:
     assert measured == MUTUAL_PAIRS, _pair_diff(measured, MUTUAL_PAIRS)
 
 
-def test_stage_run_is_imported_only_by_server_and_projects() -> None:
-    graph = import_graph()
-    assert graph.stage_run_imports == STAGE_RUN_IMPORTS
-
-
-def test_stage_layers_do_not_import_stage_run() -> None:
-    graph = import_graph()
-    offenders = [hit for hit in graph.stage_run_imports if hit[0] in STAGE_LAYERS]
-    assert offenders == []
-
-
-# Names that stay in stage_state. Their presence on the orchestrator would mean a re-export.
-_STATE_NAMES = (
-    "_MINTING",
-    "_apply_commit",
-    "_atomic",
-    "blank_pointer",
-    "in_first_draft",
-    "init_cloned_sequence_pointer",
-    "rebind_cloned_confirms",
-    "stage_lock",
-)
-
-
 def _redundant_aliases(path: Path) -> list[str]:
     """Names written as ``X as X``. The old re-export shim used that form."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -418,45 +379,6 @@ def _redundant_aliases(path: Path) -> list[str]:
         if isinstance(node, ast.ImportFrom):
             found.extend(alias.name for alias in node.names if alias.asname == alias.name)
     return found
-
-
-def test_stage_run_does_not_reexport_moved_state_names() -> None:
-    track = PACKAGE / "stages" / "stage_run.py"
-    assert _redundant_aliases(track) == []
-    leaked = [name for name in _STATE_NAMES if hasattr(stage_run, name)]
-    assert leaked == []
-
-
-def test_importing_state_and_note_does_not_load_stage_run() -> None:
-    code = (
-        "import sys\n"
-        "import essay_writer.stages.stage_state\n"
-        "import essay_writer.stages.stage_notes\n"
-        "assert 'essay_writer.stages.stage_run' not in sys.modules, "
-        "sorted(name for name in sys.modules if name.startswith('essay_writer'))\n"
-    )
-    env = dict(os.environ)
-    paths = [str(PACKAGE.parent)]
-    if env.get("PYTHONPATH"):
-        paths.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(paths)
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        env=env,
-        cwd=str(REPO),
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-
-
-def test_the_minting_contextvar_name_stays_absent() -> None:
-    state = PACKAGE / "stages" / "stage_state.py"
-    source = state.read_text(encoding="utf-8")
-    track = PACKAGE / "stages" / "stage_run.py"
-    source += track.read_text(encoding="utf-8")
-    assert "_MINTING" not in source
 
 
 _PRIVATE_COVER_HELPERS = frozenset({"_cover_stored_title", "_real_title", "_stated_cover_values"})
@@ -497,41 +419,11 @@ def test_brief_diary_and_cover_spec_boundaries() -> None:
     assert leaked == []
 
 
-def test_stage_progress_and_inherited_lock_boundaries() -> None:
-    """stage_run uses only public stage_state APIs, chat_rules is retired, and StageContext shares StageArgs."""
-    from dataclasses import fields
-
-    from essay_writer.stages.stage_context import StageArgs, StageContext
-
-    assert not (PACKAGE / "chat_rules.py").exists()
-
-    stage_run_tree = ast.parse((PACKAGE / "stages" / "stage_run.py").read_text(encoding="utf-8"))
-    private_state_imports: list[str] = []
-    for node in ast.walk(stage_run_tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "essay_writer.stages.stage_state":
-            for alias in node.names:
-                if alias.name.startswith("_"):
-                    private_state_imports.append(alias.name)
-    assert private_state_imports == []
-
-    graph = import_graph()
-    notes_edges = {
-        target
-        for source, target in (graph.load_edges | graph.deferred_edges)
-        if source == "stages.stage_notes"
-    }
-    assert "stages.stage_state" not in notes_edges
-    assert "stages.stage_run" not in notes_edges
-
-    arg_names = {f.name for f in fields(StageArgs)}
-    ctx_names = {f.name for f in fields(StageContext)}
-    assert arg_names & ctx_names == set()
-
-
 def test_research_download_and_word_boundaries() -> None:
     """research/ stays free of python-docx, free_copies.py is folded, and download-run.json is owned."""
     research_dir = PACKAGE / "research"
     assert not (research_dir / "free_copies.py").exists()
+    assert not (PACKAGE / "chat_rules.py").exists()
 
     docx_imports: list[tuple[str, str]] = []
     private_leaks: list[tuple[str, str]] = []
@@ -566,10 +458,9 @@ def test_research_download_and_word_boundaries() -> None:
     assert "write_download_list" not in state_defs
     assert "save_download_docx" not in state_defs
 
-    for rel in ("workspace/new_version.py", "workspace/known_paths.py"):
-        source = (PACKAGE / rel).read_text(encoding="utf-8")
-        assert "load_download_state" in source, rel
-        assert 'folder / "download-run.json"' not in source, rel
+    known_source = (PACKAGE / "workspace" / "known_paths.py").read_text(encoding="utf-8")
+    assert "load_download_state" in known_source
+    assert 'folder / "download-run.json"' not in known_source
 
 
 def test_opened_source_reader_and_research_index_boundaries() -> None:
@@ -607,13 +498,7 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
         for node in ast.walk(ast.parse((PACKAGE / "workspace" / "state.py").read_text("utf-8")))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    validate_defs = {
-        node.name
-        for node in ast.walk(ast.parse((PACKAGE / "word" / "validate.py").read_text("utf-8")))
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
     assert "research_index" in state_defs
-    assert "research_index" not in validate_defs
 
 
 def test_durable_storage_is_a_pure_leaf_and_records_is_retired() -> None:
@@ -638,7 +523,7 @@ def test_diagnostics_redaction_leaf_and_ml_events_retired() -> None:
         if source == "diagnostics.redaction"
     }
     assert "diagnostics.debug_log" not in redaction_edges
-    assert "diagnostics.health" not in redaction_edges
+    assert "diagnostics.vnext_health" not in redaction_edges
     assert "diagnostics.operator_event" not in redaction_edges
 
 
@@ -657,7 +542,7 @@ def test_search_results_json_is_owned_by_search_state() -> None:
 
 
 def test_specialists_writer_is_retired() -> None:
-    """specialists/writer.py is folded into word/draft_record.py, brief/cover_spec.py, and brief/assignment_gate.py."""
+    """specialists/writer.py is retired; cover and brief rules live in brief/cover_spec.py and brief/assignment_gate.py."""
     assert not (PACKAGE / "specialists" / "writer.py").exists()
 
 
@@ -674,17 +559,6 @@ def test_brief_never_imports_word_and_pure_brief_leaves_stay_below_assignment_ga
     for leaf in ("brief.brief_io", "brief.diary", "brief.cover_spec", "brief.brief_contract"):
         leaf_targets = {target for source, target in all_edges if source == leaf}
         assert "brief.assignment_gate" not in leaf_targets, leaf
-
-
-def test_word_review_state_and_saved_draft_break_word_review_cycle() -> None:
-    """word.word never imports word.review; review_state and saved_draft sit cleanly below both."""
-    graph = import_graph()
-    all_edges = graph.load_edges | graph.deferred_edges
-    assert ("word.word", "word.review") not in all_edges
-    for leaf in ("word.review_state", "word.saved_draft"):
-        targets = {target for source, target in all_edges if source == leaf}
-        assert "word.word" not in targets, leaf
-        assert "word.review" not in targets, leaf
 
 
 def _is_dunder(name: str) -> bool:
@@ -810,8 +684,8 @@ _PERSISTED_STORE_OWNERS: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "draft.json": (
-        "word.saved_draft",
-        frozenset({"word.saved_draft", "store.sequence_db", "workspace.files"}),
+        "store.sequence_db",
+        frozenset({"store.sequence_db", "workspace.files"}),
     ),
     "stage.json": (
         "workspace.paths",
@@ -885,28 +759,13 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
         ("citations.cite_open", "word.docx_primitives"),
         ("citations.harvard._verify", "citations.harvard._docx"),
         ("diagnostics.build_status", "diagnostics.debug_log"),
-        ("install.first_run_install", "diagnostics.health"),
-        ("install.first_run_mac", "word.essay_draft"),
+        ("install.first_run_install", "diagnostics.vnext_health"),
         ("install.python_bootstrap", "install.first_run"),
         ("server", "brief.vision"),
         ("server", "install.first_run"),
         ("server", "install.mac_keys_dialog"),
         ("server", "install.update"),
-        ("server", "stages.stage_launch"),
-        ("shells", "install.first_run"),
-        ("shells", "server"),
-        ("stages.late_chain", "diagnostics.debug_log"),
-        ("stages.next_step", "stages.stage7"),
-        ("stages.stage7", "word.review_state"),
-        ("stages.stage7", "word.saved_draft"),
-        ("stages.stage_launch", "diagnostics.debug_log"),
         ("word.docx_primitives", "brief.assignment_gate"),
-        ("word.reference_gates", "citations.harvard._docx"),
-        ("word.word", "tool_reply"),
-        ("word.word_log", "diagnostics.debug_log"),
-        ("workspace.new_version", "install.first_run"),
-        ("workspace.projects", "install.first_run"),
-        ("workspace.projects", "stages.stage_run"),
     }
 )
 
@@ -914,7 +773,6 @@ INTENTIONAL_EXTERNAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("install.update", "msvcrt"),
         ("research.safe_url", "certifi"),
-        ("tool_reply", "mcp.server.mcpserver.utilities.types"),
         ("word.docx_primitives", "docx.styles"),
         ("workspace.files", "pypdfium2"),
     }
@@ -1281,12 +1139,52 @@ def _shortest_banned_paths(
     return violations
 
 
+_RETIRED_LEGACY_10_STAGE_PATHS: tuple[str, ...] = (
+    "stages",
+    "tools.py",
+    "tool_reply.py",
+    "shells.py",
+    "student_turns.py",
+    "prompt_content.py",
+    "word/validate.py",
+    "word/gates.py",
+    "word/review.py",
+    "word/revise.py",
+    "word/review_state.py",
+    "word/word.py",
+    "word/word_log.py",
+    "word/reference_gates.py",
+    "word/saved_draft.py",
+    "word/draft_record.py",
+    "workspace/copy.py",
+    "workspace/projects.py",
+    "workspace/new_version.py",
+    "workspace/intake.py",
+    "brief/outline_primary.py",
+    "brief/mark_scheme_fit.py",
+    "citations/shorter_citations.py",
+    "citations/citation_limits.py",
+    "diagnostics/health.py",
+    "install/first_run_mac.py",
+    "prompts/stages",
+    "prompts/genres",
+    "prompts/chat/briefing.md",
+    "prompts/chat/tools.json",
+    "prompts/chat/tools.md",
+    "prompts/writer",
+    "prompts/install/antigravity.md",
+)
+
+
 @pytest.mark.contract
 def test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules() -> None:
-    """Live 7-tool vNext runtime has zero transitive imports of legacy 10-stage modules."""
+    """Live 7-tool vNext runtime has zero transitive imports of legacy 10-stage modules and all retired files are gone."""
     graph = import_graph()
     assert CYCLE_BREAKERS == frozenset()
     assert MUTUAL_PAIRS == frozenset()
+
+    lingering = [rel for rel in _RETIRED_LEGACY_10_STAGE_PATHS if (PACKAGE / rel).exists()]
+    assert lingering == [], f"Retired legacy 10-stage files still exist: {lingering}"
 
     roots = sorted(mod for mod in graph.modules if _is_vnext_root(mod))
     assert "mcp.server_vnext" in roots

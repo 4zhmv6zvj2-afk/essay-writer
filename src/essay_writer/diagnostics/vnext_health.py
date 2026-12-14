@@ -168,7 +168,7 @@ def sequence_db_state(sequence: str) -> dict[str, Any] | None:
             "pending_tx_count": len(pending),
             "review_passed": review_passed,
         }
-    except (OSError, ValueError, TypeError, RuntimeError):
+    except Exception:
         return {"present": True, "readable": False}
 
 

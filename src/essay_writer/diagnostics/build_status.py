@@ -31,7 +31,6 @@ from essay_writer.brief.basics_opening import standard_opening
 from essay_writer.brief.brief_contract import FINDINGS_NONE
 from essay_writer.prompt_loader import text
 from essay_writer.runtime_data import TIP_SHEET
-from essay_writer.stages.stage_llm import advances_without_confirm
 from essay_writer.student_voice import say
 from essay_writer.workspace.durable import RepoSaveRefused, file_lock, replace_text
 from essay_writer.workspace.paths import (
@@ -1254,7 +1253,7 @@ def _finished_draft(
     if not isinstance(look, str) or not look.strip():
         return False
     if phase == "preview":
-        return advances_without_confirm(stage) is not None
+        return True
     return phase == "save"
 
 

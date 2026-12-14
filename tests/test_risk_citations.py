@@ -12,19 +12,13 @@ import os
 from datetime import UTC, datetime
 
 from docx import Document
-from helpers import ESSAY, open_sequence, write_upload
+from helpers import ESSAY, open_sequence, unquoted_exact, write_upload
 
-from essay_writer.citations.citation_limits import (
-    apply_body_cites,
-    same_idea,
-    withhold_body_cites,
-)
 from essay_writer.citations.cite_open import citation_year, page_span_printed, publication_year
-from essay_writer.citations.not_in_sources import check_claims
+from essay_writer.citations.not_in_sources import check_claims, read_gathered_text
 from essay_writer.research import safe_url
 from essay_writer.research.downloads import classify_download, links_card
 from essay_writer.research.resolvers import doi_org_lookup
-from essay_writer.word.gates import _gathered_texts, unquoted_exact
 
 
 def _escape(text: str) -> str:
@@ -167,48 +161,6 @@ def test_check_claims_quote_must_be_an_exact_span_of_the_opened_pdf(workspace):
     assert clean == []
 
 
-def test_same_idea_needs_most_claim_words_not_half():
-    """Three of six claim words is not most of the claim. Four of six is."""
-    sentence = "Maritime corridors reveal fragile routing stress."
-    thin = "Maritime corridors reveal weather patterns offshore."
-    supported = "Maritime corridors reveal fragile routing stress offshore."
-    assert same_idea(sentence, thin) is False
-    assert same_idea(sentence, supported) is True
-
-
-def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
-    """apply_body_cites and withhold_body_cites leave draft prose untouched."""
-    from essay_writer.citations.citation_limits import _write_record
-
-    page_text = "The claim (Peng, 2018, p. 12) stands."
-    et_al_text = "Peng et al. (2018) found the same."
-    seq = open_sequence()
-    _write_record(seq, {"ok": [], "rejected": [], "withheld": ["peng, 2018"]})
-    applied = apply_body_cites(seq, "5", page_text)
-    assert applied["text"] == page_text
-    assert applied["applied"] is False
-    applied_et_al = apply_body_cites(seq, "5", et_al_text)
-    assert applied_et_al["text"] == et_al_text
-    assert applied_et_al["applied"] is False
-    assert applied_et_al["held"] == []
-    marker_text = "The claim [@S9, p. 12] stands."
-    applied_marker = apply_body_cites(seq, "5", marker_text)
-    assert applied_marker["text"] == marker_text
-    assert applied_marker["applied"] is True
-    assert applied_marker["held"] == [{"token": "s9", "reason": "claim-fit", "label": "[@S9]"}]
-    _kept, sections = withhold_body_cites(
-        seq,
-        [],
-        [{"body": "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."}],
-    )
-    body = sections[0]["body"]
-    assert body == "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."
-    assert "Yamoah" in body
-    idle = apply_body_cites(seq, "annotated-bibliography", "The claim (Peng, 2018, p. 12) stands.")
-    assert "Peng" in idle["text"]
-    assert idle["applied"] is False
-
-
 def test_cite_look_is_absent():
     import essay_writer.citations.cite_open as cite_open
 
@@ -261,10 +213,8 @@ def test_unquoted_exact_reads_a_gathered_pdf_and_a_docx_table(workspace):
     table.cell(0, 0).text = sentence
     document.save(docx_path)
     seq = open_sequence()
-    pdf_pack = {"sources": [{"locator": f"uploads/{ESSAY}/{pdf_path.name}"}]}
-    docx_pack = {"sources": [{"locator": f"uploads/{ESSAY}/{docx_path.name}"}]}
-    assert sentence in unquoted_exact(sentence, _gathered_texts(seq, pdf_pack))
-    assert sentence in unquoted_exact(sentence, _gathered_texts(seq, docx_pack))
+    assert sentence in unquoted_exact(sentence, [read_gathered_text(pdf_path, seq)])
+    assert sentence in unquoted_exact(sentence, [read_gathered_text(docx_path, seq)])
 
 
 def test_classify_download_does_not_save_html_or_a_paywall_as_pdf():
