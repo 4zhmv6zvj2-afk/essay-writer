@@ -18,9 +18,11 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.citations.harvard import HarvardCatalog, format_reference  # noqa: E402
-from essay_writer.citations.harvard._authors import PARTICLES as _PARTICLES  # noqa: E402
-from essay_writer.citations.harvard._authors import sort_name as _sort_name  # noqa: E402
+from essay_writer.citations.harvard import (  # noqa: E402
+    HarvardCatalog,
+    format_reference,
+    sort_name,
+)
 from essay_writer.citations.textutil import (  # noqa: E402
     YEAR,
     decode_stored_text,
@@ -29,6 +31,7 @@ from essay_writer.citations.textutil import (  # noqa: E402
     same_author_initials,
 )
 from essay_writer.citations.writer_markers import marker_ids, mask_markers  # noqa: E402
+from essay_writer.research.sources import AUTHOR_PARTICLES  # noqa: E402
 from essay_writer.word.docx_primitives import (  # noqa: E402
     DOCX_OPEN_ERRORS,
     docx_style_names,
@@ -36,7 +39,7 @@ from essay_writer.word.docx_primitives import (  # noqa: E402
     paragraph_style_name,
 )
 from essay_writer.word.review import stored_review_word_hashes  # noqa: E402
-from essay_writer.word.word import _paragraph_segments  # noqa: E402
+from essay_writer.word.word import paragraph_segments  # noqa: E402
 from essay_writer.workspace.fingerprint import file_sha256  # noqa: E402
 
 _REF_HEADINGS = frozenset({"references", "reference list", "list of references", "bibliography"})
@@ -100,7 +103,7 @@ _NARRATIVE_MULTI_TAIL = re.compile(
     re.UNICODE,
 )
 _CANNOT_SEE_REVIEW = "this path cannot see a stored review"
-_NON_AUTHOR_WORDS = _PARTICLES | frozenset({"and", "et", "al"})
+_NON_AUTHOR_WORDS = AUTHOR_PARTICLES | frozenset({"and", "et", "al"})
 
 
 class _RefInfo(NamedTuple):
@@ -198,7 +201,7 @@ def _order_key(line: str, *, title_first: bool = False) -> tuple[str, str, str]:
     elif title_first or _looks_like_title(author):
         lead = _strip_quotes(author).casefold()
     else:
-        lead = _sort_name({"author": author}).casefold()
+        lead = sort_name({"author": author}).casefold()
     match = _YEAR_IN_BRACKETS.search(line)
     year = norm_space(match.group(1)).casefold() if match else ""
     return lead, year, norm_space(fold_name(line)).casefold()
@@ -291,7 +294,7 @@ def _body_parts(body: list[Any]) -> tuple[str, list[tuple[list[tuple[str, str]],
     fields: list[tuple[list[tuple[str, str]], str]] = []
     for paragraph in body:
         plain_chunks: list[str] = []
-        for kind, payload in _paragraph_segments(paragraph):
+        for kind, payload in paragraph_segments(paragraph):
             if kind == "text":
                 plain_chunks.append(payload)
             else:
@@ -346,7 +349,7 @@ def _label_matches_ref(label: str, ref: _RefInfo) -> bool:
         return True
     if ref.author_zone and folded == ref.author_zone.casefold():
         return True
-    if not ref.title_first and _sort_name({"author": cleaned}).casefold() == ref.lead:
+    if not ref.title_first and sort_name({"author": cleaned}).casefold() == ref.lead:
         return True
     return False
 
@@ -482,7 +485,7 @@ def _entry_matching_refs(
         if doi_hits:
             return doi_hits
 
-    entry_lead = _sort_name(entry).casefold()
+    entry_lead = sort_name(entry).casefold()
     entry_author = norm_space(fold_name(str(entry.get("author") or ""))).casefold()
     raw_year = str(entry.get("year") or "").strip()
     entry_stem, entry_letter = _year_stem_and_letter(raw_year) if raw_year else ("no date", "")

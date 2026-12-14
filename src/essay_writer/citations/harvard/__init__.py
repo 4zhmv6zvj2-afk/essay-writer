@@ -63,6 +63,7 @@ __all__ = [
     "load_style",
     "normalize_author",
     "page_value_kind",
+    "sort_name",
     "style_reference_line",
 ]
 

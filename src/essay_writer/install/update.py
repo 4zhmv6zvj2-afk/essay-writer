@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -25,7 +26,9 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from essay_writer import __version__
+from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.health import health_read
+from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.research import safe_url
 
@@ -441,29 +444,44 @@ def _update_lock() -> Iterator[None]:
     override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
     if parent.is_symlink():
         raise UpdateError("update lock directory is a symbolic link")
-    if not override:
-        existed = parent.exists()
-        parent.mkdir(parents=True, exist_ok=True)
-        if not existed:
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise UpdateError(f"update lock directory unavailable: {exc}") from None
+    try:
+        st = parent.lstat()
+    except OSError as exc:
+        raise UpdateError(f"update lock directory unavailable: {exc}") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise UpdateError("update lock directory is a symbolic link")
+    if not stat.S_ISDIR(st.st_mode):
+        raise UpdateError("update lock directory is not a directory")
+    if hasattr(os, "getuid"):
+        if st.st_uid != os.getuid():
+            raise UpdateError("update lock directory is not owned by the current user")
+        if (st.st_mode & 0o022) != 0:
+            raise UpdateError("update lock directory has unsafe permissions")
+        if not override and (st.st_mode & 0o077) != 0:
             try:
                 os.chmod(parent, 0o700)
-            except OSError:
-                pass
-        if hasattr(os, "getuid"):
-            try:
                 st = parent.lstat()
             except OSError as exc:
-                raise UpdateError(f"update lock directory unavailable: {exc}") from None
-            if st.st_uid != os.getuid():
-                raise UpdateError("update lock directory is not owned by the current user")
-    else:
-        parent.mkdir(parents=True, exist_ok=True)
+                raise UpdateError(f"update lock directory has unsafe permissions: {exc}") from None
+            if (st.st_mode & 0o077) != 0:
+                raise UpdateError("update lock directory has unsafe permissions")
     if path.is_symlink():
         raise UpdateError("update lock path is a symbolic link")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
     try:
         fd = os.open(path, flags, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise UpdateError("update lock path is not a regular file")
         handle = os.fdopen(fd, "a+b")
+    except UpdateError:
+        raise
     except OSError as exc:
         raise UpdateError(f"update lock path is unsafe: {exc}") from None
     locked = False
@@ -488,11 +506,11 @@ def _pip(command: list[str], cwd: Path) -> dict[str, Any]:
             timeout=PIP_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"returncode": 1, "stdout": "", "stderr": str(exc)}
+        return {"returncode": 1, "stdout": "", "stderr": redaction.scrub(str(exc))}
     return {
         "returncode": completed.returncode,
-        "stdout": (completed.stdout or "")[-2000:],
-        "stderr": (completed.stderr or "")[-2000:],
+        "stdout": redaction.scrub(completed.stdout or "")[-2000:],
+        "stderr": redaction.scrub(completed.stderr or "")[-2000:],
     }
 
 
@@ -738,29 +756,36 @@ def apply_update(
                 "reason": "the release archive is missing hash-pinned requirements",
                 "url": check["url"],
             }
-        commands = [
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--require-hashes",
-                "-r",
-                "requirements-build.txt",
-                "-r",
-                RUNTIME_REQUIREMENTS,
-            ],
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--no-deps",
-                "--no-build-isolation",
-                "--upgrade",
-                str(root),
-            ],
-        ]
+        try:
+            commands = [
+                host_env.pip_install_command(
+                    [
+                        "--require-hashes",
+                        "-r",
+                        "requirements-build.txt",
+                        "-r",
+                        RUNTIME_REQUIREMENTS,
+                    ]
+                ),
+                host_env.pip_install_command(
+                    [
+                        "--no-deps",
+                        "--no-build-isolation",
+                        "--upgrade",
+                        str(root),
+                    ]
+                ),
+            ]
+        except host_env.InstallerUnavailableError as exc:
+            return {
+                "ok": False,
+                "updated": False,
+                "current": current,
+                "latest": latest,
+                "reason": exc.reason,
+                "detail": str(exc),
+                "url": check["url"],
+            }
         steps: list[dict[str, Any]] = []
         try:
             with _update_lock():
@@ -785,6 +810,42 @@ def apply_update(
                             body["environment_changed"] = True
                             body["rolled_back"] = False
                         return body
+                health = health_read(run_health())
+                installed = health["version"]
+                if health["ok"] is not True or installed != latest:
+                    return {
+                        "ok": False,
+                        "updated": False,
+                        "installed": True,
+                        "environment_changed": True,
+                        "rolled_back": False,
+                        "current": current,
+                        "latest": latest,
+                        "reason": (
+                            "essay_health did not report the new version. "
+                            "The new code is on disk but unverified, and the environment was not rolled back."
+                        ),
+                        "health": health,
+                        "url": check["url"],
+                    }
+                antigravity_plugin = refresh_antigravity()
+                if antigravity_plugin is not None and antigravity_plugin.get("ok") is not True:
+                    return {
+                        "ok": False,
+                        "updated": False,
+                        "installed": True,
+                        "environment_changed": True,
+                        "rolled_back": False,
+                        "current": current,
+                        "latest": latest,
+                        "reason": (
+                            "The new version installed, but refreshing the Antigravity plugin failed. "
+                            "The environment was not rolled back."
+                        ),
+                        "health": health,
+                        "antigravity_plugin": antigravity_plugin,
+                        "url": check["url"],
+                    }
         except UpdateError as exc:
             return {
                 "ok": False,
@@ -794,42 +855,6 @@ def apply_update(
                 "reason": str(exc),
                 "url": check["url"],
             }
-    health = health_read(run_health())
-    installed = health["version"]
-    if health["ok"] is not True or installed != latest:
-        return {
-            "ok": False,
-            "updated": False,
-            "installed": True,
-            "environment_changed": True,
-            "rolled_back": False,
-            "current": current,
-            "latest": latest,
-            "reason": (
-                "essay_health did not report the new version. "
-                "The new code is on disk but unverified, and the environment was not rolled back."
-            ),
-            "health": health,
-            "url": check["url"],
-        }
-    antigravity_plugin = refresh_antigravity()
-    if antigravity_plugin is not None and antigravity_plugin.get("ok") is not True:
-        return {
-            "ok": False,
-            "updated": False,
-            "installed": True,
-            "environment_changed": True,
-            "rolled_back": False,
-            "current": current,
-            "latest": latest,
-            "reason": (
-                "The new version installed, but refreshing the Antigravity plugin failed. "
-                "The environment was not rolled back."
-            ),
-            "health": health,
-            "antigravity_plugin": antigravity_plugin,
-            "url": check["url"],
-        }
     result: dict[str, Any] = {
         "ok": True,
         "updated": True,

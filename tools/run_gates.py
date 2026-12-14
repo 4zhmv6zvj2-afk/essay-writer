@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     if sys.version_info < (3, 12):  # noqa: UP036
         return _finish(2, ["run_gates needs Python 3.12 or newer"], args.json, mode, {}, started)
 
-    root, root_error = _repo_root()
+    root, root_error = repo_root()
     if root is None:
         return _finish(2, [root_error], args.json, mode, {}, started)
 
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     names = FULL_STEPS if args.full else FAST_STEPS
     for name in names:
         step_started = time.perf_counter()
-        code, output = _run_step(name, root)
+        code, output = _run_step(name, root, allow_dirty=args.allow_dirty)
         elapsed = time.perf_counter() - step_started
         state = "pass" if code == 0 else "fail"
         results[name] = state
@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     return _finish(0, [line, f"stamp {stamp_path}"], args.json, mode, results, started)
 
 
-def _run_step(name: str, root: Path) -> tuple[int, str]:
+def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int, str]:
     if name == "coverage312":
         return _run_coverage(root)
     if name == "sdist":
@@ -241,11 +241,14 @@ def _run_step(name: str, root: Path) -> tuple[int, str]:
             cwd=root,
             env=_child_env(),
         )
+    hygiene_args = ["tools/check_repo_hygiene.py"]
+    if allow_dirty:
+        hygiene_args.append("--include-untracked")
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
         "mypy": ["-m", "mypy", "src"],
-        "hygiene": ["tools/check_repo_hygiene.py"],
+        "hygiene": hygiene_args,
         "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
         "pytest": ["-m", "pytest", "-q"],
     }
@@ -423,9 +426,9 @@ def _run_sdist(root: Path) -> tuple[int, str]:
 
 
 def _write_stamp(root: Path, *, mode: str, steps: dict[str, str]) -> tuple[Path | None, str | None]:
-    head = _head(root)
-    directory = _git_dir(root)
-    if head is None or directory is None:
+    current_head = head(root)
+    directory = git_dir(root)
+    if current_head is None or directory is None:
         return None, "could not record the stamp because HEAD or the git dir is unavailable"
     try:
         versions = current_versions()
@@ -433,7 +436,7 @@ def _write_stamp(root: Path, *, mode: str, steps: dict[str, str]) -> tuple[Path 
         return None, f"could not record tool versions: {exc}"
     code, branch = command(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root)
     payload = {
-        "head_sha": head,
+        "head_sha": current_head,
         "branch": branch.strip() if code == 0 and branch.strip() else "HEAD",
         "mode": mode,
         "clean": True,
@@ -454,9 +457,9 @@ def _write_stamp(root: Path, *, mode: str, steps: dict[str, str]) -> tuple[Path 
 
 
 def _delete_stamp_for_head(root: Path) -> None:
-    head = _head(root)
-    directory = _git_dir(root)
-    if head is None or directory is None:
+    current_head = head(root)
+    directory = git_dir(root)
+    if current_head is None or directory is None:
         return
     path = directory / STAMP_NAME
     if not path.is_file():
@@ -465,21 +468,23 @@ def _delete_stamp_for_head(root: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return
-    if isinstance(data, dict) and data.get("head_sha") == head:
+    if isinstance(data, dict) and data.get("head_sha") == current_head:
         try:
             path.unlink()
         except OSError:
             return
 
 
-def _repo_root() -> tuple[Path | None, str]:
+def repo_root() -> tuple[Path | None, str]:
+    """Return the repository root via git, or ``(None, error)`` outside a checkout."""
     code, text = command(["git", "rev-parse", "--show-toplevel"])
     if code != 0:
         return None, "run_gates must be run inside the essay-writer repository"
     return Path(text.strip()), ""
 
 
-def _git_dir(root: Path) -> Path | None:
+def git_dir(root: Path) -> Path | None:
+    """Return the resolved git metadata directory for ``root``."""
     code, text = command(["git", "rev-parse", "--git-dir"], cwd=root)
     if code != 0 or not text.strip():
         return None
@@ -489,7 +494,8 @@ def _git_dir(root: Path) -> Path | None:
     return path
 
 
-def _head(root: Path) -> str | None:
+def head(root: Path) -> str | None:
+    """Return the full HEAD commit SHA for ``root``."""
     code, text = command(["git", "rev-parse", "HEAD"], cwd=root)
     if code != 0 or not text.strip():
         return None

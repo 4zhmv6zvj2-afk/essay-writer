@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing {tag}: a release tag looks like v0.9.19", file=sys.stderr)
         return 1
 
-    root, root_error = run_gates._repo_root()
+    root, root_error = run_gates.repo_root()
     if root is None:
         print(root_error, file=sys.stderr)
         return 2
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     if status != 0:
         print("could not read git status", file=sys.stderr)
         return 2
-    head = run_gates._head(root)
+    head = run_gates.head(root)
     if head is None:
         print("could not read HEAD", file=sys.stderr)
         return 2
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    directory = run_gates._git_dir(root)
+    directory = run_gates.git_dir(root)
     if directory is None:
         print("could not find the git dir", file=sys.stderr)
         return 2
@@ -140,13 +140,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     local_code, _local = run_gates.command(
-        ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"]
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"],
+        cwd=root,
     )
     if local_code == 0:
         print(f"refusing to tag: {tag} already exists locally", file=sys.stderr)
         return 1
     remote_code, remote = run_gates.command(
-        ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"]
+        ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"],
+        cwd=root,
     )
     if remote_code != 0:
         print(f"refusing to tag: could not check origin for {tag}", file=sys.stderr)
@@ -171,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     message = f"full gate stamp at {when}"
-    tag_code, tag_text = run_gates.command(["git", "tag", "-a", tag, "-m", message])
+    tag_code, tag_text = run_gates.command(["git", "tag", "-a", tag, "-m", message], cwd=root)
     if tag_code != 0:
         print(f"git tag failed; no tag created\n{tag_text.rstrip()}", file=sys.stderr)
         return 1

@@ -80,12 +80,13 @@ _ENV_SECRETS = (
     "XAI_API_KEY",
 )
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
 _XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
-_HOME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\n]+")
-_VOLUME_PATH = re.compile(r"(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\n]+")
+_HOME_PATH = re.compile(r"""(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\s"'`,;}\])<>\\]+""")
+_VOLUME_PATH = re.compile(r"""(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\s"'`,;}\])<>\\]+""")
 _GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
 _GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
 _AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
@@ -117,11 +118,13 @@ _SECRET_ESCAPED_JSON = re.compile(
 _SECRET_SINGLE_JSON = re.compile(
     rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
 )
-_AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
-_AUTH_COLON = re.compile(
-    r"(?i)\b((?:proxy-)?authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
-    r"(?:[A-Za-z0-9._-]+\s+)?([^\s,;\"'&}\]]+)"
+_AUTH_HEADER = re.compile(
+    r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)[^\s"'\r\n}]+"""
 )
+_AUTH_COLON = re.compile(
+    r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:proxy-)?authorization\s*:\s*)(?!\s*(?:bearer|basic|token)\s)[^\r\n]+"""
+)
+_COOKIE_HEADER = re.compile(r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:set-)?cookie\s*:\s*)[^\r\n]+""")
 _SECRET_KV_QUOTED = re.compile(
     rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
     rf"""(?:\\"(?:\\\\|\\[^"\\]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
@@ -295,11 +298,13 @@ def redact_text(text: str) -> str:
     )
     cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _COOKIE_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)
+    cleaned = _CREDENTIAL_URL.sub(lambda match: match.group(1) + REDACTED + "@", cleaned)
     cleaned = _GITHUB_PAT.sub(REDACTED, cleaned)
     cleaned = _GITHUB_TOKEN.sub(REDACTED, cleaned)
     cleaned = _AWS_KEY.sub(REDACTED, cleaned)

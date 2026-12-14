@@ -2,14 +2,84 @@
 
 from __future__ import annotations
 
+import importlib.util
+import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from essay_writer._vendor import python_mcp_bootstrap as _bootstrap_core
+
 PipRunner = Callable[[list[str], Path], dict[str, Any]]
 Enable = Callable[[str], dict[str, Any]]
+
+_PIP_ONLY_FLAGS = frozenset({"--disable-pip-version-check"})
+
+
+class InstallerUnavailableError(RuntimeError):
+    """Neither pip nor uv is available to install into the target Python interpreter."""
+
+    def __init__(self, detail: str, *, reason: str = "needs_uv") -> None:
+        super().__init__(detail)
+        self.reason = reason
+
+
+def find_uv() -> str | None:
+    """Locate ``uv`` using the vendored bootstrap search order."""
+    return _bootstrap_core.find_uv()
+
+
+def has_pip(python: str | Path | None = None) -> bool:
+    """True when ``pip`` is importable in ``python`` (defaulting to ``sys.executable``)."""
+    target = str(python) if python is not None else sys.executable
+    if target == sys.executable:
+        return importlib.util.find_spec("pip") is not None
+    try:
+        completed = subprocess.run(
+            [
+                target,
+                "-c",
+                "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('pip') else 1)",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
+def pip_install_command(
+    args: Sequence[str],
+    *,
+    python: str | Path | None = None,
+    uv: str | None = None,
+) -> list[str]:
+    """Build a ``pip install`` or ``uv pip install --python ...`` argv for ``python``.
+
+    Uses ``<python> -m pip install <args>`` when ``pip`` is importable in the
+    target interpreter, otherwise falls back to
+    ``<uv> pip install --python <python> <args>`` (stripping pip-only flags such
+    as ``--disable-pip-version-check``). Raises ``InstallerUnavailableError``
+    (with ``reason='needs_uv'``) when neither ``pip`` nor ``uv`` is available.
+    """
+    target = str(python) if python is not None else sys.executable
+    if has_pip(target):
+        return [target, "-m", "pip", "install", *args]
+    resolved_uv = uv if uv is not None else find_uv()
+    if not resolved_uv:
+        raise InstallerUnavailableError(
+            "Neither pip nor uv is available for this Python environment. "
+            "Install uv (https://docs.astral.sh/uv/) or seed pip in this environment, then retry.",
+            reason="needs_uv",
+        )
+    uv_args = [arg for arg in args if arg not in _PIP_ONLY_FLAGS]
+    return [resolved_uv, "pip", "install", "--python", target, *uv_args]
+
 
 RESIDUALS: dict[str, str] = {
     "context-flag": (

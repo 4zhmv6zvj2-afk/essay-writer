@@ -196,18 +196,21 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
         enable=lambda name: {"identifier": name, "enabled": False},
         allow_grok_install=False,
     )
+    from essay_writer.install import host_env
+
     assert len(calls) == 2
-    assert calls[0][1:] == [
-        "-m",
-        "pip",
-        "install",
-        "--require-hashes",
-        "-r",
-        "requirements-build.txt",
-        "-r",
-        "requirements-runtime.txt",
-    ]
-    assert calls[1][1:] == ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."]
+    assert calls[0] == host_env.pip_install_command(
+        [
+            "--require-hashes",
+            "-r",
+            "requirements-build.txt",
+            "-r",
+            "requirements-runtime.txt",
+        ]
+    )
+    assert calls[1] == host_env.pip_install_command(
+        ["--no-deps", "--no-build-isolation", "-e", "."]
+    )
     assert result["ok"] is True
     assert result["install_residual_id"] == "install-root"
     assert result["install_residual"] == RESIDUALS["install-root"]

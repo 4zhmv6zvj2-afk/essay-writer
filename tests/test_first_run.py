@@ -142,18 +142,19 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
     assert (root / "pyproject.toml").is_file()
     assert (root / "FIRST-RUN.txt").read_text(encoding="utf-8").startswith("pip install -e .")
     assert "Essay-writer" not in root.parts
-    assert [command[1:] for command, _cwd in calls] == [
-        [
-            "-m",
-            "pip",
-            "install",
-            "--require-hashes",
-            "-r",
-            "requirements-build.txt",
-            "-r",
-            "requirements-runtime.txt",
-        ],
-        ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
+    from essay_writer.install import host_env
+
+    assert [command for command, _cwd in calls] == [
+        host_env.pip_install_command(
+            [
+                "--require-hashes",
+                "-r",
+                "requirements-build.txt",
+                "-r",
+                "requirements-runtime.txt",
+            ]
+        ),
+        host_env.pip_install_command(["--no-deps", "--no-build-isolation", "-e", "."]),
     ]
     assert all(".[dev]" not in command for command, _cwd in calls)
     assert all(cwd == root for _command, cwd in calls)
@@ -699,22 +700,21 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
     )
     assert result["ok"] is True
     assert result["requirements_verified"] is True
-    assert [command[1:] for command, _cwd in calls] == [
-        [
-            "-m",
-            "pip",
-            "install",
-            "--require-hashes",
-            "-r",
-            "requirements-build.txt",
-            "-r",
-            "requirements-runtime.txt",
-        ],
-        ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
+    from essay_writer.install import host_env
+
+    assert [command for command, _cwd in calls] == [
+        host_env.pip_install_command(
+            [
+                "--require-hashes",
+                "-r",
+                "requirements-build.txt",
+                "-r",
+                "requirements-runtime.txt",
+            ]
+        ),
+        host_env.pip_install_command(["--no-deps", "--no-build-isolation", "-e", "."]),
     ]
-    assert [step["command"][1:] for step in result["pip_steps"]] == [
-        command[1:] for command, _cwd in calls
-    ]
+    assert [step["command"] for step in result["pip_steps"]] == [command for command, _cwd in calls]
 
 
 def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):

@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -279,20 +280,75 @@ def render_build_config(reviewer: bool = False) -> str:
     return "\n".join(tables) + "\n"
 
 
-def _toml_header(line: str) -> str | None:
-    stripped = line.strip()
-    if not stripped.startswith("[") or not stripped.endswith("]") or stripped.startswith("[["):
+_MANAGED_TOML_HEADERS = frozenset({"mcp_servers.essay-writer", "mcp_servers.essay-reviewer"})
+
+
+def _strip_toml_comment(line: str) -> str:
+    """Strip a trailing ``#`` comment outside single- or double-quoted TOML strings."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for index, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "#":
+            return line[:index]
+    return line
+
+
+def _normalize_toml_key(raw: str) -> str | None:
+    """Parse a TOML table header key via tomllib for exact quote/dot normalization."""
+    candidate = raw.strip()
+    if not candidate:
         return None
-    return stripped[1:-1].strip().replace('"', "")
+    try:
+        parsed = tomllib.loads(f"[{candidate}]\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    parts: list[str] = []
+    node: Any = parsed
+    while isinstance(node, dict) and len(node) == 1:
+        key, value = next(iter(node.items()))
+        parts.append(str(key))
+        node = value
+    return ".".join(parts) if parts else None
 
 
-def _strip_toml_tables(text: str, headers: set[str]) -> str:
+def _toml_header(line: str) -> tuple[bool, str] | None:
+    """Return ``(is_array_of_tables, normalized_key)`` for a TOML header line, or None."""
+    stripped = _strip_toml_comment(line).strip()
+    if stripped.startswith("[[") and stripped.endswith("]]"):
+        key = _normalize_toml_key(stripped[2:-2])
+        return (True, key) if key is not None else None
+    if stripped.startswith("[") and stripped.endswith("]") and not stripped.startswith("[["):
+        key = _normalize_toml_key(stripped[1:-1])
+        return (False, key) if key is not None else None
+    return None
+
+
+def _strip_toml_tables(text: str, headers: set[str] | frozenset[str]) -> str:
     kept: list[str] = []
     skipping = False
     for line in text.splitlines():
         header = _toml_header(line)
         if header is not None:
-            skipping = header in headers
+            is_array, name = header
+            skipping = (not is_array) and (name in headers)
             if skipping:
                 continue
         if skipping:
@@ -304,12 +360,14 @@ def _strip_toml_tables(text: str, headers: set[str]) -> str:
 def _merge_build_toml(path: Path, reviewer: bool) -> None:
     if path.parent.is_symlink() or path.is_symlink():
         raise ValueError("Grok config path cannot be a symbolic link.")
-    servers = _template_servers(reviewer)
-    headers = {f"mcp_servers.{name}" for name in servers}
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
-    body = _strip_toml_tables(existing, headers)
+    body = _strip_toml_tables(existing, _MANAGED_TOML_HEADERS)
     addition = render_build_config(reviewer).rstrip("\n")
     text = f"{body}\n\n{addition}\n" if body else addition + "\n"
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Merged Grok config is not valid TOML: {exc}") from None
     replace_text(path, text, mkdir=True, host_config=True)
 
 

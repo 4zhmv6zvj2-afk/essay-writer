@@ -147,18 +147,40 @@ def download_assets(tag: str, repo: str, folder: Path) -> tuple[Path, Path, Path
     return paths[wheel_name], paths[sdist_name], paths[sums_name]
 
 
-def verify_sha256sums(folder: Path, sums_path: Path) -> dict[str, str]:
+def verify_sha256sums(
+    folder: Path,
+    sums_path: Path,
+    *,
+    expected_names: tuple[str, ...] | list[str] | set[str] | frozenset[str] = (),
+) -> dict[str, str]:
     checked: dict[str, str] = {}
+    folder_resolved = folder.resolve()
     for raw in sums_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        parts = line.split()
-        if len(parts) < 2:
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2:
             fail(f"bad SHA256SUMS line: {raw!r}")
-        expected, name = parts[0], parts[-1]
-        name = name.lstrip("*")
+        expected = parts[0].casefold()
+        name = parts[1].strip().lstrip("*")
+        if len(expected) != 64 or any(ch not in "0123456789abcdef" for ch in expected):
+            fail(f"bad SHA256SUMS digest: {raw!r}")
+        if (
+            not name
+            or "\x00" in name
+            or "/" in name
+            or "\\" in name
+            or name in {".", ".."}
+            or ".." in Path(name).parts
+            or Path(name).name != name
+        ):
+            fail(f"unsafe SHA256SUMS entry name: {name!r}")
+        if name in checked:
+            fail(f"SHA256SUMS has duplicate entry for {name}")
         path = folder / name
+        if path.is_symlink() or path.resolve().parent != folder_resolved:
+            fail(f"unsafe SHA256SUMS path for {name}")
         if not path.is_file():
             fail(f"SHA256SUMS names {name}, but that file is missing")
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -168,6 +190,9 @@ def verify_sha256sums(folder: Path, sums_path: Path) -> dict[str, str]:
         ok(f"hash {name} = {actual}")
     if not checked:
         fail("SHA256SUMS listed no files")
+    for required in expected_names:
+        if required not in checked:
+            fail(f"SHA256SUMS did not verify expected asset {required}")
     return checked
 
 
@@ -571,7 +596,7 @@ def accept_main(
         else:
             assets = root / "assets"
             wheel, sdist, sums = download_assets(tag, repo, assets)
-        hashes = verify_sha256sums(assets, sums)
+        hashes = verify_sha256sums(assets, sums, expected_names=(wheel.name, sdist.name))
         print("verified hashes:")
         for name, digest in sorted(hashes.items()):
             print(f"  {name}  {digest}")
