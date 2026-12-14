@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import fields, replace
+from pathlib import Path
 
 import pytest
 
@@ -908,3 +910,142 @@ class TestManuscriptCodec:
         )
         assert ir_again == ir
         assert ir_again.ir_sha256 == ir.ir_sha256
+
+
+class TestEvidenceAndCoverExtensions:
+    def test_evidence_record_harvard_metadata_roundtrip_and_backward_compat(self) -> None:
+        full_rec = EvidenceRecord(
+            source_id="S1",
+            title="Urban Congestion Pricing in Practice",
+            authors=("Smith, J.", "Patel, R."),
+            year="2023",
+            doi="10.1000/example.1",
+            locator="sources/smith-2023.pdf",
+            printed_pages=("12", "13", "14"),
+            quotes=("Peak traffic fell across central junctions.",),
+            key_findings=("Cordon pricing lowered peak volume.",),
+            retracted=False,
+            file_sha256="a" * 64,
+            journal="Transport Policy",
+            volume="128",
+            issue="2",
+            pages="12-14",
+            publisher="Elsevier",
+            place="London",
+            edition="2nd",
+            url="https://example.org/smith-2023",
+            accessed="12 May 2026",
+            source_type="journal_article",
+        )
+        assert EvidenceRecord.from_dict(full_rec.to_dict()) == full_rec
+        assert hash(full_rec) == hash(EvidenceRecord.from_dict(full_rec.to_dict()))
+
+        # Older persisted dicts omitting the new optional fields deserialize cleanly.
+        legacy_dict = {
+            "source_id": "S2",
+            "title": "Legacy Source Record",
+            "authors": ["Jones, A."],
+            "year": "2022",
+            "doi": None,
+            "locator": "sources/jones.pdf",
+            "printed_pages": ["4"],
+            "quotes": [],
+            "key_findings": [],
+            "retracted": False,
+        }
+        restored = EvidenceRecord.from_dict(legacy_dict)
+        assert restored.file_sha256 == ""
+        assert restored.journal is None
+        assert restored.url is None
+
+        # Invalid file_sha256 rejected.
+        with pytest.raises(ValueError, match="file_sha256"):
+            EvidenceRecord(
+                source_id="S3",
+                title="Bad Hash",
+                authors=("Lee, K.",),
+                year="2024",
+                file_sha256="not-a-hex-digest",
+            )
+
+    def test_cover_spec_anonymous_marking_and_field_values_roundtrip(self) -> None:
+        cover = CoverSpec(
+            required_fields=("Module Code", "Title"),
+            optional_fields=("Tutor",),
+            title_required=True,
+            registration_required=True,
+            layout_justified=True,
+            anonymous_marking=True,
+            field_values=(("Title", "Urban Mobility"), ("Module Code", "URB7010")),
+        )
+        # Normalized sorted tuple stays frozen and hashable.
+        assert cover.field_values == (("Module Code", "URB7010"), ("Title", "Urban Mobility"))
+        assert cover.field_values_map()["Module Code"] == "URB7010"
+        dumped = cover.to_dict()
+        assert dumped["anonymous_marking"] is True
+        assert dumped["field_values"] == {"Module Code": "URB7010", "Title": "Urban Mobility"}
+        assert CoverSpec.from_dict(dumped) == cover
+        assert hash(cover) == hash(CoverSpec.from_dict(dumped))
+
+        # Older dicts omitting anonymous_marking and field_values deserialize cleanly.
+        legacy = {
+            "required_fields": ["Module"],
+            "optional_fields": [],
+            "title_required": True,
+            "registration_required": False,
+            "layout_justified": True,
+        }
+        restored = CoverSpec.from_dict(legacy)
+        assert restored.anonymous_marking is False
+        assert restored.field_values == ()
+
+
+_PRIVATE_DETECTOR_KPI_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"<\s*\d{1,2}\s*%\s*(?:practical\s+)?(?:ai\s+)?detector", re.IGNORECASE),
+    re.compile(r"\bpractical\s+detector\b", re.IGNORECASE),
+    re.compile(r"\bdetector\s+(?:ceiling|target|score\s+target|threshold)\b", re.IGNORECASE),
+    re.compile(r"\b(?:ai\s+)?detector\s*(?:<=|<|under|below)\s*\d{1,2}\s*%", re.IGNORECASE),
+)
+
+
+def _find_private_detector_kpi_hits(text: str) -> list[str]:
+    hits: list[str] = []
+    for pat in _PRIVATE_DETECTOR_KPI_PATTERNS:
+        for match in pat.finditer(text):
+            hits.append(match.group(0))
+    return hits
+
+
+@pytest.mark.contract
+def test_public_repo_files_contain_no_private_detector_score_targets() -> None:
+    """Public source and docs must never contain private detector-score percentages or ceilings."""
+    # Positive catcher proof: planted KPI strings must be caught.
+    assert _find_private_detector_kpi_hits("Calibrated for <20% practical detector ceiling") != []
+    assert _find_private_detector_kpi_hits("target detector ceiling under 15%") != []
+    assert _find_private_detector_kpi_hits("AI detector < 20% score") != []
+    # Negative proof: plain scholarship wording passes cleanly.
+    assert (
+        _find_private_detector_kpi_hits("These checks keep claims honest; not a detector score.")
+        == []
+    )
+
+    repo_root = Path(__file__).resolve().parents[1]
+    scan_paths: list[Path] = []
+    for rel_dir in ("src", "docs"):
+        base = repo_root / rel_dir
+        if base.is_dir():
+            for path in sorted(base.rglob("*")):
+                if path.is_file() and path.suffix.lower() in {".py", ".md", ".txt", ".rst"}:
+                    scan_paths.append(path)
+    for rel_file in ("ARCHITECTURE.md", "GLOSSARY.md", "README.md"):
+        candidate = repo_root / rel_file
+        if candidate.is_file():
+            scan_paths.append(candidate)
+
+    offenders: list[tuple[str, list[str]]] = []
+    for path in scan_paths:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        hits = _find_private_detector_kpi_hits(text)
+        if hits:
+            offenders.append((path.relative_to(repo_root).as_posix(), hits))
+    assert offenders == [], f"Private detector-score KPI found in public files: {offenders}"

@@ -41,6 +41,7 @@ from essay_writer.domain.stylometry import (
     recommended_writing_sheet_points,
     standard_profile,
 )
+from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -392,11 +393,19 @@ def compute_phase(
         else word_count_acknowledged
     )
     profile = store.load_profile()
+    loaded_evidence = load_verified_source_texts(
+        store.essay_id,
+        evidence,
+        base_dir=store.db_path.parent,
+    )
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )
     if not gate_report.passed:
@@ -504,11 +513,19 @@ def resume_status(
         and evidence is not None
         and not remaining_ids
     ):
+        loaded_evidence = load_verified_source_texts(
+            store.essay_id,
+            evidence,
+            base_dir=store.db_path.parent,
+        )
         gate_report = run_unified_gates(
             manuscript,
             contract=contract,
             evidence=evidence,
             profile=profile,
+            gathered_texts=loaded_evidence.gathered_texts,
+            source_texts_by_id=loaded_evidence.texts_by_source_id,
+            disk_blockers=loaded_evidence.disk_blockers,
             word_count_acknowledged=effective_wc_ack,
         )
         gate_blockers_count = len(gate_report.blockers)
@@ -841,11 +858,19 @@ def commit_section(
         if word_count_acknowledged is None
         else word_count_acknowledged
     )
+    loaded_evidence = load_verified_source_texts(
+        store.essay_id,
+        evidence,
+        base_dir=store.db_path.parent,
+    )
     gate_report = run_unified_gates(
         saved,
         contract=contract,
         evidence=evidence,
         profile=profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )
     phase = compute_phase(store, word_count_acknowledged=word_count_acknowledged)

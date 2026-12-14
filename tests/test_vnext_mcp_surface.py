@@ -13,6 +13,7 @@ from typing import Any
 
 import anyio
 import pytest
+from helpers import make_standard_pdf
 from mcp import types
 
 import essay_writer.mcp.server_vnext as server_vnext
@@ -138,6 +139,37 @@ def _tool_spec_by_name(name: str) -> types.Tool:
     raise KeyError(name)
 
 
+def _plant_mcp_pdfs(folder: Path) -> None:
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "smith-2023.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "12",
+                    "Urban Congestion Pricing in Practice",
+                    "Peak traffic dropped by 18 percent in the inner zone.",
+                ],
+                ["13", "Bus speeds rose across central junctions after peak congestion dropped."],
+                ["14", "Revenue ring-fencing supported regional public transit."],
+            ]
+        )
+    )
+    (sources_dir / "jones-2024.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "4",
+                    "Rural Commuter Equity Impacts",
+                    "Commuter survey findings across outer suburbs.",
+                ],
+                ["5", "Outer-ring commuters without rail faced higher weekly fares."],
+                ["6", "Targeted bus rebates narrowed the commuter cost gap."],
+            ]
+        )
+    )
+
+
 def _sample_evidence_records() -> list[dict[str, Any]]:
     return [
         {
@@ -146,10 +178,14 @@ def _sample_evidence_records() -> list[dict[str, Any]]:
             "authors": ["Smith, J."],
             "year": "2023",
             "doi": "10.1000/example.s1",
-            "locator": "uploads/URB7010/smith-2023.pdf",
+            "locator": "sources/smith-2023.pdf",
             "printed_pages": ["12", "13", "14"],
             "quotes": ["Peak traffic dropped by 18 percent in the inner zone."],
             "key_findings": ["Peak demand fell 18 percent across central roads."],
+            "journal": "Transport Policy",
+            "volume": "128",
+            "issue": "2",
+            "pages": "12-14",
         },
         {
             "source_id": "S2",
@@ -157,10 +193,14 @@ def _sample_evidence_records() -> list[dict[str, Any]]:
             "authors": ["Jones, A.", "Lee, K."],
             "year": "2024",
             "doi": "10.1000/example.s2",
-            "locator": "uploads/URB7010/jones-2024.pdf",
+            "locator": "sources/jones-2024.pdf",
             "printed_pages": ["4", "5", "6"],
             "quotes": ["Outer-ring commuters without rail faced higher weekly fares."],
             "key_findings": ["Targeted rural bus rebates offset regressive costs."],
+            "journal": "Journal of Transport Geography",
+            "volume": "114",
+            "issue": "1",
+            "pages": "4-6",
         },
     ]
 
@@ -291,6 +331,7 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
     assert sc_create["essay_id"] == "URB7010-1"
     assert sc_create["phase"] == "INGEST_CONTRACT"
     _assert_plain_english(res_create)
+    _plant_mcp_pdfs(sequence_dir("URB7010", 1))
 
     # Phase 1: Intake (read_brief, save_contract, voice_profile_save & read)
     res_brief = dispatch_writer_tool(
@@ -309,6 +350,7 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
             "min_words": 20,
             "max_words": 500,
             "target_words": 150,
+            "gather_floor": 2,
             "required_headings": ["Introduction", "Equity Analysis"],
             "rubric_criteria": [
                 {
@@ -818,7 +860,9 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
 ) -> None:
     _setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-2"
-    sequence_dir("URB7010", 2).mkdir(parents=True, exist_ok=True)
+    folder = sequence_dir("URB7010", 2)
+    folder.mkdir(parents=True, exist_ok=True)
+    _plant_mcp_pdfs(folder)
     store = SequenceStore(seq_id)
 
     # Contract requires 500-1000 words, but draft is intentionally short (~20 words).
@@ -833,7 +877,7 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
         rubric_criteria=(
             RubricRow(criterion="Analysis", weight_percent=100.0, top_band_description="Clear."),
         ),
-        gather_floor=8,
+        gather_floor=1,
     )
     store.save_contract(contract)
     store.save_evidence(
@@ -844,6 +888,7 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
                     title="Urban Congestion Pricing",
                     authors=("Smith, J.",),
                     year="2023",
+                    locator="sources/smith-2023.pdf",
                     printed_pages=("12",),
                 ),
             )

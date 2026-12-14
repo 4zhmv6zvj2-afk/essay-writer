@@ -52,6 +52,11 @@ from essay_writer.domain.stylometry import (
     standard_profile,
 )
 from essay_writer.engine.compiler import CompileError, compile_deliverables
+from essay_writer.engine.evidence_verify import (
+    check_downloaded_pdfs,
+    load_verified_source_texts,
+    verify_and_open_evidence,
+)
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
     apply_micro_writing_sheet,
@@ -630,6 +635,17 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_cover = args.get("cover_fields") or ()
     cover_fields = tuple(str(f).strip() for f in raw_cover if isinstance(f, str) and f.strip())
 
+    raw_cover_values = args.get("cover_field_values") or args.get("field_values") or ()
+    cover_field_values: tuple[tuple[str, str], ...] = ()
+    if isinstance(raw_cover_values, Mapping):
+        cover_field_values = tuple(
+            sorted(
+                (str(k).strip(), str(v).strip())
+                for k, v in raw_cover_values.items()
+                if isinstance(k, str) and k.strip() and isinstance(v, str)
+            )
+        )
+
     raw_rubric = args.get("rubric_criteria") or ()
     rubric_rows: list[RubricRow] = []
     if isinstance(raw_rubric, Sequence) and not isinstance(raw_rubric, (str, bytes)):
@@ -662,7 +678,10 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         ),
         cover_spec=CoverSpec(
             required_fields=cover_fields,
+            registration_required=_coerce_bool(args.get("registration_required"), default=False),
             layout_justified=_coerce_bool(args.get("layout_justified"), default=False),
+            anonymous_marking=_coerce_bool(args.get("anonymous_marking"), default=False),
+            field_values=cover_field_values,
         ),
         required_headings=required_headings,
         rubric_criteria=tuple(rubric_rows),
@@ -996,22 +1015,53 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
             data={"result": res},
         )
 
+    if action == "check_pdfs":
+        ro_store = _store_for(seq_id, args, read_only=True)
+        contract = ro_store.load_contract() if ro_store.exists() else None
+        raw_candidates = args.get("candidate_papers") or ()
+        candidates = (
+            [item for item in raw_candidates if isinstance(item, Mapping)]
+            if isinstance(raw_candidates, Sequence) and not isinstance(raw_candidates, (str, bytes))
+            else []
+        )
+        pdf_status = check_downloaded_pdfs(
+            seq_id,
+            contract=contract,
+            candidate_papers=candidates,
+            base_dir=ro_store.db_path.parent,
+        )
+        phase = compute_phase(ro_store).value if ro_store.exists() else None
+        return _make_result(
+            tool="essay_research",
+            action=action,
+            ok=True,
+            summary=str(pdf_status["summary"]),
+            essay_id=seq_id,
+            phase=phase,
+            data=pdf_status,
+        )
+
     if action == "save_evidence":
         catalog = _build_evidence_from_args(args)
         store = _store_for(seq_id, args)
-        digest = store.save_evidence(catalog, actor="assistant")
+        verified = verify_and_open_evidence(
+            seq_id,
+            catalog,
+            base_dir=store.db_path.parent,
+        )
+        digest = store.save_evidence(verified.catalog, actor="assistant")
         phase = compute_phase(store).value
         return _make_result(
             tool="essay_research",
             action=action,
             ok=True,
-            summary=f"Saved {len(catalog.records)} verified source(s) for {seq_id}.",
+            summary=f"Saved {len(verified.catalog.records)} verified source(s) for {seq_id}.",
             essay_id=seq_id,
             phase=phase,
             data={
-                "source_count": len(catalog.records),
+                "source_count": len(verified.catalog.records),
                 "catalog_sha256": digest,
-                "evidence": catalog.to_dict(),
+                "evidence": verified.catalog.to_dict(),
             },
         )
 
@@ -1073,7 +1123,7 @@ def _handle_research(args: Mapping[str, Any]) -> types.CallToolResult:
         ok=False,
         error_code="unknown-action",
         summary=(
-            "Choose a research action: search, download_remaining, summarize, "
+            "Choose a research action: search, download_remaining, check_pdfs, summarize, "
             "critical_review, save_evidence, save_claim_graph, or lint_claim_graph."
         ),
         essay_id=seq_id,
@@ -1468,11 +1518,19 @@ def _handle_draft(
             if isinstance(wc_ack, bool)
             else store.is_word_count_acknowledged(manuscript.ir_sha256)
         )
+        loaded_evidence = load_verified_source_texts(
+            store.essay_id,
+            evidence,
+            base_dir=store.db_path.parent,
+        )
         report = run_unified_gates(
             manuscript,
             contract=contract,
             evidence=evidence,
             profile=loaded_profile,
+            gathered_texts=loaded_evidence.gathered_texts,
+            source_texts_by_id=loaded_evidence.texts_by_source_id,
+            disk_blockers=loaded_evidence.disk_blockers,
             word_count_acknowledged=effective_wc_ack,
         )
         if report.passed:
@@ -1554,11 +1612,19 @@ def _handle_compile(args: Mapping[str, Any]) -> types.CallToolResult:
                 phase=phase,
                 data={"ready": False, "review_passed": False, "blockers": []},
             )
+        loaded_evidence = load_verified_source_texts(
+            ro_store.essay_id,
+            evidence,
+            base_dir=ro_store.db_path.parent,
+        )
         gate_report = run_unified_gates(
             manuscript,
             contract=contract,
             evidence=evidence,
             profile=profile,
+            gathered_texts=loaded_evidence.gathered_texts,
+            source_texts_by_id=loaded_evidence.texts_by_source_id,
+            disk_blockers=loaded_evidence.disk_blockers,
             word_count_acknowledged=effective_wc_ack,
         )
         verdict = ro_store.load_passing_verdict_for(manuscript.ir_sha256)
@@ -2097,6 +2163,9 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "required_headings": {"type": "array", "items": {"type": "string"}},
                 "rubric_criteria": {"type": "array"},
                 "cover_fields": {"type": "array", "items": {"type": "string"}},
+                "cover_field_values": {"type": "object"},
+                "anonymous_marking": {"type": "boolean"},
+                "registration_required": {"type": "boolean"},
                 "gather_floor": {"type": "integer"},
                 "profile": {"type": "object"},
                 "sample_text": {"type": "string"},
@@ -2132,6 +2201,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                     "enum": [
                         "search",
                         "download_remaining",
+                        "check_pdfs",
                         "summarize",
                         "critical_review",
                         "save_evidence",
@@ -2144,6 +2214,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "smallerQuestions": {"type": "array", "items": {"type": "string"}},
                 "topic": {"type": "string"},
                 "step": {"type": "string"},
+                "candidate_papers": {"type": "array"},
                 "evidence": {"type": "object"},
                 "records": {"type": "array"},
                 "claim_graph": {"type": "object"},

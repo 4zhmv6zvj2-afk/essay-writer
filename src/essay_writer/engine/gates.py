@@ -12,15 +12,18 @@ Zero I/O, zero MCP/server imports, zero LLM calls.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from essay_writer.brief.brief_checks import decorative_citations
+from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
 from essay_writer.citations.textutil import count_words, is_reference_heading, sentences
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
 from essay_writer.domain.ir import (
     AssignmentContract,
     CitationAnchor,
+    CoverSpec,
     EvidenceCatalog,
     GateFinding,
     ManuscriptIR,
@@ -28,7 +31,7 @@ from essay_writer.domain.ir import (
     StylometricProfile,
     VisualBlock,
 )
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.domain.manuscript_codec import extract_citation_anchors, quote_appears_in_text
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
     audit_stylometry,
@@ -48,6 +51,48 @@ _FRAGMENT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)^(?:[a-z]\.|e\.g\.|i\.e\.|etc\.|et\s+al\.|cf\.|vs\.)$"
 )
 _NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
+_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
+_EMAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+)
+_ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
+)
+_ESSAY_ONLY_HEADINGS: Final[frozenset[str]] = frozenset({"introduction", "conclusion"})
+_DIARY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b(?:entry|week|day|session|log|journal|diary|reflection|reflective|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b"
+)
+_FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:I|my|me|myself)\b")
+_IDENTITY_NAME_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "student name",
+        "name",
+        "full name",
+        "author",
+        "author name",
+        "student",
+        "writer",
+        "writer name",
+        "candidate name",
+    }
+)
+_IDENTITY_NUMBER_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "student number",
+        "student no",
+        "student id",
+        "registration number",
+        "registration no",
+        "candidate number",
+        "matriculation number",
+        "enrolment number",
+        "enrollment number",
+    }
+)
+_IDENTITY_EMAIL_KEYS: Final[frozenset[str]] = frozenset(
+    {"email", "e mail", "student email", "email address"}
+)
 
 
 @dataclass(frozen=True)
@@ -224,6 +269,20 @@ def _audit_unquoted_exact(
                 continue
             seen_gathered.add(sent)
             gathered_sentences.append(sent)
+        for line in raw_text.splitlines():
+            stripped_line = line.strip()
+            if not stripped_line:
+                continue
+            for sent in sentences(_rejoin_dotted(stripped_line)):
+                if (
+                    sent in seen_gathered
+                    or _is_fragment_sentence(sent)
+                    or not sent.rstrip().endswith((".", "!", "?"))
+                    or len(_WORD_RE.findall(sent)) < 4
+                ):
+                    continue
+                seen_gathered.add(sent)
+                gathered_sentences.append(sent)
     if not gathered_sentences:
         return []
 
@@ -386,25 +445,89 @@ def _audit_anchor(
                         remediation=f"Remove retracted source @{sid} and replace it with an unretracted source.",
                     )
                 )
-            if anchor.page and rec.printed_pages:
+            if anchor.page:
                 printed_set = frozenset(p.strip() for p in rec.printed_pages if p.strip())
-                missing_pages = _pages_in_printed(anchor.page, printed_set)
-                if missing_pages:
+                if not printed_set:
                     findings.append(
                         GateFinding(
-                            code="citation-unprinted-page",
+                            code="citation-page-unverified",
                             severity="blocker",
                             gate_group="citation",
                             section_id=section_id,
                             sentence_id=sentence_id,
                             message=(
-                                f"Page citation p. {anchor.page} for @{sid} is not among its "
-                                f"verified printed pages ({', '.join(rec.printed_pages[:8])})."
+                                f"Page citation p. {anchor.page} for @{sid} cannot be verified "
+                                "because no printed page numbers were extracted from the opened source."
                             ),
                             excerpt=excerpt[:180],
-                            remediation="Cite only printed page numbers verified in the opened PDF.",
+                            remediation=(
+                                "Open the full-text PDF to verify its printed page numbers, or "
+                                "remove the unverified page citation."
+                            ),
                         )
                     )
+                else:
+                    missing_pages = _pages_in_printed(anchor.page, printed_set)
+                    if missing_pages:
+                        findings.append(
+                            GateFinding(
+                                code="citation-unprinted-page",
+                                severity="blocker",
+                                gate_group="citation",
+                                section_id=section_id,
+                                sentence_id=sentence_id,
+                                message=(
+                                    f"Page citation p. {anchor.page} for @{sid} is not among its "
+                                    f"verified printed pages ({', '.join(rec.printed_pages[:8])})."
+                                ),
+                                excerpt=excerpt[:180],
+                                remediation="Cite only printed page numbers verified in the opened PDF.",
+                            )
+                        )
+    return findings
+
+
+def _audit_unit_quotes(
+    text: str,
+    anchors: Sequence[CitationAnchor],
+    source_texts_by_id: Mapping[str, str] | None,
+    *,
+    section_id: str,
+    sentence_id: str,
+) -> list[GateFinding]:
+    if not anchors or not source_texts_by_id:
+        return []
+    cited_texts = [
+        source_texts_by_id[a.source_id]
+        for a in anchors
+        if a.source_id in source_texts_by_id and source_texts_by_id[a.source_id].strip()
+    ]
+    if not cited_texts:
+        return []
+    findings: list[GateFinding] = []
+    for start, end in _quote_spans(text):
+        quoted = text[start:end].strip()
+        if len(_WORD_RE.findall(quoted)) < 4:
+            continue
+        if not any(quote_appears_in_text(quoted, src_text) for src_text in cited_texts):
+            cited_labels = ", ".join(dict.fromkeys(f"@{a.source_id}" for a in anchors))
+            findings.append(
+                GateFinding(
+                    code="citation-quote-not-in-source",
+                    severity="blocker",
+                    gate_group="citation",
+                    section_id=section_id,
+                    sentence_id=sentence_id,
+                    message=(
+                        f"Direct quotation does not appear in the opened file(s) for {cited_labels}."
+                    ),
+                    excerpt=quoted[:180],
+                    remediation=(
+                        "Copy the quotation verbatim from the opened source file with its printed "
+                        "page number, or paraphrase in your own words without quotation marks."
+                    ),
+                )
+            )
     return findings
 
 
@@ -413,8 +536,10 @@ def _run_gate1_citations(
     *,
     evidence: EvidenceCatalog | None,
     gathered_texts: Sequence[str] | None,
+    source_texts_by_id: Mapping[str, str] | None = None,
+    disk_blockers: Sequence[GateFinding] = (),
 ) -> tuple[list[GateFinding], tuple[str, ...]]:
-    findings: list[GateFinding] = []
+    findings: list[GateFinding] = list(disk_blockers)
     cited_order: list[str] = []
     cited_seen: set[str] = set()
     rejected_ids = frozenset(manuscript.rejected_source_ids)
@@ -473,6 +598,31 @@ def _run_gate1_citations(
                             section_id=section.section_id,
                             sentence_id=unit.sentence_id,
                             excerpt=unit.text,
+                        )
+                    )
+                findings.extend(
+                    _audit_unit_quotes(
+                        unit.text,
+                        anchors,
+                        source_texts_by_id,
+                        section_id=section.section_id,
+                        sentence_id=unit.sentence_id,
+                    )
+                )
+                for parked in decorative_citations(unit.text):
+                    findings.append(
+                        GateFinding(
+                            code="citation-decorative",
+                            severity="blocker",
+                            gate_group="citation",
+                            section_id=section.section_id,
+                            sentence_id=unit.sentence_id,
+                            message=("Decorative citation parked on a vague or general sentence."),
+                            excerpt=parked[:180],
+                            remediation=(
+                                "Tie the @S# citation to a specific finding, argument, or method "
+                                "from the opened source."
+                            ),
                         )
                     )
 
@@ -547,10 +697,45 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
     return findings
 
 
+def _normalize_cover_key(key: str) -> str:
+    cleaned = key.strip().rstrip(":").strip()
+    return _COVER_KEY_SEP_RE.sub(" ", cleaned).casefold()
+
+
+def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
+    """Return raw cover field keys that violate anonymous marking rules."""
+    if not cover.anonymous_marking or not cover.field_values:
+        return []
+    record: dict[str, Any] = {
+        "mapped": True,
+        "title_page": {
+            "name": "banned",
+            "registration": cover.registration_required,
+        },
+    }
+    blocked: list[str] = []
+    for raw_key, raw_val in cover.field_values:
+        if not raw_val.strip():
+            continue
+        norm = _normalize_cover_key(raw_key)
+        if norm in _IDENTITY_EMAIL_KEYS or _EMAIL_RE.search(raw_val):
+            blocked.append(raw_key)
+            continue
+        mapped_pack: dict[str, Any] = {}
+        if norm in _IDENTITY_NAME_KEYS:
+            mapped_pack["student_name"] = raw_val
+        elif norm in _IDENTITY_NUMBER_KEYS:
+            mapped_pack["registration_number"] = raw_val
+        if mapped_pack and blocked_identity_keys_from_record(record, mapped_pack):
+            blocked.append(raw_key)
+    return blocked
+
+
 def _run_gate2_contract(
     manuscript: ManuscriptIR,
     *,
     contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
     word_count: int,
     word_count_acknowledged: bool,
 ) -> list[GateFinding]:
@@ -681,6 +866,143 @@ def _run_gate2_contract(
                         )
                     )
 
+        # Minimum verified active sources floor
+        if word_count > 0:
+            active_count = len(evidence.active_records()) if evidence is not None else 0
+            if active_count < contract.gather_floor:
+                findings.append(
+                    GateFinding(
+                        code="contract-insufficient-sources",
+                        severity="blocker",
+                        gate_group="contract",
+                        message=(
+                            f"Only {active_count} active verified source(s) are recorded, "
+                            f"below the contract minimum of {contract.gather_floor}."
+                        ),
+                        remediation=(
+                            f"Download, open, and verify at least {contract.gather_floor} "
+                            "non-retracted sources before compiling."
+                        ),
+                    )
+                )
+
+        # Genre structural sanity
+        if manuscript.sections and word_count > 0:
+            headings = [s.heading.strip() for s in manuscript.sections if s.heading.strip()]
+            lowered_headings = {_normalize_heading_key(h) for h in headings}
+            if contract.genre == "report":
+                if not headings or (
+                    len(headings) == 2 and lowered_headings <= _ESSAY_ONLY_HEADINGS
+                ):
+                    findings.append(
+                        GateFinding(
+                            code="contract-genre-structure",
+                            severity="blocker",
+                            gate_group="contract",
+                            message=(
+                                "Report genre requires structured analytical report headings rather "
+                                "than essay-only Introduction/Conclusion headings."
+                            ),
+                            remediation=(
+                                "Add analytical report section headings matching the assignment brief."
+                            ),
+                        )
+                    )
+            elif contract.genre == "reflective_diary":
+                body_text = " ".join(
+                    unit.text
+                    for sec in manuscript.sections
+                    for para in sec.paragraphs
+                    for unit in para
+                    if unit.text.strip()
+                )
+                has_diary_heading = any(_DIARY_HEADING_RE.search(h) for h in headings)
+                has_first_person = bool(_FIRST_PERSON_RE.search(body_text))
+                if not has_diary_heading and not has_first_person:
+                    findings.append(
+                        GateFinding(
+                            code="contract-genre-structure",
+                            severity="blocker",
+                            gate_group="contract",
+                            message=(
+                                "Reflective diary genre requires dated/numbered reflective entries "
+                                "or first-person reflective prose."
+                            ),
+                            remediation=(
+                                "Structure the draft as reflective diary entries with first-person "
+                                "reflection matching the brief."
+                            ),
+                        )
+                    )
+
+        # Cover-page required fields & anonymous marking
+        cover = contract.cover_spec
+        if cover.required_fields:
+            provided_map = {
+                _normalize_cover_key(k): v.strip() for k, v in cover.field_values if v.strip()
+            }
+            for req_field in cover.required_fields:
+                req_key = _normalize_cover_key(req_field)
+                if not provided_map.get(req_key):
+                    findings.append(
+                        GateFinding(
+                            code="contract-missing-cover-field",
+                            severity="blocker",
+                            gate_group="contract",
+                            message=(
+                                f"Required cover-page field {req_field!r} has no value in the "
+                                "assignment contract."
+                            ),
+                            remediation=(
+                                f"Provide a value for {req_field!r} on the cover specification "
+                                "before compiling."
+                            ),
+                        )
+                    )
+
+        if cover.anonymous_marking:
+            for bad_key in blocked_cover_field_keys(cover):
+                findings.append(
+                    GateFinding(
+                        code="contract-anonymous-marking-violation",
+                        severity="blocker",
+                        gate_group="contract",
+                        message=(
+                            f"Cover-page field {bad_key!r} is forbidden under anonymous marking."
+                        ),
+                        remediation=(
+                            "Remove identifying personal details (such as name or email) from "
+                            "the cover page for anonymous marking."
+                        ),
+                    )
+                )
+            front_chunks: list[str] = []
+            if manuscript.title.strip():
+                front_chunks.append(manuscript.title)
+            if manuscript.sections:
+                first_sec = manuscript.sections[0]
+                if first_sec.paragraphs:
+                    front_chunks.append(
+                        " ".join(u.text for u in first_sec.paragraphs[0] if u.text.strip())
+                    )
+            front_text = "\n".join(front_chunks)
+            if _ANON_HEADER_LINE_RE.search(front_text) or _EMAIL_RE.search(front_text):
+                findings.append(
+                    GateFinding(
+                        code="contract-anonymous-marking-violation",
+                        severity="blocker",
+                        gate_group="contract",
+                        message=(
+                            "Manuscript opening or title contains personal identifying information "
+                            "forbidden under anonymous marking."
+                        ),
+                        remediation=(
+                            "Remove student name headers or email addresses from the title and "
+                            "opening lines."
+                        ),
+                    )
+                )
+
     return findings
 
 
@@ -702,6 +1024,8 @@ def run_unified_gates(
     evidence: EvidenceCatalog | None = None,
     profile: StylometricProfile | None = None,
     gathered_texts: Sequence[str] | None = None,
+    source_texts_by_id: Mapping[str, str] | None = None,
+    disk_blockers: Sequence[GateFinding] = (),
     word_count_acknowledged: bool = False,
     use_default_stylometry_profile: bool = False,
 ) -> GateReport:
@@ -714,12 +1038,15 @@ def run_unified_gates(
         manuscript,
         evidence=evidence,
         gathered_texts=gathered_texts,
+        source_texts_by_id=source_texts_by_id,
+        disk_blockers=disk_blockers,
     )
 
     # Gate 2 — Contract & Structure
     gate2_findings = _run_gate2_contract(
         manuscript,
         contract=contract,
+        evidence=evidence,
         word_count=word_count,
         word_count_acknowledged=word_count_acknowledged,
     )

@@ -262,6 +262,31 @@ class WordBand(_IRModel):
         )
 
 
+def _normalize_field_values(
+    value: object, name: str = "field_values"
+) -> tuple[tuple[str, str], ...]:
+    if value is None:
+        return ()
+    pairs: dict[str, str] = {}
+    if isinstance(value, Mapping):
+        for raw_k, raw_v in value.items():
+            k = _require_str(raw_k, f"{name} key")
+            v = _require_str(raw_v, f"{name}[{k!r}]", allow_empty=True)
+            pairs[k] = v
+        return tuple(sorted(pairs.items(), key=lambda item: item[0]))
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError(
+            f"{name} must be a mapping or sequence of (str, str) pairs, got {type(value).__name__}"
+        )
+    for idx, item in enumerate(value):
+        if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
+            raise TypeError(f"{name}[{idx}] must be a (key, value) pair of strings")
+        k = _require_str(item[0], f"{name}[{idx}][0]")
+        v = _require_str(item[1], f"{name}[{idx}][1]", allow_empty=True)
+        pairs[k] = v
+    return tuple(sorted(pairs.items(), key=lambda item: item[0]))
+
+
 @dataclass(frozen=True)
 class CoverSpec(_IRModel):
     required_fields: tuple[str, ...]
@@ -269,6 +294,8 @@ class CoverSpec(_IRModel):
     title_required: bool = True
     registration_required: bool = False
     layout_justified: bool = True
+    anonymous_marking: bool = False
+    field_values: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         req = _require_str_tuple(self.required_fields, "required_fields")
@@ -276,8 +303,14 @@ class CoverSpec(_IRModel):
         _require_bool(self.title_required, "title_required")
         _require_bool(self.registration_required, "registration_required")
         _require_bool(self.layout_justified, "layout_justified")
+        _require_bool(self.anonymous_marking, "anonymous_marking")
+        fv = _normalize_field_values(self.field_values, "field_values")
         object.__setattr__(self, "required_fields", req)
         object.__setattr__(self, "optional_fields", opt)
+        object.__setattr__(self, "field_values", fv)
+
+    def field_values_map(self) -> Mapping[str, str]:
+        return MappingProxyType(dict(self.field_values))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -286,6 +319,8 @@ class CoverSpec(_IRModel):
             "title_required": self.title_required,
             "registration_required": self.registration_required,
             "layout_justified": self.layout_justified,
+            "anonymous_marking": self.anonymous_marking,
+            "field_values": {k: v for k, v in self.field_values},
         }
 
     @classmethod
@@ -297,6 +332,8 @@ class CoverSpec(_IRModel):
             title_required=m.get("title_required", True),
             registration_required=m.get("registration_required", False),
             layout_justified=m.get("layout_justified", True),
+            anonymous_marking=m.get("anonymous_marking", False),
+            field_values=_normalize_field_values(m.get("field_values", ()), "field_values"),
         )
 
 
@@ -514,6 +551,17 @@ class EvidenceRecord(_IRModel):
     quotes: tuple[str, ...] = ()
     key_findings: tuple[str, ...] = ()
     retracted: bool = False
+    file_sha256: str = ""
+    journal: str | None = None
+    volume: str | None = None
+    issue: str | None = None
+    pages: str | None = None
+    publisher: str | None = None
+    place: str | None = None
+    edition: str | None = None
+    url: str | None = None
+    accessed: str | None = None
+    source_type: str | None = None
 
     def __post_init__(self) -> None:
         _require_source_id(self.source_id, "source_id")
@@ -526,6 +574,19 @@ class EvidenceRecord(_IRModel):
         quotes = _require_str_tuple(self.quotes, "quotes", allow_empty_items=True)
         findings = _require_str_tuple(self.key_findings, "key_findings", allow_empty_items=True)
         _require_bool(self.retracted, "retracted")
+        sha = _require_str(self.file_sha256, "file_sha256", allow_empty=True)
+        if sha and not _SHA256_RE.match(sha):
+            raise ValueError(f"file_sha256 must be a 64-char lowercase hex SHA-256, got {sha!r}")
+        _require_optional_str(self.journal, "journal", allow_empty=True)
+        _require_optional_str(self.volume, "volume", allow_empty=True)
+        _require_optional_str(self.issue, "issue", allow_empty=True)
+        _require_optional_str(self.pages, "pages", allow_empty=True)
+        _require_optional_str(self.publisher, "publisher", allow_empty=True)
+        _require_optional_str(self.place, "place", allow_empty=True)
+        _require_optional_str(self.edition, "edition", allow_empty=True)
+        _require_optional_str(self.url, "url", allow_empty=True)
+        _require_optional_str(self.accessed, "accessed", allow_empty=True)
+        _require_optional_str(self.source_type, "source_type", allow_empty=True)
         object.__setattr__(self, "authors", authors)
         object.__setattr__(self, "printed_pages", pages)
         object.__setattr__(self, "quotes", quotes)
@@ -543,6 +604,17 @@ class EvidenceRecord(_IRModel):
             "quotes": list(self.quotes),
             "key_findings": list(self.key_findings),
             "retracted": self.retracted,
+            "file_sha256": self.file_sha256,
+            "journal": self.journal,
+            "volume": self.volume,
+            "issue": self.issue,
+            "pages": self.pages,
+            "publisher": self.publisher,
+            "place": self.place,
+            "edition": self.edition,
+            "url": self.url,
+            "accessed": self.accessed,
+            "source_type": self.source_type,
         }
 
     @classmethod
@@ -559,6 +631,17 @@ class EvidenceRecord(_IRModel):
             quotes=tuple(m.get("quotes", ())),
             key_findings=tuple(m.get("key_findings", ())),
             retracted=m.get("retracted", False),
+            file_sha256=m.get("file_sha256", ""),
+            journal=m.get("journal"),
+            volume=m.get("volume"),
+            issue=m.get("issue"),
+            pages=m.get("pages"),
+            publisher=m.get("publisher"),
+            place=m.get("place"),
+            edition=m.get("edition"),
+            url=m.get("url"),
+            accessed=m.get("accessed"),
+            source_type=m.get("source_type"),
         )
 
 

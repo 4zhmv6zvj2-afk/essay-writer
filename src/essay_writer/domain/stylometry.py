@@ -1,8 +1,8 @@
-"""Pure, zero-I/O quantitative stylometry and anti-RLHF engine for essay-writer vNext.
+"""Pure, zero-I/O quantitative stylometry and student-voice audit engine for essay-writer vNext.
 
-Calibrated for <20% practical detector ceiling via sliding-window (~150-250w)
-cluster audits, Reinhart et al. (PNAS 2025) nominalization checks, and student
-voice preservation guards — zero detector API calls and zero planted errors.
+Uses sliding-window (~150-250w) cadence and cluster audits, Reinhart et al.
+(PNAS 2025) nominalization checks, and student-voice preservation guards —
+zero external API calls and zero planted errors.
 """
 
 from __future__ import annotations

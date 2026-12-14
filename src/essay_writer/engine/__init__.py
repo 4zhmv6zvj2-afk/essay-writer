@@ -7,6 +7,13 @@ from essay_writer.engine.compiler import (
     CompileResult,
     compile_deliverables,
 )
+from essay_writer.engine.evidence_verify import (
+    LoadedEvidenceTexts,
+    VerifiedEvidenceBundle,
+    check_downloaded_pdfs,
+    load_verified_source_texts,
+    verify_and_open_evidence,
+)
 from essay_writer.engine.fsm import (
     PHASE_ORDER,
     CommitSectionResult,
@@ -23,6 +30,7 @@ from essay_writer.engine.fsm import (
 )
 from essay_writer.engine.gates import (
     GateReport,
+    blocked_cover_field_keys,
     count_manuscript_words,
     run_unified_gates,
 )
@@ -40,20 +48,26 @@ __all__ = [
     "CompileResult",
     "GateReport",
     "HostSliceExecutor",
+    "LoadedEvidenceTexts",
     "Phase",
     "ResumeSnapshot",
     "ReviewContext",
     "SectionExecutor",
     "SectionSlice",
+    "VerifiedEvidenceBundle",
     "apply_micro_writing_sheet",
+    "blocked_cover_field_keys",
     "build_review_verdict",
+    "check_downloaded_pdfs",
     "commit_section",
     "compile_deliverables",
     "compute_phase",
     "count_manuscript_words",
     "inspect_for_review",
+    "load_verified_source_texts",
     "next_section_slice",
     "record_review_verdict",
     "resume_status",
     "run_unified_gates",
+    "verify_and_open_evidence",
 ]

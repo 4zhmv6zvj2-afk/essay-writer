@@ -13,6 +13,7 @@ from typing import Any
 
 import anyio
 from docx import Document
+from helpers import make_standard_pdf
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -80,6 +81,47 @@ async def _call_ok(
     return structured
 
 
+def _plant_stdio_pdfs(ws_root: Path) -> None:
+    sources_dir = ws_root / "Essay-writer" / "URB7010" / "versions" / "1" / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "smith-2023.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "12",
+                    "Urban Congestion Pricing in Practice",
+                    "Peak traffic fell by 18 percent across the inner ring.",
+                ],
+                ["13", "Faster bus corridors emerged after rush-hour traffic declined."],
+            ]
+        )
+    )
+    (sources_dir / "jones-2024.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "5",
+                    "Outer Commuter Equity Impacts",
+                    "Outer drivers without rail faced higher weekly travel bills.",
+                ],
+                ["6", "Targeted rural bus rebates reduced regressive fare burdens."],
+            ]
+        )
+    )
+    (sources_dir / "patel-2025.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "9",
+                    "Reinvesting Clean Air Revenue",
+                    "Dedicated bus lanes doubled peak commuter reliability.",
+                ],
+                ["10", "Transparent revenue reinvestment improved voter approval."],
+            ]
+        )
+    )
+
+
 def _evidence_records() -> list[dict[str, Any]]:
     return [
         {
@@ -88,10 +130,14 @@ def _evidence_records() -> list[dict[str, Any]]:
             "authors": ["Smith, J."],
             "year": "2023",
             "doi": "10.1000/example.s1",
-            "locator": "uploads/URB7010/smith-2023.pdf",
+            "locator": "sources/smith-2023.pdf",
             "printed_pages": ["12", "13"],
             "quotes": ["Peak traffic fell by 18 percent across the inner ring."],
             "key_findings": ["Inner-zone charges cut peak car trips by 18 percent."],
+            "journal": "Transport Policy",
+            "volume": "128",
+            "issue": "2",
+            "pages": "12-13",
         },
         {
             "source_id": "S2",
@@ -99,10 +145,14 @@ def _evidence_records() -> list[dict[str, Any]]:
             "authors": ["Jones, A.", "Lee, K."],
             "year": "2024",
             "doi": "10.1000/example.s2",
-            "locator": "uploads/URB7010/jones-2024.pdf",
+            "locator": "sources/jones-2024.pdf",
             "printed_pages": ["5", "6"],
             "quotes": ["Outer drivers without rail faced higher weekly travel bills."],
             "key_findings": ["Targeted rural bus rebates offset regressive costs."],
+            "journal": "Journal of Transport Geography",
+            "volume": "114",
+            "issue": "1",
+            "pages": "5-6",
         },
         {
             "source_id": "S3",
@@ -110,10 +160,14 @@ def _evidence_records() -> list[dict[str, Any]]:
             "authors": ["Patel, R."],
             "year": "2025",
             "doi": "10.1000/example.s3",
-            "locator": "uploads/URB7010/patel-2025.pdf",
+            "locator": "sources/patel-2025.pdf",
             "printed_pages": ["9", "10"],
             "quotes": ["Dedicated bus lanes doubled peak commuter reliability."],
             "key_findings": ["Reinvesting toll revenue in frequent buses improves public support."],
+            "journal": "Urban Studies",
+            "volume": "62",
+            "issue": "3",
+            "pages": "9-10",
         },
     ]
 
@@ -183,6 +237,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                     {"action": "create", "module": "URB7010", "direct": True, "number": 1},
                 )
                 assert created["essay_id"] == essay_id
+                _plant_stdio_pdfs(ws_root)
 
                 contract_res = await _call_ok(
                     writer,
