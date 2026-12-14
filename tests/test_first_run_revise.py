@@ -265,9 +265,14 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
             return Completed()
         return real_run(argv, **kwargs)
 
+    import shutil
+
+    real_which = shutil.which
     monkeypatch.setattr(
         "essay_writer.install.first_run_host.shutil.which",
-        lambda name: "/opt/grok" if name == "grok" else None,
+        lambda name: (
+            "/opt/grok" if name == "grok" else (real_which(name) if name == "uv" else None)
+        ),
     )
     monkeypatch.setattr("essay_writer.install.first_run_host.subprocess.run", fake_run)
 

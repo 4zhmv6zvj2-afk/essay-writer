@@ -31,23 +31,31 @@ _LOCAL_NOTE_EXACT = frozenset({"NOTES.local", "LOCAL-NOTES.md"})
 _PATH_PATTERN = re.compile(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)")
 _SECRET_PATTERN = re.compile(
     r"BEGIN ([A-Z]+ )?PRIVATE KEY"
-    r"|(^|[^A-Za-z0-9])("
-    + "ghp"
-    + r"_[A-Za-z0-9]{20,}|"
+    r"|(^|[^A-Za-z0-9_-])("
+    + "(?:gh"
+    + "p|gho|ghu|ghs|ghr)"
+    + r"_[A-Za-z0-9]{16,}|"
     + "github_pat"
-    + r"_[A-Za-z0-9_]{20,}|"
+    + r"_[A-Za-z0-9_]{16,}|"
     + "sk"
     + r"-[A-Za-z0-9]{20,}|"
-    + "AKIA"
+    + "x"
+    + "ai"
+    + r"-[A-Za-z0-9_-]{16,}|"
+    + "AI"
+    + "za"
+    + r"[0-9A-Za-z_-]{16,}|"
+    + "(?:AK"
+    + "IA|ASIA)"
     + r"[0-9A-Z]{16}|"
     + "xox"
-    + r"[baprs]-[A-Za-z0-9-]{10,})"
+    + r"[abposr]-[A-Za-z0-9-]{10,})"
 )
 
 
-def _tracked_files(root: Path) -> list[str]:
+def _git_ls_files(root: Path, *extra_args: str) -> list[str]:
     completed = subprocess.run(
-        ["git", "ls-files", "-z"],
+        ["git", "ls-files", *extra_args, "-z"],
         cwd=root,
         check=False,
         capture_output=True,
@@ -62,16 +70,29 @@ def _tracked_files(root: Path) -> list[str]:
     ]
 
 
+def _tracked_files(root: Path) -> list[str]:
+    return _git_ls_files(root)
+
+
+def _untracked_files(root: Path) -> list[str]:
+    return _git_ls_files(root, "--others", "--exclude-standard")
+
+
 def _is_local_note(rel_path: str) -> bool:
     name = Path(rel_path).name
     return rel_path.endswith(".local.md") or name in _LOCAL_NOTE_EXACT
 
 
-def scan_repo(root: Path) -> list[str]:
-    """Return human-readable hygiene violation lines for tracked files under ``root``."""
+def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
+    """Return human-readable hygiene violation lines for files under ``root``."""
     violations: list[str] = []
-    for rel_path in _tracked_files(root):
-        if _is_local_note(rel_path):
+    tracked = _tracked_files(root)
+    tracked_set = set(tracked)
+    candidates = (
+        list(dict.fromkeys([*tracked, *_untracked_files(root)])) if include_untracked else tracked
+    )
+    for rel_path in candidates:
+        if rel_path in tracked_set and _is_local_note(rel_path):
             violations.append(f"{rel_path}: local notes must stay untracked")
             continue
         if rel_path.startswith(".github/"):
@@ -98,6 +119,11 @@ def scan_repo(root: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", nargs="?", help="repository root (defaults to git toplevel)")
+    parser.add_argument(
+        "--include-untracked",
+        action="store_true",
+        help="also scan untracked non-ignored files for machine paths and secrets",
+    )
     parsed = parser.parse_args(argv)
     if parsed.root:
         root = Path(parsed.root).resolve()
@@ -113,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         root = Path(completed.stdout.strip())
     try:
-        violations = scan_repo(root)
+        violations = scan_repo(root, include_untracked=parsed.include_untracked)
     except RuntimeError as exc:
         sys.stderr.write(f"{exc}\n")
         return 2

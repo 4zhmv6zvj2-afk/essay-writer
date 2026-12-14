@@ -2262,7 +2262,7 @@ def _iter_para_children(element: Any) -> list[Any]:
     return nodes
 
 
-def _paragraph_segments(para: Any) -> list[tuple[str, Any]]:
+def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
     segments: list[tuple[str, Any]] = []
     plain_parts: list[str] = []
     instr_parts: list[str] = []
@@ -2364,7 +2364,7 @@ def read_citation_fields(
             break
 
         rebuilt: list[str] = []
-        for kind, payload in _paragraph_segments(para):
+        for kind, payload in paragraph_segments(para):
             if kind == "text":
                 rebuilt.append(payload)
                 for cite_text in _find_plain_citations(payload):

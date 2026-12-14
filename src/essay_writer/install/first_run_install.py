@@ -21,8 +21,9 @@ import tomllib
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
+from essay_writer.diagnostics import redaction
 from essay_writer.install import first_run_host, first_run_mac, host_env
 from essay_writer.install.host_env import (
     RESIDUALS,
@@ -35,6 +36,7 @@ from essay_writer.install.host_env import (
     prompt_path,
     under,
 )
+from essay_writer.workspace import durable
 from essay_writer.workspace import paths as essay_paths
 
 INSTALL_DIRNAME = "essay-writer-install"
@@ -83,7 +85,69 @@ def _member_target(dest: Path, name: str) -> Path:
     return target
 
 
+def _has_symlink_ancestor(path: Path) -> bool:
+    for candidate in (path, *path.parents):
+        try:
+            if candidate.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _open_nofollow_write(path: Path) -> BinaryIO:
+    """Open ``path`` for creation/truncation without following a symlink."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    fd = os.open(path, flags, 0o644)
+    return os.fdopen(fd, "wb")
+
+
+def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> None:
+    """Atomically publish a fully extracted sibling staging directory into ``dest``."""
+    if not dest.exists():
+        stage_dir.rename(dest)
+        return
+    if dest.is_symlink() or not dest.is_dir():
+        raise ValueError("install destination must be a real directory")
+    checked_dirs: set[Path] = set()
+    for rel in rel_paths:
+        cur = dest
+        for part in rel.parts[:-1]:
+            cur = cur / part
+            if cur in checked_dirs:
+                continue
+            if cur.is_symlink():
+                raise ValueError(f"destination directory cannot be a symbolic link: {cur}")
+            if cur.exists() and not cur.is_dir():
+                raise ValueError(f"destination path is not a directory: {cur}")
+            checked_dirs.add(cur)
+        dest_file = dest / rel
+        if dest_file.is_symlink():
+            raise ValueError(f"destination file cannot be a symbolic link: {dest_file}")
+        if dest_file.exists() and dest_file.is_dir():
+            raise ValueError(f"destination file collides with directory: {dest_file}")
+    for child in sorted(stage_dir.iterdir()):
+        target_child = dest / child.name
+        if child.is_dir() and not target_child.exists():
+            child.rename(target_child)
+        elif child.is_file():
+            os.replace(child, target_child)
+        else:
+            for dirpath, _dirnames, filenames in os.walk(child):
+                rel_dir = Path(dirpath).relative_to(stage_dir)
+                dest_dir = dest / rel_dir
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                for filename in filenames:
+                    os.replace(Path(dirpath) / filename, dest_dir / filename)
+
+
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
+    if _has_symlink_ancestor(dest):
+        raise ValueError("install destination cannot be or sit inside a symbolic link")
+    if dest.exists() and not dest.is_dir():
+        raise ValueError("install destination must be a directory")
     infos = archive.infolist()
     if len(infos) > MAX_UPLOAD_MEMBERS:
         raise ValueError("upload archive has too many entries")
@@ -101,19 +165,33 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
         declared_bytes += info.file_size
         if declared_bytes > MAX_UPLOAD_BYTES:
             raise ValueError("upload archive exceeds decompressed size limit")
-        planned.append((info, _member_target(root, filename)))
-    extracted_bytes = 0
-    for info, target in planned:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(info, "r") as src, target.open("wb") as dst:
-            while True:
-                chunk = src.read(_EXTRACT_CHUNK_BYTES)
-                if not chunk:
-                    break
-                extracted_bytes += len(chunk)
-                if extracted_bytes > MAX_UPLOAD_BYTES:
-                    raise ValueError("upload archive exceeds decompressed size limit")
-                dst.write(chunk)
+        _member_target(root, filename)
+        pure = Path(filename.replace("\\", "/"))
+        rel_parts = [part for part in pure.parts if part not in ("", ".")]
+        if not rel_parts:
+            raise ValueError(filename)
+        planned.append((info, Path(*rel_parts)))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=f".{dest.name}.stage-", dir=dest.parent))
+    try:
+        os.chmod(stage_dir, 0o700)
+        extracted_bytes = 0
+        for info, rel in planned:
+            staged_target = stage_dir / rel
+            staged_target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info, "r") as src, _open_nofollow_write(staged_target) as dst:
+                while True:
+                    chunk = src.read(_EXTRACT_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    extracted_bytes += len(chunk)
+                    if extracted_bytes > MAX_UPLOAD_BYTES:
+                        raise ValueError("upload archive exceeds decompressed size limit")
+                    dst.write(chunk)
+        _publish_staged_tree(stage_dir, dest, [rel for _info, rel in planned])
+    finally:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def _declares_essay_writer(text: str) -> bool:
@@ -203,8 +281,12 @@ def _saved_app_folder() -> Path | None:
 
 
 def _blocked_dest(dest: Path) -> str | None:
+    if _has_symlink_ancestor(dest):
+        return "That install path cannot be or sit inside a symbolic link."
     if internal_volume(dest):
         return "That folder is not an install path on this computer. Name a folder on this computer, or use the cloud computer."
+    if durable.repo_save_refused(dest):
+        return "That folder is inside the code checkout. Install the copy outside the repository."
     save_tree = "That folder is the save tree. Install the copy beside it, not inside it."
     if (dest / "setup.json").is_file() and (dest / "app").is_dir():
         return save_tree
@@ -253,11 +335,11 @@ def _run_pip(command: list[str], cwd: Path) -> dict[str, Any]:
             timeout=180,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"returncode": 1, "stdout": "", "stderr": str(exc)}
+        return {"returncode": 1, "stdout": "", "stderr": redaction.scrub(str(exc))}
     return {
         "returncode": completed.returncode,
-        "stdout": (completed.stdout or "")[-2000:],
-        "stderr": (completed.stderr or "")[-2000:],
+        "stdout": redaction.scrub(completed.stdout or "")[-2000:],
+        "stderr": redaction.scrub(completed.stderr or "")[-2000:],
     }
 
 
@@ -267,30 +349,28 @@ def _install_commands() -> list[list[str]]:
     The hash-pinned build and runtime requirements install first, then the
     project with --no-deps --no-build-isolation. A copy without both
     requirements files is refused before this runs, so there is no unpinned
-    ``pip install -e .`` fallback.
+    ``pip install -e .`` fallback. Falls back to ``uv pip install --python``
+    when ``pip`` is absent from ``sys.executable`` (for example, an unseeded
+    ``uv`` virtual environment).
     """
     return [
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--require-hashes",
-            "-r",
-            BUILD_REQUIREMENTS,
-            "-r",
-            RUNTIME_REQUIREMENTS,
-        ],
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--no-deps",
-            "--no-build-isolation",
-            "-e",
-            ".",
-        ],
+        host_env.pip_install_command(
+            [
+                "--require-hashes",
+                "-r",
+                BUILD_REQUIREMENTS,
+                "-r",
+                RUNTIME_REQUIREMENTS,
+            ]
+        ),
+        host_env.pip_install_command(
+            [
+                "--no-deps",
+                "--no-build-isolation",
+                "-e",
+                ".",
+            ]
+        ),
     ]
 
 
@@ -404,13 +484,18 @@ def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, st
 
 
 def _ensure_prompt(root: Path) -> bool:
+    if root.is_symlink():
+        raise ValueError("Install root cannot be a symbolic link.")
     target = root / "FIRST-RUN.txt"
+    if target.is_symlink():
+        raise ValueError("FIRST-RUN.txt cannot be a symbolic link.")
     if target.is_file():
         return True
     source = prompt_path()
-    if not source.is_file() or source.resolve() == target.resolve():
+    if source.is_symlink() or not source.is_file() or source.resolve() == target.resolve():
         return False
-    shutil.copyfile(source, target)
+    text = source.read_text(encoding="utf-8")
+    durable.replace_text(target, text, host_config=True)
     return True
 
 
@@ -846,7 +931,6 @@ def install_uploaded_copy(
                         dest=str(folder),
                         requirements_verified=False,
                     )
-                folder.mkdir(parents=True, exist_ok=True)
                 try:
                     found = _archive_project_root(staged_zip, folder)
                     with zipfile.ZipFile(staged_zip) as archive:
@@ -886,9 +970,21 @@ def install_uploaded_copy(
             requirements_verified=False,
         )
 
-    prompt_present = _ensure_prompt(root)
+    try:
+        prompt_present = _ensure_prompt(root)
+    except (OSError, ValueError) as exc:
+        return fail(str(exc), unpacked=unpacked, root=str(root))
     runner = pip_runner or _run_pip
-    commands = _install_commands()
+    try:
+        commands = _install_commands()
+    except host_env.InstallerUnavailableError as exc:
+        return fail(
+            exc.reason,
+            detail=str(exc),
+            unpacked=unpacked,
+            root=str(root),
+            prompt_present=prompt_present,
+        )
     pip_steps: list[dict[str, Any]] = []
     pip_body: dict[str, Any] = {}
     for index, command in enumerate(commands):
