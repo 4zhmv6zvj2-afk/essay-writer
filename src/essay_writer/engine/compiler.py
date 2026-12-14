@@ -1,0 +1,466 @@
+"""100% deterministic Phase 5 artifact compiler for essay-writer vNext.
+
+Compiles a reviewer-sealed ``ManuscriptIR`` into:
+1. ``<module>-final.docx`` — hardened Harvard-formatted Word deliverable via ``word/word.py``.
+2. ``<module>-findings.docx`` — structured rubric, gate, and stylometric audit summary.
+3. ``<module>-comments.docx`` — student revision log and editorial revision tickets.
+4. ``<module>-provenance.json`` — verifiable authorship timeline and cryptographic seals.
+
+Zero LLM calls, zero ``.docx`` reverse-engineering, zero MCP transport imports.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+
+from essay_writer.domain.ir import (
+    SCHEMA_VERSION,
+    AssignmentContract,
+    EvidenceCatalog,
+    GateFinding,
+    ManuscriptIR,
+    ReviewVerdict,
+    RevisionDiff,
+    RevisionTicket,
+    RubricRow,
+)
+from essay_writer.domain.manuscript_codec import manuscript_to_pack
+from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.word.docx_primitives import (
+    add_heading,
+    drop_stale_styles_with_effects,
+    paragraph,
+    style_document,
+)
+from essay_writer.word.word import render_word
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
+from essay_writer.workspace.paths import module_code, work_dir
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+class CompileError(Exception):
+    """Structured precondition or rendering failure during Phase 5 compilation."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = dict(details) if details is not None else {}
+
+
+@dataclass(frozen=True)
+class CompileResult:
+    """Paths and SHA-256 digests produced by deterministic Phase 5 compilation."""
+
+    docx_path: Path
+    docx_sha256: str
+    findings_path: Path
+    comments_path: Path
+    provenance_path: Path
+    ir_sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "docx_path": str(self.docx_path),
+            "docx_sha256": self.docx_sha256,
+            "findings_path": str(self.findings_path),
+            "comments_path": str(self.comments_path),
+            "provenance_path": str(self.provenance_path),
+            "ir_sha256": self.ir_sha256,
+        }
+
+
+def _pack_to_render_draft(manuscript: ManuscriptIR) -> dict[str, Any]:
+    pack = manuscript_to_pack(manuscript)
+    sections_out: list[dict[str, Any]] = []
+    for sec in pack["sections"]:
+        body = str(sec.get("body") or "")
+        paras = [block.strip() for block in body.split("\n\n") if block.strip()]
+        sections_out.append(
+            {
+                "heading": str(sec.get("heading") or ""),
+                "paragraphs": paras,
+            }
+        )
+
+    draft: dict[str, Any] = {
+        "title": str(pack.get("title") or manuscript.sequence_id),
+        "sections": sections_out,
+    }
+    if pack.get("tables"):
+        draft["tables"] = pack["tables"]
+    if pack.get("figures"):
+        draft["figures"] = pack["figures"]
+    return draft
+
+
+def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str, Any]]:
+    if evidence is None:
+        return []
+    rows: list[dict[str, Any]] = []
+    for rec in evidence.records:
+        author_text = "; ".join(rec.authors) if rec.authors else ""
+        entry: dict[str, Any] = {
+            "short_id": rec.source_id,
+            "id": rec.source_id,
+            "source_id": rec.source_id,
+            "title": rec.title,
+            "author": author_text,
+            "year": rec.year,
+        }
+        if rec.doi:
+            entry["doi"] = rec.doi
+        if rec.locator:
+            entry["locator"] = rec.locator
+        if rec.retracted:
+            entry["retracted"] = True
+        rows.append(entry)
+    return rows
+
+
+def _build_word_requirements(
+    essay_id: str,
+    manuscript: ManuscriptIR,
+    contract: AssignmentContract | None,
+) -> dict[str, Any]:
+    prefix = module_code(essay_id)
+    requirements: dict[str, Any] = {
+        "module_code": prefix,
+        "title": manuscript.title or prefix,
+        "document_title": manuscript.title or prefix,
+    }
+    if contract is not None:
+        requirements["question"] = contract.question
+        requirements["word_band"] = contract.word_band.to_dict()
+        requirements["exclude_in_text_citations"] = contract.word_band.exclude_in_text_citations
+        requirements["page_layout"] = {
+            "justify": contract.cover_spec.layout_justified,
+        }
+    return requirements
+
+
+def _serialize_docx(document: Any) -> bytes:
+    drop_stale_styles_with_effects(document)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _render_findings_docx(
+    *,
+    prefix: str,
+    sequence_id: str,
+    manuscript: ManuscriptIR,
+    verdict: ReviewVerdict,
+    gate_report: GateReport,
+    contract: AssignmentContract | None,
+) -> bytes:
+    document = Document()
+    style_document(document)
+    document.core_properties.title = f"{prefix} Independent Review Findings"
+
+    add_heading(document, f"{prefix} — Independent Review Findings", level=1, size=16)
+    outcome_label = "Passed" if verdict.passed else "Needs revision"
+    paragraph(
+        document,
+        f"Sequence: {sequence_id} | Outcome: {outcome_label} | "
+        f"Body words: {gate_report.word_count} | Cited sources: {len(gate_report.cited_ids)}",
+    )
+    paragraph(
+        document,
+        f"Sealed revision: {manuscript.revision} (IR SHA-256: {manuscript.ir_sha256[:16]})",
+    )
+
+    add_heading(document, "Rubric Evaluation", level=2, size=14)
+    rubric_rows: Sequence[RubricRow] = (
+        verdict.rubric_rows
+        if verdict.rubric_rows
+        else (contract.rubric_criteria if contract is not None else ())
+    )
+    if rubric_rows:
+        for row in rubric_rows:
+            desc = f": {row.top_band_description}" if row.top_band_description else ""
+            paragraph(document, f"{row.criterion} ({row.weight_percent:.0f}%){desc}")
+    else:
+        paragraph(document, "No individual rubric rows were recorded for this sequence.")
+
+    add_heading(document, "Unified Gate Summary", level=2, size=14)
+    cited_display = ", ".join(gate_report.cited_ids) if gate_report.cited_ids else "none"
+    paragraph(
+        document,
+        f"Required checks passed: {'Yes' if gate_report.passed else 'No'} "
+        f"(Blockers: {len(gate_report.blockers)}, Advisories: {len(gate_report.advisories)}). "
+        f"Cited markers: {cited_display}.",
+    )
+
+    add_heading(document, "Stylometric & Craft Findings", level=2, size=14)
+    combined_findings: list[GateFinding] = []
+    seen: set[tuple[str, str | None, str | None, str]] = set()
+    for item in (*verdict.craft_findings, *gate_report.advisories):
+        key = (item.code, item.section_id, item.sentence_id, item.message)
+        if key not in seen:
+            seen.add(key)
+            combined_findings.append(item)
+
+    if combined_findings:
+        for finding in combined_findings:
+            loc = f" [{finding.section_id}]" if finding.section_id else ""
+            tail = f" Suggestion: {finding.remediation}" if finding.remediation else ""
+            paragraph(
+                document,
+                f"[{finding.gate_group}/{finding.severity}]{loc} {finding.message}{tail}",
+            )
+    else:
+        paragraph(document, "No stylometric or craft findings flagged.")
+
+    return _serialize_docx(document)
+
+
+def _render_comments_docx(
+    *,
+    prefix: str,
+    sequence_id: str,
+    revision_log: Sequence[RevisionDiff],
+    revision_tickets: Sequence[RevisionTicket],
+) -> bytes:
+    document = Document()
+    style_document(document)
+    document.core_properties.title = f"{prefix} Revision and Editorial Notes"
+
+    add_heading(document, f"{prefix} — Revision & Editorial Notes", level=1, size=16)
+    paragraph(document, f"Sequence: {sequence_id}")
+
+    add_heading(document, "Revision History", level=2, size=14)
+    if revision_log:
+        for diff in revision_log:
+            paragraph(
+                document,
+                f"Rev {diff.revision} ({diff.actor}, {diff.timestamp_utc}) "
+                f"[{diff.section_id}]: {diff.summary}",
+            )
+    else:
+        paragraph(document, "No revision log entries recorded.")
+
+    add_heading(document, "Review Revision Tickets", level=2, size=14)
+    if revision_tickets:
+        for ticket in revision_tickets:
+            response = f" | Response: {ticket.student_response}" if ticket.student_response else ""
+            paragraph(
+                document,
+                f"{ticket.ticket_id} [{ticket.section_id}] ({ticket.status}): "
+                f"{ticket.reason} -> {ticket.suggested_action}{response}",
+            )
+    else:
+        paragraph(document, "No revision tickets recorded.")
+
+    return _serialize_docx(document)
+
+
+def _build_provenance_payload(
+    *,
+    sequence_id: str,
+    manuscript: ManuscriptIR,
+    docx_sha256: str,
+    contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
+    verdict: ReviewVerdict,
+    gate_report: GateReport,
+    provenance_events: Sequence[dict[str, Any]],
+    compiled_at: str,
+) -> dict[str, Any]:
+    opened_sources = (
+        [
+            {
+                "source_id": rec.source_id,
+                "title": rec.title,
+                "authors": list(rec.authors),
+                "year": rec.year,
+                "doi": rec.doi,
+                "locator": rec.locator,
+                "printed_pages": list(rec.printed_pages),
+            }
+            for rec in evidence.records
+        ]
+        if evidence is not None
+        else []
+    )
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "sequence_id": sequence_id,
+        "ir_sha256": manuscript.ir_sha256,
+        "docx_sha256": docx_sha256,
+        "contract_sha256": (
+            contract.content_sha256() if contract is not None else manuscript.contract_sha256
+        ),
+        "evidence_sha256": (
+            evidence.catalog_sha256 if evidence is not None else manuscript.evidence_sha256
+        ),
+        "word_count": gate_report.word_count,
+        "cited_source_ids": list(gate_report.cited_ids),
+        "opened_sources": opened_sources,
+        "writing_sheet_seed_count": len(manuscript.seed_notes),
+        "revision_log": [diff.to_dict() for diff in manuscript.student_revision_log],
+        "review_seal": verdict.to_dict(),
+        "compiled_at": compiled_at,
+        "provenance_events": list(provenance_events),
+    }
+
+
+def compile_deliverables(
+    essay_id: str,
+    *,
+    store: SequenceStore | None = None,
+    output_dir: Path | None = None,
+    word_count_acknowledged: bool = False,
+) -> CompileResult:
+    """Deterministically compile final Word deliverables and verifiable provenance.
+
+    Refuses with ``CompileError`` unless a saved ``ManuscriptIR`` exists, a passing
+    independent ``ReviewVerdict`` is sealed to ``manuscript.ir_sha256``, and all
+    unified gate blockers pass.
+    """
+    active_store = store if store is not None else SequenceStore(essay_id)
+    dest_dir = Path(output_dir) if output_dir is not None else work_dir(essay_id)
+    refuse_repo_write(dest_dir)
+
+    manuscript = active_store.load_latest_manuscript()
+    if manuscript is None:
+        raise CompileError(
+            "missing-manuscript",
+            "No saved draft exists yet. Draft and save your sections before compiling.",
+        )
+
+    verdict = active_store.load_passing_verdict_for(manuscript.ir_sha256)
+    if (
+        verdict is None
+        or not verdict.passed
+        or verdict.reviewer_seat != "reviewer"
+        or verdict.ir_sha256 != manuscript.ir_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            "This draft has changed or has not passed independent review yet. "
+            "Run independent review on the current draft before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    contract = active_store.load_contract()
+    evidence = active_store.load_evidence()
+    profile = active_store.load_profile()
+
+    gate_report = run_unified_gates(
+        manuscript,
+        contract=contract,
+        evidence=evidence,
+        profile=profile,
+        word_count_acknowledged=word_count_acknowledged,
+    )
+    if not gate_report.passed:
+        first_msg = (
+            gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
+        )
+        raise CompileError(
+            "gate-blockers",
+            f"Cannot compile while {len(gate_report.blockers)} required check(s) still fail: "
+            f"{first_msg}",
+            details={"blocker_codes": [b.code for b in gate_report.blockers]},
+        )
+
+    prefix = module_code(essay_id)
+    docx_path = dest_dir / f"{prefix}-final.docx"
+    findings_path = dest_dir / f"{prefix}-findings.docx"
+    comments_path = dest_dir / f"{prefix}-comments.docx"
+    provenance_path = dest_dir / f"{prefix}-provenance.json"
+
+    for path in (docx_path, findings_path, comments_path, provenance_path):
+        refuse_repo_write(path)
+
+    draft_record = _pack_to_render_draft(manuscript)
+    word_sources = _evidence_to_word_sources(evidence)
+    requirements = _build_word_requirements(essay_id, manuscript, contract)
+
+    try:
+        final_docx_bytes = render_word(draft_record, word_sources, requirements)
+    except Exception as exc:
+        raise CompileError(
+            "word-render-failed",
+            f"Failed to compile the Word document: {exc}",
+        ) from exc
+
+    docx_sha256 = hashlib.sha256(final_docx_bytes).hexdigest()
+    findings_bytes = _render_findings_docx(
+        prefix=prefix,
+        sequence_id=active_store.essay_id,
+        manuscript=manuscript,
+        verdict=verdict,
+        gate_report=gate_report,
+        contract=contract,
+    )
+    comments_bytes = _render_comments_docx(
+        prefix=prefix,
+        sequence_id=active_store.essay_id,
+        revision_log=manuscript.student_revision_log,
+        revision_tickets=verdict.revision_tickets,
+    )
+
+    compiled_at = _utc_now_iso()
+    provenance_payload = _build_provenance_payload(
+        sequence_id=active_store.essay_id,
+        manuscript=manuscript,
+        docx_sha256=docx_sha256,
+        contract=contract,
+        evidence=evidence,
+        verdict=verdict,
+        gate_report=gate_report,
+        provenance_events=active_store.list_provenance(),
+        compiled_at=compiled_at,
+    )
+    provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    replace_bytes(docx_path, final_docx_bytes)
+    replace_bytes(findings_path, findings_bytes)
+    replace_bytes(comments_path, comments_bytes)
+    replace_text(provenance_path, provenance_text)
+
+    active_store.append_provenance(
+        "compiled",
+        actor="system",
+        summary=f"Compiled final deliverables for {prefix}",
+        details={
+            "ir_sha256": manuscript.ir_sha256,
+            "docx_sha256": docx_sha256,
+            "docx_file": docx_path.name,
+            "findings_file": findings_path.name,
+            "comments_file": comments_path.name,
+            "provenance_file": provenance_path.name,
+        },
+    )
+
+    return CompileResult(
+        docx_path=docx_path,
+        docx_sha256=docx_sha256,
+        findings_path=findings_path,
+        comments_path=comments_path,
+        provenance_path=provenance_path,
+        ir_sha256=manuscript.ir_sha256,
+    )

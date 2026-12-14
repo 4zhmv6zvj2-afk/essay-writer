@@ -1,0 +1,352 @@
+"""Central transaction & confirmation middleware backed by ``sequence.db``.
+
+Replaces scattered per-tool ``.drafts/`` files with one durable ``pending_tx`` layer
+featuring zero time-based expiry (invalidated only when ``base_ir_sha256`` changes)
+and dual-era MCP ``2025-11-25`` + ``2026-07-28`` capability-gated Form Elicitation
+with clean structured fallback.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final, Literal
+
+from essay_writer.domain.ir import PendingAction, content_sha256
+from essay_writer.store.sequence_db import SequenceStore
+
+SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
+
+ConfirmDecision = Literal["confirm", "discard"]
+ConfirmStatus = Literal["confirmed", "discarded", "stale", "missing"]
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def _current_ir_sha256(store: SequenceStore) -> str:
+    latest = store.load_latest_manuscript()
+    return latest.ir_sha256 if latest is not None else ""
+
+
+def _deterministic_tx_id(
+    sequence_id: str,
+    *,
+    action: str,
+    summary: str,
+    diff_preview: str,
+    base_ir_sha256: str,
+    payload: Mapping[str, Any],
+) -> str:
+    digest = content_sha256(
+        {
+            "sequence_id": sequence_id,
+            "action": action,
+            "summary": summary,
+            "diff_preview": diff_preview,
+            "base_ir_sha256": base_ir_sha256,
+            "payload": payload,
+        }
+    )
+    return f"tx-{digest[:16]}"
+
+
+@dataclass(frozen=True)
+class ConfirmResolution[T]:
+    """Structured outcome of resolving a pending confirmation transaction."""
+
+    status: ConfirmStatus
+    tx_id: str
+    message: str
+    action: PendingAction | None = None
+    result: T | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "tx_id": self.tx_id,
+            "message": self.message,
+            "action": self.action.to_dict() if self.action is not None else None,
+            "result": self.result,
+        }
+
+
+def stage_pending_action(
+    store: SequenceStore,
+    *,
+    action: str,
+    summary: str,
+    diff_preview: str,
+    payload: dict[str, Any],
+    created_at: str | None = None,
+) -> PendingAction:
+    """Bind a mutating preview to the current ``ManuscriptIR`` and persist it durably.
+
+    Never attaches a time-based expiry so multi-day pauses and sudden shutdowns keep
+    the preview ready until confirmed, discarded, or superseded by a newer IR revision.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError(f"payload must be a mapping, got {type(payload).__name__}")
+    base_ir = _current_ir_sha256(store)
+    tx_id = _deterministic_tx_id(
+        store.essay_id,
+        action=action,
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir,
+        payload=payload,
+    )
+    timestamp = (
+        created_at.strip() if isinstance(created_at, str) and created_at.strip() else _utc_now_iso()
+    )
+    pending = PendingAction(
+        tx_id=tx_id,
+        action=action,
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir,
+        payload=dict(payload),
+        created_at=timestamp,
+    )
+    store.save_pending_tx(pending)
+    return pending
+
+
+def _was_invalidated_by_ir_change(
+    store: SequenceStore,
+    tx_id: str,
+    current_ir: str,
+) -> bool:
+    """Detect a tx previously saved for an older IR and auto-pruned when a new IR landed."""
+    saved_base_ir: str | None = None
+    already_resolved = False
+    for event in store.list_provenance():
+        details = event.get("details")
+        if not isinstance(details, Mapping) or details.get("tx_id") != tx_id:
+            continue
+        ev_type = event.get("event_type")
+        if ev_type == "pending_tx_saved":
+            raw_base = details.get("base_ir_sha256")
+            saved_base_ir = str(raw_base) if isinstance(raw_base, str) else ""
+            already_resolved = False
+        elif ev_type in {"pending_tx_consumed", "pending_tx_discarded", "pending_tx_stale"}:
+            already_resolved = True
+    return saved_base_ir is not None and not already_resolved and saved_base_ir != current_ir
+
+
+def resolve_pending_action[T](
+    store: SequenceStore,
+    tx_id: str,
+    *,
+    decision: ConfirmDecision,
+    on_confirm: Callable[[dict[str, Any]], T],
+) -> ConfirmResolution[T]:
+    """Resolve a staged ``PendingAction`` with strict ``base_ir_sha256`` freshness checks."""
+    if decision not in ("confirm", "discard"):
+        raise ValueError(f"decision must be 'confirm' or 'discard', got {decision!r}")
+    if not isinstance(tx_id, str) or not tx_id.strip():
+        return ConfirmResolution(
+            status="missing",
+            tx_id=str(tx_id),
+            message="No preview ID was supplied. Create a fresh preview before confirming.",
+        )
+
+    cleaned_tx_id = tx_id.strip()
+    current_ir = _current_ir_sha256(store)
+    pending = store.load_pending_tx(cleaned_tx_id)
+
+    if pending is None:
+        if _was_invalidated_by_ir_change(store, cleaned_tx_id, current_ir):
+            store.append_provenance(
+                "pending_tx_stale",
+                actor="system",
+                summary=f"Refused stale preview {cleaned_tx_id} after manuscript revision changed",
+                details={"tx_id": cleaned_tx_id, "current_ir_sha256": current_ir},
+            )
+            return ConfirmResolution(
+                status="stale",
+                tx_id=cleaned_tx_id,
+                message=(
+                    "Your draft changed since this preview was created, so the old preview was "
+                    "cleared. Generate a fresh preview before saving."
+                ),
+            )
+        return ConfirmResolution(
+            status="missing",
+            tx_id=cleaned_tx_id,
+            message="That preview is no longer waiting. Generate a fresh preview to continue.",
+        )
+
+    if pending.base_ir_sha256 != current_ir:
+        store.discard_pending_tx(cleaned_tx_id)
+        store.append_provenance(
+            "pending_tx_stale",
+            actor="system",
+            summary=f"Discarded stale preview {cleaned_tx_id} ({pending.action})",
+            details={
+                "tx_id": cleaned_tx_id,
+                "action": pending.action,
+                "base_ir_sha256": pending.base_ir_sha256,
+                "current_ir_sha256": current_ir,
+            },
+        )
+        return ConfirmResolution(
+            status="stale",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=(
+                "Your draft changed since this preview was created, so the old preview was "
+                "discarded. Generate a fresh preview before saving."
+            ),
+        )
+
+    if decision == "discard":
+        store.discard_pending_tx(cleaned_tx_id)
+        return ConfirmResolution(
+            status="discarded",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=f"Discarded the preview ({pending.summary}). Nothing was changed.",
+        )
+
+    consumed = store.consume_pending_tx(cleaned_tx_id)
+    if consumed is None:
+        return ConfirmResolution(
+            status="missing",
+            tx_id=cleaned_tx_id,
+            message="That preview was already resolved. Generate a fresh preview if needed.",
+        )
+
+    unwrapped_payload = consumed.to_dict()["payload"]
+    result = on_confirm(unwrapped_payload)
+    store.append_provenance(
+        "pending_tx_applied",
+        actor="student",
+        summary=f"Applied confirmed action {consumed.tx_id} ({consumed.action})",
+        details={"tx_id": consumed.tx_id, "action": consumed.action},
+    )
+    return ConfirmResolution(
+        status="confirmed",
+        tx_id=consumed.tx_id,
+        action=consumed,
+        result=result,
+        message=f"Saved: {consumed.summary}.",
+    )
+
+
+def _extract_capabilities_mapping(
+    client_capabilities: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    if client_capabilities is None:
+        return None
+    if not isinstance(client_capabilities, Mapping):
+        return None
+    # Support 2026-07-28 per-request `_meta.capabilities` as well as 2025-11-25 top-level caps.
+    meta = client_capabilities.get("_meta")
+    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
+        return meta["capabilities"]
+    nested = client_capabilities.get("capabilities")
+    if isinstance(nested, Mapping):
+        return nested
+    return client_capabilities
+
+
+def supports_elicitation(client_capabilities: Mapping[str, Any] | None) -> bool:
+    """Return True when the host declares Form-mode MCP elicitation (2025-11-25 / 2026-07-28)."""
+    caps = _extract_capabilities_mapping(client_capabilities)
+    if caps is None:
+        return False
+    raw = caps.get("elicitation")
+    if raw is None or raw is False:
+        return False
+    if raw is True:
+        return True
+    if not isinstance(raw, Mapping):
+        return False
+
+    # Empty `{}` declares default form-mode elicitation per MCP 2025-11-25 compatibility rules.
+    if len(raw) == 0:
+        return True
+
+    if "form" in raw:
+        form_cap = raw["form"]
+        return form_cap is not None and form_cap is not False
+
+    # If only `url` mode is advertised (without `form`), Form-mode elicitation is unavailable.
+    if "url" in raw:
+        return False
+
+    return True
+
+
+def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
+    """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
+    if not isinstance(pending, PendingAction):
+        raise TypeError(f"pending must be PendingAction, got {type(pending).__name__}")
+
+    preview_excerpt = pending.diff_preview.strip()
+    if len(preview_excerpt) > 600:
+        preview_excerpt = preview_excerpt[:597].rstrip() + "..."
+    message = (
+        f"{pending.summary}\n\n{preview_excerpt}"
+        if preview_excerpt
+        else f"Confirm this update: {pending.summary}"
+    )
+
+    return {
+        "method": "elicitation/create",
+        "params": {
+            "mode": "form",
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "decision": {
+                        "type": "string",
+                        "title": "Decision",
+                        "description": "Choose whether to save this change or discard the preview.",
+                        "enum": ["confirm", "discard"],
+                        "enumNames": ["Confirm and save", "Discard preview"],
+                    },
+                    "note": {
+                        "type": "string",
+                        "title": "Optional note",
+                        "description": "Optional note or brief edit instruction.",
+                    },
+                },
+                "required": ["decision"],
+            },
+        },
+        "fallback": {
+            "tx_id": pending.tx_id,
+            "action": pending.action,
+            "summary": pending.summary,
+            "diff_preview": pending.diff_preview,
+            "base_ir_sha256": pending.base_ir_sha256,
+            "created_at": pending.created_at,
+        },
+    }
+
+
+def build_confirmation_prompt(
+    pending: PendingAction,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return an elicitation payload when supported, or a clean chat fallback otherwise."""
+    request = build_elicitation_request(pending)
+    if supports_elicitation(client_capabilities):
+        return {
+            "mode": "elicitation",
+            "elicitation": {
+                "method": request["method"],
+                "params": request["params"],
+            },
+            "pending": request["fallback"],
+        }
+    return {
+        "mode": "chat_fallback",
+        "pending": request["fallback"],
+        "message": (f"Preview ready: {pending.summary}. Confirm to save or discard to cancel."),
+    }
