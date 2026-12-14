@@ -1,0 +1,296 @@
+"""Handler for the ``essay_compile`` MCP tool."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from mcp import types
+
+from essay_writer.engine.compiler import compile_deliverables
+from essay_writer.engine.evidence_verify import load_verified_source_texts
+from essay_writer.engine.fsm import compute_phase
+from essay_writer.engine.gates import run_unified_gates
+from essay_writer.install.mac_handoff import copy_deliverable_to_mac
+from essay_writer.mcp.common import (
+    coerce_bool,
+    legacy_readonly_refusal,
+    make_result,
+    optional_str,
+    require_str,
+    store_for,
+    validate_draft_ready_for_approval,
+    version_archived_refusal,
+)
+from essay_writer.mcp.confirm_mw import (
+    build_confirmation_prompt,
+    stage_pending_action,
+    supports_elicitation,
+)
+
+
+def handle_compile(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+    compile_deliverables_fn: Callable[..., Any] = compile_deliverables,
+) -> types.CallToolResult:
+    """Handle all ``essay_compile`` actions."""
+    action = require_str(args, "action")
+    seq_id = require_str(args, "essay_id", "an essay ID")
+    refused = legacy_readonly_refusal("essay_compile", action, seq_id, args)
+    if refused is not None:
+        return refused
+    if action in {"approve_draft", "compile"}:
+        archived_refused = version_archived_refusal("essay_compile", action, seq_id, args)
+        if archived_refused is not None:
+            return archived_refused
+
+    if action == "preview":
+        ro_store = store_for(seq_id, args, read_only=True)
+        if not ro_store.exists():
+            return make_result(
+                tool="essay_compile",
+                action=action,
+                ok=False,
+                error_code="missing-sequence",
+                summary=f"No saved essay record exists yet for {seq_id}. Start drafting first.",
+                essay_id=seq_id,
+                phase="INGEST_CONTRACT",
+            )
+        manuscript = ro_store.load_latest_manuscript()
+        contract = ro_store.load_contract()
+        evidence = ro_store.load_evidence()
+        profile = ro_store.load_profile()
+        wc_ack = args.get("word_count_acknowledged")
+        effective_wc_ack = (
+            wc_ack
+            if isinstance(wc_ack, bool)
+            else (
+                ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
+                if manuscript is not None
+                else False
+            )
+        )
+        phase = compute_phase(ro_store, word_count_acknowledged=effective_wc_ack).value
+        if manuscript is None:
+            return make_result(
+                tool="essay_compile",
+                action=action,
+                ok=True,
+                summary="No drafted sections exist yet. Finish drafting before compiling to Word.",
+                essay_id=seq_id,
+                phase=phase,
+                data={
+                    "ready": False,
+                    "review_passed": False,
+                    "student_approved": False,
+                    "draft_status": "no_draft",
+                    "blockers": [],
+                },
+            )
+        loaded_evidence = load_verified_source_texts(
+            ro_store.essay_id,
+            evidence,
+            base_dir=ro_store.db_path.parent,
+        )
+        gate_report = run_unified_gates(
+            manuscript,
+            contract=contract,
+            evidence=evidence,
+            profile=profile,
+            gathered_texts=loaded_evidence.gathered_texts,
+            source_texts_by_id=loaded_evidence.texts_by_source_id,
+            disk_blockers=loaded_evidence.disk_blockers,
+            word_count_acknowledged=effective_wc_ack,
+        )
+        verdict = ro_store.load_passing_verdict_for(manuscript.ir_sha256)
+        review_passed = (
+            verdict is not None
+            and verdict.passed
+            and verdict.reviewer_seat == "reviewer"
+            and verdict.ir_sha256 == manuscript.ir_sha256
+        )
+        student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        version_archived = ro_store.is_version_archived()
+        compiled = version_archived or ro_store.is_compiled_for(manuscript.ir_sha256)
+        compiled_deliverables = (
+            ro_store.load_compiled_deliverables(manuscript.ir_sha256) if compiled else {}
+        )
+        ready = not version_archived and gate_report.passed and review_passed and student_approved
+        if version_archived:
+            draft_status = "compiled"
+            summary = (
+                f"Version {seq_id} ({gate_report.word_count} words) is finished and archived "
+                "(read-only) so your approved Word file stays protected. Start a new version "
+                "to make changes."
+            )
+        elif ready and compiled:
+            draft_status = "compiled"
+            summary = (
+                f"Your final Word essay ({gate_report.word_count} words) is already compiled "
+                "and ready to review and submit."
+            )
+        elif ready:
+            draft_status = "approved_for_compile"
+            summary = (
+                f"Your essay ({gate_report.word_count} words) passed all required checks, "
+                "independent review, and your approval. Ready to compile the final Word files."
+            )
+        elif not gate_report.passed:
+            draft_status = "draft_awaiting_review"
+            summary = (
+                f"Not ready to compile yet: {len(gate_report.blockers)} required check(s) "
+                "must be fixed first."
+            )
+        elif not review_passed:
+            draft_status = "draft_awaiting_review"
+            summary = (
+                "All automated checks passed, but independent review has not sealed the current "
+                "draft yet. Run independent review before compiling."
+            )
+        else:
+            draft_status = "draft_awaiting_student_approval"
+            summary = (
+                f"Independent review passed ({gate_report.word_count} words). "
+                "Read the draft and approve it before creating your final Word files."
+            )
+        return make_result(
+            tool="essay_compile",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "ready": ready,
+                "compiled": compiled,
+                "version_archived": version_archived,
+                "compiled_deliverables": compiled_deliverables,
+                "review_passed": review_passed,
+                "student_approved": student_approved,
+                "draft_approved_for_compile": student_approved,
+                "draft_status": draft_status,
+                "ir_sha256": manuscript.ir_sha256,
+                "word_count": gate_report.word_count,
+                "blockers": [b.to_dict() for b in gate_report.blockers],
+                "advisories": [a.to_dict() for a in gate_report.advisories],
+            },
+        )
+
+    if action == "approve_draft":
+        store = store_for(seq_id, args)
+        wc_ack = args.get("word_count_acknowledged")
+        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+        manuscript, gate_report, effective_wc_ack = validate_draft_ready_for_approval(
+            store,
+            word_count_acknowledged=wc_ack_opt,
+        )
+
+        stage_preview = (
+            coerce_bool(args.get("stage_preview"), default=False)
+            or optional_str(args, "step") == "preview"
+            or supports_elicitation(client_capabilities)
+        )
+        if stage_preview:
+            preview_lines = [
+                f"Title: {manuscript.title}",
+                f"Body words: {gate_report.word_count}",
+                f"Sections: {len(manuscript.sections)}",
+                f"Cited verified sources: {len(gate_report.cited_ids)}",
+            ]
+            pending = stage_pending_action(
+                store,
+                action="approve_draft",
+                summary=f"Approve reviewed draft of {seq_id} for final Word export",
+                diff_preview="\n".join(preview_lines),
+                payload={
+                    "kind": "approve_draft",
+                    "ir_sha256": manuscript.ir_sha256,
+                    "word_count_acknowledged": effective_wc_ack,
+                },
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return make_result(
+                tool="essay_compile",
+                action=action,
+                ok=True,
+                summary=(
+                    f"Your reviewed draft for {seq_id} ({gate_report.word_count} words) is ready for final approval. "
+                    "Confirm to unlock final Word compilation, or discard to make edits first."
+                ),
+                essay_id=seq_id,
+                phase=compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
+                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+            )
+
+        approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
+        phase = compute_phase(store, word_count_acknowledged=effective_wc_ack).value
+        return make_result(
+            tool="essay_compile",
+            action=action,
+            ok=True,
+            summary=(
+                f"Approved your reviewed draft for {seq_id} ({gate_report.word_count} words). "
+                "Ready to compile your final Word files."
+            ),
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "staged": False,
+                "ready": True,
+                "student_approved": True,
+                "draft_approved_for_compile": True,
+                "ir_sha256": approved_sha,
+            },
+        )
+
+    if action == "compile":
+        store = store_for(seq_id, args)
+        output_dir_raw = optional_str(args, "output_dir")
+        output_dir = Path(output_dir_raw) if output_dir_raw is not None else None
+        wc_ack = args.get("word_count_acknowledged")
+        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+        result = compile_deliverables_fn(
+            seq_id,
+            store=store,
+            output_dir=output_dir,
+            word_count_acknowledged=wc_ack_opt,
+        )
+        copied_docs: list[dict[str, Any]] = []
+        if coerce_bool(args.get("copy_to_documents"), default=False):
+            mac_dir_raw = optional_str(args, "documents_dir")
+            mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
+            for deliverable in (result.docx_path, result.findings_path, result.comments_path):
+                copied_docs.append(copy_deliverable_to_mac(deliverable, mac_dir=mac_dir))
+
+        summary = (
+            f"Compiled your final Word files for {seq_id}: "
+            f"{result.docx_path.name}, {result.findings_path.name}, "
+            f"{result.comments_path.name}, and {result.provenance_path.name}."
+        )
+        if copied_docs:
+            summary += " Also copied the Word deliverables to your Documents folder."
+        return make_result(
+            tool="essay_compile",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            phase="COMPILE",
+            data={
+                "deliverables": result.to_dict(),
+                "copied_to_documents": copied_docs,
+                "version_archived": True,
+            },
+        )
+
+    return make_result(
+        tool="essay_compile",
+        action=action,
+        ok=False,
+        error_code="unknown-action",
+        summary="Choose a compile action: preview, approve_draft, or compile.",
+        essay_id=seq_id,
+    )

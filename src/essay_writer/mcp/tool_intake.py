@@ -1,0 +1,585 @@
+"""Handler and brief/voice/upload helpers for the ``essay_intake`` MCP tool."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from mcp import types
+
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    CoverSpec,
+    RubricRow,
+    StylometricProfile,
+    WordBand,
+    content_sha256,
+)
+from essay_writer.domain.stylometry import (
+    compute_stylometric_profile,
+    esl_plain_profile,
+    recommended_writing_sheet_points,
+    standard_profile,
+)
+from essay_writer.engine.fsm import compute_phase
+from essay_writer.mcp.common import (
+    coerce_bool,
+    handle_roll_forward_request,
+    has_non_docx_upload_hint,
+    legacy_next_step,
+    legacy_readonly_refusal,
+    legacy_summary,
+    make_result,
+    optional_db_path,
+    optional_str,
+    parse_rubric_row,
+    refuse_symlink_chain,
+    require_str,
+    run_legacy_action,
+    store_for,
+    version_archived_refusal,
+)
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.paths import confine, unassigned_dir, work_dir, workspace_root
+from essay_writer.workspace.vnext_projects import (
+    vnext_upload_unassigned as legacy_essay_intake,
+)
+from essay_writer.workspace.voice_profile import (
+    essay_voice_profile,
+    load_stylometric_profile,
+    save_voice_profile,
+)
+
+
+def _upload_file_to_vnext_folder(
+    seq_id: str,
+    args: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
+    db_path = optional_db_path(args)
+    dest_root = db_path.parent if db_path is not None else work_dir(seq_id)
+    if dest_root.is_symlink():
+        raise OSError("The essay folder cannot be a symlink.")
+    refuse_repo_write(dest_root)
+
+    source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
+    name = optional_str(args, "name")
+    if not source_raw and not name:
+        raise ValueError("Please provide the file name or source path to add.")
+
+    src: Path
+    if source_raw:
+        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+            raise ValueError("That file path is not valid.")
+        raw_path = Path(source_raw).expanduser()
+        if raw_path.is_absolute():
+            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+                raise ValueError("File paths cannot climb out of their folder.")
+            src = raw_path
+        else:
+            loose_cand = confine(unassigned_dir(), source_raw)
+            src = (
+                loose_cand
+                if loose_cand.exists() or loose_cand.is_symlink()
+                else confine(workspace_root(), source_raw)
+            )
+    elif name is not None:
+        loose_root = unassigned_dir()
+        if loose_root.is_symlink():
+            raise OSError("The loose uploads folder cannot be a symlink.")
+        src = confine(loose_root, name)
+        refuse_symlink_chain(src, loose_root)
+    else:
+        raise ValueError("Please provide the file name or source path to add.")
+
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    if not src.is_file():
+        raise FileNotFoundError(src)
+
+    target_rel = name if name else src.name
+    dest_root.mkdir(parents=True, exist_ok=True)
+    target = confine(dest_root, target_rel)
+    refuse_symlink_chain(target, dest_root)
+    if target.name == SEQUENCE_DB_NAME:
+        raise ValueError("Cannot overwrite the internal essay database file directly.")
+    refuse_repo_write(target)
+
+    raw_bytes = src.read_bytes()
+    replace_bytes(target, raw_bytes)
+
+    store = store_for(seq_id, args)
+    if store.exists():
+        store.append_provenance(
+            "file_uploaded",
+            actor="student",
+            summary=f"Added {target.name} to {seq_id}",
+            details={
+                "filename": target.name,
+                "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
+                "size_bytes": len(raw_bytes),
+            },
+        )
+    return {
+        "filename": target.name,
+        "relative_path": target.relative_to(dest_root.resolve()).as_posix(),
+        "path": str(target),
+        "size_bytes": len(raw_bytes),
+        "sha256": file_sha256(target),
+    }
+
+
+def _list_ordinary_folder_files(folder: Path) -> list[str]:
+    """List visible student files inside a vNext essay folder (excluding sequence.db and hidden files)."""
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    found: list[str] = []
+    for item in sorted(folder.iterdir(), key=lambda p: p.name):
+        if item.is_symlink() or not item.is_file():
+            continue
+        if item.name.startswith(".") or item.name == SEQUENCE_DB_NAME:
+            continue
+        found.append(item.name)
+    return found
+
+
+def _extract_field_values_dict(
+    raw_values: Any, *, field_name: str = "field_values"
+) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if raw_values is None:
+        return out
+    if isinstance(raw_values, Mapping):
+        for raw_k, raw_v in raw_values.items():
+            if not isinstance(raw_k, str) or not raw_k.strip():
+                raise ValueError(f"{field_name} keys must be non-empty strings.")
+            if not isinstance(raw_v, str):
+                raise ValueError(f"{field_name}[{raw_k!r}] must be a string.")
+            out[raw_k.strip()] = raw_v.strip()
+        return out
+    if isinstance(raw_values, Sequence) and not isinstance(raw_values, (str, bytes)):
+        for idx, pair in enumerate(raw_values):
+            if isinstance(pair, (str, bytes)) or not isinstance(pair, Sequence) or len(pair) != 2:
+                raise ValueError(f"{field_name}[{idx}] must be a [key, value] string pair.")
+            if not isinstance(pair[0], str) or not pair[0].strip():
+                raise ValueError(f"{field_name}[{idx}][0] must be a non-empty string.")
+            if not isinstance(pair[1], str):
+                raise ValueError(f"{field_name}[{idx}][1] must be a string.")
+            out[pair[0].strip()] = pair[1].strip()
+        return out
+    raise ValueError(f"{field_name} must be an object mapping cover field names to strings.")
+
+
+def _normalize_cover_spec_dict(raw_cover_spec: Mapping[str, Any]) -> dict[str, Any]:
+    spec = dict(raw_cover_spec)
+    raw_req = spec.get("required_fields")
+    if isinstance(raw_req, Mapping):
+        req_keys: list[str] = []
+        extracted_values: dict[str, str] = {}
+        for raw_k, raw_v in raw_req.items():
+            if not isinstance(raw_k, str) or not raw_k.strip():
+                raise ValueError("cover_spec.required_fields keys must be non-empty strings.")
+            key_clean = raw_k.strip()
+            req_keys.append(key_clean)
+            if raw_v is None:
+                continue
+            if not isinstance(raw_v, str):
+                raise ValueError(
+                    f"cover_spec.required_fields[{key_clean!r}] must be a string value (or null)."
+                )
+            val_clean = raw_v.strip()
+            if val_clean:
+                extracted_values[key_clean] = val_clean
+        explicit_values = _extract_field_values_dict(
+            spec.get("field_values"), field_name="cover_spec.field_values"
+        )
+        merged_values = dict(extracted_values)
+        merged_values.update(explicit_values)
+        spec["required_fields"] = req_keys
+        spec["field_values"] = merged_values
+    elif "required_fields" not in spec:
+        spec["required_fields"] = []
+    return spec
+
+
+def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
+    raw_contract = args.get("contract")
+    if isinstance(raw_contract, Mapping):
+        normalized_contract = dict(raw_contract)
+        raw_nested_rubric = normalized_contract.get("rubric_criteria")
+        if isinstance(raw_nested_rubric, Sequence) and not isinstance(
+            raw_nested_rubric, (str, bytes)
+        ):
+            normalized_contract["rubric_criteria"] = [
+                parse_rubric_row(item).to_dict() if isinstance(item, Mapping) else item
+                for item in raw_nested_rubric
+            ]
+        raw_nested_cover = normalized_contract.get("cover_spec")
+        if isinstance(raw_nested_cover, Mapping):
+            normalized_contract["cover_spec"] = _normalize_cover_spec_dict(raw_nested_cover)
+        return AssignmentContract.from_dict(normalized_contract)
+
+    question = require_str(args, "question", "the assignment question or prompt")
+    genre = optional_str(args, "genre") or "essay"
+    min_words = int(args.get("min_words", 500))
+    max_words = int(args.get("max_words", 2500))
+    target_words = int(args.get("target_words", (min_words + max_words) // 2))
+    exclude_cites = coerce_bool(args.get("exclude_in_text_citations"), default=False)
+
+    raw_headings = args.get("required_headings") or ()
+    required_headings = tuple(
+        str(h).strip() for h in raw_headings if isinstance(h, str) and h.strip()
+    )
+
+    raw_cover_spec = args.get("cover_spec")
+    if isinstance(raw_cover_spec, Mapping):
+        normalized_cover = _normalize_cover_spec_dict(raw_cover_spec)
+        if "registration_required" not in normalized_cover and "registration_required" in args:
+            normalized_cover["registration_required"] = coerce_bool(
+                args.get("registration_required"), default=False
+            )
+        if "layout_justified" not in normalized_cover:
+            normalized_cover["layout_justified"] = coerce_bool(
+                args.get("layout_justified"), default=False
+            )
+        if "anonymous_marking" not in normalized_cover and "anonymous_marking" in args:
+            normalized_cover["anonymous_marking"] = coerce_bool(
+                args.get("anonymous_marking"), default=False
+            )
+        raw_top_values = args.get("cover_field_values") or args.get("field_values")
+        if raw_top_values is not None:
+            merged_fv = _extract_field_values_dict(
+                normalized_cover.get("field_values"), field_name="cover_spec.field_values"
+            )
+            merged_fv.update(
+                _extract_field_values_dict(raw_top_values, field_name="cover_field_values")
+            )
+            normalized_cover["field_values"] = merged_fv
+        cover_spec = CoverSpec.from_dict(normalized_cover)
+    else:
+        raw_cover = args.get("cover_fields")
+        extracted_cover_values: dict[str, str] = {}
+        if isinstance(raw_cover, Mapping):
+            coerced = _normalize_cover_spec_dict({"required_fields": raw_cover})
+            cover_fields = tuple(coerced["required_fields"])
+            extracted_cover_values = dict(coerced.get("field_values") or {})
+        else:
+            raw_cover_seq = raw_cover or ()
+            cover_fields = tuple(
+                str(f).strip() for f in raw_cover_seq if isinstance(f, str) and f.strip()
+            )
+
+        raw_cover_values = args.get("cover_field_values") or args.get("field_values")
+        if raw_cover_values is not None:
+            extracted_cover_values.update(
+                _extract_field_values_dict(raw_cover_values, field_name="cover_field_values")
+            )
+        cover_field_values = tuple(sorted(extracted_cover_values.items()))
+        cover_spec = CoverSpec(
+            required_fields=cover_fields,
+            registration_required=coerce_bool(args.get("registration_required"), default=False),
+            layout_justified=coerce_bool(args.get("layout_justified"), default=False),
+            anonymous_marking=coerce_bool(args.get("anonymous_marking"), default=False),
+            field_values=cover_field_values,
+        )
+
+    raw_rubric = args.get("rubric_criteria") or ()
+    rubric_rows: list[RubricRow] = []
+    if isinstance(raw_rubric, Sequence) and not isinstance(raw_rubric, (str, bytes)):
+        for item in raw_rubric:
+            if isinstance(item, Mapping):
+                rubric_rows.append(parse_rubric_row(item))
+
+    brief_sha = optional_str(args, "brief_sha256") or content_sha256(
+        {"question": question, "genre": genre}
+    )
+    raw_gather_floor = args.get("gather_floor")
+    gather_floor = (
+        int(raw_gather_floor)
+        if isinstance(raw_gather_floor, int)
+        and not isinstance(raw_gather_floor, bool)
+        and raw_gather_floor >= 1
+        else 8
+    )
+
+    return AssignmentContract(
+        brief_sha256=brief_sha,
+        rubric_sha256=optional_str(args, "rubric_sha256"),
+        genre=genre,  # type: ignore[arg-type]
+        question=question,
+        word_band=WordBand(
+            min_words=min_words,
+            max_words=max_words,
+            target_words=target_words,
+            exclude_in_text_citations=exclude_cites,
+        ),
+        cover_spec=cover_spec,
+        required_headings=required_headings,
+        rubric_criteria=tuple(rubric_rows),
+        gather_floor=gather_floor,
+    )
+
+
+def handle_intake(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+    essay_voice_profile_fn: Callable[..., Mapping[str, Any]] = essay_voice_profile,
+    legacy_essay_intake_fn: Callable[..., Mapping[str, Any]] = legacy_essay_intake,
+) -> types.CallToolResult:
+    """Handle all ``essay_intake`` actions."""
+    action = require_str(args, "action")
+    essay_id = optional_str(args, "essay_id")
+    refused = legacy_readonly_refusal("essay_intake", action, essay_id, args)
+    if refused is not None:
+        return refused
+    is_roll_forward_upload = action == "upload_file" and coerce_bool(
+        args.get("rollForward"), default=False
+    )
+    if action in {"save_contract", "voice_profile_save", "voice_profile_clear"} or (
+        action == "upload_file" and not is_roll_forward_upload
+    ):
+        archived_refused = version_archived_refusal("essay_intake", action, essay_id, args)
+        if archived_refused is not None:
+            return archived_refused
+
+    if action == "read_brief":
+        seq_id = require_str(args, "essay_id", "an essay ID")
+        files_res = essay_originals(essay_id=seq_id, action="list")
+        store = store_for(seq_id, args, read_only=True)
+        folder_files = _list_ordinary_folder_files(store.db_path.parent)
+        saved_contract = store.load_contract() if store.exists() else None
+        phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
+        if saved_contract is not None:
+            summary = (
+                f"Found your saved assignment summary for {seq_id} "
+                f"({saved_contract.word_band.target_words} target words)."
+            )
+        else:
+            raw_files = files_res.get("files") if isinstance(files_res, Mapping) else None
+            legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
+            file_count = legacy_count + len(folder_files)
+            summary = (
+                f"Checked uploaded materials for {seq_id} ({file_count} file(s) found). "
+                "Save your assignment details when ready."
+            )
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "files": files_res,
+                "folder_files": folder_files,
+                "contract": saved_contract.to_dict() if saved_contract is not None else None,
+            },
+        )
+
+    if action == "save_contract":
+        seq_id = require_str(args, "essay_id", "an essay ID")
+        contract = _build_contract_from_args(args)
+        store = store_for(seq_id, args)
+        digest = store.save_contract(
+            contract,
+            actor="student",
+            summary=f"Confirmed {contract.genre} assignment contract",
+        )
+        phase = compute_phase(store).value
+        points = recommended_writing_sheet_points(contract.word_band.target_words)
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=True,
+            summary=(
+                f"Saved your {contract.genre} assignment details for {seq_id} "
+                f"({contract.word_band.min_words}-{contract.word_band.max_words} words). "
+                f"When we reach drafting, a quick {points}-point writing sheet will anchor your voice."
+            ),
+            essay_id=seq_id,
+            phase=phase,
+            data={
+                "contract": contract.to_dict(),
+                "contract_sha256": digest,
+                "recommended_sheet_points": points,
+            },
+        )
+
+    if action == "voice_profile_read":
+        legacy_res = essay_voice_profile_fn(action="read")
+        seq_profile = None
+        if essay_id:
+            ro_store = store_for(essay_id, args, read_only=True)
+            if ro_store.exists():
+                seq_profile = ro_store.load_profile()
+        global_profile = load_stylometric_profile()
+        active_profile = seq_profile or global_profile
+        mode_label = active_profile.mode.replace("_", " ")
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=True,
+            summary=f"Your active writing voice profile is set to {mode_label}.",
+            essay_id=essay_id,
+            data={
+                "voice_profile": legacy_res,
+                "stylometric_profile": active_profile.to_dict(),
+            },
+        )
+
+    if action == "voice_profile_save":
+        raw_profile = args.get("profile")
+        sample_text = optional_str(args, "sample_text")
+        preset = optional_str(args, "preset")
+        mode = optional_str(args, "mode")
+
+        profile: StylometricProfile
+        if isinstance(raw_profile, Mapping):
+            profile = StylometricProfile.from_dict(raw_profile)
+        elif sample_text:
+            profile = compute_stylometric_profile([sample_text], mode="student_samples")
+        elif preset == "esl_plain" or mode == "esl_plain":
+            profile = esl_plain_profile()
+        else:
+            profile = standard_profile()
+
+        legacy_saved: dict[str, Any] | None = None
+        if coerce_bool(args.get("save_global"), default=True):
+            if sample_text:
+                legacy_saved = save_voice_profile(mode="sample", excerpts=[sample_text])
+            else:
+                legacy_saved = save_voice_profile(
+                    mode="preset",
+                    preset="esl_plain" if profile.mode == "esl_plain" else "standard",
+                )
+
+        if essay_id:
+            store = store_for(essay_id, args)
+            store.save_profile(profile, actor="student")
+
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=True,
+            summary="Saved your writing voice baseline so the draft stays natural and consistent.",
+            essay_id=essay_id,
+            data={
+                "stylometric_profile": profile.to_dict(),
+                "global_voice_profile": legacy_saved,
+            },
+        )
+
+    if action == "voice_profile_clear":
+        res = run_legacy_action(
+            lambda step, fp: essay_voice_profile_fn(
+                action="clear",
+                step=step,
+                previewFingerprint=fp,
+            ),
+            requested_step=optional_str(args, "step"),
+            preview_fingerprint=optional_str(args, "previewFingerprint"),
+        )
+        ok = res.get("ok") is True
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=ok,
+            summary=legacy_summary(
+                res,
+                "Cleared your saved writing voice profile.",
+                "Could not clear the writing voice profile.",
+            ),
+            next_step=legacy_next_step(res, "Check your voice profile and try clearing again."),
+            essay_id=essay_id,
+            data={"result": res},
+        )
+
+    if action == "upload_file":
+        if is_roll_forward_upload:
+            archived_db_refused = version_archived_refusal(
+                "essay_intake",
+                action,
+                essay_id,
+                args,
+                check_essay_id=False,
+            )
+            if archived_db_refused is not None:
+                return archived_db_refused
+            if has_non_docx_upload_hint(args):
+                archived_target_refused = version_archived_refusal(
+                    "essay_intake",
+                    action,
+                    essay_id,
+                    args,
+                )
+                if archived_target_refused is not None:
+                    return archived_target_refused
+                raise ValueError(
+                    "Only an edited Word (.docx) file can be used with rollForward=True. "
+                    "Upload a .docx file to start a new version."
+                )
+            return handle_roll_forward_request(
+                "essay_intake",
+                action,
+                args,
+                client_capabilities=client_capabilities,
+                require_docx=True,
+                require_module=False,
+            )
+        if essay_id:
+            uploaded = _upload_file_to_vnext_folder(essay_id, args)
+            ro_store = store_for(essay_id, args, read_only=True)
+            phase = compute_phase(ro_store).value if ro_store.exists() else "INGEST_CONTRACT"
+            return make_result(
+                tool="essay_intake",
+                action=action,
+                ok=True,
+                summary=f"Added {uploaded['filename']} to {essay_id}.",
+                essay_id=essay_id,
+                phase=phase,
+                data={"uploaded": uploaded},
+            )
+        name = require_str(args, "name", "the file name to add")
+        module = optional_str(args, "module")
+        create_flag = coerce_bool(args.get("create"), default=False)
+        roll_forward = coerce_bool(args.get("rollForward"), default=False)
+        reading = optional_str(args, "reading")
+        res = run_legacy_action(
+            lambda step, _fp: legacy_essay_intake_fn(
+                name=name,
+                step=step,
+                module=module,
+                create=create_flag,
+                rollForward=roll_forward,
+                reading=reading,
+            ),
+            requested_step=optional_str(args, "step"),
+        )
+        ok = res.get("ok") is True
+        return make_result(
+            tool="essay_intake",
+            action=action,
+            ok=ok,
+            summary=legacy_summary(res, f"Added file {name}.", f"Could not add {name}."),
+            next_step=legacy_next_step(
+                res, f"Check that {name} is attached or in your uploads folder, then try again."
+            ),
+            essay_id=optional_str(res, "essay_id") or essay_id,
+            data={"result": res},
+        )
+
+    return make_result(
+        tool="essay_intake",
+        action=action,
+        ok=False,
+        error_code="unknown-action",
+        summary=(
+            "Choose an intake action: read_brief, save_contract, voice_profile_read, "
+            "voice_profile_save, voice_profile_clear, or upload_file."
+        ),
+    )
