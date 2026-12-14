@@ -76,6 +76,48 @@ def _decline(code: str, reason: str, *, next: str) -> dict[str, Any]:
     )
 
 
+def _chain_has_symlink(path: Path, root: Path) -> bool:
+    """True when root, any component from root to path, or path itself is a symlink or escapes root."""
+    if root.is_symlink() or path.is_symlink():
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    if ".." in rel.parts:
+        return True
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _owned_tree(path: Path, root: Path) -> Path | None:
+    """Return resolved path strictly inside root with zero symlink components, or None."""
+    if _chain_has_symlink(path, root):
+        return None
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return None
+    if not rel.parts or not path.exists():
+        return None
+    resolved = path.resolve()
+    base = root.resolve()
+    if resolved == base or not resolved.is_relative_to(base):
+        return None
+    return resolved
+
+
+def _remove_owned_tree(path: Path, root: Path) -> None:
+    """Delete a directory tree only when strictly confined inside root with zero symlinks."""
+    target = _owned_tree(path, root)
+    if target is not None and target.is_dir():
+        shutil.rmtree(target)
+
+
 def sequence_id(module: str, number: int) -> str:
     return f"{module}-{number}"
 
@@ -409,9 +451,33 @@ def vnext_project_delete(
 
     workspace_scope = chosen_where in {WHERE_GROKBOT, WHERE_BOTH}
     local_scope = chosen_where in {WHERE_LOCAL, WHERE_BOTH}
+    ws_root = workspace_root()
+    kb_root = kb1_root()
 
     if workspace_scope:
-        for folder in (essay_dir(module), uploads_dir(module), kb1_module_dir(module)):
+        mod_dir = essay_dir(module)
+        up_dir = uploads_dir(module)
+        kb_mod_dir = kb1_module_dir(module)
+        if (
+            _chain_has_symlink(mod_dir, ws_root)
+            or _chain_has_symlink(up_dir, ws_root)
+            or _chain_has_symlink(kb_mod_dir, kb_root)
+        ):
+            return _decline(
+                "delete",
+                "Cannot delete through a symbolic link in the essay workspace.",
+                next="Remove or replace the symbolic link before deleting.",
+            )
+        if seq_num is not None and (
+            _chain_has_symlink(sequence_dir(module, seq_num), ws_root)
+            or _chain_has_symlink(kb1_sequence_dir(module, seq_num), kb_root)
+        ):
+            return _decline(
+                "delete",
+                "Cannot delete through a symbolic link in the essay workspace.",
+                next="Remove or replace the symbolic link before deleting.",
+            )
+        for folder in (mod_dir, up_dir, kb_mod_dir):
             blocked = guard_write_door(folder)
             if blocked:
                 return blocked
@@ -481,7 +547,7 @@ def vnext_project_delete(
     removed_local: list[str] = []
     if local_scope:
         for path in resolved_local:
-            if path.is_symlink():
+            if any(candidate.is_symlink() for candidate in (path, *path.parents)):
                 return _decline(
                     "local-paths",
                     "Symbolic links cannot be removed.",
@@ -495,28 +561,24 @@ def vnext_project_delete(
 
     if workspace_scope:
         if seq_num is not None:
-            seq_folder = sequence_dir(module, seq_num)
-            if seq_folder.is_dir() and not seq_folder.is_symlink():
-                shutil.rmtree(seq_folder)
-            kb1_seq = kb1_sequence_dir(module, seq_num)
-            if kb1_seq.is_dir() and not kb1_seq.is_symlink():
-                shutil.rmtree(kb1_seq)
+            _remove_owned_tree(sequence_dir(module, seq_num), ws_root)
+            _remove_owned_tree(kb1_sequence_dir(module, seq_num), kb_root)
             remaining = sequence_numbers(module)
             saved = read_last_saved(module)
             if saved == seq_num:
-                if remaining:
-                    write_last_saved(module, remaining[-1])
-                else:
-                    last_path = last_saved_path(module)
-                    if last_path.is_file() and not last_path.is_symlink():
+                last_path = last_saved_path(module)
+                if not _chain_has_symlink(last_path, ws_root):
+                    if remaining:
+                        write_last_saved(module, remaining[-1])
+                    elif last_path.is_file():
                         last_path.unlink()
             rec = mac_deliverables_record(sequence_id(module, seq_num))
-            if rec.is_file() and not rec.is_symlink():
+            if not _chain_has_symlink(rec, ws_root) and rec.is_file():
                 rec.unlink()
         else:
-            for folder in (essay_dir(module), uploads_dir(module), kb1_module_dir(module)):
-                if folder.is_dir() and not folder.is_symlink():
-                    shutil.rmtree(folder)
+            _remove_owned_tree(essay_dir(module), ws_root)
+            _remove_owned_tree(uploads_dir(module), ws_root)
+            _remove_owned_tree(kb1_module_dir(module), kb_root)
         body["deleted"] = True
 
     body["wrote"] = True
@@ -562,7 +624,14 @@ def vnext_sequence_clone(
     chosen_step = (step or PREVIEW).strip().casefold()
     if chosen_step not in {PREVIEW, SAVE}:
         return _decline("step", "Step must be preview or save.", next="Preview first, then save.")
+    ws_root = workspace_root()
     mod_dir = essay_dir(module)
+    if _chain_has_symlink(mod_dir, ws_root) or _chain_has_symlink(mod_dir / "versions", ws_root):
+        return _decline(
+            "version",
+            "Cannot clone through a symbolic link in the essay workspace.",
+            next="Remove or replace the symbolic link before cloning.",
+        )
     blocked = guard_write_door(mod_dir)
     if blocked:
         return blocked
@@ -626,11 +695,22 @@ def vnext_sequence_clone(
     src_dir = sequence_dir(module, parent_num)
     dst_dir = sequence_dir(module, child_num)
     staging = dst_dir.with_name(f".{child_num}.partial")
+    last_path = last_saved_path(module)
+    if (
+        _chain_has_symlink(src_dir, ws_root)
+        or _chain_has_symlink(dst_dir, ws_root)
+        or _chain_has_symlink(staging, ws_root)
+        or _chain_has_symlink(last_path, ws_root)
+    ):
+        return _decline(
+            "version",
+            "Cannot clone through a symbolic link in the essay workspace.",
+            next="Remove or replace the symbolic link before cloning.",
+        )
     if dst_dir.exists():
         return _decline("version", f"{child_id} already exists.", next="Preview cloning again.")
     try:
-        if staging.exists():
-            shutil.rmtree(staging)
+        _remove_owned_tree(staging, ws_root)
         _copy_tree_no_legacy(src_dir, staging)
         rewrite_sequence_tree(
             staging,
@@ -641,8 +721,7 @@ def vnext_sequence_clone(
         )
         os.replace(staging, dst_dir)
     except OSError:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+        _remove_owned_tree(staging, ws_root)
         return _decline(
             "version",
             f"Could not finish cloning {parent_id} into {child_id}.",
@@ -694,7 +773,21 @@ def vnext_upload_unassigned(
         return _decline("essay-id", err, next="Give a valid module code and try again.")
     if is_archived(mod):
         return _decline("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
+    ws_root = workspace_root()
     src_root = unassigned_dir()
+    if _chain_has_symlink(src_root, ws_root):
+        return _decline(
+            "intake",
+            "Unassigned uploads folder cannot be or sit inside a symbolic link.",
+            next="Replace the symbolic link with a regular folder and try again.",
+        )
+    raw_source = src_root / cleaned_name
+    if _chain_has_symlink(raw_source, src_root):
+        return _decline(
+            "intake",
+            "Symbolic links in the unassigned uploads folder cannot be filed.",
+            next="Place a regular file in your uploads folder and try again.",
+        )
     try:
         source = confine(src_root, cleaned_name)
     except ValueError:
@@ -706,6 +799,17 @@ def vnext_upload_unassigned(
             next=f"Place {cleaned_name} in your uploads folder or pass file_path with essay_id.",
         )
     dest_dir = uploads_dir(mod)
+    dest = dest_dir / cleaned_name
+    if (
+        _chain_has_symlink(essay_dir(mod), ws_root)
+        or _chain_has_symlink(dest_dir, ws_root)
+        or _chain_has_symlink(dest, ws_root)
+    ):
+        return _decline(
+            "intake",
+            "Destination folder cannot be or sit inside a symbolic link.",
+            next="Check your uploads folder and try again.",
+        )
     blocked = guard_write_door(dest_dir)
     if blocked:
         return blocked
@@ -726,9 +830,6 @@ def vnext_upload_unassigned(
                 "next": f"Ready to file {cleaned_name} under {mod}.",
             }
         )
-    dest = dest_dir / cleaned_name
-    if dest.is_symlink():
-        return _decline("intake", "Destination cannot be a symbolic link.", next="Check uploads.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     replace_bytes(dest, source.read_bytes())
     source.unlink(missing_ok=True)

@@ -62,8 +62,11 @@ from essay_writer.workspace.paths import (
     essay_dir,
     is_archived,
     sequence_dir,
+    unassigned_dir,
+    uploads_dir,
     work_dir,
 )
+from essay_writer.workspace.vnext_projects import vnext_sequence_clone
 
 
 def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -854,3 +857,139 @@ def test_legacy_readonly_symlink_safety_never_trusts_or_writes_through_symlinks(
     assert outside_draft_file.read_bytes() == outside_draft_payload
     assert outside_stage_file.read_bytes() == outside_stage_payload
     assert outside_drafts_marker.read_bytes() == b"untouched\n"
+
+
+def test_vnext_delete_refuses_symlinked_module_and_versions_ancestors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleting a sequence or module refuses when Essay-writer/<module> or versions/ is a
+    symlink pointing outside the workspace, leaving outside sentinel files untouched."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Case 1: Symlinked module directory Essay-writer/URB9101 -> outside_mod
+    outside_mod = tmp_path / "outside-mod-delete"
+    outside_v1 = outside_mod / "versions" / "1"
+    outside_v1.mkdir(parents=True, exist_ok=True)
+    SequenceStore("URB9101-1", db_path=outside_v1 / SEQUENCE_DB_NAME).initialize()
+    sentinel_1 = outside_v1 / "sentinel.txt"
+    sentinel_1.write_bytes(b"keep-outside-module\n")
+
+    mod_link = essay_dir("URB9101")
+    mod_link.parent.mkdir(parents=True, exist_ok=True)
+    mod_link.symlink_to(outside_mod)
+
+    res_seq_del = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9101",
+            "version": "1",
+            "where": "grokbot",
+            "step": "save",
+        },
+    )
+    assert res_seq_del.is_error is True
+    assert res_seq_del.structured_content is not None
+    assert res_seq_del.structured_content["ok"] is False
+    assert sentinel_1.read_bytes() == b"keep-outside-module\n"
+    assert (outside_v1 / SEQUENCE_DB_NAME).is_file()
+
+    res_mod_del = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9101",
+            "where": "grokbot",
+            "step": "save",
+        },
+    )
+    assert res_mod_del.is_error is True
+    assert res_mod_del.structured_content is not None
+    assert res_mod_del.structured_content["ok"] is False
+    assert sentinel_1.read_bytes() == b"keep-outside-module\n"
+    assert (outside_v1 / SEQUENCE_DB_NAME).is_file()
+
+    # Case 2: Symlinked versions/ directory Essay-writer/URB9102/versions -> outside_versions
+    outside_versions = tmp_path / "outside-versions-delete"
+    outside_v1_b = outside_versions / "1"
+    outside_v1_b.mkdir(parents=True, exist_ok=True)
+    SequenceStore("URB9102-1", db_path=outside_v1_b / SEQUENCE_DB_NAME).initialize()
+    sentinel_2 = outside_v1_b / "sentinel.txt"
+    sentinel_2.write_bytes(b"keep-outside-versions\n")
+
+    mod_2 = essay_dir("URB9102")
+    mod_2.mkdir(parents=True, exist_ok=True)
+    (mod_2 / "versions").symlink_to(outside_versions)
+
+    res_ver_del = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9102",
+            "version": "1",
+            "where": "grokbot",
+            "step": "save",
+        },
+    )
+    assert res_ver_del.is_error is True
+    assert res_ver_del.structured_content is not None
+    assert res_ver_del.structured_content["ok"] is False
+    assert sentinel_2.read_bytes() == b"keep-outside-versions\n"
+    assert (outside_v1_b / SEQUENCE_DB_NAME).is_file()
+
+
+def test_vnext_upload_unassigned_refuses_symlinked_loose_dir_without_copy_or_unlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When loose/ (unassigned_dir) is a symlink pointing outside the workspace,
+    essay_intake(action='upload_file') refuses, writes nothing, and leaves the outside file intact."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    outside_loose = tmp_path / "outside-loose"
+    outside_loose.mkdir(parents=True, exist_ok=True)
+    secret_file = outside_loose / "secret-note.txt"
+    secret_payload = b"outside-secret-do-not-copy-or-unlink\n"
+    secret_file.write_bytes(secret_payload)
+
+    loose_path = unassigned_dir()
+    loose_path.parent.mkdir(parents=True, exist_ok=True)
+    loose_path.symlink_to(outside_loose)
+
+    res = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "name": "secret-note.txt",
+            "module": "URB9100",
+            "create": True,
+            "step": "save",
+        },
+    )
+    assert res.is_error is True
+    assert res.structured_content is not None
+    assert res.structured_content["ok"] is False
+    assert secret_file.is_file()
+    assert secret_file.read_bytes() == secret_payload
+    assert not (uploads_dir("URB9100") / "secret-note.txt").exists()
+
+
+def test_vnext_sequence_clone_refuses_symlinked_module_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """vnext_sequence_clone refuses when Essay-writer/<module> (or versions/) is a symlink
+    pointing outside the workspace, creating neither versions/2 nor last-saved.json outside."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    outside_mod = tmp_path / "outside-mod-clone"
+    outside_v1 = outside_mod / "versions" / "1"
+    outside_v1.mkdir(parents=True, exist_ok=True)
+    SequenceStore("URB9103-1", db_path=outside_v1 / SEQUENCE_DB_NAME).initialize()
+
+    mod_link = essay_dir("URB9103")
+    mod_link.parent.mkdir(parents=True, exist_ok=True)
+    mod_link.symlink_to(outside_mod)
+
+    res = vnext_sequence_clone("URB9103", step="save")
+    assert res["ok"] is False
+    assert not (outside_mod / "versions" / "2").exists()
+    assert not (outside_mod / "last-saved.json").exists()
