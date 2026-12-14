@@ -870,3 +870,73 @@ def test_word_finalize_save_and_review_sync_to_sequence_db(
     assert len(verdict.rubric_rows) == 1
     assert verdict.rubric_rows[0].criterion == "Critical analysis"
     assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
+
+
+def test_unified_gates_table_shape_references_heading_and_empty_locked_heading() -> None:
+    """Explicitly exercise the 3 gate branches: table shape mismatch, References heading, locked empty heading."""
+    bad_table = VisualBlock(
+        visual_id="tbl-bad",
+        kind="table",
+        label="Table 1. Commuter mode share [@S1]",
+        label_citations=(CitationAnchor(source_id="S1", raw_marker="[@S1]"),),
+        headers=("Mode", "Share", "Change"),
+        rows=(("Bus", "42%", "+4%"),),
+    )
+    # Bypass __post_init__ invariant to exercise the defensive gate table-shape branch directly.
+    object.__setattr__(bad_table, "rows", (("Bus", "42%"),))
+    empty_table = VisualBlock(
+        visual_id="tbl-empty",
+        kind="table",
+        label="Table 2. Empty table",
+        headers=(),
+        rows=(),
+    )
+    sec_locked_empty = SectionIR(
+        section_id="sec-locked",
+        heading="   ",
+        heading_locked_by_outline=True,
+        paragraphs=(
+            (
+                SentenceUnit(
+                    sentence_id="sec-locked.p1.s1",
+                    text="Urban rail upgrades improved peak capacity [@S1, p. 12].",
+                    origin="assistant",
+                    locked_citations=(
+                        CitationAnchor(source_id="S1", page="12", raw_marker="[@S1, p. 12]"),
+                    ),
+                ),
+            ),
+        ),
+        visuals=(bad_table, empty_table),
+    )
+    sec_refs = SectionIR(
+        section_id="sec-refs",
+        heading="References",
+        heading_locked_by_outline=False,
+        paragraphs=(
+            (
+                SentenceUnit(
+                    sentence_id="sec-refs.p1.s1",
+                    text="Writer typed reference heading test [@S1, p. 12].",
+                    origin="assistant",
+                    locked_citations=(
+                        CitationAnchor(source_id="S1", page="12", raw_marker="[@S1, p. 12]"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    ms = ManuscriptIR(
+        sequence_id="URB7010-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="c" * 64,
+        title="Transit Capacity Analysis",
+        sections=(sec_locked_empty, sec_refs),
+    )
+    report = run_unified_gates(ms, evidence=_sample_evidence())
+    assert report.passed is False
+    codes = [f.code for f in report.blockers]
+    assert codes.count("contract-invalid-visual-grid") == 2
+    assert "citation-references-heading" in codes
+    assert "contract-locked-heading-empty" in codes

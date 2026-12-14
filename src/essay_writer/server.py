@@ -30,6 +30,12 @@ from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.operator_event import debug_tail
 from essay_writer.diagnostics.pack_backup import essay_pack_restore
 from essay_writer.install.setup import essay_setup, setup_prompt
+from essay_writer.mcp.server_vnext import (
+    build_vnext_reviewer_server,
+    build_vnext_writer_server,
+    run_vnext_reviewer_stdio,
+    run_vnext_writer_stdio,
+)
 from essay_writer.prompt_loader import raw, render_tokens, text
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -263,6 +269,16 @@ def build_server() -> MCPServer:
     return server
 
 
+def build_vnext_server() -> Any:
+    """Build the vNext 6-tool stateless writer MCP server."""
+    return build_vnext_writer_server()
+
+
+def build_vnext_review_server() -> Any:
+    """Build the vNext 1-tool physically isolated reviewer MCP server."""
+    return build_vnext_reviewer_server()
+
+
 def build_review_server() -> MCPServer:
     """Reviewer seat. The writer server does not mount essay_review."""
 
@@ -374,6 +390,12 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
+    if args == ["--vnext"]:
+        run_vnext_writer_stdio()
+        return
+    if args in (["--vnext", "--reviewer"], ["--reviewer", "--vnext"]):
+        run_vnext_reviewer_stdio()
+        return
     if args == ["--reviewer"]:
         build_review_server().run(transport="stdio")
         return
@@ -454,7 +476,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(
             "usage: essay-writer [--health | --check-update | --update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
-            "--reviewer | --stage-launch STAGE | "
+            "--reviewer | --vnext [--reviewer] | --stage-launch STAGE | "
             "--read-photo PATH | --set-keys [--key openalex|unpaywall|consensus] | "
             "--clear-key openalex|unpaywall|consensus | "
             "--test-keys [--key openalex|unpaywall|consensus] | "

@@ -954,6 +954,52 @@ class SequenceStore:
                 (key, value),
             )
 
+    def acknowledge_word_count(
+        self,
+        ir_sha256: str | None = None,
+        *,
+        actor: str = "student",
+    ) -> str:
+        """Persist explicit word-count acknowledgement bound to a manuscript ``ir_sha256``.
+
+        Survives sudden shutdowns and multi-day pauses for the acknowledged revision and
+        automatically requires re-checking if a newer manuscript revision is saved.
+        """
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            if latest is None:
+                raise ValueError(
+                    "Cannot acknowledge word count before a manuscript draft is saved."
+                )
+            target_sha = latest.ir_sha256
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                ("word_count_acknowledged_ir_sha256", target_sha),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="word_count_acknowledged",
+                actor=actor,
+                summary="Student acknowledged current draft word count",
+                details={"ir_sha256": target_sha},
+                created_at=now,
+            )
+        return target_sha
+
+    def is_word_count_acknowledged(self, ir_sha256: str | None = None) -> bool:
+        """Return True when the given (or latest) manuscript revision has persisted acknowledgement."""
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            if latest is None:
+                return False
+            target_sha = latest.ir_sha256
+        stored = self.get_meta("word_count_acknowledged_ir_sha256")
+        return bool(stored and stored == target_sha)
+
     def export_debug_snapshot(self) -> dict[str, Any]:
         """Return a pure JSON-serializable snapshot of all tables (unscrubbed; callers scrub)."""
         with self._read_conn() as conn:

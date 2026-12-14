@@ -59,6 +59,8 @@ _ABBREVIATIONS: Final[frozenset[str]] = frozenset(
         "feb",
         "mar",
         "apr",
+        "jun",
+        "jul",
         "aug",
         "sep",
         "sept",
