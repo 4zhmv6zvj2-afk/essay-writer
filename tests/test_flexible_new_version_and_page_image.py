@@ -788,8 +788,8 @@ def test_mcp_schema_and_antigravity_skill_updates(workspace):
     assert ver_save["current"] == "9"
     assert load_pointer(str(ver_save["version_id"]))["current"] == "9"
 
-    # Antigravity skill rules cover all four new instructions without forbidden wording.
-    rules = render_plugin_rules()
+    # Legacy Antigravity skill rules cover all four instructions without forbidden wording.
+    rules = render_plugin_rules(vnext=False)
     lowered = rules.casefold()
     assert "pack" not in lowered
     assert "extracted_text" in rules

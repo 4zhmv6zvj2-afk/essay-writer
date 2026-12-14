@@ -173,8 +173,8 @@ def test_non_workspace_test_isolates_home_and_path_home(tmp_path: Path, monkeypa
 
 
 def test_antigravity_rules_and_docs_match_stage6_flash_batching_and_scope() -> None:
-    rules = render_plugin_rules()
-    skill = render_plugin_skill()
+    rules = render_plugin_rules(vnext=False)
+    skill = render_plugin_skill(vnext=False)
 
     for text in (rules, skill):
         lowered = text.casefold()
@@ -212,8 +212,8 @@ def test_antigravity_rules_and_docs_match_stage6_flash_batching_and_scope() -> N
 
 
 def test_antigravity_orchestration_parity_across_skill_setup_and_architecture() -> None:
-    rules = render_plugin_rules()
-    skill = render_plugin_skill()
+    rules = render_plugin_rules(vnext=False)
+    skill = render_plugin_skill(vnext=False)
     setup_doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
     arch_doc = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
 

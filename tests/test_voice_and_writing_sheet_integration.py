@@ -601,13 +601,21 @@ def test_prompts_carry_scannable_chat_voice_ceiling_minimal_edit_and_no_banned_t
     review_rules = stage_settings("eqr")["rules"]
     assert "second-language" in review_rules.casefold()
 
-    antigravity_rules = render_plugin_rules()
+    antigravity_rules = render_plugin_rules(vnext=False)
     assert "essay_voice_profile" in antigravity_rules
     assert "essay_writing_sheet" in antigravity_rules
     assert "Drop 1–2 past essays (.docx) to match my writing level" in antigravity_rules
     assert "Use Plain & Direct (ESL-friendly) preset" in antigravity_rules
     assert "Create a 1-page Writing Sheet in Word" in antigravity_rules
     assert "Microsoft Word Dictate" in antigravity_rules
+
+    vnext_antigravity_rules = render_plugin_rules()
+    assert 'essay_intake(action="voice_profile_save")' in vnext_antigravity_rules
+    assert 'essay_draft(action="writing_sheet_create")' in vnext_antigravity_rules
+    assert "Drop 1–2 past essays (.docx) to match my writing level" in vnext_antigravity_rules
+    assert "Use Plain & Direct (ESL-friendly) preset" in vnext_antigravity_rules
+    assert "Micro Writing Sheet in Word" in vnext_antigravity_rules
+    assert "Microsoft Word Dictate" in vnext_antigravity_rules
 
     all_text = "\n".join(
         [
@@ -616,6 +624,7 @@ def test_prompts_carry_scannable_chat_voice_ceiling_minimal_edit_and_no_banned_t
             stage8_rules,
             review_rules,
             antigravity_rules,
+            vnext_antigravity_rules,
         ]
     ).casefold()
     for banned in BANNED_TOOLS:

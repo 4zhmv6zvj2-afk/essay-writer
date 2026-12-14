@@ -526,9 +526,13 @@ def test_handoff_mounted_on_writer_only_and_documented(tmp_path, monkeypatch):
     assert reply["ok"] is True
     assert reply["wrote"] is False
 
-    rules = render_plugin_rules()
+    rules = render_plugin_rules(vnext=False)
     assert "essay_handoff" in rules
     assert "invent-forbid" not in rules.casefold()
+
+    vnext_rules = render_plugin_rules()
+    assert 'essay_project(action="export"|"import")' in vnext_rules
+    assert "invent-forbid" not in vnext_rules.casefold()
 
     guide = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
     assert "essay_handoff" in guide
