@@ -1400,19 +1400,56 @@ def test_async_elicitation_handles_symlinked_pending_dir_without_uncaught_oserro
 
     anyio.run(_run)
 
-    # 4. Synchronous confirm_action on a regular SQLite pending_tx (writing_sheet_skip) also
-    #    keeps working cleanly while .pending-rollforward is symlinked!
-    staged_skip = _writer_ok(
-        "essay_draft",
-        {"action": "writing_sheet_skip", "essay_id": v2_id, "stage_preview": True},
+    # 4. Synchronous confirm_action on a regular SQLite pending_tx (approve_plan) also
+    #    keeps working cleanly while .pending-rollforward is symlinked, genuinely flipping
+    #    plan_approved from False -> True!
+    assert SequenceStore.open_readonly(v2_id).is_plan_approved() is True
+    _writer_ok(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": v2_id,
+            "thesis_or_purpose": (
+                "Cordon pricing works fairly when paired with bus lanes and clear shift-worker exemptions."
+            ),
+            "nodes": [
+                {
+                    "claim_id": "C1",
+                    "section_id": "sec-intro",
+                    "claim_text": "Cordon charges and bus lanes cut peak congestion.",
+                    "rhetorical_move": "argument",
+                    "evidence_refs": [
+                        {"source_id": "S1", "page": "4"},
+                        {"source_id": "S2", "page": "12"},
+                    ],
+                },
+                {
+                    "claim_id": "C2",
+                    "section_id": "sec-equity",
+                    "claim_text": "Exemptions and bus funding protect lower-income commuters.",
+                    "rhetorical_move": "synthesis",
+                    "evidence_refs": [
+                        {"source_id": "S3", "page": "205"},
+                        {"source_id": "S2", "page": "13"},
+                    ],
+                },
+            ],
+        },
     )
-    skip_tx = str(staged_skip["data"]["tx_id"])
-    confirmed_skip = _writer_ok(
-        "essay_draft",
-        {"action": "confirm_action", "essay_id": v2_id, "tx_id": skip_tx},
+    assert SequenceStore.open_readonly(v2_id).is_plan_approved() is False
+    staged_plan = _writer_ok(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": v2_id, "stage_preview": True},
     )
-    assert confirmed_skip["ok"] is True
-    assert SequenceStore.open_readonly(v2_id).get_writing_sheet_status() == "skipped"
+    plan_tx = str(staged_plan["data"]["tx_id"])
+    assert SequenceStore.open_readonly(v2_id).is_plan_approved() is False
+    confirmed_plan = _writer_ok(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v2_id, "tx_id": plan_tx},
+    )
+    assert confirmed_plan["ok"] is True
+    assert confirmed_plan["data"]["resolution"]["result"]["plan_approved"] is True
+    assert SequenceStore.open_readonly(v2_id).is_plan_approved() is True
     assert list(outside_dir.iterdir()) == []
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 

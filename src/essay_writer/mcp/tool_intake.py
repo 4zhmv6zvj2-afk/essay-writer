@@ -40,6 +40,7 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
+from essay_writer.research.min_sources import rate_for_words
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
@@ -303,7 +304,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         if isinstance(raw_gather_floor, int)
         and not isinstance(raw_gather_floor, bool)
         and raw_gather_floor >= 1
-        else 8
+        else rate_for_words(target_words)
     )
 
     return AssignmentContract(

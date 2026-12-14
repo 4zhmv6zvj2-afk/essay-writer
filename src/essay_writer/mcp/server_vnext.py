@@ -447,9 +447,11 @@ async def _maybe_resolve_with_elicitation(
         error_code=None if ok else f"tx-{resolution.status}",
         summary=resolution.message,
         essay_id=essay_id,
-        phase=compute_phase(store, word_count_acknowledged=wc_ack_opt).value
-        if store.exists()
-        else None,
+        phase=(
+            compute_phase(store, word_count_acknowledged=wc_ack_opt).value
+            if store.db_path.parent.exists() and store.exists()
+            else None
+        ),
         data=res_data,
     )
 

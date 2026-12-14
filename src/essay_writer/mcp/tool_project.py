@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from mcp import types
@@ -41,6 +42,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     archive_module_direct,
+    canonical_version_number,
     normalize_version_target,
     unarchive_module_direct,
 )
@@ -61,6 +63,8 @@ def _discover_projects(
 
     want_archived = view == "unarchive"
     projects: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    seen_realpaths: set[Path] = set()
     for mod_dir in sorted(essay_root.iterdir(), key=lambda p: p.name):
         if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
             continue
@@ -70,19 +74,23 @@ def _discover_projects(
         if view != "all" and archived != want_archived:
             continue
 
+        found_versions = False
         versions_dir = mod_dir / "versions"
         if versions_dir.is_dir() and not versions_dir.is_symlink():
-            numbered = [
-                child
-                for child in versions_dir.iterdir()
-                if not child.is_symlink()
-                and child.is_dir()
-                and child.name.isdigit()
-                and int(child.name) >= 1
-            ]
-            numbered.sort(key=lambda p: int(p.name))
-            for child in numbered:
-                seq_id = f"{mod_dir.name}-{int(child.name)}"
+            numbered: list[tuple[int, Path]] = []
+            for child in versions_dir.iterdir():
+                if child.is_symlink() or not child.is_dir():
+                    continue
+                ver_num = canonical_version_number(child.name)
+                if ver_num is None:
+                    continue
+                numbered.append((ver_num, child))
+            numbered.sort(key=lambda item: (item[0], item[1].name))
+            for ver_num, child in numbered:
+                seq_id = f"{mod_dir.name}-{ver_num}"
+                resolved_child = child.resolve()
+                if seq_id in seen_ids or resolved_child in seen_realpaths:
+                    continue
                 db_file = child / SEQUENCE_DB_NAME
                 if db_file.is_file() and not db_file.is_symlink():
                     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
@@ -114,6 +122,9 @@ def _discover_projects(
                     if compiled_deliverables:
                         entry["compiled_deliverables"] = compiled_deliverables
                     projects.append(entry)
+                    seen_ids.add(seq_id)
+                    seen_realpaths.add(resolved_child)
+                    found_versions = True
                 elif is_legacy_readonly_folder(child):
                     projects.append(
                         {
@@ -126,19 +137,26 @@ def _discover_projects(
                             "title": "",
                         }
                     )
+                    seen_ids.add(seq_id)
+                    seen_realpaths.add(resolved_child)
+                    found_versions = True
 
-        if is_legacy_readonly_folder(mod_dir):
-            projects.append(
-                {
-                    "essay_id": mod_dir.name,
-                    "module": mod_dir.name,
-                    "format": "previous_version_readonly",
-                    "status_label": "Previous version (read-only)",
-                    "read_only": True,
-                    "phase": None,
-                    "title": "",
-                }
-            )
+        if not found_versions and is_legacy_readonly_folder(mod_dir):
+            resolved_mod = mod_dir.resolve()
+            if mod_dir.name not in seen_ids and resolved_mod not in seen_realpaths:
+                projects.append(
+                    {
+                        "essay_id": mod_dir.name,
+                        "module": mod_dir.name,
+                        "format": "previous_version_readonly",
+                        "status_label": "Previous version (read-only)",
+                        "read_only": True,
+                        "phase": None,
+                        "title": "",
+                    }
+                )
+                seen_ids.add(mod_dir.name)
+                seen_realpaths.add(resolved_mod)
 
     return projects
 

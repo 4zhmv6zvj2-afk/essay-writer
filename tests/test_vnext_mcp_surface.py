@@ -636,7 +636,8 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
     )
     sc_compile = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_compile"), res_compile)
     assert sc_compile["ok"] is True
-    assert sc_compile["phase"] == "COMPILE"
+    assert sc_compile["phase"] == "COMPLETE"
+    assert sc_compile["data"]["version_archived"] is True
     _assert_plain_english(res_compile)
 
     deliverables = sc_compile["data"]["deliverables"]

@@ -223,6 +223,14 @@ def resolve_pending_action[T](
 
     unwrapped_payload = pending.to_dict()["payload"]
     result = on_confirm(unwrapped_payload)
+    if not store.db_path.parent.exists() or not store.db_path.exists():
+        return ConfirmResolution(
+            status="confirmed",
+            tx_id=pending.tx_id,
+            action=pending,
+            result=result,
+            message=f"Confirmed: {pending.summary}.",
+        )
     consumed = store.consume_pending_tx(cleaned_tx_id)
     resolved_action = consumed if consumed is not None else pending
     store.append_provenance(

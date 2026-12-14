@@ -1551,10 +1551,22 @@ def _compact_question_slot(slot: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
-def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[str, Any]:
+def _build_floor_card(
+    question: str,
+    essay_id: str,
+    reply: Any = None,
+    *,
+    target_words: int | None = None,
+    gather_floor: int | None = None,
+) -> dict[str, Any]:
     """Search each stored question, then further pages until the floor is met."""
 
-    floor = assignment_floor(essay_id)
+    floor_kwargs: dict[str, int] = {}
+    if target_words is not None:
+        floor_kwargs["target_words"] = target_words
+    if gather_floor is not None:
+        floor_kwargs["gather_floor"] = gather_floor
+    floor = assignment_floor(essay_id, **floor_kwargs)
     searches = _min_sources.accept_smaller_questions(question, reply)
     if not searches:
         searches = [question]
@@ -1844,6 +1856,8 @@ def essay_dig(
     *,
     question: str | None = None,
     vnext_sequence: bool = False,
+    target_words: int | None = None,
+    gather_floor: int | None = None,
 ) -> dict[str, Any]:
     """Preview the local search results. Save writes the results that were shown.
 
@@ -1905,7 +1919,12 @@ def essay_dig(
             reply = None
         else:
             reply = list(parsed_smaller.questions)
-        card = _build_floor_card(resolved_question, essay_id, reply)
+        card_kwargs: dict[str, int] = {}
+        if target_words is not None:
+            card_kwargs["target_words"] = target_words
+        if gather_floor is not None:
+            card_kwargs["gather_floor"] = gather_floor
+        card = _build_floor_card(resolved_question, essay_id, reply, **card_kwargs)
         card["query"] = query
         body = _dig_reply(essay_id, query, step, card)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
