@@ -1561,11 +1561,12 @@ def _build_floor_card(
 ) -> dict[str, Any]:
     """Search each stored question, then further pages until the floor is met."""
 
-    floor = assignment_floor(
-        essay_id,
-        target_words=target_words,
-        gather_floor=gather_floor,
-    )
+    floor_kwargs: dict[str, int] = {}
+    if target_words is not None:
+        floor_kwargs["target_words"] = target_words
+    if gather_floor is not None:
+        floor_kwargs["gather_floor"] = gather_floor
+    floor = assignment_floor(essay_id, **floor_kwargs)
     searches = _min_sources.accept_smaller_questions(question, reply)
     if not searches:
         searches = [question]
@@ -1918,13 +1919,12 @@ def essay_dig(
             reply = None
         else:
             reply = list(parsed_smaller.questions)
-        card = _build_floor_card(
-            resolved_question,
-            essay_id,
-            reply,
-            target_words=target_words,
-            gather_floor=gather_floor,
-        )
+        card_kwargs: dict[str, int] = {}
+        if target_words is not None:
+            card_kwargs["target_words"] = target_words
+        if gather_floor is not None:
+            card_kwargs["gather_floor"] = gather_floor
+        card = _build_floor_card(resolved_question, essay_id, reply, **card_kwargs)
         card["query"] = query
         body = _dig_reply(essay_id, query, step, card)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
