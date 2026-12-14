@@ -942,6 +942,7 @@ def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_o
         )
     )
     store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
     commit_res = commit_section(
         store,
         "sec-1",
@@ -1130,12 +1131,7 @@ def test_vnext_delegated_actions_and_edge_branches(
         is True
     )
 
-    # essay_draft: writing_sheet_create, markdown writing_sheet_import, stage+discard, unknown action
-    monkeypatch.setattr(
-        server_vnext,
-        "essay_writing_sheet",
-        lambda **_kw: {"ok": True, "next": "Writing sheet preview."},
-    )
+    # essay_draft: direct writing_sheet_create, markdown writing_sheet_import, stage+discard, unknown action
     assert (
         dispatch_writer_tool(
             "essay_draft",
@@ -1188,20 +1184,21 @@ def test_vnext_delegated_actions_and_edge_branches(
         is True
     )
 
-    # essay_system: setup, backups restore/invalid, update invalid, unknown action, unknown tool
+    # essay_system: setup, native backups create/restore/invalid, update invalid, unknown action, unknown tool
     monkeypatch.setattr(
         server_vnext, "essay_setup", lambda **_kw: {"ok": True, "next": "Setup ok."}
     )
     assert dispatch_writer_tool("essay_system", {"action": "setup"}).is_error is False
-    monkeypatch.setattr(
-        server_vnext,
-        "essay_pack_restore",
-        lambda **_kw: {"ok": True, "next": "Restore preview."},
+    res_bkp = dispatch_writer_tool(
+        "essay_system", {"action": "backups", "essay_id": seq_id, "mode": "create"}
     )
+    assert res_bkp.is_error is False
+    assert res_bkp.structured_content is not None
+    snap_id = res_bkp.structured_content["data"]["snapshot_id"]
     assert (
         dispatch_writer_tool(
             "essay_system",
-            {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": "snap-1"},
+            {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": snap_id},
         ).is_error
         is False
     )

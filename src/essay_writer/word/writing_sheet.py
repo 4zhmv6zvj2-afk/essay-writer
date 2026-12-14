@@ -22,19 +22,17 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from essay_writer.domain.ir import ManuscriptIR, StudentSeedNote, StylometricProfile
+from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import (
     classify_student_seed,
     recommended_writing_sheet_points,
 )
-from essay_writer.engine.fsm import apply_micro_writing_sheet
 from essay_writer.install.first_run_mac import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
 )
 from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
-from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -71,7 +69,6 @@ from essay_writer.workspace.durable import (
     refuse_repo_write,
     replace_bytes,
     replace_text,
-    repo_save_refused,
 )
 from essay_writer.workspace.paths import (
     relative,
@@ -82,7 +79,6 @@ from essay_writer.workspace.paths import (
 )
 from essay_writer.workspace.voice_profile import (
     PRESETS,
-    load_saved_stylometric_profile,
     load_voice_profile,
 )
 
@@ -1254,30 +1250,110 @@ def _writing_sheet_create(
     return speak(body)
 
 
-def _sync_writing_sheet_to_sequence_db(
+def create_writing_sheet_docx(
     essay_id: str,
-    seed_notes: Sequence[StudentSeedNote],
-) -> tuple[StylometricProfile, ManuscriptIR] | None:
-    """Persist imported StudentSeedNotes and blended Voice Anchor into sequence.db."""
-    if not seed_notes:
-        return None
-    try:
-        folder = work_dir(essay_id)
-    except ValueError:
-        return None
-    if folder.is_symlink() or not folder.is_dir() or repo_save_refused(folder):
-        return None
-    try:
-        baseline = load_saved_stylometric_profile()
-        store = SequenceStore(essay_id)
-        return apply_micro_writing_sheet(
-            store,
-            seed_notes,
-            baseline_profile=baseline,
-            actor="student",
+    *,
+    title: str,
+    sections: Sequence[Mapping[str, Any]],
+    word_target: str | int | None = None,
+    voice_hint: str | None = None,
+    dest_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Build and write ``writing-sheet.docx`` directly into the essay folder without legacy tracking files."""
+    if not isinstance(title, str) or not _clean_text(title):
+        raise ValueError("Please provide a title for the writing sheet.")
+    if isinstance(word_target, bool) or (
+        word_target is not None and not isinstance(word_target, (str, int))
+    ):
+        raise ValueError("Send word_target as text or a positive word count.")
+    if voice_hint is not None and not isinstance(voice_hint, str):
+        raise ValueError("Send voice_hint as plain text.")
+    normalized_sections = _normalize_sections(sections)
+    folder = Path(dest_dir) if dest_dir is not None else work_dir(essay_id)
+    if folder.is_symlink():
+        raise OSError("The essay folder cannot be a symlink.")
+    destination = folder / WRITING_SHEET_NAME
+    if destination.is_symlink():
+        raise OSError("The writing sheet destination cannot be a symlink.")
+    refuse_repo_write(destination)
+    clean_title = document_title(_clean_text(title), fallback="Writing sheet")
+    clean_target = _format_word_target(word_target) or None
+    rec_points = recommended_point_count(word_target)
+    effective_hint = (
+        _clean_text(voice_hint)
+        if isinstance(voice_hint, str) and _clean_text(voice_hint)
+        else _default_voice_hint()
+    )
+    backups: list[Path] = []
+    if dest_dir is None:
+        backups = _backup_existing_writing_sheets(essay_id, include_mac=True)
+        written = write_writing_sheet(
+            essay_id,
+            title=clean_title,
+            sections=normalized_sections,
+            word_target=clean_target,
+            voice_hint=effective_hint,
+            backup_existing=False,
         )
-    except (OSError, ValueError, TypeError, RepoSaveRefused, RuntimeError):
-        return None
+        mac_copy = copy_deliverable_to_mac(written)
+    else:
+        document = _build_writing_sheet_document(
+            title=clean_title,
+            sections=normalized_sections,
+            word_target=clean_target,
+            voice_hint=effective_hint,
+        )
+        save_docx(destination, document)
+        written = destination
+        mac_copy = {"copied": False}
+    return {
+        "ok": True,
+        "essay_id": essay_id,
+        "title": clean_title,
+        "section_count": len(normalized_sections),
+        "headings": [sec["heading"] for sec in normalized_sections],
+        "word_target": clean_target,
+        "voice_hint": effective_hint,
+        "filename": WRITING_SHEET_NAME,
+        "path": relative(written),
+        "file_path": str(written),
+        "mac_copy": mac_copy,
+        "backed_up": bool(backups),
+        "backup_paths": [relative(item) for item in backups],
+        "recommended_points": rec_points,
+    }
+
+
+def read_writing_sheet_docx(
+    essay_id: str,
+    *,
+    source_path: str | None = None,
+    base_dir: Path | None = None,
+) -> tuple[Path, dict[str, Any], tuple[StudentSeedNote, ...]]:
+    """Read student notes from ``writing-sheet.docx`` directly without writing legacy files."""
+    chosen: Path | None = None
+    if base_dir is not None and source_path is None:
+        candidate = Path(base_dir) / WRITING_SHEET_NAME
+        if candidate.is_symlink():
+            raise OSError("The writing sheet file cannot be a symlink.")
+        if not candidate.is_file():
+            raise FileNotFoundError(candidate)
+        chosen = candidate
+    else:
+        resolved, failure = _resolve_import_source(essay_id, source_path)
+        if failure is not None or resolved is None:
+            reason = str((failure or {}).get("reason") or "Could not find writing-sheet.docx.")
+            if "symlink" in reason.casefold() or "symbolic link" in reason.casefold():
+                raise OSError(reason)
+            if "not" in reason.casefold() and "found" in reason.casefold():
+                raise FileNotFoundError(reason)
+            raise ValueError(reason)
+        chosen = resolved
+
+    raw_bytes = read_docx_bytes_bounded(chosen)
+    extracted = extract_writing_sheet(raw_bytes)
+    seed_notes = extract_student_seed_notes(extracted)
+    return chosen, extracted, seed_notes
 
 
 def _writing_sheet_import(
@@ -1424,7 +1500,6 @@ def _writing_sheet_import(
         )
 
     seed_notes = extract_student_seed_notes(extracted)
-    _sync_writing_sheet_to_sequence_db(essay_id, seed_notes)
     consume_draft(essay_id, WRITING_SHEET_TOOL, payload)
     return speak(
         {

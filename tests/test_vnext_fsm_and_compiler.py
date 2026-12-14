@@ -503,6 +503,7 @@ def test_sudden_shutdown_and_multiday_resume_with_surviving_pending_tx(
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
     store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
     commit_section(
         store,
         "sec-intro",
@@ -601,6 +602,7 @@ def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
     store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
 
     commit_section(
         store,
@@ -665,6 +667,8 @@ def test_reviewer_enforces_false_when_hard_blockers_exist(
     store.save_contract(_sample_contract(min_words=100))
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
 
     # Unknown source @S99 + word count far below minimum (100 words).
     commit_section(
@@ -716,6 +720,8 @@ def test_stale_pending_tx_refused_when_manuscript_changes(
     store.save_contract(_sample_contract(min_words=10))
     store.save_evidence(_sample_evidence())
     store.save_claim_graph(_sample_claim_graph())
+    store.approve_plan(actor="student")
+    store.set_writing_sheet_status("skipped", actor="student")
 
     # Case A: staged before any manuscript exists (base_ir_sha256 == ""), then rev 1 lands.
     pre_tx = stage_pending_action(
