@@ -1841,6 +1841,9 @@ def essay_dig(
     step: str | None = None,
     previewFingerprint: str | None = None,
     smallerQuestions: list[str] | None = None,
+    *,
+    question: str | None = None,
+    vnext_sequence: bool = False,
 ) -> dict[str, Any]:
     """Preview the local search results. Save writes the results that were shown.
 
@@ -1865,9 +1868,11 @@ def essay_dig(
     if blocked:
         return blocked
 
-    question = confirmed_question(essay_id)
+    resolved_question = confirmed_question(essay_id)
+    if not resolved_question and isinstance(question, str) and question.strip():
+        resolved_question = question.strip()
     caller = query.strip() if isinstance(query, str) else ""
-    if question:
+    if resolved_question:
         query = caller
     elif not caller:
         return refuse(
@@ -1876,7 +1881,7 @@ def essay_dig(
             next="Give a search query describing what you want to find, then try again.",
         )
     else:
-        missing = parse_confirmed_question(question, required=True)
+        missing = parse_confirmed_question(resolved_question, required=True)
         reason = missing.reason if isinstance(missing, ContractRefusal) else ASK_QUESTION
         return refuse(
             "search",
@@ -1888,7 +1893,7 @@ def essay_dig(
     payload = {"essay_id": essay_id, "query": query}
     fingerprint = _dig_fingerprint(query)
     if step == PREVIEW:
-        parsed_smaller = parse_smaller_questions(smallerQuestions, question)
+        parsed_smaller = parse_smaller_questions(smallerQuestions, resolved_question)
         if isinstance(parsed_smaller, ContractRefusal):
             note(
                 "smaller-questions",
@@ -1900,7 +1905,7 @@ def essay_dig(
             reply = None
         else:
             reply = list(parsed_smaller.questions)
-        card = _build_floor_card(question, essay_id, reply)
+        card = _build_floor_card(resolved_question, essay_id, reply)
         card["query"] = query
         body = _dig_reply(essay_id, query, step, card)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
@@ -1946,17 +1951,18 @@ def essay_dig(
         return body
     candidates = _open_candidates(card)
 
-    # The card keeps every hit. A missing question or plan sends the student
-    # back and leaves the download set empty. Otherwise downloads use the shortlist.
-    held = _papers_to_download.download_hold(essay_id, candidates)
-    if held is not None:
-        body["download_ready"] = False
-        body["return_to"] = held["return_to"]
-        body["download_set"] = []
-        body["next"] = held["next"]
-        candidates = []
-    else:
-        candidates = _papers_to_download.rows_for_download(essay_id, candidates, candidates)
+    if not vnext_sequence:
+        # The card keeps every hit. A missing question or plan sends the student
+        # back and leaves the download set empty. Otherwise downloads use the shortlist.
+        held = _papers_to_download.download_hold(essay_id, candidates)
+        if held is not None:
+            body["download_ready"] = False
+            body["return_to"] = held["return_to"]
+            body["download_set"] = []
+            body["next"] = held["next"]
+            candidates = []
+        else:
+            candidates = _papers_to_download.rows_for_download(essay_id, candidates, candidates)
     if candidates:
         downloads = run_downloads(essay_id, candidates)
         reply_downloads = dict(downloads)

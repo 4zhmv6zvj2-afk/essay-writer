@@ -60,6 +60,7 @@ from essay_writer.domain.stylometry import (
 from essay_writer.engine.compiler import CompileError, compile_deliverables
 from essay_writer.engine.evidence_verify import (
     check_downloaded_pdfs,
+    inspect_downloaded_source,
     load_verified_source_texts,
     verify_and_open_evidence,
 )
@@ -383,6 +384,21 @@ def _base_output_schema(extra_properties: Mapping[str, Any] | None = None) -> di
     }
 
 
+def _strip_legacy_fingerprint_keys(value: Any) -> Any:
+    """Recursively remove legacy ``previewFingerprint`` keys from serialized tool payloads."""
+    if isinstance(value, Mapping):
+        return {
+            str(k): _strip_legacy_fingerprint_keys(v)
+            for k, v in value.items()
+            if str(k) != "previewFingerprint"
+        }
+    if isinstance(value, list):
+        return [_strip_legacy_fingerprint_keys(item) for item in value]
+    if isinstance(value, tuple):
+        return [_strip_legacy_fingerprint_keys(item) for item in value]
+    return value
+
+
 def _make_result(
     *,
     tool: str,
@@ -433,9 +449,19 @@ def _make_result(
     if extra:
         for key, value in extra.items():
             structured[key] = value
+    sanitized_structured = _strip_legacy_fingerprint_keys(structured)
+    payload_json = json.dumps(
+        sanitized_structured,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=display_text)],
-        structured_content=structured,
+        content=[
+            types.TextContent(type="text", text=display_text),
+            types.TextContent(type="text", text=payload_json),
+        ],
+        structured_content=sanitized_structured,
         is_error=not ok,
     )
 
@@ -1251,10 +1277,31 @@ def _handle_project(
 # ---------------------------------------------------------------------------
 
 
+def _parse_rubric_row(item: Mapping[str, Any]) -> RubricRow:
+    normalized = dict(item)
+    if "weight_percent" not in normalized and "weight" in normalized:
+        normalized["weight_percent"] = normalized["weight"]
+    if "top_band_description" not in normalized:
+        if "description" in normalized:
+            normalized["top_band_description"] = normalized["description"]
+        elif "details" in normalized:
+            normalized["top_band_description"] = normalized["details"]
+    return RubricRow.from_dict(normalized)
+
+
 def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_contract = args.get("contract")
     if isinstance(raw_contract, Mapping):
-        return AssignmentContract.from_dict(raw_contract)
+        normalized_contract = dict(raw_contract)
+        raw_nested_rubric = normalized_contract.get("rubric_criteria")
+        if isinstance(raw_nested_rubric, Sequence) and not isinstance(
+            raw_nested_rubric, (str, bytes)
+        ):
+            normalized_contract["rubric_criteria"] = [
+                _parse_rubric_row(item).to_dict() if isinstance(item, Mapping) else item
+                for item in raw_nested_rubric
+            ]
+        return AssignmentContract.from_dict(normalized_contract)
 
     question = _require_str(args, "question", "the assignment question or prompt")
     genre = _optional_str(args, "genre") or "essay"
@@ -1287,7 +1334,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     if isinstance(raw_rubric, Sequence) and not isinstance(raw_rubric, (str, bytes)):
         for item in raw_rubric:
             if isinstance(item, Mapping):
-                rubric_rows.append(RubricRow.from_dict(item))
+                rubric_rows.append(_parse_rubric_row(item))
 
     brief_sha = _optional_str(args, "brief_sha256") or content_sha256(
         {"question": question, "genre": genre}
@@ -1597,6 +1644,14 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
     return ClaimGraph(thesis_or_purpose=thesis, nodes=tuple(nodes))
 
 
+def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
+    ro_store = _store_for(seq_id, args, read_only=True)
+    contract = ro_store.load_contract() if ro_store.exists() else None
+    if contract is not None and contract.question.strip():
+        return contract.question.strip()
+    return None
+
+
 def _handle_research(
     args: Mapping[str, Any],
     *,
@@ -1612,6 +1667,9 @@ def _handle_research(
         query = _require_str(args, "query", "a search query")
         smaller = args.get("smallerQuestions")
         smaller_arg = smaller if isinstance(smaller, list) else None
+        effective_question = (
+            _optional_str(args, "question") or _default_contract_question(seq_id, args) or query
+        )
         res = _run_legacy_action(
             lambda step, fp: essay_dig(
                 essay_id=seq_id,
@@ -1619,6 +1677,8 @@ def _handle_research(
                 step=step,
                 previewFingerprint=fp,
                 smallerQuestions=smaller_arg,
+                question=effective_question,
+                vnext_sequence=True,
             ),
             requested_step=_optional_str(args, "step"),
             preview_fingerprint=_optional_str(args, "previewFingerprint"),
@@ -1639,10 +1699,18 @@ def _handle_research(
         )
 
     if action == "download_remaining":
+        raw_candidates = args.get("candidate_papers")
+        extra_candidates = (
+            [item for item in raw_candidates if isinstance(item, Mapping)]
+            if isinstance(raw_candidates, Sequence) and not isinstance(raw_candidates, (str, bytes))
+            else None
+        )
         res = _run_legacy_action(
             lambda step, _fp: essay_download_leftovers(
                 essay_id=seq_id,
                 step=step,
+                vnext_sequence=True,
+                extra_candidates=extra_candidates,
             ),
             requested_step=_optional_str(args, "step"),
         )
@@ -1664,7 +1732,7 @@ def _handle_research(
         )
 
     if action == "summarize":
-        topic = _optional_str(args, "topic")
+        topic = _optional_str(args, "topic") or _default_contract_question(seq_id, args)
         sources_arg = args.get("sources") if isinstance(args.get("sources"), list) else None
         claims_arg = args.get("claims") if isinstance(args.get("claims"), list) else None
         res = _run_legacy_action(
@@ -1695,7 +1763,7 @@ def _handle_research(
         )
 
     if action == "critical_review":
-        topic = _optional_str(args, "topic")
+        topic = _optional_str(args, "topic") or _default_contract_question(seq_id, args)
         sources_arg = args.get("sources") if isinstance(args.get("sources"), list) else None
         claims_arg = args.get("claims") if isinstance(args.get("claims"), list) else None
         reviews_arg = args.get("reviews") if isinstance(args.get("reviews"), list) else None
@@ -1751,6 +1819,54 @@ def _handle_research(
             essay_id=seq_id,
             phase=phase,
             data=pdf_status,
+        )
+
+    if action == "open_source":
+        locator = _require_str(args, "locator", "a downloaded file path inside the essay folder")
+        raw_offset = args.get("offset", 0)
+        if isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
+            raise ValueError("offset must be a non-negative integer.")
+        raw_max_chars = args.get("max_chars", 12000)
+        if (
+            isinstance(raw_max_chars, bool)
+            or not isinstance(raw_max_chars, int)
+            or raw_max_chars <= 0
+        ):
+            raise ValueError("max_chars must be a positive integer.")
+        opened = inspect_downloaded_source(
+            seq_id,
+            locator,
+            base_dir=None,
+            offset=raw_offset,
+            max_chars=raw_max_chars,
+        )
+        ro_store = SequenceStore.open_readonly(seq_id)
+        phase = compute_phase(ro_store).value if ro_store.exists() else None
+        pages = opened["printed_pages"]
+        page_info = (
+            f" ({len(pages)} printed page(s): {', '.join(pages[:6])}"
+            + ("..." if len(pages) > 6 else "")
+            + ")"
+            if pages
+            else ""
+        )
+        trunc_note = (
+            " (showing a slice; pass a higher offset to read further)"
+            if opened["truncated"]
+            else ""
+        )
+        summary = (
+            f"Opened {opened['locator']}{page_info} — {opened['total_chars']} character(s) "
+            f"of readable text{trunc_note}."
+        )
+        return _make_result(
+            tool="essay_research",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            phase=phase,
+            data=opened,
         )
 
     if action == "save_evidence":
@@ -1812,11 +1928,23 @@ def _handle_research(
         store = _store_for(seq_id, args)
         contract = store.load_contract()
         loaded_graph = store.load_claim_graph()
-        if contract is None or loaded_graph is None:
+        if contract is None and loaded_graph is None:
             raise WorkflowGateError(
                 "plan-approval-required",
                 "Save both your assignment summary and section argument plan before approving the plan.",
                 next_step="Save the assignment brief summary and section argument plan first, then approve.",
+            )
+        if contract is None:
+            raise WorkflowGateError(
+                "plan-approval-required",
+                "Save your assignment summary before approving the plan.",
+                next_step="Save the assignment brief summary first, then approve.",
+            )
+        if loaded_graph is None:
+            raise WorkflowGateError(
+                "plan-approval-required",
+                "Save your section argument plan before approving the plan.",
+                next_step="Save the section argument plan first, then approve.",
             )
 
         stage_preview = (
@@ -1903,8 +2031,8 @@ def _handle_research(
         ok=False,
         error_code="unknown-action",
         summary=(
-            "Choose a research action: search, download_remaining, check_pdfs, summarize, "
-            "critical_review, save_evidence, save_claim_graph, approve_plan, or lint_claim_graph."
+            "Choose a research action: search, download_remaining, check_pdfs, open_source, "
+            "summarize, critical_review, save_evidence, save_claim_graph, approve_plan, or lint_claim_graph."
         ),
         essay_id=seq_id,
     )
@@ -1915,32 +2043,135 @@ def _handle_research(
 # ---------------------------------------------------------------------------
 
 
-def _parse_seed_notes_from_args(args: Mapping[str, Any]) -> tuple[StudentSeedNote, ...]:
+def _slugify_section_heading(heading: str, fallback: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", heading.strip().casefold()).strip("-")
+    return slug or fallback
+
+
+def _append_seed_note(
+    parsed: list[StudentSeedNote],
+    *,
+    sec_id: str,
+    text: str,
+    note_id: str | None = None,
+) -> None:
+    cleaned = text.strip()
+    if not cleaned:
+        return
+    kind = classify_student_seed(cleaned)
+    anchors = extract_citation_anchors(cleaned)
+    cids = tuple(dict.fromkeys(a.source_id for a in anchors))
+    seq_num = len(parsed) + 1
+    parsed.append(
+        StudentSeedNote(
+            note_id=note_id or f"{sec_id}.note-{seq_num}",
+            section_id=sec_id,
+            kind=kind,
+            raw_text=cleaned,
+            citation_ids=cids,
+        )
+    )
+
+
+def _normalize_heading_key(text: str) -> str:
+    cleaned = re.sub(r"^(?:sec|section)[-_ ]+", "", text.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.casefold())
+    return " ".join(cleaned.split())
+
+
+def _heading_to_section_id_map(store: SequenceStore | None) -> dict[str, str]:
+    if store is None or not store.exists():
+        return {}
+    contract = store.load_contract()
+    claim_graph = store.load_claim_graph()
+    manuscript = store.load_latest_manuscript()
+    mapping: dict[str, str] = {}
+
+    planned_ids = (
+        tuple(dict.fromkeys(node.section_id for node in claim_graph.nodes))
+        if claim_graph is not None
+        else ()
+    )
+    req_headings = contract.required_headings if contract is not None else ()
+    for idx, sid in enumerate(planned_ids):
+        sid_key = _normalize_heading_key(sid)
+        if sid_key:
+            mapping.setdefault(sid_key, sid)
+        matched_heading: str | None = None
+        for req in req_headings:
+            if _normalize_heading_key(req) == sid_key:
+                matched_heading = req
+                break
+        if matched_heading is None and idx < len(req_headings):
+            matched_heading = req_headings[idx]
+        if matched_heading:
+            h_key = _normalize_heading_key(matched_heading)
+            if h_key:
+                mapping[h_key] = sid
+
+    if manuscript is not None:
+        for sec in manuscript.sections:
+            sec_key = _normalize_heading_key(sec.heading)
+            if sec_key:
+                mapping[sec_key] = sec.section_id
+            sid_key = _normalize_heading_key(sec.section_id)
+            if sid_key:
+                mapping.setdefault(sid_key, sec.section_id)
+
+    return mapping
+
+
+def _parse_seed_notes_from_args(
+    args: Mapping[str, Any],
+    *,
+    store: SequenceStore | None = None,
+) -> tuple[StudentSeedNote, ...]:
     raw_notes = args.get("seed_notes")
     if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes)):
+        heading_map = _heading_to_section_id_map(store)
         parsed: list[StudentSeedNote] = []
         for idx, item in enumerate(raw_notes, start=1):
+            if isinstance(item, str):
+                _append_seed_note(parsed, sec_id=f"sec-{idx}", text=item)
+                continue
             if not isinstance(item, Mapping):
                 continue
             if {"note_id", "section_id", "kind", "raw_text"} <= set(item.keys()):
                 parsed.append(StudentSeedNote.from_dict(item))
+                continue
+
+            raw_sec = item.get("section_id")
+            raw_heading = item.get("heading")
+            if isinstance(raw_sec, str) and raw_sec.strip():
+                sec_id = raw_sec.strip()
+            elif isinstance(raw_heading, str) and raw_heading.strip():
+                resolved_sid = heading_map.get(_normalize_heading_key(raw_heading))
+                sec_id = resolved_sid or _slugify_section_heading(raw_heading, f"sec-{idx}")
             else:
-                text = str(item.get("raw_text") or item.get("text") or "").strip()
-                if not text:
-                    continue
-                sec_id = str(item.get("section_id") or f"sec-{idx}").strip()
-                kind = classify_student_seed(text)
-                anchors = extract_citation_anchors(text)
-                cids = tuple(dict.fromkeys(a.source_id for a in anchors))
-                parsed.append(
-                    StudentSeedNote(
-                        note_id=str(item.get("note_id") or f"{sec_id}.note-{idx}"),
-                        section_id=sec_id,
-                        kind=kind,
-                        raw_text=text,
-                        citation_ids=cids,
-                    )
-                )
+                sec_id = f"sec-{idx}"
+
+            explicit_note_id = (
+                str(item["note_id"]).strip()
+                if isinstance(item.get("note_id"), str) and item["note_id"].strip()
+                else None
+            )
+            single_text = ""
+            for key in ("raw_text", "text", "note", "bullet"):
+                val = item.get(key)
+                if isinstance(val, str) and val.strip():
+                    single_text = val.strip()
+                    break
+            if single_text:
+                _append_seed_note(parsed, sec_id=sec_id, text=single_text, note_id=explicit_note_id)
+
+            for list_key in ("notes", "bullets", "points"):
+                raw_list = item.get(list_key)
+                if isinstance(raw_list, str) and raw_list.strip():
+                    _append_seed_note(parsed, sec_id=sec_id, text=raw_list)
+                elif isinstance(raw_list, Sequence) and not isinstance(raw_list, (str, bytes)):
+                    for entry in raw_list:
+                        if isinstance(entry, str) and entry.strip():
+                            _append_seed_note(parsed, sec_id=sec_id, text=entry)
         if parsed:
             return tuple(parsed)
 
@@ -2293,9 +2524,11 @@ def _handle_draft(
         )
 
     if action == "writing_sheet_import":
-        notes = _parse_seed_notes_from_args(args)
+        notes = _parse_seed_notes_from_args(args, store=store)
         extracted_meta: dict[str, Any] | None = None
-        if not notes:
+        if not notes and not any(
+            args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
+        ):
             source_path = _optional_str(args, "source_path")
             db_override = _optional_db_path(args)
             chosen_path, extracted, notes = read_writing_sheet_docx(
@@ -3137,7 +3370,11 @@ def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             ok=True,
             summary=summary,
             essay_id=ctx.essay_id,
-            data={"review_context": ctx.to_dict()},
+            data={
+                "review_context": ctx.to_dict(),
+                "ir_sha256": ctx.manuscript.ir_sha256,
+                "can_pass": blockers_n == 0,
+            },
         )
 
     if action == "record_verdict":
@@ -3154,7 +3391,7 @@ def _handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
 
         raw_rubric = args.get("rubric_rows") or ()
         rubric_rows = tuple(
-            RubricRow.from_dict(item) for item in raw_rubric if isinstance(item, Mapping)
+            _parse_rubric_row(item) for item in raw_rubric if isinstance(item, Mapping)
         )
         raw_findings = args.get("craft_findings") or ()
         extra_findings = tuple(
@@ -3303,7 +3540,22 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "target_words": {"type": "integer"},
                 "exclude_in_text_citations": {"type": "boolean"},
                 "required_headings": {"type": "array", "items": {"type": "string"}},
-                "rubric_criteria": {"type": "array"},
+                "rubric_criteria": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion": {"type": "string"},
+                            "weight_percent": {"type": "number"},
+                            "weight": {"type": "number"},
+                            "top_band_description": {"type": "string"},
+                            "description": {"type": "string"},
+                            "details": {"type": "string"},
+                        },
+                        "required": ["criterion"],
+                        "additionalProperties": True,
+                    },
+                },
                 "cover_fields": {"type": "array", "items": {"type": "string"}},
                 "cover_field_values": {"type": "object"},
                 "anonymous_marking": {"type": "boolean"},
@@ -3334,8 +3586,9 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         name="essay_research",
         title="Essay Research",
         description=(
-            "Search academic catalogs, download remaining papers, summarize and critically review "
-            "sources, save verified evidence, and save/lint the non-templated claim graph."
+            "Search academic catalogs, download remaining papers, check and open downloaded "
+            "sources, summarize and critically review sources, save verified evidence, and "
+            "save/lint the non-templated claim graph."
         ),
         input_schema={
             "type": "object",
@@ -3346,6 +3599,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                         "search",
                         "download_remaining",
                         "check_pdfs",
+                        "open_source",
                         "summarize",
                         "critical_review",
                         "save_evidence",
@@ -3358,6 +3612,9 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "query": {"type": "string"},
                 "smallerQuestions": {"type": "array", "items": {"type": "string"}},
                 "topic": {"type": "string"},
+                "locator": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0},
+                "max_chars": {"type": "integer", "minimum": 1},
                 "step": {"type": "string"},
                 "stage_preview": {"type": "boolean"},
                 "candidate_papers": {"type": "array"},
@@ -3411,7 +3668,30 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "reason": {"type": "string"},
                 "stage_preview": {"type": "boolean"},
                 "tx_id": {"type": "string"},
-                "seed_notes": {"type": "array"},
+                "seed_notes": {
+                    "type": "array",
+                    "description": (
+                        "Rough student writing-sheet points as plain strings or objects "
+                        "({section_id/heading, text/note/bullet/notes/bullets/points})."
+                    ),
+                    "items": {
+                        "type": ["string", "object"],
+                        "properties": {
+                            "note_id": {"type": "string"},
+                            "section_id": {"type": "string"},
+                            "heading": {"type": "string"},
+                            "kind": {"type": "string"},
+                            "raw_text": {"type": "string"},
+                            "text": {"type": "string"},
+                            "note": {"type": "string"},
+                            "bullet": {"type": "string"},
+                            "notes": {"type": ["string", "array"]},
+                            "bullets": {"type": ["string", "array"]},
+                            "points": {"type": ["string", "array"]},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
                 "markdown": {"type": "string"},
                 "sections": {"type": "array"},
                 "source_path": {"type": "string"},

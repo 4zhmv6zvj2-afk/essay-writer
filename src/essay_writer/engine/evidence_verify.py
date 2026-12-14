@@ -69,52 +69,52 @@ class LoadedEvidenceTexts:
     disk_blockers: tuple[GateFinding, ...]
 
 
-def _validate_locator_parts(locator: str, source_id: str) -> list[str]:
+def _subject_label(source_id: str | None) -> str:
+    if isinstance(source_id, str) and source_id.strip():
+        return f"Source @{source_id.strip()}"
+    return "The requested file"
+
+
+def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
+    subject = _subject_label(source_id)
     if not isinstance(locator, str) or not locator.strip():
         raise ValueError(
-            f"Source @{source_id} could not be verified because no downloaded file path was provided."
+            f"{subject} could not be verified because no downloaded file path was provided."
         )
     raw = locator.strip().replace("\\", "/")
     if "\x00" in raw:
-        raise ValueError(
-            f"Source @{source_id} has an invalid file path containing null bytes ({locator!r})."
-        )
+        raise ValueError(f"{subject} has an invalid file path containing null bytes ({locator!r}).")
     if raw.startswith("/") or raw.startswith("~") or _WINDOWS_DRIVE_RE.match(raw):
         raise ValueError(
-            f"Source @{source_id} must use a relative path inside the essay folder, not an absolute path ({locator!r})."
+            f"{subject} must use a relative path inside the essay folder, not an absolute path ({locator!r})."
         )
     parts = [part for part in raw.split("/") if part not in ("", ".")]
     if not parts:
         raise ValueError(
-            f"Source @{source_id} could not be verified because its downloaded file path is empty."
+            f"{subject} could not be verified because its downloaded file path is empty."
         )
     if any(part == ".." for part in parts):
-        raise ValueError(
-            f"Source @{source_id} file path cannot escape the essay folder ({locator!r})."
-        )
+        raise ValueError(f"{subject} file path cannot escape the essay folder ({locator!r}).")
     if any(part.startswith(".") for part in parts):
         raise ValueError(
-            f"Source @{source_id} file path cannot reference hidden files or folders ({locator!r})."
+            f"{subject} file path cannot reference hidden files or folders ({locator!r})."
         )
     return parts
 
 
-def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str) -> Path:
+def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str | None) -> Path:
+    subject = _subject_label(source_id)
     if base.is_symlink():
-        raise ValueError(
-            f"Source @{source_id} could not be verified because the essay folder is a symlink."
-        )
+        raise ValueError(f"{subject} could not be verified because the essay folder is a symlink.")
     cur = base
     for part in rel_parts:
         cur = cur / part
         if cur.is_symlink():
-            raise ValueError(
-                f"Source @{source_id} cannot use a symlinked file or folder ({part!r})."
-            )
+            raise ValueError(f"{subject} cannot use a symlinked file or folder ({part!r}).")
     base_resolved = base.resolve()
     target_resolved = cur.resolve()
     if not target_resolved.is_relative_to(base_resolved):
-        raise ValueError(f"Source @{source_id} file path escapes the essay folder.")
+        raise ValueError(f"{subject} file path escapes the essay folder.")
     return target_resolved
 
 
@@ -123,7 +123,7 @@ def _workspace_locator_target_no_symlink(
     locator: str,
     parts: Sequence[str],
     *,
-    source_id: str,
+    source_id: str | None,
 ) -> Path | None:
     try:
         kind, target = locator_target(essay_id, locator)
@@ -146,9 +146,10 @@ def _resolve_evidence_path(
     essay_id: str,
     locator: str,
     *,
-    source_id: str,
+    source_id: str | None,
     base_dir: Path | None = None,
 ) -> Path:
+    subject = _subject_label(source_id)
     parts = _validate_locator_parts(locator, source_id)
     default_work = work_dir(essay_id)
     root = Path(base_dir) if base_dir is not None else default_work
@@ -171,23 +172,21 @@ def _resolve_evidence_path(
 
     if not target.exists():
         raise ValueError(
-            f"Source @{source_id} could not be verified because its downloaded file was not found "
+            f"{subject} could not be verified because its downloaded file was not found "
             f"in the essay folder ({locator})."
         )
     if target.is_dir() or not target.is_file():
         raise ValueError(
-            f"Source @{source_id} could not be verified because its locator does not point to a "
+            f"{subject} could not be verified because its locator does not point to a "
             f"regular file ({locator})."
         )
     try:
         size = target.stat().st_size
     except OSError as exc:
-        raise ValueError(
-            f"Source @{source_id} could not be read from disk ({locator}): {exc}"
-        ) from exc
+        raise ValueError(f"{subject} could not be read from disk ({locator}): {exc}") from exc
     if size <= 0:
         raise ValueError(
-            f"Source @{source_id} could not be verified because the downloaded file is empty ({locator})."
+            f"{subject} could not be verified because the downloaded file is empty ({locator})."
         )
     return target
 
@@ -196,10 +195,12 @@ def _open_verified_file(
     target: Path,
     essay_id: str,
     *,
-    source_id: str,
+    source_id: str | None,
     locator: str,
+    read_only: bool = False,
 ) -> tuple[str, tuple[str, ...], bool]:
     """Open an already-confined file via ``cite_open`` and return ``(text, printed_pages, is_pdf)``."""
+    subject = _subject_label(source_id)
     cite_essay_id: str | None = None
     try:
         if research_file(essay_id, str(target)) is not None:
@@ -208,11 +209,11 @@ def _open_verified_file(
         cite_essay_id = None
 
     if target.suffix.lower() == ".pdf":
-        opened = open_for_citation(target, cite_essay_id)
+        opened = open_for_citation(target, cite_essay_id, write_cache=not read_only)
         text = opened.text
         if not text.strip():
             raise ValueError(
-                f"Source @{source_id} could not be verified because no readable text could be "
+                f"{subject} could not be verified because no readable text could be "
                 f"extracted from the PDF ({locator})."
             )
         return text, opened.printed_pages, True
@@ -220,10 +221,61 @@ def _open_verified_file(
     text = read_gathered_text(target, cite_essay_id)
     if not text.strip():
         raise ValueError(
-            f"Source @{source_id} could not be verified because no readable text could be "
+            f"{subject} could not be verified because no readable text could be "
             f"extracted from the downloaded file ({locator})."
         )
     return text, (), False
+
+
+def inspect_downloaded_source(
+    essay_id: str,
+    locator: str,
+    *,
+    base_dir: Path | None = None,
+    offset: int = 0,
+    max_chars: int = 12000,
+) -> dict[str, Any]:
+    """Read-only inspection of a downloaded PDF or text file inside the essay folder.
+
+    Reuses ``_resolve_evidence_path`` (symlink-, traversal-, and hidden-path-safe),
+    ``file_sha256``, and ``_open_verified_file(..., read_only=True)`` so callers get
+    verified hashes, printed page numbers, and extracted text slices directly through
+    MCP without mutating disk or writing sidecar caches.
+    """
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars <= 0:
+        raise ValueError("max_chars must be a positive integer.")
+
+    target = _resolve_evidence_path(
+        essay_id,
+        locator,
+        source_id=None,
+        base_dir=base_dir,
+    )
+    actual_sha = file_sha256(target)
+    text, printed_pages, is_pdf = _open_verified_file(
+        target,
+        essay_id,
+        source_id=None,
+        locator=locator,
+        read_only=True,
+    )
+    total_chars = len(text)
+    clamped_offset = min(offset, total_chars)
+    effective_max = min(max_chars, 100_000)
+    sliced = text[clamped_offset : clamped_offset + effective_max]
+    truncated = (clamped_offset + len(sliced)) < total_chars
+    return {
+        "locator": locator.strip().replace("\\", "/"),
+        "file_sha256": actual_sha,
+        "is_pdf": is_pdf,
+        "printed_pages": list(printed_pages),
+        "total_chars": total_chars,
+        "offset": clamped_offset,
+        "truncated": truncated,
+        "text": sliced,
+    }
 
 
 def verify_and_open_evidence(
