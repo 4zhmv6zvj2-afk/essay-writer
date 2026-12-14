@@ -92,6 +92,7 @@ from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.confirm_mw import (
+    ROLL_FORWARD_STAGED_ACTIONS,
     attempt_form_elicitation,
     build_confirmation_prompt,
     delete_roll_forward_action,
@@ -3314,7 +3315,20 @@ def _handle_draft(
         if archived_db_refused is not None:
             return archived_db_refused
         tx_id_cand = _optional_str(args, "tx_id")
-        rf_pending = load_roll_forward_action(tx_id_cand) if tx_id_cand is not None else None
+        is_db_pending = False
+        if tx_id_cand is not None:
+            ro_check = _store_for(seq_id, args, read_only=True)
+            if (
+                ro_check.exists()
+                and not ro_check.is_version_archived()
+                and ro_check.load_pending_tx(tx_id_cand) is not None
+            ):
+                is_db_pending = True
+        rf_pending = (
+            load_roll_forward_action(tx_id_cand)
+            if tx_id_cand is not None and not is_db_pending
+            else None
+        )
         if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == seq_id:
             decision_rf = "confirm" if action == "confirm_action" else "discard"
             override_raw: str | int | None = None
@@ -5083,7 +5097,27 @@ async def _maybe_resolve_with_elicitation(
     tool_name = str(structured.get("tool") or "essay_draft")
     action_name = str(structured.get("action") or "confirm_action")
 
-    rf_pending = load_roll_forward_action(tx_id)
+    raw_conf_meta = data.get("confirmation")
+    raw_pending_meta = raw_conf_meta.get("pending") if isinstance(raw_conf_meta, Mapping) else None
+    staged_action = (
+        str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
+    )
+
+    rf_pending = None
+    if staged_action in ROLL_FORWARD_STAGED_ACTIONS:
+        try:
+            rf_pending = load_roll_forward_action(tx_id)
+        except Exception as exc:
+            code, message, next_step = _format_student_error(exc)
+            return _make_result(
+                tool=tool_name,
+                action=action_name,
+                ok=False,
+                error_code=code,
+                summary=message,
+                next_step=next_step,
+                essay_id=essay_id,
+            )
     if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
         outcome = await attempt_form_elicitation(
             rf_pending,

@@ -1305,6 +1305,118 @@ def test_sync_confirm_action_cleans_up_dead_pending_files_and_refuses_symlink_pe
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 
 
+def test_async_elicitation_handles_symlinked_pending_dir_without_uncaught_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Symlinked .pending-rollforward never raises uncaught OSError in dispatch_writer_tool_async:
+    non-roll-forward checkpoints (approve_plan) keep working cleanly, and roll-forward actions
+    return a structured symlink-refused CallToolResult with zero writes outside."""
+    module = "URB9508"
+    v1_id, v1_folder, _v1_docx = _compile_v1_via_mcp(tmp_path, monkeypatch, module=module)
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Create an active Version 2 at Stage 2 (EVIDENCE_GRAPH, plan not yet approved).
+    r2 = _writer_ok(
+        "essay_project",
+        {"action": "clone", "module": module, "parent": v1_id, "start_stage": "2"},
+    )
+    v2_id = str(r2["essay_id"])
+    assert SequenceStore.open_readonly(v2_id).is_plan_approved() is False
+
+    # Plant a symlink at .pending-rollforward pointing outside the workspace.
+    outside_dir = tmp_path / "outside-async-pending"
+    outside_dir.mkdir()
+    pending_dir = workspace_root() / ".pending-rollforward"
+    pending_dir.symlink_to(outside_dir)
+
+    caps = {"elicitation": {"form": {}}}
+
+    async def _run() -> None:
+        # 1. Non-roll-forward staged action (approve_plan) via dispatch_writer_tool_async succeeds
+        #    cleanly with ZERO uncaught OSError and zero outside writes!
+        sess_plan = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        res_plan = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": v2_id, "stage_preview": True},
+            client_capabilities=caps,
+            session=sess_plan,
+            related_request_id="req-sym-plan",
+        )
+        assert res_plan.is_error is False
+        assert res_plan.structured_content is not None
+        assert res_plan.structured_content["data"]["plan_approved"] is True
+        assert SequenceStore.open_readonly(v2_id).is_plan_approved() is True
+        assert list(outside_dir.iterdir()) == []
+
+        # 2. Roll-forward staged action via dispatch_writer_tool_async returns structured symlink-refused!
+        sess_rf = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        res_rf = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "clone", "module": module, "parent": v1_id},
+            client_capabilities=caps,
+            session=sess_rf,
+            related_request_id="req-sym-rf",
+        )
+        assert res_rf.is_error is True
+        assert res_rf.structured_content is not None
+        assert res_rf.structured_content["error_code"] == "symlink-refused"
+        assert len(sess_rf.calls) == 0
+        assert list(outside_dir.iterdir()) == []
+        assert not sequence_dir(module, 3).exists()
+
+        # 3. Even if a roll-forward preview was already staged and .pending-rollforward is THEN
+        #    replaced by a symlink before _maybe_resolve_with_elicitation runs, it returns
+        #    structured symlink-refused instead of raising uncaught OSError!
+        from essay_writer.mcp.server_vnext import _maybe_resolve_with_elicitation
+
+        pending_dir.unlink()
+        pre_staged = dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": module, "parent": v1_id, "stage_preview": True},
+        )
+        assert pre_staged.is_error is False
+        assert pre_staged.structured_content is not None
+        # Swap .pending-rollforward for a symlink to outside_dir before elicitation runs!
+        for item in pending_dir.iterdir():
+            item.unlink()
+        pending_dir.rmdir()
+        pending_dir.symlink_to(outside_dir)
+
+        res_swapped = await _maybe_resolve_with_elicitation(
+            pre_staged,
+            arguments={"action": "clone", "module": module, "parent": v1_id},
+            client_capabilities=caps,
+            session=sess_rf,
+            related_request_id="req-sym-swapped",
+        )
+        assert res_swapped.is_error is True
+        assert res_swapped.structured_content is not None
+        assert res_swapped.structured_content["error_code"] == "symlink-refused"
+        assert list(outside_dir.iterdir()) == []
+
+    anyio.run(_run)
+
+    # 4. Synchronous confirm_action on a regular SQLite pending_tx (writing_sheet_skip) also
+    #    keeps working cleanly while .pending-rollforward is symlinked!
+    staged_skip = _writer_ok(
+        "essay_draft",
+        {"action": "writing_sheet_skip", "essay_id": v2_id, "stage_preview": True},
+    )
+    skip_tx = str(staged_skip["data"]["tx_id"])
+    confirmed_skip = _writer_ok(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v2_id, "tx_id": skip_tx},
+    )
+    assert confirmed_skip["ok"] is True
+    assert SequenceStore.open_readonly(v2_id).get_writing_sheet_status() == "skipped"
+    assert list(outside_dir.iterdir()) == []
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
 # ---------------------------------------------------------------------------
 # 6. Tailored Popup Builder, Antigravity Skill Copy & Instructions Budget
 # ---------------------------------------------------------------------------
