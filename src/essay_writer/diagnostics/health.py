@@ -14,7 +14,7 @@ from essay_writer.brief.programme import (
     referencing_record,
 )
 from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
-from essay_writer.diagnostics.vnext_health import health_read as health_read
+from essay_writer.diagnostics.vnext_health import health_read as _vnext_health_read
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.resolvers import unpaywall_email
 from essay_writer.research.search import openalex_status
@@ -45,6 +45,11 @@ from essay_writer.workspace.projects import (
     strip_duplicate_card_ids,
 )
 from essay_writer.workspace.state import STATE_DAMAGED, inspect_state
+
+
+def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
+    """Did essay_health pass? Delegates to the single shared short health reader."""
+    return _vnext_health_read(payload)
 
 
 def _discover() -> list[str]:

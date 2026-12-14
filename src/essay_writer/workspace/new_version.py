@@ -63,7 +63,13 @@ from essay_writer.workspace.roll_forward import (
     write_roll_record,
 )
 from essay_writer.workspace.roll_forward import (
+    keepers as keepers,
+)
+from essay_writer.workspace.roll_forward import (
     load_roll_record as load_record,
+)
+from essay_writer.workspace.roll_forward import (
+    omit_keepers_from_card as omit_keepers_from_card,
 )
 from essay_writer.workspace.roll_forward import (
     save_roll_record as save_record,

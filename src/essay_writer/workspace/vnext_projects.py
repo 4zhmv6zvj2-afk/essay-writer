@@ -30,7 +30,6 @@ from essay_writer.workspace.confirm import (
     SAVE,
     guard_write_door,
     now,
-    refuse,
 )
 from essay_writer.workspace.durable import replace_bytes, replace_text, repo_save_refused
 from essay_writer.workspace.paths import (
@@ -61,6 +60,20 @@ WHERE_BOTH = "both"
 WHERE_CHOICES = frozenset({WHERE_GROKBOT, WHERE_LOCAL, WHERE_BOTH})
 LOCAL_SUFFIXES = frozenset({".docx", ".zip"})
 LOCAL_REMOVAL_SENTENCE = "files on your computer will be removed"
+
+
+def _decline(code: str, reason: str, *, next: str) -> dict[str, Any]:
+    """Structured plain-English refusal dict for vNext direct project operations."""
+    return speak(
+        {
+            "ok": False,
+            "wrote": False,
+            "stored": False,
+            "refused": code,
+            "reason": reason,
+            "next": next,
+        }
+    )
 
 
 def sequence_id(module: str, number: int) -> str:
@@ -226,7 +239,7 @@ def archive_module_direct(module: str) -> dict[str, Any]:
     """Archive a module atomically via archived.json without creating legacy .drafts/ files."""
     error = _module_error(module)
     if error:
-        return refuse(
+        return _decline(
             "essay-id",
             error,
             next="Give a valid module code, then ask to archive it again.",
@@ -238,13 +251,13 @@ def archive_module_direct(module: str) -> dict[str, Any]:
     if blocked:
         return blocked
     if module not in modules_on_disk():
-        return refuse(
+        return _decline(
             "archive",
             f"{module} is not on disk.",
             next="Check your module list and choose a module that exists before archiving.",
         )
     if is_archived(module):
-        return refuse(
+        return _decline(
             "archive",
             f"{module} is already archived.",
             next="No change is needed; unarchive the module if you want to work on it again.",
@@ -273,7 +286,7 @@ def unarchive_module_direct(module: str) -> dict[str, Any]:
     """Unarchive a module cleanly without creating legacy .drafts/ files."""
     error = _module_error(module)
     if error:
-        return refuse(
+        return _decline(
             "essay-id",
             error,
             next="Give a valid module code, then ask to unarchive it again.",
@@ -285,7 +298,7 @@ def unarchive_module_direct(module: str) -> dict[str, Any]:
     if blocked:
         return blocked
     if not is_archived(module):
-        return refuse(
+        return _decline(
             "unarchive",
             f"{module} is not archived.",
             next="No change is needed; this module is already active.",
@@ -365,13 +378,15 @@ def vnext_project_delete(
     del previewFingerprint
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error, next="Give a valid module code and try again.")
+        return _decline("essay-id", error, next="Give a valid module code and try again.")
     chosen_step = (step or PREVIEW).strip().casefold()
     if chosen_step not in {PREVIEW, SAVE}:
-        return refuse("step", "Step must be preview or save.", next="Preview first, then confirm.")
+        return _decline(
+            "step", "Step must be preview or save.", next="Preview first, then confirm."
+        )
     chosen_where = (where or WHERE_GROKBOT).strip().casefold()
     if chosen_where not in WHERE_CHOICES:
-        return refuse(
+        return _decline(
             "where",
             "Choose grokbot, local, or both.",
             next="Specify where to delete: grokbot, local, or both.",
@@ -385,7 +400,7 @@ def vnext_project_delete(
         else:
             parsed = parse_sequence_id(raw_ver)
             if parsed is None or parsed[0] != module:
-                return refuse(
+                return _decline(
                     "version",
                     f"{raw_ver} is not a valid sequence for {module}.",
                     next=f"Give a sequence id such as {module}-1.",
@@ -401,13 +416,13 @@ def vnext_project_delete(
             if blocked:
                 return blocked
         if module not in modules_on_disk():
-            return refuse(
+            return _decline(
                 "delete",
                 f"{module} is not on disk.",
                 next="Check your module list before deleting.",
             )
         if seq_num is not None and not sequence_dir(module, seq_num).is_dir():
-            return refuse(
+            return _decline(
                 "delete",
                 f"{sequence_id(module, seq_num)} is not on disk.",
                 next="Check the sequence number and try again.",
@@ -420,7 +435,7 @@ def vnext_project_delete(
         if not candidates and chosen_where == WHERE_BOTH:
             candidates = _reusable_local_paths(module, seq_num)
         if chosen_where == WHERE_LOCAL and not candidates:
-            return refuse(
+            return _decline(
                 "local-paths",
                 "Name each Word or zip file on your computer to remove.",
                 next="Provide the full file path(s) to remove.",
@@ -428,7 +443,7 @@ def vnext_project_delete(
         for raw in candidates:
             path, err = _validate_local_file(raw)
             if err is not None or path is None:
-                return refuse("local-paths", err or "Invalid local path.", next="Check the path.")
+                return _decline("local-paths", err or "Invalid local path.", next="Check the path.")
             resolved_local.append(path)
 
     target_label = sequence_id(module, seq_num) if seq_num is not None else module
@@ -467,7 +482,7 @@ def vnext_project_delete(
     if local_scope:
         for path in resolved_local:
             if path.is_symlink():
-                return refuse(
+                return _decline(
                     "local-paths",
                     "Symbolic links cannot be removed.",
                     next="Nothing further was removed.",
@@ -543,16 +558,16 @@ def vnext_sequence_clone(
     del start_stage, previewFingerprint
     error = _module_error(module)
     if error:
-        return refuse("essay-id", error, next="Give a valid module code and try again.")
+        return _decline("essay-id", error, next="Give a valid module code and try again.")
     chosen_step = (step or PREVIEW).strip().casefold()
     if chosen_step not in {PREVIEW, SAVE}:
-        return refuse("step", "Step must be preview or save.", next="Preview first, then save.")
+        return _decline("step", "Step must be preview or save.", next="Preview first, then save.")
     mod_dir = essay_dir(module)
     blocked = guard_write_door(mod_dir)
     if blocked:
         return blocked
     if is_archived(module):
-        return refuse(
+        return _decline(
             "archived",
             f"{module} is archived.",
             next=f"Unarchive {module} before cloning a sequence.",
@@ -560,7 +575,7 @@ def vnext_sequence_clone(
 
     numbers = sequence_numbers(module)
     if not numbers:
-        return refuse(
+        return _decline(
             "version",
             f"{module} has no sequence to clone yet.",
             next=f"Create {module}-1 first.",
@@ -573,7 +588,7 @@ def vnext_sequence_clone(
         else:
             parsed = parse_sequence_id(raw_parent)
             if parsed is None or parsed[0] != module:
-                return refuse(
+                return _decline(
                     "version",
                     f"{raw_parent} is not a sequence in {module}.",
                     next=f"Choose a sequence from {module}.",
@@ -584,7 +599,7 @@ def vnext_sequence_clone(
         parent_num = saved if saved in numbers else numbers[-1]
 
     if parent_num not in numbers:
-        return refuse(
+        return _decline(
             "version",
             f"{sequence_id(module, parent_num)} does not exist.",
             next="Choose an existing sequence to clone.",
@@ -612,7 +627,7 @@ def vnext_sequence_clone(
     dst_dir = sequence_dir(module, child_num)
     staging = dst_dir.with_name(f".{child_num}.partial")
     if dst_dir.exists():
-        return refuse("version", f"{child_id} already exists.", next="Preview cloning again.")
+        return _decline("version", f"{child_id} already exists.", next="Preview cloning again.")
     try:
         if staging.exists():
             shutil.rmtree(staging)
@@ -628,7 +643,7 @@ def vnext_sequence_clone(
     except OSError:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        return refuse(
+        return _decline(
             "version",
             f"Could not finish cloning {parent_id} into {child_id}.",
             next="Try cloning again.",
@@ -662,13 +677,13 @@ def vnext_upload_unassigned(
     del rollForward, reading
     cleaned_name = Path(str(name or "").strip()).name
     if not cleaned_name or cleaned_name in {".", ".."} or "/" in str(name) or "\\" in str(name):
-        return refuse(
+        return _decline(
             "intake",
             "Give a plain filename without folder separators.",
             next="Name the file you want to add.",
         )
     if not module or not module.strip():
-        return refuse(
+        return _decline(
             "intake",
             "Choose a module code or essay_id for this file.",
             next="Provide module or essay_id and try uploading again.",
@@ -676,16 +691,16 @@ def vnext_upload_unassigned(
     mod = module.strip()
     err = _module_error(mod)
     if err:
-        return refuse("essay-id", err, next="Give a valid module code and try again.")
+        return _decline("essay-id", err, next="Give a valid module code and try again.")
     if is_archived(mod):
-        return refuse("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
+        return _decline("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
     src_root = unassigned_dir()
     try:
         source = confine(src_root, cleaned_name)
     except ValueError:
-        return refuse("intake", "That file path is not valid.", next="Check the filename.")
+        return _decline("intake", "That file path is not valid.", next="Check the filename.")
     if source.is_symlink() or not source.is_file():
-        return refuse(
+        return _decline(
             "intake",
             say(f"Could not find {cleaned_name} in your unassigned uploads folder."),
             next=f"Place {cleaned_name} in your uploads folder or pass file_path with essay_id.",
@@ -695,7 +710,7 @@ def vnext_upload_unassigned(
     if blocked:
         return blocked
     if not create and mod not in modules_on_disk():
-        return refuse(
+        return _decline(
             "intake",
             f"{mod} does not exist yet.",
             next="Pass create=True or create the project first.",
@@ -713,7 +728,7 @@ def vnext_upload_unassigned(
         )
     dest = dest_dir / cleaned_name
     if dest.is_symlink():
-        return refuse("intake", "Destination cannot be a symbolic link.", next="Check uploads.")
+        return _decline("intake", "Destination cannot be a symbolic link.", next="Check uploads.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     replace_bytes(dest, source.read_bytes())
     source.unlink(missing_ok=True)
