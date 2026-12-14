@@ -463,24 +463,55 @@ def _legacy_readonly_refusal(
     action: str,
     essay_id: str | None,
     args: Mapping[str, Any],
+    *,
+    extra_ids: Sequence[str | None] = (),
+    check_module_versions: str | None = None,
 ) -> types.CallToolResult | None:
     """Refuse vNext operations on pre-update legacy folders without mutating a single file."""
-    if not essay_id or _optional_db_path(args) is not None:
-        return None
-    try:
-        folder = work_dir(essay_id)
-    except ValueError:
-        return None
-    if not is_legacy_readonly_folder(folder):
+    matched_label: str | None = None
+    db_path = _optional_db_path(args)
+    if db_path is not None and is_legacy_readonly_folder(db_path.parent):
+        matched_label = essay_id or db_path.parent.name
+
+    if matched_label is None:
+        for candidate_id in (essay_id, *extra_ids):
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                continue
+            cleaned = candidate_id.strip()
+            try:
+                folder = work_dir(cleaned)
+            except ValueError:
+                continue
+            if is_legacy_readonly_folder(folder):
+                matched_label = cleaned
+                break
+
+    if (
+        matched_label is None
+        and isinstance(check_module_versions, str)
+        and check_module_versions.strip()
+    ):
+        mod = check_module_versions.strip()
+        if essay_id_error(mod) is None:
+            if is_legacy_readonly_folder(essay_dir(mod)):
+                matched_label = mod
+            else:
+                for num in sequence_numbers(mod):
+                    seq_folder = sequence_dir(mod, num)
+                    if is_legacy_readonly_folder(seq_folder):
+                        matched_label = f"{mod}-{num}"
+                        break
+
+    if matched_label is None:
         return None
     return _make_result(
         tool=tool,
         action=action,
         ok=False,
         error_code="legacy-format-readonly",
-        essay_id=essay_id,
+        essay_id=essay_id or matched_label,
         summary=(
-            f"{essay_id} was created in a previous version of Essay Writer and is kept read-only "
+            f"{matched_label} was created in a previous version of Essay Writer and is kept read-only "
             "so nothing in it is altered. Your PDFs and Word drafts remain safely untouched in its folder."
         ),
         next_step=(
@@ -895,10 +926,9 @@ def _handle_project(
             seq_num = (max(existing_nums) + 1) if existing_nums else 1
         seq_id = f"{module_arg}-{seq_num}"
         folder = sequence_dir(module_arg, seq_num)
-        if is_legacy_readonly_folder(folder):
-            refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
-            if refused is not None:
-                return refused
+        refused = _legacy_readonly_refusal("essay_project", action, seq_id, args)
+        if refused is not None:
+            return refused
         mod_dir = essay_dir(module_arg)
         if mod_dir.is_symlink() or folder.parent.is_symlink() or folder.is_symlink():
             raise OSError("Essay project folders cannot be symlinks.")
@@ -952,6 +982,18 @@ def _handle_project(
     if action == "clone":
         clone_module = _require_str(args, "module", "a module code")
         parent = _optional_str(args, "parent")
+        norm_parent = (
+            f"{clone_module}-{parent}" if parent is not None and parent.isdigit() else parent
+        )
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            essay_id or norm_parent,
+            args,
+            extra_ids=(norm_parent, clone_module),
+        )
+        if refused is not None:
+            return refused
         start_stage = _optional_str(args, "start_stage")
         res = _run_legacy_action(
             lambda step, fp: essay_sequence_new(
@@ -1028,6 +1070,20 @@ def _handle_project(
         local_paths = args.get("localPaths")
         local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
         version = _optional_str(args, "version")
+        norm_version = (
+            f"{delete_module}-{version}" if version is not None and version.isdigit() else version
+        )
+        target_seq_id = essay_id or norm_version
+        refused = _legacy_readonly_refusal(
+            "essay_project",
+            action,
+            target_seq_id,
+            args,
+            extra_ids=(norm_version, delete_module),
+            check_module_versions=None if target_seq_id else delete_module,
+        )
+        if refused is not None:
+            return refused
         requested_step = _optional_str(args, "step")
         confirmed = _coerce_bool(args.get("confirm"), default=False) or requested_step == "save"
 
@@ -1122,6 +1178,9 @@ def _handle_project(
         )
 
     if action in {"export", "import"}:
+        refused = _legacy_readonly_refusal("essay_project", action, essay_id, args)
+        if refused is not None:
+            return refused
         archive_path = _optional_str(args, "archive_path")
         res = _run_legacy_action(
             lambda step, _fp: essay_handoff(
@@ -1244,10 +1303,9 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
 def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
     action = _require_str(args, "action")
     essay_id = _optional_str(args, "essay_id")
-    if essay_id:
-        refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
-        if refused is not None:
-            return refused
+    refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
+    if refused is not None:
+        return refused
 
     if action == "read_brief":
         seq_id = _require_str(args, "essay_id", "an essay ID")

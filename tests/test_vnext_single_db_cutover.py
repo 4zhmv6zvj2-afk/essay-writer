@@ -660,6 +660,97 @@ def test_legacy_readonly_folder_discovery_and_strict_non_mutating_refusals(
         assert sequence_db_mod.is_legacy_readonly_folder(cand) is True
 
 
+def test_legacy_readonly_protection_cannot_be_bypassed_via_db_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passing db_path=<legacy_folder>/sequence.db must still refuse with legacy-format-readonly
+    and leave zero sequence.db or .sequence.db.lock files in the legacy folder."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    legacy_id = "URB8022-1"
+    legacy_folder = sequence_dir("URB8022", 1)
+    legacy_folder.mkdir(parents=True, exist_ok=True)
+    (legacy_folder / "state.json").write_text(
+        json.dumps({"essay_id": legacy_id, "saved_pack": {"title": "Pre-Update Essay"}}),
+        encoding="utf-8",
+    )
+    (legacy_folder / "paper.pdf").write_bytes(_make_minimal_pdf("Untouched legacy PDF."))
+    before_hashes = _snapshot_tree_hashes(legacy_folder)
+    explicit_db = str(legacy_folder / SEQUENCE_DB_NAME)
+
+    res_contract = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": legacy_id,
+            "question": "Should be refused even with explicit db_path.",
+            "db_path": explicit_db,
+        },
+    )
+    assert res_contract.is_error is True
+    assert res_contract.structured_content is not None
+    assert res_contract.structured_content["ok"] is False
+    assert res_contract.structured_content["error_code"] == "legacy-format-readonly"
+
+    res_commit = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": legacy_id,
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "body_markdown": "Should never create sequence.db inside legacy folder.",
+            "db_path": explicit_db,
+        },
+    )
+    assert res_commit.is_error is True
+    assert res_commit.structured_content is not None
+    assert res_commit.structured_content["ok"] is False
+    assert res_commit.structured_content["error_code"] == "legacy-format-readonly"
+
+    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
+    assert not (legacy_folder / ".sequence.db.lock").exists()
+    assert _snapshot_tree_hashes(legacy_folder) == before_hashes
+
+
+def test_legacy_readonly_protection_blocks_mutating_project_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutating essay_project actions (delete, clone, export, import) targeting a legacy folder
+    must refuse with legacy-format-readonly and never create sequence.db or .sequence.db.lock."""
+    _setup_workspace(tmp_path, monkeypatch)
+
+    legacy_id = "URB8023-1"
+    legacy_folder = sequence_dir("URB8023", 1)
+    legacy_folder.mkdir(parents=True, exist_ok=True)
+    (legacy_folder / "draft.json").write_text(
+        json.dumps({"title": "Pre-Update Draft", "sections": []}),
+        encoding="utf-8",
+    )
+    before_hashes = _snapshot_tree_hashes(legacy_folder)
+
+    project_calls: list[dict[str, Any]] = [
+        {"action": "delete", "module": "URB8023", "essay_id": legacy_id},
+        {"action": "delete", "module": "URB8023", "version": legacy_id},
+        {"action": "delete", "module": "URB8023", "essay_id": legacy_id, "confirm": True},
+        {"action": "delete", "module": "URB8023"},
+        {"action": "clone", "module": "URB8023", "parent": legacy_id},
+        {"action": "export", "essay_id": legacy_id},
+        {"action": "import", "essay_id": legacy_id, "archive_path": "bundle.zip"},
+    ]
+    for payload in project_calls:
+        res = dispatch_writer_tool("essay_project", payload)
+        assert res.is_error is True, (payload, res)
+        assert res.structured_content is not None
+        assert res.structured_content["ok"] is False
+        assert res.structured_content["error_code"] == "legacy-format-readonly"
+        assert res.structured_content["next_step"]
+
+    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
+    assert not (legacy_folder / ".sequence.db.lock").exists()
+    assert _snapshot_tree_hashes(legacy_folder) == before_hashes
+
+
 # ---------------------------------------------------------------------------
 # 5. Pre-update student notice in essay_system(action="update")
 # ---------------------------------------------------------------------------
