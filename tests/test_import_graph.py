@@ -977,3 +977,63 @@ def test_no_redundant_deferred_imports() -> None:
     assert external_deferred == INTENTIONAL_EXTERNAL_LAZY_IMPORTS, _pair_diff(
         external_deferred, INTENTIONAL_EXTERNAL_LAZY_IMPORTS
     )
+
+
+_FORBIDDEN_DOMAIN_IO_MODULES = frozenset(
+    {
+        "docx",
+        "fcntl",
+        "glob",
+        "http",
+        "io",
+        "os",
+        "pathlib",
+        "pypdfium2",
+        "shutil",
+        "socket",
+        "sqlite3",
+        "ssl",
+        "subprocess",
+        "tempfile",
+        "urllib",
+    }
+)
+
+
+@pytest.mark.contract
+def test_domain_package_is_pure_zero_io_leaf() -> None:
+    """src/essay_writer/domain/ imports zero sibling essay_writer packages and zero I/O modules."""
+    graph = import_graph()
+    assert "domain" in graph.modules
+    assert "domain.ir" in graph.modules
+    assert "domain.stylometry" in graph.modules
+    assert "domain.manuscript_codec" in graph.modules
+    assert CYCLE_BREAKERS == frozenset()
+    assert MUTUAL_PAIRS == frozenset()
+
+    all_edges = graph.load_edges | graph.deferred_edges
+    forbidden_internal = sorted(
+        (source, target)
+        for source, target in all_edges
+        if (source == "domain" or source.startswith("domain."))
+        and not (target == "domain" or target.startswith("domain."))
+    )
+    assert forbidden_internal == []
+
+    domain_dir = PACKAGE / "domain"
+    io_violations: list[tuple[str, str]] = []
+    for path in sorted(domain_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod in _FORBIDDEN_DOMAIN_IO_MODULES:
+                        io_violations.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module:
+                    root_mod = node.module.split(".")[0]
+                    if root_mod in _FORBIDDEN_DOMAIN_IO_MODULES:
+                        io_violations.append((mod_id, node.module))
+    assert io_violations == []
