@@ -10,14 +10,22 @@ Zero MCP transport or server imports.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
+from essay_writer.domain.claim_audit import (
+    contains_numeric_grade_prediction,
+    extract_claim_audit_items,
+    format_claim_support_note,
+    short_citation_for_record,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
+    ClaimSupportNote,
     EvidenceCatalog,
     GateFinding,
     ManuscriptIR,
@@ -29,6 +37,27 @@ from essay_writer.domain.ir import (
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.store.sequence_db import SequenceStore
+
+
+class RubricNumericScoreError(ValueError):
+    """Structured refusal raised when reviewer feedback contains numeric marks or predicted grades."""
+
+    code: str = "rubric-numeric-score-forbidden"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        next_step: str = "",
+        offending_field: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.next_step = next_step or (
+            "Rewrite the examiner feedback in plain qualitative language tied to the rubric "
+            "criteria without marks out of 100 or predicted grades, then record the verdict again."
+        )
+        self.offending_field = offending_field
 
 
 def _utc_now_iso() -> str:
@@ -46,6 +75,8 @@ class ReviewContext:
     profile: StylometricProfile | None
     gate_report: GateReport
     prior_verdict: ReviewVerdict | None = None
+    claim_audit_items: tuple[Mapping[str, Any], ...] = ()
+    rubric_audit_checklist: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +89,8 @@ class ReviewContext:
             "prior_verdict": self.prior_verdict.to_dict()
             if self.prior_verdict is not None
             else None,
+            "claim_audit_items": [dict(item) for item in self.claim_audit_items],
+            "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
         }
 
 
@@ -100,6 +133,29 @@ def inspect_for_review(
         use_default_stylometry_profile=True,
     )
 
+    claim_items = tuple(
+        MappingProxyType(item)
+        for item in extract_claim_audit_items(
+            manuscript,
+            evidence,
+            loaded_evidence.texts_by_source_id,
+        )
+    )
+    rubric_checklist = tuple(
+        MappingProxyType(
+            {
+                "criterion": row.criterion,
+                "weight_percent": row.weight_percent,
+                "top_band_description": row.top_band_description,
+                "guidance": (
+                    "Give qualitative feedback on what is strong, what is weak, and what to fix "
+                    "first against this criterion. Never output a mark out of 100 or predicted grade."
+                ),
+            }
+        )
+        for row in (contract.rubric_criteria if contract is not None else ())
+    )
+
     return ReviewContext(
         essay_id=ro_store.essay_id,
         manuscript=manuscript,
@@ -108,6 +164,8 @@ def inspect_for_review(
         profile=profile,
         gate_report=gate_report,
         prior_verdict=prior_verdict,
+        claim_audit_items=claim_items,
+        rubric_audit_checklist=rubric_checklist,
     )
 
 
@@ -118,20 +176,62 @@ def build_review_verdict(
     rubric_rows: Sequence[RubricRow] = (),
     extra_craft_findings: Sequence[GateFinding] = (),
     revision_tickets: Sequence[RevisionTicket] = (),
+    claim_support_notes: Sequence[ClaimSupportNote] = (),
+    examiner_summary: str = "",
     created_at: str = "",
 ) -> ReviewVerdict:
     """Build a tamper-evident ReviewVerdict sealed to ``context.manuscript.ir_sha256``.
 
-    Hard gate blockers always force ``passed=False`` so failing drafts can never
-    be rubber-stamped.
+    Hard gate blockers and blocker claim-source contradictions always force ``passed=False``
+    so failing drafts can never be rubber-stamped. Numeric marks or predicted grades are
+    refused with ``RubricNumericScoreError``.
     """
     if not isinstance(context, ReviewContext):
         raise TypeError(f"context must be ReviewContext, got {type(context).__name__}")
     if not isinstance(passed, bool):
         raise TypeError(f"passed must be bool, got {type(passed).__name__}")
+    if not isinstance(examiner_summary, str):
+        raise TypeError(f"examiner_summary must be str, got {type(examiner_summary).__name__}")
 
-    has_blockers = len(context.gate_report.blockers) > 0
-    effective_passed = bool(passed) and not has_blockers
+    notes_tuple = tuple(claim_support_notes)
+    for idx, note in enumerate(notes_tuple):
+        if not isinstance(note, ClaimSupportNote):
+            raise TypeError(
+                f"claim_support_notes[{idx}] must be ClaimSupportNote, got {type(note).__name__}"
+            )
+
+    # Anti-score guard: refuse numeric marks out of 100 or grade predictions before sealing.
+    cleaned_summary = examiner_summary.strip()
+    if cleaned_summary and contains_numeric_grade_prediction(cleaned_summary):
+        raise RubricNumericScoreError(
+            "Examiner feedback must stay qualitative and cannot include marks out of 100, "
+            "numeric scores, or predicted grades.",
+            offending_field="examiner_summary",
+        )
+    for idx, row in enumerate(rubric_rows):
+        if contains_numeric_grade_prediction(row.top_band_description) or (
+            contains_numeric_grade_prediction(row.criterion)
+        ):
+            raise RubricNumericScoreError(
+                f"Rubric feedback for '{row.criterion}' must stay qualitative and cannot include "
+                "marks out of 100, numeric scores, or predicted grades.",
+                offending_field=f"rubric_rows[{idx}]",
+            )
+    for idx, note in enumerate(notes_tuple):
+        if (
+            contains_numeric_grade_prediction(note.essay_claim)
+            or contains_numeric_grade_prediction(note.source_says)
+            or contains_numeric_grade_prediction(note.suggested_fix)
+        ):
+            raise RubricNumericScoreError(
+                "Claim support feedback must stay focused on what the opened paper says and "
+                "cannot include marks out of 100 or predicted grades.",
+                offending_field=f"claim_support_notes[{idx}]",
+            )
+
+    has_gate_blockers = len(context.gate_report.blockers) > 0
+    blocker_claim_notes = [n for n in notes_tuple if n.severity == "blocker"]
+    effective_passed = bool(passed) and not has_gate_blockers and not blocker_claim_notes
 
     merged_findings: list[GateFinding] = []
     seen_keys: set[tuple[str, str | None, str | None, str]] = set()
@@ -142,10 +242,28 @@ def build_review_verdict(
             seen_keys.add(key)
             merged_findings.append(finding)
 
-    # Surface any hard blockers first, then Gate 3/4 voice & stylometry advisories,
-    # then reviewer-supplied craft findings.
+    # Surface hard gate blockers, then blocker claim-source contradictions,
+    # then Gate 3/4 voice & stylometry advisories, then reviewer-supplied craft findings.
     for finding in context.gate_report.blockers:
         _add_finding(finding)
+    for note in blocker_claim_notes:
+        rec = context.evidence.get(note.source_id) if context.evidence is not None else None
+        short_cite = short_citation_for_record(rec, note.source_id)
+        _add_finding(
+            GateFinding(
+                code="claim-source-mismatch",
+                severity="blocker",
+                gate_group="citation",
+                section_id=note.section_id,
+                sentence_id=note.sentence_id,
+                message=format_claim_support_note(note, short_citation=short_cite),
+                excerpt=note.essay_claim[:180],
+                remediation=(
+                    note.suggested_fix.strip()
+                    or "Change the sentence so it matches the opened paper, or cite a different paper."
+                ),
+            )
+        )
     for finding in context.gate_report.advisories:
         if finding.gate_group in {"preservation", "stylometry"}:
             _add_finding(finding)
@@ -164,6 +282,8 @@ def build_review_verdict(
         revision_tickets=tuple(revision_tickets),
         reviewer_seat="reviewer",
         created_at=timestamp,
+        claim_support_notes=notes_tuple,
+        examiner_summary=cleaned_summary,
     )
 
 
@@ -199,6 +319,8 @@ def record_review_verdict(
             revision_tickets=verdict.revision_tickets,
             reviewer_seat="reviewer",
             created_at=_utc_now_iso(),
+            claim_support_notes=verdict.claim_support_notes,
+            examiner_summary=verdict.examiner_summary,
         )
     )
     store.save_review_verdict(sealed, actor="reviewer")

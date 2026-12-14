@@ -1219,6 +1219,54 @@ class RevisionTicket(_IRModel):
 
 
 @dataclass(frozen=True)
+class ClaimSupportNote(_IRModel):
+    """Independent reviewer note checking whether a cited sentence matches the opened paper."""
+
+    section_id: str
+    sentence_id: str | None
+    source_id: str
+    essay_claim: str
+    source_says: str
+    suggested_fix: str = ""
+    severity: GateSeverity = "advisory"
+
+    def __post_init__(self) -> None:
+        _require_str(self.section_id, "section_id")
+        _require_optional_str(self.sentence_id, "sentence_id", allow_empty=False)
+        _require_source_id(self.source_id, "source_id")
+        _require_str(self.essay_claim, "essay_claim")
+        _require_str(self.source_says, "source_says")
+        _require_str(self.suggested_fix, "suggested_fix", allow_empty=True)
+        _require_enum(self.severity, _VALID_SEVERITIES, "severity")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "sentence_id": self.sentence_id,
+            "source_id": self.source_id,
+            "essay_claim": self.essay_claim,
+            "source_says": self.source_says,
+            "suggested_fix": self.suggested_fix,
+            "severity": self.severity,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ClaimSupportNote:
+        m = _require_mapping(data, "ClaimSupportNote")
+        raw_sid = m.get("sentence_id")
+        sentence_id = raw_sid.strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
+        return cls(
+            section_id=_require_key(m, "section_id", "ClaimSupportNote"),
+            sentence_id=sentence_id,
+            source_id=_require_key(m, "source_id", "ClaimSupportNote"),
+            essay_claim=_require_key(m, "essay_claim", "ClaimSupportNote"),
+            source_says=_require_key(m, "source_says", "ClaimSupportNote"),
+            suggested_fix=m.get("suggested_fix", ""),
+            severity=m.get("severity", "advisory"),
+        )
+
+
+@dataclass(frozen=True)
 class ReviewVerdict(_IRModel):
     ir_sha256: str
     passed: bool
@@ -1227,6 +1275,8 @@ class ReviewVerdict(_IRModel):
     revision_tickets: tuple[RevisionTicket, ...]
     reviewer_seat: str = "reviewer"
     created_at: str = ""
+    claim_support_notes: tuple[ClaimSupportNote, ...] = ()
+    examiner_summary: str = ""
 
     def __post_init__(self) -> None:
         _require_str(self.ir_sha256, "ir_sha256")
@@ -1234,13 +1284,18 @@ class ReviewVerdict(_IRModel):
         rows = _require_typed_tuple(self.rubric_rows, RubricRow, "rubric_rows")
         findings = _require_typed_tuple(self.craft_findings, GateFinding, "craft_findings")
         tickets = _require_typed_tuple(self.revision_tickets, RevisionTicket, "revision_tickets")
+        notes = _require_typed_tuple(
+            self.claim_support_notes, ClaimSupportNote, "claim_support_notes"
+        )
         seat = _require_str(self.reviewer_seat, "reviewer_seat")
         if seat != "reviewer":
             raise ValueError(f"reviewer_seat must be 'reviewer', got {seat!r}")
         _require_str(self.created_at, "created_at", allow_empty=True)
+        _require_str(self.examiner_summary, "examiner_summary", allow_empty=True)
         object.__setattr__(self, "rubric_rows", rows)
         object.__setattr__(self, "craft_findings", findings)
         object.__setattr__(self, "revision_tickets", tickets)
+        object.__setattr__(self, "claim_support_notes", notes)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1251,6 +1306,8 @@ class ReviewVerdict(_IRModel):
             "revision_tickets": [t.to_dict() for t in self.revision_tickets],
             "reviewer_seat": self.reviewer_seat,
             "created_at": self.created_at,
+            "claim_support_notes": [n.to_dict() for n in self.claim_support_notes],
+            "examiner_summary": self.examiner_summary,
         }
 
     @classmethod
@@ -1259,12 +1316,15 @@ class ReviewVerdict(_IRModel):
         raw_rows = _require_key(m, "rubric_rows", "ReviewVerdict")
         raw_findings = _require_key(m, "craft_findings", "ReviewVerdict")
         raw_tickets = _require_key(m, "revision_tickets", "ReviewVerdict")
+        raw_notes = m.get("claim_support_notes", ())
         if not isinstance(raw_rows, Sequence) or isinstance(raw_rows, (str, bytes)):
             raise TypeError("rubric_rows must be a sequence")
         if not isinstance(raw_findings, Sequence) or isinstance(raw_findings, (str, bytes)):
             raise TypeError("craft_findings must be a sequence")
         if not isinstance(raw_tickets, Sequence) or isinstance(raw_tickets, (str, bytes)):
             raise TypeError("revision_tickets must be a sequence")
+        if not isinstance(raw_notes, Sequence) or isinstance(raw_notes, (str, bytes)):
+            raise TypeError("claim_support_notes must be a sequence")
         return cls(
             ir_sha256=_require_key(m, "ir_sha256", "ReviewVerdict"),
             passed=_require_key(m, "passed", "ReviewVerdict"),
@@ -1273,6 +1333,8 @@ class ReviewVerdict(_IRModel):
             revision_tickets=tuple(RevisionTicket.from_dict(t) for t in raw_tickets),
             reviewer_seat=m.get("reviewer_seat", "reviewer"),
             created_at=m.get("created_at", ""),
+            claim_support_notes=tuple(ClaimSupportNote.from_dict(n) for n in raw_notes),
+            examiner_summary=m.get("examiner_summary", ""),
         )
 
 

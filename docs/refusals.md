@@ -92,3 +92,4 @@ The where column is a file name. The test owns the codes.
 | page-cursor-repeat | This page repeated a cursor. | fallback | The gather stops on this page. Try the look-up again. | search.py |
 | version-archived-readonly | (built at the tool) | refuse | Upload your edited Word file or start a new version to make changes. | mcp/common.py |
 | invalid-roll-forward-stage | (built at the tool) | refuse | Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting). | mcp/common.py |
+| rubric-numeric-score-forbidden | (built at the tool) | refuse | Rewrite the examiner feedback in plain qualitative language tied to the rubric criteria without marks out of 100 or predicted grades, then record the verdict again. | mcp/common.py |

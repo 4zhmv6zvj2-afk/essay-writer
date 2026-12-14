@@ -413,6 +413,14 @@ async def _maybe_resolve_with_elicitation(
     }
     if outcome.note:
         res_data["student_note"] = outcome.note
+    for passthrough_key in (
+        "source_disagreements",
+        "two_line_check",
+        "claim_support_notes",
+        "examiner_briefing",
+    ):
+        if passthrough_key in data:
+            res_data[passthrough_key] = data[passthrough_key]
     if isinstance(resolution.result, Mapping):
         for k in (
             "plan_approved",

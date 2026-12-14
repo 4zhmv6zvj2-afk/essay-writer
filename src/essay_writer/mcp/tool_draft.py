@@ -673,6 +673,7 @@ def handle_draft(
         section_id = optional_str(args, "section_id")
         sec_slice = next_section_slice(store, section_id=section_id)
         brief_text = HostSliceExecutor().draft_section(sec_slice)
+        slice_dict = sec_slice.to_dict()
         phase = compute_phase(store).value
         return make_result(
             tool="essay_draft",
@@ -686,7 +687,8 @@ def handle_draft(
             essay_id=seq_id,
             phase=phase,
             data={
-                "section_slice": sec_slice.to_dict(),
+                "section_slice": slice_dict,
+                "anchored_evidence": slice_dict["anchored_evidence"],
                 "slice_brief": brief_text,
             },
         )
@@ -769,6 +771,7 @@ def handle_draft(
                 f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
                 "All required checks passed cleanly."
             )
+        commit_dict = commit_res.to_dict()
         return make_result(
             tool="essay_draft",
             action=action,
@@ -783,8 +786,9 @@ def handle_draft(
                 "draft_status": commit_res.draft_status,
                 "student_approved": commit_res.student_approved,
                 "actor": commit_res.actor,
-                "gate_report": commit_res.gate_report.to_dict(),
-                "polish_highlights": [h.to_dict() for h in commit_res.polish_highlights],
+                "gate_report": commit_dict["gate_report"],
+                "polish_highlights": commit_dict["polish_highlights"],
+                "unanchored_citation_notes": commit_dict["unanchored_citation_notes"],
             },
         )
 
