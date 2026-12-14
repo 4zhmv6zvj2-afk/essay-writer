@@ -22,6 +22,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
+from essay_writer.domain.ir import StudentSeedNote
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.domain.stylometry import (
+    classify_student_seed,
+    recommended_writing_sheet_points,
+)
 from essay_writer.install.first_run_mac import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
@@ -104,6 +110,109 @@ _BANNED_TERMS = re.compile(
 _MULTI_SPACE = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT = re.compile(r" +([.,;:])")
 _LEADING_HASHES = re.compile(r"^#{1,6}\s+")
+_WORD_TARGET_INT_RE = re.compile(r"\b(\d{1,2}(?:,\d{3})+|\d{3,6})\b")
+
+
+def recommended_point_count(target_words: int | str | None) -> int | None:
+    """Return the scaled Micro Writing Sheet point count for an essay word target."""
+    if isinstance(target_words, bool) or target_words is None:
+        return None
+    if isinstance(target_words, int):
+        if target_words <= 0:
+            return None
+        return recommended_writing_sheet_points(target_words)
+    if isinstance(target_words, str):
+        match = _WORD_TARGET_INT_RE.search(target_words)
+        if match is None:
+            return None
+        parsed = int(match.group(1).replace(",", ""))
+        if parsed <= 0:
+            return None
+        return recommended_writing_sheet_points(parsed)
+    return None
+
+
+def extract_student_seed_notes(
+    source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | str,
+) -> tuple[StudentSeedNote, ...]:
+    """Convert extracted writing-sheet sections or outline markdown into typed StudentSeedNotes."""
+    section_items: list[tuple[str, list[str]]] = []
+
+    if isinstance(source, str):
+        current_id = "sec-1"
+        current_blocks: list[str] = []
+        sec_idx = 0
+        raw_blocks = re.split(r"\r?\n[ \t]*\r?\n+", source.strip()) if source.strip() else []
+        for block in raw_blocks:
+            stripped = block.strip()
+            if not stripped:
+                continue
+            if _LEADING_HASHES.match(stripped):
+                if current_blocks:
+                    section_items.append((current_id, current_blocks))
+                    current_blocks = []
+                sec_idx += 1
+                current_id = f"sec-{sec_idx}"
+                lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+                if len(lines) > 1:
+                    body = "\n".join(lines[1:]).strip()
+                    if body:
+                        current_blocks.append(body)
+            else:
+                if sec_idx == 0:
+                    sec_idx = 1
+                    current_id = "sec-1"
+                current_blocks.append(stripped)
+        if current_blocks:
+            section_items.append((current_id, current_blocks))
+    else:
+        raw_sections: Sequence[Any]
+        if isinstance(source, Mapping):
+            candidate = source.get("sections")
+            raw_sections = (
+                candidate
+                if isinstance(candidate, Sequence) and not isinstance(candidate, (str, bytes))
+                else ()
+            )
+        else:
+            raw_sections = source
+
+        for idx, sec in enumerate(raw_sections, start=1):
+            if not isinstance(sec, Mapping):
+                continue
+            sec_id = str(sec.get("section_id") or f"sec-{idx}")
+            paras: list[str] = []
+            raw_paras = sec.get("paragraphs")
+            if isinstance(raw_paras, Sequence) and not isinstance(raw_paras, (str, bytes)):
+                for item in raw_paras:
+                    if isinstance(item, str) and item.strip():
+                        paras.append(item.strip())
+            elif isinstance(sec.get("body"), str) and sec["body"].strip():
+                for block in re.split(r"\r?\n[ \t]*\r?\n+", sec["body"].strip()):
+                    if block.strip():
+                        paras.append(block.strip())
+            if paras:
+                section_items.append((sec_id, paras))
+
+    notes: list[StudentSeedNote] = []
+    for sec_id, paras in section_items:
+        for note_idx, raw_text in enumerate(paras, start=1):
+            cleaned = raw_text.strip()
+            if not cleaned:
+                continue
+            kind = classify_student_seed(cleaned)
+            anchors = extract_citation_anchors(cleaned)
+            cids = tuple(dict.fromkeys(anchor.source_id for anchor in anchors))
+            notes.append(
+                StudentSeedNote(
+                    note_id=f"{sec_id}.note-{note_idx}",
+                    section_id=sec_id,
+                    kind=kind,
+                    raw_text=cleaned,
+                    citation_ids=cids,
+                )
+            )
+    return tuple(notes)
 
 
 def _clean_text(value: object) -> str:
@@ -992,6 +1101,7 @@ def _writing_sheet_create(
 
     clean_title = document_title(_clean_text(title), fallback="Writing sheet")
     clean_target = _format_word_target(word_target) or None
+    rec_points = recommended_point_count(word_target)
     effective_hint = (
         _clean_text(voice_hint)
         if isinstance(voice_hint, str) and _clean_text(voice_hint)
@@ -1062,6 +1172,8 @@ def _writing_sheet_create(
         }
         if existing_words > 0:
             preview_body["existing_prose_words"] = existing_words
+        if rec_points is not None:
+            preview_body["recommended_points"] = rec_points
         return speak(preview_body)
 
     ready = confirm_ready(
@@ -1129,6 +1241,8 @@ def _writing_sheet_create(
     if backups:
         body["backed_up"] = True
         body["backup_paths"] = [relative(item) for item in backups]
+    if rec_points is not None:
+        body["recommended_points"] = rec_points
     attach_word_chat(body, written)
     return speak(body)
 
@@ -1276,6 +1390,7 @@ def _writing_sheet_import(
             next="Check the essay folder permissions, then try importing again.",
         )
 
+    seed_notes = extract_student_seed_notes(extracted)
     consume_draft(essay_id, WRITING_SHEET_TOOL, payload)
     return speak(
         {
@@ -1290,6 +1405,7 @@ def _writing_sheet_import(
             "sections": section_summaries,
             "total_words": total_words,
             "empty_sections": empty_sections,
+            "seed_note_count": len(seed_notes),
             "untrusted": True,
             "untrusted_notice": UNTRUSTED_FENCE,
             "outline_path": relative(target),
