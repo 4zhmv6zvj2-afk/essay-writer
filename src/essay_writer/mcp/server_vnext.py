@@ -8,6 +8,7 @@ roots primitives.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -81,14 +82,24 @@ from essay_writer.engine.reviewer import (
     inspect_for_review,
     record_review_verdict,
 )
+from essay_writer.engine.roll_forward import (
+    ROLL_FORWARD_STAGE_NAMES,
+    RollForwardStageError,
+    parse_roll_forward_stage,
+    roll_forward_sequence,
+)
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.confirm_mw import (
     attempt_form_elicitation,
     build_confirmation_prompt,
+    delete_roll_forward_action,
+    load_roll_forward_action,
     resolve_pending_action,
+    resolve_roll_forward_action,
     stage_pending_action,
+    stage_roll_forward_action,
     supports_elicitation,
 )
 from essay_writer.prompt_loader import raw as load_prompt_raw
@@ -100,6 +111,7 @@ from essay_writer.store.sequence_db import (
     SequenceStore,
     is_legacy_readonly_folder,
 )
+from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.word.writing_sheet import (
     create_writing_sheet_docx,
     extract_student_seed_notes,
@@ -111,11 +123,13 @@ from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SETUP_DIRNAME,
+    archived_path,
     confine,
     essay_dir,
     essay_id_error,
     is_archived,
     module_code,
+    read_last_saved,
     sequence_dir,
     sequence_numbers,
     unassigned_dir,
@@ -126,13 +140,11 @@ from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     archive_module_direct,
     normalize_version_target,
+    parse_sequence_id,
     unarchive_module_direct,
 )
 from essay_writer.workspace.vnext_projects import (
     vnext_project_delete as essay_project_delete,
-)
-from essay_writer.workspace.vnext_projects import (
-    vnext_sequence_clone as essay_sequence_new,
 )
 from essay_writer.workspace.vnext_projects import (
     vnext_upload_unassigned as legacy_essay_intake,
@@ -287,6 +299,10 @@ def _default_next_step_for_code(error_code: str | None) -> str:
         "version-archived-readonly": (
             "Upload your edited Word file or start a new version to make changes."
         ),
+        "invalid-roll-forward-stage": (
+            "Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), "
+            "or Stage 3 (drafting)."
+        ),
     }
     if error_code and error_code in mapping:
         return mapping[error_code]
@@ -308,6 +324,10 @@ def _default_compile_error_message(code: str) -> str:
 
 def _format_student_error(exc: BaseException) -> tuple[str, str, str]:
     """Map internal exceptions to calm plain-English messages, stable codes, and next steps."""
+    if isinstance(exc, RollForwardStageError):
+        msg = sanitize_student_text(exc.message, fallback=_DEFAULT_ERROR_SUMMARY)
+        step = sanitize_student_text(exc.next_step, fallback=_default_next_step_for_code(exc.code))
+        return exc.code, msg, step
     if isinstance(exc, WorkflowGateError):
         msg = sanitize_student_text(exc.message, fallback=_DEFAULT_ERROR_SUMMARY)
         step = sanitize_student_text(exc.next_step, fallback=_default_next_step_for_code(exc.code))
@@ -996,6 +1016,535 @@ def _build_scrubbed_sequence_snapshot(
     return redaction.redact_bytes(encoded)
 
 
+_MAC_SYSTEM_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+
+
+def _roll_forward_stage_refusal(
+    tool: str,
+    action: str,
+    essay_id: str | None,
+    exc: RollForwardStageError,
+) -> types.CallToolResult:
+    diagnostics_incident.note(
+        "invalid-roll-forward-stage",
+        severity="info",
+        disposition="refuse",
+        tool=tool,
+        step=action.replace("_", "-"),
+        sequence=essay_id or "",
+    )
+    return _make_result(
+        tool=tool,
+        action=action,
+        ok=False,
+        error_code="invalid-roll-forward-stage",
+        essay_id=essay_id,
+        summary=exc.message,
+        next_step=exc.next_step,
+    )
+
+
+def _refuse_absolute_symlink_chain(path: Path) -> None:
+    """Reject symlinks on ``path`` or any ancestor directory (ignoring macOS root OS links)."""
+    cur = path
+    while True:
+        is_os_root_link = (
+            cur.parent == cur.parent.parent and cur.name in _MAC_SYSTEM_ROOT_SYMLINK_NAMES
+        )
+        if cur.is_symlink() and not is_os_root_link:
+            raise OSError(f"{cur.name or str(cur)} cannot be a symlink.")
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def _has_non_docx_upload_hint(args: Mapping[str, Any]) -> bool:
+    """True when an explicit upload file/name argument carries a suffix other than ``.docx``."""
+    source_raw = _optional_str(args, "source_path") or _optional_str(args, "file_path")
+    name = _optional_str(args, "name")
+    if source_raw is not None and Path(source_raw).suffix.lower() != ".docx":
+        return True
+    if name is not None and Path(name).suffix.lower() != ".docx":
+        return True
+    return False
+
+
+def _resolve_roll_forward_source_docx(
+    args: Mapping[str, Any],
+    *,
+    require_file: bool,
+) -> Path | None:
+    """Resolve and validate an edited ``.docx`` path with strict confinement and symlink checks."""
+    source_raw = _optional_str(args, "source_path") or _optional_str(args, "file_path")
+    name = _optional_str(args, "name")
+    if not source_raw and not name:
+        if require_file:
+            raise ValueError("Please provide an edited Word (.docx) file to start a new version.")
+        return None
+
+    if name is not None and Path(name).suffix.lower() != ".docx":
+        raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+
+    src: Path
+    if source_raw is not None:
+        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+            raise ValueError("That file path is not valid.")
+        raw_path = Path(source_raw).expanduser()
+        if raw_path.is_absolute():
+            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+                raise ValueError("File paths cannot climb out of their folder.")
+            _refuse_absolute_symlink_chain(raw_path)
+            src = raw_path
+        else:
+            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+                raise ValueError("File paths cannot climb out of their folder.")
+            loose_root = unassigned_dir()
+            ws_root = workspace_root()
+            if loose_root.is_symlink() or ws_root.is_symlink():
+                raise OSError("Uploads folder cannot be a symlink.")
+            raw_loose = loose_root / source_raw
+            if raw_loose.exists() or raw_loose.is_symlink():
+                _refuse_symlink_chain(raw_loose, loose_root)
+                src = confine(loose_root, source_raw)
+            else:
+                raw_ws = ws_root / source_raw
+                if raw_ws.exists() or raw_ws.is_symlink():
+                    _refuse_symlink_chain(raw_ws, ws_root)
+                src = confine(ws_root, source_raw)
+    elif name is not None:
+        if "\x00" in name or "\n" in name or "\r" in name:
+            raise ValueError("That file name is not valid.")
+        if any(part == ".." for part in name.replace("\\", "/").split("/")):
+            raise ValueError("File paths cannot climb out of their folder.")
+        loose_root = unassigned_dir()
+        if loose_root.is_symlink():
+            raise OSError("The loose uploads folder cannot be a symlink.")
+        raw_loose = loose_root / name
+        _refuse_symlink_chain(raw_loose, loose_root)
+        src = confine(loose_root, name)
+    else:
+        raise ValueError("Please provide an edited Word (.docx) file to start a new version.")
+
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    if src.suffix.lower() != ".docx":
+        raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    return src
+
+
+def _resolve_roll_forward_parent(
+    args: Mapping[str, Any],
+    *,
+    require_module: bool,
+) -> tuple[str, int, str, int, str]:
+    """Validate and resolve canonical ``(module, parent_num, parent_id, child_num, child_id)``."""
+    raw_module = _optional_str(args, "module")
+    raw_essay_id = _optional_str(args, "essay_id")
+    raw_parent = _optional_str(args, "parent")
+    raw_version = _optional_str(args, "version")
+
+    mod: str
+    norm_essay_id: str | None = None
+    if raw_module is not None:
+        if parse_sequence_id(raw_module) is not None:
+            raise ValueError(
+                f"Give the module code without a version number (for example {raw_module.rpartition('-')[0]})."
+            )
+        mod_err = essay_id_error(raw_module)
+        if mod_err:
+            raise ValueError(mod_err)
+        mod = raw_module
+        if raw_essay_id is not None:
+            norm_essay_id = normalize_version_target(mod, raw_essay_id)
+            if norm_essay_id is None:
+                raise ValueError(
+                    f"{raw_essay_id} is not a valid version for {mod}. "
+                    f"Give a version such as {mod}-1."
+                )
+    else:
+        if require_module:
+            raise ValueError("Please provide a module code.")
+        if raw_essay_id is None:
+            raise ValueError("Please provide an essay ID or module code.")
+        parsed_eid = parse_sequence_id(raw_essay_id)
+        if parsed_eid is None:
+            raise ValueError(
+                f"{raw_essay_id} is not a valid essay version ID (for example MOD101-1)."
+            )
+        mod = parsed_eid[0]
+        norm_essay_id = f"{parsed_eid[0]}-{parsed_eid[1]}"
+
+    norm_parent: str | None = None
+    if raw_parent is not None:
+        norm_parent = normalize_version_target(mod, raw_parent)
+        if norm_parent is None:
+            raise ValueError(
+                f"{raw_parent} is not a valid version for {mod}. "
+                f"Give a version such as 1 or {mod}-1."
+            )
+
+    norm_version: str | None = None
+    if raw_version is not None:
+        norm_version = normalize_version_target(mod, raw_version)
+        if norm_version is None:
+            raise ValueError(
+                f"{raw_version} is not a valid version for {mod}. "
+                f"Give a version such as 1 or {mod}-1."
+            )
+
+    specified = [tok for tok in (norm_essay_id, norm_parent, norm_version) if tok is not None]
+    unique_targets = list(dict.fromkeys(specified))
+    if len(unique_targets) > 1:
+        raise ValueError(
+            f"Conflicting essay targets ({' vs '.join(unique_targets)}). "
+            "Specify only one parent version."
+        )
+
+    numbers = sequence_numbers(mod)
+    parent_id: str
+    parent_num: int
+    if unique_targets:
+        parent_id = unique_targets[0]
+        parsed_target = parse_sequence_id(parent_id)
+        if parsed_target is None:
+            raise ValueError(f"{parent_id} is not a valid essay version ID.")
+        parent_num = parsed_target[1]
+    else:
+        if not numbers:
+            raise ValueError(f"{mod} has no version to start a new version from yet.")
+        saved = read_last_saved(mod)
+        parent_num = saved if saved in numbers else numbers[-1]
+        parent_id = f"{mod}-{parent_num}"
+
+    child_num = (max(numbers) + 1) if numbers else (parent_num + 1)
+    child_id = f"{mod}-{child_num}"
+    return mod, parent_num, parent_id, child_num, child_id
+
+
+def _format_roll_forward_summary(
+    rolled: Mapping[str, Any],
+    *,
+    reopened_module: bool = False,
+) -> str:
+    child_id = str(rolled["essay_id"])
+    parent_id = str(rolled["parent_id"])
+    stage = int(rolled["target_stage"])
+    stage_label = str(rolled["stage_label"])
+    prefix = f"Reopened {rolled['module']} and started " if reopened_module else "Started "
+    if rolled.get("from_docx"):
+        relinked = int(rolled.get("relinked_citations") or 0)
+        unrec = rolled.get("unrecognized_citations") or []
+        unrec_note = (
+            f" {len(unrec)} hand-typed citation(s) could not be matched automatically and will be "
+            "flagged for you to check."
+            if unrec
+            else ""
+        )
+        return (
+            f"{prefix}{child_id} from your edited Word file at Stage {stage} ({stage_label}), "
+            f"re-linking {relinked} verified citation(s). {parent_id} stays archived and untouched."
+            f"{unrec_note}"
+        )
+    return (
+        f"{prefix}{child_id} from {parent_id} at Stage {stage} ({stage_label}). "
+        f"{parent_id} stays untouched."
+    )
+
+
+def _execute_roll_forward_payload(
+    payload: Mapping[str, Any],
+    *,
+    override_stage: str | int | None = None,
+) -> dict[str, Any]:
+    """Execute a validated roll-forward or archived-module-reopen payload atomically."""
+    kind = str(payload.get("kind") or "roll_forward")
+    module = str(payload["module"])
+    parent_id = str(payload["parent_id"])
+    raw_stage: str | int | None = (
+        override_stage
+        if override_stage is not None
+        and (not isinstance(override_stage, str) or override_stage.strip())
+        else payload.get("target_stage", 4)
+    )
+    effective_stage = parse_roll_forward_stage(raw_stage)
+
+    edited_path: Path | None = None
+    raw_edited = payload.get("edited_docx_path")
+    if isinstance(raw_edited, str) and raw_edited.strip():
+        edited_path = Path(raw_edited)
+        if edited_path.is_absolute():
+            _refuse_absolute_symlink_chain(edited_path)
+        elif edited_path.is_symlink():
+            raise OSError("Uploaded files cannot be symlinks.")
+        if edited_path.suffix.lower() != ".docx":
+            raise ValueError("Edited draft must be a Word (.docx) file.")
+        raw_bytes = read_docx_bytes_bounded(edited_path)
+        expected_sha = payload.get("edited_docx_sha256")
+        if isinstance(expected_sha, str) and expected_sha.strip():
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if actual_sha != expected_sha.strip():
+                raise ValueError(
+                    "Your edited Word file changed after this preview was created. "
+                    "Upload the file again to start the new version."
+                )
+
+    reopened_module = False
+    saved_archived_bytes: bytes | None = None
+    marker_path = archived_path(module)
+    if kind == "reopen_module_roll_forward" and is_archived(module):
+        if marker_path.is_symlink():
+            raise OSError("Archive marker cannot be a symlink.")
+        saved_archived_bytes = marker_path.read_bytes()
+        unarch = unarchive_module_direct(module)
+        if unarch.get("ok") is not True:
+            raise ValueError(
+                _legacy_summary(unarch, "", f"Could not reopen archived module {module}.")
+            )
+        reopened_module = True
+
+    try:
+        rolled = roll_forward_sequence(
+            parent_id,
+            target_stage=effective_stage,
+            edited_docx_path=edited_path,
+        )
+    except BaseException:
+        if reopened_module and saved_archived_bytes is not None:
+            marker_path.parent.mkdir(parents=True, exist_ok=True)
+            replace_bytes(marker_path, saved_archived_bytes)
+        raise
+
+    return {
+        "roll_forward": rolled,
+        "reopened_module": reopened_module,
+        "essay_id": rolled["essay_id"],
+        "phase": rolled["phase"],
+    }
+
+
+def _handle_roll_forward_request(
+    tool: str,
+    action: str,
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None,
+    require_docx: bool,
+    require_module: bool,
+) -> types.CallToolResult:
+    """Shared handler for ``essay_project(action='clone')`` and ``essay_intake(action='upload_file', rollForward=True)``."""
+    essay_id_hint = _optional_str(args, "essay_id") or _optional_str(args, "parent")
+    archived_db_refused = _version_archived_refusal(
+        tool,
+        action,
+        essay_id_hint,
+        args,
+        check_essay_id=False,
+    )
+    if archived_db_refused is not None:
+        return archived_db_refused
+
+    mod, parent_num, parent_id, child_num, child_id = _resolve_roll_forward_parent(
+        args,
+        require_module=require_module,
+    )
+
+    refused = _legacy_readonly_refusal(
+        tool,
+        action,
+        parent_id,
+        args,
+        extra_ids=(parent_id, mod),
+    )
+    if refused is not None:
+        return refused
+
+    raw_start_stage = args.get("start_stage")
+    has_explicit_start_stage = raw_start_stage is not None and (
+        not isinstance(raw_start_stage, str) or bool(raw_start_stage.strip())
+    )
+    try:
+        parsed_stage = parse_roll_forward_stage(raw_start_stage) if has_explicit_start_stage else 4
+    except RollForwardStageError as exc:
+        return _roll_forward_stage_refusal(tool, action, parent_id, exc)
+
+    edited_docx_path = _resolve_roll_forward_source_docx(args, require_file=require_docx)
+    edited_docx_sha256: str | None = None
+    if edited_docx_path is not None:
+        edited_bytes = read_docx_bytes_bounded(edited_docx_path)
+        edited_docx_sha256 = hashlib.sha256(edited_bytes).hexdigest()
+
+    ws_root = workspace_root()
+    mod_dir = essay_dir(mod)
+    versions_dir = mod_dir / "versions"
+    src_dir = sequence_dir(mod, parent_num)
+    if (
+        mod_dir.is_symlink()
+        or versions_dir.is_symlink()
+        or src_dir.is_symlink()
+        or ws_root.is_symlink()
+    ):
+        raise OSError("Cannot roll forward through a symbolic link in the essay workspace.")
+
+    ro_parent = SequenceStore.open_readonly(parent_id)
+    if not ro_parent.exists():
+        raise FileNotFoundError(ro_parent.db_path)
+    parent_ms = ro_parent.load_latest_manuscript()
+    parent_ir_sha = parent_ms.ir_sha256 if parent_ms is not None else ""
+    parent_archived = ro_parent.is_version_archived()
+    parent_phase = compute_phase(ro_parent).value
+
+    stage_preview = _coerce_bool(args.get("stage_preview"), default=False) or (
+        _optional_str(args, "step") == "preview"
+    )
+    wants_elicitation = supports_elicitation(client_capabilities)
+
+    if is_archived(mod):
+        reopen_confirmed = _coerce_bool(args.get("reopen_archived_module"), default=False)
+        payload_reopen: dict[str, Any] = {
+            "kind": "reopen_module_roll_forward",
+            "module": mod,
+            "parent_id": parent_id,
+            "parent_num": parent_num,
+            "child_id": child_id,
+            "child_num": child_num,
+            "target_stage": parsed_stage,
+            "explicit_start_stage": has_explicit_start_stage,
+            "from_docx": edited_docx_path is not None,
+            "parent_archived": parent_archived,
+            "edited_docx_path": str(edited_docx_path) if edited_docx_path is not None else None,
+            "edited_docx_sha256": edited_docx_sha256,
+        }
+        if not reopen_confirmed or stage_preview or wants_elicitation:
+            preview_lines = [
+                f"Module {mod} is currently archived.",
+                f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
+                f"Version {child_num} ({child_id}) will open at Stage {parsed_stage} — {ROLL_FORWARD_STAGE_NAMES[parsed_stage]}.",
+            ]
+            if edited_docx_path is not None:
+                preview_lines.append(f"Edited Word file: {edited_docx_path.name}")
+            pending = stage_roll_forward_action(
+                parent_id=parent_id,
+                action="reopen_module_roll_forward",
+                summary=(
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
+                ),
+                diff_preview="\n".join(preview_lines),
+                base_ir_sha256=parent_ir_sha,
+                payload=payload_reopen,
+            )
+            prompt = build_confirmation_prompt(pending, client_capabilities)
+            return _make_result(
+                tool=tool,
+                action=action,
+                ok=True,
+                summary=(
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
+                ),
+                essay_id=parent_id,
+                phase=parent_phase,
+                data={
+                    "staged": True,
+                    "reopen_required": True,
+                    "tx_id": pending.tx_id,
+                    "parent_id": parent_id,
+                    "next_essay_id": child_id,
+                    "confirmation": prompt,
+                },
+            )
+
+        executed = _execute_roll_forward_payload(payload_reopen)
+        rolled = executed["roll_forward"]
+        return _make_result(
+            tool=tool,
+            action=action,
+            ok=True,
+            summary=_format_roll_forward_summary(rolled, reopened_module=True),
+            essay_id=rolled["essay_id"],
+            phase=rolled["phase"],
+            data={
+                "staged": False,
+                "reopened_module": True,
+                "roll_forward": rolled,
+                "result": rolled,
+            },
+        )
+
+    wants_popup = stage_preview or (not has_explicit_start_stage and wants_elicitation)
+    payload_rf: dict[str, Any] = {
+        "kind": "roll_forward",
+        "module": mod,
+        "parent_id": parent_id,
+        "parent_num": parent_num,
+        "child_id": child_id,
+        "child_num": child_num,
+        "target_stage": parsed_stage,
+        "from_docx": edited_docx_path is not None,
+        "parent_archived": parent_archived,
+        "edited_docx_path": str(edited_docx_path) if edited_docx_path is not None else None,
+        "edited_docx_sha256": edited_docx_sha256,
+    }
+    if wants_popup:
+        preview_lines = [
+            f"Parent version: {parent_id} ({'archived and untouched' if parent_archived else 'unchanged'})",
+            f"New version: {child_id}",
+            f"Recommended stage: Stage {parsed_stage} — {ROLL_FORWARD_STAGE_NAMES[parsed_stage]}",
+        ]
+        if edited_docx_path is not None:
+            preview_lines.append(f"Edited Word file: {edited_docx_path.name}")
+        lead_summary = (
+            f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+            f"Start Version {child_num} ({child_id}) at Stage {parsed_stage} "
+            f"({ROLL_FORWARD_STAGE_NAMES[parsed_stage]})?"
+            if parent_archived
+            else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
+            f"at Stage {parsed_stage} ({ROLL_FORWARD_STAGE_NAMES[parsed_stage]})?"
+        )
+        pending = stage_roll_forward_action(
+            parent_id=parent_id,
+            action="roll_forward",
+            summary=lead_summary,
+            diff_preview="\n".join(preview_lines),
+            base_ir_sha256=parent_ir_sha,
+            payload=payload_rf,
+        )
+        prompt = build_confirmation_prompt(pending, client_capabilities)
+        return _make_result(
+            tool=tool,
+            action=action,
+            ok=True,
+            summary=lead_summary,
+            essay_id=parent_id,
+            phase=parent_phase,
+            data={
+                "staged": True,
+                "tx_id": pending.tx_id,
+                "parent_id": parent_id,
+                "next_essay_id": child_id,
+                "confirmation": prompt,
+            },
+        )
+
+    executed = _execute_roll_forward_payload(payload_rf)
+    rolled = executed["roll_forward"]
+    return _make_result(
+        tool=tool,
+        action=action,
+        ok=True,
+        summary=_format_roll_forward_summary(rolled, reopened_module=False),
+        essay_id=rolled["essay_id"],
+        phase=rolled["phase"],
+        data={
+            "staged": False,
+            "roll_forward": rolled,
+            "result": rolled,
+        },
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tool 1: essay_project
 # ---------------------------------------------------------------------------
@@ -1133,74 +1682,13 @@ def _handle_project(
         )
 
     if action == "clone":
-        clone_module = _require_str(args, "module", "a module code")
-        parent = _optional_str(args, "parent")
-        norm_parent: str | None = None
-        if parent is not None:
-            norm_parent = normalize_version_target(clone_module, parent)
-            if norm_parent is None:
-                raise ValueError(
-                    f"{parent} is not a valid version for {clone_module}. "
-                    f"Give a version such as 1 or {clone_module}-1."
-                )
-        refused = _legacy_readonly_refusal(
+        return _handle_roll_forward_request(
             "essay_project",
             action,
-            essay_id or norm_parent,
             args,
-            extra_ids=(norm_parent, clone_module),
-        )
-        if refused is not None:
-            return refused
-        # Cloning an archived parent into a fresh child version is allowed, but a caller-supplied
-        # db_path pointing at an archived database must never be mutated.
-        archived_db_refused = _version_archived_refusal(
-            "essay_project",
-            action,
-            essay_id or norm_parent,
-            args,
-            check_essay_id=False,
-        )
-        if archived_db_refused is not None:
-            return archived_db_refused
-        start_stage = _optional_str(args, "start_stage")
-        res = _run_legacy_action(
-            lambda step, fp: essay_sequence_new(
-                module=clone_module,
-                step=step,
-                parent=norm_parent,
-                start_stage=start_stage,
-                previewFingerprint=fp,
-            ),
-            requested_step=_optional_str(args, "step"),
-            preview_fingerprint=_optional_str(args, "previewFingerprint"),
-        )
-        ok = res.get("ok") is True
-        cloned_id = _optional_str(res, "essay_id") or _optional_str(res, "version_id") or essay_id
-        if ok and res.get("wrote") is True and cloned_id:
-            # Always bind strictly to the newly created child sequence.db (never a caller db_path).
-            cloned_store = SequenceStore(cloned_id)
-            if cloned_store.exists():
-                parent_resolved = _optional_str(res, "parent") or norm_parent or f"{clone_module}-1"
-                cloned_store.reset_for_roll_forward(
-                    cloned_id,
-                    target_stage=4,
-                    parent_id=parent_resolved,
-                )
-            else:
-                cloned_store.initialize()
-        return _make_result(
-            tool="essay_project",
-            action=action,
-            ok=ok,
-            summary=_legacy_summary(
-                res, "Created a new copy of your essay.", "Could not clone that essay."
-            ),
-            next_step=_legacy_next_step(
-                res, "Check the module code and parent essay, then try again."
-            ),
-            essay_id=cloned_id,
-            data={"result": res},
+            client_capabilities=client_capabilities,
+            require_docx=False,
+            require_module=True,
         )
 
     if action == "archive":
@@ -1639,13 +2127,22 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     )
 
 
-def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
+def _handle_intake(
+    args: Mapping[str, Any],
+    *,
+    client_capabilities: Mapping[str, Any] | None = None,
+) -> types.CallToolResult:
     action = _require_str(args, "action")
     essay_id = _optional_str(args, "essay_id")
     refused = _legacy_readonly_refusal("essay_intake", action, essay_id, args)
     if refused is not None:
         return refused
-    if action in {"save_contract", "voice_profile_save", "voice_profile_clear", "upload_file"}:
+    is_roll_forward_upload = action == "upload_file" and _coerce_bool(
+        args.get("rollForward"), default=False
+    )
+    if action in {"save_contract", "voice_profile_save", "voice_profile_clear"} or (
+        action == "upload_file" and not is_roll_forward_upload
+    ):
         archived_refused = _version_archived_refusal("essay_intake", action, essay_id, args)
         if archived_refused is not None:
             return archived_refused
@@ -1803,6 +2300,37 @@ def _handle_intake(args: Mapping[str, Any]) -> types.CallToolResult:
         )
 
     if action == "upload_file":
+        if is_roll_forward_upload:
+            archived_db_refused = _version_archived_refusal(
+                "essay_intake",
+                action,
+                essay_id,
+                args,
+                check_essay_id=False,
+            )
+            if archived_db_refused is not None:
+                return archived_db_refused
+            if _has_non_docx_upload_hint(args):
+                archived_target_refused = _version_archived_refusal(
+                    "essay_intake",
+                    action,
+                    essay_id,
+                    args,
+                )
+                if archived_target_refused is not None:
+                    return archived_target_refused
+                raise ValueError(
+                    "Only an edited Word (.docx) file can be used with rollForward=True. "
+                    "Upload a .docx file to start a new version."
+                )
+            return _handle_roll_forward_request(
+                "essay_intake",
+                action,
+                args,
+                client_capabilities=client_capabilities,
+                require_docx=True,
+                require_module=False,
+            )
         if essay_id:
             uploaded = _upload_file_to_vnext_folder(essay_id, args)
             ro_store = _store_for(essay_id, args, read_only=True)
@@ -2774,6 +3302,78 @@ def _handle_draft(
     refused = _legacy_readonly_refusal("essay_draft", action, seq_id, args)
     if refused is not None:
         return refused
+    if action in {"confirm_action", "discard_action"}:
+        archived_db_refused = _version_archived_refusal(
+            "essay_draft",
+            action,
+            seq_id,
+            args,
+            check_essay_id=False,
+        )
+        if archived_db_refused is not None:
+            return archived_db_refused
+        tx_id_cand = _optional_str(args, "tx_id")
+        rf_pending = load_roll_forward_action(tx_id_cand) if tx_id_cand is not None else None
+        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == seq_id:
+            decision_rf = "confirm" if action == "confirm_action" else "discard"
+            override_raw: str | int | None = None
+            if decision_rf == "confirm":
+                raw_ovr = (
+                    args.get("start_stage")
+                    if args.get("start_stage") is not None
+                    else args.get("other_stage")
+                )
+                if raw_ovr is not None and (not isinstance(raw_ovr, str) or raw_ovr.strip()):
+                    try:
+                        override_raw = parse_roll_forward_stage(raw_ovr)
+                    except RollForwardStageError as exc:
+                        return _roll_forward_stage_refusal("essay_draft", action, seq_id, exc)
+            ro_parent = SequenceStore.open_readonly(seq_id)
+            parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
+            current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
+            rf_resolution = resolve_roll_forward_action(
+                tx_id_cand or "",
+                expected_parent_id=seq_id,
+                current_ir_sha256=current_ir,
+                decision=decision_rf,  # type: ignore[arg-type]
+                on_confirm=lambda payload: _execute_roll_forward_payload(
+                    payload,
+                    override_stage=override_raw,
+                ),
+            )
+            ok = rf_resolution.status in {"confirmed", "discarded"}
+            res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
+            rolled = res_payload.get("roll_forward")
+            reopened = bool(res_payload.get("reopened_module", False))
+            out_phase: str | None
+            if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
+                out_essay_id = str(rolled["essay_id"])
+                out_phase = str(rolled["phase"])
+                out_summary = _format_roll_forward_summary(rolled, reopened_module=reopened)
+                out_data: dict[str, Any] = {
+                    "resolution": rf_resolution.to_dict(),
+                    "roll_forward": dict(rolled),
+                    "reopened_module": reopened,
+                }
+            else:
+                out_essay_id = seq_id
+                out_phase = compute_phase(ro_parent).value if ro_parent.exists() else None
+                out_summary = rf_resolution.message
+                out_data = {
+                    "resolution": rf_resolution.to_dict(),
+                    "cancelled": rf_resolution.status == "discarded",
+                }
+            return _make_result(
+                tool="essay_draft",
+                action=action,
+                ok=ok,
+                error_code=None if ok else f"tx-{rf_resolution.status}",
+                summary=out_summary,
+                essay_id=out_essay_id,
+                phase=out_phase,
+                data=out_data,
+            )
+
     if action in {
         "writing_sheet_create",
         "writing_sheet_import",
@@ -4005,7 +4605,11 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "direct": {"type": "boolean"},
                 "number": {"type": "integer"},
                 "parent": {"type": "string"},
-                "start_stage": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "file_path": {"type": "string"},
+                "source_path": {"type": "string"},
+                "reopen_archived_module": {"type": "boolean"},
+                "stage_preview": {"type": "boolean"},
                 "where": {"type": "string"},
                 "version": {"type": "string"},
                 "archive_path": {"type": "string"},
@@ -4094,6 +4698,11 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "step": {"type": "string"},
                 "create": {"type": "boolean"},
                 "rollForward": {"type": "boolean"},
+                "parent": {"type": "string"},
+                "version": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "reopen_archived_module": {"type": "boolean"},
+                "stage_preview": {"type": "boolean"},
                 "reading": {"type": "string"},
                 "previewFingerprint": {"type": "string"},
                 "db_path": {"type": "string"},
@@ -4189,6 +4798,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "reason": {"type": "string"},
                 "stage_preview": {"type": "boolean"},
                 "tx_id": {"type": "string"},
+                "start_stage": {"type": ["string", "integer"]},
+                "other_stage": {"type": ["string", "integer"]},
                 "seed_notes": {
                     "type": "array",
                     "description": (
@@ -4414,7 +5025,7 @@ def dispatch_writer_tool(
         if name == "essay_project":
             return _handle_project(args, client_capabilities=client_capabilities)
         if name == "essay_intake":
-            return _handle_intake(args)
+            return _handle_intake(args, client_capabilities=client_capabilities)
         if name == "essay_research":
             return _handle_research(args, client_capabilities=client_capabilities)
         if name == "essay_draft":
@@ -4467,6 +5078,113 @@ async def _maybe_resolve_with_elicitation(
         return result
 
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
+    tool_name = str(structured.get("tool") or "essay_draft")
+    action_name = str(structured.get("action") or "confirm_action")
+
+    rf_pending = load_roll_forward_action(tx_id)
+    if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
+        outcome = await attempt_form_elicitation(
+            rf_pending,
+            session=session,
+            client_capabilities=client_capabilities,
+            related_request_id=related_request_id,
+        )
+        if outcome.decision is None:
+            updated_data = dict(data)
+            raw_conf = updated_data.get("confirmation")
+            if isinstance(raw_conf, Mapping):
+                conf = dict(raw_conf)
+                conf["mode"] = "chat_fallback"
+                if outcome.fallback_reason:
+                    conf["fallback_reason"] = outcome.fallback_reason
+                updated_data["confirmation"] = conf
+            return _make_result(
+                tool=tool_name,
+                action=action_name,
+                ok=True,
+                summary=str(structured.get("summary") or f"Preview ready: {rf_pending.summary}."),
+                essay_id=essay_id,
+                phase=structured.get("phase") if isinstance(structured.get("phase"), str) else None,
+                data=updated_data,
+            )
+
+        override_stage: int | None = None
+        if outcome.decision == "confirm" and outcome.other_stage:
+            try:
+                override_stage = parse_roll_forward_stage(outcome.other_stage)
+            except RollForwardStageError as exc:
+                delete_roll_forward_action(tx_id)
+                return _roll_forward_stage_refusal(tool_name, action_name, essay_id, exc)
+
+        ro_parent = SequenceStore.open_readonly(essay_id)
+        parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
+        current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
+
+        try:
+            rf_resolution = resolve_roll_forward_action(
+                tx_id,
+                expected_parent_id=essay_id,
+                current_ir_sha256=current_ir,
+                decision=outcome.decision,
+                on_confirm=lambda payload: _execute_roll_forward_payload(
+                    payload,
+                    override_stage=override_stage,
+                ),
+            )
+        except RollForwardStageError as exc:
+            delete_roll_forward_action(tx_id)
+            return _roll_forward_stage_refusal(tool_name, action_name, essay_id, exc)
+        except Exception as exc:
+            delete_roll_forward_action(tx_id)
+            code, message, next_step = _format_student_error(exc)
+            return _make_result(
+                tool=tool_name,
+                action=action_name,
+                ok=False,
+                error_code=code,
+                summary=message,
+                next_step=next_step,
+                essay_id=essay_id,
+            )
+
+        ok = rf_resolution.status in {"confirmed", "discarded"}
+        res_data_rf: dict[str, Any] = {
+            "staged": False,
+            "elicitation_resolved": True,
+            "decision": outcome.decision,
+            "resolution": rf_resolution.to_dict(),
+        }
+        if outcome.other_stage:
+            res_data_rf["other_stage"] = outcome.other_stage
+        res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
+        rolled = res_payload.get("roll_forward")
+        reopened = bool(res_payload.get("reopened_module", False))
+        if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
+            res_data_rf["roll_forward"] = dict(rolled)
+            res_data_rf["result"] = dict(rolled)
+            res_data_rf["reopened_module"] = reopened
+            return _make_result(
+                tool=tool_name,
+                action=action_name,
+                ok=True,
+                summary=_format_roll_forward_summary(rolled, reopened_module=reopened),
+                essay_id=str(rolled["essay_id"]),
+                phase=str(rolled["phase"]),
+                data=res_data_rf,
+            )
+
+        res_data_rf["cancelled"] = rf_resolution.status == "discarded"
+        return _make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=ok,
+            error_code=None if ok else f"tx-{rf_resolution.status}",
+            summary=rf_resolution.message,
+            essay_id=essay_id,
+            phase=compute_phase(ro_parent).value if ro_parent.exists() else None,
+            data=res_data_rf,
+        )
+
     store = _store_for(essay_id, args)
     pending = store.load_pending_tx(tx_id)
     if pending is None:
@@ -4478,8 +5196,6 @@ async def _maybe_resolve_with_elicitation(
         client_capabilities=client_capabilities,
         related_request_id=related_request_id,
     )
-    tool_name = str(structured.get("tool") or "essay_draft")
-    action_name = str(structured.get("action") or "confirm_action")
 
     if outcome.decision is None:
         # Clean durable fallback: keep pending_tx in sequence.db and advertise chat_fallback.

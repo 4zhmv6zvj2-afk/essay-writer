@@ -65,8 +65,12 @@ A source-id placeholder (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or narrative `@S
 _Avoid_: Inline tag, citation token, short-id placeholder
 
 **Roll-Forward**:
-Creating a new numbered sequence version from an existing sequence while leaving parent versions untouched on disk.
+Creating a new numbered sequence version (`<module>-<n+1>`) at Stages 1–4 (default Stage 4 — Verify and revise; Stage 5 refused) from an existing or completed archived version—either from a student-edited Word `.docx` (re-linking recognized Harvard citations back to `@S#`) or as a clean clone—while clearing old verdicts, approvals, and archive state and leaving the parent version byte-for-byte untouched.
 _Avoid_: Version clone, sequence copy, carry-over
+
+**Completed Version Archive**:
+The automatic read-only freeze (`version_archived=1`) applied to a single compiled sequence version upon final Word export (`Completed (archived)`), protecting its approved deliverables while keeping the module open for new roll-forward versions.
+_Avoid_: Module lock, global archive, legacy freeze
 
 **Manuscript IR**:
 The canonical, versioned intermediate representation of an essay's sections, sentence provenance, locked citation anchors, student seed notes, and revision log, sealed by a deterministic SHA-256 content hash (`ir_sha256`).

@@ -43,6 +43,7 @@ Every new essay moves through five deterministic phases tracked inside one `sequ
    - `<module>-findings.docx` (review rubric and findings summary)
    - `<module>-comments.docx` (draft with revision/review notes)
    - `<module>-provenance.json` (verifiable audit trail ending with `"compiled"`)
+   - **Automatic per-version archiving:** Compiling freezes only that finished version (`version_archived=1`, visible as `Completed (archived)` and strictly read-only) while leaving the module open so a new version can be started anytime without altering the approved Word file.
 
 ## Single-database persistence & previous-version safety
 
@@ -69,11 +70,11 @@ Students run all maintenance actions directly from chat via `essay_system`:
 - `copy_to_documents` — copy compiled Word deliverables to the configured Documents folder with macOS quarantine clearing.
 - `support_bundle` — pack a mode-`0600` privacy-scrubbed `support.zip` including a redacted `sequence-snapshot.json` (zero personal paths, API keys, or tokens).
 
-## Deleting & handing off essays
+## Rolling forward, deleting & handing off essays
 
-- `essay_project(action="clone")` creates a new version (`<module>-<n+1>`) while leaving parent versions untouched.
+- **Roll-forward (`essay_intake(action="upload_file", rollForward=true)` and `essay_project(action="clone")`):** Starts a fresh version (`<module>-<n+1>`) from an edited Word `.docx` (stripping the cover page and compiled reference list, re-linking recognized Harvard citations back to verified `@S#` sources, and letting Stage 4 gates flag unrecognized hand-typed citations) or from the saved parent draft while leaving frozen parent versions byte-for-byte untouched. Clears old review verdicts, final approval, compiled deliverables, and archive flags. Supports reopening at **Stage 4 (Verify and revise, default)** or **Stages 1–3**; jumping directly to Stage 5 / Compile / Complete / Archive is refused (`invalid-roll-forward-stage`). On popup-capable hosts, triggers a native `roll_forward` (or `reopen_module_roll_forward` when the module was manually archived) Form Elicitation popup with durable chat fallback.
 - `essay_project(action="export" | "import")` moves an essay between Antigravity App and Grok Bot using a manifest-verified zip bundle without overwriting existing versions.
-- `essay_project(action="delete")` previews workspace and local deliverable paths first and requires explicit confirmation before removing anything.
+- `essay_project(action="delete")` previews workspace and local deliverable paths first and requires explicit confirmation before removing anything (and never deletes an archived completed version).
 
 ## Photos
 

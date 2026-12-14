@@ -1063,11 +1063,6 @@ def test_vnext_delegated_actions_and_edge_branches(
 
     # essay_project: list, create (preview), clone, archive, unarchive, delete, export, import
     assert dispatch_writer_tool("essay_project", {"action": "list"}).is_error is False
-    monkeypatch.setattr(
-        server_vnext,
-        "essay_sequence_new",
-        lambda **_kw: {"ok": True, "wrote": False, "essay_id": seq_id, "next": "Preview ready."},
-    )
     assert (
         dispatch_writer_tool("essay_project", {"action": "create", "module": "URB7010"}).is_error
         is False

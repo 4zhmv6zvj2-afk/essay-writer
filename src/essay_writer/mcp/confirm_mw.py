@@ -8,15 +8,25 @@ with clean structured fallback.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.durable import refuse_repo_write, replace_text
+from essay_writer.workspace.paths import workspace_root
 
 SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
+ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
+    {"roll_forward", "reopen_module_roll_forward"}
+)
+_ROLL_FORWARD_PENDING_DIRNAME: Final[str] = ".pending-rollforward"
+_TX_ID_RE: Final[re.Pattern[str]] = re.compile(r"^tx-[0-9a-f]{16}$")
 
 ConfirmDecision = Literal["confirm", "discard"]
 ConfirmStatus = Literal["confirmed", "discarded", "stale", "missing"]
@@ -315,6 +325,187 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
 }
 
 
+def _roll_forward_pending_dir() -> Path:
+    return workspace_root() / _ROLL_FORWARD_PENDING_DIRNAME
+
+
+def _path_has_symlink_from(path: Path, root: Path) -> bool:
+    if root.is_symlink() or path.is_symlink():
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    if ".." in rel.parts:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def stage_roll_forward_action(
+    *,
+    parent_id: str,
+    action: str,
+    summary: str,
+    diff_preview: str,
+    base_ir_sha256: str,
+    payload: dict[str, Any],
+    created_at: str | None = None,
+) -> PendingAction:
+    """Stage a durable roll-forward or module-reopen preview without touching ``versions/N/``.
+
+    Stored outside ``Essay-writer/<module>/`` so frozen archived versions and module archive
+    markers remain byte-for-byte untouched throughout preview, cancel, and refusal flows.
+    """
+    if action not in ROLL_FORWARD_STAGED_ACTIONS:
+        raise ValueError(f"Unsupported roll-forward staged action: {action!r}")
+    if not isinstance(payload, Mapping):
+        raise TypeError(f"payload must be a mapping, got {type(payload).__name__}")
+    tx_id = _deterministic_tx_id(
+        parent_id,
+        action=action,
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir_sha256,
+        payload=payload,
+    )
+    timestamp = (
+        created_at.strip() if isinstance(created_at, str) and created_at.strip() else _utc_now_iso()
+    )
+    pending = PendingAction(
+        tx_id=tx_id,
+        action=action,
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir_sha256,
+        payload=dict(payload),
+        created_at=timestamp,
+    )
+    ws_root = workspace_root()
+    pending_dir = _roll_forward_pending_dir()
+    target = pending_dir / f"{tx_id}.json"
+    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+        raise OSError("Roll-forward preview folder cannot be or sit inside a symbolic link.")
+    refuse_repo_write(target)
+    replace_text(
+        target,
+        json.dumps(pending.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        mkdir=True,
+    )
+    return pending
+
+
+def load_roll_forward_action(tx_id: str) -> PendingAction | None:
+    """Load a staged non-mutating roll-forward preview by ``tx_id``, or return None."""
+    if not isinstance(tx_id, str):
+        return None
+    cleaned = tx_id.strip()
+    if not _TX_ID_RE.fullmatch(cleaned):
+        return None
+    ws_root = workspace_root()
+    pending_dir = _roll_forward_pending_dir()
+    target = pending_dir / f"{cleaned}.json"
+    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+        return None
+    if not target.is_file():
+        return None
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        pending = PendingAction.from_dict(raw)
+    except (OSError, ValueError, TypeError):
+        return None
+    if pending.tx_id != cleaned or pending.action not in ROLL_FORWARD_STAGED_ACTIONS:
+        return None
+    return pending
+
+
+def delete_roll_forward_action(tx_id: str) -> bool:
+    """Remove a staged roll-forward preview cleanly without touching any essay folder."""
+    if not isinstance(tx_id, str):
+        return False
+    cleaned = tx_id.strip()
+    if not _TX_ID_RE.fullmatch(cleaned):
+        return False
+    ws_root = workspace_root()
+    pending_dir = _roll_forward_pending_dir()
+    target = pending_dir / f"{cleaned}.json"
+    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+        return False
+    if not target.is_file():
+        return False
+    target.unlink(missing_ok=True)
+    try:
+        if pending_dir.is_dir() and not any(pending_dir.iterdir()):
+            pending_dir.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+def resolve_roll_forward_action[T](
+    tx_id: str,
+    *,
+    expected_parent_id: str,
+    current_ir_sha256: str,
+    decision: ConfirmDecision,
+    on_confirm: Callable[[dict[str, Any]], T],
+) -> ConfirmResolution[T]:
+    """Resolve a non-mutating staged roll-forward/reopen preview with zero writes to ``versions/N``."""
+    if decision not in ("confirm", "discard"):
+        raise ValueError(f"decision must be 'confirm' or 'discard', got {decision!r}")
+    if not isinstance(tx_id, str) or not tx_id.strip():
+        return ConfirmResolution(
+            status="missing",
+            tx_id=str(tx_id),
+            message="No preview ID was supplied. Start the new version request again to continue.",
+        )
+
+    cleaned_tx_id = tx_id.strip()
+    pending = load_roll_forward_action(cleaned_tx_id)
+    if pending is None or str(pending.payload.get("parent_id") or "") != expected_parent_id:
+        return ConfirmResolution(
+            status="missing",
+            tx_id=cleaned_tx_id,
+            message="That preview is no longer waiting. Start the new version request again to continue.",
+        )
+
+    if pending.base_ir_sha256 != current_ir_sha256:
+        delete_roll_forward_action(cleaned_tx_id)
+        return ConfirmResolution(
+            status="stale",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=(
+                "Your essay changed since this preview was created, so the old preview was "
+                "cleared. Start the new version request again to continue."
+            ),
+        )
+
+    if decision == "discard":
+        delete_roll_forward_action(cleaned_tx_id)
+        return ConfirmResolution(
+            status="discarded",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=f"Cancelled: kept {expected_parent_id} as it is. Nothing was changed.",
+        )
+
+    unwrapped_payload = pending.to_dict()["payload"]
+    result = on_confirm(unwrapped_payload)
+    delete_roll_forward_action(cleaned_tx_id)
+    return ConfirmResolution(
+        status="confirmed",
+        tx_id=pending.tx_id,
+        action=pending,
+        result=result,
+        message=f"Confirmed: {pending.summary}.",
+    )
+
+
 def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
     """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
     if not isinstance(pending, PendingAction):
@@ -323,6 +514,138 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
     preview_excerpt = pending.diff_preview.strip()
     if len(preview_excerpt) > 600:
         preview_excerpt = preview_excerpt[:597].rstrip() + "..."
+
+    if pending.action == "roll_forward":
+        parent_num = pending.payload.get("parent_num") or 1
+        child_num = pending.payload.get("child_num") or 2
+        from_docx = bool(pending.payload.get("from_docx"))
+        parent_archived = bool(pending.payload.get("parent_archived", True))
+        if from_docx and parent_archived:
+            lead = (
+                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                f"I'll start Version {child_num} from your edited Word file — choose Stage 4 to check "
+                "and review your edits, or type Stage 1 (brief), Stage 2 (sources and plan), or "
+                "Stage 3 (drafting) in Other stage."
+            )
+        elif from_docx:
+            lead = (
+                f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
+                "edited Word file — choose Stage 4 to check and review your edits, or type Stage 1 "
+                "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
+            )
+        elif parent_archived:
+            lead = (
+                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                f"I'll start Version {child_num} from your saved essay — choose Stage 4 to check and "
+                "revise your draft, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 "
+                "(drafting) in Other stage."
+            )
+        else:
+            lead = (
+                f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
+                "saved essay — choose Stage 4 to check and revise your draft, or type Stage 1 "
+                "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
+            )
+        header = f"Start Version {child_num}"
+        message = (
+            f"{header}\n\n{lead}\n\n{preview_excerpt}" if preview_excerpt else f"{header}\n\n{lead}"
+        )
+        return {
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "message": message,
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "decision": {
+                            "type": "string",
+                            "title": "Starting stage",
+                            "description": (
+                                "Choose Stage 4 (Verify and revise) to check and review your edits, "
+                                f"or cancel to keep Version {parent_num} as it is."
+                            ),
+                            "enum": ["confirm", "discard"],
+                            "enumNames": [
+                                "Stage 4 — Verify and revise (Recommended)",
+                                f"Cancel — keep Version {parent_num} as it is",
+                            ],
+                        },
+                        "other_stage": {
+                            "type": "string",
+                            "title": "Other stage (optional)",
+                            "description": (
+                                "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
+                                "Stage 2 (sources and plan), or Stage 3 (drafting). "
+                                "Stage 5 (final Word export) is not allowed until edits are checked."
+                            ),
+                        },
+                    },
+                    "required": ["decision"],
+                },
+            },
+            "fallback": {
+                "tx_id": pending.tx_id,
+                "action": pending.action,
+                "summary": pending.summary,
+                "diff_preview": pending.diff_preview,
+                "base_ir_sha256": pending.base_ir_sha256,
+                "created_at": pending.created_at,
+            },
+        }
+
+    if pending.action == "reopen_module_roll_forward":
+        module = str(pending.payload.get("module") or "this module")
+        parent_num = pending.payload.get("parent_num") or 1
+        child_num = pending.payload.get("child_num") or 2
+        header = f"Reopen Archived Module — {module}"
+        message = (
+            f"{header}\n\n{pending.summary}\n\n{preview_excerpt}"
+            if preview_excerpt
+            else f"{header}\n\n{pending.summary}"
+        )
+        return {
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "message": message,
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "decision": {
+                            "type": "string",
+                            "title": "Reopen archived module",
+                            "description": (
+                                f"Reopen {module} and start Version {child_num} while keeping "
+                                f"Version {parent_num} permanently archived, or cancel to leave both untouched."
+                            ),
+                            "enum": ["confirm", "discard"],
+                            "enumNames": [
+                                f"Reopen {module} and start Version {child_num} (Recommended)",
+                                f"Cancel — keep {module} and Version {parent_num} archived",
+                            ],
+                        },
+                        "other_stage": {
+                            "type": "string",
+                            "title": "Other stage (optional)",
+                            "description": (
+                                "Optional: leave blank for the selected stage (default Stage 4), "
+                                "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
+                            ),
+                        },
+                    },
+                    "required": ["decision"],
+                },
+            },
+            "fallback": {
+                "tx_id": pending.tx_id,
+                "action": pending.action,
+                "summary": pending.summary,
+                "diff_preview": pending.diff_preview,
+                "base_ir_sha256": pending.base_ir_sha256,
+                "created_at": pending.created_at,
+            },
+        }
 
     copy = _CHECKPOINT_POPUP_COPY.get(pending.action)
     if copy is not None:
@@ -410,6 +733,7 @@ class ElicitationOutcome:
     attempted: bool
     decision: ConfirmDecision | None
     note: str = ""
+    other_stage: str = ""
     fallback_reason: str | None = None
 
 
@@ -457,14 +781,26 @@ async def attempt_form_elicitation(
         content = raw_content if isinstance(raw_content, Mapping) else {}
         decision_val = str(content.get("decision") or "").strip().casefold()
         note_val = str(content.get("note") or "").strip()
+        other_stage_val = str(content.get("other_stage") or "").strip()
         if decision_val == "confirm":
-            return ElicitationOutcome(attempted=True, decision="confirm", note=note_val)
+            return ElicitationOutcome(
+                attempted=True,
+                decision="confirm",
+                note=note_val,
+                other_stage=other_stage_val,
+            )
         if decision_val == "discard":
-            return ElicitationOutcome(attempted=True, decision="discard", note=note_val)
+            return ElicitationOutcome(
+                attempted=True,
+                decision="discard",
+                note=note_val,
+                other_stage=other_stage_val,
+            )
         return ElicitationOutcome(
             attempted=True,
             decision=None,
             note=note_val,
+            other_stage=other_stage_val,
             fallback_reason="missing_decision",
         )
     return ElicitationOutcome(attempted=True, decision=None, fallback_reason="unexpected_response")
