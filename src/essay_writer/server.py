@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import anyio
 from mcp.server.mcpserver import MCPServer
+from mcp.types import LoggingMessageNotification, LoggingMessageNotificationParams
 
 from essay_writer import __version__
+from essay_writer.diagnostics import build_status as _build_status
+from essay_writer.diagnostics import incident as _incident
+from essay_writer.diagnostics.build_status import (
+    arm_idle_clock,
+    bind_mcp_session,
+)
 from essay_writer.diagnostics.debug_log import (
     essay_debug_export,
     essay_debug_wipe,
@@ -189,7 +198,6 @@ class _StatusServer(MCPServer):
     """Writer or reviewer server that can push a stale line after the tool returns."""
 
     async def _handle_call_tool(self, ctx: Any, params: Any) -> Any:
-        from essay_writer.diagnostics.build_status import bind_mcp_session
 
         bind_mcp_session(ctx.session)
         return await super()._handle_call_tool(ctx, params)
@@ -198,24 +206,14 @@ class _StatusServer(MCPServer):
 @asynccontextmanager
 async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
     """Flush a queued status line to the open client. This is not a heartbeat."""
-    import anyio
 
     async def _drain() -> None:
-        import time
-
-        from mcp.types import (
-            LoggingMessageNotification,
-            LoggingMessageNotificationParams,
-        )
-
-        from essay_writer.diagnostics.build_status import bound_mcp_session, flush_student_push
-        from essay_writer.diagnostics.incident import note_exception
 
         last_logged: dict[str, float] = {}
 
         async def _send(essay_id: str, lines: list[str]) -> None:
             del essay_id
-            session = bound_mcp_session()
+            session = _build_status.bound_mcp_session()
             if session is None or not lines:
                 return
             await session.send_notification(
@@ -230,16 +228,16 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
 
         while True:
             await anyio.sleep(0.25)
-            if bound_mcp_session() is None:
+            if _build_status.bound_mcp_session() is None:
                 continue
             try:
-                await flush_student_push(_send)
+                await _build_status.flush_student_push(_send)
             except Exception as exc:
                 now = time.monotonic()
                 key = type(exc).__name__
                 if now - last_logged.get(key, -60.0) >= 60.0:
                     last_logged[key] = now
-                    note_exception(exc)
+                    _incident.note_exception(exc)
                 continue
 
     async with anyio.create_task_group() as tasks:
@@ -251,7 +249,6 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
 
 
 def build_server() -> MCPServer:
-    from essay_writer.diagnostics.build_status import arm_idle_clock
 
     arm_idle_clock()
     server = _StatusServer(
@@ -268,7 +265,6 @@ def build_server() -> MCPServer:
 
 def build_review_server() -> MCPServer:
     """Reviewer seat. The writer server does not mount essay_review."""
-    from essay_writer.diagnostics.build_status import arm_idle_clock
 
     arm_idle_clock()
     server = _StatusServer(

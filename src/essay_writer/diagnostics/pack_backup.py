@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.student_voice import speak
+from essay_writer.word.draft_from_review import stored_critical_reviews
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -33,7 +34,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import file_lock, refuse_repo_write
+from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
@@ -220,7 +221,6 @@ def _embed_reviews(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     """Copy review markdown already on disk into the pack when the pack has none."""
     if "critical_reviews" in pack:
         return pack
-    from essay_writer.word.draft_from_review import stored_critical_reviews
 
     rows = stored_critical_reviews(essay_id)
     if not rows:
@@ -609,6 +609,5 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
 
 
 def _replace_bytes(path: Path, data: bytes) -> None:
-    from essay_writer.workspace.durable import replace_bytes
 
     replace_bytes(path, data)

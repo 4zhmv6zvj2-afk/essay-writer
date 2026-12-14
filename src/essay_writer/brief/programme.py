@@ -1,3 +1,5 @@
+from essay_writer.citations.referencing_guide import read_handbook
+
 """Programme facts the cover may print. No student identity."""
 
 PROGRAMME = {
@@ -21,7 +23,6 @@ REFERENCING = {
 
 def referencing_record() -> dict[str, object]:
     """Style record. EndNote and CSL are read from the checked referencing guide file."""
-    from essay_writer.citations.referencing_guide import read_handbook
 
     record: dict[str, object] = dict(REFERENCING)
     checked = read_handbook()

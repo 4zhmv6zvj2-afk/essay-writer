@@ -11,6 +11,8 @@ import re
 from typing import Any
 
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.stages.stage_llm import stage_settings, stage_title
+from essay_writer.student_turns import STAGE7_LINE
 from essay_writer.student_voice import say
 
 _OPERATOR_CONFIRM = re.compile(
@@ -100,7 +102,6 @@ def revisit_plan_next(title: str) -> str:
 
 def stage7_lead(questions: list[str], title: str) -> str:
     """Stage 7 opens with the student line, then the questions and the Confirm card."""
-    from essay_writer.student_turns import STAGE7_LINE
 
     if not questions:
         return f"{STAGE7_LINE} {card_next('7', title)}"
@@ -124,7 +125,6 @@ def critical_reviews_delivery_next(next_line: str) -> str:
 
 def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str:
     """The same save line for every stage. The stage title comes from the overlay."""
-    from essay_writer.stages.stage_llm import stage_settings, stage_title
 
     if revisit and stage == "2":
         return (
@@ -285,7 +285,6 @@ def write_revisit_stage_next(
     body: dict[str, Any], *, stage: str, genre: str | None
 ) -> dict[str, Any]:
     """After a saved revisit, open the plan or the first draft."""
-    from essay_writer.stages.stage_llm import stage_title
 
     if stage == "2":
         return write_stage_next(body, revisit_plan_next(stage_title("3", genre)))

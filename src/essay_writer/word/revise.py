@@ -2,8 +2,24 @@
 
 from __future__ import annotations
 
+from essay_writer.citations.citation_limits import in_line
+from essay_writer.citations.shorter_citations import (
+    apply_short_cite_request,
+    remember_limit,
+    short_line,
+    shorten_sections,
+)
+from essay_writer.citations.writer_markers import check_writer, marker_issue_next
+from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
+from essay_writer.research.saved_sources import (
+    list_written,
+    load_citation_list,
+    writer_sources_lines,
+)
+from essay_writer.stages.stage_state import in_first_draft
 from essay_writer.student_voice import say
 from essay_writer.word.validate import inspect_pack
+from essay_writer.word.word_log import QUIET_STEP, mark_quiet
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -57,12 +73,6 @@ def essay_revise(
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
             next="Confirm your research or Word file first, then ask to revise.",
         )
-    from essay_writer.citations.writer_markers import check_writer, marker_issue_next
-    from essay_writer.research.saved_sources import (
-        list_written,
-        load_citation_list,
-        writer_sources_lines,
-    )
 
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
@@ -103,11 +113,6 @@ def essay_revise(
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
-    from essay_writer.citations.shorter_citations import (
-        apply_short_cite_request,
-        remember_limit,
-        shorten_sections,
-    )
 
     short_report = apply_short_cite_request(essay_id, note, answers=note, persist=False)
     note = short_report["text"]
@@ -161,8 +166,6 @@ def essay_revise(
     if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
-            from essay_writer.diagnostics.build_status import begin_mid_build
-
             body["status"] = begin_mid_build(essay_id, "work")
             body["mid_started"] = True
         return body
@@ -191,8 +194,6 @@ def essay_revise(
     body["confirmed_at"] = entry["confirmed_at"]
     _quiet_revise(essay_id, body)
     if body.get("quiet") is not True:
-        from essay_writer.diagnostics.build_status import complete_job
-
         body["status"] = complete_job(essay_id)
     return body
 
@@ -208,8 +209,6 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
     cut = raw_cut if isinstance(raw_cut, list) else []
     if report.get("applied") is not True and not cut and report.get("asked") is not True:
         return
-    from essay_writer.citations.citation_limits import in_line
-    from essay_writer.citations.shorter_citations import short_line
 
     body["cite_short"] = {"limit": limit, "cut": len(cut)}
     body["cite_short_line"] = short_line(limit)
@@ -218,8 +217,6 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
 
 def _quiet_revise(essay_id: str, body: dict[str, object]) -> bool:
     """Middle revise during the first draft stays quiet unless the call was refused."""
-    from essay_writer.stages.stage_state import in_first_draft
-    from essay_writer.word.word_log import QUIET_STEP, mark_quiet
 
     if body.get("ok") is False or not in_first_draft(essay_id):
         return False

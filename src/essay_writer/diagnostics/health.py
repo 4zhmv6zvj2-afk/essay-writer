@@ -15,6 +15,8 @@ from essay_writer.brief.programme import (
 )
 from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.resolvers import unpaywall_email
+from essay_writer.research.search import openalex_status
 from essay_writer.stages.stage_state import (
     DAMAGED_COMMIT,
     DamagedStageCommit,
@@ -170,8 +172,6 @@ def essay_health() -> dict[str, Any]:
                 )
             continue
         packs.append(_pack(essay_id, inspection.state, sequence))
-    from essay_writer.research.resolvers import unpaywall_email
-    from essay_writer.research.search import openalex_status
 
     body: dict[str, Any] = {
         "ok": True,

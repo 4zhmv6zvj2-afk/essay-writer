@@ -26,8 +26,10 @@ from lxml import etree
 
 from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.textutil import is_reference_heading
+from essay_writer.diagnostics.incident import note
+from essay_writer.model_contract import ContractRefusal, parse_word_title
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
-from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -367,7 +369,6 @@ def drop_stale_styles_with_effects(document) -> None:
 
 def save_docx(path: Path, document) -> None:
     """Serialize a Word file in memory, then atomically replace the destination."""
-    from essay_writer.workspace.durable import refuse_repo_write
 
     destination = Path(path)
     refuse_repo_write(destination)
@@ -471,7 +472,6 @@ def document_title(
     banned = flat_title(opening)
 
     def usable(value: object, *, reject_opening: bool) -> str:
-        from essay_writer.model_contract import ContractRefusal, parse_word_title
 
         text = flat_title(value)
         parsed = parse_word_title(
@@ -492,8 +492,6 @@ def document_title(
             return chosen
     spare = flat_title(fallback)
     if not spare or len(spare) > WORD_TITLE_LIMIT or (banned and spare == banned):
-        from essay_writer.diagnostics.incident import note
-
         note(
             "word-title-spare",
             severity="info",

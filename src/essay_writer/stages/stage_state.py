@@ -8,6 +8,7 @@ stage 2/3 locks carried across rolled-forward sequences.
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ from essay_writer.workspace.durable import (
     refuse_repo_write,
     replace_text,
 )
+from essay_writer.workspace.fingerprint import digest as payload_digest
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.roll_forward import (
     load_roll_record,
@@ -237,8 +239,6 @@ def _clear_copied_writing(folder) -> None:
             note.unlink()
     drafts = folder / ".drafts"
     if drafts.is_dir():
-        import shutil
-
         shutil.rmtree(drafts)
 
 
@@ -269,7 +269,6 @@ def rebind_cloned_confirms(folder, essay_id: str) -> None:
     still opens is the parent's. This writes the child's hash, or clears a
     waiting digest that does not belong to this sequence.
     """
-    from essay_writer.workspace.fingerprint import digest as payload_digest
 
     root = folder / ".drafts"
     stage_map: dict[str, tuple[str, str | None]] = {}

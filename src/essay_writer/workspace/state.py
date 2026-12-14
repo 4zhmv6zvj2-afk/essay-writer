@@ -9,7 +9,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
+from essay_writer.diagnostics.incident import note
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.paths import (
     STATE_FILENAME,
@@ -171,7 +173,6 @@ def read_folder_state(folder: Path) -> dict[str, Any] | None:
 
 
 def _note_state(code: str, *, disposition: str, severity: str = "info") -> None:
-    from essay_writer.diagnostics.incident import note
 
     note(code, severity=severity, disposition=disposition, tool="state", step="load")
 
@@ -260,7 +261,6 @@ def load_state(essay_id: str, *, path: Path | None = None) -> dict[str, Any]:
 
 def state_file_refusal() -> dict[str, Any]:
     """Refusal when state.json exists and cannot be read as an object."""
-    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "state",
@@ -286,7 +286,6 @@ def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
         reasons.append(DAMAGED_COMMIT)
     if not reasons:
         return None
-    from essay_writer.workspace.confirm import refuse
 
     if reasons == [DAMAGED_COMMIT]:
         code = "stage"
@@ -306,8 +305,6 @@ def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
     if isinstance(exc, DamagedState):
         return state_file_refusal()
     if isinstance(exc, DamagedStageCommit):
-        from essay_writer.workspace.confirm import refuse
-
         reason = str(exc).strip() or DAMAGED_COMMIT
         return refuse(
             "stage",

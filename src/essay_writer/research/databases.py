@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import BRIEF_NAMES, essay_dir, work_dir
 
@@ -17,7 +18,6 @@ _LINE = re.compile(r"(?im)^\s*databases?\s*:\s*(.+)$")
 
 
 def _brief_text(essay_id: str) -> str:
-    from essay_writer.citations.cite_open import read_gathered_text
 
     folder = essay_dir(essay_id)
     chunks: list[str] = []

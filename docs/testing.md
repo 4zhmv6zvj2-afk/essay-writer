@@ -120,5 +120,8 @@ does not print it and the essay does not announce its referencing method.
   (preserving `st_mode`) rather than hand-rolling a partial fake object: Python
   3.12–3.13 `Path.is_file()` reads `st_mode` via `Path.stat()`, whereas Python
   3.14–3.15 does not.
+- When checking URLs in tests or helpers, parse the hostname with
+  `urllib.parse.urlsplit(url).hostname == ...` rather than substring checks like
+  `"host" in url` so CodeQL URL-sanitization checks stay green.
 - Prefer one test per behaviour over one test per branch. A test with no
   assertion is a bug.

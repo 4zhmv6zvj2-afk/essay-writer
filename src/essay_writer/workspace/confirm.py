@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
+from essay_writer.diagnostics.incident import note
 from essay_writer.student_voice import speak
 from essay_writer.workspace import durable
 from essay_writer.workspace.durable import write_json
@@ -115,8 +116,6 @@ def refuse(code: str, reason: str, *, next: str, **extra: Any) -> dict[str, Any]
     }
     body = {**base, **extra}
     try:
-        from essay_writer.diagnostics.incident import note
-
         note(code, severity="error", disposition="refuse")
     except Exception:
         return speak(body)

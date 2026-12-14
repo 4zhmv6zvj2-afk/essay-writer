@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.textutil import REFERENCE_HEADINGS
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_state import load_pointer, note_path
 from essay_writer.word.docx_primitives import (
@@ -29,7 +30,6 @@ from essay_writer.workspace.durable import read_json
 from essay_writer.workspace.paths import work_dir
 
 _MAX_MARKDOWN_BYTES = 512 * 1024
-_REFERENCE_HEADINGS = frozenset({"references", "reference list", "bibliography"})
 _COVER_META = re.compile(
     r"^(?:word\s+count|counted\s+words|stated\s+word\s+count|module(?:\s+(?:code|title))?|"
     r"programme|award|registration\s+number|student\s+(?:id|number|name)|"
@@ -198,7 +198,7 @@ def saved_draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[
                 line = re.sub(r"\s+", " ", raw_para).strip()
                 if not line or _is_cover_line(line, essay_id):
                     continue
-                if line.casefold() in _REFERENCE_HEADINGS:
+                if line.casefold() in REFERENCE_HEADINGS:
                     break
                 style_name = paragraph_style_name(paragraph, style_names)
                 if style_name.casefold().startswith("heading"):
@@ -217,12 +217,12 @@ def saved_draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[
                 continue
             if stripped.startswith("#"):
                 heading = re.sub(r"\s+", " ", stripped.lstrip("#").strip())
-                if heading.casefold() in _REFERENCE_HEADINGS:
+                if heading.casefold() in REFERENCE_HEADINGS:
                     break
                 if heading:
                     headings.append(heading)
             else:
-                if stripped.casefold() in _REFERENCE_HEADINGS:
+                if stripped.casefold() in REFERENCE_HEADINGS:
                     break
                 paragraphs.append(re.sub(r"\s+", " ", stripped))
         if headings or paragraphs:
@@ -238,7 +238,7 @@ def saved_draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[
                 heading_val = section.get("heading")
                 if isinstance(heading_val, str) and heading_val.strip():
                     heading_clean = re.sub(r"\s+", " ", heading_val).strip()
-                    if heading_clean.casefold() in _REFERENCE_HEADINGS:
+                    if heading_clean.casefold() in REFERENCE_HEADINGS:
                         continue
                     headings.append(heading_clean)
                 body_val = section.get("body")
@@ -248,7 +248,7 @@ def saved_draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[
                         if (
                             not line
                             or _is_cover_line(line, essay_id)
-                            or line.casefold() in _REFERENCE_HEADINGS
+                            or line.casefold() in REFERENCE_HEADINGS
                         ):
                             continue
                         paragraphs.append(line)
@@ -262,7 +262,7 @@ def saved_draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[
                             if (
                                 not line
                                 or _is_cover_line(line, essay_id)
-                                or line.casefold() in _REFERENCE_HEADINGS
+                                or line.casefold() in REFERENCE_HEADINGS
                             ):
                                 continue
                             paragraphs.append(line)

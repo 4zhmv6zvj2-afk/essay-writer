@@ -14,6 +14,9 @@ import re
 from typing import Any
 
 from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.citations.textutil import COMMON_STOPWORDS
+from essay_writer.diagnostics.incident import note
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE, brief_genre
 from essay_writer.student_voice import say
 from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
@@ -50,12 +53,8 @@ _REFLECT = re.compile(
 )
 _TYPE_OWN = re.compile(r"(?i)^type(?:\s*|-)?own\s*:\s*(.*)$")
 _WORD = re.compile(r"[A-Za-z][A-Za-z'-]{3,}")
-_STOP = frozenset(
+_STOP = COMMON_STOPWORDS | frozenset(
     {
-        "that",
-        "this",
-        "with",
-        "from",
         "have",
         "been",
         "were",
@@ -68,7 +67,6 @@ _STOP = frozenset(
         "when",
         "what",
         "which",
-        "their",
         "there",
         "about",
         "after",
@@ -271,7 +269,6 @@ def _materials(essay_id: str, plan_text: str) -> tuple[list[str], list[str], lis
 
 def wants_reflection(essay_id: str) -> bool:
     """True when the brief or the diary asks for reflection. The plan alone does not."""
-    from essay_writer.stages.stage_llm import brief_genre
 
     if brief_genre(essay_id) == "diary":
         return True
@@ -324,7 +321,6 @@ def _ask(slot: str, sections: list[str], examples: list[str]) -> dict[str, Any]:
 def _pack(ask: dict[str, Any] | None) -> dict[str, Any]:
     if ask is None:
         return {"count": 0, "ask": None, "speech": ""}
-    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
     return {
         "count": 1,
@@ -421,8 +417,6 @@ def attach_plan_encourage(body: dict[str, Any], essay_id: str, plan_text: str) -
     try:
         _save(essay_id, record)
     except OSError:
-        from essay_writer.diagnostics.incident import note
-
         note(
             "encourage-unwritten",
             severity="warn",
@@ -543,8 +537,6 @@ def answer_encourage(essay_id: str, choice: str | None) -> dict[str, Any]:
     try:
         _save(essay_id, advanced)
     except OSError:
-        from essay_writer.diagnostics.incident import note
-
         note(
             "encourage-unwritten",
             severity="warn",

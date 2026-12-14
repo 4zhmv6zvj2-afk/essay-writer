@@ -12,6 +12,7 @@ import re
 import unicodedata
 from typing import Any
 
+from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.research.sources import family_name
 
 _EMPHASIS = re.compile(r"[*_`]+")
@@ -166,6 +167,26 @@ def section_word_band(text: str) -> dict[str, Any]:
 YEAR = r"\d{4}[a-z]?"
 PAREN = re.compile(r"\(([^)]*\d{4}[^)]*)\)")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
+COMMON_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "for",
+        "from",
+        "in",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "with",
+    }
+)
 
 
 def norm_space(value: str) -> str:
@@ -457,13 +478,13 @@ _BIBLIO_FILL = (
     "edition",
     "article_number",
 )
-_REF_HEADINGS = frozenset({"references", "reference list", "bibliography"})
+_REF_HEADINGS = REFERENCE_HEADINGS = frozenset({"references", "reference list", "bibliography"})
 
 
 def is_reference_heading(line: str) -> bool:
     """True when this line is a References, Reference list, or Bibliography heading."""
     name = line.strip().strip("#").strip().strip("*").strip().casefold()
-    return name in _REF_HEADINGS
+    return name in REFERENCE_HEADINGS
 
 
 _NAME_ONLY = re.compile(
@@ -632,8 +653,6 @@ def without_surname_stub_lists(sections: list[Any], sources: list[Any]) -> list[
 
 def count_words(text: str, *, exclude_citations: bool) -> int:
     if exclude_citations:
-        from essay_writer.citations.writer_markers import mask_markers
-
         text = mask_markers(text)
     return len(WORD.findall(text))
 

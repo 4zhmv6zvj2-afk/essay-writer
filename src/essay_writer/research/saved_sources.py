@@ -25,18 +25,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.cite_open import printed_pages_for
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import PAREN, fold_name
+from essay_writer.citations.writer_markers import marker_ids
+from essay_writer.research.search_state import load_gather_record, load_search_card
 from essay_writer.research.sources import (
     ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
 )
 from essay_writer.research.sources import (
-    _issued_count,
     assign_short_ids,
     author_text,
     canonical_doi,
     field_is_known,
     identifier_keys,
     is_retracted_source,
+    issued_count,
     part_names,
     same_source,
     short_form,
@@ -50,9 +54,12 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     text as _source_text,
 )
+from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import file_lock, read_json, replace_text, write_json
-from essay_writer.workspace.paths import work_dir, workspace_root
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.paths import locator_target, work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
+from essay_writer.workspace.state import load_state
 
 # Fields the Harvard line is built from. The list keeps them so a later check
 # reads the same journal, report, or plan the line was printed from.
@@ -147,7 +154,6 @@ def sources_lock(essay_id: str) -> Iterator[None]:
 
 def saved_research_works(essay_id: str) -> bool:
     """True when a gathered source, a source record, or a citation entry exists."""
-    from essay_writer.workspace.state import load_state
 
     state = load_state(essay_id)
     research = state.get("research") if isinstance(state, dict) else None
@@ -183,7 +189,6 @@ def record_empty_gather(essay_id: str) -> None:
 
 def draft_block_reason(essay_id: str) -> str | None:
     """Why a sourced list or a sourced draft must wait. None when it may proceed."""
-    from essay_writer.research.search_state import load_gather_record
 
     gather = load_gather_record(essay_id)
     if isinstance(gather, dict) and gather.get("blocked") is True:
@@ -212,7 +217,7 @@ def _raw(essay_id: str) -> dict[str, Any]:
     gap = data.get("gap")
     if isinstance(gap, str):
         record["gap"] = gap
-    record["short_ids_issued"] = _issued_count(data.get("short_ids_issued"))
+    record["short_ids_issued"] = issued_count(data.get("short_ids_issued"))
     return record
 
 
@@ -242,8 +247,8 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
     """
     with sources_lock(essay_id):
         previous = _raw(essay_id)
-        issued = _issued_count(previous.get("short_ids_issued"))
-        issued = max(issued, _issued_count(record.get("short_ids_issued")))
+        issued = issued_count(previous.get("short_ids_issued"))
+        issued = max(issued, issued_count(record.get("short_ids_issued")))
         prepared: list[dict[str, Any]] = []
         for item in record.get("entries") or []:
             if not isinstance(item, dict):
@@ -292,7 +297,6 @@ def short_in_text(author: object, year: object) -> str:
 
 def full_reference(source: dict[str, Any]) -> str:
     """Full Harvard line stored on the entry. The later print copies this string."""
-    from essay_writer.citations.harvard import format_reference
 
     display_only = {key: value for key, value in source.items() if key != "authors"}
     return format_reference(display_only).text
@@ -410,8 +414,6 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
     if not locator.strip():
         return ""
     if essay_id:
-        from essay_writer.workspace.paths import locator_target
-
         try:
             _kind, target = locator_target(essay_id, locator)
         except ValueError:
@@ -422,8 +424,6 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
     if path is None or path.is_symlink() or not path.is_file():
         return ""
     try:
-        from essay_writer.workspace.fingerprint import file_sha256
-
         return file_sha256(path)
     except OSError:
         return ""
@@ -1033,7 +1033,6 @@ def all_gathered(essay_id: str) -> list[dict[str, Any]]:
     Full research takes precedence over summary when both name the same work,
     and stale bare-locator summary stubs are omitted once full supplies sources.
     """
-    from essay_writer.workspace.state import load_state
 
     state = load_state(essay_id)
     research = state.get("research") if isinstance(state, dict) else None
@@ -1266,7 +1265,6 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
     stopped because a look-up was refused, also waits. A finished short gather
     does not.
     """
-    from essay_writer.workspace.confirm import refuse
 
     waiting = draft_block_reason(essay_id)
     if waiting:
@@ -1472,7 +1470,6 @@ def stored_reference_lines(
     rows = _usable(essay_id)
     if rows is None:
         return None
-    from essay_writer.citations.writer_markers import marker_ids
 
     ids: list[str] = []
     seen_ids: set[str] = set()
@@ -1557,8 +1554,6 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
                 target = entry
                 break
         if target is None:
-            from essay_writer.workspace.confirm import refuse
-
             return refuse(
                 "saved-sources",
                 "That source is not in the saved sources. Nothing was written.",
@@ -1567,8 +1562,6 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
             )
         note = _text(target.get("note"))
         if not note:
-            from essay_writer.workspace.confirm import refuse
-
             return refuse(
                 "saved-sources",
                 "That saved-sources entry has no research note to point at. Nothing was written.",
@@ -1577,8 +1570,6 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
             )
         path = _resolve_note(note, essay_id)
         if path is None:
-            from essay_writer.workspace.confirm import refuse
-
             return refuse(
                 "saved-sources",
                 "That saved-sources entry points outside this essay's reviews folder. Nothing was written.",
@@ -1793,7 +1784,6 @@ def _printed_pages_label(essay_id: str, entry: Mapping[str, Any]) -> str:
     stored = entry.get("printed_pages")
     if isinstance(stored, (list, tuple)) and stored:
         return _format_printed_pages(stored)
-    from essay_writer.citations.cite_open import printed_pages_for
 
     opened = printed_pages_for(dict(entry), essay_id)
     if opened:
@@ -1918,7 +1908,6 @@ def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
     A saved abstract and a kept PDF use the same record. Only fields the
     look-up returned are present. Nothing is invented.
     """
-    from essay_writer.research.search_state import load_search_card
 
     if not isinstance(locator, str) or not locator.strip():
         return {}

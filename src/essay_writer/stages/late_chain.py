@@ -10,9 +10,16 @@ and no handoff folder is configured.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief import brief_checks as essay_brief_checks
@@ -23,10 +30,72 @@ from essay_writer.brief.cover_spec import (
     real_title,
     stated_cover_values,
 )
+from essay_writer.brief.programme import PROGRAMME
 from essay_writer.citations import textutil as essay_textutil
+from essay_writer.citations.citation_limits import in_line, speak_cite_ask
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
+from essay_writer.citations.writer_markers import marker_ids
+from essay_writer.diagnostics.operator_event import note_stage10_sha
+from essay_writer.diagnostics.pack_backup import durable_pack
+from essay_writer.install.first_run import ensure_sequence_mac_folder, sequence_mac_deliverables_dir
+from essay_writer.install.quarantine import clear_mac_quarantine
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.min_sources import draft_block
+from essay_writer.research.saved_sources import (
+    all_gathered,
+    entry_for_short_id,
+    list_written,
+    load_citation_list,
+    reviewer_sources,
+)
+from essay_writer.stages.next_step import (
+    apply_finished_stage_next,
+    quiet_stage_line,
+    write_stage_next,
+)
 from essay_writer.stages.stage7 import comment_text, load_stage7
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.student_turns import STAGE6_LEAD_IN
 from essay_writer.student_voice import say
+from essay_writer.word import review_state as _review_state
+from essay_writer.word import saved_draft as _saved_draft
+from essay_writer.word import word as _word_mod
+from essay_writer.word.docx_primitives import (
+    DOCX_OPEN_ERRORS,
+    HASH_HEADING,
+    MAX_DOCX_TABLE_CELLS,
+    WORD_TITLE_LIMIT,
+    add_heading,
+    document_title,
+    docx_style_names,
+    font,
+    iter_table_tc_elements,
+    open_docx_safe,
+    paragraph,
+    paragraph_style_name,
+    save_docx,
+    style_document,
+)
+from essay_writer.word.draft_record import (
+    draft_word_count,
+    evaluate_word_band,
+    first_draft_below_minimum,
+    first_draft_unreadable,
+)
+from essay_writer.word.essay_draft import attach_word_chat, chat_word_metadata
+from essay_writer.word.reference_gates import check_writer_references, stage10_reference_block
+from essay_writer.word.review import place_findings_note, student_findings_text
+from essay_writer.word.review_state import (
+    eqr_record,
+    eqr_verdict,
+    essay_record_fingerprint,
+    stored_review_record_hash,
+    submit_pass_unlocked,
+)
+from essay_writer.word.validate import TOOL as VALIDATE_TOOL
+from essay_writer.word.validate import word_contract_refusal
+from essay_writer.word.word import read_citation_fields
 from essay_writer.word.word_log import (
     FIRST_DRAFT_READY,
     chat_leaks,
@@ -41,7 +110,9 @@ from essay_writer.word.word_log import (
     quiet_word_step as quiet_word_step,
 )
 from essay_writer.workspace import user_place as essay_user_place
+from essay_writer.workspace.confirm import latest_draft
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
+from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import module_code, work_dir
 from essay_writer.workspace.state import load_state
 from essay_writer.workspace.user_place import (
@@ -62,9 +133,7 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
     if stage == "8":
         return {"stage": "9", "run": "references", "separate": True, "runs_in_this_step": 1}
     if stage == "9":
-        from essay_writer.word.review_state import final_review
-
-        text, verdict = final_review(essay_id)
+        text, verdict = _review_state.final_review(essay_id)
         if text:
             return {
                 "stage": "9",
@@ -90,7 +159,6 @@ STAGE6_READ_LIST = prompt_text("chat/chat.md", "stage6_read_list")
 
 
 def quiet_next(stage: str, *, blocked: bool, place: str) -> str | None:
-    from essay_writer.stages.next_step import quiet_stage_line
 
     return quiet_stage_line(stage, blocked=blocked, place=place)
 
@@ -111,12 +179,6 @@ def stage5_chat_line(text: str, fallback: str) -> str:
 
 def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
     """Ready line for a draft inside the band. A short or unreadable draft is not announced as finished."""
-    from essay_writer.stages.stage_notes import note_look
-    from essay_writer.word.draft_record import (
-        draft_word_count,
-        first_draft_below_minimum,
-        first_draft_unreadable,
-    )
 
     saved = note_look(essay_id, "5")
     if not isinstance(saved, str) or not saved.strip():
@@ -147,15 +209,12 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
     if isinstance(counted, int):
         body["counted_words"] = counted
     quiet = mark_quiet(body, line, step="5", speak_next=False)
-    from essay_writer.stages.next_step import write_stage_next
 
     write_stage_next(quiet, line)
     quiet["checklist_in_chat"] = False
-    from essay_writer.student_turns import STAGE6_LEAD_IN
 
     quiet["read_lead"] = say(STAGE6_LEAD_IN)
     quiet["read_list"] = say(STAGE6_READ_LIST)
-    from essay_writer.citations.citation_limits import speak_cite_ask
 
     return speak_cite_ask(quiet)
 
@@ -230,7 +289,6 @@ _REGISTRATION_COVER = re.compile(r"(?i)^registration number:\s*(.+)\s*$")
 
 
 def _programme_cover_lines() -> set[str]:
-    from essay_writer.brief.programme import PROGRAMME
 
     return {str(value).casefold() for value in PROGRAMME.values()}
 
@@ -283,7 +341,6 @@ def _hydrate_pack_from_docx_cover(
 
 
 def _paragraph_text_style(paragraph, style_names=None) -> tuple[str, str]:
-    from essay_writer.word.docx_primitives import paragraph_style_name
 
     text = paragraph.text.strip()
     style = paragraph_style_name(paragraph, style_names)
@@ -292,11 +349,6 @@ def _paragraph_text_style(paragraph, style_names=None) -> tuple[str, str]:
 
 def _reference_lines_from_docx(document) -> list[str]:
     """Reference lines under the References heading, including table cells."""
-    from docx.oxml.ns import qn
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
-
-    from essay_writer.word.docx_primitives import docx_style_names
 
     style_names = docx_style_names(document)
     lines: list[str] = []
@@ -327,7 +379,6 @@ def _reference_lines_from_docx(document) -> list[str]:
             continue
         if child.tag != qn("w:tbl") or not current:
             continue
-        from essay_writer.word.docx_primitives import MAX_DOCX_TABLE_CELLS, iter_table_tc_elements
 
         table = Table(child, document)
         stop = False
@@ -344,7 +395,6 @@ def _reference_lines_from_docx(document) -> list[str]:
 
 
 def _reference_lines_in_docx(path: Path) -> int:
-    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
         document = open_docx_safe(path)
@@ -412,7 +462,6 @@ def _build_pack_from_paragraphs(
 
 
 def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.research.saved_sources import all_gathered, list_written, load_citation_list
 
     listed = load_citation_list(essay_id).get("entries") or []
     if list_written(essay_id) or listed:
@@ -428,13 +477,6 @@ def _pack_from_citation_fields(
     reference_lines: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str], str] | None:
     """Recover an essay pack through ``read_citation_fields``."""
-    from essay_writer.word.docx_primitives import (
-        DOCX_OPEN_ERRORS,
-        docx_style_names,
-        open_docx_safe,
-        paragraph_style_name,
-    )
-    from essay_writer.word.word import read_citation_fields
 
     if document is None:
         try:
@@ -491,7 +533,6 @@ def _student_final_destination(essay_id: str, *, documents: Path | None = None) 
         return None
     project = module_code(essay_id)
     leaf = f"{project}-final.docx"
-    from essay_writer.install.first_run import sequence_mac_deliverables_dir
 
     seq_mac = sequence_mac_deliverables_dir(essay_id)
     if seq_mac is not None:
@@ -508,12 +549,6 @@ def copy_final_word(
     documents: Path | None = None,
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
-    from essay_writer.word.review_state import (
-        essay_record_fingerprint,
-        stored_review_record_hash,
-        stored_review_word_hashes,
-    )
-    from essay_writer.workspace.fingerprint import file_sha256
 
     source_path = Path(source)
     if not source_path.is_file():
@@ -526,7 +561,7 @@ def copy_final_word(
     folder = work_dir(essay_id)
     data = source_path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if digest not in stored_review_word_hashes(folder):
+    if digest not in _review_state.stored_review_word_hashes(folder):
         return {
             "ok": False,
             "copied": False,
@@ -553,8 +588,6 @@ def copy_final_word(
         dest.parent.mkdir(parents=True, exist_ok=True)
         replace_bytes(dest, data)
     if student_final is not None:
-        from essay_writer.install.quarantine import clear_mac_quarantine
-
         clear_mac_quarantine(student_final)
     dest_hashes = {dest: (file_sha256(dest) if dest.is_file() else "") for dest in destinations}
     if any(dest_hash != digest for dest_hash in dest_hashes.values()):
@@ -607,7 +640,6 @@ def _mounted_final_docx(essay_id: str) -> Path | None:
     """The copied final Word file when Documents is mounted for this sequence."""
     project = module_code(essay_id)
     leaf = f"{project}-final.docx"
-    from essay_writer.install.first_run import sequence_mac_deliverables_dir
 
     folder = sequence_mac_deliverables_dir(essay_id)
     if folder is not None:
@@ -629,7 +661,6 @@ def _recorded_copy_present(source: Path, record: dict[str, Any]) -> bool:
 
 def missing_stored_final_word(essay_id: str) -> bool:
     """True when stage 10 recorded a copied final and that file is gone."""
-    import json
 
     source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     mark = _stage10_mark_path(source)
@@ -659,8 +690,6 @@ def _stop_missing_final_word(body: dict[str, Any]) -> None:
 
 
 def _stage10_pack_sha(pack: dict[str, Any]) -> str:
-    import hashlib
-    import json
 
     raw = json.dumps(pack, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -673,9 +702,6 @@ def _remember_stage10(
     *,
     source_sha256: str | None = None,
 ) -> None:
-    import json
-
-    from essay_writer.workspace.fingerprint import file_sha256
 
     digest = (
         source_sha256
@@ -707,7 +733,6 @@ def _reuse_stage10(
 
     A recorded copy whose file is gone stops here. The Word file is not written again.
     """
-    import json
 
     mark = _stage10_mark_path(source)
     if not source.is_file() or not mark.is_file():
@@ -722,8 +747,6 @@ def _reuse_stage10(
     if isinstance(recorded_source, str) and recorded_source:
         actual_sha = source_sha256
         if not (isinstance(actual_sha, str) and actual_sha):
-            from essay_writer.workspace.fingerprint import file_sha256
-
             actual_sha = file_sha256(source)
         if actual_sha != recorded_source:
             return None
@@ -751,8 +774,6 @@ def _reuse_stage10(
     project = module_code(source.stem)
     sequence_final = source.parent / f"{project}-10" / f"{project}-final.docx"
     if sequence_final.is_file():
-        from essay_writer.word.essay_draft import attach_word_chat
-
         attach_word_chat(body, sequence_final)
     return body
 
@@ -781,8 +802,6 @@ def _read_stage10_source(source: Path) -> tuple[Any | None, list[str], str]:
     """Open an unmodified sequence Word file once for reference lines and sha256."""
     if not source.is_file():
         return None, [], ""
-    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
-    from essay_writer.workspace.fingerprint import file_sha256
 
     source_sha256 = file_sha256(source)
     try:
@@ -863,11 +882,6 @@ def _saved_draft_parts(text: str) -> tuple[str, list[str]]:
     return "\n".join(body).strip(), lines
 
 
-def _reference_lines_in_text(text: str) -> list[str]:
-    """Lines under a reference heading in saved draft text."""
-    return _saved_draft_parts(text)[1]
-
-
 def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     """Reference lines for a saved draft that has no Word pack yet.
 
@@ -877,10 +891,6 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
-    from essay_writer.citations.cite_open import apply_opened_citation
-    from essay_writer.citations.harvard import format_reference
-    from essay_writer.citations.writer_markers import marker_ids
-    from essay_writer.research.saved_sources import entry_for_short_id, list_written
 
     lines: list[str] = []
     seen: set[str] = set()
@@ -920,9 +930,6 @@ def _host_accepted_length(essay_id: str) -> bool:
     essay_draft_validate, including a call that did not store. This tool does
     not set the field and does not store it.
     """
-    from essay_writer.diagnostics.pack_backup import durable_pack
-    from essay_writer.word.validate import TOOL as VALIDATE_TOOL
-    from essay_writer.workspace.confirm import latest_draft
 
     record = latest_draft(essay_id, VALIDATE_TOOL, include_consumed=True)
     if isinstance(record, dict):
@@ -939,9 +946,8 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     folder is not a reason to skip it. word.py calls back into this module,
     so the draft reader stays local to this function.
     """
-    from essay_writer.word.saved_draft import saved_first_draft_text
 
-    text = saved_first_draft_text(essay_id)
+    text = _saved_draft.saved_first_draft_text(essay_id)
     if not isinstance(text, str) or not text.strip():
         return None
     pack: dict[str, Any] = {
@@ -1020,9 +1026,8 @@ def _stage10_manifest(
     source_sha256: str = "",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
-    from essay_writer.word.word import word_manifest
 
-    pack, report = word_manifest(essay_id, pack, product_log=False)
+    pack, report = _word_mod.word_manifest(essay_id, pack, product_log=False)
     refs_count = len(report.get("references") or [])
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
@@ -1080,8 +1085,6 @@ def _docx_reference_words(
     if reference_lines is not None:
         lines = reference_lines
     else:
-        from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
-
         try:
             document = open_docx_safe(source)
         except DOCX_OPEN_ERRORS:
@@ -1109,7 +1112,6 @@ def _recovered_word_count_reason(
     high = raw_count.get("high")
     if not isinstance(counted, int) or not isinstance(low, int) or not isinstance(high, int):
         return None
-    from essay_writer.word.draft_record import evaluate_word_band
 
     rules = essay_brief_checks.word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
@@ -1137,7 +1139,6 @@ def _stage10_gate(
     prepared: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The contract, word-count, reference, and repeat-run gates."""
-    from essay_writer.word.validate import word_contract_refusal
 
     pack = dict(prepared["pack"])
     pack_id = pack.get("essay_id")
@@ -1218,7 +1219,6 @@ def _stage10_gate(
             body["refused"] = "word-count"
             body["reason"] = reason
             return None, body
-    from essay_writer.word.reference_gates import stage10_reference_block
 
     blocked_refs = stage10_reference_block(
         report.get("sources") or [],
@@ -1287,7 +1287,6 @@ def _write_stage10_sequence(
 
     A failed check leaves the existing file byte-for-byte unchanged.
     """
-    from essay_writer.word.word import empty_footer_refusal
 
     pack = prepared["pack"]
     report = prepared["report"]
@@ -1313,7 +1312,7 @@ def _write_stage10_sequence(
         body["refused"] = "missing-source"
         body["reason"] = reason
         return None, body
-    empty = empty_footer_refusal(source)
+    empty = _word_mod.empty_footer_refusal(source)
     if empty:
         return None, _footer_stop(
             body,
@@ -1346,8 +1345,6 @@ def _write_stage10_sequence(
         body["refused"] = "empty-references"
         body["reason"] = reason
         return None, body
-    from essay_writer.research.saved_sources import reviewer_sources
-    from essay_writer.word.reference_gates import check_writer_references
 
     report_sources = list(report.get("sources") or [])
     saved_list = reviewer_sources(essay_id) if report_sources else None
@@ -1442,7 +1439,6 @@ def _deliver_stage10(
             or (source.parent / f"{project}-10" / f"{project}-final.docx")
         )
     )
-    from essay_writer.word.essay_draft import attach_word_chat
 
     attach_word_chat(body, sequence_final)
     body["sequence_written"] = True
@@ -1463,10 +1459,6 @@ def _deliver_stage10(
         body["ok"] = True
         body["sequence_written"] = True
         return body
-    from essay_writer.install.first_run import (
-        ensure_sequence_mac_folder,
-        sequence_mac_deliverables_dir,
-    )
 
     seq_mac = sequence_mac_deliverables_dir(essay_id)
     if seq_mac is not None:
@@ -1481,14 +1473,12 @@ def _deliver_stage10(
         folder = root / f"{project}-10"
     folder.mkdir(parents=True, exist_ok=True)
     comments = folder / f"{project}-comments.docx"
-    from essay_writer.word.review import place_findings_note
 
     note = place_findings_note(essay_id, documents=root)
     body["findings_file"] = note
     if note.get("wrote"):
         body["findings_place"] = note.get("place") or ""
     _write_comments(essay_id, comments)
-    from essay_writer.install.quarantine import clear_mac_quarantine
 
     clear_mac_quarantine(comments)
     if note.get("wrote"):
@@ -1509,7 +1499,6 @@ def _remember_stage10_result(
 ) -> dict[str, Any]:
     """Record the delivered pack, then point the ML event log at the new file."""
     _remember_stage10(source, pack, body, source_sha256=source_sha256)
-    from essay_writer.diagnostics.operator_event import note_stage10_sha
 
     note_stage10_sha(essay_id)
     return body
@@ -1532,7 +1521,6 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     root = essay_user_place.documents_root(documents)
     source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     body = _stage10_body(project=project, source=source, place=place, notes=notes)
-    from essay_writer.research.min_sources import draft_block
 
     waiting = draft_block(essay_id)
     if waiting:
@@ -1641,9 +1629,6 @@ def _comment_bullet_text(line: str) -> str | None:
 
 
 def _append_comment_block(document: Any, text: str) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-
-    from essay_writer.word.docx_primitives import HASH_HEADING, add_heading, font, paragraph
 
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
@@ -1667,16 +1652,6 @@ def _append_comment_block(document: Any, text: str) -> None:
 
 
 def _write_comments(essay_id: str, path: Path) -> None:
-    from docx import Document
-
-    from essay_writer.word.docx_primitives import (
-        WORD_TITLE_LIMIT,
-        document_title,
-        save_docx,
-        style_document,
-    )
-    from essay_writer.word.review import student_findings_text
-    from essay_writer.word.review_state import eqr_record, eqr_verdict
 
     document = Document()
     style_document(document)
@@ -1727,7 +1702,6 @@ def stage7_fields(essay_id: str) -> dict[str, Any]:
 
 def front_office_stage9(essay_id: str) -> dict[str, object]:
     """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
-    from essay_writer.word.review_state import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     unlocked = report.get("unlocked") is True
@@ -1801,8 +1775,6 @@ def finish_stage_reply(
             if isinstance(final_delivery, dict):
                 body["delivery"] = dict(final_delivery)
         elif isinstance(final, dict):
-            from essay_writer.word.essay_draft import chat_word_metadata
-
             final = dict(final)
             final.pop("sequence_written", None)
             final_delivery = final.pop("delivery", None)
@@ -1820,13 +1792,10 @@ def finish_stage_reply(
             body["place"] = final["place"]
             body["final_word"] = final
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.word.review_state import final_review
-
-        blocked_text, verdict = final_review(essay_id)
+        blocked_text, verdict = _review_state.final_review(essay_id)
         if blocked_text:
             body["blocked"] = True
             body["eqr"] = verdict
-    from essay_writer.stages.next_step import apply_finished_stage_next
 
     apply_finished_stage_next(
         body,
@@ -1835,7 +1804,6 @@ def finish_stage_reply(
         place=final_place(essay_id),
         blocked_text=blocked_text,
     )
-    from essay_writer.citations.citation_limits import in_line, speak_cite_ask
 
     speak_cite_ask(body)
     in_line(body, "student_outline_line")

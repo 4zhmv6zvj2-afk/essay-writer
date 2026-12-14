@@ -24,10 +24,31 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.diagnostics import redaction as debug_log
+from essay_writer.diagnostics.incident import note
+from essay_writer.model_contract import (
+    ContractRefusal,
+    parse_confirmed_question,
+    parse_smaller_questions,
+)
+from essay_writer.research import min_sources as _min_sources
+from essay_writer.research import papers_to_download as _papers_to_download
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
+from essay_writer.research.min_sources import (
+    ASK_QUESTION,
+    CROSSREF_NOTE,
+    assignment_floor,
+    decide_gather,
+    distinct_works,
+    is_gap,
+    question_lines,
+    rate_for_words,
+    saved_upload_records,
+    work_key,
+)
 from essay_writer.research.resolvers import (
     openalex_api_key,
     resolver_mode,
@@ -63,6 +84,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.new_version import omit_keepers_from_card
 from essay_writer.workspace.paths import (
     bind_workspace_root,
     bound_workspace_root,
@@ -228,8 +250,6 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     except LookupRefused:
         raise
     except json.JSONDecodeError:
-        from essay_writer.diagnostics.incident import note
-
         note(
             "read-bad-json",
             severity="warn",
@@ -617,8 +637,6 @@ def _card_markdown(query: str, essay_id: str, card: dict[str, Any]) -> str:
     lines.extend(_download_lines(card))
     questions = card.get("questions")
     if isinstance(questions, list) and questions:
-        from essay_writer.research.min_sources import question_lines
-
         lines.extend(["", "## Questions"])
         lines.extend(question_lines(questions) or ["- No question was stored."])
     gather = card.get("gather")
@@ -1178,7 +1196,6 @@ def _same_question(left: str, right: str) -> bool:
 
 
 def _new_question_slot(text: str, role: str) -> dict[str, Any]:
-    from essay_writer.research.min_sources import CROSSREF_NOTE
 
     return {
         "question": text,
@@ -1204,7 +1221,6 @@ def _slot_hits(block: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _refresh_gaps(slot: dict[str, Any]) -> None:
-    from essay_writer.research.min_sources import is_gap
 
     gaps: list[dict[str, Any]] = []
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
@@ -1418,7 +1434,6 @@ def _take_consensus(
 
 
 def _count_slots(slots: list[dict[str, Any]]) -> int:
-    from essay_writer.research.min_sources import distinct_works, work_key
 
     records: list[dict[str, Any]] = []
     for slot in slots:
@@ -1429,7 +1444,6 @@ def _count_slots(slots: list[dict[str, Any]]) -> int:
 
 
 def _upload_count(essay_id: str) -> int:
-    from essay_writer.research.min_sources import distinct_works, saved_upload_records
 
     return len(distinct_works(saved_upload_records(essay_id)))
 
@@ -1539,15 +1553,9 @@ def _compact_question_slot(slot: dict[str, Any]) -> dict[str, Any]:
 
 def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[str, Any]:
     """Search each stored question, then further pages until the floor is met."""
-    from essay_writer.research.min_sources import (
-        accept_smaller_questions,
-        assignment_floor,
-        decide_gather,
-        rate_for_words,
-    )
 
     floor = assignment_floor(essay_id)
-    searches = accept_smaller_questions(question, reply)
+    searches = _min_sources.accept_smaller_questions(question, reply)
     if not searches:
         searches = [question]
     status = setup_store.consensus_status()
@@ -1589,7 +1597,6 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
                     "This page repeated a cursor. The gather stops on this page. "
                     "Try the look-up again."
                 )
-                from essay_writer.diagnostics.incident import note
 
                 note(
                     "page-cursor-repeat",
@@ -1729,7 +1736,6 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
         "unpaywall": unpaywall,
         "invent_forbid": True,
     }
-    from essay_writer.workspace.new_version import omit_keepers_from_card
 
     return omit_keepers_from_card(essay_id, card)
 
@@ -1858,8 +1864,6 @@ def essay_dig(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    from essay_writer.brief.assignment_gate import confirmed_question
-    from essay_writer.research.min_sources import ASK_QUESTION
 
     question = confirmed_question(essay_id)
     caller = query.strip() if isinstance(query, str) else ""
@@ -1872,8 +1876,6 @@ def essay_dig(
             next="Give a search query describing what you want to find, then try again.",
         )
     else:
-        from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
-
         missing = parse_confirmed_question(question, required=True)
         reason = missing.reason if isinstance(missing, ContractRefusal) else ASK_QUESTION
         return refuse(
@@ -1886,12 +1888,8 @@ def essay_dig(
     payload = {"essay_id": essay_id, "query": query}
     fingerprint = _dig_fingerprint(query)
     if step == PREVIEW:
-        from essay_writer.model_contract import ContractRefusal, parse_smaller_questions
-
         parsed_smaller = parse_smaller_questions(smallerQuestions, question)
         if isinstance(parsed_smaller, ContractRefusal):
-            from essay_writer.diagnostics.incident import note
-
             note(
                 "smaller-questions",
                 severity="info",
@@ -1947,11 +1945,10 @@ def essay_dig(
         body["markdown"] = f"{essay_id}/search-results.md"
         return body
     candidates = _open_candidates(card)
-    from essay_writer.research.papers_to_download import download_hold, rows_for_download
 
     # The card keeps every hit. A missing question or plan sends the student
     # back and leaves the download set empty. Otherwise downloads use the shortlist.
-    held = download_hold(essay_id, candidates)
+    held = _papers_to_download.download_hold(essay_id, candidates)
     if held is not None:
         body["download_ready"] = False
         body["return_to"] = held["return_to"]
@@ -1959,7 +1956,7 @@ def essay_dig(
         body["next"] = held["next"]
         candidates = []
     else:
-        candidates = rows_for_download(essay_id, candidates, candidates)
+        candidates = _papers_to_download.rows_for_download(essay_id, candidates, candidates)
     if candidates:
         downloads = run_downloads(essay_id, candidates)
         reply_downloads = dict(downloads)

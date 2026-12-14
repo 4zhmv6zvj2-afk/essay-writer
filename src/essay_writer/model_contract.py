@@ -25,7 +25,7 @@ MISSING_QUESTION = "Name the essay question. An empty question is not searched."
 # Spoken by essay_review when the verdict is missing or not pass or fail.
 VERDICT_SHAPE = "The verdict is PASS or FAIL."
 
-_OPERATOR = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
+SEARCH_OPERATOR_RE = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
 _QUESTION_FIELDS = frozenset({"question"})
 _SMALLER_FIELDS = frozenset({"questions", "question"})
 _DRAFT_FIELDS = frozenset({"text", "readable"})
@@ -136,7 +136,7 @@ def parse_confirmed_question(
     if not isinstance(value, str):
         return _refuse("malformed", "confirmed question")
     text = value.strip()
-    if _OPERATOR.search(text):
+    if SEARCH_OPERATOR_RE.search(text):
         return _refuse("contradictory", "confirmed question")
     return ConfirmedQuestion(text)
 

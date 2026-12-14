@@ -14,9 +14,10 @@ from typing import Any
 
 from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
-from essay_writer.citations.cite_open import page_value_kind
+from essay_writer.citations.harvard import page_value_kind
 from essay_writer.research import safe_url
 from essay_writer.research.sources import canonical_doi
+from essay_writer.workspace import setup_store
 
 MAX_LOOKUP_BYTES = 1024 * 1024
 LOOKUP_TIMEOUT = 15.0
@@ -93,7 +94,6 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
 
 
 def unpaywall_email() -> str | None:
-    from essay_writer.workspace import setup_store
 
     raw = os.environ.get("ESSAY_WRITER_UNPAYWALL_EMAIL", "").strip()
     if raw:
@@ -103,7 +103,6 @@ def unpaywall_email() -> str | None:
 
 def openalex_api_key() -> str | None:
     """OpenAlex key. Keyless use shares a small daily budget for the network IP."""
-    from essay_writer.workspace import setup_store
 
     raw = os.environ.get("OPENALEX_API_KEY", "").strip()
     if raw:

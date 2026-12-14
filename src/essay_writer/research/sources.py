@@ -156,7 +156,7 @@ _INITIAL_SPLIT = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
 _SURNAME_WORD = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
 _ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
-_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\.?\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
+ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\.?\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
 AUTHOR_PARTICLES = frozenset(
     {
         "af",
@@ -283,7 +283,7 @@ def surname(author: str) -> str:
     """The last word of the family name. A blank author is blank."""
     if not author:
         return ""
-    cleaned = _ET_AL_TAIL.sub("", author.strip()).strip()
+    cleaned = ET_AL_TAIL.sub("", author.strip()).strip()
     if not cleaned:
         return ""
     family = family_name(cleaned)
@@ -822,8 +822,8 @@ def short_form(record: SourceRecord | Mapping[str, Any]) -> str:
         stripped = author.strip()
         if "," not in stripped and is_organisation_name(stripped):
             return f"({stripped}, {year})"
-        has_et_al = _ET_AL_TAIL.search(stripped) is not None
-        core = _ET_AL_TAIL.sub("", stripped).strip()
+        has_et_al = ET_AL_TAIL.search(stripped) is not None
+        core = ET_AL_TAIL.sub("", stripped).strip()
         if not core:
             return ""
         people = _from_display(core)
@@ -976,7 +976,7 @@ def short_id_number(value: object) -> int | None:
     return int(match.group(1))
 
 
-def _issued_count(value: object) -> int:
+def issued_count(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return 0
     return value
@@ -1187,9 +1187,9 @@ def _from_display(value: str) -> list[dict[str, Any]]:
     raw = value.strip()
     if not raw:
         return []
-    has_et_al = _ET_AL_TAIL.search(raw) is not None
+    has_et_al = ET_AL_TAIL.search(raw) is not None
     if has_et_al:
-        raw = _ET_AL_TAIL.sub("", raw).strip()
+        raw = ET_AL_TAIL.sub("", raw).strip()
         if not raw:
             return []
     found: list[dict[str, Any]] = []
@@ -1308,7 +1308,7 @@ def assign_short_ids(
     An id already on an entry is kept. The next id is one past every id
     already issued, so a gap is not filled and a removed id is not reused.
     """
-    high = _issued_count(issued)
+    high = issued_count(issued)
     kept: list[dict[str, Any]] = []
     used: set[int] = set()
     numbers: list[int | None] = []

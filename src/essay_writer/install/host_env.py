@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer._vendor import python_mcp_bootstrap as _bootstrap_core
+from essay_writer.workspace.paths import refuse_internal_volume
 
 PipRunner = Callable[[list[str], Path], dict[str, Any]]
 Enable = Callable[[str], dict[str, Any]]
@@ -150,7 +151,6 @@ def under(path: Path, root: Path) -> bool:
 
 def internal_volume(path: Path) -> bool:
     """True when ``path`` hits a reserved host volume (ResearchDrive/BackupDrive/ArchiveDrive)."""
-    from essay_writer.workspace.paths import refuse_internal_volume
 
     return refuse_internal_volume(path)
 

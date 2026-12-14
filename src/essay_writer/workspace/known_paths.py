@@ -15,6 +15,7 @@ from essay_writer.research.download_state import load_download_state
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace.paths import (
     essay_dir,
+    is_roam_root,
     kb1_module_dir,
     kb1_root,
     kb1_sequence_dir,
@@ -117,24 +118,6 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
                 if root_resolved == kb1_ew_root and not _is_under(path, allowed_kb1_ew):
                     return True
     return False
-
-
-def is_roam_root(path: Path) -> bool:
-    """True for home, whole Documents, a volume, or the Volumes folder.
-
-    A file inside those trees is not a roam root. Searching the tree is.
-    """
-    try:
-        resolved = path.expanduser().resolve()
-    except OSError:
-        resolved = Path(path.expanduser())
-    home = Path.home().resolve()
-    if resolved == home or resolved == (home / "Documents").resolve():
-        return True
-    if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
-        return True
-    parts = resolved.parts
-    return len(parts) == 3 and parts[1] == "Volumes"
 
 
 def _resolve(raw: str) -> Path | None:

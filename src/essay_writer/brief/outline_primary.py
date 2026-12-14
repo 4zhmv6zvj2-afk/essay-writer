@@ -17,6 +17,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 from essay_writer.workspace.paths import work_dir
 
 FOLDER = "student-outline"
@@ -134,7 +135,6 @@ def read_outline(essay_id: str) -> dict[str, Any] | None:
                 prose.append(line.strip())
     if not headings and not prose:
         return None
-    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
     return {
         "files": used,

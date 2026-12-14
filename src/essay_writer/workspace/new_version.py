@@ -33,6 +33,7 @@ from essay_writer.research.saved_sources import (
     read_sources_entries,
 )
 from essay_writer.research.sources import TOKEN_MIN, canonical_doi, same_source
+from essay_writer.stages.stage_llm import brief_genre, stage_title
 from essay_writer.stages.stage_state import (
     DamagedStageCommit,
     blank_pointer,
@@ -41,7 +42,9 @@ from essay_writer.stages.stage_state import (
 )
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say
-from essay_writer.workspace.confirm import refuse
+from essay_writer.word.review_state import stored_review_word_hashes, submit_pass_unlocked
+from essay_writer.word.saved_draft import draft_json_in
+from essay_writer.workspace.confirm import guard_write_door, refuse
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
@@ -66,7 +69,12 @@ from essay_writer.workspace.roll_forward import (
 from essay_writer.workspace.roll_forward import (
     save_roll_record as save_record,
 )
-from essay_writer.workspace.state import read_folder_state, state_path, update_state
+from essay_writer.workspace.state import (
+    read_folder_state,
+    record_damage_refusal,
+    state_path,
+    update_state,
+)
 
 REFERENCE = "reference"
 _CHOICES = frozenset({"keep", "drop", "replace"})
@@ -161,8 +169,6 @@ def _drop_parent_mac_record(
     if not keep_stage7:
         targets.append(folder / "tracking" / "stage7.json")
     if not keep_draft:
-        from essay_writer.word.saved_draft import draft_json_in
-
         targets.append(draft_json_in(folder))
         targets.append(folder / "first-draft.md")
     for target in targets:
@@ -262,7 +268,6 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
 
 def parent_stage9_carry_ready(parent_id: str, parent_folder: Path) -> tuple[bool, str]:
     """True when parent has a verified, unchanged Stage 9 review pass on its Word file."""
-    from essay_writer.word.review_state import stored_review_word_hashes, submit_pass_unlocked
 
     word_path = parent_folder / "output" / f"{parent_id}.docx"
     if not word_path.is_file() or word_path.is_symlink():
@@ -282,7 +287,6 @@ def _start_stage_options(
     recommended: str,
     genre: str | None,
 ) -> tuple[list[dict[str, Any]], str]:
-    from essay_writer.stages.stage_llm import stage_title
 
     step1_label = stage_title("1", genre)
     rec_label = stage_title(recommended, genre)
@@ -321,7 +325,6 @@ def inspect_parent_start_options(
     child_id: str,
 ) -> dict[str, Any]:
     """Inspect a parent sequence read-only to compute available and recommended start stages."""
-    from essay_writer.stages.stage_llm import brief_genre
 
     genre = (
         brief_genre(f"{module}-{parent_number}")
@@ -377,7 +380,6 @@ def inspect_parent_start_options(
         or has_sources
         or (parent_folder / "tracking" / "critical-review.md").is_file()
     )
-    from essay_writer.word.saved_draft import draft_json_in
 
     has_draft = (
         draft_json_in(parent_folder).is_file() or (parent_folder / "tracking" / "5.md").is_file()
@@ -710,8 +712,6 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
             id_error,
             next="Choose an existing essay ID, then try updating your papers again.",
         )
-    from essay_writer.workspace.confirm import guard_write_door
-    from essay_writer.workspace.state import record_damage_refusal
 
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:

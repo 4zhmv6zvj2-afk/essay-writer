@@ -29,7 +29,10 @@ from typing import Any
 
 import pypdfium2 as pdfium
 
+from essay_writer.brief.vision import is_image_suffix, saved_photo_words
 from essay_writer.citations.harvard import normalize_author, page_value_kind
+from essay_writer.citations.textutil import decode_stored_text
+from essay_writer.diagnostics.incident import note
 from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
@@ -1443,8 +1446,6 @@ def _record_blank_pages(
             try:
                 clear_read_gaps(path.parent, path.name)
             except (OSError, RepoSaveRefused):
-                from essay_writer.diagnostics.incident import note
-
                 note(
                     "pdf-gap-unwritten",
                     severity="warn",
@@ -1487,8 +1488,6 @@ def _record_blank_pages(
         try:
             record_read_gaps(path.parent, fresh)
         except (OSError, RepoSaveRefused):
-            from essay_writer.diagnostics.incident import note
-
             note(
                 "pdf-gap-unwritten",
                 severity="warn",
@@ -1804,8 +1803,6 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
             try:
                 record_read_gaps(target.parent, [gap])
             except (OSError, RepoSaveRefused):
-                from essay_writer.diagnostics.incident import note
-
                 note(
                     "pdf-gap-unwritten",
                     severity="warn",
@@ -1870,12 +1867,10 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
                 if total_chars >= MAX_DOCX_TEXT_CHARS:
                     return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
         return "\n".join(chunks)
-    from essay_writer.brief.vision import is_image_suffix, saved_photo_words
 
     if is_image_suffix(suffix):
         return saved_photo_words(target)
     if suffix in TEXT_SUFFIXES:
-        from essay_writer.citations.textutil import decode_stored_text
         from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES
 
         try:

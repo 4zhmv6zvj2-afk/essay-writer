@@ -39,6 +39,7 @@ from essay_writer.brief.brief_contract import (
     writing_type_of,
 )
 from essay_writer.brief.brief_io import (
+    PERCENT_RE,
     marking_table_bounds,
     marking_table_span,
 )
@@ -55,45 +56,29 @@ from essay_writer.brief.cover_spec import (
     stated_alignment,
 )
 from essay_writer.brief.diary import section_word_plan
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import (
+    COMMON_STOPWORDS,
     citations_excluded_from_text,
     content_words,
     unmarked_labels,
     word_band_from_brief_text,
 )
+from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
+from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.durable import (
+    refuse_repo_write,
+    replace_bytes,
+    replace_text,
+    write_json,
+)
 from essay_writer.workspace.paths import SCHEME_NAMES, essay_dir, module_code, workspace_root
-from essay_writer.workspace.state import load_state
+from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
 _SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
 _WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
-_TABLE_HEADING = re.compile(
-    r"(?i)^#{0,3}\s*(?:marking criteria(?:\s*/\s*feedback form)?|"
-    r"assessment criteria|grade descriptors|marking table|feedback form)\b"
-)
-_KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?|rubric)\b")
-_FORM_FIELD = re.compile(
-    r"(?i)^(?:#{0,3}\s*)?(?:participant number|comments|strengths|"
-    r"areas for improvement|marker(?:'s|s)? comments)\b"
-)
-_HAS_BAND = re.compile(
-    r"(?i)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3}|"
-    r"\b(?:high distinction|distinction|merit|credit)\b)"
-)
-_RUBRIC_LEAD = re.compile(
-    r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
-    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect)\b"
-)
-_BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
-_NAMED_BAND_TOKEN = re.compile(
-    r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|pass|fail)\b"
-)
-_TABULAR_SEP = re.compile(r"\||\t| {2,}")
-_RUBRIC_STOP_LABEL = re.compile(
-    r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
-    r"question|assignment\s+task|task|assignment\s+ask|ask)\s*:?\s*$"
-)
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
     r"critical|consultancy|consulting|policy|management|project|diagnostic|"
@@ -139,15 +124,10 @@ _QUESTION_LABELS = (
     "title",
 )
 _FIELD_LINE = re.compile(r"(?i)^[A-Za-z][A-Za-z ]{0,40}:\s*\S")
-_STOP = frozenset(
+_STOP = COMMON_STOPWORDS | frozenset(
     {
-        "this",
-        "that",
-        "with",
-        "from",
         "into",
         "your",
-        "their",
         "have",
         "been",
         "will",
@@ -282,7 +262,6 @@ _CANONICAL_STYLE = {
     "vancouver": "Vancouver",
     "oscola": "OSCOLA",
 }
-_PERCENT = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 # A plain weight row, a column header such as "Section Weight", and a pipe row
 # open a weights block. A labelled field or ordinary prose does not, whatever
 # percentage it carries, so `Word count: ... 10%` is not read as a weight.
@@ -417,7 +396,7 @@ def _split_tabular_cells(line: str) -> list[str]:
 
 def _is_weight_table_header(line: str) -> bool:
     """True when a row is a multi-column header naming criteria/sections and weights."""
-    if not line or _PERCENT.search(line) or BAND_RANGE.search(line):
+    if not line or PERCENT_RE.search(line) or BAND_RANGE.search(line):
         return False
     cells = _split_tabular_cells(line)
     if not 2 <= len(cells) <= 6:
@@ -470,9 +449,9 @@ def _tabular_weight_row(line: str) -> tuple[str, int, bool] | None:
     if len(words) > 8 or (words and words[0].casefold() in _PROSE_OPENERS):
         return None
     if _PLAIN_WEIGHT_ROW.match(stripped):
-        pcts = [int(value) for value in _PERCENT.findall(stripped)]
+        pcts = [int(value) for value in PERCENT_RE.findall(stripped)]
         if len(pcts) == 1 and 0 < pcts[0] <= 100:
-            label = _PERCENT.sub("", stripped).strip(" -–—:.")
+            label = PERCENT_RE.sub("", stripped).strip(" -–—:.")
             return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label))
     return None
 
@@ -523,7 +502,7 @@ def _tabular_weights_block(brief: str) -> str:
                 saw_blank = False
                 pos += 1
                 continue
-            if _PERCENT.search(stripped) or BAND_RANGE.search(stripped) or saw_blank or pending:
+            if PERCENT_RE.search(stripped) or BAND_RANGE.search(stripped) or saw_blank or pending:
                 break
             if len(re.findall(r"[A-Za-z]+", stripped)) > 12:
                 break
@@ -615,7 +594,7 @@ def question_gap_line(essay_id: str, question: object) -> str:
 
 def _scheme_percentages(essay_id: str) -> list[int]:
     """Percentages printed on the module's mark scheme, in reading order."""
-    return [int(value) for value in _PERCENT.findall(_scheme_source(essay_id))]
+    return [int(value) for value in PERCENT_RE.findall(_scheme_source(essay_id))]
 
 
 def _scheme_source(essay_id: str) -> str:
@@ -669,7 +648,6 @@ def percentage_weights_only(essay_id: str) -> bool:
 
 
 def _read(path, essay_id: str | None = None) -> str:
-    from essay_writer.citations.cite_open import read_gathered_text
 
     try:
         return read_gathered_text(path, essay_id)
@@ -836,7 +814,6 @@ def extract_marking_table(essay_id: str) -> str:
     Refuses symlinks so a symlinked ``marking-table.md`` (or parent folder) is
     never read or overwritten.
     """
-    from essay_writer.workspace.durable import refuse_repo_write, replace_text
 
     span = marking_table_span(_brief_io.module_brief_text(essay_id))
     if not span:
@@ -1379,7 +1356,6 @@ def _accepted_brief_meta(essay_id: str, brief: str) -> dict[str, Any] | None:
 
 
 def _no_brief_refusal() -> dict[str, Any]:
-    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "no-brief",
@@ -1389,7 +1365,6 @@ def _no_brief_refusal() -> dict[str, Any]:
 
 
 def _store_refusal() -> dict[str, Any]:
-    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "answer",
@@ -1400,7 +1375,6 @@ def _store_refusal() -> dict[str, Any]:
 
 def _rollback_brief_meta(path, before: bytes | None) -> None:
     """Put the previous side file back. Drop a new file that is not the old bytes."""
-    from essay_writer.workspace.durable import replace_bytes
 
     if _linked_answer_path(path):
         return
@@ -1428,7 +1402,6 @@ def _publish_brief_meta(path, record: dict[str, Any]) -> None:
     A symlink is refused before any read, so the link's target is not opened.
     A folder that is itself a link is refused the same way.
     """
-    from essay_writer.workspace.durable import write_json
 
     if _linked_answer_path(path):
         raise OSError("the answer file is a link")
@@ -1482,8 +1455,6 @@ def store_brief_answer(
     if _no_assignment_document(essay_id):
         return _no_brief_refusal()
     if question_answer is not None:
-        from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
-
         parsed_question = parse_confirmed_question(question_answer, required=False)
         if isinstance(parsed_question, ContractRefusal):
             return {"ok": False, "stored": False, "reason": parsed_question.reason}
@@ -1874,7 +1845,6 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
 
 
 def _reason(record: dict[str, Any], seat: str) -> str:
-    from essay_writer.prompt_loader import text as prompt_text
 
     eqr_band = prompt_text("reviewer/review.md", "highest_band")
     writer_band = prompt_text("craft/draft.md", "writer_highest_band")
@@ -1998,7 +1968,6 @@ def sequence_registration(essay_id: str) -> str | None:
 
 def remember_registration(essay_id: str, number: object) -> str | None:
     """Store the first non-empty number. A later call reuses that value."""
-    from essay_writer.workspace.state import update_state
 
     stored = sequence_registration(essay_id)
     if stored:

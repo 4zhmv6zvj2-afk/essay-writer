@@ -35,11 +35,11 @@ def test_spine_does_not_keep_a_second_constitution_check(case_id):
     assert "def assignment_gate" not in review_src
     assert "def assignment_gate" not in draft_src
     assert "def assignment_gate(" not in stage
-    # The brief-answer store rides in on its own import; a second check does not.
-    assert "from essay_writer.brief.assignment_gate import store_brief_answer" in stage
+    # The brief-answer store rides in from assignment_gate; a second check does not.
+    assert stage_run.store_brief_answer.__module__ == "essay_writer.brief.assignment_gate"
     assert stage.count("north_star_gate") >= 1
-    assert stage.count("essay_writer.word.review_state import final_review") == 1
-    assert stage.count("essay_writer.word.essay_draft import deliver_bibliography") == 1
+    assert "_review_state.final_review" in stage
+    assert "_essay_draft.deliver_bibliography" in stage
     assert "quiet_stage5" in stage
     assert advances_without_confirm("5") == "6"
     assert advances_without_confirm("7") is None

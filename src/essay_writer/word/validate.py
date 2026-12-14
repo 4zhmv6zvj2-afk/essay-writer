@@ -7,8 +7,27 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from essay_writer.brief.assignment_gate import blocked_identity_keys
-from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
+from essay_writer.brief.assignment_gate import (
+    accept_draft,
+    blocked_identity_keys,
+    mark_scheme_text,
+    missing_cover_fields,
+    read_assignment,
+)
+from essay_writer.brief.brief_checks import (
+    before_word,
+    check_genre,
+    decorative_citations,
+    genre_for,
+    word_rules_for,
+)
+from essay_writer.brief.brief_contract import (
+    GENERIC_HEADING_RE,
+    REPORT_HEADING_PREFIX_RE,
+    UNMAPPED_REASON,
+)
+from essay_writer.brief.diary import clean_part_name
+from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.cite_open import page_printed_for_id
 from essay_writer.citations.harvard import format_reference
@@ -16,16 +35,43 @@ from essay_writer.citations.not_in_sources import gather_sources, load_text_for
 from essay_writer.citations.textutil import (
     complete_citation_sources,
     figure_source_line,
+    sentences,
     without_surname_stub_lists,
 )
+from essay_writer.citations.writer_markers import (
+    check_writer,
+    marker_ids,
+    marker_issue_next,
+    mask_markers,
+    parse_markers,
+)
+from essay_writer.diagnostics.pack_backup import snapshot_after_pack_validate
+from essay_writer.research.saved_sources import (
+    list_written,
+    load_citation_list,
+    saved_source_id,
+    writer_sources_lines,
+)
+from essay_writer.research.sources import is_retracted_source, same_source
 from essay_writer.student_voice import speak
 from essay_writer.word.draft_from_review import (
     ARGUMENT,
     CRITICAL_REVIEW,
     argument_blockers,
     first_draft_blockers,
+    scheme_section_titles,
     stored_critical_reviews,
 )
+from essay_writer.word.draft_record import (
+    WordHydration,
+    apply_opened_citation_cached,
+    current_word_hydration,
+    evaluate_word_band,
+    prepare_draft,
+    resolve_saved_sources,
+)
+from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
+from essay_writer.word.word_log import infer_source_origin
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -63,7 +109,6 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 
 
 def _strip_citations(sentence: str) -> str:
-    from essay_writer.citations.writer_markers import mask_markers
 
     return re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
 
@@ -77,8 +122,6 @@ def _short_id_source_map(
     """Map saved short ids in sources.json to matching gathered pack sources."""
     if not essay_id:
         return {}
-    from essay_writer.research.saved_sources import list_written, load_citation_list
-    from essay_writer.research.sources import same_source
 
     if preloaded_entries is not None:
         raw_entries: Sequence[Any] = preloaded_entries
@@ -114,8 +157,6 @@ def _cited_sentences(
     forms: set[str] | None = None,
     by_short_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
-    from essay_writer.citations.textutil import sentences
-    from essay_writer.citations.writer_markers import marker_ids
 
     if not by_short_id:
         return []
@@ -133,8 +174,6 @@ def _saved_pack_sources(
     hydration: Any = None,
 ) -> list[dict[str, Any]]:
     """Build gather_sources input from saved sources.json enriched with confirmed research."""
-    from essay_writer.word.draft_record import resolve_saved_sources
-    from essay_writer.word.word_log import infer_source_origin
 
     allowed_folded = {
         key.replace("\\", "/").casefold(): value
@@ -183,7 +222,6 @@ def _pack_cited_short_ids(
     clean_sections: list[dict[str, str]],
 ) -> list[str]:
     """Ordered unique short IDs cited across title, sections, figures, and tables."""
-    from essay_writer.citations.writer_markers import marker_ids
 
     chunks: list[str] = []
     title = pack.get("title")
@@ -234,7 +272,6 @@ def _merge_cited_saved_sources(
     hydration: Any = None,
 ) -> list[Any]:
     """Merge saved sources.json entries for cited short IDs omitted from a partial pack.sources."""
-    from essay_writer.research.sources import same_source
 
     cited_ids = _pack_cited_short_ids(pack, clean_sections)
     visual_source_ids: list[str] = []
@@ -302,8 +339,6 @@ def _check_visual_markers(
     blockers: list[dict[str, str]],
 ) -> set[str]:
     """Validate citation markers inside figure/table labels, headers, and rows."""
-    from essay_writer.citations.writer_markers import parse_markers
-    from essay_writer.research.sources import is_retracted_source
 
     used: set[str] = set()
     short_counts: dict[str, int] = {}
@@ -487,16 +522,6 @@ def inspect_pack(
     )
     if genre_blocker:
         blockers.append(genre_blocker)
-    from essay_writer.research.saved_sources import list_written, saved_source_id
-    from essay_writer.research.sources import is_retracted_source
-    from essay_writer.word.draft_record import (
-        WordHydration,
-        apply_opened_citation_cached,
-        current_word_hydration,
-        evaluate_word_band,
-        prepare_draft,
-        resolve_saved_sources,
-    )
 
     active_hydration = (
         hydration
@@ -657,7 +682,6 @@ def inspect_pack(
                 ),
             }
         )
-    from essay_writer.brief.brief_checks import before_word, decorative_citations
 
     brief_view = before_word(
         essay_id,
@@ -671,8 +695,6 @@ def inspect_pack(
     blockers.extend(brief_view["blockers"])
     notes.extend(brief_view["notes"])
     if clean_sections:
-        from essay_writer.brief.mark_scheme_fit import mark_fit_notes
-
         notes.extend(mark_fit_notes(essay_id, clean_sections, sources))
     parked = decorative_citations("\n".join(section["body"] for section in clean_sections))
     for sentence in parked:
@@ -865,7 +887,6 @@ def _lock_claim_excerpts(
 
 
 def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
-    import re
 
     notes = []
     pattern = re.compile(r"\b(I|we|my|our|me)\b")
@@ -881,59 +902,80 @@ def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
     return notes
 
 
-def _table_structure(
-    item: dict[str, Any], index: int
+def validate_table_grid(
+    raw_headers: object,
+    raw_rows: object,
+    *,
+    allow_sequence: bool = False,
+    table_index: int | None = None,
 ) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
-    """Validate optional structured table headers and rows on a table entry."""
-    raw_headers = item.get("headers")
-    raw_rows = item.get("rows")
+    """Validate optional structured table headers and rows."""
     if raw_headers is None and raw_rows is None:
         return None, None, None
+
+    def _is_container(value: object) -> bool:
+        if allow_sequence:
+            return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+        return isinstance(value, list)
+
     clean_headers: list[str] | None = None
     if raw_headers is not None:
         if (
-            not isinstance(raw_headers, list)
+            not _is_container(raw_headers)
+            or not isinstance(raw_headers, Sequence)
             or not raw_headers
             or not all(isinstance(cell, str) for cell in raw_headers)
             or not any(cell.strip() for cell in raw_headers)
         ):
-            return (
-                None,
-                None,
-                f"tables[{index}].headers must be a non-empty list of text cells.",
+            msg = (
+                f"tables[{table_index}].headers must be a non-empty list of text cells."
+                if table_index is not None
+                else "Draft table headers must be a non-empty list of text cells."
             )
+            return None, None, msg
         clean_headers = [cell.strip() for cell in raw_headers]
     clean_rows: list[list[str]] | None = None
     if raw_rows is not None:
-        if not isinstance(raw_rows, list) or not raw_rows:
-            return (
-                None,
-                None,
-                f"tables[{index}].rows must be a non-empty list of rows.",
+        if not _is_container(raw_rows) or not isinstance(raw_rows, Sequence) or not raw_rows:
+            msg = (
+                f"tables[{table_index}].rows must be a non-empty list of rows."
+                if table_index is not None
+                else "Draft table rows must be a non-empty list of rows."
             )
+            return None, None, msg
         expected_cols = len(clean_headers) if clean_headers is not None else None
         clean_rows = []
         for row_idx, row in enumerate(raw_rows):
             if (
-                not isinstance(row, list)
+                not _is_container(row)
+                or not isinstance(row, Sequence)
                 or not row
                 or not all(isinstance(cell, str) for cell in row)
             ):
-                return (
-                    None,
-                    None,
-                    f"tables[{index}].rows[{row_idx}] must be a non-empty list of text cells.",
+                msg = (
+                    f"tables[{table_index}].rows[{row_idx}] must be a non-empty list of text cells."
+                    if table_index is not None
+                    else "Each draft table row must be a non-empty list of text cells."
                 )
+                return None, None, msg
             if expected_cols is None:
                 expected_cols = len(row)
             elif len(row) != expected_cols:
-                return (
-                    None,
-                    None,
-                    f"tables[{index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}.",
+                msg = (
+                    f"tables[{table_index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}."
+                    if table_index is not None
+                    else "Draft table rows must match the table column count."
                 )
+                return None, None, msg
             clean_rows.append([cell.strip() for cell in row])
     return clean_headers, clean_rows, None
+
+
+def _table_structure(
+    item: dict[str, Any], index: int
+) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
+    """Validate optional structured table headers and rows on a table entry."""
+    return validate_table_grid(item.get("headers"), item.get("rows"), table_index=index)
 
 
 def _visuals(
@@ -1095,12 +1137,6 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    from essay_writer.citations.writer_markers import check_writer, marker_issue_next
-    from essay_writer.research.saved_sources import (
-        list_written,
-        load_citation_list,
-        writer_sources_lines,
-    )
 
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
@@ -1127,7 +1163,6 @@ def essay_pack_validate(
                 **extra,
             )
         )
-    from essay_writer.brief.assignment_gate import accept_draft
 
     blocked_gate = accept_draft(essay_id, pack_assignment_text(draft))
     if blocked_gate:
@@ -1169,7 +1204,6 @@ def essay_pack_validate(
     }
     if saved_sources:
         body["saved_sources"] = saved_sources
-    from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
 
     draft_sources = draft.get("sources")
     gate_pack = (
@@ -1234,7 +1268,6 @@ def essay_pack_validate(
             "pack_digest": identity,
         }
         save_state(essay_id, state)
-    from essay_writer.diagnostics.pack_backup import snapshot_after_pack_validate
 
     snapshot_after_pack_validate(essay_id, draft)
     consume_draft(essay_id, TOOL, payload)
@@ -1256,7 +1289,6 @@ def missing_title_fields(
     report: dict[str, Any] | None = None,
 ) -> list[str]:
     """Required title-page fields the pack does not carry. Nothing is invented."""
-    from essay_writer.brief.assignment_gate import missing_cover_fields
 
     if report is None:
         report = {
@@ -1268,13 +1300,6 @@ def missing_title_fields(
 
 def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
     """Word headings against the names on the assignment record."""
-    from essay_writer.brief.assignment_gate import mark_scheme_text, read_assignment
-    from essay_writer.brief.brief_contract import (
-        GENERIC_HEADING_RE,
-        REPORT_HEADING_PREFIX_RE,
-    )
-    from essay_writer.brief.diary import clean_part_name
-    from essay_writer.word.draft_from_review import scheme_section_titles
 
     if scheme_section_titles(mark_scheme_text(essay_id)):
         return []
@@ -1319,8 +1344,6 @@ def word_contract_refusal(
     report: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Word refuses a missing required field, generic headings, or an unmapped type."""
-    from essay_writer.brief.assignment_gate import read_assignment
-    from essay_writer.brief.brief_contract import UNMAPPED_REASON
 
     record = read_assignment(essay_id)
     if record.get("active") is True and record.get("mapped") is False:

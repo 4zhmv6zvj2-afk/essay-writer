@@ -21,6 +21,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
 
+import essay_writer.word.gates as gates
 from essay_writer.brief.assignment_gate import (
     accept_draft,
     assignment_requirements,
@@ -56,6 +57,7 @@ from essay_writer.research.saved_sources import (
     writer_sources_lines,
 )
 from essay_writer.stages.stage7 import rewrite_first_draft_md, stage7_edited
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 from essay_writer.student_voice import (
     prose_for_surface,
     say,
@@ -93,8 +95,10 @@ from essay_writer.word.draft_record import (
     resolve_saved_sources,
     word_hydration,
 )
+from essay_writer.word.essay_draft import attach_word_chat
 from essay_writer.word.reference_gates import resolve_sequence_references
-from essay_writer.word.saved_draft import draft_json_in, load_draft_json
+from essay_writer.word.review_state import eqr_record, eqr_verdict
+from essay_writer.word.saved_draft import draft_json_in, intact_saved_first_draft, load_draft_json
 from essay_writer.word.validate import (
     TOOL as VALIDATE_TOOL,
 )
@@ -102,6 +106,7 @@ from essay_writer.word.validate import (
     inspect_pack,
     pack_assignment_text,
     pack_identity,
+    validate_table_grid,
     word_contract_refusal,
 )
 from essay_writer.word.word_log import (
@@ -328,8 +333,6 @@ def word_manifest(
             prepared.pop("references_markdown", None)
     stamped["cover"] = cover_lines(essay_id, prepared, report)
     if pinned.get("applied") is True:
-        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
-
         outline: dict[str, Any] = {}
         raw_outline = pinned.get("outline")
         if isinstance(raw_outline, dict):
@@ -618,7 +621,6 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     A later rewrite is not read. A missing, broken, or short draft writes nothing.
     An existing file is left as it is.
     """
-    from essay_writer.word.saved_draft import intact_saved_first_draft
 
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
@@ -677,7 +679,6 @@ def _reviewer_holds_word(
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
         from essay_writer.tool_reply import attach_eqr_first_run_speech
-        from essay_writer.word.review_state import eqr_record, eqr_verdict
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
@@ -1140,8 +1141,6 @@ def _evaluate_word_gates(
     """Run mechanical gates and plagiarism checks for stages 6 and 7."""
     if stage not in {"6", "7"}:
         return None, None
-    import essay_writer.word.gates as gates
-    from essay_writer.word.review_state import eqr_verdict
 
     with word_hydration(essay_id, hydration=hydration):
         gate_report = gates.evaluate_gates(essay_id, validated_pack)
@@ -1237,8 +1236,6 @@ def _confirm_word_save(
             next="Ask me to validate again, then save.",
         )
     if stage == "7" and gate_report is not None and not gate_report["passed"]:
-        import essay_writer.word.gates as gates
-
         return _gate_failure_body(body, gate_report, gates.failed_gate_summaries(gate_report))
     return _WordConfirmReady(digest=ready["digest"])
 
@@ -1437,7 +1434,6 @@ def _finalize_word_save(
     body["stored"] = True
     body["path"] = relative(target)
     body["digest"] = digest
-    from essay_writer.word.essay_draft import attach_word_chat
 
     attach_word_chat(body, target)
     body["next"] = say(
@@ -1593,40 +1589,13 @@ def _validate_table_grid(
     strict: bool = True,
 ) -> tuple[list[str] | None, list[list[str]] | None]:
     """Validate optional structured table headers and rows."""
-    if raw_headers is None and raw_rows is None:
+    clean_headers, clean_rows, error = validate_table_grid(
+        raw_headers, raw_rows, allow_sequence=True
+    )
+    if error is not None:
+        if strict:
+            raise ValueError(error)
         return None, None
-    clean_headers: list[str] | None = None
-    if raw_headers is not None:
-        if (
-            not _is_seq(raw_headers)
-            or not raw_headers
-            or any(not isinstance(cell, str) for cell in raw_headers)
-            or not any(cell.strip() for cell in raw_headers)
-        ):
-            if strict:
-                raise ValueError("Draft table headers must be a non-empty list of text cells.")
-            return None, None
-        clean_headers = [cell.strip() for cell in raw_headers]
-    clean_rows: list[list[str]] | None = None
-    if raw_rows is not None:
-        if not _is_seq(raw_rows) or not raw_rows:
-            if strict:
-                raise ValueError("Draft table rows must be a non-empty list of rows.")
-            return None, None
-        expected_cols = len(clean_headers) if clean_headers is not None else None
-        clean_rows = []
-        for row in raw_rows:
-            if not _is_seq(row) or not row or any(not isinstance(cell, str) for cell in row):
-                if strict:
-                    raise ValueError("Each draft table row must be a non-empty list of text cells.")
-                return None, None
-            if expected_cols is None:
-                expected_cols = len(row)
-            elif len(row) != expected_cols:
-                if strict:
-                    raise ValueError("Draft table rows must match the table column count.")
-                return None, None
-            clean_rows.append([cell.strip() for cell in row])
     return clean_headers, clean_rows
 
 

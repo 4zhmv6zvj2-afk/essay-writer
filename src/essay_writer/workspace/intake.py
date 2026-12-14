@@ -24,12 +24,21 @@ from essay_writer.brief.vision import (
     photo_words_path,
     prepare_photo,
 )
-from essay_writer.citations.textutil import decode_stored_text
+from essay_writer.citations import cite_open
+from essay_writer.citations.textutil import (
+    COMMON_STOPWORDS,
+    REFERENCE_HEADINGS,
+    decode_stored_text,
+)
+from essay_writer.research.databases import remember_databases
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 from essay_writer.student_voice import say
 from essay_writer.word.docx_primitives import (
     MAX_DOCX_TABLE_CELLS,
     MAX_DOCX_TEXT_CHARS,
+    docx_style_names,
     open_docx_safe,
+    paragraph_style_name,
     rewrite_docx_token,
     tc_text,
 )
@@ -71,6 +80,7 @@ from essay_writer.workspace.projects import (
     parent_tree_pin,
     sequence_id,
     sequence_numbers,
+    strip_duplicate_card_ids,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_LOOSE
 from essay_writer.workspace.state import (
@@ -81,23 +91,11 @@ from essay_writer.workspace.state import (
 )
 
 TOOL = "essay_intake"
-GENERIC_LINES = frozenset({"reference list", "references", "bibliography"})
+GENERIC_LINES = REFERENCE_HEADINGS
 REWRITE_MIN_SHARED = 3
 REWRITE_MIN_SCORE = 0.6
-_STOP = frozenset(
+_STOP = COMMON_STOPWORDS | frozenset(
     {
-        "a",
-        "an",
-        "the",
-        "of",
-        "and",
-        "or",
-        "to",
-        "in",
-        "for",
-        "on",
-        "with",
-        "from",
         "by",
         "at",
         "as",
@@ -106,11 +104,7 @@ _STOP = frozenset(
         "was",
         "were",
         "be",
-        "this",
-        "that",
         "it",
-        "its",
-        "their",
         "these",
         "those",
         "not",
@@ -477,8 +471,6 @@ def _extract_brief_text(path: Path) -> str:
     if suffix == ".docx":
         return _docx_brief_text(path)
     if suffix == ".pdf":
-        from essay_writer.citations import cite_open
-
         try:
             if path.stat().st_size > MAX_INTAKE_PDF_BYTES:
                 return ""
@@ -492,7 +484,6 @@ def _extract_brief_text(path: Path) -> str:
 
 
 def _docx_parts_from_doc(document: Any) -> tuple[list[str], list[str]]:
-    from essay_writer.word.docx_primitives import docx_style_names, paragraph_style_name
 
     style_names = docx_style_names(document)
     headings: list[str] = []
@@ -1080,7 +1071,6 @@ def _draft_body(
     next_text: str,
     create: bool,
 ) -> dict[str, Any]:
-    from essay_writer.workspace.projects import strip_duplicate_card_ids
 
     body = {
         "ok": True,
@@ -1101,8 +1091,6 @@ def _draft_body(
         "next": say(next_text),
     }
     if summary.get("headings_added") or summary.get("headings_removed"):
-        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
-
         body["untrusted"] = True
         body["untrusted_notice"] = UNTRUSTED_FENCE
     return strip_duplicate_card_ids(body)
@@ -1174,7 +1162,6 @@ def _file_photo(
             "This is a photo, not a Word draft. Name the module and I'll file the words for every sequence.",
             next="Name the module to file this photo on, without starting a new module or rolling forward a Word draft.",
         )
-    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
     if module is None:
         if confirm_phase == SAVE:
@@ -1674,7 +1661,6 @@ def _file_named(
             _invalidate_stale_marking_table(dest_dir)
             body["path"] = f"Essay-writer/{module}/{dest.name}"
             body["brief_path"] = f"Essay-writer/{module}/{dest.name}"
-            from essay_writer.research.databases import remember_databases
 
             body["databases"] = remember_databases(module)
             body["next"] = say(f"I've filed the brief on {module}.")
@@ -1721,8 +1707,6 @@ def _file_named(
     body["reference_index"] = ref_index
     body["unresolved_references"] = unresolved_refs
     if ref_index or unresolved_refs:
-        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
-
         body["untrusted"] = True
         body["untrusted_notice"] = UNTRUSTED_FENCE
     body["research_started"] = False

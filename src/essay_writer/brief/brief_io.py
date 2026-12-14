@@ -41,6 +41,7 @@ _RUBRIC_STOP_LABEL = re.compile(
     r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
     r"question|assignment\s+task|task|assignment\s+ask|ask)\s*:?\s*$"
 )
+PERCENT_RE = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 
 
 def begin_brief_ask() -> tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]]:

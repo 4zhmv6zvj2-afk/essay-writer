@@ -21,9 +21,23 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt
+
 from essay_writer.citations.annotation_prose import annotation_note_issue, prose_issues
-from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
+from essay_writer.citations.cite_open import (
+    apply_citation_year,
+    apply_opened_citation,
+    pdf_magic,
+    read_gathered_text,
+)
 from essay_writer.citations.harvard import format_reference
+from essay_writer.research import min_sources as _min_sources
+from essay_writer.research import saved_sources as _saved_sources
 from essay_writer.research.download_state import (
     bucket_label,
     cite_text,
@@ -36,6 +50,16 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
+from essay_writer.research.min_sources import NO_PAPERS, exhaustion_sentence
+from essay_writer.research.papers_to_download import download_hold, rows_for_download
+from essay_writer.research.saved_sources import (
+    abstract_lookup_fields,
+    entry_among,
+    note_file,
+    record_empty_gather,
+    saved_research_works,
+    stored_entries,
+)
 from essay_writer.research.sources import TOKEN_MIN, slug
 from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.student_voice import (
@@ -44,14 +68,17 @@ from essay_writer.student_voice import (
     scrub_paths_in_text,
     strip_word_labels,
 )
+from essay_writer.word import docx_primitives as _docx_primitives
 from essay_writer.word.docx_primitives import (
     document_title,
     font,
     hanging_paragraph,
     paragraph,
+    paragraph_text,
     save_docx,
     style_document,
 )
+from essay_writer.word.draft_length import student_review_text, trim_model_line
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import (
     NEW_FILE_MODE,
@@ -150,9 +177,6 @@ def papers_zip_pointer(
 
 def write_critical_review_docx(path: Path, prose: str) -> None:
     """One critical-review note as Word for the student zip."""
-    from docx import Document
-
-    from essay_writer.word.draft_length import student_review_text
 
     prose = student_review_text(prose)
     document = Document()
@@ -214,9 +238,6 @@ def write_annotation_docx(
     empty_note: str,
 ) -> None:
     """Annotated bibliography. Exact citation line, then the full sentences."""
-    from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Pt
 
     document = Document()
     style_document(document)
@@ -323,9 +344,6 @@ def _list_line(text: str) -> str:
 
 
 def _add_hyperlink(paragraph_obj: Any, url: str, text: str) -> None:
-    from docx.opc.constants import RELATIONSHIP_TYPE as RT
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
 
     relation = paragraph_obj.part.relate_to(url, RT.HYPERLINK, is_external=True)
     hyperlink = OxmlElement("w:hyperlink")
@@ -360,8 +378,6 @@ def _add_hyperlink(paragraph_obj: Any, url: str, text: str) -> None:
 def _write_download_line(
     document: Any, text: str, *, bold: bool = False, hang: bool = False, size: int = 12
 ) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Inches, Pt
 
     cleaned = _list_line(text)
     if not cleaned:
@@ -397,7 +413,6 @@ def _write_download_line(
 
 def save_download_docx(path: Path, lines: list[tuple[str, bool, bool]]) -> None:
     """Write download-list lines to a styled Word document."""
-    from docx import Document
 
     document = Document()
     style_document(document)
@@ -612,7 +627,6 @@ def _pdf_path(essay_id: str, raw: object) -> Path | None:
 
 
 def _with_pdf_year(essay_id: str, source: dict[str, Any]) -> dict[str, Any]:
-    from essay_writer.citations.cite_open import apply_opened_citation
 
     pdf = _pdf_path(essay_id, source.get("locator")) or _pdf_path(essay_id, source.get("path"))
     if pdf is None:
@@ -681,7 +695,6 @@ def _merge_source_records(existing: dict[str, Any], incoming: dict[str, Any]) ->
 
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
-    from essay_writer.research.saved_sources import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
     by_id: dict[str, int] = {}
@@ -760,7 +773,6 @@ def real_4a_bibliography(essay_id: str) -> bool:
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
-    from essay_writer.citations.cite_open import read_gathered_text
 
     texts: dict[str, str] = {}
     for source in sources:
@@ -865,7 +877,6 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         empty_note="No gathered source is on this bibliography.",
     )
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.research.papers_to_download import download_hold, rows_for_download
 
     held = download_hold(essay_id, sources)
     failures = rows_for_download(essay_id, failures, sources)
@@ -902,7 +913,6 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
     A marker already in the note stays here. The Word copy strips that line.
     """
-    from essay_writer.word.draft_length import trim_model_line
 
     line = format_reference(_with_pdf_year(essay_id, source)).text
     if supplied:
@@ -925,8 +935,6 @@ def open_critical_markdown(path: Path, essay_id: str | None = None) -> str:
     if path.is_symlink():
         return ""
     if essay_id:
-        from essay_writer.workspace.known_paths import research_file
-
         if research_file(essay_id, str(path)) is None:
             return ""
     return path.read_text(encoding="utf-8")
@@ -953,24 +961,8 @@ def ship_4b(
     absent. A source already on the saved sources keeps that note. Critical review
     confirm uses this same call. The saved sources is written at the end.
     """
-    from essay_writer.research.min_sources import (
-        NO_PAPERS,
-        draft_block,
-        exhaustion_sentence,
-    )
-    from essay_writer.research.saved_sources import (
-        entry_among,
-        note_file,
-        receive_sources,
-        record_empty_gather,
-        saved_research_works,
-        stored_entries,
-        student_list_text,
-        writer_sources_lines,
-    )
-    from essay_writer.workspace.known_paths import research_file
 
-    blocked = draft_block(essay_id)
+    blocked = _min_sources.draft_block(essay_id)
     if not blocked:
         incoming = [item for item in sources if isinstance(item, dict) and item.get("id")]
         if not incoming and not saved_research_works(essay_id):
@@ -1059,11 +1051,13 @@ def ship_4b(
             }
         )
         planned.append({"source": source, "md": md_path, "opened": opened, "docx_name": docx_name})
-    presented = receive_sources(
+    presented = _saved_sources.receive_sources(
         essay_id, [item for item in sources if isinstance(item, dict)], notes
     )
-    presented["writer_sources"] = writer_sources_lines(essay_id)
-    list_text = student_list_text(essay_id) if presented.get("written") is True else ""
+    presented["writer_sources"] = _saved_sources.writer_sources_lines(essay_id)
+    list_text = (
+        _saved_sources.student_list_text(essay_id) if presented.get("written") is True else ""
+    )
     members: list[tuple[str, bytes]] = []
     files: list[dict[str, object]] = []
     written_docx: set[str] = set()
@@ -1148,7 +1142,6 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
     hidden = abstract_only_ids(sources, rows, pdfs, opened)
     visible = [source for source in sources if str(source.get("id")) not in hidden]
     rows.extend(bibliography_leftovers(visible, pdfs, opened))
-    from essay_writer.research.papers_to_download import rows_for_download
 
     return rows_for_download(essay_id, rows, sources)
 
@@ -1163,7 +1156,6 @@ def _append_citations(
     papers: Sequence[Mapping[str, Any]],
 ) -> None:
     """Append missing Harvard citation lines in one open/save pass with hanging indent and italics."""
-    from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
 
     styled_entries: list[tuple[Any, str]] = []
     for paper in papers:
@@ -1192,7 +1184,7 @@ def _append_citations(
             empty_note="No gathered source is on this bibliography.",
         )
         return
-    document = open_docx_safe(annotation)
+    document = _docx_primitives.open_docx_safe(annotation)
     existing = [_norm_citation_line(paragraph_text(para)) for para in document.paragraphs]
     added = False
     for styled, norm_key in styled_entries:
@@ -1247,7 +1239,6 @@ def _refresh_4a(
         )
     _append_citations(essay_id, annotation, [paper for paper in papers if isinstance(paper, dict)])
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.research.papers_to_download import rows_for_download
 
     failures = rows_for_download(essay_id, failures, sources)
     leftovers = rows_for_download(essay_id, leftovers, sources)

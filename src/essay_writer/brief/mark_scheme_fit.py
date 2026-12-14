@@ -12,10 +12,11 @@ import re
 from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
-from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.brief_io import PERCENT_RE, module_brief_text
+from essay_writer.citations.textutil import COMMON_STOPWORDS
+from essay_writer.research.search import consensus_search
 
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
-_PERCENT = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 _PLAIN_WEIGHT = re.compile(
     r"^(?:[-*]\s*)?(?P<name>[A-Za-z][^|%]{1,63}?[^\s|%])(?:\s*[—\-:]\s*|\s+)(?P<pct>\d{1,3})\s*%$"
 )
@@ -84,27 +85,7 @@ _HEADER_WORDS = frozenset(
 )
 # A weight row that is not a body section a draft can carry.
 _NON_BODY = ("presentation", "referencing", "references", "bibliography", "overall", "total")
-_STOP = frozenset(
-    {
-        "the",
-        "and",
-        "for",
-        "with",
-        "into",
-        "from",
-        "that",
-        "this",
-        "its",
-        "their",
-        "of",
-        "to",
-        "in",
-        "on",
-        "or",
-        "a",
-        "an",
-    }
-)
+_STOP = COMMON_STOPWORDS | frozenset({"into"})
 _CHAIN_ASK = re.compile(r"(?i)named\s+(?:supply\s+)?chain|one\s+named\s+chain")
 _CHAIN_LIST = re.compile(r"(?i)(?:allow-?list(?:\s+is)?|such as|e\.g\.|for example)\s*:?\s*")
 _CHAIN_PHRASE = re.compile(r"(?i)\b(?:supply\s+chains?|chains?)\b")
@@ -210,7 +191,7 @@ def weighted_sections(text: str) -> list[dict[str, Any]]:
             name = cells[0]
             if name.casefold() in _HEADER_WORDS or set(name) <= {"-", ":", " "}:
                 continue
-            percent = _PERCENT.search(" ".join(cells[1:]))
+            percent = PERCENT_RE.search(" ".join(cells[1:]))
             if percent:
                 add(name, percent.group(1))
             continue
@@ -541,7 +522,6 @@ def mark_fit_notes(
 
 def _default_specialist_search(query: str) -> dict[str, Any]:
     """The one live look-up. Consensus is the service the search already uses."""
-    from essay_writer.research.search import consensus_search
 
     return consensus_search(query)
 

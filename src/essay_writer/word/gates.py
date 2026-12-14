@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import essay_writer.brief.brief_checks as brief_checks
 from essay_writer.brief.assignment_gate import blocked_identity_keys
+from essay_writer.brief.brief_io import brief_path
 from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.research.min_sources import gate_block
@@ -40,7 +41,6 @@ def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:
 
 
 def _brief_path(module: str) -> Path | None:
-    from essay_writer.brief.brief_io import brief_path
 
     return brief_path(module)
 

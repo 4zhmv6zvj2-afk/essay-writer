@@ -685,3 +685,295 @@ def test_word_review_state_and_saved_draft_break_word_review_cycle() -> None:
         targets = {target for source, target in all_edges if source == leaf}
         assert "word.word" not in targets, leaf
         assert "word.review" not in targets, leaf
+
+
+def _is_dunder(name: str) -> bool:
+    return name.startswith("__") and name.endswith("__")
+
+
+def _non_docstring_string_literals(tree: ast.Module) -> list[str]:
+    """Return every string constant in ``tree`` that is not a module/class/function docstring."""
+    doc_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                doc_nodes.add(id(node.body[0].value))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in doc_nodes
+        ):
+            found.append(node.value)
+    return found
+
+
+def test_fcntl_is_owned_by_durable() -> None:
+    """Only workspace/durable.py imports fcntl (zero shadow file-lock implementations)."""
+    importers: list[str] = []
+    for module_id, path in sorted(_modules().items()):
+        if module_id == "_vendor" or module_id.startswith("_vendor."):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(
+                alias.name == "fcntl" or alias.name.startswith("fcntl.") for alias in node.names
+            ):
+                importers.append(module_id)
+                break
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "fcntl":
+                importers.append(module_id)
+                break
+    assert importers == ["workspace.durable"]
+
+
+def test_no_cross_module_private_symbol_imports() -> None:
+    """Forbid cross-module private `_symbol` imports across src/essay_writer/ and tools/."""
+    allowed_private_modules = frozenset(
+        {
+            "essay_writer.citations.harvard._docx",
+            "essay_writer._vendor",
+        }
+    )
+    violations: list[tuple[str, str]] = []
+    scan_roots = [(PACKAGE, True), (REPO / "tools", False)]
+    for root, is_pkg in scan_roots:
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(REPO).as_posix()
+            if "/_vendor/" in rel or rel.endswith("/_vendor/__init__.py"):
+                continue
+            caller_mod = _module_id(path) if is_pkg else rel
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    if not (mod == PACKAGE_NAME or mod.startswith(PACKAGE_NAME + ".")):
+                        continue
+                    is_harvard_internal = caller_mod.startswith(
+                        "citations.harvard"
+                    ) and mod.startswith("essay_writer.citations.harvard.")
+                    is_allowed_mod = (
+                        mod in allowed_private_modules
+                        or mod.startswith("essay_writer._vendor.")
+                        or is_harvard_internal
+                    )
+                    if not is_allowed_mod:
+                        parts = mod.split(".")
+                        if any(part.startswith("_") and not _is_dunder(part) for part in parts):
+                            violations.append((rel, f"from {mod} import ..."))
+                    for alias in node.names:
+                        if alias.name.startswith("_") and not _is_dunder(alias.name):
+                            target = f"{mod}.{alias.name}"
+                            if (
+                                target not in allowed_private_modules
+                                and not target.startswith("essay_writer._vendor.")
+                                and not (
+                                    caller_mod.startswith("citations.harvard")
+                                    and target.startswith("essay_writer.citations.harvard.")
+                                )
+                            ):
+                                violations.append((rel, f"from {mod} import {alias.name}"))
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if not alias.name.startswith(PACKAGE_NAME + "."):
+                            continue
+                        if alias.name in allowed_private_modules or alias.name.startswith(
+                            "essay_writer._vendor."
+                        ):
+                            continue
+                        parts = alias.name.split(".")
+                        if any(part.startswith("_") and not _is_dunder(part) for part in parts):
+                            violations.append((rel, f"import {alias.name}"))
+    assert violations == []
+
+
+_PERSISTED_STORE_OWNERS: dict[str, tuple[str, frozenset[str]]] = {
+    "setup.secrets.json": (
+        "workspace.setup_store",
+        frozenset({"workspace.setup_store", "workspace.paths"}),
+    ),
+    "sources.json": (
+        "research.saved_sources",
+        frozenset({"research.saved_sources", "workspace.files", "workspace.sequence_handoff"}),
+    ),
+    "draft.json": (
+        "word.saved_draft",
+        frozenset({"word.saved_draft", "workspace.files"}),
+    ),
+    "stage.json": (
+        "workspace.paths",
+        frozenset({"workspace.paths"}),
+    ),
+    "state.json": (
+        "workspace.state",
+        frozenset({"workspace.state", "workspace.paths", "workspace.sequence_handoff"}),
+    ),
+    "archived.json": (
+        "workspace.paths",
+        frozenset({"workspace.paths", "workspace.sequence_handoff"}),
+    ),
+}
+
+
+def test_persisted_store_single_owners() -> None:
+    """Every persisted JSON store filename stays pinned to its single owner (+ explicit metadata allowlist)."""
+    holders: dict[str, set[str]] = {name: set() for name in _PERSISTED_STORE_OWNERS}
+    for module_id, path in sorted(_modules().items()):
+        if module_id == "_vendor" or module_id.startswith("_vendor."):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for literal in _non_docstring_string_literals(tree):
+            for store_name in _PERSISTED_STORE_OWNERS:
+                if literal == store_name or literal.endswith("/" + store_name):
+                    holders[store_name].add(module_id)
+    for store_name, (owner, allowed) in _PERSISTED_STORE_OWNERS.items():
+        found = holders[store_name]
+        assert owner in found, f"{store_name} missing primary owner {owner}"
+        extra = sorted(found - allowed)
+        assert extra == [], (
+            f"{store_name} referenced outside allowed owners {sorted(allowed)}: {extra}"
+        )
+
+
+def test_resolvers_does_not_import_cite_open() -> None:
+    """research.resolvers uses citations.harvard.page_value_kind without pulling cite_open or pypdfium2."""
+    graph = import_graph()
+    all_edges = graph.load_edges | graph.deferred_edges
+    assert ("research.resolvers", "citations.cite_open") not in all_edges
+    resolvers_tree = ast.parse((PACKAGE / "research" / "resolvers.py").read_text(encoding="utf-8"))
+    for node in ast.walk(resolvers_tree):
+        if isinstance(node, ast.Import):
+            assert all(alias.name != "pypdfium2" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert (node.module or "").split(".")[0] != "pypdfium2"
+
+
+_FORBIDDEN_DEFERRED_STDLIB = frozenset(
+    {
+        "datetime",
+        "fcntl",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "shutil",
+        "sys",
+        "sysconfig",
+        "time",
+    }
+)
+
+# Exact minimal set of intentional internal deferred edges (CLI subcommands,
+# documented lazy boundaries, and layer-ordering seams keeping CYCLE_BREAKERS empty).
+INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("brief.brief_io", "citations.cite_open"),
+        ("citations.cite_open", "word.docx_primitives"),
+        ("citations.harvard._verify", "citations.harvard._docx"),
+        ("diagnostics.build_status", "diagnostics.debug_log"),
+        ("install.first_run_host", "shells"),
+        ("install.first_run_install", "diagnostics.health"),
+        ("install.first_run_mac", "word.essay_draft"),
+        ("install.python_bootstrap", "install.first_run"),
+        ("server", "brief.vision"),
+        ("server", "install.first_run"),
+        ("server", "install.mac_keys_dialog"),
+        ("server", "install.update"),
+        ("server", "stages.stage_launch"),
+        ("shells", "install.first_run"),
+        ("shells", "server"),
+        ("stages.late_chain", "diagnostics.debug_log"),
+        ("stages.next_step", "stages.stage7"),
+        ("stages.stage7", "word.review_state"),
+        ("stages.stage7", "word.saved_draft"),
+        ("stages.stage_launch", "diagnostics.debug_log"),
+        ("word.docx_primitives", "brief.assignment_gate"),
+        ("word.essay_draft", "install.first_run"),
+        ("word.reference_gates", "citations.harvard._docx"),
+        ("word.word", "tool_reply"),
+        ("word.word_log", "diagnostics.debug_log"),
+        ("workspace.new_version", "install.first_run"),
+        ("workspace.projects", "install.first_run"),
+        ("workspace.projects", "stages.stage_run"),
+        ("workspace.user_place", "install.first_run"),
+    }
+)
+
+INTENTIONAL_EXTERNAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("install.update", "msvcrt"),
+        ("research.safe_url", "certifi"),
+        ("tool_reply", "mcp.server.mcpserver.utilities.types"),
+        ("word.docx_primitives", "docx.styles"),
+        ("workspace.files", "pypdfium2"),
+    }
+)
+
+
+def test_no_redundant_deferred_imports() -> None:
+    """Forbid deferred stdlib/duplicate imports and ratchet remaining lazy edges."""
+    stdlib_hits: list[tuple[str, int, str]] = []
+    dup_hits: list[tuple[str, int, str]] = []
+    external_deferred: set[tuple[str, str]] = set()
+
+    for module_id, path in sorted(_modules().items()):
+        if module_id == "_vendor" or module_id.startswith("_vendor."):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        walker = _Walker()
+        walker.visit(tree)
+
+        top_modules: set[str] = set()
+        for kind, node in walker.records:
+            if kind != "module":
+                continue
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top_modules.add(alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_modules.add(node.module)
+
+        for kind, node in walker.records:
+            if kind != "function":
+                continue
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_name = alias.name.split(".")[0]
+                    if root_name in _FORBIDDEN_DEFERRED_STDLIB:
+                        stdlib_hits.append((module_id, node.lineno, alias.name))
+                    if alias.name in top_modules:
+                        dup_hits.append((module_id, node.lineno, alias.name))
+                    if root_name != PACKAGE_NAME:
+                        external_deferred.add((module_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                root_name = mod.split(".")[0]
+                if root_name in _FORBIDDEN_DEFERRED_STDLIB:
+                    stdlib_hits.append((module_id, node.lineno, mod))
+                if mod and mod in top_modules:
+                    dup_hits.append((module_id, node.lineno, mod))
+                if mod and root_name != PACKAGE_NAME:
+                    external_deferred.add((module_id, mod))
+
+    assert stdlib_hits == []
+    assert dup_hits == []
+
+    graph = import_graph()
+    non_vendor_deferred = {
+        edge
+        for edge in graph.deferred_edges
+        if not (edge[0] == "_vendor" or edge[0].startswith("_vendor."))
+    }
+    assert non_vendor_deferred == INTENTIONAL_LAZY_IMPORTS, _pair_diff(
+        non_vendor_deferred, INTENTIONAL_LAZY_IMPORTS
+    )
+    assert external_deferred == INTENTIONAL_EXTERNAL_LAZY_IMPORTS, _pair_diff(
+        external_deferred, INTENTIONAL_EXTERNAL_LAZY_IMPORTS
+    )
