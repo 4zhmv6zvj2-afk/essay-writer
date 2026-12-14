@@ -836,10 +836,10 @@ def test_skill_docs_match_the_script():
 
     first_word = (SKILL / "features" / "first-draft-word.md").read_text(encoding="utf-8")
     for needle in (
-        "essay_search",
-        "essay_draft_validate",
-        "essay_draft_render_word",
-        "step",
+        "essay_draft",
+        "essay_review",
+        "essay_compile",
+        "sequence.db",
         "versions/",
     ):
         assert needle in first_word, needle
@@ -854,18 +854,15 @@ def test_skill_docs_match_the_script():
 
     stage10 = (SKILL / "features" / "stage-10-word.md").read_text(encoding="utf-8")
     for needle in (
-        "essay_stage",
-        "step",
-        "preview",
-        "save",
-        "cardAction",
-        "previewFingerprint",
-        "versions/<n>/output",
-        "The Build shell",
-        "essay-writer --stage-launch",
+        "essay_compile",
+        "approve_draft",
+        "essay_review",
+        "sequence.db",
+        "versions/<n>/",
+        "student-approval-required",
     ):
         assert needle in stage10, needle
-    for stale in ("cardDigest", "/sequences/"):
+    for stale in ("cardDigest", "/sequences/", "--stage-launch"):
         assert stale not in stage10, stale
     assert "grok" not in stage10.casefold()
 

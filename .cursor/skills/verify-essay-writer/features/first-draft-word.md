@@ -1,39 +1,36 @@
-# First-draft Word after review
+# Draft sections and independent review
 
-After the citation list, the student gets a first draft and then a Word file. Stage 5 stores the draft with no Confirm card. The first Word file waits until the reviewer records PASS for stage 6.
+After the brief, verified sources, and argument plan are saved in `sequence.db`, the student approves the plan (Stop 1), completes or skips the Micro Writing Sheet (Stop 3), drafts one section at a time, and sends the complete draft to the isolated reviewer server (`essay-writer --reviewer`).
 
 ## Sub-features
 
-- `draft-store` stores the stage 5 draft on the draft call.
-- `draft-review` records PASS for stage 6 on the reviewer.
-- `draft-word` writes the first Word file only after that pass.
+- `draft-store` saves each section draft via `essay_draft(action="commit_section")` (recorded as awaiting student review).
+- `draft-review` inspects `sequence.db` read-only and seals `passed=true` via `essay_review(action="record_verdict")` on `--reviewer`.
+- `draft-gates` verifies unified citation, word-band, cover, and stylometric gates before review can pass.
 
 ## How to get to it (user POV)
 
-- Finish the research gather and the citation list for this sequence. Critical review has one critical-review note per paper.
-- Read the first draft when stage 5 stores it. There is no Confirm card between that draft and stage 6.
-- Ask for the independent review. The reviewer is a separate Essay Writer process.
-- Confirm the Word write for stage 6 after the review returns PASS. The chat names the Word file on this sequence.
+- Finish gathering verified sources and approve the brief and section plan (`essay_research(action="approve_plan")`).
+- Complete the short Micro Writing Sheet (`writing_sheet_import`) or explicitly skip it (`writing_sheet_skip`).
+- Draft each planned section via `essay_draft(action="next_section")` and `commit_section`.
+- Run independent review on the separate reviewer process (`essay-writer --reviewer`).
 
 ## Driving it with verify-essay-writer
 
 Preconditions:
 
 - Doctor reports the installed package version on this student folder.
-- The sequence already has a written citation list, and `essay_search` is not blocked for a further page.
-- Launch and the research-gather drive have already been run, or the same doors have been driven by hand on this folder.
+- The sequence `sequence.db` has a saved contract, verified opened sources, an approved claim graph, and an imported or skipped writing sheet.
 
-- **Store the draft.** Call `essay_stage` with the sequence id, `stage` `5`, and `step` `preview`. The preview call stores the first draft and moves the pointer to stage 6. Do not send a save for stage 5.
-- **Review.** Start a second server with `python -m essay_writer --reviewer` and the same `ESSAY_WRITER_ROOT`. Call `essay_review` for stage 6, `step` `preview` then `save`. The writer server does not mount `essay_review`. PASS is the result that allows Word. On PASS save, the reviewer may write a plain first draft to `output/<sequence-id>.docx` when that file is not already there.
-- **Write Word.** On the writer server, after `essay_draft_validate` `save`, call `essay_draft_render_word` with `stage` `6`, `step` `preview` then `save` (sending `previewFingerprint` when returned), for the same pack that validation saved. Preview writes nothing. Save writes the formatted pack file.
-- **Proof.** The file is `Essay-writer/<module>/versions/<n>/output/<sequence-id>.docx`. A missing PASS, or a gather that is still blocked, leaves that file absent from the render path. Record the review result and the file path.
+- **Draft sections.** Call `essay_draft(action="next_section")` then `essay_draft(action="commit_section")` for each planned section using `@S#` markers.
+- **Review.** Start a second server with `python -m essay_writer --reviewer` and the same `ESSAY_WRITER_ROOT`. Call `essay_review(action="inspect")` then `essay_review(action="record_verdict", passed=true)`. The writer server does not mount `essay_review`.
+- **Proof.** Check that `Essay-writer/<module>/versions/<n>/sequence.db` records the passing `review_verdicts` row bound to the latest manuscript revision and that `essay_compile(action="preview")` reports `review_passed: true` and `student_approved: false`.
 
-`drive-research-gather` stops at the citation list. Run the three calls above when you verify this feature, or run `verify-essay-writer conversations` for the synthetic golden path on the real doors. Do not mark it passed from the gather evidence alone.
+`drive-research-gather` stops after research gathering. Run the calls above when you verify this feature, or run the pytest vNext suite for end-to-end proof.
 
 ## Gotchas
 
-- Stage 5 has no Confirm card. A save sent for stage 5 is the wrong call.
-- The writer door refuses the Word write on stage 6 until `essay_review` returns PASS. The writer does not review itself.
-- The first draft is written from the critical-review notes, one note per paper. A missing note is not replaced with a made-up paragraph.
-- A count under the source floor with `further_page` still true blocks the draft. Do not write the Word file to get past that block.
-- The Word file stays on the sequence. Do not invent a Documents path when that folder is not on this computer.
+- `essay_draft(action="next_section")` refuses until Stop 1 (`approve_plan`) and Stop 3 (`writing_sheet_import` or `writing_sheet_skip`) are recorded.
+- The writer server refuses `essay_review` (`reviewer-seat-required`). The writer does not review itself.
+- Editing any section after review invalidates the sealed verdict so the new draft must be re-reviewed.
+- Unopened or uncited sources and gate blockers prevent a `passed=true` verdict.

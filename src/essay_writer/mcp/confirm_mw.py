@@ -275,6 +275,46 @@ def supports_elicitation(client_capabilities: Mapping[str, Any] | None) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class _CheckpointPopupCopy:
+    header: str
+    decision_title: str
+    decision_description: str
+    enum_names: tuple[str, str]
+    note_description: str
+
+
+_CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
+    "approve_plan": _CheckpointPopupCopy(
+        header="Checkpoint 1 — Approve Essay Plan",
+        decision_title="Plan approval",
+        decision_description=(
+            "Approve this essay plan to unlock drafting, or decline to make changes first."
+        ),
+        enum_names=("Approve plan and start drafting", "Not yet — request changes"),
+        note_description="Optional feedback or requested changes to the plan.",
+    ),
+    "writing_sheet_skip": _CheckpointPopupCopy(
+        header="Checkpoint 3 — Micro Writing Sheet",
+        decision_title="Writing style sheet",
+        decision_description=(
+            "Skip the short Micro Writing Sheet and start drafting now, or cancel to fill one out first."
+        ),
+        enum_names=("Skip writing sheet and start drafting", "Cancel — fill writing sheet first"),
+        note_description="Optional reason or voice preference.",
+    ),
+    "approve_draft": _CheckpointPopupCopy(
+        header="Checkpoint 4 — Final Draft Approval",
+        decision_title="Final draft approval",
+        decision_description=(
+            "Approve this reviewed draft to create your final Word file, or decline to request revisions."
+        ),
+        enum_names=("Approve final draft for Word export", "Not yet — request revisions"),
+        note_description="Optional revision note if you want changes first.",
+    ),
+}
+
+
 def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
     """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
     if not isinstance(pending, PendingAction):
@@ -283,11 +323,28 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
     preview_excerpt = pending.diff_preview.strip()
     if len(preview_excerpt) > 600:
         preview_excerpt = preview_excerpt[:597].rstrip() + "..."
-    message = (
-        f"{pending.summary}\n\n{preview_excerpt}"
-        if preview_excerpt
-        else f"Confirm this update: {pending.summary}"
-    )
+
+    copy = _CHECKPOINT_POPUP_COPY.get(pending.action)
+    if copy is not None:
+        message = (
+            f"{copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
+            if preview_excerpt
+            else f"{copy.header}\n\n{pending.summary}"
+        )
+        decision_title = copy.decision_title
+        decision_description = copy.decision_description
+        enum_names = list(copy.enum_names)
+        note_description = copy.note_description
+    else:
+        message = (
+            f"{pending.summary}\n\n{preview_excerpt}"
+            if preview_excerpt
+            else f"Confirm this update: {pending.summary}"
+        )
+        decision_title = "Decision"
+        decision_description = "Choose whether to save this change or discard the preview."
+        enum_names = ["Confirm and save", "Discard preview"]
+        note_description = "Optional note or brief edit instruction."
 
     return {
         "method": "elicitation/create",
@@ -299,15 +356,15 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
                 "properties": {
                     "decision": {
                         "type": "string",
-                        "title": "Decision",
-                        "description": "Choose whether to save this change or discard the preview.",
+                        "title": decision_title,
+                        "description": decision_description,
                         "enum": ["confirm", "discard"],
-                        "enumNames": ["Confirm and save", "Discard preview"],
+                        "enumNames": enum_names,
                     },
                     "note": {
                         "type": "string",
                         "title": "Optional note",
-                        "description": "Optional note or brief edit instruction.",
+                        "description": note_description,
                     },
                 },
                 "required": ["decision"],

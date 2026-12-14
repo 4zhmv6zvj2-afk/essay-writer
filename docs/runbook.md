@@ -4,7 +4,7 @@
 
 A saved file is replaced as a whole. The writer puts the new bytes in a temp file in the same directory, flushes that file, sets the mode, then renames it over the previous file. A crash before the rename leaves the previous file. The published file keeps the previous mode. A new file is mode 0644, not the owner-only temp. Secret files are created at 0600 and do not use this path. A second save of the same bytes, with no earlier crash, leaves one file. A killed save can leave a hidden temp beside that file. The temp is not loaded, and the next save does not delete it, because another writer may still be using a temp of its own.
 
-Sequence state is the last file in its pair. `state.json` is written, then `last-saved.json`. A stage note is written, then `tracking/stage.json`. The next load finishes a stage pair whose progress record did not land. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
+Current essay sequences persist their contract, verified sources, claim graph, versioned manuscript revisions, review verdicts, staged previews (`pending_tx`), and provenance timeline inside one cloud-sync-safe SQLite file: `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, serialized behind a POSIX `fcntl` lock). Every commit runs inside one atomic transaction and closes immediately so zero `-wal`/`-shm` sidecars linger on disk. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
 
 These writes stay outside that replace. Each one is a stream, a download, or a tree that is renamed into place:
 
@@ -23,15 +23,11 @@ A read has a connect timeout and a read timeout. The default is 20 seconds for b
 
 A response over the byte cap is not returned in part. A redirect stops after three hops. A page cursor that repeats stops the gather. The page cap stops a cursor that keeps changing. None of these write a partial sequence file. The bytes already on disk stay until a later successful save.
 
-## A sequence saved by an earlier 0.9 release
+## A sequence saved by an earlier 0.9 or 0.10 release
 
-`state.json` and `tracking/stage.json` have the same keys from 0.9.14 through 0.9.19. A file from one of those releases loads, the tracking note is readable, and the next stage confirm advances it. The synthetic copies live in `tests/fixtures/state/`. A stage 6 snapshot with a saved stage 5 look can also write the first-draft Word file.
+Pre-update folders that have `state.json`, `draft.json`, `sources.json`, `tracking/stage.json`, or `.drafts/` without `sequence.db` are detected as **Previous version (read-only)** (`legacy-format-readonly`). Current vNext tools never alter those folders: existing PDFs and Word drafts remain safely untouched so students can finish them directly in Microsoft Word or start a fresh sequence in `sequence.db` format using the same brief and PDFs.
 
-A load does not rewrite the file. A missing known field is filled in memory and recorded as `state-field-filled` or `pointer-field-filled`. An unknown field is kept, including an unknown saved entry or file entry, and recorded as `state-unknown-field` or `pointer-unknown-field`. The next real save writes that field again.
-
-A `current` value that is not a stage becomes stage 1 in memory and is recorded as `pointer-unknown-current`. A `saved` or `files` value that is not a list or an object is left out of the loaded progress record and recorded as `pointer-field-dropped`. The bytes on disk stay until the next save, and that save writes the value the stage machine can use.
-
-A `state.json` that is not a JSON object is the existing damage refusal. The load records `state-damaged` and does not replace the file. A stage progress record that is not a JSON object stays the existing in-memory fallback. It records `pointer-damaged` and does not replace the file. Neither case adds a new student stop.
+When inspecting older fixtures (`tests/fixtures/state/`), read-only loaders fill missing known fields in memory (`state-field-filled` / `pointer-field-filled`), preserve unknown fields (`state-unknown-field`), and never rewrite damaged files (`state-damaged` / `pointer-damaged`).
 
 ## Verify a release in five minutes
 
@@ -61,13 +57,10 @@ python tools/release_acceptance.py
 The harness is stdlib-only on the outer path. It downloads the wheel, the
 sdist, and `SHA256SUMS` for that tag, checks each named file against
 `SHA256SUMS`, installs the wheel into a clean venv, installs the sdist into a
-second clean venv, and in each venv runs `essay-writer --health` plus a probe.
-The probe plants the shipped `0.9.19` sequence fixture, writes the first-draft
-Word file, opens it with python-docx (title and paragraphs), advances stage 6,
-kills a save before replace and confirms the previous state still loads, exports
-a support bundle (manifest and incident members; no debug logs, no essay text,
-no paths), wipes `incident.jsonl` and `incident.jsonl.1`, then loads the same
-`0.9.19` fixture again and advances under the installed tag.
+second clean venv, and in each venv runs `essay-writer --health` plus a probe
+exercising the installed 7-tool writer and isolated reviewer servers,
+`sequence.db` round-trips, deterministic Word compilation, atomic crash safety,
+and privacy-scrubbed support bundle export (`support.zip`).
 
 A pass prints `PASS:` lines for each check, then `ALL PASS`, and exits 0. Keep
 the work tree with `--workdir /tmp/accept-<version>` (or `--keep`) when you need
@@ -81,7 +74,7 @@ not patch the product in the same change as this harness.
 
 Ask for these, and nothing that contains the essay:
 
-- `support.zip`, from `essay-writer --support-bundle`
+- `support.zip`, from `essay_system(action="support_bundle")` or `essay-writer --support-bundle`
 - the sequence id, such as `MOD1004AA-1`
 - the step they were on
 - the time they saw the problem
@@ -113,15 +106,15 @@ The student is not stopped. The incident line uses a stable code such as `read-b
 
 ## A corrupted state file
 
-`state-damaged` means `state.json` is not a JSON object. `pointer-damaged` means the stage progress record is not a JSON object. The load records the code and does not replace the file. Ask for `support.zip`. Use `files.json` for the sequence id and the state hash. Do not tell the student to delete `state.json`.
+`state-damaged` means a legacy `state.json` is not a JSON object. `pointer-damaged` means a legacy stage progress record is not a JSON object. For current `sequence.db` essays, restore a verified snapshot via `essay_system(action="backups", mode="list" | "restore")` and ask for `support.zip` (which includes a privacy-scrubbed `sequence-snapshot.json`). Do not tell the student to delete `sequence.db` or `state.json`.
 
-`essay_debug_wipe` removes `incident.jsonl`, `incident.jsonl.1`, `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1`. It does not remove sequence state. The file list is in [Operator log](operator-log.md).
+`essay-writer --debug-wipe` removes `incident.jsonl`, `incident.jsonl.1`, `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1`. It does not remove sequence state. The file list is in [Operator log](operator-log.md).
 
 ## Local diagnostics
 
 Before writing ad-hoc inspection scripts for a live or recorded run, use the read-only tools under `tools/`:
 
-- `tools/inspect_run.py <version-dir>` — bounded summary of `state.json`, `tracking/stage.json`, `sources.json`, `pdf-read-gaps.json`, `extracted-text/`, workspace `debug.log`/`incident.jsonl` tails, and `.docx` section/footer/word-count structure (`--json` for machine-readable output).
+- `tools/inspect_run.py <version-dir>` — bounded read-only summary of `sequence.db` (or legacy `state.json`/`sources.json`), `pdf-read-gaps.json`, `extracted-text/`, workspace `debug.log`/`incident.jsonl` tails, and `.docx` section/footer/word-count structure (`--json` for machine-readable output).
 - `tools/incident_triage.py` — aggregates `incident.jsonl` rows and pilot-run fault counts.
 - `tools/citation_report.py` — inspects recorded citation rendering and Harvard verification cases.
 

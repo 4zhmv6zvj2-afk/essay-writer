@@ -521,12 +521,12 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "on demand" in doc.casefold()
     assert "(Recommended)" in doc
     assert "flash" in doc.casefold()
-    assert "stage 6" in doc.casefold() and "stage 9" in doc.casefold()
+    assert "phase 2" in doc.casefold() and "phase 4" in doc.casefold()
     assert 'model="inherit"' in doc.casefold()
-    assert "essay_draft_validate" in doc
-    assert "failed_gates" in doc
-    assert "previewfingerprint" in doc.casefold()
-    assert "cardaction" in doc.casefold()
+    assert 'essay_research(action="approve_plan")' in doc
+    assert 'essay_draft(action="writing_sheet_skip")' in doc
+    assert 'essay_compile(action="approve_draft")' in doc
+    assert "essay_review" in doc
     assert "ask_question" in doc
     assert "is_multi_select" in doc
     assert "not confirmed" in doc.casefold()
@@ -534,7 +534,7 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "--update" in doc
     assert "customization://essay-writer" in doc
     assert "acknowledge_skipped_searches=true" in doc
-    assert "right before stage 5" in doc.casefold()
+    assert "right before phase 3 drafting" in doc.casefold()
 
 
 def test_attach_antigravity_plugin_rejects_symlinks_and_preserves_symlinked_rules_target(

@@ -1,6 +1,6 @@
 # Writing-type checklist
 
-A new writing type does not ride the essay or report contract. The brief is read once onto the assignment record. Stage 2, stage 3, stage 5, and Word read that record.
+A new writing type does not ride the essay or report contract. The brief is read once onto the `AssignmentContract` record in `sequence.db`. Phase 1 (`essay_intake`), Phase 2 (`essay_research`), Phase 3 (`essay_draft`), and Phase 5 compilation (`essay_compile` / `word/render.py`) read that contract.
 
 ## Required mapping
 
@@ -11,7 +11,7 @@ Register a brief-to-record mapping before the type can be saved. The mapping fil
 - the findings-opening label: `how_to_score_high`, `mark_scheme`, or `none`
 - the lock the save enforces
 
-A type with no mapping fails closed. The stage prompt says so. The save and Word do not fall through to an essay thesis or a report purpose and scope.
+A type with no mapping fails closed. The workflow instructions and gate checks say so. The save and Word compiler do not fall through to an essay thesis or a report purpose and scope.
 
 Essay stays a thesis. Report stays purpose and scope. Neither stores a diary part list.
 
@@ -25,4 +25,4 @@ The label lives on the assignment record. Diary with a mark table uses `how_to_s
 
 ## Title page
 
-The fields are the ones the brief lists. Word refuses while a required registration number or name is empty, and the refusal names the field. The number printed is the one the student supplied, stored once on the sequence and reused on every Word write. It is not invented and it is not copied from a sample. A name is printed only when the brief asks. Essay and report still refuse a student number unless that brief asks. Stages 6, 7, 9, and the stage 10 final use one cover and one footer through write_docx. The page number sits where the assignment record says, including the lower right when the brief says so.
+The fields are the ones the brief lists. Word compilation refuses while a required registration number or name is empty, and the refusal names the field. The number printed is the one the student supplied, stored once on the sequence contract and reused on every Word compile. It is not invented and it is not copied from a sample. A name is printed only when the brief asks. Essay and report still refuse a student number unless that brief asks. Compiled Word deliverables use one cover and one footer through `essay_writer.word.render`. The page number sits where the assignment record says, including the lower right when the brief says so.

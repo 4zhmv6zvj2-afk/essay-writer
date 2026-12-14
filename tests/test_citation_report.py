@@ -582,3 +582,58 @@ def test_word_citation_fields_check_hidden_ids_against_references_and_sources(tm
     matched_report = citation_report.render(matched_docx)
     assert "citation-without-entry\tnone" in matched_report
     assert "entry-without-citation\tnone" in matched_report
+
+
+def test_stored_word_hashes_read_from_sequence_db_readonly_and_legacy_state_json(tmp_path):
+    """sequence.db compiled provenance hashes are read without mutating the folder; legacy state.json still works."""
+    from essay_writer.store.sequence_db import SequenceStore
+
+    seq_dir = tmp_path / "URB7090" / "versions" / "1"
+    seq_dir.mkdir(parents=True)
+    docx_path = seq_dir / "URB7090-final.docx"
+    _save_docx(
+        docx_path,
+        [
+            "Transit rebates lowered fares (Smith, 2020).",
+            "References",
+            "Smith, J. (2020) 'Transit rebates'.",
+        ],
+    )
+    digest = citation_report.file_sha256(docx_path)
+
+    db_path = seq_dir / "sequence.db"
+    store = SequenceStore("URB7090-1", db_path=db_path)
+    store.initialize()
+    store.append_provenance(
+        "compiled",
+        actor="system",
+        summary="Compiled final deliverables for URB7090",
+        details={"docx_sha256": digest, "docx_file": docx_path.name},
+    )
+    lock_file = seq_dir / ".sequence.db.lock"
+    if lock_file.exists():
+        lock_file.unlink()
+
+    before = _snapshot(seq_dir)
+    hashes = citation_report._stored_review_word_hashes(seq_dir)
+    assert hashes == {digest}
+    report = citation_report.render(docx_path)
+    assert f"stored-review-fingerprint\t{digest}" in report
+    assert "fingerprint-match\tyes" in report
+    assert not lock_file.exists()
+    assert _snapshot(seq_dir) == before
+
+    # Legacy folder without sequence.db continues to read state.json and never creates sequence.db.
+    legacy_dir = tmp_path / "URB7091" / "versions" / "1"
+    legacy_dir.mkdir(parents=True)
+    legacy_docx = legacy_dir / "essay.docx"
+    _save_docx(legacy_docx, ["Transit rebates lowered fares (Smith, 2020)."])
+    legacy_digest = citation_report.file_sha256(legacy_docx)
+    (legacy_dir / "state.json").write_text(
+        json.dumps({"reviews": {"1": {"verdict": "PASS", "word_sha256": legacy_digest}}}),
+        encoding="utf-8",
+    )
+    before_legacy = _snapshot(legacy_dir)
+    assert citation_report._stored_review_word_hashes(legacy_dir) == {legacy_digest}
+    assert not (legacy_dir / "sequence.db").exists()
+    assert _snapshot(legacy_dir) == before_legacy

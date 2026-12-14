@@ -10,7 +10,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 ## Principals
 - P1 Remote scholarly APIs, paper hosts, and GitHub release endpoints: external HTTP(S) servers contacted for search, DOI resolution, PDF downloads, and `--update`. Controls: DNS responses, HTTP status/headers, redirect `Location` targets, JSON/Atom XML/HTML/PDF/tarball payloads. Trusted for: nothing (release assets trusted only after SHA-256 and optional Sigstore verification).
 - P2 Untrusted document and handoff-archive authors: authors of briefs, uploaded PDFs, `.docx` files, photos, or `.zip` handoff bundles. Controls: file contents, filenames, embedded prompt-injection text, zip headers/entries/sizes, `.docx` XML. Trusted for: nothing.
-- P3 Host LLM client (Essay Bot / Grok Build / Antigravity App): local MCP client relaying user intent over stdio; may be steered by `P1`/`P2` text in context. Controls: MCP tool names and JSON arguments (IDs, locators, URLs, stage text, `step="save"`, `previewFingerprint`). Trusted for: relaying human Confirm answers truthfully, keeping operator notes out of student chat, and running attended (`SECURITY.md`); not trusted to bypass on-disk Confirm ledgers, reviewer seat separation, path confinement, or SSRF filters.
+- P3 Host LLM client (Essay Bot / Grok Build / Antigravity App): local MCP client relaying user intent over stdio; may be steered by `P1`/`P2` text in context. Controls: MCP tool names and JSON arguments (`action`, `essay_id`, `tx_id`, locators, URLs, draft markdown, setup paths/keys). Trusted for: relaying human checkpoint confirmations truthfully, keeping operator notes out of student chat, and running attended (`SECURITY.md`); not trusted to bypass `sequence.db` pending transactions, reviewer seat separation, path confinement, or SSRF filters.
 - P4 Local co-resident OS account on a shared host: another unprivileged local user on the same machine (open-source users may run on shared computers). Controls: reads of world-readable (`0644`) files and shared temp directories. Trusted for: nothing.
 - P5 Local operator / student: human user running CLI commands and approving Confirm cards in attended sessions. Controls: CLI flags, env vars (`ESSAY_WRITER_ROOT`, `ESSAY_WRITER_TRUSTED_EGRESS`, API keys), local filesystem, and upload zip selection. Trusted for: machine administration, choosing trusted upload archives, and reviewing Confirm cards.
 
@@ -18,7 +18,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - A1 User secrets and local machine metadata: `setup.secrets.json` (`CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_TRUSTED_EGRESS`), environment tokens, and local user/volume paths.
 - A2 Host OS and code-checkout integrity: command execution under the user account, files outside the essay workspace, and tracked code under `src/`, `tests/`, `docs/`.
 - A3 Private/internal network and cloud metadata endpoints: loopback, RFC1918, link-local, IMDS (`169.254.169.254`), IPv6 ULA, and non-HTTP schemes reachable from the host or cloud workspace.
-- A4 Workflow, Confirm-gate, and independent-review integrity: on-disk `.drafts/` ledgers, file fingerprints, `previewFingerprint` bindings, monotonic stage pointers, sequence isolation, and writer-vs-reviewer seat separation.
+- A4 Workflow, checkpoint-approval, and independent-review integrity: `sequence.db` pending transactions (`pending_tx`), `base_ir_sha256` / `plan_sha256` bindings, Stop 1/3/4 student approvals, monotonic manuscript revisions, sequence isolation, and writer-vs-reviewer seat separation.
 - A5 Release and installation supply-chain integrity: hash-pinned runtime dependencies, reproducible builds, Sigstore signatures, and consent/hash-gated Grok Build installation.
 
 ## Wanted
@@ -32,12 +32,12 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 ## Not wanted
 - N1 Host model (`P3`) submitting a valid two-step preview-then-Confirm sequence without human approval in an unattended session.
   Reason: accepted risk (MCP stdio cannot prove a human clicked Confirm; sessions are intended to run attended). Source: `SECURITY.md#threat-model`.
-- N2 Preview calls mutating `.drafts/` or tracking state before save, or Stage 5 saving and advancing to Stage 6 on preview without a Confirm card.
+- N2 Staged previews writing `pending_tx` rows in `sequence.db` before confirmation, or `commit_section` saving a drafted section immediately (recorded honestly as awaiting student review and independent review before compile).
   Reason: accepted risk / by design. Source: `SECURITY.md#threat-model`, `README.md`.
-- N3 Co-resident local accounts (`P4`) reading non-secret workspace files or `.drafts/` ledgers (published with mode `0644`).
+- N3 Co-resident local accounts (`P4`) reading non-secret workspace files or `sequence.db` (published with mode `0644`).
   Reason: accepted risk (only `setup.secrets.json` and `incident.jsonl` use `0600`). Source: `SECURITY.md#known-limits`.
-- N4 Unsandboxed filesystem and network access by the local `grok` file-work child process during attended stages when argv passes validation.
-  Reason: accepted risk (child intentionally runs under the user's account). Source: `SECURITY.md#known-limits`.
+- N4 Unsandboxed filesystem and network access by the local `grok` CLI host during attended sessions.
+  Reason: accepted risk (the host intentionally runs under the user's account). Source: `SECURITY.md#known-limits`.
 - N5 Malicious build-backend execution inside an operator-supplied `--install-upload` zip when no checksum is present (`upload_verified: false`).
   Reason: trusted principal (`P5` must supply trusted archives). Source: `SECURITY.md#scope`.
 - N6 Outbound traffic routed through an operator-configured `ESSAY_WRITER_TRUSTED_EGRESS` fake-IP proxy inside `198.18.0.0/15`.
@@ -56,21 +56,21 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - V4 Full local fast gate: `.venv/bin/python tools/run_gates.py --allow-dirty`.
 
 ## Surfaces
-### S1 MCP Writer & Reviewer Tools (Confirm, State & Seat Isolation)
-- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/workspace/confirm.py`, `src/essay_writer/stages/stage_*.py`, `src/essay_writer/word/review.py`, `src/essay_writer/workspace/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word/word*.py`, `src/essay_writer/word/validate.py`, `src/essay_writer/word/gates.py`, `src/essay_writer/word/revise.py`, `src/essay_writer/workspace/copy.py`, `src/essay_writer/diagnostics/pack_backup.py`, `src/essay_writer/workspace/new_version.py`, `src/essay_writer/workspace/state.py`, `src/essay_writer/workspace/durable.py`, `src/essay_writer/workspace/known_paths.py`, `src/essay_writer/prompts/**`
+### S1 MCP Writer & Reviewer Tools (Checkpoints, State & Seat Isolation)
+- paths: `src/essay_writer/server.py`, `src/essay_writer/mcp/server_vnext.py`, `src/essay_writer/mcp/confirm_mw.py`, `src/essay_writer/store/sequence_db.py`, `src/essay_writer/engine/fsm.py`, `src/essay_writer/engine/gates.py`, `src/essay_writer/engine/reviewer.py`, `src/essay_writer/engine/compiler.py`, `src/essay_writer/workspace/vnext_projects.py`, `src/essay_writer/workspace/confirm.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word/render.py`, `src/essay_writer/word/writing_sheet.py`, `src/essay_writer/diagnostics/pack_backup.py`, `src/essay_writer/workspace/state.py`, `src/essay_writer/workspace/durable.py`, `src/essay_writer/workspace/known_paths.py`, `src/essay_writer/prompts/**`
 - reached by: P3, P2
-- input: MCP JSON tool arguments (essay/sequence IDs, stage prose, `step`, `previewFingerprint`, setup paths/keys, review verdicts).
+- input: MCP JSON tool arguments (`action`, `essay_id`, `tx_id`, `stage_preview`, draft markdown, setup paths/keys, review verdicts).
 - invariants:
-  - I1 Mutating saves (except Stage 5) require a matching on-disk preview ledger, unchanged file fingerprint, and bound `previewFingerprint` when a card is shown. Enforced: `src/essay_writer/workspace/confirm.py` `confirm_ready`, `_card_refusal`.
-  - I2 `essay_review` is mounted only on `--reviewer` and refuses any non-`reviewer` seat. Enforced: `src/essay_writer/server.py` `build_review_server`, `src/essay_writer/word/review.py` `essay_review`.
-  - I3 Stage pointer and tracking-note commits serialize behind a POSIX `fcntl` lock, journal atomically, and reject backward stage/revision rolls. Enforced: `src/essay_writer/stages/stage_state.py` `_pointer_lock`, `commit_pointer`, `_rolls_backward`.
+  - I1 Staged previews and Stops 1/3/4 approvals bind to `base_ir_sha256` and `plan_sha256` in `sequence.db` (`pending_tx`), resolve via MCP Form Elicitation or explicit `confirm_action`, and refuse stale previews if the plan or draft changed. Enforced: `src/essay_writer/mcp/confirm_mw.py` `stage_pending_action`, `resolve_pending_action`, `src/essay_writer/mcp/server_vnext.py` `_execute_confirmed_payload`.
+  - I2 `essay_review` is mounted only on `--reviewer` (`build_vnext_reviewer_server`), inspects `sequence.db` strictly read-only (`?mode=ro` + `PRAGMA query_only = ON`), and refuses any non-`reviewer` seat. Enforced: `src/essay_writer/mcp/server_vnext.py` `build_vnext_reviewer_server`, `dispatch_writer_tool`, `dispatch_reviewer_tool`, `src/essay_writer/engine/reviewer.py` `inspect_for_review`, `record_review_verdict`.
+  - I3 Sequence state commits serialize behind a POSIX `fcntl` lock inside single-file `sequence.db` (`PRAGMA journal_mode = DELETE`, `synchronous = FULL`), enforce monotonic manuscript revisions, and keep pre-update legacy folders strictly read-only (`legacy-format-readonly`). Enforced: `src/essay_writer/store/sequence_db.py` `SequenceStore._write_tx`, `save_manuscript`, `is_legacy_readonly_folder`.
   - I4 Durable writes (unless `host_config=True`) refuse destinations inside the code checkout (`src/`, `tests/`, `docs/`, dotfiles). Enforced: `src/essay_writer/workspace/durable.py` `replace_bytes`, `src/essay_writer/workspace/known_paths.py` `repo_save_refused`, `refuse_repo_write`.
   - I5 `essay_setup` binds secret inputs by SHA-256 hash in the preview payload, omits them from replies, and writes `setup.secrets.json` directly with mode `0600`. Enforced: `src/essay_writer/install/setup.py` `essay_setup`, `write_secret_text`.
-  - I6 Server instructions, stage rules, and original-file reads fence external text as untrusted evidence (`UNTRUSTED_FENCE`, `"untrusted": True`). Enforced: `src/essay_writer/stages/stage_llm.py` `stage_settings`, `src/essay_writer/workspace/files.py` `essay_originals`.
-- sinks: workspace file writes, `.docx` creation, `setup.json` / `setup.secrets.json` writes, stage pointer and EQR verdict storage.
+  - I6 Server instructions (`vnext/instructions.md`) and original-file reads fence external text as untrusted evidence (`UNTRUSTED_FENCE`, `"untrusted": True`). Enforced: `src/essay_writer/mcp/server_vnext.py` `vnext_instructions`, `src/essay_writer/workspace/files.py` `essay_originals`.
+- sinks: `sequence.db` writes, `.docx` and provenance compilation, `setup.json` / `setup.secrets.json` writes, and sealed review verdict storage.
 
 ### S2 Workspace Path Resolution, Intake & File Reads
-- paths: `src/essay_writer/workspace/paths.py`, `src/essay_writer/workspace/files.py`, `src/essay_writer/workspace/intake.py`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/workspace/user_place.py`
+- paths: `src/essay_writer/workspace/paths.py`, `src/essay_writer/workspace/files.py`, `src/essay_writer/workspace/vnext_projects.py`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/workspace/user_place.py`
 - reached by: P2, P3
 - input: filenames, relative locators, module/sequence IDs, uploaded briefs, PDFs, `.docx` drafts, photos.
 - invariants:
@@ -89,7 +89,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
   - I12 Response bodies enforce hard per-caller byte caps (25 MiB papers, 2 MiB search APIs, 1 MiB lookups), and saved PDFs require `%PDF-` magic and non-HTML content. Enforced: `src/essay_writer/research/safe_url.py` `_read_capped`, `src/essay_writer/research/downloads.py` `classify_download`.
 - sinks: outbound TCP/TLS connections, writing downloaded PDFs to `uploads/<module>/`, sending API credentials to external search endpoints.
 
-### S4 Portable Sequence Handoff (`essay_handoff`)
+### S4 Portable Sequence Handoff (`essay_project` export/import)
 - paths: `src/essay_writer/workspace/sequence_handoff.py`
 - reached by: P2, P3, P5
 - input: `.zip` archive path, zip entries/headers, `manifest.json` metadata and payload bytes.
@@ -109,17 +109,17 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: `pip install`, `bash <downloaded-script>`, `tarfile.extractall`, `zipfile` extraction, `cosign` execution.
 
 ### S6 Host Integrations & Subprocess Runners
-- paths: `src/essay_writer/install/antigravity_plugin.py`, `src/essay_writer/install/mac_keys_dialog.py`, `src/essay_writer/stages/stage_launch.py`, `placeholders/mcp.config.json`
+- paths: `src/essay_writer/install/antigravity_plugin.py`, `src/essay_writer/install/mac_keys_dialog.py`, `src/essay_writer/install/first_run_host.py`, `placeholders/mcp.config.json`
 - reached by: P3, P5
-- input: CLI flags (`--attach-antigravity`, `--plugin-dir`, `--set-keys`, `--stage-launch`), desktop dialog text, stage launch argv.
+- input: CLI flags (`--attach-antigravity`, `--plugin-dir`, `--set-keys`), desktop dialog text.
 - invariants:
   - I18 `--set-keys` runs only static AppleScript templates via fixed `/usr/bin/osascript -` (`shell=False`, no interpolation), masks API keys, omits raw secrets from responses, and writes `setup.secrets.json` as `0600`. Enforced: `src/essay_writer/install/mac_keys_dialog.py` `_run_osascript`, `set_keys_via_mac_dialog`, `_persist_updates`.
-  - I19 Grok Build stage launch accepts only the exact 8-token local `grok` argv, rejects remote/cloud agent flags and endpoint URLs, and spawns with `shell=False`. Enforced: `src/essay_writer/stages/stage_launch.py` `valid_grok_argv`, `remote_cloud_argv`, `open_mid_child`.
-  - I20 Antigravity plugin attach and MCP entry builders emit only local stdio executable commands and reject remote URL fields (`url`, `uri`, `serverUrl`). Enforced: `src/essay_writer/install/antigravity_plugin.py` `antigravity_launch_entry`, `src/essay_writer/shells.py` `mcp_entry`.
-- sinks: `subprocess.run` / `subprocess.Popen` (`osascript`, `grok`), writing plugin config under `~/.gemini/config/plugins/essay-writer/`.
+  - I19 Host configuration attach writes only local stdio commands inside the user's host config without shell interpolation or remote proxy overrides. Enforced: `src/essay_writer/install/first_run_host.py`, `src/essay_writer/install/antigravity_plugin.py`.
+  - I20 Antigravity plugin attach and MCP entry builders emit only local stdio executable commands and reject remote URL fields (`url`, `uri`, `serverUrl`). Enforced: `src/essay_writer/install/antigravity_plugin.py` `antigravity_launch_entry`, `src/essay_writer/install/first_run_host.py` `mcp_entry`.
+- sinks: `subprocess.run` (`osascript`), writing plugin config under `~/.gemini/config/plugins/essay-writer/` and `.grok/config.toml`.
 
 ### S7 Diagnostics, Incident Logging & Debug Export
-- paths: `src/essay_writer/diagnostics/debug_log.py`, `src/essay_writer/diagnostics/incident.py`, `src/essay_writer/diagnostics/operator_event.py`, `src/essay_writer/diagnostics/ml_events.py`, `src/essay_writer/diagnostics/health.py`
+- paths: `src/essay_writer/diagnostics/debug_log.py`, `src/essay_writer/diagnostics/redaction.py`, `src/essay_writer/diagnostics/incident.py`, `src/essay_writer/diagnostics/operator_event.py`, `src/essay_writer/diagnostics/vnext_health.py`
 - reached by: P3, P4, P5
 - input: tool arguments/results, exception classes/messages, on-disk operator logs packed into `debug.zip` or `support.zip`.
 - invariants:
@@ -137,6 +137,6 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: publishing signed GitHub release artifacts, CI execution on untrusted PRs.
 
 ## Global invariants
-- G1 Production subprocess calls pass fixed argv lists with `shell=False` (no shell interpolation). Enforced: `pyproject.toml` `[tool.ruff.lint]` (`S` rules) and callers in `stages/stage_launch.py`, `install/mac_keys_dialog.py`, `install/first_run_install.py`, `install/update.py`.
+- G1 Production subprocess calls pass fixed argv lists with `shell=False` (no shell interpolation). Enforced: `pyproject.toml` `[tool.ruff.lint]` (`S` rules) and callers in `install/mac_keys_dialog.py`, `install/first_run_install.py`, `install/update.py`.
 - G2 Secret files (`setup.secrets.json`, `incident.jsonl`) are created directly with `0600` via `os.open` before any bytes are written. Enforced: `src/essay_writer/install/setup.py` `write_secret_text`, `src/essay_writer/diagnostics/incident.py` `_append_bytes`.
 - G3 Tracked repository files contain no private key blocks, common token prefixes, local notes, or non-placeholder home/volume paths. Enforced: `tools/check_repo_hygiene.py` `scan_repo`, `.github/workflows/ci.yml`.
