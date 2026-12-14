@@ -4,6 +4,7 @@ import json
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -227,7 +228,8 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
 
     def fake_json(url, headers=None):
-        if "api.openalex.org" in url:
+        host = urlparse(url).hostname
+        if host == "api.openalex.org":
             return {
                 "results": [
                     {
@@ -244,7 +246,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
                     },
                 ]
             }
-        if "api.unpaywall.org" in url:
+        if host == "api.unpaywall.org":
             if "html" in url:
                 return {"best_oa_location": {"url_for_pdf": HTML_URL, "url": HTML_URL}}
             if "good" in url:
