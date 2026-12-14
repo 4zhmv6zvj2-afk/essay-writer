@@ -330,7 +330,7 @@ def compile_deliverables(
     *,
     store: SequenceStore | None = None,
     output_dir: Path | None = None,
-    word_count_acknowledged: bool = False,
+    word_count_acknowledged: bool | None = None,
 ) -> CompileResult:
     """Deterministically compile final Word deliverables and verifiable provenance.
 
@@ -367,12 +367,17 @@ def compile_deliverables(
     evidence = active_store.load_evidence()
     profile = active_store.load_profile()
 
+    effective_wc_ack = (
+        active_store.is_word_count_acknowledged(manuscript.ir_sha256)
+        if word_count_acknowledged is None
+        else word_count_acknowledged
+    )
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
-        word_count_acknowledged=word_count_acknowledged,
+        word_count_acknowledged=effective_wc_ack,
     )
     if not gate_report.passed:
         first_msg = (
@@ -423,24 +428,10 @@ def compile_deliverables(
     )
 
     compiled_at = _utc_now_iso()
-    provenance_payload = _build_provenance_payload(
-        sequence_id=active_store.essay_id,
-        manuscript=manuscript,
-        docx_sha256=docx_sha256,
-        contract=contract,
-        evidence=evidence,
-        verdict=verdict,
-        gate_report=gate_report,
-        provenance_events=active_store.list_provenance(),
-        compiled_at=compiled_at,
-    )
-    provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
-
     dest_dir.mkdir(parents=True, exist_ok=True)
     replace_bytes(docx_path, final_docx_bytes)
     replace_bytes(findings_path, findings_bytes)
     replace_bytes(comments_path, comments_bytes)
-    replace_text(provenance_path, provenance_text)
 
     active_store.append_provenance(
         "compiled",
@@ -455,6 +446,20 @@ def compile_deliverables(
             "provenance_file": provenance_path.name,
         },
     )
+
+    provenance_payload = _build_provenance_payload(
+        sequence_id=active_store.essay_id,
+        manuscript=manuscript,
+        docx_sha256=docx_sha256,
+        contract=contract,
+        evidence=evidence,
+        verdict=verdict,
+        gate_report=gate_report,
+        provenance_events=active_store.list_provenance(),
+        compiled_at=compiled_at,
+    )
+    provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
+    replace_text(provenance_path, provenance_text)
 
     return CompileResult(
         docx_path=docx_path,

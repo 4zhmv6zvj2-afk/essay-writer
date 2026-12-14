@@ -362,7 +362,7 @@ class HostSliceExecutor:
 def compute_phase(
     store: SequenceStore,
     *,
-    word_count_acknowledged: bool = False,
+    word_count_acknowledged: bool | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
     contract = store.load_contract()
@@ -386,13 +386,18 @@ def compute_phase(
     elif not drafted_set:
         return Phase.MICRO_SHEET_AND_DRAFTING
 
+    effective_wc_ack = (
+        store.is_word_count_acknowledged(manuscript.ir_sha256)
+        if word_count_acknowledged is None
+        else word_count_acknowledged
+    )
     profile = store.load_profile()
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
-        word_count_acknowledged=word_count_acknowledged,
+        word_count_acknowledged=effective_wc_ack,
     )
     if not gate_report.passed:
         return Phase.VERIFY_AND_REVISE
@@ -467,7 +472,7 @@ def _build_next_action_summary(
 def resume_status(
     store: SequenceStore,
     *,
-    word_count_acknowledged: bool = False,
+    word_count_acknowledged: bool | None = None,
 ) -> ResumeSnapshot:
     """Reconstruct complete workflow progress and surviving pending actions from ``sequence.db``."""
     contract = store.load_contract()
@@ -487,6 +492,11 @@ def resume_status(
     passing_verdict = store.load_passing_verdict_for(latest_ir) if latest_ir is not None else None
     review_passed = passing_verdict is not None and passing_verdict.passed
 
+    effective_wc_ack = (
+        store.is_word_count_acknowledged(latest_ir)
+        if word_count_acknowledged is None and latest_ir is not None
+        else bool(word_count_acknowledged)
+    )
     gate_blockers_count = 0
     if (
         manuscript is not None
@@ -499,7 +509,7 @@ def resume_status(
             contract=contract,
             evidence=evidence,
             profile=profile,
-            word_count_acknowledged=word_count_acknowledged,
+            word_count_acknowledged=effective_wc_ack,
         )
         gate_blockers_count = len(gate_report.blockers)
 
@@ -753,7 +763,7 @@ def commit_section(
     heading_locked: bool = False,
     title: str | None = None,
     summary: str = "",
-    word_count_acknowledged: bool = False,
+    word_count_acknowledged: bool | None = None,
 ) -> CommitSectionResult:
     """Parse one drafted/revised section into SectionIR, run unified gates, and persist."""
     latest = store.load_latest_manuscript()
@@ -823,12 +833,17 @@ def commit_section(
     )
 
     saved = store.save_manuscript(candidate, actor=actor, summary=diff_summary)
+    effective_wc_ack = (
+        store.is_word_count_acknowledged(saved.ir_sha256)
+        if word_count_acknowledged is None
+        else word_count_acknowledged
+    )
     gate_report = run_unified_gates(
         saved,
         contract=contract,
         evidence=evidence,
         profile=profile,
-        word_count_acknowledged=word_count_acknowledged,
+        word_count_acknowledged=effective_wc_ack,
     )
     phase = compute_phase(store, word_count_acknowledged=word_count_acknowledged)
     return CommitSectionResult(

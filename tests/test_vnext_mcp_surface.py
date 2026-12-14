@@ -1,0 +1,1205 @@
+"""Comprehensive tests for vNext PR 4: 7-tool MCP surface, <6 KB instructions, and Part B fixes."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from mcp import types
+
+import essay_writer.mcp.server_vnext as server_vnext
+import essay_writer.server as legacy_server
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    RubricRow,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.engine.compiler import compile_deliverables
+from essay_writer.engine.fsm import commit_section, compute_phase, resume_status
+from essay_writer.engine.reviewer import (
+    build_review_verdict,
+    inspect_for_review,
+    record_review_verdict,
+)
+from essay_writer.mcp.confirm_mw import resolve_pending_action, stage_pending_action
+from essay_writer.mcp.server_vnext import (
+    REVIEWER_TOOL_NAMES,
+    REVIEWER_TOOL_SPECS,
+    WRITER_TOOL_NAMES,
+    WRITER_TOOL_SPECS,
+    build_vnext_reviewer_server,
+    build_vnext_writer_server,
+    dispatch_reviewer_tool,
+    dispatch_writer_tool,
+    sanitize_student_text,
+    vnext_instructions,
+)
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.paths import sequence_dir
+
+_SHA256_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
+_FORBIDDEN_STUDENT_TOKENS = (
+    "Traceback",
+    "sqlite3.OperationalError",
+    "EQR",
+    "ir_sha256",
+    "base_ir_sha256",
+    "ManuscriptIR",
+    "SequenceStore",
+    "pending_tx",
+    "previewFingerprint",
+)
+
+
+def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
+    return root
+
+
+def _json_type_matches(value: Any, schema_type: str | list[str]) -> bool:
+    if isinstance(schema_type, list):
+        return any(_json_type_matches(value, t) for t in schema_type)
+    if schema_type == "null":
+        return value is None
+    if schema_type == "boolean":
+        return isinstance(value, bool)
+    if schema_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if schema_type == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if schema_type == "string":
+        return isinstance(value, str)
+    if schema_type == "array":
+        return isinstance(value, list)
+    if schema_type == "object":
+        return isinstance(value, dict)
+    return False
+
+
+def _assert_conforms_to_output_schema(
+    tool_spec: types.Tool,
+    result: types.CallToolResult,
+) -> dict[str, Any]:
+    dumped = result.model_dump(by_alias=True, exclude_none=False)
+    assert isinstance(dumped["content"], list) and len(dumped["content"]) >= 1
+    assert dumped["content"][0]["type"] == "text"
+    text = dumped["content"][0]["text"]
+    assert isinstance(text, str) and text.strip()
+
+    structured = dumped["structuredContent"]
+    assert isinstance(structured, dict)
+
+    schema = tool_spec.output_schema
+    assert isinstance(schema, dict)
+    assert schema["type"] == "object"
+    for req_key in schema.get("required", []):
+        assert req_key in structured, f"Missing required key {req_key!r} for {tool_spec.name}"
+    props = schema.get("properties", {})
+    for key, val in structured.items():
+        if key in props and "type" in props[key]:
+            assert _json_type_matches(val, props[key]["type"]), (
+                f"Field {key!r} value {val!r} does not match schema type {props[key]['type']!r}"
+            )
+    return structured
+
+
+def _assert_plain_english(result: types.CallToolResult) -> str:
+    assert result.content
+    block = result.content[0]
+    assert isinstance(block, types.TextContent)
+    text = block.text
+    for forbidden in _FORBIDDEN_STUDENT_TOKENS:
+        assert forbidden not in text, f"Forbidden internal token {forbidden!r} leaked in: {text!r}"
+    assert _SHA256_RE.search(text) is None, f"Raw 64-hex hash leaked in: {text!r}"
+    return text
+
+
+def _tool_spec_by_name(name: str) -> types.Tool:
+    for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS):
+        if spec.name == name:
+            return spec
+    raise KeyError(name)
+
+
+def _sample_evidence_records() -> list[dict[str, Any]]:
+    return [
+        {
+            "source_id": "S1",
+            "title": "Urban Congestion Pricing in Practice",
+            "authors": ["Smith, J."],
+            "year": "2023",
+            "doi": "10.1000/example.s1",
+            "locator": "uploads/URB7010/smith-2023.pdf",
+            "printed_pages": ["12", "13", "14"],
+            "quotes": ["Peak traffic dropped by 18 percent in the inner zone."],
+            "key_findings": ["Peak demand fell 18 percent across central roads."],
+        },
+        {
+            "source_id": "S2",
+            "title": "Rural Commuter Equity Impacts",
+            "authors": ["Jones, A.", "Lee, K."],
+            "year": "2024",
+            "doi": "10.1000/example.s2",
+            "locator": "uploads/URB7010/jones-2024.pdf",
+            "printed_pages": ["4", "5", "6"],
+            "quotes": ["Outer-ring commuters without rail faced higher weekly fares."],
+            "key_findings": ["Targeted rural bus rebates offset regressive costs."],
+        },
+    ]
+
+
+def _sample_claim_nodes() -> list[dict[str, Any]]:
+    return [
+        {
+            "claim_id": "c1",
+            "section_id": "sec-1",
+            "claim_text": "Inner-city road pricing cuts peak car traffic and speeds up buses.",
+            "rhetorical_move": "argument",
+            "evidence_refs": [{"source_id": "S1", "page": "12"}],
+        },
+        {
+            "claim_id": "c2",
+            "section_id": "sec-2",
+            "claim_text": "Outer-ring drivers without rail face higher daily costs unless bus rebates apply.",
+            "rhetorical_move": "counter_evidence",
+            "evidence_refs": [{"source_id": "S2", "page": "5"}],
+        },
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 1. MCP Surface Contract: 6 Writer + 1 Reviewer, Schemas, <6 KB Instructions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+def test_vnext_exact_tool_counts_isolation_and_valid_output_schemas() -> None:
+    assert len(WRITER_TOOL_SPECS) == 6
+    assert len(REVIEWER_TOOL_SPECS) == 1
+
+    writer_names = [tool.name for tool in WRITER_TOOL_SPECS]
+    reviewer_names = [tool.name for tool in REVIEWER_TOOL_SPECS]
+    assert tuple(writer_names) == WRITER_TOOL_NAMES
+    assert tuple(reviewer_names) == REVIEWER_TOOL_NAMES
+    assert set(writer_names) & set(reviewer_names) == set()
+    assert "essay_review" not in writer_names
+
+    # Every tool defines valid JSON Schema inputSchema & outputSchema when serialized by alias.
+    for tool in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS):
+        dumped = tool.model_dump(by_alias=True, exclude_none=True)
+        assert "inputSchema" in dumped and dumped["inputSchema"]["type"] == "object"
+        assert "outputSchema" in dumped and dumped["outputSchema"]["type"] == "object"
+        out_schema = dumped["outputSchema"]
+        assert "properties" in out_schema and isinstance(out_schema["properties"], dict)
+        for req in ("ok", "tool", "action", "summary"):
+            assert req in out_schema["required"]
+            assert req in out_schema["properties"]
+
+    # Low-level MCP servers mount the exact isolated tool lists.
+    writer_srv = build_vnext_writer_server()
+    reviewer_srv = build_vnext_reviewer_server()
+    assert writer_srv.instructions == vnext_instructions()
+    assert "essay_review" in (reviewer_srv.instructions or "")
+
+    async def _check_handlers() -> None:
+        list_writer = writer_srv.get_request_handler("tools/list")
+        list_reviewer = reviewer_srv.get_request_handler("tools/list")
+        assert list_writer is not None
+        assert list_reviewer is not None
+        w_res = await list_writer.handler(None, None)  # type: ignore[arg-type]
+        r_res = await list_reviewer.handler(None, None)  # type: ignore[arg-type]
+        assert [t.name for t in w_res.tools] == list(WRITER_TOOL_NAMES)
+        assert [t.name for t in r_res.tools] == list(REVIEWER_TOOL_NAMES)
+
+    anyio.run(_check_handlers)
+
+    # Physical seat isolation at dispatch time too.
+    refused_on_writer = dispatch_writer_tool(
+        "essay_review", {"action": "inspect", "essay_id": "X-1"}
+    )
+    assert refused_on_writer.is_error is True
+    assert refused_on_writer.structured_content is not None
+    assert refused_on_writer.structured_content["error_code"] == "reviewer-seat-required"
+    _assert_plain_english(refused_on_writer)
+
+    refused_on_reviewer = dispatch_reviewer_tool(
+        "essay_draft", {"action": "gates", "essay_id": "X-1"}
+    )
+    assert refused_on_reviewer.is_error is True
+    assert refused_on_reviewer.structured_content is not None
+    assert refused_on_reviewer.structured_content["error_code"] == "writer-seat-only"
+    _assert_plain_english(refused_on_reviewer)
+
+
+@pytest.mark.contract
+def test_vnext_instructions_under_6kb_and_zero_deprecated_mcp_primitives() -> None:
+    instructions = vnext_instructions()
+    encoded = instructions.encode("utf-8")
+    assert 500 < len(encoded) < 6000, f"vNext instructions size {len(encoded)} bytes must be < 6000"
+
+    # Key UX & architecture pillars covered cleanly.
+    assert "essay_project" in instructions
+    assert "essay_review" in instructions
+    assert "essay_system" in instructions
+    assert "resume" in instructions
+    assert "Micro Writing Sheet" in instructions
+    assert "subagent" in instructions.lower()
+    assert "2 points" in instructions and "3 points" in instructions and "4 points" in instructions
+
+    # Zero deprecated MCP 2026-07-28 primitives anywhere in src/essay_writer/mcp/.
+    mcp_dir = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "mcp"
+    for py_file in sorted(mcp_dir.rglob("*.py")):
+        src = py_file.read_text(encoding="utf-8")
+        assert "sampling/createMessage" not in src, py_file.name
+        assert "roots/list" not in src, py_file.name
+
+
+# ---------------------------------------------------------------------------
+# 2. Full End-to-End 5-Phase Flow via 6 Writer Tools + 1 Isolated Reviewer
+# ---------------------------------------------------------------------------
+
+
+def test_end_to_end_vnext_7_tool_mcp_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Phase 0: Create project
+    res_create = dispatch_writer_tool(
+        "essay_project",
+        {"action": "create", "module": "URB7010", "direct": True, "number": 1},
+    )
+    sc_create = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_project"), res_create)
+    assert sc_create["ok"] is True
+    assert sc_create["essay_id"] == "URB7010-1"
+    assert sc_create["phase"] == "INGEST_CONTRACT"
+    _assert_plain_english(res_create)
+
+    # Phase 1: Intake (read_brief, save_contract, voice_profile_save & read)
+    res_brief = dispatch_writer_tool(
+        "essay_intake", {"action": "read_brief", "essay_id": "URB7010-1"}
+    )
+    sc_brief = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_intake"), res_brief)
+    assert sc_brief["ok"] is True
+
+    res_contract = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "save_contract",
+            "essay_id": "URB7010-1",
+            "question": "Does congestion pricing cut urban emissions fairly?",
+            "genre": "essay",
+            "min_words": 20,
+            "max_words": 500,
+            "target_words": 150,
+            "required_headings": ["Introduction", "Equity Analysis"],
+            "rubric_criteria": [
+                {
+                    "criterion": "Critical synthesis",
+                    "weight_percent": 60.0,
+                    "top_band_description": "Integrates empirical evidence and equity critique.",
+                }
+            ],
+        },
+    )
+    sc_contract = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_intake"), res_contract
+    )
+    assert sc_contract["ok"] is True
+    assert sc_contract["phase"] == "EVIDENCE_GRAPH"
+    assert sc_contract["data"]["recommended_sheet_points"] == 2
+    _assert_plain_english(res_contract)
+
+    res_voice = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "essay_id": "URB7010-1",
+            "sample_text": (
+                "Buses run late when winter rain hits busy roads. "
+                "Lower fares help early-shift workers reach jobs on time."
+            ),
+        },
+    )
+    assert (
+        _assert_conforms_to_output_schema(_tool_spec_by_name("essay_intake"), res_voice)["ok"]
+        is True
+    )
+    res_voice_read = dispatch_writer_tool(
+        "essay_intake", {"action": "voice_profile_read", "essay_id": "URB7010-1"}
+    )
+    assert (
+        _assert_conforms_to_output_schema(_tool_spec_by_name("essay_intake"), res_voice_read)["ok"]
+        is True
+    )
+
+    # Phase 2: Research (save_evidence, save_claim_graph, lint_claim_graph)
+    res_ev = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": "URB7010-1",
+            "records": _sample_evidence_records(),
+        },
+    )
+    sc_ev = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_research"), res_ev)
+    assert sc_ev["ok"] is True
+    assert sc_ev["data"]["source_count"] == 2
+
+    res_cg = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": "URB7010-1",
+            "thesis_or_purpose": "Congestion charges lower emissions when paired with rural bus rebates.",
+            "nodes": _sample_claim_nodes(),
+        },
+    )
+    sc_cg = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_research"), res_cg)
+    assert sc_cg["ok"] is True
+    assert sc_cg["phase"] == "MICRO_SHEET_AND_DRAFTING"
+
+    res_lint = dispatch_writer_tool(
+        "essay_research",
+        {"action": "lint_claim_graph", "essay_id": "URB7010-1"},
+    )
+    assert (
+        _assert_conforms_to_output_schema(_tool_spec_by_name("essay_research"), res_lint)["ok"]
+        is True
+    )
+
+    # Phase 3: Micro Writing Sheet import + section-by-section drafting with staged confirm_mw
+    res_sheet = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": "URB7010-1",
+            "seed_notes": [
+                {
+                    "section_id": "sec-1",
+                    "raw_text": "- city toll cut central car traffic fast [@S1, p. 12]",
+                },
+                {
+                    "section_id": "sec-2",
+                    "raw_text": "the charge make outer drivers pay more without good buses [@S2, p. 5]",
+                },
+            ],
+        },
+    )
+    sc_sheet = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_sheet)
+    assert sc_sheet["ok"] is True
+    assert sc_sheet["data"]["imported_count"] == 2
+    _assert_plain_english(res_sheet)
+
+    # Fetch section 1 slice ONLY
+    res_slice1 = dispatch_writer_tool(
+        "essay_draft", {"action": "next_section", "essay_id": "URB7010-1"}
+    )
+    sc_slice1 = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_slice1)
+    assert sc_slice1["ok"] is True
+    assert sc_slice1["data"]["section_slice"]["section_id"] == "sec-1"
+    assert [e["source_id"] for e in sc_slice1["data"]["section_slice"]["evidence"]] == ["S1"]
+
+    # Stage section 1 preview via confirm_mw (survives shutdown and shows up in resume!)
+    res_stage1 = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "body_markdown": (
+                "City road charges cut central car traffic quickly during peak morning hours [@S1, p. 12]. "
+                "Faster bus speeds follow once fewer private vehicles block core junctions [@S1, p. 13]."
+            ),
+            "stage_preview": True,
+        },
+        client_capabilities={"elicitation": {"form": {}}},
+    )
+    sc_stage1 = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_stage1)
+    assert sc_stage1["ok"] is True
+    assert sc_stage1["data"]["staged"] is True
+    assert sc_stage1["data"]["confirmation"]["mode"] == "elicitation"
+    tx_id = sc_stage1["data"]["tx_id"]
+
+    # Resume surfaces surviving pending preview!
+    res_resume = dispatch_writer_tool(
+        "essay_project", {"action": "resume", "essay_id": "URB7010-1"}
+    )
+    sc_resume = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_project"), res_resume)
+    assert sc_resume["ok"] is True
+    assert len(sc_resume["pending_actions"]) == 1
+    assert sc_resume["pending_actions"][0]["tx_id"] == tx_id
+    _assert_plain_english(res_resume)
+
+    # Confirm section 1 preview
+    res_confirm1 = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "URB7010-1", "tx_id": tx_id},
+    )
+    sc_confirm1 = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_confirm1)
+    assert sc_confirm1["ok"] is True
+    assert sc_confirm1["data"]["resolution"]["status"] == "confirmed"
+
+    # Fetch section 2 slice and commit directly
+    res_slice2 = dispatch_writer_tool(
+        "essay_draft", {"action": "next_section", "essay_id": "URB7010-1"}
+    )
+    sc_slice2 = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_slice2)
+    assert sc_slice2["data"]["section_slice"]["section_id"] == "sec-2"
+
+    res_commit2 = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": "URB7010-1",
+            "section_id": "sec-2",
+            "heading": "Equity Analysis",
+            "body_markdown": (
+                "The charge makes outer drivers pay more when reliable bus links are missing [@S2, p. 5]. "
+                "Targeted bus rebates reduce that gap while keeping central traffic low [@S2, p. 6]."
+            ),
+        },
+    )
+    sc_commit2 = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_commit2)
+    assert sc_commit2["ok"] is True
+    assert sc_commit2["phase"] == "VERIFY_AND_REVISE"
+    assert sc_commit2["data"]["gate_report"]["passed"] is True
+
+    # Run gates check directly
+    res_gates = dispatch_writer_tool("essay_draft", {"action": "gates", "essay_id": "URB7010-1"})
+    assert (
+        _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_gates)["data"][
+            "gate_report"
+        ]["passed"]
+        is True
+    )
+
+    # Compile preview before review reports ready=False
+    res_prev_before = dispatch_writer_tool(
+        "essay_compile", {"action": "preview", "essay_id": "URB7010-1"}
+    )
+    sc_prev_before = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_compile"), res_prev_before
+    )
+    assert sc_prev_before["ok"] is True
+    assert sc_prev_before["data"]["ready"] is False
+    assert sc_prev_before["data"]["review_passed"] is False
+
+    # Phase 4: Physically isolated Reviewer inspects read-only & records PASS verdict
+    res_inspect = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": "URB7010-1"}
+    )
+    sc_inspect = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_review"), res_inspect)
+    assert sc_inspect["ok"] is True
+    assert sc_inspect["data"]["review_context"]["gate_report"]["passed"] is True
+    _assert_plain_english(res_inspect)
+
+    res_verdict = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": "URB7010-1",
+            "passed": True,
+            "rubric_rows": [
+                {
+                    "criterion": "Critical synthesis",
+                    "weight_percent": 60.0,
+                    "top_band_description": "Clear synthesis across both sources.",
+                }
+            ],
+        },
+    )
+    sc_verdict = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_review"), res_verdict)
+    assert sc_verdict["ok"] is True
+    assert sc_verdict["data"]["verdict"]["passed"] is True
+    assert sc_verdict["data"]["verdict"]["reviewer_seat"] == "reviewer"
+    _assert_plain_english(res_verdict)
+
+    # Phase 5: Compile preview -> ready=True, then deterministic compile
+    res_prev_after = dispatch_writer_tool(
+        "essay_compile", {"action": "preview", "essay_id": "URB7010-1"}
+    )
+    sc_prev_after = _assert_conforms_to_output_schema(
+        _tool_spec_by_name("essay_compile"), res_prev_after
+    )
+    assert sc_prev_after["data"]["ready"] is True
+    assert sc_prev_after["phase"] == "COMPILE"
+
+    docs_dir = tmp_path / "StudentDocuments"
+    docs_dir.mkdir()
+    res_compile = dispatch_writer_tool(
+        "essay_compile",
+        {
+            "action": "compile",
+            "essay_id": "URB7010-1",
+            "copy_to_documents": True,
+            "documents_dir": str(docs_dir),
+        },
+    )
+    sc_compile = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_compile"), res_compile)
+    assert sc_compile["ok"] is True
+    assert sc_compile["phase"] == "COMPILE"
+    _assert_plain_english(res_compile)
+
+    deliverables = sc_compile["data"]["deliverables"]
+    for key in ("docx_path", "findings_path", "comments_path", "provenance_path"):
+        assert Path(deliverables[key]).is_file(), key
+    assert (docs_dir / "URB7010-final.docx").is_file()
+
+    # Part B #3 check: provenance.json matches sequence.db 1-to-1 and includes 'compiled'!
+    prov_json = json.loads(Path(deliverables["provenance_path"]).read_text(encoding="utf-8"))
+    db_events = SequenceStore.open_readonly("URB7010-1").list_provenance()
+    assert prov_json["provenance_events"] == db_events
+    assert prov_json["provenance_events"][-1]["event_type"] == "compiled"
+
+
+# ---------------------------------------------------------------------------
+# 3. Zero-Terminal essay_system Tests (Health, Backups, Update, Support Zip)
+# ---------------------------------------------------------------------------
+
+
+def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7010-1"
+    folder = sequence_dir("URB7010", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    # Health
+    res_health = dispatch_writer_tool("essay_system", {"action": "health"})
+    sc_health = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res_health)
+    assert sc_health["ok"] is True
+    _assert_plain_english(res_health)
+
+    # Backups list
+    res_backups = dispatch_writer_tool(
+        "essay_system", {"action": "backups", "essay_id": seq_id, "mode": "list"}
+    )
+    sc_backups = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res_backups)
+    assert sc_backups["ok"] is True
+    assert sc_backups["data"]["snapshots"] == []
+    _assert_plain_english(res_backups)
+
+    # Update check + safe apply confirmation gate
+    monkeypatch.setattr(
+        server_vnext,
+        "check_update",
+        lambda: {"ok": True, "current": "1.0.0", "latest": "1.1.0", "update_available": True},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "apply_update",
+        lambda **_kw: {"ok": True, "updated": True, "latest": "1.1.0"},
+    )
+    res_upd_check = dispatch_writer_tool("essay_system", {"action": "update", "mode": "check"})
+    assert (
+        _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res_upd_check)["ok"]
+        is True
+    )
+    res_upd_preview = dispatch_writer_tool("essay_system", {"action": "update", "mode": "apply"})
+    assert res_upd_preview.structured_content is not None
+    assert res_upd_preview.structured_content["data"]["needs_confirmation"] is True
+    res_upd_apply = dispatch_writer_tool(
+        "essay_system", {"action": "update", "mode": "apply", "confirm": True}
+    )
+    assert res_upd_apply.structured_content is not None
+    assert res_upd_apply.structured_content["data"]["update"]["updated"] is True
+
+    # Support bundle with seeded fake secret, fake email, and fake home path in sequence.db!
+    fake_sk = "sk" + "-liveSecretToken9876543210"
+    fake_xai = "xai" + "-fakeSecretValue999999"
+    fake_ghp = "ghp" + "_abcdefghij1234567890"
+    store = SequenceStore(seq_id)
+    store.initialize()
+    store.set_meta("api_key", fake_sk)
+    store.append_provenance(
+        "debug_note",
+        actor="student",
+        summary=(
+            f"Checked /Users/alice/Documents/draft.docx for alice@example.com with {fake_xai}"
+        ),
+        details={"source_path": "/home/bob/private/file.pdf", "token": fake_ghp},
+    )
+
+    bundle_dest = root / "student-support.zip"
+    res_bundle = dispatch_writer_tool(
+        "essay_system",
+        {"action": "support_bundle", "essay_id": seq_id, "output_path": str(bundle_dest)},
+    )
+    sc_bundle = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res_bundle)
+    assert sc_bundle["ok"] is True
+    assert bundle_dest.is_file()
+    _assert_plain_english(res_bundle)
+
+    with zipfile.ZipFile(bundle_dest, "r") as zf:
+        names = set(zf.namelist())
+        assert "sequence-snapshot.json" in names
+        assert "manifest.json" in names
+        snap_text = zf.read("sequence-snapshot.json").decode("utf-8")
+        snap_obj = json.loads(snap_text)
+        assert snap_obj["sequence_id"] == seq_id
+        # Verify ALL seeded secrets, emails, and home paths were scrubbed inside the zip!
+        for leaked in (
+            fake_sk,
+            fake_xai,
+            fake_ghp,
+            "alice@example.com",
+            "/Users/alice",
+            "/home/bob",
+        ):
+            assert leaked not in snap_text, f"Unscrubbed sensitive string {leaked!r} found in zip!"
+
+    # Also verify auto-discovery when essay_id is omitted ("something broke, pack a support zip").
+    auto_dest = root / "auto-support.zip"
+    res_auto = dispatch_writer_tool(
+        "essay_system",
+        {"action": "support_bundle", "output_path": str(auto_dest)},
+    )
+    assert res_auto.is_error is False
+    with zipfile.ZipFile(auto_dest, "r") as zf:
+        assert "sequence-snapshot.json" in zf.namelist()
+        auto_text = zf.read("sequence-snapshot.json").decode("utf-8")
+        assert fake_sk not in auto_text
+        assert "/Users/alice" not in auto_text
+
+
+def test_essay_system_copy_to_documents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    sample_doc = tmp_path / "URB7010-final.docx"
+    sample_doc.write_bytes(b"PK\x03\x04dummy-docx")
+    docs_dir = tmp_path / "DocsTarget"
+    docs_dir.mkdir()
+
+    res = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "copy_to_documents",
+            "source_path": str(sample_doc),
+            "documents_dir": str(docs_dir),
+        },
+    )
+    sc = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_system"), res)
+    assert sc["ok"] is True
+    assert (docs_dir / "URB7010-final.docx").is_file()
+    _assert_plain_english(res)
+
+
+# ---------------------------------------------------------------------------
+# 4. Plain-English Error Hygiene Tests
+# ---------------------------------------------------------------------------
+
+
+def test_plain_english_error_hygiene_across_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # CompileError on missing manuscript
+    res_compile_err = dispatch_writer_tool(
+        "essay_compile", {"action": "compile", "essay_id": "URB7010-9"}
+    )
+    assert res_compile_err.is_error is True
+    _assert_conforms_to_output_schema(_tool_spec_by_name("essay_compile"), res_compile_err)
+    _assert_plain_english(res_compile_err)
+
+    # Invalid action
+    res_bad_action = dispatch_writer_tool("essay_project", {"action": "nonexistent_action"})
+    assert res_bad_action.is_error is True
+    assert res_bad_action.structured_content is not None
+    assert res_bad_action.structured_content["error_code"] == "unknown-action"
+    _assert_plain_english(res_bad_action)
+
+    # Simulated sqlite3.OperationalError never leaks SQLite internals to student text
+    def _boom(*_a: Any, **_kw: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked at sequence.db")
+
+    monkeypatch.setattr(server_vnext, "resume_status", _boom)
+    res_sql = dispatch_writer_tool("essay_project", {"action": "resume", "essay_id": "URB7010-1"})
+    assert res_sql.is_error is True
+    assert res_sql.structured_content is not None
+    assert res_sql.structured_content["error_code"] == "storage-error"
+    _assert_plain_english(res_sql)
+
+    # Direct sanitizer test against tracebacks, jargon, and 64-hex hashes
+    noisy = (
+        f"EQR failed for ManuscriptIR ir_sha256={'a' * 64} in SequenceStore pending_tx.\n"
+        "Traceback (most recent call last):\n  File 'x.py', line 1\nRuntimeError: boom"
+    )
+    cleaned = sanitize_student_text(noisy)
+    for token in _FORBIDDEN_STUDENT_TOKENS:
+        assert token not in cleaned
+    assert _SHA256_RE.search(cleaned) is None
+
+
+# ---------------------------------------------------------------------------
+# 5. Part B Grok 4.7 Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_part_b_confirm_mw_preserves_pending_tx_when_on_confirm_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7010-1"
+    sequence_dir("URB7010", 1).mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id)
+    store.initialize()
+
+    pending = stage_pending_action(
+        store,
+        action="commit_section",
+        summary="Save introduction draft",
+        diff_preview="Urban transit lowers peak congestion [@S1].",
+        payload={"section_id": "sec-1", "body": "Urban transit lowers peak congestion [@S1]."},
+    )
+
+    def _failing_callback(_payload: dict[str, Any]) -> str:
+        raise RuntimeError("transient disk failure")
+
+    with pytest.raises(RuntimeError, match="transient disk failure"):
+        resolve_pending_action(
+            store,
+            pending.tx_id,
+            decision="confirm",
+            on_confirm=_failing_callback,
+        )
+
+    # Pending preview MUST still be intact in sequence.db so the student can retry cleanly!
+    still_there = store.load_pending_tx(pending.tx_id)
+    assert still_there == pending
+
+    # Now retry with a callback that itself saves a new manuscript (auto-pruning pending_tx):
+    # resolve_pending_action must handle consume_pending_tx returning None gracefully!
+    def _saving_callback(payload: dict[str, Any]) -> str:
+        commit_section(
+            store,
+            payload["section_id"],
+            "Introduction",
+            payload["body"],
+        )
+        return "committed"
+
+    resolved = resolve_pending_action(
+        store,
+        pending.tx_id,
+        decision="confirm",
+        on_confirm=_saving_callback,
+    )
+    assert resolved.status == "confirmed"
+    assert resolved.result == "committed"
+    assert store.load_pending_tx(pending.tx_id) is None
+
+
+def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_on_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7010-2"
+    sequence_dir("URB7010", 2).mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id)
+
+    # Contract requires 500-1000 words, but draft is intentionally short (~20 words).
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Does congestion pricing reduce commuter emissions?",
+        word_band=WordBand(min_words=500, max_words=1000, target_words=750),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(criterion="Analysis", weight_percent=100.0, top_band_description="Clear."),
+        ),
+        gather_floor=8,
+    )
+    store.save_contract(contract)
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Congestion Pricing",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    printed_pages=("12",),
+                ),
+            )
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Charges cut peak traffic.",
+            nodes=(
+                ClaimNode(
+                    claim_id="c1",
+                    section_id="sec-1",
+                    claim_text="Peak traffic falls.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+                ),
+            ),
+        )
+    )
+    commit_res = commit_section(
+        store,
+        "sec-1",
+        "Introduction",
+        "Urban road pricing cuts peak car trips in city centres [@S1, p. 12].",
+    )
+    assert commit_res.gate_report.passed is False
+    assert any(b.code == "contract-word-count-low" for b in commit_res.gate_report.blockers)
+
+    # Acknowledge word count via MCP tool
+    res_ack = dispatch_writer_tool(
+        "essay_draft", {"action": "acknowledge_word_count", "essay_id": seq_id}
+    )
+    assert res_ack.is_error is False
+
+    # Simulate sudden shutdown & reopen in a brand-new store instance!
+    reopened = SequenceStore(seq_id)
+    assert reopened.is_word_count_acknowledged() is True
+
+    # Reviewer inspect honors persisted acknowledgement automatically (no explicit flag needed)
+    review_ctx = inspect_for_review(seq_id)
+    assert review_ctx.gate_report.passed is True
+    assert any(
+        a.code == "contract-word-count-acknowledged" for a in review_ctx.gate_report.advisories
+    )
+    verdict = build_review_verdict(review_ctx, passed=True)
+    record_review_verdict(seq_id, verdict)
+
+    # compute_phase, resume_status, and compile_deliverables ALL honor persisted acknowledgement!
+    assert compute_phase(reopened).value == "COMPILE"
+    snap = resume_status(reopened)
+    assert snap.current_phase.value == "COMPILE"
+    compiled = compile_deliverables(seq_id, store=reopened)
+    assert compiled.docx_path.is_file()
+
+    # Editing the draft creates a new ir_sha256 -> acknowledgement automatically resets for new draft!
+    commit_section(
+        reopened,
+        "sec-1",
+        "Introduction",
+        "Urban road pricing cuts peak car trips and speeds up local buses [@S1, p. 12].",
+    )
+    assert reopened.is_word_count_acknowledged() is False
+
+
+def test_part_b_manuscript_codec_preserves_jun_and_jul_date_abbreviations() -> None:
+    sec = parse_section_markdown(
+        "sec-1",
+        "Timeline",
+        "The charging zone opened in Jun. 2024 and expanded in Jul. 2025 [@S1].",
+    )
+    assert len(sec.paragraphs) == 1
+    assert len(sec.paragraphs[0]) == 1
+    assert "Jun. 2024" in sec.paragraphs[0][0].text
+    assert "Jul. 2025" in sec.paragraphs[0][0].text
+
+
+def test_server_vnext_cli_flags_and_builders(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    monkeypatch.setattr(legacy_server, "run_vnext_writer_stdio", lambda: called.append("writer"))
+    monkeypatch.setattr(
+        legacy_server, "run_vnext_reviewer_stdio", lambda: called.append("reviewer")
+    )
+
+    legacy_server.main(["--vnext"])
+    legacy_server.main(["--vnext", "--reviewer"])
+    legacy_server.main(["--reviewer", "--vnext"])
+    assert called == ["writer", "reviewer", "reviewer"]
+
+    assert legacy_server.build_vnext_server().name == "essay-writer"
+    assert legacy_server.build_vnext_review_server().name == "essay-reviewer"
+
+
+def test_vnext_delegated_actions_and_edge_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise remaining writer/reviewer tool actions, error mappings, and MCP call handlers."""
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7010-3"
+    sequence_dir("URB7010", 3).mkdir(parents=True, exist_ok=True)
+
+    # essay_project: list, create (preview), clone, archive, unarchive, delete, export, import
+    assert dispatch_writer_tool("essay_project", {"action": "list"}).is_error is False
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_sequence_new",
+        lambda **_kw: {"ok": True, "wrote": False, "essay_id": seq_id, "next": "Preview ready."},
+    )
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "create", "module": "URB7010"}).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool("essay_project", {"action": "clone", "module": "URB7010"}).is_error
+        is False
+    )
+
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_project_archive",
+        lambda **_kw: {"ok": True, "next": "Archived preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_project_unarchive",
+        lambda **_kw: {"ok": True, "next": "Unarchived preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_project_delete",
+        lambda **_kw: {"ok": True, "next": "Delete preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_handoff",
+        lambda **_kw: {"ok": True, "next": "Handoff preview."},
+    )
+    for act, extra in (
+        ("archive", {"module": "URB7010"}),
+        ("unarchive", {"module": "URB7010"}),
+        ("delete", {"module": "URB7010"}),
+        ("export", {"essay_id": seq_id}),
+        ("import", {"archive_path": "bundle.zip"}),
+    ):
+        res = dispatch_writer_tool("essay_project", {"action": act, **extra})
+        assert res.is_error is False, act
+        _assert_plain_english(res)
+
+    # essay_intake: voice_profile_save preset, voice_profile_clear, upload_file, unknown action
+    assert (
+        dispatch_writer_tool(
+            "essay_intake",
+            {"action": "voice_profile_save", "essay_id": seq_id, "preset": "esl_plain"},
+        ).is_error
+        is False
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_voice_profile",
+        lambda **_kw: {"ok": True, "next": "Cleared voice profile preview."},
+    )
+    assert dispatch_writer_tool("essay_intake", {"action": "voice_profile_clear"}).is_error is False
+    monkeypatch.setattr(
+        server_vnext,
+        "legacy_essay_intake",
+        lambda **_kw: {"ok": True, "essay_id": seq_id, "next": "File staged."},
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_intake", {"action": "upload_file", "name": "brief.pdf"}
+        ).is_error
+        is False
+    )
+    assert dispatch_writer_tool("essay_intake", {"action": "bad"}).is_error is True
+
+    # essay_research: delegated actions + unknown action
+    monkeypatch.setattr(
+        server_vnext, "essay_dig", lambda **_kw: {"ok": True, "next": "Search preview."}
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_download_leftovers",
+        lambda **_kw: {"ok": True, "next": "Downloads preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_research_summary",
+        lambda **_kw: {"ok": True, "next": "Summary preview."},
+    )
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_research_full",
+        lambda **_kw: {"ok": True, "next": "Critical review preview."},
+    )
+    for act, extra in (
+        ("search", {"query": "urban congestion pricing"}),
+        ("download_remaining", {}),
+        ("summarize", {}),
+        ("critical_review", {}),
+    ):
+        res = dispatch_writer_tool("essay_research", {"action": act, "essay_id": seq_id, **extra})
+        assert res.is_error is False, act
+    assert (
+        dispatch_writer_tool("essay_research", {"action": "bad", "essay_id": seq_id}).is_error
+        is True
+    )
+
+    # essay_draft: writing_sheet_create, markdown writing_sheet_import, stage+discard, unknown action
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_writing_sheet",
+        lambda **_kw: {"ok": True, "next": "Writing sheet preview."},
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {"action": "writing_sheet_create", "essay_id": seq_id, "word_target": 2000},
+        ).is_error
+        is False
+    )
+    res_md = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "markdown": "## Intro\n\n- bus lanes speed up morning trips [@S1]\n",
+        },
+    )
+    assert res_md.is_error is False
+
+    res_stage = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-1",
+            "heading": "Intro",
+            "body_markdown": "Bus lanes cut morning delays [@S1].",
+            "stage_preview": True,
+        },
+    )
+    assert res_stage.structured_content is not None
+    tx_id = res_stage.structured_content["data"]["tx_id"]
+    res_discard = dispatch_writer_tool(
+        "essay_draft", {"action": "discard_action", "essay_id": seq_id, "tx_id": tx_id}
+    )
+    assert res_discard.is_error is False
+    assert res_discard.structured_content is not None
+    assert res_discard.structured_content["data"]["resolution"]["status"] == "discarded"
+    assert (
+        dispatch_writer_tool("essay_draft", {"action": "bad", "essay_id": seq_id}).is_error is True
+    )
+
+    # essay_compile: missing sequence preview + unknown action
+    assert (
+        dispatch_writer_tool(
+            "essay_compile", {"action": "preview", "essay_id": "URB9999-1"}
+        ).is_error
+        is True
+    )
+    assert (
+        dispatch_writer_tool("essay_compile", {"action": "bad", "essay_id": seq_id}).is_error
+        is True
+    )
+
+    # essay_system: setup, backups restore/invalid, update invalid, unknown action, unknown tool
+    monkeypatch.setattr(
+        server_vnext, "essay_setup", lambda **_kw: {"ok": True, "next": "Setup ok."}
+    )
+    assert dispatch_writer_tool("essay_system", {"action": "setup"}).is_error is False
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_pack_restore",
+        lambda **_kw: {"ok": True, "next": "Restore preview."},
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_system",
+            {"action": "backups", "essay_id": seq_id, "mode": "restore", "snapshot": "snap-1"},
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_system", {"action": "backups", "essay_id": seq_id, "mode": "bogus"}
+        ).is_error
+        is True
+    )
+    assert (
+        dispatch_writer_tool("essay_system", {"action": "update", "mode": "bogus"}).is_error is True
+    )
+    assert dispatch_writer_tool("essay_system", {"action": "bad"}).is_error is True
+    assert dispatch_writer_tool("nonexistent_tool", {"action": "list"}).is_error is True
+
+    # essay_review: hard-blocker refusal when requesting passed=True + unknown action + error mapping
+    store = SequenceStore(seq_id)
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Transit Study",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    printed_pages=("1",),
+                ),
+            )
+        )
+    )
+    # Commit draft citing unknown @S99 so Gate 1 hard blocker fires!
+    commit_section(store, "sec-1", "Intro", "Claim citing unknown source [@S99].")
+    res_rev_blocked = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "passed": True,
+            "revision_tickets": [
+                {
+                    "ticket_id": "t1",
+                    "section_id": "sec-1",
+                    "reason": "Unknown citation marker",
+                    "suggested_action": "Replace @S99 with verified @S1",
+                }
+            ],
+        },
+    )
+    assert res_rev_blocked.is_error is False
+    assert res_rev_blocked.structured_content is not None
+    assert res_rev_blocked.structured_content["data"]["verdict"]["passed"] is False
+    assert res_rev_blocked.structured_content["data"]["blocked_by_required_checks"] is True
+    _assert_plain_english(res_rev_blocked)
+
+    assert (
+        dispatch_reviewer_tool("essay_review", {"action": "bad", "essay_id": seq_id}).is_error
+        is True
+    )
+    assert (
+        dispatch_reviewer_tool(
+            "essay_review", {"action": "inspect", "essay_id": "URB9999-9"}
+        ).is_error
+        is True
+    )
+
+    # Low-level MCP tools/call handlers on both servers
+    writer_srv = build_vnext_writer_server()
+    reviewer_srv = build_vnext_reviewer_server()
+
+    async def _invoke_mcp_call_handlers() -> None:
+        w_call = writer_srv.get_request_handler("tools/call")
+        r_call = reviewer_srv.get_request_handler("tools/call")
+        assert w_call is not None and r_call is not None
+        w_out = await w_call.handler(
+            None,  # type: ignore[arg-type]
+            types.CallToolRequestParams(name="essay_system", arguments={"action": "health"}),
+        )
+        assert w_out.is_error is False
+        r_out = await r_call.handler(
+            None,  # type: ignore[arg-type]
+            types.CallToolRequestParams(
+                name="essay_review", arguments={"action": "inspect", "essay_id": seq_id}
+            ),
+        )
+        assert r_out.is_error is False
+
+    anyio.run(_invoke_mcp_call_handlers)

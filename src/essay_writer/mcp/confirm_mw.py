@@ -211,28 +211,22 @@ def resolve_pending_action[T](
             message=f"Discarded the preview ({pending.summary}). Nothing was changed.",
         )
 
-    consumed = store.consume_pending_tx(cleaned_tx_id)
-    if consumed is None:
-        return ConfirmResolution(
-            status="missing",
-            tx_id=cleaned_tx_id,
-            message="That preview was already resolved. Generate a fresh preview if needed.",
-        )
-
-    unwrapped_payload = consumed.to_dict()["payload"]
+    unwrapped_payload = pending.to_dict()["payload"]
     result = on_confirm(unwrapped_payload)
+    consumed = store.consume_pending_tx(cleaned_tx_id)
+    resolved_action = consumed if consumed is not None else pending
     store.append_provenance(
         "pending_tx_applied",
         actor="student",
-        summary=f"Applied confirmed action {consumed.tx_id} ({consumed.action})",
-        details={"tx_id": consumed.tx_id, "action": consumed.action},
+        summary=f"Applied confirmed action {resolved_action.tx_id} ({resolved_action.action})",
+        details={"tx_id": resolved_action.tx_id, "action": resolved_action.action},
     )
     return ConfirmResolution(
         status="confirmed",
-        tx_id=consumed.tx_id,
-        action=consumed,
+        tx_id=resolved_action.tx_id,
+        action=resolved_action,
         result=result,
-        message=f"Saved: {consumed.summary}.",
+        message=f"Saved: {resolved_action.summary}.",
     )
 
 

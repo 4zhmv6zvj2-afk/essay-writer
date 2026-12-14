@@ -64,7 +64,7 @@ def inspect_for_review(
     essay_id: str,
     *,
     db_path: Path | None = None,
-    word_count_acknowledged: bool = False,
+    word_count_acknowledged: bool | None = None,
 ) -> ReviewContext:
     """Inspect a sequence via strict read-only SQLite access and run unified gates."""
     ro_store = SequenceStore.open_readonly(essay_id, db_path=db_path)
@@ -77,12 +77,17 @@ def inspect_for_review(
     profile = ro_store.load_profile()
     prior_verdict = ro_store.load_latest_review_verdict()
 
+    effective_wc_ack = (
+        ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
+        if word_count_acknowledged is None
+        else word_count_acknowledged
+    )
     gate_report = run_unified_gates(
         manuscript,
         contract=contract,
         evidence=evidence,
         profile=profile,
-        word_count_acknowledged=word_count_acknowledged,
+        word_count_acknowledged=effective_wc_ack,
         use_default_stylometry_profile=True,
     )
 

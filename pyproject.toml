@@ -74,6 +74,7 @@ essay_writer = [
   "prompts/status/*.md",
   "prompts/install/*.md",
   "prompts/writer/*.md",
+  "prompts/vnext/*.md",
 ]
 
 [tool.pytest.ini_options]
