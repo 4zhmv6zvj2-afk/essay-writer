@@ -17,6 +17,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Final, Protocol, runtime_checkable
 
+from essay_writer.domain.claim_audit import find_unanchored_citations, short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -280,12 +281,19 @@ class SectionSlice:
     voice_targets: Mapping[str, Any]
     existing_section_markdown: str | None = None
     open_tickets: tuple[RevisionTicket, ...] = ()
+    anchored_evidence: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         voice_dict = dict(self.voice_targets)
         excerpts = voice_dict.get("scrubbed_excerpts")
         if isinstance(excerpts, tuple):
             voice_dict["scrubbed_excerpts"] = list(excerpts)
+        anchored_list: list[dict[str, Any]] = []
+        for entry in self.anchored_evidence:
+            unwrapped: dict[str, Any] = {}
+            for k, v in entry.items():
+                unwrapped[k] = list(v) if isinstance(v, tuple) else v
+            anchored_list.append(unwrapped)
         return {
             "section_id": self.section_id,
             "heading": self.heading,
@@ -293,6 +301,7 @@ class SectionSlice:
             "target_words": self.target_words,
             "claims": [claim.to_dict() for claim in self.claims],
             "evidence": [rec.to_dict() for rec in self.evidence],
+            "anchored_evidence": anchored_list,
             "student_notes": [note.to_dict() for note in self.student_notes],
             "student_note_instructions": self.student_note_instructions,
             "voice_targets": voice_dict,
@@ -312,8 +321,15 @@ class CommitSectionResult:
     draft_status: str = "draft_awaiting_student_approval"
     student_approved: bool = False
     actor: RevisionActor = "assistant"
+    unanchored_citation_notes: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
+        unanchored_list: list[dict[str, Any]] = []
+        for entry in self.unanchored_citation_notes:
+            unwrapped: dict[str, Any] = {}
+            for k, v in entry.items():
+                unwrapped[k] = list(v) if isinstance(v, tuple) else v
+            unanchored_list.append(unwrapped)
         return {
             "manuscript": self.manuscript.to_dict(),
             "gate_report": self.gate_report.to_dict(),
@@ -322,6 +338,7 @@ class CommitSectionResult:
             "draft_status": self.draft_status,
             "student_approved": self.student_approved,
             "actor": self.actor,
+            "unanchored_citation_notes": unanchored_list,
         }
 
 
@@ -362,6 +379,28 @@ class HostSliceExecutor:
                 lines.append(f"- ({claim.rhetorical_move}) {claim.claim_text}{ref_tail}")
                 if claim.student_note:
                     lines.append(f"  Student emphasis: {claim.student_note}")
+
+        if section_slice.anchored_evidence:
+            lines.append("")
+            lines.append(
+                "Page-anchored evidence for planned claims (attach to real page while drafting):"
+            )
+            for item in section_slice.anchored_evidence:
+                page_txt = (
+                    f"p. {item['planned_page']}"
+                    if item.get("planned_page")
+                    else (
+                        f"pp. {', '.join(item['printed_pages'][:4])}"
+                        if item.get("printed_pages")
+                        else "opened source"
+                    )
+                )
+                lines.append(
+                    f"- {item['claim_id']} -> @{item['source_id']} ({item['short_citation']}, {page_txt}): "
+                    f"{item['anchor_guidance']}"
+                )
+                if item.get("quote_or_fact"):
+                    lines.append(f"  Planned fact: {item['quote_or_fact']}")
 
         if section_slice.evidence:
             lines.append("")
@@ -874,6 +913,42 @@ def next_section_slice(
                 matched.append(rec)
         section_evidence = tuple(matched)
 
+    anchored_entries: list[Mapping[str, Any]] = []
+    for claim in claims:
+        for ref in claim.evidence_refs:
+            rec = evidence_catalog.get(ref.source_id) if evidence_catalog is not None else None
+            short_cite = short_citation_for_record(rec, ref.source_id)
+            printed = rec.printed_pages if rec is not None else ()
+            if ref.page:
+                anchor_guidance = f"Cite as [@{ref.source_id}, p. {ref.page}]"
+            elif printed:
+                anchor_guidance = (
+                    f"Attach a verified printed page from pp. {', '.join(printed[:4])} "
+                    f"when citing @{ref.source_id}"
+                )
+            else:
+                anchor_guidance = (
+                    f"Cite as [@{ref.source_id}] and tie directly to the opened paper's finding"
+                )
+            anchored_entries.append(
+                MappingProxyType(
+                    {
+                        "claim_id": claim.claim_id,
+                        "claim_text": claim.claim_text,
+                        "rhetorical_move": claim.rhetorical_move,
+                        "source_id": ref.source_id,
+                        "short_citation": short_cite,
+                        "title": rec.title if rec is not None else "",
+                        "planned_page": ref.page,
+                        "printed_pages": printed,
+                        "quote_or_fact": ref.quote_or_fact,
+                        "key_findings": rec.key_findings[:3] if rec is not None else (),
+                        "verified_quotes": rec.quotes[:2] if rec is not None else (),
+                        "anchor_guidance": anchor_guidance,
+                    }
+                )
+            )
+
     existing_md: str | None = None
     if existing_sec is not None and _section_has_prose(existing_sec):
         existing_md = _section_markdown(existing_sec)
@@ -894,6 +969,7 @@ def next_section_slice(
         voice_targets=_build_voice_targets(profile),
         existing_section_markdown=existing_md,
         open_tickets=section_tickets,
+        anchored_evidence=tuple(anchored_entries),
     )
 
 
@@ -1115,6 +1191,10 @@ def commit_section(
         disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )
+    unanchored_notes = tuple(
+        MappingProxyType({k: tuple(v) if isinstance(v, list) else v for k, v in item.items()})
+        for item in find_unanchored_citations(parsed_section, evidence)
+    )
     phase = compute_phase(store, word_count_acknowledged=word_count_acknowledged)
     return CommitSectionResult(
         manuscript=saved,
@@ -1124,4 +1204,5 @@ def commit_section(
         draft_status="draft_awaiting_student_approval",
         student_approved=False,
         actor=actor,
+        unanchored_citation_notes=unanchored_notes,
     )

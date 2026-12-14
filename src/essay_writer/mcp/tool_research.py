@@ -7,6 +7,7 @@ from typing import Any
 
 from mcp import types
 
+from essay_writer.domain.claim_audit import extract_source_disagreements
 from essay_writer.domain.ir import (
     ClaimGraph,
     ClaimNode,
@@ -430,6 +431,7 @@ def handle_research(
         warnings = lint_claim_graph(graph)
         store = store_for(seq_id, args)
         store.save_claim_graph(graph, actor="assistant")
+        disagreements = extract_source_disagreements(store.load_evidence(), graph)
         phase = compute_phase(store).value
         if warnings:
             summary = (
@@ -452,6 +454,7 @@ def handle_research(
             data={
                 "claim_graph": graph.to_dict(),
                 "lint_warnings": [w.to_dict() for w in warnings],
+                "source_disagreements": disagreements,
                 "plan_approved": False,
             },
         )
@@ -479,6 +482,8 @@ def handle_research(
                 next_step="Save the section argument plan first, then approve.",
             )
 
+        evidence = store.load_evidence()
+        disagreements = extract_source_disagreements(evidence, loaded_graph)
         stage_preview = (
             coerce_bool(args.get("stage_preview"), default=False)
             or optional_str(args, "step") == "preview"
@@ -492,6 +497,14 @@ def handle_research(
                 f"Thesis / purpose: {loaded_graph.thesis_or_purpose}",
                 f"Planned claims: {len(loaded_graph.nodes)}",
             ]
+            if disagreements:
+                preview_lines.append("Where opened papers disagree:")
+                for item in disagreements[:2]:
+                    line = str(item.get("summary") or "").strip()
+                    if line:
+                        if len(line) > 190:
+                            line = line[:187].rstrip() + "..."
+                        preview_lines.append(f"- {line}")
             pending = stage_pending_action(
                 store,
                 action="approve_plan",
@@ -510,7 +523,12 @@ def handle_research(
                 ),
                 essay_id=seq_id,
                 phase=compute_phase(store).value,
-                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+                data={
+                    "staged": True,
+                    "tx_id": pending.tx_id,
+                    "confirmation": prompt,
+                    "source_disagreements": disagreements,
+                },
             )
 
         plan_sha = store.approve_plan(actor="student")
@@ -531,30 +549,38 @@ def handle_research(
                 "plan_approved": True,
                 "plan_approved_sha256": plan_sha,
                 "recommended_sheet_points": points,
+                "source_disagreements": disagreements,
             },
         )
 
     if action == "lint_claim_graph":
+        ro_store = store_for(seq_id, args, read_only=True)
+        evidence = ro_store.load_evidence() if ro_store.exists() else None
         if "claim_graph" in args or "nodes" in args:
             graph = _build_claim_graph_from_args(args)
         else:
-            store = store_for(seq_id, args, read_only=True)
-            loaded = store.load_claim_graph() if store.exists() else None
+            loaded = ro_store.load_claim_graph() if ro_store.exists() else None
             if loaded is None:
                 raise ValueError("No argument plan is saved yet. Save your section plan first.")
             graph = loaded
         warnings = lint_claim_graph(graph)
+        disagreements = extract_source_disagreements(evidence, graph)
         if warnings:
             summary = f"Found {len(warnings)} structure suggestion(s) to vary your sections."
         else:
             summary = "Your argument plan looks well balanced with no repetitive templates."
+        if disagreements:
+            summary += f" Highlighted {len(disagreements)} source disagreement point(s) to review before approving the plan."
         return make_result(
             tool="essay_research",
             action=action,
             ok=True,
             summary=summary,
             essay_id=seq_id,
-            data={"lint_warnings": [w.to_dict() for w in warnings]},
+            data={
+                "lint_warnings": [w.to_dict() for w in warnings],
+                "source_disagreements": disagreements,
+            },
         )
 
     return make_result(

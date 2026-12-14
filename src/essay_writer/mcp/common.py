@@ -17,6 +17,7 @@ from essay_writer.engine.compiler import CompileError
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
 from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.engine.reviewer import RubricNumericScoreError
 from essay_writer.engine.roll_forward import (
     ROLL_FORWARD_STAGE_NAMES,
     RollForwardStageError,
@@ -142,6 +143,10 @@ def default_next_step_for_code(error_code: str | None) -> str:
             "Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), "
             "or Stage 3 (drafting)."
         ),
+        "rubric-numeric-score-forbidden": (
+            "Rewrite the examiner feedback in plain qualitative language tied to the rubric "
+            "criteria without marks out of 100 or predicted grades, then record the verdict again."
+        ),
     }
     if error_code and error_code in mapping:
         return mapping[error_code]
@@ -164,6 +169,17 @@ def default_compile_error_message(code: str) -> str:
 
 def format_student_error(exc: BaseException) -> tuple[str, str, str]:
     """Map internal exceptions to calm plain-English messages, stable codes, and next steps."""
+    if isinstance(exc, RubricNumericScoreError):
+        diagnostics_incident.note(
+            "rubric-numeric-score-forbidden",
+            severity="info",
+            disposition="refuse",
+            tool="essay_review",
+            step="record-verdict",
+        )
+        msg = sanitize_student_text(exc.message, fallback=DEFAULT_ERROR_SUMMARY)
+        step = sanitize_student_text(exc.next_step, fallback=default_next_step_for_code(exc.code))
+        return exc.code, msg, step
     if isinstance(exc, RollForwardStageError):
         msg = sanitize_student_text(exc.message, fallback=DEFAULT_ERROR_SUMMARY)
         step = sanitize_student_text(exc.next_step, fallback=default_next_step_for_code(exc.code))

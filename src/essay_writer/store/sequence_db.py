@@ -858,6 +858,8 @@ class SequenceStore:
                 revision_tickets=verdict.revision_tickets,
                 reviewer_seat=verdict.reviewer_seat,
                 created_at=now,
+                claim_support_notes=verdict.claim_support_notes,
+                examiner_summary=verdict.examiner_summary,
             )
         )
         with self._write_tx() as conn:

@@ -8,6 +8,11 @@ from typing import Any
 
 from mcp import types
 
+from essay_writer.domain.claim_audit import (
+    build_examiner_briefing,
+    format_claim_support_notes_payload,
+    format_two_line_verification_note,
+)
 from essay_writer.engine.compiler import compile_deliverables
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import compute_phase
@@ -112,6 +117,23 @@ def handle_compile(
             and verdict.reviewer_seat == "reviewer"
             and verdict.ir_sha256 == manuscript.ir_sha256
         )
+        current_verdict = verdict
+        if current_verdict is None:
+            latest_verdict = ro_store.load_latest_review_verdict()
+            if latest_verdict is not None and latest_verdict.ir_sha256 == manuscript.ir_sha256:
+                current_verdict = latest_verdict
+        two_line_check = format_two_line_verification_note(gate_report, current_verdict, evidence)
+        formatted_claim_notes = (
+            format_claim_support_notes_payload(current_verdict.claim_support_notes, evidence)
+            if current_verdict is not None
+            else []
+        )
+        examiner_briefing = build_examiner_briefing(contract, current_verdict)
+        rubric_feedback = (
+            [row.to_dict() for row in current_verdict.rubric_rows]
+            if current_verdict is not None
+            else []
+        )
         student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
         version_archived = ro_store.is_version_archived()
         compiled = version_archived or ro_store.is_compiled_for(manuscript.ir_sha256)
@@ -176,6 +198,10 @@ def handle_compile(
                 "word_count": gate_report.word_count,
                 "blockers": [b.to_dict() for b in gate_report.blockers],
                 "advisories": [a.to_dict() for a in gate_report.advisories],
+                "two_line_check": two_line_check,
+                "claim_support_notes": formatted_claim_notes,
+                "examiner_briefing": examiner_briefing,
+                "rubric_feedback": rubric_feedback,
             },
         )
 
@@ -187,6 +213,16 @@ def handle_compile(
             store,
             word_count_acknowledged=wc_ack_opt,
         )
+        verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
+        contract = store.load_contract()
+        evidence = store.load_evidence()
+        two_line_check = format_two_line_verification_note(gate_report, verdict, evidence)
+        formatted_claim_notes = (
+            format_claim_support_notes_payload(verdict.claim_support_notes, evidence)
+            if verdict is not None
+            else []
+        )
+        examiner_briefing = build_examiner_briefing(contract, verdict)
 
         stage_preview = (
             coerce_bool(args.get("stage_preview"), default=False)
@@ -200,6 +236,13 @@ def handle_compile(
                 f"Sections: {len(manuscript.sections)}",
                 f"Cited verified sources: {len(gate_report.cited_ids)}",
             ]
+            if examiner_briefing:
+                clipped = (
+                    examiner_briefing[:360].rstrip() + "..."
+                    if len(examiner_briefing) > 360
+                    else examiner_briefing
+                )
+                preview_lines.append(f"Examiner briefing: {clipped}")
             pending = stage_pending_action(
                 store,
                 action="approve_draft",
@@ -222,7 +265,14 @@ def handle_compile(
                 ),
                 essay_id=seq_id,
                 phase=compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
-                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+                data={
+                    "staged": True,
+                    "tx_id": pending.tx_id,
+                    "confirmation": prompt,
+                    "two_line_check": two_line_check,
+                    "claim_support_notes": formatted_claim_notes,
+                    "examiner_briefing": examiner_briefing,
+                },
             )
 
         approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
@@ -243,6 +293,9 @@ def handle_compile(
                 "student_approved": True,
                 "draft_approved_for_compile": True,
                 "ir_sha256": approved_sha,
+                "two_line_check": two_line_check,
+                "claim_support_notes": formatted_claim_notes,
+                "examiner_briefing": examiner_briefing,
             },
         )
 

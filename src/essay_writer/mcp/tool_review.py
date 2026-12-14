@@ -7,8 +7,14 @@ from typing import Any
 
 from mcp import types
 
+from essay_writer.domain.claim_audit import (
+    build_examiner_briefing,
+    format_claim_support_notes_payload,
+    format_two_line_verification_note,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
+    ClaimSupportNote,
     GateFinding,
     RevisionTicket,
     RubricRow,
@@ -89,6 +95,9 @@ def _parse_review_rubric_rows(
         ("band", "Band"),
         ("score", "Score"),
         ("status", "Status"),
+        ("weakness", "Weakness"),
+        ("fix_first", "Fix first"),
+        ("section_refs", "Sections"),
         ("evidence", "Evidence"),
         ("feedback", "Feedback"),
         ("assessment", "Assessment"),
@@ -117,6 +126,14 @@ def _parse_review_rubric_rows(
                 assessment_parts.append(f"{label}: {raw_val}")
             elif isinstance(raw_val, str) and raw_val.strip():
                 assessment_parts.append(f"{label}: {raw_val.strip()}")
+            elif (
+                field_key == "section_refs"
+                and isinstance(raw_val, Sequence)
+                and not isinstance(raw_val, (str, bytes))
+            ):
+                refs = [str(r).strip() for r in raw_val if str(r).strip()]
+                if refs:
+                    assessment_parts.append(f"{label}: {', '.join(refs)}")
         assessment_summary = " | ".join(assessment_parts)
 
         base_desc = ""
@@ -155,6 +172,39 @@ def _parse_review_tickets(raw_tickets: Any) -> tuple[RevisionTicket, ...]:
     return tuple(parsed)
 
 
+def _parse_claim_support_notes(
+    raw_notes: Any,
+    raw_alias: Any = None,
+) -> tuple[ClaimSupportNote, ...]:
+    combined_raw: list[Any] = []
+    for label, raw in (("claim_support_notes", raw_notes), ("claim_support_findings", raw_alias)):
+        if raw is None:
+            continue
+        if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
+            raise ValueError(f"{label} must be a list of claim support note objects.")
+        combined_raw.extend(raw)
+    if not combined_raw:
+        return ()
+
+    parsed: list[ClaimSupportNote] = []
+    for idx, item in enumerate(combined_raw):
+        if not isinstance(item, Mapping):
+            raise ValueError(
+                f"claim_support_notes[{idx}] must be an object, got {type(item).__name__}."
+            )
+        normalized = dict(item)
+        if "essay_claim" not in normalized and isinstance(normalized.get("claim"), str):
+            normalized["essay_claim"] = normalized["claim"]
+        if "source_says" not in normalized and isinstance(normalized.get("paper_says"), str):
+            normalized["source_says"] = normalized["paper_says"]
+        if "suggested_fix" not in normalized and isinstance(normalized.get("fix"), str):
+            normalized["suggested_fix"] = normalized["fix"]
+        if isinstance(normalized.get("source_id"), str):
+            normalized["source_id"] = normalized["source_id"].strip().lstrip("@")
+        parsed.append(ClaimSupportNote.from_dict(normalized))
+    return tuple(parsed)
+
+
 def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
     """Handle all ``essay_review`` actions on the isolated read-only reviewer seat."""
     action = require_str(args, "action")
@@ -181,9 +231,11 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             )
         else:
             summary = (
-                f"Inspected {seq_id} ({ctx.gate_report.word_count} words). "
+                f"Inspected {seq_id} ({ctx.gate_report.word_count} words, "
+                f"{len(ctx.claim_audit_items)} cited sentence(s) paired with opened source excerpts). "
                 f"All required checks pass ({advisories_n} style/voice advisory note(s)). "
-                "Ready to record your independent review verdict."
+                "Verify paraphrased claim support against the opened excerpts and record qualitative "
+                "rubric feedback without numeric marks or predicted grades."
             )
         return make_result(
             tool="essay_review",
@@ -207,6 +259,14 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 "Please specify passed as true or false when recording a review verdict."
             )
         requested_passed = bool(args["passed"])
+        raw_examiner_summary = args.get("examiner_summary", "")
+        if raw_examiner_summary is None:
+            examiner_summary = ""
+        elif isinstance(raw_examiner_summary, str):
+            examiner_summary = raw_examiner_summary
+        else:
+            raise ValueError("examiner_summary must be a plain-English string.")
+
         ctx = inspect_for_review(
             seq_id,
             db_path=db_path,
@@ -216,6 +276,10 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
         rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)
         extra_findings = _parse_review_craft_findings(args.get("craft_findings"))
         revision_tickets = _parse_review_tickets(args.get("revision_tickets"))
+        claim_support_notes = _parse_claim_support_notes(
+            args.get("claim_support_notes"),
+            args.get("claim_support_findings"),
+        )
 
         verdict = build_review_verdict(
             ctx,
@@ -223,8 +287,17 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             rubric_rows=rubric_rows,
             extra_craft_findings=extra_findings,
             revision_tickets=revision_tickets,
+            claim_support_notes=claim_support_notes,
+            examiner_summary=examiner_summary,
         )
         sealed = record_review_verdict(seq_id, verdict, db_path=db_path)
+        two_line_check = format_two_line_verification_note(ctx.gate_report, sealed, ctx.evidence)
+        formatted_claim_notes = format_claim_support_notes_payload(
+            sealed.claim_support_notes,
+            ctx.evidence,
+        )
+        examiner_briefing = build_examiner_briefing(ctx.contract, sealed)
+        blocker_claim_n = sum(1 for n in sealed.claim_support_notes if n.severity == "blocker")
         blocked_override = requested_passed and not sealed.passed
         if sealed.passed:
             summary = (
@@ -232,10 +305,22 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 "Your essay is sealed and ready to compile into final Word documents."
             )
         elif blocked_override:
-            summary = (
-                f"Independent review recorded as needs revision for {seq_id} because "
-                f"{len(ctx.gate_report.blockers)} required check(s) still fail."
-            )
+            if blocker_claim_n > 0 and len(ctx.gate_report.blockers) == 0:
+                summary = (
+                    f"Independent review recorded as needs revision for {seq_id} because "
+                    f"{blocker_claim_n} cited sentence(s) do not match the opened paper(s)."
+                )
+            elif blocker_claim_n > 0:
+                summary = (
+                    f"Independent review recorded as needs revision for {seq_id} because "
+                    f"{len(ctx.gate_report.blockers)} required check(s) and "
+                    f"{blocker_claim_n} claim-to-source mismatch(es) still need fixing."
+                )
+            else:
+                summary = (
+                    f"Independent review recorded as needs revision for {seq_id} because "
+                    f"{len(ctx.gate_report.blockers)} required check(s) still fail."
+                )
         else:
             summary = (
                 f"Independent review recorded as needs revision for {seq_id} "
@@ -250,6 +335,9 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             data={
                 "verdict": sealed.to_dict(),
                 "blocked_by_required_checks": blocked_override,
+                "two_line_check": two_line_check,
+                "claim_support_notes": formatted_claim_notes,
+                "examiner_briefing": examiner_briefing,
             },
         )
 

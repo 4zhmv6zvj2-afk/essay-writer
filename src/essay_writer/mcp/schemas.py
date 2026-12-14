@@ -27,13 +27,17 @@ _REVIEWER_INSTRUCTIONS: Final[str] = (
     "You are the physically isolated independent reviewer for Essay Writer. "
     "You have read-only access to the essay record and one tool: `essay_review`.\n\n"
     "1. Call `essay_review(action='inspect', essay_id=...)` to read the saved draft, "
-    "assignment contract, opened evidence, voice profile, and automated gate report.\n"
-    "2. Evaluate argument strength, evidence alignment, rubric coverage, and natural voice.\n"
+    "assignment contract, opened evidence excerpts (`claim_audit_items`), rubric checklist "
+    "(`rubric_audit_checklist`), voice profile, and automated gate report.\n"
+    "2. Check every cited non-quote sentence against its opened paper excerpt (`claim_support_notes`, "
+    "using `severity='blocker'` for any clear contradiction with the opened paper) and evaluate "
+    "argument strength, qualitative rubric gaps (weakest area and what to fix first), and natural voice.\n"
     "3. Call `essay_review(action='record_verdict', essay_id=..., passed=..., ...)` to "
-    "seal your verdict to the exact inspected draft. Required gate blockers automatically "
-    "prevent a PASS verdict.\n"
-    "4. Write concise, plain-English feedback for the student without internal jargon, "
-    "hashes, or stack traces.\n"
+    "seal your verdict to the exact inspected draft. Required gate blockers and blocker claim "
+    "mismatches automatically prevent a PASS verdict.\n"
+    "4. Write concise, plain-English qualitative feedback (`examiner_summary` in 2-4 sentences) "
+    "tied to the student's saved rubric criteria — NEVER emit marks out of 100, numeric scores, "
+    "or predicted grades, and never expose internal jargon, hashes, or stack traces.\n"
 )
 
 
@@ -427,9 +431,10 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "rubric_rows": {
                     "type": "array",
                     "description": (
-                        "Rubric criterion evaluations. Accepts standard rubric rows "
-                        "(criterion, weight_percent, top_band_description) and/or reviewer "
-                        "assessment fields (band, status, evidence, feedback)."
+                        "Qualitative rubric criterion evaluations (never numeric marks out of 100 "
+                        "or predicted grades). Accepts standard rubric rows (criterion, "
+                        "weight_percent, top_band_description) and/or qualitative fields "
+                        "(band, status, weakness, fix_first, section_refs, evidence, feedback)."
                     ),
                     "items": {
                         "type": "object",
@@ -442,12 +447,52 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                             "details": {"type": "string"},
                             "band": {"type": "string"},
                             "status": {"type": "string"},
+                            "weakness": {"type": "string"},
+                            "fix_first": {"type": "string"},
+                            "section_refs": {
+                                "type": ["string", "array"],
+                                "items": {"type": "string"},
+                            },
                             "evidence": {"type": "string"},
                             "feedback": {"type": "string"},
                         },
                         "required": ["criterion"],
                         "additionalProperties": True,
                     },
+                },
+                "claim_support_notes": {
+                    "type": "array",
+                    "description": (
+                        "Claim-to-source support findings comparing cited essay sentences against "
+                        "opened PDF excerpts. Blocker mismatches force passed=False."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "section_id": {"type": "string"},
+                            "sentence_id": {"type": ["string", "null"]},
+                            "source_id": {"type": "string"},
+                            "essay_claim": {"type": "string"},
+                            "source_says": {"type": "string"},
+                            "suggested_fix": {"type": "string"},
+                            "severity": {"type": "string", "enum": ["blocker", "advisory"]},
+                        },
+                        "required": ["section_id", "source_id", "essay_claim", "source_says"],
+                        "additionalProperties": True,
+                    },
+                },
+                "claim_support_findings": {
+                    "type": "array",
+                    "description": "Alias for claim_support_notes.",
+                    "items": {"type": "object", "additionalProperties": True},
+                },
+                "examiner_summary": {
+                    "type": "string",
+                    "description": (
+                        "Concise 2-4 sentence qualitative examiner briefing tied to the student's "
+                        "saved rubric criteria (weakest area and what to fix first). Never include "
+                        "marks out of 100, numeric scores, or predicted grades."
+                    ),
                 },
                 "craft_findings": {
                     "type": "array",
