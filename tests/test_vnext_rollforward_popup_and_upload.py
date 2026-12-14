@@ -1126,22 +1126,182 @@ def test_roll_forward_adversarial_security_symlinks_non_docx_db_path_conflicts_a
     assert res_tampered.structured_content is not None
     assert res_tampered.structured_content["error_code"] == "invalid-input"
     assert not sequence_dir(module, 3).exists()
+    assert not (workspace_root() / ".pending-rollforward" / f"{tx_toctou}.json").exists()
 
-    # Rogue db_path on confirm_action for staged roll-forward tx MUST refuse!
+    # Rogue db_path on confirm_action for a live staged roll-forward tx MUST refuse!
+    staged_live = _writer_ok(
+        "essay_project",
+        {"action": "clone", "module": module, "parent": v1_id, "stage_preview": True},
+    )
+    tx_live = str(staged_live["data"]["tx_id"])
     res_confirm_db = dispatch_writer_tool(
         "essay_draft",
         {
             "action": "confirm_action",
             "essay_id": v1_id,
-            "tx_id": tx_toctou,
+            "tx_id": tx_live,
             "db_path": archived_db,
         },
     )
     assert res_confirm_db.is_error is True
     assert res_confirm_db.structured_content is not None
     assert res_confirm_db.structured_content["error_code"] == "version-archived-readonly"
+    _writer_ok("essay_draft", {"action": "discard_action", "essay_id": v1_id, "tx_id": tx_live})
 
     # V1 stayed 100% byte-for-byte untouched through every adversarial test!
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_sync_confirm_action_cleans_up_dead_pending_files_and_refuses_symlink_pending_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synchronous confirm_action deletes dead .pending-rollforward files on every refusal/error
+    and refuses symlinked .pending-rollforward paths with symlink-refused and zero outside writes."""
+    module = "URB9507"
+    v1_id, v1_folder, v1_docx = _compile_v1_via_mcp(tmp_path, monkeypatch, module=module)
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+    pending_dir = workspace_root() / ".pending-rollforward"
+
+    def _assert_no_pending_files() -> None:
+        if pending_dir.exists() and not pending_dir.is_symlink():
+            assert list(pending_dir.iterdir()) == []
+        else:
+            assert not pending_dir.exists()
+
+    # 1. chat confirm_action with start_stage="5" refusal cleans up staged preview!
+    staged_s5 = _writer_ok(
+        "essay_project",
+        {"action": "clone", "module": module, "parent": v1_id, "stage_preview": True},
+    )
+    tx_s5 = str(staged_s5["data"]["tx_id"])
+    assert (pending_dir / f"{tx_s5}.json").is_file()
+    res_s5 = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v1_id, "tx_id": tx_s5, "start_stage": "5"},
+    )
+    assert res_s5.is_error is True
+    assert res_s5.structured_content is not None
+    assert res_s5.structured_content["error_code"] == "invalid-roll-forward-stage"
+    assert not (pending_dir / f"{tx_s5}.json").exists()
+    _assert_no_pending_files()
+    assert not sequence_dir(module, 2).exists()
+
+    # 2. chat confirm_action after .docx TOCTOU modification cleans up staged preview!
+    toctou_docx = _make_edited_docx(
+        v1_docx, tmp_path / "sync-toctou.docx", include_unverified=False
+    )
+    staged_toctou = _writer_ok(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(toctou_docx),
+            "rollForward": True,
+            "stage_preview": True,
+        },
+    )
+    tx_toctou = str(staged_toctou["data"]["tx_id"])
+    assert (pending_dir / f"{tx_toctou}.json").is_file()
+    _make_edited_docx(v1_docx, toctou_docx, include_unverified=True)
+    res_toctou = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v1_id, "tx_id": tx_toctou},
+    )
+    assert res_toctou.is_error is True
+    assert res_toctou.structured_content is not None
+    assert res_toctou.structured_content["error_code"] == "invalid-input"
+    assert not (pending_dir / f"{tx_toctou}.json").exists()
+    _assert_no_pending_files()
+    assert not sequence_dir(module, 2).exists()
+
+    # 3. chat confirm_action with a missing .docx cleans up staged preview!
+    vanishing_docx = _make_edited_docx(
+        v1_docx, tmp_path / "sync-missing.docx", include_unverified=False
+    )
+    staged_missing = _writer_ok(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(vanishing_docx),
+            "rollForward": True,
+            "stage_preview": True,
+        },
+    )
+    tx_missing = str(staged_missing["data"]["tx_id"])
+    assert (pending_dir / f"{tx_missing}.json").is_file()
+    vanishing_docx.unlink()
+    res_missing = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v1_id, "tx_id": tx_missing},
+    )
+    assert res_missing.is_error is True
+    assert res_missing.structured_content is not None
+    assert res_missing.structured_content["error_code"] == "not-found"
+    assert not (pending_dir / f"{tx_missing}.json").exists()
+    _assert_no_pending_files()
+    assert not sequence_dir(module, 2).exists()
+
+    # 4. chat confirm_action on archived-module reopen with empty/invalid .docx cleans up staged
+    #    preview, restores archived.json byte-for-byte, and leaves V1 byte-for-byte untouched!
+    _writer_ok("essay_project", {"action": "archive", "module": module})
+    marker = archived_path(module)
+    marker_bytes_before = marker.read_bytes()
+    empty_docx = tmp_path / "sync-reopen-empty.docx"
+    d_empty = Document()
+    d_empty.add_paragraph("Word count: 0")
+    d_empty.save(str(empty_docx))
+    staged_reopen = _writer_ok(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(empty_docx),
+            "rollForward": True,
+        },
+    )
+    assert staged_reopen["data"]["reopen_required"] is True
+    tx_reopen = str(staged_reopen["data"]["tx_id"])
+    assert (pending_dir / f"{tx_reopen}.json").is_file()
+    res_reopen_err = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v1_id, "tx_id": tx_reopen},
+    )
+    assert res_reopen_err.is_error is True
+    assert res_reopen_err.structured_content is not None
+    assert res_reopen_err.structured_content["error_code"] == "invalid-input"
+    assert not (pending_dir / f"{tx_reopen}.json").exists()
+    _assert_no_pending_files()
+    assert is_archived(module) is True
+    assert marker.read_bytes() == marker_bytes_before
+    assert not sequence_dir(module, 2).exists()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # Unarchive before symlink staging check.
+    _writer_ok("essay_project", {"action": "unarchive", "module": module})
+
+    # 5. Symlinked .pending-rollforward refuses with symlink-refused and writes zero files outside!
+    outside_dir = tmp_path / "outside-pending"
+    outside_dir.mkdir()
+    pending_dir.symlink_to(outside_dir)
+    res_sym_stage = dispatch_writer_tool(
+        "essay_project",
+        {"action": "clone", "module": module, "parent": v1_id, "stage_preview": True},
+    )
+    assert res_sym_stage.is_error is True
+    assert res_sym_stage.structured_content is not None
+    assert res_sym_stage.structured_content["error_code"] == "symlink-refused"
+    assert list(outside_dir.iterdir()) == []
+
+    # Also verify symlinked .pending-rollforward on confirm_action refuses with symlink-refused!
+    res_sym_confirm = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": v1_id, "tx_id": tx_s5},
+    )
+    assert res_sym_confirm.is_error is True
+    assert res_sym_confirm.structured_content is not None
+    assert res_sym_confirm.structured_content["error_code"] == "symlink-refused"
+    assert list(outside_dir.iterdir()) == []
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 
 

@@ -389,7 +389,7 @@ def stage_roll_forward_action(
     pending_dir = _roll_forward_pending_dir()
     target = pending_dir / f"{tx_id}.json"
     if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
-        raise OSError("Roll-forward preview folder cannot be or sit inside a symbolic link.")
+        raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
     refuse_repo_write(target)
     replace_text(
         target,
@@ -410,7 +410,7 @@ def load_roll_forward_action(tx_id: str) -> PendingAction | None:
     pending_dir = _roll_forward_pending_dir()
     target = pending_dir / f"{cleaned}.json"
     if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
-        return None
+        raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
     if not target.is_file():
         return None
     try:
@@ -495,8 +495,10 @@ def resolve_roll_forward_action[T](
         )
 
     unwrapped_payload = pending.to_dict()["payload"]
-    result = on_confirm(unwrapped_payload)
-    delete_roll_forward_action(cleaned_tx_id)
+    try:
+        result = on_confirm(unwrapped_payload)
+    finally:
+        delete_roll_forward_action(cleaned_tx_id)
     return ConfirmResolution(
         status="confirmed",
         tx_id=pending.tx_id,

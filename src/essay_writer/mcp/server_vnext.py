@@ -368,7 +368,8 @@ def _format_student_error(exc: BaseException) -> tuple[str, str, str]:
             msg = fallback_msg
         return "invalid-input", msg, _default_next_step_for_code("invalid-input")
     if isinstance(exc, OSError):
-        if "symlink" in str(exc).lower():
+        lower_err = str(exc).lower()
+        if "symlink" in lower_err or "symbolic link" in lower_err:
             return (
                 "symlink-refused",
                 "For safety, linked folders or shortcuts cannot be used here. Choose a regular folder instead.",
@@ -3327,6 +3328,7 @@ def _handle_draft(
                     try:
                         override_raw = parse_roll_forward_stage(raw_ovr)
                     except RollForwardStageError as exc:
+                        delete_roll_forward_action(tx_id_cand or "")
                         return _roll_forward_stage_refusal("essay_draft", action, seq_id, exc)
             ro_parent = SequenceStore.open_readonly(seq_id)
             parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
