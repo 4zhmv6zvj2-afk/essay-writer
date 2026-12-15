@@ -798,3 +798,374 @@ def test_camp_cite_convert_refuses_malicious_rels_target_without_cwe209_leak(
     assert sc["data"]["untrusted_notice"] == UNTRUSTED_FENCE
     dumped = json.dumps(res.model_dump(by_alias=True, exclude_none=False))
     assert attacker_sentinel not in dumped
+
+
+def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_retraction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import camp_cite
+    from camp_cite import SourceType
+    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+
+    _setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+
+    def _fake_lookup_json(url: str) -> dict[str, Any] | None:
+        if "api.crossref.org/works/10.1000%2Fbook1" in url:
+            return {
+                "message": {
+                    "DOI": "10.1000/book1",
+                    "type": "book",
+                    "title": ["Urban Economics"],
+                    "author": [{"family": "Clark", "given": "Elena"}],
+                    "publisher": "Academic Press",
+                    "publisher-location": "London",
+                    "edition-number": "2",
+                    "issued": {"date-parts": [[2020]]},
+                    "updated-by": [
+                        {
+                            "DOI": "10.1000/retraction-notice",
+                            "type": "retraction",
+                            "label": "Retraction",
+                        }
+                    ],
+                }
+            }
+        if "api.crossref.org/works/10.1000%2Farticle1" in url:
+            return {
+                "message": {
+                    "DOI": "10.1000/article1",
+                    "type": "journal-article",
+                    "title": ["Transit Ridership Dynamics"],
+                    "author": [
+                        {"family": "Patel", "given": "Maya"},
+                        {"family": "Chen", "given": "Li"},
+                    ],
+                    "container-title": ["Transport Policy"],
+                    "volume": "42",
+                    "issue": "3",
+                    "page": "101-118",
+                    "publisher": "Elsevier",
+                    "issued": {"date-parts": [[2023]]},
+                }
+            }
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "_lookup_json", _fake_lookup_json)
+
+    # 1. Direct resolver produces a complete SourceCard including authors, title, publisher, place, edition, retraction
+    direct_card = _EssayWriterMetadataResolver().resolve_doi("10.1000/book1")
+    assert direct_card is not None
+    assert direct_card.source_type == SourceType.BOOK
+    assert direct_card.title == "Urban Economics"
+    assert len(direct_card.authors) == 1
+    assert (direct_card.authors[0].family, direct_card.authors[0].given) == ("Clark", "Elena")
+    assert direct_card.publisher == "Academic Press"
+    assert direct_card.publisher_place == "London"
+    assert direct_card.edition == "2"
+    assert direct_card.published_date is not None and direct_card.published_date.year == 2020
+    assert direct_card.retracted is True
+    assert direct_card.retraction_doi == "10.1000/retraction-notice"
+
+    # 2. Bare-DOI generate() renders authors + year + title + DOI + publisher provenance + retraction warning
+    bare_res = camp_cite.generate(
+        ["10.1000/book1"],
+        style_id="apa7",
+        resolver=_EssayWriterMetadataResolver(),
+    )
+    assert bare_res.used_online_lookup is True
+    bare_text = bare_res.entries[0].text
+    assert "Clark, E." in bare_text
+    assert "(2020)" in bare_text
+    assert "Urban economics" in bare_text
+    assert "https://doi.org/10.1000/book1" in bare_text
+    assert bare_res.citations[0].field_provenance["authors"] == "crossref"
+    assert bare_res.citations[0].field_provenance["title"] == "crossref"
+    assert bare_res.citations[0].field_provenance["publisher"] == "crossref"
+    assert any("retracted" in w.casefold() for w in bare_res.warnings)
+    assert any("10.1000/retraction-notice" in item for item in bare_res.before_you_submit)
+
+    # 3. DOI dict generate() renders full book citation including publisher + retraction warning
+    dict_res = camp_cite.generate(
+        [{"doi": "10.1000/book1"}],
+        style_id="apa7",
+        resolver=_EssayWriterMetadataResolver(),
+    )
+    dict_text = dict_res.entries[0].text
+    assert "Clark, E." in dict_text
+    assert "Urban economics" in dict_text
+    assert "Academic Press" in dict_text
+    assert "https://doi.org/10.1000/book1" in dict_text
+    assert any("retracted" in w.casefold() for w in dict_res.warnings)
+
+    # 4. MCP tool generate() for bare journal-article DOI returns full citation via real Crossref pipeline
+    mcp_res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "allow_online_lookup": True,
+            "sources": ["10.1000/article1"],
+        },
+    )
+    sc = _assert_conforms(mcp_res)
+    assert sc["ok"] is True
+    assert sc["data"]["used_online_lookup"] is True
+    art_text = sc["data"]["entries"][0]["text"]
+    assert "Patel, M., & Chen, L." in art_text
+    assert "Transit ridership dynamics" in art_text
+    assert "Transport Policy" in art_text
+    assert "42" in art_text and "101" in art_text
+
+
+def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_openalex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+
+    # 1. Crossref title-based enrichment fills missing Harvard publisher_place during APA -> Harvard convert
+    def _crossref_book_json(url: str) -> dict[str, Any] | None:
+        if "api.crossref.org/works?" in url:
+            if "type%3Ajournal-article" in url or "type:journal-article" in url:
+                return {"message": {"items": []}}
+            return {
+                "message": {
+                    "items": [
+                        {
+                            "DOI": "10.1000/urban-econ",
+                            "type": "book",
+                            "title": ["Urban economics"],
+                            "author": [{"family": "Clark", "given": "Elena"}],
+                            "publisher": "Routledge",
+                            "publisher-location": "London",
+                            "issued": {"date-parts": [[2020]]},
+                        }
+                    ]
+                }
+            }
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "_lookup_json", _crossref_book_json)
+    res_cr = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "source_style": "apa7",
+            "target_style": "harvard_ctr",
+            "allow_online_lookup": True,
+            "body": "Urban theory is established (Clark, 2020).",
+            "references": "Clark, E. (2020). Urban economics. Routledge.",
+        },
+    )
+    sc_cr = _assert_conforms(res_cr)
+    assert sc_cr["ok"] is True
+    assert sc_cr["data"]["used_online_lookup"] is True
+    assert sc_cr["data"]["fields_enriched_online"] >= 1
+    assert "London: Routledge" in sc_cr["data"]["converted_text"]
+
+    # 2. OpenAlex fallback when Crossref misses: title-based convert enrichment + retraction flag
+    def _openalex_fallback_json(url: str) -> dict[str, Any] | None:
+        if "api.crossref.org" in url:
+            return {"message": {"items": []}}
+        if "api.openalex.org/works?" in url:
+            return {
+                "results": [
+                    {
+                        "title": "Coastal adaptation metrics",
+                        "publication_year": 2021,
+                        "doi": "https://doi.org/10.1000/oa-coastal",
+                        "type_crossref": "journal-article",
+                        "is_retracted": True,
+                        "authorships": [{"author": {"display_name": "Rohan Patel"}}],
+                        "biblio": {
+                            "volume": "18",
+                            "issue": "2",
+                            "first_page": "44",
+                            "last_page": "59",
+                        },
+                        "primary_location": {
+                            "source": {
+                                "display_name": "Climate Policy",
+                                "host_organization_name": "Taylor & Francis",
+                            },
+                            "landing_page_url": "https://example.org/oa-coastal",
+                        },
+                    }
+                ]
+            }
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "_lookup_json", _openalex_fallback_json)
+    res_oa = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "source_style": "harvard_ctr",
+            "target_style": "apa7",
+            "allow_online_lookup": True,
+            "body": "Adaptation matters (Patel, 2021).",
+            "references": "Patel, R. (2021) 'Coastal adaptation metrics', Climate Policy.",
+        },
+    )
+    sc_oa = _assert_conforms(res_oa)
+    assert sc_oa["ok"] is True
+    assert sc_oa["data"]["used_online_lookup"] is True
+    assert sc_oa["data"]["fields_enriched_online"] >= 1
+    assert "10.1000/oa-coastal" in sc_oa["data"]["converted_text"]
+
+    # OpenAlex generate() via title lookup surfaces authors, title, year, and retraction warning
+    res_oa_gen = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "allow_online_lookup": True,
+            "sources": ["Coastal adaptation metrics"],
+        },
+    )
+    sc_oa_gen = _assert_conforms(res_oa_gen)
+    assert sc_oa_gen["ok"] is True
+    oa_ref = sc_oa_gen["data"]["entries"][0]["text"]
+    assert "Patel, R." in oa_ref
+    assert "(2021)" in oa_ref
+    assert "Coastal adaptation metrics" in oa_ref
+    assert any("retracted" in w.casefold() for w in sc_oa_gen["data"]["warnings"])
+
+
+def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import camp_cite
+    from camp_cite import CheckIssue, SourceCard, TextDraftInput
+    from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
+    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # 1. Adapter truthy/falsy matrix for retracted
+    for truthy in (True, "true", "TRUE", " True "):
+        card = source_mapping_to_card(
+            {
+                "title": "Study A",
+                "authors": ["Smith, Ada"],
+                "year": "2021",
+                "retracted": truthy,
+                "retraction_doi": "10.1000/ret-1",
+            }
+        )
+        assert card.retracted is True, repr(truthy)
+        assert card.retraction_doi == "10.1000/ret-1"
+
+    for falsy in (False, "false", "FALSE", "", "  ", None):
+        card = source_mapping_to_card(
+            {"title": "Study B", "authors": ["Smith, Ada"], "year": "2021", "retracted": falsy}
+        )
+        assert card.retracted is False, repr(falsy)
+
+    # 2. Through _EssayWriterMetadataResolver -> generate() and check() for both bool True and str "true"
+    for flag_val in (True, "true"):
+        monkeypatch.setattr(
+            resolvers_mod,
+            "crossref_doi_lookup",
+            lambda _doi, _flag=flag_val: {
+                "title": "Retracted Trial",
+                "authors": ["Jones, Ben"],
+                "published_date": "2020",
+                "container": "Medical Journal",
+                "volume": "10",
+                "pages": "1-9",
+                "doi": "10.1000/ret-trial",
+                "source_type": "journal-article",
+                "retracted": _flag,
+                "retraction_doi": "10.1000/ret-notice",
+            },
+        )
+        resolver = _EssayWriterMetadataResolver()
+        gen = camp_cite.generate(["10.1000/ret-trial"], style_id="apa7", resolver=resolver)
+        assert any("retracted" in w.casefold() for w in gen.warnings), repr(flag_val)
+        assert any("10.1000/ret-notice" in item for item in gen.before_you_submit), repr(flag_val)
+
+        resolved_card = _EssayWriterMetadataResolver().resolve_doi("10.1000/ret-trial")
+        assert resolved_card is not None
+        assert resolved_card.retracted is True
+
+        class _RetractionCheckingVerifier:
+            def __init__(self) -> None:
+                self.seen_cards: list[SourceCard] = []
+
+            def verify_citation(
+                self, card: SourceCard, *, locator: Any = None, quote: str = ""
+            ) -> tuple[CheckIssue, ...]:
+                del locator, quote
+                self.seen_cards.append(card)
+                if card.retracted:
+                    return (
+                        CheckIssue(
+                            code="retracted-source",
+                            severity="warning",
+                            message=f"Retracted source cited ({card.retraction_doi}).",
+                            source_id=card.source_id,
+                        ),
+                    )
+                return ()
+
+        verifier = _RetractionCheckingVerifier()
+        report = camp_cite.check(
+            TextDraftInput(
+                body="Evidence was reported (Jones, 2020).",
+                references="Jones, B. (2020). Retracted trial. Medical Journal, 10, 1-9.",
+            ),
+            style_id="apa7",
+            sources=[resolved_card],
+            source_verifier=verifier,
+        )
+        assert verifier.seen_cards and verifier.seen_cards[0].retracted is True
+        assert any(i.code == "retracted-source" for i in report.issues)
+
+
+def test_camp_cite_refuses_invalid_sources_item_types(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.mcp.tool_camp_cite import handle_camp_cite
+
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Direct handle_camp_cite calls must return a structured validation refusal, never raise TypeError/ValueError
+    for bad_sources in ([123], [None], [True], [""], [{"title": "Valid", "year": "2023"}, 456]):
+        direct_res = handle_camp_cite(
+            {"action": "generate", "style_id": "apa7", "sources": bad_sources}
+        )
+        assert direct_res.is_error is True, bad_sources
+        sc_direct = _assert_conforms(direct_res)
+        assert sc_direct["ok"] is False
+        assert sc_direct["error_code"] == "invalid-input"
+
+        dispatched_res = dispatch_writer_tool(
+            "camp_cite",
+            {"action": "generate", "style_id": "apa7", "sources": bad_sources},
+        )
+        assert dispatched_res.is_error is True, bad_sources
+        sc_disp = _assert_conforms(dispatched_res)
+        assert sc_disp["ok"] is False
+        assert sc_disp["error_code"] == "invalid-input"
+
+    # Sibling path: action="check" also validates optional sources cleanly
+    for bad_check_sources in ([123], "not-a-list"):
+        check_res = handle_camp_cite(
+            {
+                "action": "check",
+                "style_id": "apa7",
+                "body": "Claim (Smith, 2020).",
+                "sources": bad_check_sources,
+            }
+        )
+        assert check_res.is_error is True, bad_check_sources
+        sc_check = _assert_conforms(check_res)
+        assert sc_check["ok"] is False
+        assert sc_check["error_code"] == "invalid-input"

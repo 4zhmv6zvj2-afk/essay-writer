@@ -247,6 +247,7 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     if isinstance(doi, str) and doi.strip():
         record["doi"] = doi.strip()
     for key, field in (
+        ("title", "title"),
         ("container-title", "container"),
         ("short-container-title", "container_title_short"),
         ("subtitle", "subtitle"),
@@ -255,10 +256,14 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
         ("page", "pages"),
         ("publisher", "publisher"),
         ("publisher-location", "place"),
+        ("edition-number", "edition"),
+        ("edition", "edition"),
         ("ISBN", "isbn"),
         ("ISSN", "issn"),
         ("type", "source_type"),
     ):
+        if field in record:
+            continue
         value = message.get(key)
         if isinstance(value, list) and value and isinstance(value[0], str) and value[0].strip():
             record[field] = value[0].strip()
@@ -270,6 +275,9 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     pub_date = _crossref_published_date(message)
     if pub_date:
         record["published_date"] = pub_date
+    authors = _crossref_people_list(message.get("author"))
+    if authors:
+        record["authors"] = authors
     editors = _crossref_people_list(message.get("editor"))
     if editors:
         record["editors"] = editors
@@ -531,17 +539,51 @@ def _openalex_has_author(work: dict[str, Any], wanted: str) -> bool:
     return False
 
 
+def _openalex_authors_list(work: Mapping[str, Any]) -> list[str]:
+    authorships = work.get("authorships")
+    if not isinstance(authorships, list):
+        return []
+    out: list[str] = []
+    for item in authorships:
+        if not isinstance(item, Mapping):
+            continue
+        author = item.get("author")
+        name = ""
+        if isinstance(author, Mapping):
+            raw = author.get("display_name")
+            if isinstance(raw, str) and raw.strip():
+                name = raw.strip()
+        elif isinstance(author, str) and author.strip():
+            name = author.strip()
+        if not name:
+            raw_name = item.get("raw_author_name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                name = raw_name.strip()
+        if name:
+            out.append(name)
+    return out
+
+
 def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
     doi = canonical_doi(work.get("doi"))
     if doi:
         record["doi"] = doi
+    title = work.get("title") or work.get("display_name")
+    if isinstance(title, str) and title.strip():
+        record["title"] = title.strip()
+    authors = _openalex_authors_list(work)
+    if authors:
+        record["authors"] = authors
     raw_type = work.get("type_crossref") or work.get("type")
     if isinstance(raw_type, str) and raw_type.strip():
         record["source_type"] = raw_type.strip()
     pub_date = work.get("publication_date")
     if isinstance(pub_date, str) and pub_date.strip():
         record["published_date"] = pub_date.strip()
+    pub_year = _year_int(work.get("publication_year"))
+    if pub_year is not None and 1000 <= pub_year <= 2100:
+        record["year"] = str(pub_year)
     biblio = work.get("biblio")
     if isinstance(biblio, dict):
         vol = biblio.get("volume")

@@ -58,7 +58,7 @@ The harness is stdlib-only on the outer path. It downloads the wheel, the
 sdist, and `SHA256SUMS` for that tag, checks each named file against
 `SHA256SUMS`, installs the wheel into a clean venv, installs the sdist into a
 second clean venv, and in each venv runs `essay-writer --health` plus a probe
-exercising the installed 7-tool writer and isolated reviewer servers,
+exercising the installed 8-tool MCP surface (7 writer tools + 1 isolated reviewer server),
 `sequence.db` round-trips, deterministic Word compilation, atomic crash safety,
 and privacy-scrubbed support bundle export (`support.zip`).
 

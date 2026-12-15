@@ -70,8 +70,7 @@ class _EssayWriterMetadataResolver:
             record = resolvers.doi_org_lookup(cleaned)
         if not isinstance(record, Mapping) or not record:
             return None
-        card = source_mapping_to_card(record, source_id="resolved")
-        return _tag_resolved_provenance(card, source_tag)
+        return _record_to_resolved_card(record, source_tag)
 
     def resolve_query(
         self,
@@ -101,8 +100,20 @@ class _EssayWriterMetadataResolver:
             source_tag = FieldProvenance.OPENALEX
         if not isinstance(record, Mapping) or not record:
             return ()
-        card = source_mapping_to_card(record, source_id="resolved")
-        return (_tag_resolved_provenance(card, source_tag),)
+        return (_record_to_resolved_card(record, source_tag),)
+
+
+def _record_to_resolved_card(record: Mapping[str, Any], prov_tag: FieldProvenance) -> SourceCard:
+    card = source_mapping_to_card(record, source_id="resolved")
+    has_date = any(
+        isinstance(record.get(k), (str, int))
+        and not isinstance(record.get(k), bool)
+        and str(record.get(k)).strip()
+        for k in ("published_date", "year", "date")
+    )
+    if not has_date:
+        card = replace(card, published_date=None)
+    return _tag_resolved_provenance(card, prov_tag)
 
 
 def _tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance) -> SourceCard:
@@ -110,20 +121,58 @@ def _tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance) -> Sou
     for key, present in (
         ("authors", bool(card.authors)),
         ("editors", bool(card.editors)),
+        ("translators", bool(card.translators)),
         ("published_date", card.published_date is not None),
         ("title", bool(card.title.strip())),
+        ("subtitle", bool(card.subtitle.strip())),
         ("container_title", bool(card.container_title.strip())),
+        ("container_title_short", bool(card.container_title_short.strip())),
         ("volume", bool(card.volume.strip())),
         ("issue", bool(card.issue.strip())),
         ("pages", bool(card.pages.strip())),
+        ("article_number", bool(card.article_number.strip())),
+        ("edition", bool(card.edition.strip())),
         ("publisher", bool(card.publisher.strip())),
         ("publisher_place", bool(card.publisher_place.strip())),
+        ("institution", bool(card.institution.strip())),
         ("doi", bool(card.doi.strip())),
         ("url", bool(card.url.strip())),
     ):
         if present and key not in prov:
             prov[key] = prov_tag
     return replace(card, field_provenance=prov)
+
+
+def _validate_sources_arg(
+    raw_sources: object,
+    *,
+    required: bool,
+) -> tuple[list[Any], str | None]:
+    if raw_sources is None and not required:
+        return [], None
+    if not isinstance(raw_sources, list):
+        if required:
+            return [], "Please provide a non-empty 'sources' list to generate references."
+        return (
+            [],
+            "The 'sources' argument must be a list of bibliographic source objects or strings.",
+        )
+    if required and not raw_sources:
+        return [], "Please provide a non-empty 'sources' list to generate references."
+    if len(raw_sources) > MAX_CAMP_CITE_SOURCES:
+        verb = "processed" if required else "supplied"
+        return [], f"At most {MAX_CAMP_CITE_SOURCES} sources can be {verb} in a single call."
+    for idx, item in enumerate(raw_sources):
+        if isinstance(item, str):
+            if not item.strip():
+                return [], f"Source entry #{idx + 1} cannot be empty."
+        elif not isinstance(item, (Mapping, SourceCard)):
+            return (
+                [],
+                f"Source entry #{idx + 1} must be a non-empty string (DOI, URL, or title) "
+                "or a bibliographic source object.",
+            )
+    return raw_sources, None
 
 
 def _reject_unsafe_raw_path(raw: str, *, label: str) -> Path:
@@ -386,12 +435,14 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
 
     if action == "generate":
         style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
-        raw_sources = args.get("sources")
-        if not isinstance(raw_sources, list) or not raw_sources:
-            raise ValueError("Please provide a non-empty 'sources' list to generate references.")
-        if len(raw_sources) > MAX_CAMP_CITE_SOURCES:
-            raise ValueError(
-                f"At most {MAX_CAMP_CITE_SOURCES} sources can be processed in a single call."
+        raw_sources, sources_err = _validate_sources_arg(args.get("sources"), required=True)
+        if sources_err is not None:
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=sources_err,
             )
         allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
         overwrite = coerce_bool(args.get("overwrite"), default=False)
@@ -461,12 +512,15 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
                 "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to check."
             )
 
-        raw_sources = args.get("sources")
-        if isinstance(raw_sources, list) and len(raw_sources) > MAX_CAMP_CITE_SOURCES:
-            raise ValueError(
-                f"At most {MAX_CAMP_CITE_SOURCES} sources can be supplied in a single call."
+        sources_seq, sources_err = _validate_sources_arg(args.get("sources"), required=False)
+        if sources_err is not None:
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=sources_err,
             )
-        sources_seq = raw_sources if isinstance(raw_sources, list) else ()
         try:
             report = camp_cite.check(
                 target,

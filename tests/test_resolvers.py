@@ -417,3 +417,72 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", _raise_http)
     assert resolvers._lookup_json("https://example.org/bad2") is None
+
+
+def test_crossref_and_openalex_records_include_title_and_authors_without_overwriting_gathered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    cr_msg = {
+        "DOI": "10.1000/cr-1",
+        "type": "book",
+        "title": ["Urban Economics"],
+        "author": [{"family": "Clark", "given": "Elena"}, {"name": "World Bank"}],
+        "publisher": "Academic Press",
+        "publisher-location": "London",
+        "edition-number": "3",
+        "issued": {"date-parts": [[2020]]},
+    }
+    cr_rec = resolvers._record_from_crossref_message(cr_msg)
+    assert cr_rec["title"] == "Urban Economics"
+    assert cr_rec["authors"] == ["Clark, Elena", "World Bank"]
+    assert cr_rec["edition"] == "3"
+    assert cr_rec["publisher"] == "Academic Press"
+    assert cr_rec["place"] == "London"
+    assert cr_rec["source_type"] == "book"
+
+    oa_work = {
+        "title": "Deep Learning in Practice",
+        "publication_year": 2022,
+        "doi": "https://doi.org/10.1000/oa-1",
+        "authorships": [
+            {"author": {"display_name": "Ada Lovelace"}},
+            {"raw_author_name": "Grace Hopper"},
+        ],
+    }
+    oa_rec = resolvers._record_from_openalex_work(oa_work)
+    assert oa_rec["title"] == "Deep Learning in Practice"
+    assert oa_rec["authors"] == ["Ada Lovelace", "Grace Hopper"]
+    assert oa_rec["year"] == "2022"
+    assert oa_rec["doi"] == "10.1000/oa-1"
+
+    # Sparse records never invent missing title/authors/year/edition
+    assert "title" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "authors" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "edition" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "title" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "authors" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "year" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+
+    # apply_lookup_fields still never injects title/authors/year onto Essay Writer gathered sources
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda url: {"message": cr_msg} if "api.crossref.org/works/10.1000" in url else None,
+    )
+    gathered = {
+        "id": "src-1",
+        "locator": "uploads/MOD1/paper.pdf",
+        "doi": "10.1000/cr-1",
+    }
+    updated, _calls, _prov = resolvers.apply_lookup_fields(
+        gathered, "Paper text with 10.1000/cr-1."
+    )
+    assert updated["publisher"] == "Academic Press"
+    assert "title" not in updated
+    assert "authors" not in updated
+    assert "year" not in updated
