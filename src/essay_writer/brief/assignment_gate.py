@@ -167,13 +167,17 @@ BAND_RANGE = re.compile(r"(\d{1,3})\s*%?\s*[-–]\s*(\d{1,3})\s*%?")
 _NUMERIC_BAND = re.compile(
     r"(?<!\d)(?P<label>\d{1,3}\s*%?\s*\+|\d{1,3}\s*%?\s*[-–]\s*\d{1,3}\s*%?)(?!\d)"
 )
-_NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s+(?P<score>100|[1-9]?\d))\b")
+_NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s++(?P<score>100|[1-9]?\d))\b")
 _TABLE_UK_BAND = re.compile(
-    r"(?i)(?:\||\t| {2,})\s*(?P<label>first class|first|1st|2:1|2:2|3rd|pass|fail)\b"
+    r"(?i)(?:\||(?<![ \t])(?:[ \t]*+\t| {2,}+))[ \t]*+"
+    r"(?P<label>first\s++class|first|1st|2:1|2:2|3rd|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])"
 )
 _BAND_LINE = re.compile(
-    r"(?im)^(?P<label>high distinction|distinction|excellent|outstanding|"
-    r"first class|first|merit|credit|pass|fail)\b[^\n]{0,80}"
+    r"(?im)^(?:"
+    r"(?P<label>high distinction|distinction|excellent|outstanding|"
+    r"first class|merit|credit)\b"
+    r"|(?P<prose_band>first|pass|fail)\b(?=[ \t]*+$|[ \t]*+[:|(–—\-/]| {2,}|\t|[ \t]++\d)"
+    r")[^\n]{0,80}"
 )
 BAND_RANK = {
     "high distinction": 100,
@@ -236,27 +240,27 @@ _TASK_OPEN = re.compile(
     r"summarise|summarize)\b"
 )
 _CUE_SKIP_HEAD = re.compile(
-    r"(?i)^(?:#{1,6}\s+)?"
-    r"(?:(?:assessment|module|submission|coursework|student|general)\s+)?"
-    r"(?:faqs?|frequently\s+asked\s+questions?|common\s+questions?|"
-    r"marking\s+criteria(?:\s*/\s*feedback\s+form)?|"
-    r"assessment\s+criteria|grading\s+criteria|grade\s+descriptors|"
-    r"marking\s+table|feedback\s+form|marking\s+rubric)\s*:?\s*$"
+    r"(?i)^(?:#{1,6}\s++)?"
+    r"(?:(?:assessment|module|submission|coursework|student|general)\s++)?"
+    r"(?:faqs?|frequently\s++asked\s++questions?|common\s++questions?|"
+    r"marking\s++criteria(?:\s*+/\s*+feedback\s++form)?|"
+    r"assessment\s++criteria|grading\s++criteria|grade\s++descriptors|"
+    r"marking\s++table|feedback\s++form|marking\s++rubric)\s*+(?::\s*+)?$"
 )
 _FAQ_QUESTION = re.compile(
     r"(?i)^(?:"
-    r"what\s+(?:happens\s+)?if\s+(?:i|my|we)\b"
-    r"|(?:how|where|when|who|can|may|do|does|will|should)\s+"
-    r"(?:do\s+|should\s+|can\s+|must\s+|will\s+)?(?:i|we|students?)\s+"
-    r"(?:submit|upload|hand\s+in|request|apply|contact|email|check|access|find|"
-    r"format|reference|cite|use\s+turnitin|get\s+(?:feedback|an?\s+extension))\b"
+    r"what\s++(?:happens\s++)?if\s++(?:i|my|we)\b"
+    r"|(?:how|where|when|who|can|may|do|does|will|should)\s++"
+    r"(?:do\s++|should\s++|can\s++|must\s++|will\s++)?(?:i|we|students?)\s++"
+    r"(?:submit|upload|hand\s++in|request|apply|contact|email|check|access|find|"
+    r"format|reference|cite|use\s++turnitin|get\s++(?:feedback|an?\s++extension))\b"
     r"|(?:what|how|when|where|who|can|do|does|is|are|will|should)\b[^?]{0,160}\b"
-    r"(?:turnitin|moodle|blackboard|canvas|mitigating\s+circumstances|"
-    r"extenuating\s+circumstances|late\s+submission|late\s+penalty|"
-    r"word\s+(?:count|limit)|submission\s+(?:date|deadline|portal|link)|"
-    r"anonymous\s+marking|re-?sit|reassessment|more\s+than\s+one\s+piece\s+of\s+assessment|"
-    r"my\s+(?:module|grade|marks?|feedback|extension|assessment|submission)|"
-    r"academic\s+misconduct|plagiarism)\b"
+    r"(?:turnitin|moodle|blackboard|canvas|mitigating\s++circumstances|"
+    r"extenuating\s++circumstances|late\s++submission|late\s++penalty|"
+    r"word\s++(?:count|limit)|submission\s++(?:date|deadline|portal|link)|"
+    r"anonymous\s++marking|re-?sit|reassessment|more\s++than\s++one\s++piece\s++of\s++assessment|"
+    r"my\s++(?:module|grade|marks?|feedback|extension|assessment|submission)|"
+    r"academic\s++misconduct|plagiarism)\b"
     r")"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
@@ -1308,7 +1312,8 @@ def _highest_band(text: str) -> str | None:
     best_label: str | None = None
     best_score = -1.0
     for match in _BAND_LINE.finditer(text):
-        label = re.sub(r"\s+", " ", match.group("label")).strip()
+        raw_label = match.group("label") or match.group("prose_band") or ""
+        label = re.sub(r"\s+", " ", raw_label).strip()
         window = text[match.start() : match.end() + 40]
         numbers = BAND_RANGE.search(window)
         if numbers:

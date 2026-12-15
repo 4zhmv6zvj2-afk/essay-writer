@@ -18,10 +18,11 @@ _OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(
 _BRIEF_READ_ORDER = ("brief.md", "brief.txt", "brief.docx", "brief.pdf")
 
 _TABLE_HEADING = re.compile(
-    r"(?i)^#{0,3}\s*"
-    r"(?:(?:[^.;!?\n–—\-:|]{1,64}[–—\-:|]\s*)?(?:generic\s+|undergraduate\s+|postgraduate\s+|module\s+)?)?"
-    r"(?:marking criteria(?:\s*/\s*feedback form)?|"
-    r"assessment criteria|grade descriptors|marking table|feedback form)\b"
+    r"(?i)^#{0,3}\s*+"
+    r"(?:[^.;!?\n–—\-:|]{1,64}[–—\-:|]\s*+)?"
+    r"(?:(?:generic|undergraduate|postgraduate|module)\s++)?"
+    r"(?:marking\s++criteria(?:\s*+/\s*+feedback\s++form)?|"
+    r"assessment\s++criteria|grade\s++descriptors|marking\s++table|feedback\s++form)\b"
 )
 _KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?|rubric)\b")
 _FORM_FIELD = re.compile(
@@ -29,11 +30,12 @@ _FORM_FIELD = re.compile(
     r"areas for improvement|marker(?:'s|s)? comments)\b"
 )
 _HAS_BAND = re.compile(
-    r"(?im)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3}|"
-    r"\b(?:high distinction|distinction|merit|credit|"
-    r"first\s+class|1st(?:\s+class)?|upper\s+second|lower\s+second|2:1|2:2|3rd(?:\s+class)?|"
-    r"(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b|"
-    r"(?:^|\||\t| {2,})\s*(?:first|pass|fail)\b)"
+    r"(?im)(?:\d{1,3}\s*+\+|\d{1,3}\s*+[-–]\s*+\d{1,3}|"
+    r"\b(?:high\s++distinction|distinction|merit|credit|"
+    r"first\s++class|1st(?:\s++class)?|upper\s++second|lower\s++second|2:1|2:2|3rd(?:\s++class)?|"
+    r"(?:upper|middle|mid|lower)\s++(?:100|[1-9]?\d))\b|"
+    r"(?:\||(?<![ \t])(?:[ \t]*+\t| {2,}+))[ \t]*+(?:first|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])|"
+    r"^[ \t]*+(?:first|pass|fail)\b(?=[ \t]*+$|[ \t]*+[:|(–—\-/]| {2,}|\t|[ \t]++\d))"
 )
 _RUBRIC_LEAD = re.compile(
     r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
@@ -47,9 +49,9 @@ _NAMED_BAND_TOKEN = re.compile(
 )
 _TABULAR_SEP = re.compile(r"\||\t| {2,}")
 _RUBRIC_STOP_LABEL = re.compile(
-    r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
-    r"question|assessment\s+task|assignment\s+task|task\s+description|task|prompt|"
-    r"assignment\s+ask|ask)\s*:?\s*$"
+    r"(?i)^#{0,3}\s*+(?:assignment\s++question|essay\s++question|report\s++question|"
+    r"question|assessment\s++task|assignment\s++task|task\s++description|task|prompt|"
+    r"assignment\s++ask|ask)\s*+(?::\s*+)?$"
 )
 PERCENT_RE = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 

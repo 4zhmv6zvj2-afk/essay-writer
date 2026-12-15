@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 from helpers import make_standard_pdf, open_sequence
 
 from essay_writer.brief.assignment_gate import (
+    _highest_band,
     _question_of,
     mark_scheme_text,
     read_assignment,
@@ -132,6 +134,21 @@ class TestStrictMaximumWordLimits:
                 2200,
             ),
             ("Word count: 2,000 words (maximum of 10 references).", 1800, 2200),
+            (
+                "Word count: 2,000 words. The abstract has a strict maximum of 150 words.",
+                1800,
+                2200,
+            ),
+            (
+                "Word count: 2,000 words. Strict maximum of 12 sources.",
+                1800,
+                2200,
+            ),
+            (
+                "Word count: 2,000 words. There is no leeway for late submission.",
+                1800,
+                2200,
+            ),
         ],
     )
     def test_standard_word_limits_keep_normal_band(
@@ -140,6 +157,8 @@ class TestStrictMaximumWordLimits:
         band = word_band_from_brief_text(text)
         assert band["min"] == expected_min
         assert band["max"] == expected_max
+        if "to" not in text:
+            assert band["tolerance"] == 0.1
 
 
 class TestQuestionExtractionAndFaqGuards:
@@ -332,6 +351,40 @@ class TestUkNotchedMarkingCriteria:
         assert record["mark_scheme"] is False
         assert record["highest_band"] is None
 
+    @pytest.mark.parametrize(
+        ("module", "prose_line"),
+        [
+            (
+                "UKM2003",
+                "First, students should read the reading list and plan their argument.",
+            ),
+            (
+                "UKM2004",
+                "Pass the draft to your tutor for formative feedback before Friday.",
+            ),
+            (
+                "UKM2005",
+                "Fail to submit on time and a late penalty will apply.",
+            ),
+        ],
+    )
+    def test_line_start_prose_first_pass_fail_is_not_a_mark_scheme(
+        self, workspace: Path, module: str, prose_line: str
+    ) -> None:
+        brief = (
+            f"Module code: {module}\n"
+            "Genre: essay\n"
+            "Assessment Task: Critically assess urban air quality regulations.\n\n"
+            "Assessment Criteria\n"
+            f"{prose_line}\n"
+        )
+        assert marking_table_span(brief) == ""
+        assert _highest_band(f"Assessment Criteria\n{prose_line}\n") is None
+        seq = _plant_md(module, brief)
+        record = read_assignment(seq)
+        assert record["mark_scheme"] is False
+        assert record["highest_band"] is None
+
 
 class TestPdfBriefAndMarkSchemeDiscovery:
     def test_brief_pdf_and_scheme_pdfs_registered_in_paths(self) -> None:
@@ -439,3 +492,29 @@ class TestPdfBriefAndMarkSchemeDiscovery:
         record = read_assignment(seq)
         assert record["mark_scheme"] is True
         assert record["highest_band"] == "Upper 95"
+
+
+class TestBriefRegexRedosSafety:
+    def test_adversarial_inputs_complete_in_linear_time(self) -> None:
+        spaces_payload = "a" + (" " * 10000) + "x"
+        leeway_payload = "Word count: 2,000 words.\n+/-" + (" " * 10000) + "x"
+        faqs_payload = "faqs" + (" " * 10000) + "x"
+        task_payload = "Assessment Criteria\ntask" + (" " * 10000) + "x\n70+\n"
+        exclude_payload = "exclude" * 2000
+
+        cases = [
+            ("highest_band_spaces", lambda: _highest_band(spaces_payload)),
+            (
+                "marking_table_spaces",
+                lambda: marking_table_span(f"Assessment Criteria\n{spaces_payload}\n"),
+            ),
+            ("strict_max_spaces", lambda: word_band_from_brief_text(leeway_payload)),
+            ("cue_skip_head_spaces", lambda: _question_of(faqs_payload)),
+            ("rubric_stop_spaces", lambda: marking_table_span(task_payload)),
+            ("citations_exclude_repeat", lambda: citations_excluded_from_text(exclude_payload)),
+        ]
+        for label, fn in cases:
+            start = time.perf_counter()
+            fn()
+            elapsed = time.perf_counter() - start
+            assert elapsed < 0.2, f"{label} took {elapsed:.3f}s (expected < 0.2s)"

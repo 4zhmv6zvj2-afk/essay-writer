@@ -24,41 +24,46 @@ _SECTION_NEAR = re.compile(
 )
 _CITATIONS_COUNT = re.compile(
     r"(?i)(?:"
-    r"\bin-text\s+citations?\s+(?:counts?|(?:(?:are|is)\s+)?(?:included|counted))\b"
-    r"|(?<!\bnot\s)\binclud(?:e|es|ing)\s+(?:all\s+)?in-text\s+citations?\b"
-    r"|\bcitations?\s+(?:(?:are|is)\s+(?:included|counted)|counts?)\s+(?:in|towards?)\s+(?:the\s+)?word\s+(?:count|limit)\b"
+    r"\bin-text\s++citations?\s++(?:counts?|(?:(?:are|is)\s++)?(?:included|counted))\b"
+    r"|(?<!\bnot\s)\binclud(?:e|es|ed|ing)\s++(?:all\s++)?in-text\s++citations?\b"
+    r"|\bcitations?\s++(?:(?:are|is)\s++(?:included|counted)|counts?)\s++(?:in|towards?)\s++(?:the\s++)?word\s++(?:count|limit)\b"
     r")"
 )
 _CITATIONS_EXCLUDE = re.compile(
-    r"(?i)(?:(?<!\bnot\s)exclud\w+|(?:do\s+)?not\s+count|not\s+includ\w+)[^.;!?\n]{0,48}\bin-text\s+citations?\b"
-    r"|\bin-text\s+citations?\b[^.;!?\n]{0,48}(?:(?<!\bnot\s)exclud\w+|(?:do\s+)?not\s+count|not\s+includ\w+)"
+    r"(?i)(?:(?<!\bnot\s)\bexclud(?:e|es|ed|ing)\b|\b(?:do\s++)?not\s++count\b|\bnot\s++includ(?:e|es|ed|ing)\b)"
+    r"[^.;!?\n]{0,48}\bin-text\s++citations?\b"
+    r"|\bin-text\s++citations?\b[^.;!?\n]{0,48}"
+    r"(?:(?<!\bnot\s)\bexclud(?:e|es|ed|ing)\b|\b(?:do\s++)?not\s++count\b|\bnot\s++includ(?:e|es|ed|ing)\b)"
 )
 _STRICT_MAX_GLOBAL = re.compile(
     r"(?i)(?:"
-    r"\b(?:strict|hard|absolute)\s+(?:maximum|max|upper\s+limit|word\s+limit|word\s+count|limit|cap)\b"
-    r"|(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*10\s*%\s*"
-    r"(?:(?:leeway|allowance|tolerance|margin|buffer|overrun|rule|policy)\s+)?"
-    r"(?:does\s+not|do\s+not|will\s+not|shall\s+not|cannot|doesn['’]t|won['’]t)\s+apply\b"
-    r"|\b10\s*%\s*(?:leeway|allowance|tolerance|margin|buffer|overrun)\s+"
-    r"(?:does\s+not|do\s+not|will\s+not|shall\s+not|cannot|doesn['’]t|won['’]t)\s+apply\b"
-    r"|\b(?:no|without(?:\s+any|\s+a)?)\s+(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*10\s*%"
-    r"|\b(?:no|without(?:\s+any|\s+a)?)\s+(?:(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*)?10\s*%\s*"
+    r"\b(?:strict|hard|absolute)\s++(?:(?:maximum|max|upper)\s++)?word\s++(?:limit|count|length)\b"
+    r"|\bword\s++(?:limit|count|length)\s++is\s++(?:an?\s++)?"
+    r"(?:strict|hard|absolute)\s++(?:maximum|max|upper\s++limit|limit|cap)\b"
+    r"|(?:\+\s*+/\s*+-|±|\+)\s*+10\s*+%\s*+"
+    r"(?:(?:leeway|allowance|tolerance|margin|buffer|overrun|rule|policy)\s++)?"
+    r"(?:does\s++not|do\s++not|will\s++not|shall\s++not|cannot|doesn['’]t|won['’]t)\s++apply\b"
+    r"|\b10\s*+%\s*+(?:leeway|allowance|tolerance|margin|buffer|overrun)\s++"
+    r"(?:does\s++not|do\s++not|will\s++not|shall\s++not|cannot|doesn['’]t|won['’]t)\s++apply\b"
+    r"|\b(?:no|without(?:\s++(?:any|a))?)\s++(?:\+\s*+/\s*+-|±|\+)\s*+10\s*+%"
+    r"|\b(?:no|without(?:\s++(?:any|a))?)\s++10\s*+%\s*+"
     r"(?:leeway|allowance|tolerance|margin|buffer|overrun)\b"
-    r"|\b(?:no|without(?:\s+any)?)\s+(?:word[- ]count\s+|upper\s+)?leeway\b"
+    r"|\b(?:no|without(?:\s++any)?)\s++word[- ](?:count|limit)\s++"
+    r"(?:leeway|allowance|tolerance|overrun)\b"
     r")"
 )
 _STRICT_MAX_BEFORE = re.compile(
     r"(?i)(?:"
-    r"\b(?:max(?:imum)?|strict|hard)\s+(?:word\s+)?(?:count|limit|length)\b[^.;!?\n]{0,48}$"
-    r"|\b(?:max(?:imum)?(?:\s+(?:of|is))?|strict(?:ly)?(?:\s+max(?:imum)?)?|"
-    r"must\s+not\s+exceed|should\s+not\s+exceed|cannot\s+exceed|may\s+not\s+exceed|"
-    r"not\s+(?:to\s+)?exceed|no\s+more\s+than|capped\s+at|"
-    r"up\s+to\s+a\s+max(?:imum)?\s+of)\s*(?::\s*)?(?:about\s+|approximately\s+)?$"
+    r"\b(?:max(?:imum)?|strict|hard)\s++(?:word\s++)?(?:count|limit|length)\b[^.;!?\n]{0,48}$"
+    r"|\b(?:max(?:imum)?(?:\s++(?:of|is))?|strict(?:ly)?(?:\s++max(?:imum)?)?|"
+    r"must\s++not\s++exceed|should\s++not\s++exceed|cannot\s++exceed|may\s++not\s++exceed|"
+    r"not\s++(?:to\s++)?exceed|no\s++more\s++than|capped\s++at|"
+    r"up\s++to\s++a\s++max(?:imum)?\s++of)\s*+(?::\s*+)?(?:about\s++|approximately\s++)?$"
     r")"
 )
 _STRICT_MAX_AFTER = re.compile(
-    r"(?i)^\s*(?:[,;:\-(]|\bis\s+a\b)?\s*"
-    r"(?:(?:strict|hard|absolute)\s+)?max(?:imum)?(?:\s*[,;.)]|\s*$)"
+    r"(?i)^\s*+(?:[,;:\-(]|\bis\s++a\b)?\s*+"
+    r"(?:(?:strict|hard|absolute)\s++)?max(?:imum)?(?:\s*+[,;.)]|\s*+$)"
 )
 
 
