@@ -345,10 +345,11 @@ def _replace_stored_secrets(text: str, secrets: list[str] | None = None) -> str:
                 candidates.add(stripped)
                 candidates.add(urllib.parse.quote(stripped, safe=""))
                 candidates.add(urllib.parse.quote_plus(stripped))
-    cleaned = text
-    for secret in sorted(candidates, key=len, reverse=True):
-        cleaned = cleaned.replace(secret, REDACTED)
-    return cleaned
+    if not candidates:
+        return text
+    ordered = sorted(candidates, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(needle) for needle in ordered))
+    return pattern.sub(REDACTED, text)
 
 
 def scrub_secrets(text: str, secrets: list[str] | None = None) -> str:

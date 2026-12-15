@@ -911,12 +911,20 @@ def _kind_name(raw: str) -> str:
     return name
 
 
+_SENTENCE_SCAN_WINDOW = 500
+
+
 def _sentence_start(text: str, at: int) -> int:
-    """Start of the sentence that contains this position."""
-    for index in range(min(at, len(text)) - 1, -1, -1):
-        if text[index] in ".!?\n":
-            return index + 1
-    return 0
+    """Start of the sentence that contains this position (bounded backward scan)."""
+    end = min(at, len(text))
+    floor = max(0, end - _SENTENCE_SCAN_WINDOW)
+    best = max(
+        text.rfind(".", floor, end),
+        text.rfind("!", floor, end),
+        text.rfind("?", floor, end),
+        text.rfind("\n", floor, end),
+    )
+    return best + 1 if best >= floor else floor
 
 
 def _negated(text: str, at: int) -> bool:

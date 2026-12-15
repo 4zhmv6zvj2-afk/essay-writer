@@ -176,7 +176,7 @@ def _active_lookup_secrets() -> list[str]:
 
 
 def _redact_remote_detail(text: str) -> str:
-    return debug_log.scrub(text, _active_lookup_secrets())
+    return debug_log.scrub(text)
 
 
 def _url_contains_secret(url: str) -> bool:
