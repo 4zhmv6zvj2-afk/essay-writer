@@ -86,6 +86,13 @@ def is_valid_source_id(value: str) -> bool:
 
 
 def _unwrap_json(value: Any) -> Any:
+    t = type(value)
+    if t is str or t is int or t is float or t is bool or value is None:
+        return value
+    if t is dict:
+        return {k if type(k) is str else str(k): _unwrap_json(v) for k, v in value.items()}
+    if t is list or t is tuple:
+        return [_unwrap_json(item) for item in value]
     if isinstance(value, Mapping):
         return {str(k): _unwrap_json(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -1089,7 +1096,10 @@ class ManuscriptIR(_IRModel):
         object.__setattr__(self, "student_revision_log", rev_log)
 
         raw_hash = _require_str(self.ir_sha256, "ir_sha256", allow_empty=True)
-        computed = content_sha256(self._content_payload())
+        payload_json = json.dumps(
+            self._content_payload(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        computed = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
         if not raw_hash:
             object.__setattr__(self, "ir_sha256", computed)
         else:

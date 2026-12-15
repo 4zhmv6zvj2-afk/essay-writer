@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -354,14 +355,25 @@ class MarkerScan:
     def masked(self) -> str:
         if not self.spans:
             return self.text
-        chars = list(self.text)
+        text_len = len(self.text)
+        parts: list[str] = []
+        cursor = 0
         for span in self.spans:
-            for pos in range(span.start, min(span.end, len(chars))):
-                chars[pos] = " "
-        return "".join(chars)
+            if span.start > cursor:
+                parts.append(self.text[cursor : span.start])
+            parts.append(" " * (min(span.end, text_len) - span.start))
+            cursor = span.end
+        if cursor < text_len:
+            parts.append(self.text[cursor:])
+        return "".join(parts)
 
-    def author_year_hits(self, sources: Sequence[Mapping[str, Any]] = ()) -> tuple[str, ...]:
-        return tuple(_author_year_hits(self.masked(), sources))
+    def author_year_hits(
+        self,
+        sources: Sequence[Mapping[str, Any]] = (),
+        *,
+        known_authors: AbstractSet[str] | None = None,
+    ) -> tuple[str, ...]:
+        return tuple(_author_year_hits(self.masked(), sources, known_authors=known_authors))
 
 
 def _broken_end(text: str, index: int) -> int:
@@ -446,9 +458,27 @@ def _parse_single_item_tail(raw_item: str) -> tuple[str, str] | None:
 
 
 def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
-    parts = [part.strip() for part in inside.split(";")]
-    if not parts or any(not part for part in parts):
-        return None
+    if ";" not in inside:
+        part = inside.strip()
+        if not part:
+            return None
+        if (
+            "," not in part
+            and len(part) >= 3
+            and part.startswith("@S")
+            and part[2] != "0"
+            and part[2:].isascii()
+            and part[2:].isdigit()
+        ):
+            return (MarkerItem(part[1:], ""),)
+        direct = _parse_single_item_tail(part)
+        if direct is not None:
+            return (MarkerItem(direct[0], direct[1]),)
+        parts = [part]
+    else:
+        parts = [part.strip() for part in inside.split(";")]
+        if not parts or any(not part for part in parts):
+            return None
     items: list[MarkerItem] = []
     for part in parts:
         direct = _parse_single_item_tail(part)
@@ -473,15 +503,27 @@ def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
     return tuple(items)
 
 
+_KNOWN_AUTHOR_SPLIT_RE = re.compile(r"\s*(?:&|\band\b|,)\s*", re.IGNORECASE)
+_KNOWN_AUTHOR_INITIAL_RE = re.compile(r"[A-Z]\.?")
+_REF_QUICK_GATE_RE = re.compile(
+    r"(?:1[6-9]|20)\d{2}|n\.d\.|no\s+date|references?|reference\s+list|bibliography|works\s+cited",
+    re.IGNORECASE,
+)
+
+
 def parse_markers(text: str) -> MarkerScan:
     """Parse strict 1-based `@S([1-9]\\d*)` citation markers into spans and broken tokens."""
     if not isinstance(text, str):
         return MarkerScan(text="", spans=(), broken=())
+    if "@S" not in text:
+        return MarkerScan(text=text, spans=(), broken=())
     spans: list[MarkerSpan] = []
     broken: list[str] = []
+    has_bracket = "[" in text
     index, length = 0, len(text)
     while index < length:
-        bracket, at = text.find("[", index), text.find("@", index)
+        bracket = text.find("[", index) if has_bracket else -1
+        at = text.find("@S", index)
         if bracket < 0 and at < 0:
             break
         if at >= 0 and (bracket < 0 or at < bracket):
@@ -551,15 +593,24 @@ def mask_markers(text: str) -> str:
     return parse_markers(text).masked()
 
 
+_QUOTE_PREFIX_RE = re.compile(r"^\s*>\s*")
+
+
 def _normalize_ref_line(line: str) -> str:
     """Strip list markers and markdown emphasis from a candidate reference line."""
-    text = re.sub(r"^\s*>\s*", "", line.strip())
+    text = line.strip()
+    if text.startswith(">"):
+        text = _QUOTE_PREFIX_RE.sub("", text)
     for _ in range(2):
+        before = text
         text = _REF_LIST_NUM_PREFIX.sub("", text)
         text = _REF_LIST_BULLET_PREFIX.sub("", text)
-        for pattern, repl in _REF_EMPHASIS_PATTERNS:
-            text = pattern.sub(repl, text)
+        if "*" in text or "_" in text:
+            for pattern, repl in _REF_EMPHASIS_PATTERNS:
+                text = pattern.sub(repl, text)
         text = text.strip()
+        if text == before:
+            break
     return text
 
 
@@ -765,7 +816,12 @@ def _is_reference_entry(normalized: str) -> bool:
     return False
 
 
+_REF_YEAR_4DIGIT = re.compile(r"(?:1[6-9]|20)\d{2}")
+
+
 def _reference_hits(text: str) -> list[str]:
+    if "*" not in text and "_" not in text and _REF_QUICK_GATE_RE.search(text) is None:
+        return []
     hits: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
@@ -773,6 +829,16 @@ def _reference_hits(text: str) -> list[str]:
             continue
         if _REF_HEADING.fullmatch(line):
             hits.append(line)
+            continue
+        low = line.casefold()
+        if (
+            _REF_YEAR_4DIGIT.search(line) is None
+            and "n.d" not in low
+            and "date" not in low
+            and "reference" not in low
+            and "bibliography" not in low
+            and not ("works" in low and "cited" in low)
+        ):
             continue
         normalized = _normalize_ref_line(line)
         if not normalized:
@@ -802,9 +868,9 @@ def _known_author_keys(sources: Sequence[Mapping[str, Any]]) -> set[str]:
                             keys.add(val.strip().casefold())
         author = entry.get("author")
         if isinstance(author, str) and author.strip():
-            for chunk in re.split(r"\s*(?:&|\band\b|,)\s*", author.strip(), flags=re.IGNORECASE):
+            for chunk in _KNOWN_AUTHOR_SPLIT_RE.split(author.strip()):
                 cleaned = chunk.strip().rstrip(".")
-                if len(cleaned) >= 2 and not re.fullmatch(r"[A-Z]\.?", cleaned):
+                if len(cleaned) >= 2 and _KNOWN_AUTHOR_INITIAL_RE.fullmatch(cleaned) is None:
                     keys.add(cleaned.casefold())
                     keys.add(cleaned.split()[-1].casefold())
     return keys
@@ -874,7 +940,14 @@ def _joint_authors_are_non_author(who: str) -> bool:
     )
 
 
-def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) -> list[str]:
+def _author_year_hits(
+    masked_text: str,
+    sources: Sequence[Mapping[str, Any]],
+    *,
+    known_authors: AbstractSet[str] | None = None,
+) -> list[str]:
+    if "(" not in masked_text:
+        return []
     hits: list[str] = []
     seen: set[str] = set()
 
@@ -889,7 +962,14 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
         if parts and any(_is_paren_author_year(part) for part in parts):
             record(match.group(0))
 
-    known_authors = _known_author_keys(sources)
+    resolved_known: AbstractSet[str] | None = known_authors
+
+    def _get_known() -> AbstractSet[str]:
+        nonlocal resolved_known
+        if resolved_known is None:
+            resolved_known = _known_author_keys(sources)
+        return resolved_known
+
     clause_start = 0
     prev_scan_end = 0
     first_match = True
@@ -1032,8 +1112,6 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                     match.group("page")
                     or re.fullmatch(r"\d{4}[a-z]", year_text)
                     or year_text.casefold() in {"no date", "n.d."}
-                    or phrase.casefold() in known_authors
-                    or (len(words) <= 2 and folded[-1] in known_authors)
                     or is_lone_word_author
                     or is_clause_end_two_word_person
                     or (
@@ -1041,6 +1119,11 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                         and not all(w in _NON_AUTHOR_WORDS for w in folded)
                         and has_citation_cue
                     )
+                ):
+                    record(f"{raw_phrase} {match.group(0)}")
+                    continue
+                if phrase.casefold() in _get_known() or (
+                    len(words) <= 2 and folded[-1] in _get_known()
                 ):
                     record(f"{raw_phrase} {match.group(0)}")
                     continue
@@ -1068,10 +1151,12 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
         if all(w in _NON_AUTHOR_WORDS for w in content_folded):
             continue
         if (
-            raw_org.casefold() in known_authors
-            or _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
+            _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
             or _CITING_INTRO_BEFORE.search(prefix_before_org) is not None
         ):
+            record(f"{org_match.group(0).strip()} {match.group(0)}")
+            continue
+        if raw_org.casefold() in _get_known():
             record(f"{org_match.group(0).strip()} {match.group(0)}")
     return hits
 
@@ -1091,6 +1176,9 @@ def _check_writer_text(
     *,
     require_known_ids: bool = True,
     forbid_author_year: bool = True,
+    precomputed_scan: MarkerScan | None = None,
+    short_id_counts: dict[str, int] | None = None,
+    known_authors: AbstractSet[str] | None = None,
 ) -> MarkerIssue | None:
     if not text.strip():
         return None
@@ -1105,7 +1193,7 @@ def _check_writer_text(
             ),
             found=tuple(ref_hits[:5]),
         )
-    scan = parse_markers(text)
+    scan = precomputed_scan if precomputed_scan is not None else parse_markers(text)
     if scan.broken:
         shown = ", ".join(scan.broken[:5])
         return MarkerIssue(
@@ -1117,7 +1205,7 @@ def _check_writer_text(
             found=tuple(scan.broken[:5]),
         )
     if require_known_ids and scan.spans:
-        counts = _short_id_counts(sources)
+        counts = short_id_counts if short_id_counts is not None else _short_id_counts(sources)
         unknown = [ident for ident in scan.ids if counts.get(ident, 0) != 1]
         if unknown:
             shown = ", ".join(unknown[:5])
@@ -1130,7 +1218,7 @@ def _check_writer_text(
                 found=tuple(unknown[:5]),
             )
     if forbid_author_year or scan.spans:
-        author_year = scan.author_year_hits(sources)
+        author_year = _author_year_hits(scan.masked(), sources, known_authors=known_authors)
         if author_year:
             shown = ", ".join(author_year[:5])
             return MarkerIssue(
@@ -1174,14 +1262,22 @@ def _check_writer_pack(
                 ),
                 found=(key,),
             )
-    title = pack.get("title")
-    if isinstance(title, str) and title.strip():
-        issue = _check_writer_text(
-            title,
+    counts = _short_id_counts(sources) if require_known_ids else None
+    known_authors = _known_author_keys(sources)
+
+    def _check_str(value: str) -> MarkerIssue | None:
+        return _check_writer_text(
+            value,
             sources,
             require_known_ids=require_known_ids,
             forbid_author_year=forbid_author_year,
+            short_id_counts=counts,
+            known_authors=known_authors,
         )
+
+    title = pack.get("title")
+    if isinstance(title, str) and title.strip():
+        issue = _check_str(title)
         if issue is not None:
             return issue
     sections = pack.get("sections")
@@ -1202,34 +1298,19 @@ def _check_writer_pack(
                         found=(heading.strip(),),
                     )
                 if heading.strip():
-                    issue = _check_writer_text(
-                        heading,
-                        sources,
-                        require_known_ids=require_known_ids,
-                        forbid_author_year=forbid_author_year,
-                    )
+                    issue = _check_str(heading)
                     if issue is not None:
                         return issue
             body = section.get("body")
             if isinstance(body, str) and body.strip():
-                issue = _check_writer_text(
-                    body,
-                    sources,
-                    require_known_ids=require_known_ids,
-                    forbid_author_year=forbid_author_year,
-                )
+                issue = _check_str(body)
                 if issue is not None:
                     return issue
             paragraphs = section.get("paragraphs")
             if isinstance(paragraphs, list):
                 for item in paragraphs:
                     if isinstance(item, str) and item.strip():
-                        issue = _check_writer_text(
-                            item,
-                            sources,
-                            require_known_ids=require_known_ids,
-                            forbid_author_year=forbid_author_year,
-                        )
+                        issue = _check_str(item)
                         if issue is not None:
                             return issue
     for kind in ("figures", "tables"):
@@ -1242,12 +1323,7 @@ def _check_writer_pack(
             for field in ("title", "label"):
                 value = item.get(field)
                 if isinstance(value, str) and value.strip():
-                    issue = _check_writer_text(
-                        value,
-                        sources,
-                        require_known_ids=require_known_ids,
-                        forbid_author_year=forbid_author_year,
-                    )
+                    issue = _check_str(value)
                     if issue is not None:
                         return issue
             if kind == "tables":
@@ -1255,12 +1331,7 @@ def _check_writer_pack(
                 if isinstance(headers, list):
                     for cell in headers:
                         if isinstance(cell, str) and cell.strip():
-                            issue = _check_writer_text(
-                                cell,
-                                sources,
-                                require_known_ids=require_known_ids,
-                                forbid_author_year=forbid_author_year,
-                            )
+                            issue = _check_str(cell)
                             if issue is not None:
                                 return issue
                 rows = item.get("rows")
@@ -1270,12 +1341,7 @@ def _check_writer_pack(
                             continue
                         for cell in row:
                             if isinstance(cell, str) and cell.strip():
-                                issue = _check_writer_text(
-                                    cell,
-                                    sources,
-                                    require_known_ids=require_known_ids,
-                                    forbid_author_year=forbid_author_year,
-                                )
+                                issue = _check_str(cell)
                                 if issue is not None:
                                     return issue
     return None
@@ -1296,6 +1362,7 @@ def check_writer(
     *,
     require_known_ids: bool = True,
     forbid_author_year: bool = True,
+    precomputed_scan: MarkerScan | None = None,
 ) -> MarkerIssue | None:
     """Check one model-written text or draft pack for reference lines, bad markers, or author-year citations."""
     if isinstance(target, str):
@@ -1304,6 +1371,7 @@ def check_writer(
             sources,
             require_known_ids=require_known_ids,
             forbid_author_year=forbid_author_year,
+            precomputed_scan=precomputed_scan,
         )
     if isinstance(target, Mapping):
         return _check_writer_pack(
@@ -1321,6 +1389,7 @@ def check_writer_text(
     *,
     require_known_ids: bool = True,
     forbid_author_year: bool = True,
+    precomputed_scan: MarkerScan | None = None,
 ) -> MarkerIssue | None:
     """Thin alias for `check_writer` on text inputs."""
     return check_writer(
@@ -1328,6 +1397,7 @@ def check_writer_text(
         sources,
         require_known_ids=require_known_ids,
         forbid_author_year=forbid_author_year,
+        precomputed_scan=precomputed_scan,
     )
 
 

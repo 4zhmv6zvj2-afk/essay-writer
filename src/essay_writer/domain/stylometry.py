@@ -7,6 +7,7 @@ zero external API calls and zero planted errors.
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from collections.abc import Sequence
@@ -377,6 +378,10 @@ _RLHF_CRUTCH_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ),
 )
 
+_RLHF_CRUTCH_ANY_RE: Final[re.Pattern[str]] = re.compile(
+    "|".join(f"(?:{pat.pattern})" for _, pat in _RLHF_CRUTCH_PATTERNS),
+    re.IGNORECASE,
+)
 _NOT_X_BUT_Y_RE: Final[re.Pattern[str]] = re.compile(
     r"\bnot only\b[^.\n]{1,120}\bbut also\b|"
     r"\bnot\s+(?:just|merely|simply)\b[^.\n]{1,80},\s*but\b",
@@ -512,6 +517,8 @@ def recommended_writing_sheet_points(target_words: int) -> int:
 
 
 def _strip_quotes(text: str) -> str:
+    if '"' not in text and "\u201c" not in text:
+        return text
     return _INLINE_QUOTE_RE.sub(" ", text)
 
 
@@ -524,8 +531,10 @@ def _tokenize_words(text: str) -> list[str]:
 
 
 def _is_nominalization(word: str) -> bool:
-    lower = word.lower()
-    if len(lower) < 7 or lower in _NOMINALIZATION_ALLOWLIST:
+    if len(word) < 7:
+        return False
+    lower = word if word.islower() else word.lower()
+    if lower in _NOMINALIZATION_ALLOWLIST:
         return False
     return lower.endswith(_NOMINALIZATION_SUFFIXES)
 
@@ -686,8 +695,13 @@ def compute_stylometric_profile(
             scrubbed_excerpts=tuple(_scrub_excerpt(s) for s in non_empty[:2]),
         )
 
-    nom_count = sum(1 for w in all_words if _is_nominalization(w))
-    long_count = sum(1 for w in all_words if len(w) >= 10)
+    nom_count = 0
+    long_count = 0
+    for w in all_words:
+        if len(w) >= 10:
+            long_count += 1
+        if _is_nominalization(w):
+            nom_count += 1
 
     len_mean = round(statistics.fmean(lengths), 3)
     len_std = round(statistics.pstdev(lengths), 3) if total_sents >= 2 else 0.0
@@ -843,24 +857,58 @@ def _audit_nominalization_clusters(
     words_per_sent: Sequence[list[str]],
     profile: StylometricProfile,
     window_words: int,
+    *,
+    word_counts: Sequence[int] | None = None,
 ) -> list[GateFinding]:
     findings: list[GateFinding] = []
-    word_counts = [len(w) for w in words_per_sent]
+    if word_counts is None:
+        word_counts = [len(w) for w in words_per_sent]
+
+    n_sents = len(sentences)
+    non_quote_wc = [0] * n_sents
+    nom_counts = [0] * n_sents
+    total_wc = 0
+    total_nom = 0
+    for idx, unit in enumerate(sentences):
+        if unit.origin != "quote":
+            ws = words_per_sent[idx]
+            wc = len(ws)
+            non_quote_wc[idx] = wc
+            total_wc += wc
+            cnt = sum(1 for w in ws if _is_nominalization(w))
+            nom_counts[idx] = cnt
+            total_nom += cnt
+
+    if total_wc < 35 or total_nom < 4:
+        return findings
+
     ceiling = max(profile.nominalization_rate * 1.65, profile.nominalization_rate + 3.5, 8.5)
+    windows = _sliding_windows(sentences, word_counts, window_words)
+    if not windows:
+        return findings
+
+    pref_wc = [0] * (n_sents + 1)
+    pref_nom = [0] * (n_sents + 1)
+    acc_wc = 0
+    acc_nom = 0
+    for idx in range(n_sents):
+        acc_wc += non_quote_wc[idx]
+        acc_nom += nom_counts[idx]
+        pref_wc[idx + 1] = acc_wc
+        pref_nom[idx + 1] = acc_nom
 
     last_flagged_end = -1
-    for start, end in _sliding_windows(sentences, word_counts, window_words):
+    for start, end in windows:
         if start < last_flagged_end:
             continue
-        win_words: list[str] = []
-        for idx in range(start, end):
-            if sentences[idx].origin != "quote":
-                win_words.extend(words_per_sent[idx])
-        if len(win_words) < 35:
+        win_wc = pref_wc[end] - pref_wc[start]
+        if win_wc < 35:
             continue
-        nom_words = [w for w in win_words if _is_nominalization(w)]
-        rate = 100.0 * len(nom_words) / len(win_words)
-        if len(nom_words) >= 4 and rate > ceiling:
+        nom_cnt = pref_nom[end] - pref_nom[start]
+        if nom_cnt < 4:
+            continue
+        rate = 100.0 * nom_cnt / win_wc
+        if rate > ceiling:
             last_flagged_end = end
             excerpt = " ".join(clean_texts[start : min(end, start + 2)])[:180]
             findings.append(
@@ -871,7 +919,7 @@ def _audit_nominalization_clusters(
                     section_id=section.section_id,
                     sentence_id=sentences[start].sentence_id,
                     message=(
-                        f"Nominalization density spiked to {rate:.1f}% across a {len(win_words)}-word "
+                        f"Nominalization density spiked to {rate:.1f}% across a {win_wc}-word "
                         f"window (baseline {profile.nominalization_rate:.1f}%, ceiling {ceiling:.1f}%)."
                     ),
                     excerpt=excerpt,
@@ -881,17 +929,28 @@ def _audit_nominalization_clusters(
     return findings
 
 
+def _mean_pstdev(vals: Sequence[int]) -> tuple[float, float]:
+    n = len(vals)
+    mean = sum(vals) / n
+    var = sum((x - mean) * (x - mean) for x in vals) / n
+    return mean, math.sqrt(var)
+
+
 def _audit_uniform_cadence(
     section: SectionIR,
     sentences: Sequence[SentenceUnit],
     words_per_sent: Sequence[list[str]],
     profile: StylometricProfile,
+    *,
+    word_counts: Sequence[int] | None = None,
 ) -> list[GateFinding]:
     findings: list[GateFinding] = []
+    if word_counts is None:
+        word_counts = [len(w) for w in words_per_sent]
     eligible = [
-        (idx, len(words_per_sent[idx]))
+        (idx, word_counts[idx])
         for idx, unit in enumerate(sentences)
-        if unit.origin != "quote" and len(words_per_sent[idx]) >= 8
+        if unit.origin != "quote" and word_counts[idx] >= 8
     ]
     if len(eligible) < 5:
         return findings
@@ -903,17 +962,15 @@ def _audit_uniform_cadence(
         if eligible[i + 4][0] - eligible[i][0] != 4:
             i += 1
             continue
-        run_lengths = [length for _, length in eligible[i : i + 5]]
-        run_mean = statistics.fmean(run_lengths)
-        run_std = statistics.pstdev(run_lengths)
+        run_lengths = [eligible[k][1] for k in range(i, i + 5)]
+        run_mean, run_std = _mean_pstdev(run_lengths)
         if run_mean >= 12.0 and run_std <= std_floor:
             end_pos = i + 5
-            while (
-                end_pos < len(eligible)
-                and eligible[end_pos][0] - eligible[end_pos - 1][0] == 1
-                and statistics.pstdev([length for _, length in eligible[i : end_pos + 1]])
-                <= std_floor
-            ):
+            while end_pos < len(eligible) and eligible[end_pos][0] - eligible[end_pos - 1][0] == 1:
+                run_lengths.append(eligible[end_pos][1])
+                _, next_std = _mean_pstdev(run_lengths)
+                if next_std > std_floor:
+                    break
                 end_pos += 1
             first_idx = eligible[i][0]
             run_count = end_pos - i
@@ -944,12 +1001,48 @@ def _audit_rlhf_crutches(
     clean_texts: Sequence[str],
     words_per_sent: Sequence[list[str]],
     window_words: int,
+    *,
+    word_counts: Sequence[int] | None = None,
 ) -> list[GateFinding]:
     findings: list[GateFinding] = []
-    word_counts = [len(w) for w in words_per_sent]
-    last_flagged_end = -1
+    sec_blob = "\x00".join(clean_texts)
+    has_crutch = _RLHF_CRUTCH_ANY_RE.search(sec_blob) is not None
+    has_not = "not" in sec_blob.lower()
+    has_dash = "—" in sec_blob or "--" in sec_blob
+    if not (has_crutch or has_not or has_dash):
+        return findings
 
-    for start, end in _sliding_windows(sentences, word_counts, window_words):
+    if word_counts is None:
+        word_counts = [len(w) for w in words_per_sent]
+    windows = _sliding_windows(sentences, word_counts, window_words)
+    if not windows:
+        return findings
+
+    # Precompute per-sentence hits once so overlapping windows avoid rescanning regexes.
+    sent_hits: list[tuple[tuple[str, ...], int, int] | None] = []
+    for unit, non_quoted in zip(sentences, clean_texts, strict=True):
+        if unit.origin == "quote" or not non_quoted:
+            sent_hits.append(None)
+            continue
+        labels = (
+            tuple(label for label, pat in _RLHF_CRUTCH_PATTERNS if pat.search(non_quoted))
+            if has_crutch and _RLHF_CRUTCH_ANY_RE.search(non_quoted) is not None
+            else ()
+        )
+        nx = (
+            len(_NOT_X_BUT_Y_RE.findall(non_quoted))
+            if has_not and ("not" in non_quoted or "Not" in non_quoted or "NOT" in non_quoted)
+            else 0
+        )
+        dashes = (
+            len(_EM_DASH_RE.findall(non_quoted))
+            if has_dash and ("—" in non_quoted or "--" in non_quoted)
+            else 0
+        )
+        sent_hits.append((labels, nx, dashes) if (labels or nx or dashes) else None)
+
+    last_flagged_end = -1
+    for start, end in windows:
         if start < last_flagged_end:
             continue
         matched_labels: list[str] = []
@@ -958,27 +1051,19 @@ def _audit_rlhf_crutches(
         em_dash_hits = 0
 
         for idx in range(start, end):
+            hit = sent_hits[idx]
+            if hit is None:
+                continue
+            labels, nx, dashes = hit
             unit = sentences[idx]
-            if unit.origin == "quote":
-                continue
-            # Clean text already has direct quotes and citation markers removed.
-            non_quoted = clean_texts[idx]
-            if not non_quoted:
-                continue
-
-            for label, pat in _RLHF_CRUTCH_PATTERNS:
-                if pat.search(non_quoted):
-                    matched_labels.append(label)
-                    if first_hit_sentence is None:
-                        first_hit_sentence = unit
-
-            nx = len(_NOT_X_BUT_Y_RE.findall(non_quoted))
+            if labels:
+                matched_labels.extend(labels)
+                if first_hit_sentence is None:
+                    first_hit_sentence = unit
             if nx:
                 not_x_hits += nx
                 if first_hit_sentence is None:
                     first_hit_sentence = unit
-
-            dashes = len(_EM_DASH_RE.findall(non_quoted))
             if dashes:
                 em_dash_hits += dashes
                 if dashes >= 2:
@@ -1014,12 +1099,17 @@ def _audit_rlhf_crutches(
 
 def _paragraph_opener_key(
     para: Sequence[SentenceUnit],
+    cleaned_words_by_id: dict[int, tuple[str, list[str]]] | None = None,
 ) -> tuple[str | None, str | None, SentenceUnit | None]:
     for unit in para:
         if unit.origin == "quote":
             continue
-        cleaned = _clean_prose_for_metrics(unit.text)
-        words = _tokenize_words(cleaned)
+        cached = cleaned_words_by_id.get(id(unit)) if cleaned_words_by_id is not None else None
+        if cached is not None:
+            cleaned, words = cached
+        else:
+            cleaned = _clean_prose_for_metrics(unit.text)
+            words = _tokenize_words(cleaned)
         if not words:
             continue
         two_word = " ".join(w.lower() for w in words[:2]) if len(words) >= 2 else words[0].lower()
@@ -1032,7 +1122,10 @@ def _paragraph_opener_key(
     return None, None, None
 
 
-def _audit_opener_symmetry(section: SectionIR) -> list[GateFinding]:
+def _audit_opener_symmetry(
+    section: SectionIR,
+    cleaned_words_by_id: dict[int, tuple[str, list[str]]] | None = None,
+) -> list[GateFinding]:
     findings: list[GateFinding] = []
     if len(section.paragraphs) < 3:
         return findings
@@ -1041,7 +1134,7 @@ def _audit_opener_symmetry(section: SectionIR) -> list[GateFinding]:
     by_class: dict[str, list[SentenceUnit]] = {}
 
     for para in section.paragraphs:
-        two_word, formula_class, unit = _paragraph_opener_key(para)
+        two_word, formula_class, unit = _paragraph_opener_key(para, cleaned_words_by_id)
         if unit is None:
             continue
         if two_word is not None:
@@ -1163,19 +1256,45 @@ def audit_stylometry(
         sentences = _section_sentences(section)
         if not sentences:
             continue
-        clean_texts = [_clean_prose_for_metrics(u.text) for u in sentences]
+        clean_texts = [
+            " ".join(u.text.split())
+            if ('"' not in u.text and "\u201c" not in u.text and "@S" not in u.text)
+            else _clean_prose_for_metrics(u.text)
+            for u in sentences
+        ]
         words_per_sent = [_tokenize_words(t) for t in clean_texts]
+        word_counts = [len(w) for w in words_per_sent]
+        cleaned_words_by_id = {
+            id(u): (c, w) for u, c, w in zip(sentences, clean_texts, words_per_sent, strict=True)
+        }
 
         findings.extend(
             _audit_nominalization_clusters(
-                section, sentences, clean_texts, words_per_sent, profile, window_words
+                section,
+                sentences,
+                clean_texts,
+                words_per_sent,
+                profile,
+                window_words,
+                word_counts=word_counts,
             )
         )
-        findings.extend(_audit_uniform_cadence(section, sentences, words_per_sent, profile))
         findings.extend(
-            _audit_rlhf_crutches(section, sentences, clean_texts, words_per_sent, window_words)
+            _audit_uniform_cadence(
+                section, sentences, words_per_sent, profile, word_counts=word_counts
+            )
         )
-        findings.extend(_audit_opener_symmetry(section))
+        findings.extend(
+            _audit_rlhf_crutches(
+                section,
+                sentences,
+                clean_texts,
+                words_per_sent,
+                window_words,
+                word_counts=word_counts,
+            )
+        )
+        findings.extend(_audit_opener_symmetry(section, cleaned_words_by_id))
         findings.extend(_audit_unsourced_filler(section, sentences, clean_texts, words_per_sent))
 
     return findings
@@ -1218,10 +1337,14 @@ def _normalized_words(text: str) -> set[str]:
 
 
 def _count_rlhf_hits(text: str) -> int:
-    hits = sum(1 for _, pat in _RLHF_CRUTCH_PATTERNS if pat.search(text))
-    if _NOT_X_BUT_Y_RE.search(text):
+    hits = (
+        sum(1 for _, pat in _RLHF_CRUTCH_PATTERNS if pat.search(text))
+        if _RLHF_CRUTCH_ANY_RE.search(text) is not None
+        else 0
+    )
+    if ("not" in text or "Not" in text or "NOT" in text) and _NOT_X_BUT_Y_RE.search(text):
         hits += 1
-    if len(_EM_DASH_RE.findall(text)) >= 2:
+    if ("—" in text or "--" in text) and len(_EM_DASH_RE.findall(text)) >= 2:
         hits += 1
     return hits
 
@@ -1233,6 +1356,9 @@ def audit_student_voice_preservation(
     """Verify student seed notes were preserved without register inflation or silent overwrite."""
     findings: list[GateFinding] = []
     sections_by_id = {sec.section_id: sec for sec in manuscript.sections}
+    sec_stems_cache: dict[str, set[str]] = {}
+    sec_cids_cache: dict[str, set[str]] = {}
+    stopwords = _STOPWORDS
 
     # 1. Seed-note coverage (citations & content terms) and complete-sentence overwrite checks.
     for seed in manuscript.seed_notes:
@@ -1254,12 +1380,16 @@ def audit_student_voice_preservation(
             continue
 
         sec_units = _section_sentences(section)
-        sec_cids: set[str] = set()
-        for unit in sec_units:
-            for anchor in unit.locked_citations:
-                sec_cids.add(anchor.source_id)
-            for anchor in extract_citation_anchors(unit.text):
-                sec_cids.add(anchor.source_id)
+        sec_cids = sec_cids_cache.get(section.section_id)
+        if sec_cids is None:
+            sec_cids = set()
+            for unit in sec_units:
+                for anchor in unit.locked_citations:
+                    sec_cids.add(anchor.source_id)
+                if "@S" in unit.text:
+                    for anchor in extract_citation_anchors(unit.text):
+                        sec_cids.add(anchor.source_id)
+            sec_cids_cache[section.section_id] = sec_cids
 
         missing_cids = [cid for cid in seed.citation_ids if cid not in sec_cids]
         if missing_cids:
@@ -1281,9 +1411,19 @@ def audit_student_voice_preservation(
         linked = [u for u in sec_units if u.source_note_id == seed.note_id]
 
         seed_stems = _content_stems(seed.raw_text)
-        sec_stems: set[str] = set()
-        for unit in sec_units:
-            sec_stems.update(_content_stems(unit.text))
+        sec_stems = sec_stems_cache.get(section.section_id)
+        if sec_stems is None:
+            sec_clean_parts = [
+                " ".join(unit.text.split())
+                if ('"' not in unit.text and "\u201c" not in unit.text and "@S" not in unit.text)
+                else _clean_prose_for_metrics(unit.text)
+                for unit in sec_units
+            ]
+            sec_blob = "\x00".join(sec_clean_parts).lower()
+            sec_stems = {
+                w[:5] for w in _WORD_RE.findall(sec_blob) if len(w) >= 4 and w not in stopwords
+            }
+            sec_stems_cache[section.section_id] = sec_stems
 
         content_dropped = False
         if len(seed_stems) >= 2 and not (seed.kind == "complete_sentence" and linked):
@@ -1337,95 +1477,102 @@ def audit_student_voice_preservation(
 
     # 2. Sentence-level register inflation & complete-sentence overwrite checks.
     for section in manuscript.sections:
-        for unit in _section_sentences(section):
-            if (
-                unit.origin == "quote"
-                or not unit.source_note_text
-                or not unit.source_note_text.strip()
-            ):
-                continue
+        for para in section.paragraphs:
+            for unit in para:
+                if (
+                    unit.origin == "quote"
+                    or not unit.source_note_text
+                    or not unit.source_note_text.strip()
+                ):
+                    continue
 
-            raw_clean = _clean_prose_for_metrics(unit.source_note_text)
-            draft_clean = _clean_prose_for_metrics(unit.text)
-            raw_words = _tokenize_words(raw_clean)
-            draft_words = _tokenize_words(draft_clean)
-            if not raw_words or not draft_words:
-                continue
+                raw_clean = _clean_prose_for_metrics(unit.source_note_text)
+                draft_clean = _clean_prose_for_metrics(unit.text)
+                raw_words = _tokenize_words(raw_clean)
+                draft_words = _tokenize_words(draft_clean)
+                if not raw_words or not draft_words:
+                    continue
 
-            raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
-            draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
-            raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
-            draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
+                raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
+                draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
+                raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
+                draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
 
-            raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
-            draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
-            raw_long_rate = 100.0 * raw_long_count / len(raw_words)
-            draft_long_rate = 100.0 * draft_long_count / len(draft_words)
+                raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
+                draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
+                raw_long_rate = 100.0 * raw_long_count / len(raw_words)
+                draft_long_rate = 100.0 * draft_long_count / len(draft_words)
 
-            raw_rlhf = _count_rlhf_hits(raw_clean)
-            draft_rlhf = _count_rlhf_hits(draft_clean)
+                raw_rlhf = _count_rlhf_hits(raw_clean)
+                draft_rlhf = _count_rlhf_hits(draft_clean)
 
-            nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
-                raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
-            )
-            long_spike = draft_long_count >= 3 and draft_long_rate >= max(
-                raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0
-            )
-            combined_spike = (
-                draft_long_count >= 2
-                and draft_nom_count >= 1
-                and draft_nom_rate > raw_nom_rate + 5.0
-                and draft_long_rate > raw_long_rate + 8.0
-                and draft_long_rate > profile.long_word_rate + 5.0
-            )
-            crutch_injection = draft_rlhf > raw_rlhf and (
-                draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
-            )
-            repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
-                int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
-            )
-
-            if nom_spike or long_spike or combined_spike or crutch_injection or repaired_balloon:
-                findings.append(
-                    GateFinding(
-                        code="voice-register-inflation",
-                        severity="advisory",
-                        gate_group="preservation",
-                        section_id=section.section_id,
-                        sentence_id=unit.sentence_id,
-                        message=(
-                            f"Student note register inflated during {unit.origin} "
-                            f"(nominalizations {raw_nom_rate:.1f}% -> {draft_nom_rate:.1f}%, "
-                            f"long words {raw_long_rate:.1f}% -> {draft_long_rate:.1f}%)."
-                        ),
-                        excerpt=unit.text[:180],
-                        remediation="Use minimal grammar repair or plain expansion matching the student's vocabulary ceiling.",
-                    )
+                nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
+                    raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
+                )
+                long_spike = draft_long_count >= 3 and draft_long_rate >= max(
+                    raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0
+                )
+                combined_spike = (
+                    draft_long_count >= 2
+                    and draft_nom_count >= 1
+                    and draft_nom_rate > raw_nom_rate + 5.0
+                    and draft_long_rate > raw_long_rate + 8.0
+                    and draft_long_rate > profile.long_word_rate + 5.0
+                )
+                crutch_injection = draft_rlhf > raw_rlhf and (
+                    draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
+                )
+                repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
+                    int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
                 )
 
-            if unit.origin == "student_complete" and not any(
-                s.note_id == unit.source_note_id and s.kind == "complete_sentence"
-                for s in manuscript.seed_notes
-            ):
-                r_set = set(w.lower() for w in raw_words)
-                d_set = set(w.lower() for w in draft_words)
-                union = r_set | d_set
-                sim = (len(r_set & d_set) / len(union)) if union else 0.0
-                if sim < 0.6:
+                if (
+                    nom_spike
+                    or long_spike
+                    or combined_spike
+                    or crutch_injection
+                    or repaired_balloon
+                ):
                     findings.append(
                         GateFinding(
-                            code="voice-complete-overwritten",
+                            code="voice-register-inflation",
                             severity="advisory",
                             gate_group="preservation",
                             section_id=section.section_id,
                             sentence_id=unit.sentence_id,
                             message=(
-                                f"Complete student sentence was heavily rewritten "
-                                f"(word similarity {sim * 100:.0f}% < 60%)."
+                                f"Student note register inflated during {unit.origin} "
+                                f"(nominalizations {raw_nom_rate:.1f}% -> {draft_nom_rate:.1f}%, "
+                                f"long words {raw_long_rate:.1f}% -> {draft_long_rate:.1f}%)."
                             ),
                             excerpt=unit.text[:180],
-                            remediation="Restore the student's original phrasing with minimal surgical edits only.",
+                            remediation="Use minimal grammar repair or plain expansion matching the student's vocabulary ceiling.",
                         )
                     )
+
+                if unit.origin == "student_complete" and not any(
+                    s.note_id == unit.source_note_id and s.kind == "complete_sentence"
+                    for s in manuscript.seed_notes
+                ):
+                    r_set = set(w.lower() for w in raw_words)
+                    d_set = set(w.lower() for w in draft_words)
+                    union = r_set | d_set
+                    sim = (len(r_set & d_set) / len(union)) if union else 0.0
+                    if sim < 0.6:
+                        findings.append(
+                            GateFinding(
+                                code="voice-complete-overwritten",
+                                severity="advisory",
+                                gate_group="preservation",
+                                section_id=section.section_id,
+                                sentence_id=unit.sentence_id,
+                                message=(
+                                    f"Complete student sentence was heavily rewritten "
+                                    f"(word similarity {sim * 100:.0f}% < 60%)."
+                                ),
+                                excerpt=unit.text[:180],
+                                remediation="Restore the student's original phrasing with minimal surgical edits only.",
+                            )
+                        )
 
     return findings

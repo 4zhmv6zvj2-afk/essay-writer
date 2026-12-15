@@ -44,10 +44,17 @@ _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
 )
 _NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
 _ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:\[\.\.\.\]|\.\.\.|…)\s*")
 _MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
+_SENTENCE_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"[\[\].?!]")
+_TRAILING_PUNCT_SPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+([.?!,;:])")
+_PAREN_OR_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+_QUOTE_NORM_TRANS: Final[dict[int, int]] = str.maketrans(
+    "\u201c\u201d\u2018\u2019\u00a0", "\"\"'' "
+)
 _MAX_ELLIPSIS_GAP_CHARS: Final[int] = 400
 _MAX_ELLIPSIS_SPAN_CHARS: Final[int] = 1200
 _MAX_ELLIPSIS_STARTS: Final[int] = 64
@@ -57,14 +64,7 @@ _MIN_ELLIPSIS_SEG_CHARS: Final[int] = 6
 
 def normalize_quote_text(text: str) -> str:
     """Normalize whitespace and straight/curly quotes for deterministic quote verification."""
-    cleaned = (
-        text.replace("\u201c", '"')
-        .replace("\u201d", '"')
-        .replace("\u2018", "'")
-        .replace("\u2019", "'")
-        .replace("\u00a0", " ")
-    )
-    return " ".join(cleaned.split()).strip().casefold()
+    return " ".join(text.translate(_QUOTE_NORM_TRANS).split()).strip().casefold()
 
 
 def _is_word_boundary_match(haystack: str, pos: int, length: int) -> bool:
@@ -124,6 +124,21 @@ def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
         if matched_all:
             return True
         search_start = first_pos + 1
+    return False
+
+
+def quote_appears_in_normalized(
+    norm_quote: str,
+    norm_source: str,
+    norm_stripped_margin: str | None = None,
+) -> bool:
+    """Return True if ``norm_quote`` appears inside pre-normalized ``norm_source``."""
+    if not norm_quote:
+        return False
+    if _quote_matches_normalized(norm_quote, norm_source):
+        return True
+    if norm_stripped_margin is not None:
+        return _quote_matches_normalized(norm_quote, norm_stripped_margin)
     return False
 
 
@@ -238,7 +253,9 @@ _STOPWORDS: Final[frozenset[str]] = frozenset(
 
 def strip_citation_markers(text: str) -> str:
     """Remove bracketed and narrative @S# citation markers from prose."""
-    cleaned = _BRACKET_CITE_RE.sub(" ", text)
+    if "@S" not in text:
+        return " ".join(text.split())
+    cleaned = _BRACKET_CITE_RE.sub(" ", text) if "[" in text else text
     cleaned = _NARRATIVE_CITE_RE.sub(" ", cleaned)
     return " ".join(cleaned.split())
 
@@ -319,60 +336,65 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
         return ()
 
     events: list[tuple[int, CitationAnchor]] = []
-    chars = list(text)
+    chars: list[str] | None = None
 
-    for match in _BRACKET_CITE_RE.finditer(text):
-        start, end = match.span()
-        raw_bracket = match.group(0)
-        inner = match.group(1)
-        offset = 0
-        for raw_part in inner.split(";"):
-            part_start = start + 1 + offset
-            offset += len(raw_part) + 1
-            stripped_part = raw_part.strip()
-            if not stripped_part:
-                continue
-            secondary = _parse_secondary_part(stripped_part)
-            if secondary is not None:
-                sid, page, primary_author, primary_year = secondary
-                events.append(
-                    (
-                        part_start,
-                        CitationAnchor(
-                            source_id=sid,
-                            page=page,
-                            raw_marker=raw_bracket,
-                            primary_author=primary_author,
-                            primary_year=primary_year,
-                        ),
+    if "[" in text:
+        for match in _BRACKET_CITE_RE.finditer(text):
+            start, end = match.span()
+            raw_bracket = match.group(0)
+            inner = match.group(1)
+            offset = 0
+            for raw_part in inner.split(";"):
+                part_start = start + 1 + offset
+                offset += len(raw_part) + 1
+                stripped_part = raw_part.strip()
+                if not stripped_part:
+                    continue
+                secondary = _parse_secondary_part(stripped_part)
+                if secondary is not None:
+                    sid, page, primary_author, primary_year = secondary
+                    events.append(
+                        (
+                            part_start,
+                            CitationAnchor(
+                                source_id=sid,
+                                page=page,
+                                raw_marker=raw_bracket,
+                                primary_author=primary_author,
+                                primary_year=primary_year,
+                            ),
+                        )
                     )
-                )
-                continue
-            for item_match in _CITE_ITEM_RE.finditer(raw_part):
-                sid = f"S{item_match.group(1)}"
-                page = item_match.group(2)
-                if page is not None:
-                    page = " ".join(page.split())
-                events.append(
-                    (
-                        part_start + item_match.start(),
-                        CitationAnchor(source_id=sid, page=page, raw_marker=raw_bracket),
+                    continue
+                for item_match in _CITE_ITEM_RE.finditer(raw_part):
+                    sid = f"S{item_match.group(1)}"
+                    page = item_match.group(2)
+                    if page is not None:
+                        page = " ".join(page.split())
+                    events.append(
+                        (
+                            part_start + item_match.start(),
+                            CitationAnchor(source_id=sid, page=page, raw_marker=raw_bracket),
+                        )
                     )
-                )
-        for idx in range(start, end):
-            chars[idx] = " "
+            if chars is None:
+                chars = list(text)
+            for idx in range(start, end):
+                chars[idx] = " "
 
-    masked = "".join(chars)
-    for match in _NARRATIVE_CITE_RE.finditer(masked):
-        sid = f"S{match.group(1)}"
-        events.append(
-            (
-                match.start(),
-                CitationAnchor(source_id=sid, page=None, raw_marker=match.group(0)),
+    masked = "".join(chars) if chars is not None else text
+    if "@S" in masked:
+        for match in _NARRATIVE_CITE_RE.finditer(masked):
+            sid = f"S{match.group(1)}"
+            events.append(
+                (
+                    match.start(),
+                    CitationAnchor(source_id=sid, page=None, raw_marker=match.group(0)),
+                )
             )
-        )
 
-    events.sort(key=lambda pair: pair[0])
+    if len(events) > 1:
+        events.sort(key=lambda pair: pair[0])
     return tuple(anchor for _, anchor in events)
 
 
@@ -428,8 +450,13 @@ def split_sentences(paragraph: str) -> list[str]:
     seg_start = 0
     n = len(text)
     i = 0
+    scan_search = _SENTENCE_SCAN_RE.search
 
     while i < n:
+        hit = scan_search(text, i)
+        if hit is None:
+            break
+        i = hit.start()
         ch = text[i]
         if ch == "[":
             bracket_depth += 1
@@ -440,7 +467,7 @@ def split_sentences(paragraph: str) -> list[str]:
             i += 1
             continue
 
-        if bracket_depth == 0 and ch in ".?!":
+        if bracket_depth == 0:
             if ch == "." and _is_abbreviation_period(text, i):
                 i += 1
                 continue
@@ -515,14 +542,20 @@ def split_sentences(paragraph: str) -> list[str]:
     return sentences
 
 
+def _strip_markers_raw(text: str) -> str:
+    if "@S" not in text:
+        return text
+    cleaned = _BRACKET_CITE_RE.sub(" ", text) if "[" in text else text
+    return _NARRATIVE_CITE_RE.sub(" ", cleaned)
+
+
 def _content_stems(text: str) -> set[str]:
-    stripped = strip_citation_markers(text)
-    stems: set[str] = set()
-    for token in _WORD_RE.findall(stripped.lower()):
-        if len(token) < 4 or token in _STOPWORDS:
-            continue
-        stems.add(token[:5])
-    return stems
+    stripped = _strip_markers_raw(text)
+    return {
+        token[:5]
+        for token in _STEM_WORD_RE.findall(stripped.lower())
+        if len(token) >= 4 and token not in _STOPWORDS
+    }
 
 
 def _is_single_enclosing_quote(stripped: str, open_q: str, close_q: str) -> bool:
@@ -540,26 +573,38 @@ def _is_single_enclosing_quote(stripped: str, open_q: str, close_q: str) -> bool
 
 def _paired_quote_spans(text: str) -> list[tuple[int, int]]:
     """Linear-time scan pairing opening and closing double quotes without cross-pairing."""
+    if '"' not in text and "“" not in text:
+        return []
     spans: list[tuple[int, int]] = []
-    open_pos: int | None = None
-    expected_close: str | None = None
-    for idx, ch in enumerate(text):
-        if open_pos is None:
-            if ch == '"':
-                open_pos = idx
-                expected_close = '"'
-            elif ch == "“":
-                open_pos = idx
-                expected_close = "”"
-        elif ch == expected_close:
-            spans.append((open_pos, idx + 1))
-            open_pos = None
-            expected_close = None
+    pos = 0
+    n = len(text)
+    find = text.find
+    while pos < n:
+        q1 = find('"', pos)
+        q2 = find("“", pos)
+        if q1 < 0:
+            if q2 < 0:
+                break
+            open_pos = q2
+            close_ch = "”"
+        elif q2 < 0 or q1 < q2:
+            open_pos = q1
+            close_ch = '"'
+        else:
+            open_pos = q2
+            close_ch = "”"
+        close_pos = find(close_ch, open_pos + 1)
+        if close_pos < 0:
+            break
+        spans.append((open_pos, close_pos + 1))
+        pos = close_pos + 1
     return spans
 
 
 def _is_direct_quote_sentence(text: str) -> bool:
-    stripped = re.sub(r"\s+([.?!,;:])", r"\1", strip_citation_markers(text).strip())
+    if '"' not in text and "“" not in text:
+        return False
+    stripped = _TRAILING_PUNCT_SPACE_RE.sub(r"\1", strip_citation_markers(text).strip())
     if not stripped:
         return False
     # Entire sentence wrapped in a single uninterrupted quotation span.
@@ -576,10 +621,10 @@ def _is_direct_quote_sentence(text: str) -> bool:
         return False
     # Trailing prose after the closing quote (outside parenthetical citations/punctuation)
     # makes this a mixed sentence rather than a pure direct-quote sentence.
-    trailing = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", stripped[end:])
+    trailing = _PAREN_OR_BRACKET_RE.sub(" ", stripped[end:])
     if _WORD_RE.findall(trailing):
         return False
-    leading = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", stripped[:start]).strip()
+    leading = _PAREN_OR_BRACKET_RE.sub(" ", stripped[:start]).strip()
     effective_len = quoted_chars + len(leading)
     if effective_len <= 0 or (quoted_chars / effective_len) < 0.65:
         return False
@@ -594,20 +639,35 @@ def _match_seed_note(
         return "quote", None
     if not seed_notes:
         return "assistant", None
+    prepared = [(seed, stems) for seed in seed_notes if (stems := _content_stems(seed.raw_text))]
+    return _match_seed_note_prepared(sentence_text, prepared)
 
-    sent_stems = _content_stems(sentence_text)
+
+def _match_seed_note_prepared(
+    sentence_text: str,
+    prepared_seeds: Sequence[tuple[StudentSeedNote, set[str]]],
+) -> tuple[SentenceOrigin, StudentSeedNote | None]:
+    if _is_direct_quote_sentence(sentence_text):
+        return "quote", None
+    if not prepared_seeds:
+        return "assistant", None
+
+    stripped_lower = _strip_markers_raw(sentence_text).lower()
+    sent_stems = {
+        token[:5]
+        for token in _STEM_WORD_RE.findall(stripped_lower)
+        if len(token) >= 4 and token not in _STOPWORDS
+    }
     if not sent_stems:
         return "assistant", None
 
     best_seed: StudentSeedNote | None = None
     best_score = 0.0
-    sent_words = _WORD_RE.findall(strip_citation_markers(sentence_text).lower())
 
-    for seed in seed_notes:
-        seed_stems = _content_stems(seed.raw_text)
-        if not seed_stems:
+    for seed, seed_stems in prepared_seeds:
+        if len(sent_stems) < 2 and len(seed_stems) >= 2:
             continue
-        overlap = len(sent_stems & seed_stems)
+        overlap = len(sent_stems.intersection(seed_stems))
         if overlap < 2 and len(seed_stems) >= 2:
             continue
         coverage = overlap / len(seed_stems)
@@ -619,7 +679,8 @@ def _match_seed_note(
         return "assistant", None
 
     if best_seed.kind == "complete_sentence":
-        seed_words = _WORD_RE.findall(strip_citation_markers(best_seed.raw_text).lower())
+        sent_words = _WORD_RE.findall(stripped_lower)
+        seed_words = _WORD_RE.findall(_strip_markers_raw(best_seed.raw_text).lower())
         union = set(sent_words) | set(seed_words)
         jaccard = (len(set(sent_words) & set(seed_words)) / len(union)) if union else 0.0
         if jaccard >= 0.75:
@@ -630,20 +691,20 @@ def _match_seed_note(
     return "student_expanded", best_seed
 
 
-def parse_section_markdown(
+def parse_paragraphs_to_section(
     section_id: str,
     heading: str,
-    body_markdown: str,
+    raw_paragraphs: Sequence[str],
     *,
     heading_locked: bool = False,
     seed_notes: Sequence[StudentSeedNote] = (),
     visuals: Sequence[VisualBlock] = (),
 ) -> SectionIR:
-    """Deterministically parse section Markdown into a typed SectionIR."""
-    normalized = body_markdown.replace("\r\n", "\n").replace("\r", "\n").strip()
+    """Deterministically parse pre-split paragraphs into a typed SectionIR."""
     section_seeds = [n for n in seed_notes if n.section_id == section_id] or list(seed_notes)
-
-    raw_paragraphs = _BLANK_LINE_RE.split(normalized) if normalized else []
+    prepared_seeds = [
+        (seed, stems) for seed in section_seeds if (stems := _content_stems(seed.raw_text))
+    ]
     paragraphs: list[tuple[SentenceUnit, ...]] = []
 
     for p_idx, raw_para in enumerate(raw_paragraphs, start=1):
@@ -653,7 +714,14 @@ def parse_section_markdown(
         units: list[SentenceUnit] = []
         for s_idx, sent_text in enumerate(sentences, start=1):
             anchors = extract_citation_anchors(sent_text)
-            origin, matched_seed = _match_seed_note(sent_text, section_seeds)
+            if prepared_seeds:
+                origin, matched_seed = _match_seed_note_prepared(sent_text, prepared_seeds)
+            elif '"' in sent_text or "“" in sent_text:
+                origin, matched_seed = (
+                    ("quote", None) if _is_direct_quote_sentence(sent_text) else ("assistant", None)
+                )
+            else:
+                origin, matched_seed = "assistant", None
             units.append(
                 SentenceUnit(
                     sentence_id=f"{section_id}.p{p_idx}.s{s_idx}",
@@ -673,6 +741,28 @@ def parse_section_markdown(
         heading_locked_by_outline=heading_locked,
         paragraphs=tuple(paragraphs),
         visuals=tuple(visuals),
+    )
+
+
+def parse_section_markdown(
+    section_id: str,
+    heading: str,
+    body_markdown: str,
+    *,
+    heading_locked: bool = False,
+    seed_notes: Sequence[StudentSeedNote] = (),
+    visuals: Sequence[VisualBlock] = (),
+) -> SectionIR:
+    """Deterministically parse section Markdown into a typed SectionIR."""
+    normalized = body_markdown.replace("\r\n", "\n").replace("\r", "\n").strip()
+    raw_paragraphs = _BLANK_LINE_RE.split(normalized) if normalized else []
+    return parse_paragraphs_to_section(
+        section_id,
+        heading,
+        raw_paragraphs,
+        heading_locked=heading_locked,
+        seed_notes=seed_notes,
+        visuals=visuals,
     )
 
 

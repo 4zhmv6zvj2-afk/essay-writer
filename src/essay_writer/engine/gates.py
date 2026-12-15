@@ -15,6 +15,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, Final
 
 from essay_writer.brief.brief_checks import decorative_citations
@@ -33,7 +34,11 @@ from essay_writer.domain.ir import (
     StylometricProfile,
     VisualBlock,
 )
-from essay_writer.domain.manuscript_codec import extract_citation_anchors, quote_appears_in_text
+from essay_writer.domain.manuscript_codec import (
+    extract_citation_anchors,
+    normalize_quote_text,
+    quote_appears_in_normalized,
+)
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
     audit_stylometry,
@@ -45,6 +50,7 @@ _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
 _LEADING_HEADING_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}\.?[)\s]+)"
 )
+_DOTTED_ANY_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\b(?:e\.\s+g|i\.\s+e)\.")
 _DOTTED_PAIR: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"(?i)\be\.\s+g\."), "e.g."),
     (re.compile(r"(?i)\bi\.\s+e\."), "i.e."),
@@ -141,19 +147,45 @@ class GateReport:
         }
 
 
+def _collect_para_entries(
+    manuscript: ManuscriptIR,
+) -> list[tuple[str, list[Any], str]]:
+    para_entries: list[tuple[str, list[Any], str]] = []
+    for section in manuscript.sections:
+        for para in section.paragraphs:
+            para_units = [u for u in para if u.text.strip()]
+            if not para_units:
+                continue
+            para_text = " ".join(u.text.strip() for u in para_units)
+            if para_text:
+                para_entries.append((section.section_id, para_units, para_text))
+    return para_entries
+
+
+def _count_words_from_paras(
+    para_entries: Sequence[tuple[str, Sequence[Any], str]],
+    *,
+    exclude_in_text_citations: bool = False,
+) -> int:
+    if not para_entries:
+        return 0
+    if not exclude_in_text_citations:
+        return count_words(
+            "\n".join(p_text for _, _, p_text in para_entries), exclude_citations=False
+        )
+    return sum(count_words(p_text, exclude_citations=True) for _, _, p_text in para_entries)
+
+
 def count_manuscript_words(
     manuscript: ManuscriptIR,
     *,
     exclude_in_text_citations: bool = False,
 ) -> int:
     """Canonical body word counter for ManuscriptIR (excludes title and headings)."""
-    total = 0
-    for section in manuscript.sections:
-        for para in section.paragraphs:
-            para_text = " ".join(unit.text.strip() for unit in para if unit.text.strip())
-            if para_text:
-                total += count_words(para_text, exclude_citations=exclude_in_text_citations)
-    return total
+    return _count_words_from_paras(
+        _collect_para_entries(manuscript),
+        exclude_in_text_citations=exclude_in_text_citations,
+    )
 
 
 def _evidence_to_marker_sources(evidence: EvidenceCatalog | None) -> list[dict[str, Any]]:
@@ -177,9 +209,19 @@ def _collect_unit_anchors(
     locked: Sequence[CitationAnchor],
     text: str,
 ) -> list[CitationAnchor]:
+    if "@S" not in text:
+        if not locked:
+            return []
+        if len(locked) == 1:
+            return [locked[0]]
+        extracted: tuple[CitationAnchor, ...] = ()
+    else:
+        extracted = extract_citation_anchors(text)
+        if not locked and len(extracted) == 1:
+            return [extracted[0]]
     merged: list[CitationAnchor] = []
     seen: set[tuple[str, str | None, str | None, str | None]] = set()
-    for anchor in (*locked, *extract_citation_anchors(text)):
+    for anchor in (*locked, *extracted):
         key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
         if key not in seen:
             seen.add(key)
@@ -229,21 +271,30 @@ def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str
 
 def _quote_spans(body: str) -> list[tuple[int, int]]:
     """Linear-time scan returning inner spans of straight and curly double quotes."""
+    if '"' not in body and "\u201c" not in body:
+        return []
     spans: list[tuple[int, int]] = []
-    open_pos: int | None = None
-    expected_close: str | None = None
-    for idx, ch in enumerate(body):
-        if open_pos is None:
-            if ch == '"':
-                open_pos = idx + 1
-                expected_close = '"'
-            elif ch == "“":
-                open_pos = idx + 1
-                expected_close = "”"
-        elif ch == expected_close:
-            spans.append((open_pos, idx))
-            open_pos = None
-            expected_close = None
+    pos = 0
+    n = len(body)
+    while pos < n:
+        q1 = body.find('"', pos)
+        q2 = body.find("\u201c", pos)
+        if q1 < 0:
+            if q2 < 0:
+                break
+            open_pos = q2 + 1
+            close_ch = "\u201d"
+        elif q2 < 0 or q1 < q2:
+            open_pos = q1 + 1
+            close_ch = '"'
+        else:
+            open_pos = q2 + 1
+            close_ch = "\u201d"
+        close_pos = body.find(close_ch, open_pos)
+        if close_pos < 0:
+            break
+        spans.append((open_pos, close_pos))
+        pos = close_pos + 1
     return spans
 
 
@@ -258,6 +309,10 @@ def _wrapped_in_quotes(body: str, start: int, end: int) -> bool:
 
 
 def _rejoin_dotted(text: str) -> str:
+    if ("e." not in text and "E." not in text and "i." not in text and "I." not in text) or (
+        _DOTTED_ANY_RE.search(text) is None
+    ):
+        return text
     for pat, repl in _DOTTED_PAIR:
         text = pat.sub(repl, text)
     return text
@@ -282,28 +337,83 @@ def _short_mid_token(body: str, start: int, end: int) -> bool:
 def _audit_unquoted_exact(
     manuscript: ManuscriptIR,
     gathered_texts: Sequence[str],
+    *,
+    para_entries: Sequence[tuple[str, Sequence[Any], str]] | None = None,
 ) -> list[GateFinding]:
     """Flag unquoted exact sentences copied from gathered PDF/brief texts."""
+    if para_entries is None:
+        para_entries = _collect_para_entries(manuscript)
+    if not para_entries:
+        return []
+
+    all_paras_text = "\x00".join(p_text for _, _, p_text in para_entries)
+    para_word_set = set(all_paras_text.replace("\x00", " ").split())
+
     gathered_sentences: list[str] = []
     seen_gathered: set[str] = set()
+    seen_lines: set[str] = set()
+    seen_raw: set[str] = set()
     for raw_text in gathered_texts:
         if not isinstance(raw_text, str) or not raw_text.strip():
             continue
-        for sent in sentences(_rejoin_dotted(raw_text)):
-            if sent in seen_gathered or _is_fragment_sentence(sent):
+        if raw_text in seen_raw:
+            continue
+        seen_raw.add(raw_text)
+        rejoined = _rejoin_dotted(raw_text)
+        for sent in sentences(rejoined):
+            if sent in seen_gathered:
+                continue
+            ws = sent.split()
+            if len(ws) >= 3:
+                if ws[1] not in para_word_set or (len(ws) >= 4 and ws[-2] not in para_word_set):
+                    continue
+            elif "\x00" not in sent and sent not in all_paras_text:
+                continue
+            if _is_fragment_sentence(sent):
                 continue
             seen_gathered.add(sent)
             gathered_sentences.append(sent)
         for line in raw_text.splitlines():
             stripped_line = line.strip()
-            if not stripped_line:
+            if (
+                not stripped_line
+                or len(stripped_line) < 7
+                or (
+                    "." not in stripped_line
+                    and "!" not in stripped_line
+                    and "?" not in stripped_line
+                )
+                or stripped_line in seen_lines
+            ):
                 continue
-            for sent in sentences(_rejoin_dotted(stripped_line)):
+            seen_lines.add(stripped_line)
+            if (
+                stripped_line[-1] in ".!?"
+                and "." not in stripped_line[:-1]
+                and "!" not in stripped_line[:-1]
+                and "?" not in stripped_line[:-1]
+            ):
+                ws_line = stripped_line.split()
+                if len(ws_line) >= 3 and (
+                    ws_line[1] not in para_word_set
+                    or (len(ws_line) >= 4 and ws_line[-2] not in para_word_set)
+                ):
+                    continue
+                line_sents = [stripped_line]
+            else:
+                line_sents = sentences(_rejoin_dotted(stripped_line))
+            for sent in line_sents:
+                if sent in seen_gathered or not sent.endswith((".", "!", "?")):
+                    continue
+                ws = sent.split()
+                if len(ws) >= 3:
+                    if ws[1] not in para_word_set or (len(ws) >= 4 and ws[-2] not in para_word_set):
+                        continue
+                elif "\x00" not in sent and sent not in all_paras_text:
+                    continue
                 if (
-                    sent in seen_gathered
-                    or _is_fragment_sentence(sent)
-                    or not sent.rstrip().endswith((".", "!", "?"))
-                    or len(_WORD_RE.findall(sent)) < 4
+                    _is_fragment_sentence(sent)
+                    or sum(1 for _ in islice(_WORD_RE.finditer(sent), 4)) < 4
                 ):
                     continue
                 seen_gathered.add(sent)
@@ -311,66 +421,69 @@ def _audit_unquoted_exact(
     if not gathered_sentences:
         return []
 
+    spans_cache: dict[int, list[tuple[int, int]]] = {}
     findings: list[GateFinding] = []
     flagged_sentences: set[str] = set()
 
-    for section in manuscript.sections:
-        for para in section.paragraphs:
-            para_units = [u for u in para if u.text.strip()]
-            if not para_units:
-                continue
-            para_text = " ".join(u.text.strip() for u in para_units)
-            if not para_text:
-                continue
-            spans = _quote_spans(para_text)
-            for g_sent in gathered_sentences:
-                if g_sent in flagged_sentences:
-                    continue
-                cursor = 0
-                while True:
-                    at = para_text.find(g_sent, cursor)
-                    if at < 0:
-                        break
-                    end = at + len(g_sent)
-                    if (
-                        not _inside_quote(spans, at, end)
-                        and not _wrapped_in_quotes(para_text, at, end)
-                        and not _short_mid_token(para_text, at, end)
-                    ):
-                        flagged_sentences.add(g_sent)
-                        hit_unit = next(
-                            (u for u in para_units if g_sent in u.text),
-                            para_units[0],
+    for g_sent in gathered_sentences:
+        if g_sent in flagged_sentences:
+            continue
+        if "\x00" not in g_sent and g_sent not in all_paras_text:
+            continue
+        for para_idx, (sec_id, para_units, para_text) in enumerate(para_entries):
+            cursor = 0
+            matched_para = False
+            while True:
+                at = para_text.find(g_sent, cursor)
+                if at < 0:
+                    break
+                spans = spans_cache.get(para_idx)
+                if spans is None:
+                    spans = _quote_spans(para_text)
+                    spans_cache[para_idx] = spans
+                end = at + len(g_sent)
+                if (
+                    not _inside_quote(spans, at, end)
+                    and not _wrapped_in_quotes(para_text, at, end)
+                    and not _short_mid_token(para_text, at, end)
+                ):
+                    flagged_sentences.add(g_sent)
+                    hit_unit = next(
+                        (u for u in para_units if g_sent in u.text),
+                        para_units[0],
+                    )
+                    findings.append(
+                        GateFinding(
+                            code="citation-unquoted-exact",
+                            severity="blocker",
+                            gate_group="citation",
+                            section_id=sec_id,
+                            sentence_id=hit_unit.sentence_id,
+                            message=(
+                                "Unquoted verbatim sentence copied from a gathered source or brief."
+                            ),
+                            excerpt=g_sent[:180],
+                            remediation=(
+                                "Paraphrase the point in your own words with an @S# marker, "
+                                "or wrap an exact quotation in double quotation marks with a page citation."
+                            ),
                         )
-                        findings.append(
-                            GateFinding(
-                                code="citation-unquoted-exact",
-                                severity="blocker",
-                                gate_group="citation",
-                                section_id=section.section_id,
-                                sentence_id=hit_unit.sentence_id,
-                                message=(
-                                    "Unquoted verbatim sentence copied from a gathered source or brief."
-                                ),
-                                excerpt=g_sent[:180],
-                                remediation=(
-                                    "Paraphrase the point in your own words with an @S# marker, "
-                                    "or wrap an exact quotation in double quotation marks with a page citation."
-                                ),
-                            )
-                        )
-                        break
-                    cursor = at + 1
+                    )
+                    matched_para = True
+                    break
+                cursor = at + 1
+            if matched_para:
+                break
     return findings
 
 
-def _check_writer_marker_text(
+def _check_writer_marker_scan(
     text: str,
     marker_sources: Sequence[dict[str, Any]],
     *,
     section_id: str,
     sentence_id: str | None,
-) -> list[GateFinding]:
+) -> tuple[list[GateFinding], bool]:
     findings: list[GateFinding] = []
     scan = parse_markers(text)
     if scan.broken:
@@ -386,13 +499,14 @@ def _check_writer_marker_text(
                 remediation="Use strict 1-based source markers such as [@S1] or [@S1, p. 12].",
             )
         )
-        return findings
+        return findings, scan.has_markers
 
     issue = check_writer_text(
         text,
         marker_sources,
         require_known_ids=False,
         forbid_author_year=True,
+        precomputed_scan=scan,
     )
     if issue is not None:
         code_map = {
@@ -414,10 +528,25 @@ def _check_writer_marker_text(
                 ),
             )
         )
+    return findings, scan.has_markers
+
+
+def _check_writer_marker_text(
+    text: str,
+    marker_sources: Sequence[dict[str, Any]],
+    *,
+    section_id: str,
+    sentence_id: str | None,
+) -> list[GateFinding]:
+    findings, _ = _check_writer_marker_scan(
+        text, marker_sources, section_id=section_id, sentence_id=sentence_id
+    )
     return findings
 
 
 def _strip_combining_marks(text: str) -> str:
+    if text.isascii():
+        return text
     return "".join(
         ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
     )
@@ -437,14 +566,25 @@ def _extract_primary_author_candidates(primary_author: str) -> list[str]:
     return [part.strip() for part in _SECONDARY_AUTHOR_SPLIT_RE.split(stripped) if part.strip()]
 
 
-def _primary_author_in_source_text(primary_author: str, source_text: str) -> bool:
+def _primary_author_in_source_text(
+    primary_author: str,
+    source_text: str,
+    *,
+    haystack_cache: dict[str, tuple[str, str, str, str]] | None = None,
+    source_id: str | None = None,
+) -> bool:
     """Return True when every primary author surname appears as a word match in ``source_text``."""
     if not isinstance(source_text, str) or not source_text.strip():
         return False
     candidates = _extract_primary_author_candidates(primary_author)
     if not candidates:
         return False
-    joined, kept, ascii_joined, ascii_kept = _normalize_surname_haystack(source_text)
+    haystack = haystack_cache.get(source_id) if (haystack_cache is not None and source_id) else None
+    if haystack is None:
+        haystack = _normalize_surname_haystack(source_text)
+        if haystack_cache is not None and source_id:
+            haystack_cache[source_id] = haystack
+    joined, kept, ascii_joined, ascii_kept = haystack
     for raw_name in candidates:
         variants = [raw_name]
         stripped_particle = _SECONDARY_PARTICLE_PREFIX_RE.sub("", raw_name).strip()
@@ -484,6 +624,8 @@ def _audit_anchor(
     section_id: str,
     sentence_id: str | None,
     excerpt: str,
+    printed_sets_cache: dict[str, frozenset[str]] | None = None,
+    surname_haystack_cache: dict[str, tuple[str, str, str, str]] | None = None,
 ) -> list[GateFinding]:
     findings: list[GateFinding] = []
     sid = anchor.source_id
@@ -530,7 +672,13 @@ def _audit_anchor(
                     )
                 )
             if anchor.page:
-                printed_set = frozenset(p.strip() for p in rec.printed_pages if p.strip())
+                printed_set = (
+                    printed_sets_cache.get(sid) if printed_sets_cache is not None else None
+                )
+                if printed_set is None:
+                    printed_set = frozenset(p.strip() for p in rec.printed_pages if p.strip())
+                    if printed_sets_cache is not None:
+                        printed_sets_cache[sid] = printed_set
                 if not printed_set:
                     findings.append(
                         GateFinding(
@@ -577,7 +725,12 @@ def _audit_anchor(
         )
     ):
         src_text = (source_texts_by_id or {}).get(sid, "")
-        if not _primary_author_in_source_text(anchor.primary_author, src_text):
+        if not _primary_author_in_source_text(
+            anchor.primary_author,
+            src_text,
+            haystack_cache=surname_haystack_cache,
+            source_id=sid,
+        ):
             findings.append(
                 GateFinding(
                     code="citation-secondary-unverified",
@@ -600,6 +753,9 @@ def _audit_anchor(
     return findings
 
 
+_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
+
+
 def _audit_unit_quotes(
     text: str,
     anchors: Sequence[CitationAnchor],
@@ -607,22 +763,47 @@ def _audit_unit_quotes(
     *,
     section_id: str,
     sentence_id: str,
+    norm_quote_source_cache: dict[str, tuple[str, str | None]] | None = None,
 ) -> list[GateFinding]:
     if not anchors or not source_texts_by_id:
         return []
-    cited_texts = [
-        source_texts_by_id[a.source_id]
+    spans = _quote_spans(text)
+    if not spans:
+        return []
+    cited_sids = [
+        a.source_id
         for a in anchors
         if a.source_id in source_texts_by_id and source_texts_by_id[a.source_id].strip()
     ]
-    if not cited_texts:
+    if not cited_sids:
         return []
     findings: list[GateFinding] = []
-    for start, end in _quote_spans(text):
+    for start, end in spans:
         quoted = text[start:end].strip()
         if len(_WORD_RE.findall(quoted)) < 4:
             continue
-        if not any(quote_appears_in_text(quoted, src_text) for src_text in cited_texts):
+        norm_quote = normalize_quote_text(quoted)
+        if not norm_quote:
+            continue
+        found_match = False
+        for sid in cited_sids:
+            cached = (
+                norm_quote_source_cache.get(sid) if norm_quote_source_cache is not None else None
+            )
+            if cached is None:
+                src_text = source_texts_by_id[sid]
+                norm_src = normalize_quote_text(src_text)
+                stripped_margin = _MARGIN_LINE_NUM_RE.sub("", src_text)
+                norm_margin = (
+                    normalize_quote_text(stripped_margin) if stripped_margin != src_text else None
+                )
+                cached = (norm_src, norm_margin)
+                if norm_quote_source_cache is not None:
+                    norm_quote_source_cache[sid] = cached
+            if quote_appears_in_normalized(norm_quote, cached[0], cached[1]):
+                found_match = True
+                break
+        if not found_match:
             cited_labels = ", ".join(dict.fromkeys(f"@{a.source_id}" for a in anchors))
             findings.append(
                 GateFinding(
@@ -651,6 +832,7 @@ def _run_gate1_citations(
     gathered_texts: Sequence[str] | None,
     source_texts_by_id: Mapping[str, str] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
+    para_entries: Sequence[tuple[str, Sequence[Any], str]] | None = None,
 ) -> tuple[list[GateFinding], tuple[str, ...]]:
     findings: list[GateFinding] = list(disk_blockers)
     cited_order: list[str] = []
@@ -665,6 +847,9 @@ def _run_gate1_citations(
 
     total_citations = 0
     secondary_citations = 0
+    printed_sets_cache: dict[str, frozenset[str]] = {}
+    surname_haystack_cache: dict[str, tuple[str, str, str, str]] = {}
+    norm_quote_source_cache: dict[str, tuple[str, str | None]] = {}
 
     for section in manuscript.sections:
         if section.heading.strip():
@@ -706,20 +891,22 @@ def _run_gate1_citations(
                             section_id=section.section_id,
                             sentence_id=None,
                             excerpt=section.heading,
+                            printed_sets_cache=printed_sets_cache,
+                            surname_haystack_cache=surname_haystack_cache,
                         )
                     )
 
         for para in section.paragraphs:
             for unit in para:
-                findings.extend(
-                    _check_writer_marker_text(
-                        unit.text,
-                        marker_sources,
-                        section_id=section.section_id,
-                        sentence_id=unit.sentence_id,
-                    )
+                u_text = unit.text
+                marker_findings, unit_has_markers = _check_writer_marker_scan(
+                    u_text,
+                    marker_sources,
+                    section_id=section.section_id,
+                    sentence_id=unit.sentence_id,
                 )
-                anchors = _collect_unit_anchors(unit.locked_citations, unit.text)
+                findings.extend(marker_findings)
+                anchors = _collect_unit_anchors(unit.locked_citations, u_text)
                 for anchor in anchors:
                     total_citations += 1
                     if anchor.primary_author is not None:
@@ -733,34 +920,40 @@ def _run_gate1_citations(
                             source_texts_by_id=source_texts_by_id,
                             section_id=section.section_id,
                             sentence_id=unit.sentence_id,
-                            excerpt=unit.text,
+                            excerpt=u_text,
+                            printed_sets_cache=printed_sets_cache,
+                            surname_haystack_cache=surname_haystack_cache,
                         )
                     )
                 findings.extend(
                     _audit_unit_quotes(
-                        unit.text,
+                        u_text,
                         anchors,
                         source_texts_by_id,
                         section_id=section.section_id,
                         sentence_id=unit.sentence_id,
+                        norm_quote_source_cache=norm_quote_source_cache,
                     )
                 )
-                for parked in decorative_citations(unit.text):
-                    findings.append(
-                        GateFinding(
-                            code="citation-decorative",
-                            severity="blocker",
-                            gate_group="citation",
-                            section_id=section.section_id,
-                            sentence_id=unit.sentence_id,
-                            message=("Decorative citation parked on a vague or general sentence."),
-                            excerpt=parked[:180],
-                            remediation=(
-                                "Tie the @S# citation to a specific finding, argument, or method "
-                                "from the opened source."
-                            ),
+                if unit_has_markers:
+                    for parked in decorative_citations(u_text):
+                        findings.append(
+                            GateFinding(
+                                code="citation-decorative",
+                                severity="blocker",
+                                gate_group="citation",
+                                section_id=section.section_id,
+                                sentence_id=unit.sentence_id,
+                                message=(
+                                    "Decorative citation parked on a vague or general sentence."
+                                ),
+                                excerpt=parked[:180],
+                                remediation=(
+                                    "Tie the @S# citation to a specific finding, argument, or method "
+                                    "from the opened source."
+                                ),
+                            )
                         )
-                    )
 
         for visual in section.visuals:
             findings.extend(
@@ -806,6 +999,8 @@ def _run_gate1_citations(
                         section_id=section.section_id,
                         sentence_id=None,
                         excerpt=visual.label,
+                        printed_sets_cache=printed_sets_cache,
+                        surname_haystack_cache=surname_haystack_cache,
                     )
                 )
 
@@ -834,7 +1029,9 @@ def _run_gate1_citations(
             )
 
     if gathered_texts:
-        findings.extend(_audit_unquoted_exact(manuscript, gathered_texts))
+        findings.extend(
+            _audit_unquoted_exact(manuscript, gathered_texts, para_entries=para_entries)
+        )
 
     return findings, tuple(cited_order)
 
@@ -1216,7 +1413,8 @@ def run_unified_gates(
 ) -> GateReport:
     """Run all 4 deterministic gate groups in a single pass on ``manuscript``."""
     exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
-    word_count = count_manuscript_words(manuscript, exclude_in_text_citations=exclude_cites)
+    para_entries = _collect_para_entries(manuscript)
+    word_count = _count_words_from_paras(para_entries, exclude_in_text_citations=exclude_cites)
 
     # Gate 1 — Citation & Source Integrity
     gate1_findings, cited_ids = _run_gate1_citations(
@@ -1225,6 +1423,7 @@ def run_unified_gates(
         gathered_texts=gathered_texts,
         source_texts_by_id=source_texts_by_id,
         disk_blockers=disk_blockers,
+        para_entries=para_entries,
     )
 
     # Gate 2 — Contract & Structure
