@@ -46,7 +46,7 @@ def build_vnext_server() -> Any:
 
 
 def build_vnext_review_server() -> Any:
-    """Build the 1-tool physically isolated reviewer MCP server."""
+    """Build the 1-tool isolated reviewer MCP server (read-only inspection, verdict-only writes)."""
     return build_vnext_reviewer_server()
 
 

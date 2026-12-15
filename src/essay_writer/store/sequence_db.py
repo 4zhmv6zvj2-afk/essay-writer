@@ -13,8 +13,8 @@ Cloud-sync safety & durability invariants:
   ``durable.refuse_repo_write`` and symlink rejection on ``sequence.db`` and its
   parent chain, runs one atomic transaction, commits, and closes immediately.
 - Strict read-only mode (``read_only=True`` / ``open_readonly``) opens SQLite
-  with URI ``?mode=ro`` plus ``PRAGMA query_only = ON`` so the isolated reviewer
-  seat physically cannot mutate the database at the SQLite level.
+  with URI ``?mode=ro`` plus ``PRAGMA query_only = ON`` so read-only inspection
+  on the isolated reviewer seat cannot mutate the database at the SQLite level.
 """
 
 from __future__ import annotations
