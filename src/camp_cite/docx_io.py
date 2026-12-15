@@ -64,6 +64,7 @@ _W_BR: Final[str] = f"{{{_W_NS}}}br"
 _W_CR: Final[str] = f"{{{_W_NS}}}cr"
 _W_NO_BREAK_HYPHEN: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
 _W_LAST_RENDERED_PAGE_BREAK: Final[str] = f"{{{_W_NS}}}lastRenderedPageBreak"
+_W_PROOF_ERR: Final[str] = f"{{{_W_NS}}}proofErr"
 _W_SECT_PR: Final[str] = f"{{{_W_NS}}}sectPr"
 _W_DRAWING: Final[str] = f"{{{_W_NS}}}drawing"
 _W_PICT: Final[str] = f"{{{_W_NS}}}pict"
@@ -131,7 +132,7 @@ _SKIP_VISIBLE_TAGS: Final[frozenset[str]] = frozenset(
 )
 
 _CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
 )
 _REF_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?:\d{1,2}(?:\.\d{1,2}){0,2}|[ivxlcdm]{1,5})[.)]?\s++)?"
@@ -543,24 +544,33 @@ def _is_superscript(rpr: Any) -> bool:
 
 def _merge_runs(runs: list[TextRun]) -> tuple[TextRun, ...]:
     merged: list[TextRun] = []
+    cur_style: tuple[bool, bool, bool, bool] | None = None
+    buf: list[str] = []
+
+    def _flush() -> None:
+        if cur_style is not None and buf:
+            merged.append(
+                TextRun(
+                    text="".join(buf),
+                    italic=cur_style[0],
+                    bold=cur_style[1],
+                    superscript=cur_style[2],
+                    small_caps=cur_style[3],
+                )
+            )
+            buf.clear()
+
     for run in runs:
         if not run.text:
             continue
-        if merged and (
-            merged[-1].italic == run.italic
-            and merged[-1].bold == run.bold
-            and merged[-1].superscript == run.superscript
-            and merged[-1].small_caps == run.small_caps
-        ):
-            merged[-1] = TextRun(
-                text=merged[-1].text + run.text,
-                italic=run.italic,
-                bold=run.bold,
-                superscript=run.superscript,
-                small_caps=run.small_caps,
-            )
+        style = (run.italic, run.bold, run.superscript, run.small_caps)
+        if style == cur_style:
+            buf.append(run.text)
         else:
-            merged.append(run)
+            _flush()
+            cur_style = style
+            buf.append(run.text)
+    _flush()
     return tuple(merged)
 
 
@@ -832,11 +842,15 @@ def _split_runs_by_newline(runs: tuple[TextRun, ...]) -> list[tuple[TextRun, ...
 
 def _expand_multiline_reference_paragraph(
     para: DocxParagraph,
+    *,
+    appendix_tail_out: list[tuple[TextRun, ...]] | None = None,
 ) -> tuple[list[DocxParagraph], str, int]:
     """Split a References paragraph containing Shift+Enter ``<w:br/>`` separated entries.
 
     Returns ``(expanded_ref_paragraphs, appendix_stop_label, appendix_lines_skipped)``.
     Continuation lines without a reference date stay attached to the preceding entry.
+    When ``appendix_tail_out`` is supplied, every line at or after the appendix boundary
+    is appended to it so callers can preserve the appendix tail verbatim.
     """
     if "\n" not in para.text:
         return ([para], "", 0)
@@ -864,9 +878,13 @@ def _expand_multiline_reference_paragraph(
             if not appendix_label:
                 appendix_label = line_text
             appendix_skipped += 1
+            if appendix_tail_out is not None:
+                appendix_tail_out.append(lr)
             continue
         if appendix_label:
             appendix_skipped += 1
+            if appendix_tail_out is not None:
+                appendix_tail_out.append(lr)
             continue
         if not grouped or _REF_ENTRY_DATE_RE.search(line_text):
             grouped.append(list(lr))
@@ -1455,15 +1473,15 @@ def _apply_span_replacements_to_paragraph(
     if not valid_reps:
         return 0
 
-    # Pre-index each <w:r> element's full text span and simple-children validity in O(S)
-    run_spans: dict[int, tuple[int, int, str, Any]] = {}
-    for seg_start, seg_end, seg_text, r_el, _t_el in segments:
+    # Pre-index each <w:r> element's full text span in O(S)
+    run_spans: dict[int, tuple[int, int, Any]] = {}
+    for seg_start, seg_end, _seg_text, r_el, _t_el in segments:
         rid = id(r_el)
         prev = run_spans.get(rid)
         if prev is None:
-            run_spans[rid] = (seg_start, seg_end, seg_text, r_el)
+            run_spans[rid] = (seg_start, seg_end, r_el)
         else:
-            run_spans[rid] = (prev[0], seg_end, prev[2] + seg_text, r_el)
+            run_spans[rid] = (prev[0], seg_end, r_el)
 
     _simple_run_tags = frozenset({_W_RPR, _W_T, _W_LAST_RENDERED_PAGE_BREAK, _W_NO_BREAK_HYPHEN})
 
@@ -1657,13 +1675,52 @@ def _write_bytes_atomic(dest: Path, payload: bytes, *, overwrite: bool) -> None:
 
 
 def _is_removable_blank_spacer(p_el: Any) -> bool:
-    """True when a blank paragraph holds only whitespace/empty runs (no section break or drawing)."""
-    ppr = p_el.find(_W_PPR)
-    if ppr is not None and ppr.find(_W_SECT_PR) is not None:
+    """True only when a blank paragraph contains strictly allowlisted inert elements.
+
+    Rejects any paragraph containing breaks (``<w:br/>``), bookmarks, comments,
+    fields, drawings, section breaks, math, or any non-inert OOXML element.
+    """
+    if getattr(p_el, "tag", None) != _W_P:
         return False
-    for el in p_el.iter():
-        if getattr(el, "tag", None) in {_W_SECT_PR, _W_DRAWING, _W_PICT}:
-            return False
+    w_prefix = f"{{{_W_NS}}}"
+    for child in p_el:
+        ctag = getattr(child, "tag", None)
+        if ctag == _W_PPR:
+            for sub in child.iter():
+                stag = getattr(sub, "tag", None)
+                if stag == _W_SECT_PR or (
+                    isinstance(stag, str) and stag.startswith(w_prefix) and stag.endswith("Change")
+                ):
+                    return False
+            continue
+        if ctag == _W_PROOF_ERR:
+            if len(child) != 0:
+                return False
+            continue
+        if ctag == _W_R:
+            for r_child in child:
+                rtag = getattr(r_child, "tag", None)
+                if rtag == _W_RPR:
+                    for sub in r_child.iter():
+                        stag = getattr(sub, "tag", None)
+                        if (
+                            isinstance(stag, str)
+                            and stag.startswith(w_prefix)
+                            and stag.endswith("Change")
+                        ):
+                            return False
+                    continue
+                if rtag == _W_T:
+                    if len(r_child) != 0 or (r_child.text or "").strip():
+                        return False
+                    continue
+                if rtag == _W_LAST_RENDERED_PAGE_BREAK:
+                    if len(r_child) != 0:
+                        return False
+                    continue
+                return False
+            continue
+        return False
     return True
 
 
@@ -1746,6 +1803,8 @@ def convert_docx_copy(
     ref_heading_el: Any | None = None
     ref_para_els: list[Any] = []
     ref_blank_spacer_els: list[Any] = []
+    preserved_br_appendix_runs: list[tuple[TextRun, ...]] = []
+    preserved_br_appendix_rpr: Any | None = None
     first_post_ref_el: Any | None = None
     body_p_els: list[Any] = []
     visited_body_indices: set[int] = set()
@@ -1798,7 +1857,23 @@ def convert_docx_copy(
                     first_post_ref_el = child
                     state = "post_references"
                 else:
-                    ref_para_els.append(child)
+                    br_appendix_tail: list[tuple[TextRun, ...]] = []
+                    expanded_refs, br_app_label, _br_app_skipped = (
+                        _expand_multiline_reference_paragraph(
+                            para_snap,
+                            appendix_tail_out=br_appendix_tail,
+                        )
+                    )
+                    if br_app_label:
+                        state = "post_references"
+                        if not expanded_refs:
+                            first_post_ref_el = child
+                        else:
+                            ref_para_els.append(child)
+                            preserved_br_appendix_runs.extend(br_appendix_tail)
+                            preserved_br_appendix_rpr = _extract_template_rpr([child])
+                    else:
+                        ref_para_els.append(child)
             else:
                 # Post-references (Appendix, etc.) — NEVER touch!
                 continue
@@ -1901,6 +1976,23 @@ def convert_docx_copy(
             else:
                 ref_heading_el.addnext(new_p._p)
                 ref_heading_el = new_p._p
+
+        for app_runs in preserved_br_appendix_runs:
+            app_p = doc.add_paragraph()
+            _append_styled_runs_to_paragraph(
+                app_p,
+                app_runs,
+                base_rpr=(
+                    preserved_br_appendix_rpr
+                    if preserved_br_appendix_rpr is not None
+                    else template_rpr
+                ),
+            )
+            if anchor_el is not None:
+                anchor_el.addprevious(app_p._p)
+            else:
+                ref_heading_el.addnext(app_p._p)
+                ref_heading_el = app_p._p
 
         for old_ref_el in (*ref_para_els, *ref_blank_spacer_els):
             parent = old_ref_el.getparent()

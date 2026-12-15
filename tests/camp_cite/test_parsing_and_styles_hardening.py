@@ -969,10 +969,10 @@ def test_docx_write_strips_xml_illegal_control_and_bidi_chars(tmp_path: Path) ->
     card = SourceCard(
         source_id="s1",
         source_type=SourceType.BOOK,
-        authors=(Contributor(family="Smith\x00", given="Ada\u202e"),),
+        authors=(Contributor(family="Smith\x00\ufffe", given="Ada\u202e"),),
         published_date=PartialDate(year=2023),
-        title="Safe\x0bTitle\x1fCheck\u200f",
-        publisher="Routledge\u2066",
+        title="Safe\x0bTitle\x1fCheck\u200f\uffff",
+        publisher="Routledge\u2066\ud800",
         publisher_place="London",
     )
     res = generate((card,), style_id="apa7", output_docx=out)
@@ -984,7 +984,7 @@ def test_docx_write_strips_xml_illegal_control_and_bidi_chars(tmp_path: Path) ->
     assert "Safetitlecheck" in ref_text
     with zipfile.ZipFile(out, "r") as zf:
         raw_xml = zf.read("word/document.xml").decode("utf-8")
-    for bad in ("\x00", "\x0b", "\x1f", "\u202e", "\u200f", "\u2066"):
+    for bad in ("\x00", "\x0b", "\x1f", "\u202e", "\u200f", "\u2066", "\ufffe", "\uffff", "\ud800"):
         assert bad not in ref_text
         assert bad not in raw_xml
 
@@ -1008,3 +1008,111 @@ def test_generate_retracted_string_true_matches_boolean_true() -> None:
         res = generate([{**base, "retracted": falsy}], style_id="apa7")
         assert not any("retracted" in w.casefold() for w in res.warnings)
         assert not any("retracted" in item.casefold() for item in res.before_you_submit)
+
+
+def test_docx_convert_preserves_appendix_after_shift_enter_br(tmp_path: Path) -> None:
+    src = tmp_path / "br_appendix.docx"
+    out = tmp_path / "br_appendix_apa.docx"
+
+    doc = Document()
+    doc.add_paragraph("Urban policy improved (Smith and Jones, 2023).")
+    doc.add_heading("References", level=1)
+
+    # Single References paragraph containing a reference + Shift+Enter + Appendix A + Question 1
+    ref_p = doc.add_paragraph()
+    ref_p.add_run("Smith, A. and Jones, B. (2023) 'Urban policy', ")
+    ref_p.add_run("Transport Policy").italic = True
+    ref_p.add_run(", 12(1), pp. 1-10.")
+    br1 = OxmlElement("w:r")
+    br1.append(OxmlElement("w:br"))
+    ref_p._p.append(br1)
+    ref_p.add_run("Appendix A: Survey")
+    br2 = OxmlElement("w:r")
+    br2.append(OxmlElement("w:br"))
+    ref_p._p.append(br2)
+    ref_p.add_run("Question 1: How often do you commute?")
+    # Separate paragraph after the Shift+Enter appendix boundary must also survive untouched
+    doc.add_paragraph("Question 2: What mode do you use?")
+    doc.save(str(src))
+
+    conv = convert(src, target_style="apa7", source_style="harvard_ctr", output_docx=out)
+    assert conv.verdict == "ready", conv.issues
+    _validate_openxml(out)
+
+    out_doc = Document(str(out))
+    texts = [p.text.strip() for p in out_doc.paragraphs if p.text.strip()]
+    assert any("Smith, A., & Jones, B. (2023)." in t for t in texts)
+    app_idx = texts.index("Appendix A: Survey")
+    assert texts[app_idx + 1] == "Question 1: How often do you commute?"
+    assert texts[app_idx + 2] == "Question 2: What mode do you use?"
+
+
+def test_docx_convert_preserves_blank_paragraphs_with_page_break_or_bookmark(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "blank_allowlist.docx"
+    out = tmp_path / "blank_allowlist_harvard.docx"
+
+    doc = Document()
+    doc.add_paragraph("Evidence shows progress (Smith & Jones, 2023).")
+    doc.add_heading("References", level=1)
+
+    # 1. Plain inert blank spacer (must be removed)
+    doc.add_paragraph("   ")
+
+    p1 = doc.add_paragraph()
+    p1.add_run("Smith, A., & Jones, B. (2023). Urban policy. ")
+    p1.add_run("Transport Policy").italic = True
+    p1.add_run(", ")
+    p1.add_run("12").italic = True
+    p1.add_run("(1), 1\u201310.")
+
+    # 2. Blank paragraph carrying an explicit page break (must be preserved)
+    pb_p = doc.add_paragraph()
+    pb_r = OxmlElement("w:r")
+    pb_br = OxmlElement("w:br")
+    pb_br.set(qn("w:type"), "page")
+    pb_r.append(pb_br)
+    pb_p._p.append(pb_r)
+
+    # 3. Blank paragraph carrying a bookmark (must be preserved)
+    bm_p = doc.add_paragraph()
+    bm_s = OxmlElement("w:bookmarkStart")
+    bm_s.set(qn("w:id"), "7")
+    bm_s.set(qn("w:name"), "ref_anchor_mark")
+    bm_e = OxmlElement("w:bookmarkEnd")
+    bm_e.set(qn("w:id"), "7")
+    bm_p._p.append(bm_s)
+    bm_p._p.append(bm_e)
+
+    doc.add_paragraph("Appendix A: Notes")
+    doc.save(str(src))
+
+    conv = convert(src, target_style="harvard_ctr", source_style="apa7", output_docx=out)
+    assert conv.verdict == "ready", conv.issues
+    _validate_openxml(out)
+
+    with zipfile.ZipFile(out, "r") as zf:
+        raw_xml = zf.read("word/document.xml").decode("utf-8")
+    assert 'w:type="page"' in raw_xml
+    assert 'w:name="ref_anchor_mark"' in raw_xml
+
+    out_doc = Document(str(out))
+    ref_heading_idx = next(
+        i for i, p in enumerate(out_doc.paragraphs) if p.text.strip() == "References"
+    )
+    # The inert whitespace-only spacer right after References was removed
+    assert "Smith, A. and Jones, B. (2023)" in out_doc.paragraphs[ref_heading_idx + 1].text
+
+
+def test_merge_runs_linear_time_on_many_same_style_runs() -> None:
+    from camp_cite.docx_io import _merge_runs
+    from camp_cite.model import TextRun
+
+    many = [TextRun("x") for _ in range(25_000)]
+    t0 = time.monotonic()
+    merged = _merge_runs(many)
+    elapsed = time.monotonic() - t0
+    assert len(merged) == 1
+    assert len(merged[0].text) == 25_000
+    assert elapsed < 0.5, f"_merge_runs on 25k runs took {elapsed:.3f}s"
