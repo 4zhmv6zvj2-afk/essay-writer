@@ -73,7 +73,13 @@ from essay_writer.workspace.durable import (
     replace_text,
     write_json,
 )
-from essay_writer.workspace.paths import SCHEME_NAMES, essay_dir, module_code, workspace_root
+from essay_writer.workspace.paths import (
+    SCHEME_NAMES,
+    essay_dir,
+    module_code,
+    work_dir,
+    workspace_root,
+)
 from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
@@ -280,8 +286,19 @@ _REF_CONTEXT_CUE = re.compile(
     r"in-text|reference\s+list|style\s+guide|footnotes?)\b"
 )
 _STYLE_NEGATION = re.compile(
-    r"(?i)\b(?:not|no|avoid|do\s+not\s+use|don['’]t\s+use|never\s+use)\s+(?:the\s+)?$"
+    r"(?i)\b(?:not|no|avoid|do\s+not\s+use|don['’]t\s+use|never\s+use|rather\s+than|instead\s+of)\s+(?:the\s+)?$"
 )
+_STYLE_TRAILING_NEGATION = re.compile(
+    r"(?i)^\s+(?:referencing|style|citations?)?\s*(?:is|are)\s+(?:not|never)\s+"
+    r"(?:accepted|allowed|permitted|used|required)\b"
+)
+_HARVARD_STYLE_DISPLAY = "Harvard (Cite Them Right, UK)"
+_APA7_STYLE_DISPLAY = "APA 7th Edition"
+_SUPPORTED_DISPLAY_NAMES = {
+    "harvard_ctr": _HARVARD_STYLE_DISPLAY,
+    "apa7": _APA7_STYLE_DISPLAY,
+}
+_APA_EDITION_NUM_RE = re.compile(r"(?i)^apa\s*(\d+)(?:st|nd|rd|th)?$")
 _UNAMBIGUOUS_STYLE = re.compile(
     r"(?i)\b(?:"
     r"(?P<apa_ed>APA\s*(?:[5-8](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
@@ -1697,31 +1714,82 @@ def _canonical_style_label(raw: str) -> str:
     canon = _CANONICAL_STYLE.get(base_alpha, cleaned)
     ed = re.search(r"\b(\d+(?:st|nd|rd|th)|[5-9])\b", cleaned, re.IGNORECASE)
     if ed and base_alpha in {"apa", "mla", "mhra", "turabian", "oscola"}:
-        return f"{canon} {ed.group(1).lower()}"
+        ed_tok = ed.group(1).lower()
+        if ed_tok.isdigit():
+            ed_tok = {"5": "5th", "6": "6th", "7": "7th", "8": "8th", "9": "9th"}.get(
+                ed_tok, f"{ed_tok}th"
+            )
+        return f"{canon} {ed_tok}"
     return canon
 
 
-def referencing_style_notice(text: str) -> str | None:
-    """Non-blocking advisory when a brief asks for a non-Harvard referencing style.
+def _has_non_negated_harvard(sentence: str) -> bool:
+    cleaned = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", sentence))
+    for match in _HARVARD_WORD.finditer(cleaned):
+        prefix = cleaned[: match.start()]
+        tail = cleaned[match.end() :]
+        if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+            continue
+        return True
+    return False
 
-    Returns None when the brief permits Harvard, is silent on referencing style,
-    or only mentions city or technical terms outside a referencing instruction.
+
+def detect_referencing_styles(text: str) -> dict[str, Any]:
+    """Return structured referencing-style detection for a brief or mark scheme.
+
+    Preserves HBR/school, negation, city-name, and IEEE-standard guards while
+    detecting both supported styles (``harvard_ctr`` and ``apa7``), mixed-style
+    choices, APA edition mismatches (e.g. ``APA 6th``), and unsupported styles.
     """
+    default_result: dict[str, Any] = {
+        "detected_styles": [],
+        "supported_styles": [],
+        "supported_style_options": [],
+        "choice_required": False,
+        "unsupported_styles": [],
+        "edition_mismatch": None,
+        "recommended_style": "harvard_ctr",
+        "recommended_display_name": _HARVARD_STYLE_DISPLAY,
+    }
     if not isinstance(text, str) or not text.strip():
-        return None
-    without_non_ref_harvard = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", text))
-    if _HARVARD_WORD.search(without_non_ref_harvard):
-        return None
+        return default_result
 
-    found: list[str] = []
-    seen_bases: set[str] = set()
+    detected: list[str] = []
+    supported: list[str] = []
+    unsupported: list[str] = []
+    seen_detected: set[str] = set()
+    seen_unsupported_bases: set[str] = set()
+    edition_mismatch: str | None = None
 
-    def _record(raw_label: str) -> None:
+    def _add_detected(label: str) -> None:
+        if label not in seen_detected:
+            seen_detected.add(label)
+            detected.append(label)
+
+    def _add_supported(style_id: str) -> None:
+        if style_id not in supported:
+            supported.append(style_id)
+        _add_detected(style_id)
+
+    def _record_non_harvard(raw_label: str) -> None:
+        nonlocal edition_mismatch
         label = _canonical_style_label(raw_label)
         base = label.split(" ", 1)[0].casefold()
-        if base not in seen_bases:
-            seen_bases.add(base)
-            found.append(label)
+        if base == "apa":
+            ed_match = _APA_EDITION_NUM_RE.fullmatch(label)
+            if ed_match is not None and ed_match.group(1) != "7":
+                if edition_mismatch is None:
+                    edition_mismatch = label
+                _add_detected(label)
+                if "apa7" not in supported:
+                    supported.append("apa7")
+                return
+            _add_supported("apa7")
+            return
+        if base not in seen_unsupported_bases:
+            seen_unsupported_bases.add(base)
+            unsupported.append(label)
+            _add_detected(label)
 
     for line in text.splitlines():
         if not line.strip():
@@ -1730,9 +1798,19 @@ def referencing_style_notice(text: str) -> str | None:
         for sentence in _SENTENCE_BREAK.split(line):
             if not sentence.strip():
                 continue
+            events: list[tuple[int, str, str]] = []
+            cleaned_harvard = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", sentence))
+            for h_match in _HARVARD_WORD.finditer(cleaned_harvard):
+                prefix = cleaned_harvard[: h_match.start()]
+                tail = cleaned_harvard[h_match.end() :]
+                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+                    continue
+                events.append((h_match.start(), "harvard", "harvard_ctr"))
+
             for match in _UNAMBIGUOUS_STYLE.finditer(sentence):
                 prefix = sentence[: match.start()]
-                if _STYLE_NEGATION.search(prefix):
+                tail = sentence[match.end() :]
+                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
                     continue
                 raw = (
                     match.group("apa_ed")
@@ -1741,31 +1819,136 @@ def referencing_style_notice(text: str) -> str | None:
                     or match.group("named")
                 )
                 if raw:
-                    _record(raw)
-            if not (is_ref_label or _REF_CONTEXT_CUE.search(sentence)):
-                continue
-            for match in _CONTEXT_STYLE.finditer(sentence):
-                prefix = sentence[: match.start()]
-                if _STYLE_NEGATION.search(prefix):
-                    continue
-                style_raw = match.group("style")
-                base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
-                if base in _CONTEXT_VERB_STYLES:
-                    tail = sentence[match.end() :]
-                    if tail.startswith(("'s", "’s")):
-                        continue
-                    if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
-                        continue
-                _record(style_raw)
+                    events.append((match.start(), "other", raw))
 
-    if not found:
-        return None
-    styles_label = " / ".join(found)
-    return (
-        f"This brief asks for {styles_label} referencing. "
-        "Essay Writer formats in-text citations and the reference list in Harvard style; "
-        "check whether Harvard is acceptable or plan to convert the references after export."
-    )
+            if is_ref_label or _REF_CONTEXT_CUE.search(sentence):
+                for match in _CONTEXT_STYLE.finditer(sentence):
+                    prefix = sentence[: match.start()]
+                    tail = sentence[match.end() :]
+                    if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+                        continue
+                    style_raw = match.group("style")
+                    base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
+                    if base in _CONTEXT_VERB_STYLES:
+                        if tail.startswith(("'s", "’s")):
+                            continue
+                        if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
+                            continue
+                    events.append((match.start(), "other", style_raw))
+
+            events.sort(key=lambda item: item[0])
+            for _pos, kind, payload in events:
+                if kind == "harvard":
+                    _add_supported("harvard_ctr")
+                else:
+                    _record_non_harvard(payload)
+
+    choice_required = len(supported) >= 2
+    recommended = supported[0] if supported else "harvard_ctr"
+    return {
+        "detected_styles": detected,
+        "supported_styles": supported,
+        "supported_style_options": [
+            {"style_id": sid, "display_name": _SUPPORTED_DISPLAY_NAMES[sid]} for sid in supported
+        ],
+        "choice_required": choice_required,
+        "unsupported_styles": unsupported,
+        "edition_mismatch": edition_mismatch,
+        "recommended_style": recommended,
+        "recommended_display_name": _SUPPORTED_DISPLAY_NAMES[recommended],
+    }
+
+
+def _brief_text_in_work_folder(essay_id: str) -> str:
+    """Read brief/rubric text files uploaded directly into a vNext essay folder."""
+    folder = work_dir(essay_id)
+    if folder.is_symlink() or not folder.is_dir():
+        return ""
+    try:
+        ws_root = workspace_root().resolve()
+        folder_resolved = folder.resolve()
+    except OSError:
+        return ""
+    if not folder_resolved.is_relative_to(ws_root):
+        return ""
+    chunks: list[str] = []
+    for path in sorted(folder.iterdir(), key=lambda p: p.name):
+        if path.is_symlink() or not path.is_file():
+            continue
+        name_low = path.name.casefold()
+        if name_low.startswith(".") or path.suffix.casefold() not in {
+            ".md",
+            ".txt",
+            ".docx",
+            ".pdf",
+        }:
+            continue
+        if not any(
+            token in name_low for token in ("brief", "rubric", "scheme", "assessment", "assignment")
+        ):
+            continue
+        try:
+            if not path.resolve().is_relative_to(folder_resolved):
+                continue
+        except OSError:
+            continue
+        text = _read(path, essay_id).strip()
+        if text:
+            chunks.append(text)
+    return "\n".join(chunks)
+
+
+def detect_brief_referencing_styles(essay_id: str, *, extra_text: str = "") -> dict[str, Any]:
+    """Detect referencing styles across all brief and mark-scheme files for ``essay_id``."""
+    parts = [
+        extra_text.strip(),
+        _brief_text_in_work_folder(essay_id),
+        _brief_text(essay_id),
+        mark_scheme_text(essay_id),
+    ]
+    combined = "\n".join(part for part in parts if part)
+    detection = detect_referencing_styles(combined)
+    notice = referencing_style_notice(combined)
+    if notice:
+        detection["notice"] = notice
+    return detection
+
+
+def referencing_style_notice(text: str) -> str | None:
+    """Non-blocking advisory for unsupported referencing styles or APA edition mismatches.
+
+    Returns None when the brief asks for Harvard (Cite Them Right, UK) or APA 7th Edition
+    (or allows choosing between them), is silent on referencing style, or only mentions
+    city or technical terms outside a referencing instruction.
+    """
+    detection = detect_referencing_styles(text)
+    edition_mismatch = detection.get("edition_mismatch")
+    unsupported = detection.get("unsupported_styles") or []
+    supported = detection.get("supported_styles") or []
+
+    if edition_mismatch and not unsupported:
+        return (
+            f"This brief asks for {edition_mismatch} referencing. "
+            f"Essay Writer formats APA references in {_APA7_STYLE_DISPLAY}; "
+            "check whether APA 7th Edition is acceptable for your module."
+        )
+    if unsupported and not supported:
+        styles_label = " / ".join(unsupported)
+        return (
+            f"This brief asks for {styles_label} referencing. "
+            f"Essay Writer formats in-text citations and the reference list in "
+            f"{_HARVARD_STYLE_DISPLAY} or {_APA7_STYLE_DISPLAY}; "
+            "check whether either is acceptable or plan to convert the references after export."
+        )
+    if edition_mismatch and unsupported:
+        styles_label = " / ".join([edition_mismatch, *unsupported])
+        return (
+            f"This brief asks for {styles_label} referencing. "
+            f"Essay Writer formats in-text citations and the reference list in "
+            f"{_HARVARD_STYLE_DISPLAY} or {_APA7_STYLE_DISPLAY}; "
+            "check whether either is acceptable or plan to convert the references after export."
+        )
+    return None
 
 
 def read_assignment(essay_id: str) -> dict[str, Any]:
@@ -1892,7 +2075,9 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             brief=brief,
             table_span=marking_table_span(brief) if brief_body else "",
         )
-    style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
+    combined_ref_text = "\n".join(part for part in (brief, scheme) if part)
+    record["referencing_style_detection"] = detect_referencing_styles(combined_ref_text)
+    style_notice = referencing_style_notice(combined_ref_text)
     if style_notice:
         record["referencing_style_notice"] = style_notice
     return record

@@ -20,7 +20,7 @@ from essay_writer.domain.manuscript_codec import is_valid_page_locator
 _PAGE_SPAN_PAT = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
 _ITEM = re.compile(rf"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z")
 _NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
-_CITED_IN_SEP = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
+_CITED_IN_SEP = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE)
 _SECONDARY_NAME_TOKEN = re.compile(
     r"\A(?:(?:al|el)-)?[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*"
@@ -48,7 +48,15 @@ _INLINE_REF_LABEL = re.compile(
     re.IGNORECASE,
 )
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
-_YEAR_OR_ND = rf"(?:{_YEAR_CORE}|no\s+date|n\.d\.)"
+_YEAR_OR_ND = (
+    rf"(?:{_YEAR_CORE}|no\s+date(?:\s+[a-z])?|n\.d\.(?:-[a-z])?|in\s+press(?:-[a-z])?|"
+    rf"forthcoming(?:-[a-z])?)"
+)
+_MONTHS = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"spring|summer|autumn|fall|winter)"
+)
 _SECONDARY_YEAR_RE = re.compile(rf"\A{_YEAR_OR_ND}\Z", re.IGNORECASE)
 _PAGE_LOCATOR = rf"(?:,\s*pp?\.\s*{_PAGE_SPAN_PAT}|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
 
@@ -74,7 +82,10 @@ _REF_EMPHASIS_PATTERNS = (
     (re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)"), r"\1"),
     (re.compile(r"(?<!\w)_([^_\n]+)_(?!\w)"), r"\1"),
 )
-_REF_YEAR_BRACKETED = re.compile(rf"\(\s*{_YEAR_OR_ND}\s*\)[.,]?", re.IGNORECASE)
+_REF_YEAR_BRACKETED = re.compile(
+    rf"\(\s*{_YEAR_OR_ND}(?:,\s*{_MONTHS}(?:\s+\d{{1,2}})?)?\s*\)[.,]?",
+    re.IGNORECASE,
+)
 _REF_YEAR_UNBRACKETED = re.compile(rf",\s*{_YEAR_OR_ND}\.", re.IGNORECASE)
 _REF_ALLOWED_AUTHOR_PAREN = re.compile(
     r"\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)"
@@ -164,11 +175,6 @@ _REF_TAIL_STRONG_MARKERS = (
 )
 
 _PAREN_SPAN = re.compile(r"\(([^()\n]+)\)")
-_MONTHS = (
-    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
-    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
-    r"spring|summer|autumn|fall|winter)"
-)
 _DATE_PREFIX_UNIT = (
     rf"(?:\d{{1,2}}\s+{_MONTHS}\s+|{_MONTHS}\s+\d{{1,2}},?\s+|{_MONTHS}\s+|(?:Q[1-4]|H[12]|FY)\s+)"
 )
@@ -507,7 +513,7 @@ def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
 _KNOWN_AUTHOR_SPLIT_RE = re.compile(r"\s*(?:&|\band\b|,)\s*", re.IGNORECASE)
 _KNOWN_AUTHOR_INITIAL_RE = re.compile(r"[A-Z]\.?")
 _REF_QUICK_GATE_RE = re.compile(
-    r"(?:1[6-9]|20)\d{2}|n\.d\.|no\s+date|references?|reference\s+list|bibliography|works\s+cited",
+    r"(?:1[6-9]|20)\d{2}|n\.d\.|no\s+date|in\s+press|forthcoming|references?|reference\s+list|bibliography|works\s+cited",
     re.IGNORECASE,
 )
 
@@ -817,6 +823,16 @@ def _is_reference_entry(normalized: str) -> bool:
     return False
 
 
+def is_reference_line(line: str) -> bool:
+    """Return True when a single line is a compiled bibliography/reference entry (Harvard or APA)."""
+    if not isinstance(line, str) or not line.strip():
+        return False
+    normalized = _normalize_ref_line(line)
+    if not normalized:
+        return False
+    return _is_reference_entry(normalized)
+
+
 _REF_YEAR_4DIGIT = re.compile(r"(?:1[6-9]|20)\d{2}")
 
 
@@ -1112,7 +1128,9 @@ def _author_year_hits(
                 if (
                     match.group("page")
                     or re.fullmatch(r"\d{4}[a-z]", year_text)
-                    or year_text.casefold() in {"no date", "n.d."}
+                    or year_text.casefold().startswith(
+                        ("no date", "n.d.", "in press", "forthcoming")
+                    )
                     or is_lone_word_author
                     or is_clause_end_two_word_person
                     or (

@@ -19,7 +19,7 @@ Example module IDs are `MOD1011AA`, `MOD1008AA`, `RPT1008AA`, and `MOD1004AA`. A
 | Tool | Seat | Purpose |
 | --- | --- | --- |
 | `essay_project` | Writer (`essay-writer`) | Manage essay projects: list, create, resume (including surviving unconfirmed previews), clone, archive, unarchive, delete, export, or import. |
-| `essay_intake` | Writer (`essay-writer`) | Read briefs and mark schemes, save the assignment contract, manage student voice profiles, and upload assignment files. |
+| `essay_intake` | Writer (`essay-writer`) | Read briefs and mark schemes (including referencing style detection for Harvard (Cite Them Right, UK) and APA 7th Edition), save the assignment contract, manage student voice profiles, and upload assignment files. |
 | `essay_research` | Writer (`essay-writer`) | Search academic catalogs, download remaining papers, check and open downloaded sources, summarize and critically review sources, save verified evidence, and save/lint the non-templated claim graph. |
 | `essay_draft` | Writer (`essay-writer`) | Create/import Micro Writing Sheets as live voice anchors, fetch 1-section drafting slices, stage/commit sections with unified gates, resolve previews, acknowledge word count, run gate audits, and check citation-safe word-limit trims. |
 | `essay_compile` | Writer (`essay-writer`) | Preview compile readiness, deterministically compile a reviewer-sealed draft into final Word deliverables (plus automatic Track Changes on Version 2+), or generate an on-demand read-only Word Track Changes comparison between any two saved versions. |

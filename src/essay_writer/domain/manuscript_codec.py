@@ -16,6 +16,7 @@ from essay_writer.domain.ir import (
     StudentSeedNote,
     VisualBlock,
     VisualKind,
+    normalize_referencing_style,
 )
 
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
@@ -84,7 +85,7 @@ _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
     rf"\A@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z"
 )
-_CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
+_CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
 )
@@ -1210,7 +1211,11 @@ def pack_to_manuscript(
     )
 
 
-def manuscript_to_pack(manuscript: ManuscriptIR) -> dict[str, Any]:
+def manuscript_to_pack(
+    manuscript: ManuscriptIR,
+    *,
+    referencing_style: str | None = None,
+) -> dict[str, Any]:
     """Convert a ManuscriptIR back into a legacy-compatible essay-writer pack dict."""
     sections_out: list[dict[str, Any]] = []
     tables_out: list[dict[str, Any]] = []
@@ -1250,7 +1255,7 @@ def manuscript_to_pack(manuscript: ManuscriptIR) -> dict[str, Any]:
             else:
                 figures_out.append(entry)
 
-    return {
+    pack: dict[str, Any] = {
         "sequence_id": manuscript.sequence_id,
         "revision": manuscript.revision,
         "ir_sha256": manuscript.ir_sha256,
@@ -1261,3 +1266,6 @@ def manuscript_to_pack(manuscript: ManuscriptIR) -> dict[str, Any]:
         "rejected_source_ids": list(manuscript.rejected_source_ids),
         "seed_notes": [seed.to_dict() for seed in manuscript.seed_notes],
     }
+    if referencing_style is not None:
+        pack["referencing_style"] = normalize_referencing_style(referencing_style)
+    return pack
