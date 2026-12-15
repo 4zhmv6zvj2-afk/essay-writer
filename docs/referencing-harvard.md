@@ -73,6 +73,7 @@ The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/wo
 - A gathered DOI is `Available at: doi:` plus that DOI. A gathered web address is `Available at:` plus the address. A web page access date, when gathered, is `(Accessed: date)`.
 - An article number stays in the article-number slot, after the volume and issue. A page from a matching look-up stays: a range is `pp. start-end` and a single page is `p. N`, even when the opened PDF has no lone printed page lines. A page value with no look-up mark that the opened file does not print stays blank. A look-up page value that is an article number, not a page, is stored and printed in the article-number slot. When neither a page nor an article number is on the opened file or the look-up, the page field stays blank. The PDF viewer index is not a page.
 - Entries follow the same alphabetical order by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title, with `2018a` / `2018b` in title order in the list and in the text. The list does not rewrite four authors as `et al.`
+- Secondary citations written with the UK Harvard `"cited in"` marker render as `(Original Author, Year, cited in Secondary Author, Year)` in the text, and only the opened secondary work appears in **References**.
 - A missing page, DOI, volume, or journal stays blank. Do not invent it. A blank is an honest gap, not a guess.
 - A figure or table source line is the gathered author and year. It is never a web address.
 

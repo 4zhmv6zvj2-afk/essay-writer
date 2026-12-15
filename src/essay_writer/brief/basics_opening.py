@@ -1,6 +1,6 @@
 """Basics-opening lines, markdown rubric-table summaries, and draft seed/gate checks.
 
-Clean leaf below ``stages/``, ``word/review.py``, and ``diagnostics/build_status.py``.
+Clean leaf below drafting, ``word/review.py``, and ``diagnostics/build_status.py``.
 One draft ask loads the assignment once through ``read_basics_opening`` and reuses it.
 """
 
@@ -304,8 +304,8 @@ def maybe_seed_basics_on_draft(
 ) -> tuple[str, bool, BasicsOpening | None]:
     """On draft, prepend the Basics pass instead of refusing when the note never opened with it.
 
-    Stage 5 does not read the brief here. Every other stage reads it once and
-    returns that load for the reply and the guidance in the same build.
+    Drafting steps (``stage == "5"``) do not read the brief here. Other steps read it once and
+    return that load for the reply and the guidance in the same build.
     """
     if stage == "5":
         return text, False, None
@@ -323,7 +323,7 @@ def maybe_seed_basics_on_draft(
 def basics_pass_block(essay_id: str, text: str) -> dict[str, object] | None:
     """Refuse a save while the short Basics pass is not the first three lines.
 
-    Daily use, with no brief and no mark scheme, is unchanged. Stage 5 does not call this.
+    Daily use, with no brief and no mark scheme, is unchanged. Drafting steps do not call this.
     This ask loads the brief once and does not change the student's note.
     """
     opening = read_basics_opening(essay_id)

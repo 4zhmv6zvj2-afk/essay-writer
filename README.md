@@ -6,14 +6,81 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-Essay Writer is a confirm-gated MCP server that helps students research a university assignment and turn it into a formatted Word essay. It powers the Essay Bot workflow across both Antigravity App on macOS and Grok Bot.
+Essay Writer helps university students research real opened papers, write in their own voice, verify UK Harvard citations and quotes against the opened PDFs, and build a clean Microsoft Word file — all locally on their computer.
 
-## What this is
+## Quick Start on Mac
+
+### Antigravity App (Mac, zero-terminal)
+
+If you use **Antigravity App** on macOS, you can install and set up Essay Writer in one step without visiting GitHub Releases, downloading a `.tar.gz` file, opening Terminal, or installing `grok`. Open **Antigravity App** and paste:
+
+```text
+Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
+```
+
+For the offline archive fallback or full operator notes (`--attach-antigravity`), see [docs/antigravity-setup.md](docs/antigravity-setup.md). Antigravity App shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install, and you can move an in-progress essay between apps via `essay_project(action="export" | "import")`.
+
+## What you get
+
+- **Real opened papers, checked page-by-page:** Every cited source is read from a real file in your essay folder. Free OpenAlex citation snowballing expands your reading list, descriptive study-quality notes summarize each study's design, and non-blocking public-registry badges (`Crossref`, `OpenAlex`, `Semantic Scholar`) record lookup provenance.
+- **Your own natural voice:** Save an optional Voice Profile once and jot a few rough points (by typing or Microsoft Word Dictate) on a 1-page `writing-sheet.docx` so drafting and revision stay in your own words and headings.
+- **Honest verification and examiner feedback:** Verification clearly separates the mechanical **File check** (opened PDFs, quotes, page numbers, word band) from the **Claim check** (paraphrased claims checked against opened PDF excerpts). A separate read-only reviewer inspects the finished draft and provides qualitative rubric feedback — never invented numeric marks out of 100 or predicted grades.
+- **Clean Microsoft Word output in UK Harvard:** Produces `<module>-final.docx` with deterministic UK Harvard citations (including `"cited in"` secondary citations that list only the opened paper in **References**), zero-LLM mechanical consistency advisories (UK/US spelling, hyphenation, undefined acronyms), citation-safe trim checks, and an optional chat-only AI-Use Declaration kept strictly out of your submission file.
+- **Easy revision rounds and tutor feedback:** Completed versions archive automatically. When you edit your Word file or want another pass, roll forward cleanly to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise). Tutor or supervisor Word margin comments (`word/comments.xml`) are extracted into a revision checklist, and Version 2+ builds automatically create a companion Word Track Changes copy (`<module>-track-changes-v<N-1>-to-v<N>.docx`) while keeping `<module>-final.docx` clean.
+- **You stay in charge:** Essay Writer never submits coursework. You approve the plan, review the draft, and own what you submit.
+
+## Using Essay Bot (students)
+
+If Essay Bot is already installed in Antigravity App on your Mac or on Grok Bot, start a new essay right away. Workflow details live in [docs/workflow.md](docs/workflow.md), and shape notes for essays, reports, and reflective diaries live in [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
+
+In a session, you move through five clear phases with 3–4 short check-ins:
+
+1. **Phase 1 — Brief & voice (`INGEST_CONTRACT`):** Share your assignment brief, mark scheme, and optional writing voice profile (`essay_intake`). The tool records your question, genre (essay, report, or reflective diary), word band, required headings, and cover rules.
+2. **Phase 2 — Verified sources & plan (`EVIDENCE_GRAPH`):** Search academic databases, expand leads with free OpenAlex snowballing, and verify full-text PDFs on disk (`essay_research`). If opened sources genuinely disagree, those disagreements are surfaced before you approve the plan. **Stop 1:** Review and approve your assignment summary and section plan before drafting starts. **Stop 2 (only if needed):** If key papers are paywalled or missing full-text PDFs, you get a short list to fetch from your university library.
+3. **Phase 3 — Writing sheet & drafting (`MICRO_SHEET_AND_DRAFTING`):** **Stop 3:** Jot 2–6 quick rough points on your 1-page `writing-sheet.docx` (typing or Microsoft Word Dictate) to anchor your own voice — or explicitly skip it — then draft section by section (`essay_draft`) with unanchored citation notes and citation-safe trim checks when you need to tighten word count.
+4. **Phase 4 — Verification, feedback & revision (`VERIFY_AND_REVISE`):** Deterministic checks verify opened PDFs, quotes, word band, student-voice preservation, mechanical consistency, and paraphrased claims against opened excerpts. Then the separate read-only reviewer (`essay_review`) inspects the draft and gives qualitative rubric feedback before sealing a `PASS`. When revising a completed or edited essay, roll forward to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise) with any Word tutor margin comments turned into a checklist.
+5. **Phase 5 — Approval & Word file (`COMPILE`):** **Stop 4:** Read the reviewed draft and approve it (`essay_compile(action="approve_draft")`). Deterministic compilation builds `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` (plus a V2+ Track Changes copy when rolling forward, and an optional chat-only AI-Use Declaration kept out of `<module>-final.docx`) — and never submits work.
+
+The finished essay is a Word file (`.docx`) using Harvard referencing ([docs/referencing-harvard.md](docs/referencing-harvard.md)). Output is Word only.
+
+The chat names the exact folder where the file was written and does not invent a Documents path:
+
+- When a Mac folder was chosen at setup, files copy to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you named) via `essay_system(action="copy_to_documents")`.
+- When neither folder is available on the machine, the files stay on the active sequence folder under `Essay-writer/<module>/versions/<n>/`.
+
+## Academic integrity
+
+Essay Writer researches and opens sources on disk, captures your own voice anchor via a Micro Writing Sheet or Voice Profile, drafts and checks citations deterministically, and runs an independent read-only review before compiling `.docx`. It can also generate a chat-only AI-Use Declaration for your own records or disclosure form (never inserted into `<module>-final.docx`). The tool does not judge institutional policy and never submits coursework.
+
+- **Student responsibility:** Using a drafting tool without disclosure, or where a course forbids it, is the student's decision and responsibility. The tool does not police usage, and the maintainer does not endorse undeclared submission.
+- **Built-in checkpoints:** You approve the assignment summary and section plan before drafting, supply or skip a Micro Writing Sheet, and approve the independently reviewed draft before final Word compilation.
+- **Course rules:** If your course prohibits generative assistance, do not use this tool.
+
+## Updating
+
+Ask in chat to check for updates (which runs `essay_system(action="update")` with no Terminal needed), or update from the command line:
+
+```text
+essay-writer --check-update
+essay-writer --update
+```
+
+`--check-update` queries the GitHub Releases API for the newest version and prints your current version, the latest tag, and whether an update is available (falling back to the public releases feed if the API is blocked or rate-limited).
+
+`--update` downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS` (with opt-in Sigstore verification via `--verify-signature` when `cosign` is on `PATH`; see [Verify a release](#verify-a-release)), installs the hash-pinned runtime and updated package, and runs a health check. If the runtime requirements succeed and a later step fails, the updater reports that the environment changed and was not rolled back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup stay untouched. Start a new chat after updating so the host loads the new server process.
+
+On hosts whose proxy resolves external domains to the standard fake-IP range, set `ESSAY_WRITER_TRUSTED_EGRESS` to a subnet of `198.18.0.0/15` in the environment or setup secrets file. Any invalid token or out-of-range subnet disables the opt-in. Proxies using other ranges such as `10.0.0.0/8` or `100.64.0.0/10` are not supported. Leave this setting empty everywhere else.
+
+If you run from a git checkout, update with `git pull`; `--update` refuses a source checkout unless you pass `--force` to replace it with a release package.
+
+---
+
+## Under the hood (operators, security reviewers, and developers)
 
 - **Sole 7-tool single-database MCP server.** Bare `essay-writer` launches the 6 stateless writer tools (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, and `essay_system`) backed by one cloud-sync-safe `sequence.db` file, and `essay-writer --reviewer` launches the physically isolated read-only `essay_review` server (`--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
-- **A separate independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`). The writer server refuses final Word compilation until that separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
-- **3–4 calm student stops with durable confirmations.** Instead of per-stage ledger cards, students confirm only at meaningful milestones (plan approval, optional library PDF download if needed, Micro Writing Sheet voice anchor, and final draft approval before Word export). Staged previews (`pending_tx`) live inside `sequence.db` with no time expiry so multi-day pauses or app restarts resume cleanly via `essay_project(action="resume")`; if the underlying draft changes, stale confirmations refuse cleanly (`tx-stale`). See [docs/workflow.md](docs/workflow.md) for the full 5-phase workflow.
-- **Single-file persistence & read-only previous-version safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus ordinary visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`).
+- **Physically isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`). The writer server refuses final Word compilation until that separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
+- **Durable confirmations with native popups.** Stops 1, 3, and 4, plus roll-forward and archived-module reopen, open native MCP Form Elicitation popups on popup-capable hosts backed by durable `pending_tx` previews in `sequence.db` (and support staged `pending_tx` previews on any host with no time expiry so multi-day pauses or app restarts resume cleanly via `essay_project(action="resume")`; non-elicitation hosts confirm with the student in chat/UI cards first, and if the underlying draft changes, stale confirmations refuse cleanly with `tx-stale`). See [docs/workflow.md](docs/workflow.md) for the full 5-phase workflow.
+- **Single-file persistence and read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus ordinary visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`).
 - **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and Harvard referencing guides live in `src/essay_writer/prompts/` and `src/essay_writer/runtime/` and ship inside the package rather than being fetched at runtime.
 - **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
 
@@ -25,57 +92,18 @@ This repository is maintained in the open by one person primarily for bug report
 
 ## What it is not
 
-- **Not a submission service.** Essay Writer never submits work. It helps gather opened sources, anchor the student's writing voice, draft section-by-section, run independent review, and compile formatted Word files; the student approves the plan and draft and owns what they submit.
+- **Not a submission service.** Essay Writer never submits work.
 - **Not a hosted service.** There is no central server, user account, or bundled API key; it runs locally as an MCP process.
 - **Not a general-purpose Word or citation library.**
 - **Not on PyPI.** Releases ship as source archives and verifiable build artifacts on GitHub.
-
-## Academic integrity
-
-Essay Writer researches and opens sources on disk, captures the student's own voice anchor via a Micro Writing Sheet or voice profile, drafts and checks citations deterministically, and runs an independent read-only review before compiling `.docx`. The tool does not judge institutional policy and never submits coursework.
-
-- **Student responsibility.** Using a drafting tool without disclosure, or where a course forbids it, is the student's decision and responsibility. The tool does not police usage, and the maintainer does not endorse undeclared submission.
-- **Built-in checkpoints.** The student approves the assignment summary and section argument plan before drafting, supplies or skips a Micro Writing Sheet, and approves the independently reviewed draft before final Word compilation.
-- **Course rules.** If your course prohibits generative assistance, do not use this tool.
-
-## Using Essay Bot (students)
-
-If Essay Bot is already installed in Antigravity App on your Mac or on Grok Bot, you can start a new essay right away. If you still need to set it up in Antigravity App without using Terminal, follow [docs/antigravity-setup.md](docs/antigravity-setup.md). You can also move an in-progress essay between Antigravity App and Grok Bot in plain language using portable handoff bundles (`essay_project(action="export" | "import")`).
-
-Workflow phases and tool details are documented in [docs/workflow.md](docs/workflow.md), and shape notes for essays, reports, and reflective diaries live in [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
-
-In a session, you move through five clear phases with 3–4 short check-ins:
-
-1. **Assignment contract & voice (`INGEST_CONTRACT`).** Share your assignment brief, mark scheme, and optional writing voice profile (`essay_intake`). The tool records the question, genre (essay, report, or reflective diary), word band, required headings, and cover rules.
-2. **Verified sources & argument plan (`EVIDENCE_GRAPH`).** Search academic databases and verify downloaded full-text PDFs on disk (`essay_research`). If more full-text PDFs are needed, the tool lists the remaining papers for your university library. **Stop 1:** Review and approve your assignment summary and section plan before drafting starts.
-3. **Micro Writing Sheet & section drafting (`MICRO_SHEET_AND_DRAFTING`).** **Stop 2:** Jot 2–6 quick rough points on your 1-page `writing-sheet.docx` (for typing or Microsoft Word Dictate) to anchor your own natural voice — or explicitly skip it — then draft section by section using focused context slices (`essay_draft`).
-4. **Automated gates & independent review (`VERIFY_AND_REVISE`).** Four deterministic gate groups check citations, opened PDFs, quotes, word band, student-voice preservation, and style. Then the physically isolated reviewer (`essay-writer --reviewer`) inspects the draft read-only and seals a `PASS` or revision notes (`essay_review`).
-5. **Approval & Word compilation (`COMPILE`).** **Stop 3:** Read the reviewed draft and approve it (`essay_compile(action="approve_draft")`). Deterministic compilation then builds `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` — and never submits work.
-
-The finished essay is a Word file (`.docx`) using Harvard referencing ([docs/referencing-harvard.md](docs/referencing-harvard.md)). Output is Word only.
-
-The chat names the exact folder where the file was written and does not invent a Documents path:
-
-- When a Mac folder was chosen at setup, files copy to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you named) via `essay_system(action="copy_to_documents")`.
-- When neither folder is available on the machine, the files stay on the active sequence folder under `Essay-writer/<module>/versions/<n>/`.
 
 ## Citation policy
 
 When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
 
-Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard citations and alphabetical References list from the verified `EvidenceCatalog`.
+Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard citations and alphabetical References list from the verified `EvidenceCatalog`.
 
-## Setting it up (operators)
-
-### Antigravity App (Mac, zero-terminal)
-
-Students on macOS can install and run Essay Writer inside Antigravity App without visiting GitHub Releases, downloading a `.tar.gz` file, opening Terminal, or installing `grok`. Open **Antigravity App** and paste:
-
-```text
-Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
-```
-
-See [docs/antigravity-setup.md](docs/antigravity-setup.md) for the offline release-archive fallback and full operator instructions (`--attach-antigravity`), which share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install and support moving essays between apps via `essay_project(action="export" | "import")`.
+## Setting up Grok Bot (operators)
 
 ### Grok Bot
 
@@ -95,25 +123,6 @@ Essay Bot will prompt in chat for three choices:
 3. Optional search helpers: your Consensus key and plan tier, an email for free Unpaywall PDF lookup, and a free OpenAlex key.
 
 Paste keys only when the chat asks for a secret, never into ordinary chat messages.
-
-## Updating
-
-An installed copy updates from the newest GitHub release (from chat via `essay_system(action="update")` or from the CLI):
-
-```text
-essay-writer --check-update
-essay-writer --update
-```
-
-`--check-update` queries the GitHub Releases API for the newest version and prints your current version, the latest tag, and whether an update is available. If the API is blocked or rate-limited, it falls back to the public releases feed to locate the archive and `SHA256SUMS`.
-
-`--update` downloads the release archive and verifies its SHA-256 checksum against `SHA256SUMS`. Sigstore verification is opt-in via `--verify-signature` when `cosign` is on `PATH`; full manual verification steps are in [Verify a release](#verify-a-release) below. The updater then installs the hash-pinned runtime and updated package into the existing environment and runs health verification.
-
-If the runtime requirements succeed and a later step fails, the updater reports that the environment changed and was not rolled back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup are left untouched. Start a new chat after updating so the host loads the new server process.
-
-On hosts whose proxy resolves external domains to the standard fake-IP range, set `ESSAY_WRITER_TRUSTED_EGRESS` to a subnet of `198.18.0.0/15` in the environment or setup secrets file. Any invalid token or out-of-range subnet disables the opt-in. Proxies using other ranges such as `10.0.0.0/8` or `100.64.0.0/10` are not supported. Leave this setting empty everywhere else.
-
-If you run from a git checkout, update with `git pull`; `--update` refuses a source checkout unless you pass `--force` to replace it with a release package. Copies older than `--update` support must run the first-run download once; after that, the CLI handles updates.
 
 ## What setup does to the computer
 
@@ -162,7 +171,7 @@ Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pin
 
 From 0.9.19 onward, each GitHub release ships the wheel, the source distribution (`.tar.gz`), `SHA256SUMS`, a `.sigstore.json` bundle for each of those three files, and `provenance.intoto.jsonl`. (Releases 0.9.15 through 0.9.18 shipped only the wheel, sdist, and `SHA256SUMS` without signatures or attestations.)
 
-Download all `0.11.0` release files into one directory (`essay_writer-0.11.0-py3-none-any.whl`, `essay_writer-0.11.0.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
+Download all `0.12.0` release files into one directory (`essay_writer-0.12.0-py3-none-any.whl`, `essay_writer-0.12.0.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
 
 ```bash
 # 1. Verify SHA-256 checksums
@@ -170,16 +179,16 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
-  --bundle essay_writer-0.11.0-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.12.0-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.11.0-py3-none-any.whl
+  essay_writer-0.12.0-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.11.0.tar.gz.sigstore.json \
+  --bundle essay_writer-0.12.0.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.11.0.tar.gz
+  essay_writer-0.12.0.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -188,11 +197,11 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
-gh attestation verify essay_writer-0.11.0-py3-none-any.whl \
+gh attestation verify essay_writer-0.12.0-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
-gh attestation verify essay_writer-0.11.0.tar.gz \
+gh attestation verify essay_writer-0.12.0.tar.gz \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
@@ -201,7 +210,7 @@ gh attestation verify essay_writer-0.11.0.tar.gz \
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:
 
 ```bash
-git checkout v0.11.0
+git checkout v0.12.0
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild

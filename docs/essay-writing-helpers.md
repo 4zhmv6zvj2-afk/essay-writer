@@ -4,19 +4,19 @@
 
 ## Precedence
 
-The module brief, do not invent sources, approve the save, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
+The module brief, do not invent sources, approve the checkpoint, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
 
-Essay Bot and Grok Build walk the stage checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
+Essay Bot and Grok Build walk the phase checklist internally while structured records live in `sequence.db`. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean confirmation prompt. Bullets or a table are fine when the content is long. Limits the person must know, such as Phase 1 limiting conditions, always appear in that prose.
 
 ## When to open this file
 
 Open this file when the brief is an essay. If the brief says report, stop and open `docs/report-writing-helpers.md`. If the whole assignment is a reflective diary of entries, open `docs/reflective-diary-helpers.md`. A reflective section inside this essay stays in `docs/academic-writing-helpers.md`.
 
-## 1. Analyse the task
+## Phase 1 (`INGEST_CONTRACT`): Analyse the task
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
+Do not restate this phase. Use the checklist in `docs/academic-writing-helpers.md`.
 
-## 2. Establish a thesis
+## Phase 1 (`INGEST_CONTRACT`): Establish a thesis
 
 An essay's kept decision is the thesis: state the argument in one or two sentences that answer the question. This file has no purpose-and-scope alternative.
 
@@ -27,9 +27,15 @@ An essay's kept decision is the thesis: state the argument in one or two sentenc
 - Broaden first (brainstorm, keep the ideas), then narrow. An essay's kept decision is the thesis. The kept thesis is the narrowed claim.
 - The thesis answers the question in one or two sentences you can discuss throughout.
 - The essay is balanced. Opposing views are examined only when a gathered source states them.
-- Approve the save before this thesis is treated as saved.
+- Approve the plan at Stop 1 before this thesis is treated as locked for drafting.
 
-## 3. Write an essay plan
+## Phase 2 (`EVIDENCE_GRAPH`): Research and essay plan
+
+### Annotated bibliography and critical review
+
+Do not restate these research checklists here. Use the shared checklists in `docs/academic-writing-helpers.md`.
+
+### Write an essay plan
 
 Outline the introduction, the body, and the conclusion. The points are the reasons for the thesis. Scale the number of points to the length. For about 1,000 to 1,500 words, aim for 3 to 4 main points.
 
@@ -38,57 +44,39 @@ Outline the introduction, the body, and the conclusion. The points are the reaso
 - The plan holds the thesis and the main points as the reasons for that answer, in logical order.
 - Each main point has room for reasoning and gathered evidence, and names sources you expect to use.
 - Revise the plan after research. If the plan is itself assessed, follow that assessment’s form.
-- Approve the save before the plan is locked.
+- Approve Stop 1 before the plan is locked for drafting.
 
-## Annotated bibliography
+### After research, revisit the plan
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
-
-## Critical review
-
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
-
-## After research, revisit the plan
-
-After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit the thesis only if the research breaks it. The thesis should still be the best one-sentence answer. A small wording change is allowed. A break of that claim is not a small change.
+After verified sources are gathered and reviewed, revisit the essay plan before Stop 1 approval and drafting. Revisit the thesis only if the research breaks it. The thesis should still be the best one-sentence answer. A small wording change is allowed. A break of that claim is not a small change.
 
 Check that the section arguments still hold, that the word weights still match the brief, and that each source type is a real title, with gaps named. Leave out anything the research never showed. Do not invent sources. Use only the year printed in the opened source. Do not add a second year.
 
-If anything changes, show what changed and why, from the gathered sources, and record that in the tracking note. Approve that save again before the first draft. If the thesis breaks, approve stage 2 again and then approve stage 3 again. Do not silently rewrite the plan into the draft.
+If anything changes, show what changed and why from the gathered sources, update the contract and claim graph in `sequence.db`, and record fresh Stop 1 approval before drafting. Do not silently rewrite the plan into the draft.
 
-## 5. Write your first draft
+## Phase 3 (`MICRO_SHEET_AND_DRAFTING`): Write your first draft
 
 Write the essay as an argument that answers the question. The critical-review notes are evidence for that argument. Do not paste those notes in as the draft. The opening follows this argument: a thesis that answers the question, then a road map of the main ideas. Do not open with a general sentence built only from the topic nouns. Each body paragraph is one idea. A paragraph closer must not only restate the topic sentence. Make it assignment-specific: a cited finding, a limit, or a figure. The close stays with this argument and adds no new information. Do not close with an automatic In conclusion that only restates the topic. Walk **Essay shape** below.
 
 A section the brief names as reflection uses the reflective-writing rules in `docs/academic-writing-helpers.md`. The rest of this file stays an essay.
 
-Paraphrase, summary, and quotation follow the source-use note in `docs/academic-writing-helpers.md`. Opposing views come only from gathered material. Do not invent sources. Approve the draft before treating it as locked for Word.
+Paraphrase, summary, and quotation follow the source-use note in `docs/academic-writing-helpers.md`. Opposing views come only from gathered material. Do not invent sources. Complete independent review and Stop 4 approval before treating the draft as locked for final Word compilation.
 
-The first-draft chat stays quiet until the finished draft is saved. When the critical-review notes are too long, follow the stage 5 checklist in `docs/academic-writing-helpers.md`: drop only a repeated model line, then groups that fit, then a re-opened passage. Do not cut a note short in silence, and do not invent a quotation.
+Drafting chat stays quiet until the sections are saved. When the critical-review notes are too long, follow the Phase 3 drafting checklist in `docs/academic-writing-helpers.md`: drop only a repeated model line, then groups that fit, then a re-opened passage. Do not cut a note short in silence, and do not invent a quotation.
 
-## 6. Re-read and make changes
+## Phase 4 (`VERIFY_AND_REVISE`): Re-read, feedback, edit, and citations
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. The structure test is the essay shape.
+- **Re-read and ask for feedback:** Use the shared checklists in `docs/academic-writing-helpers.md`. The structure test is **Essay shape** below.
+- **Edit and redraft your essay:** The conclusion adds nothing new. Each paragraph supports the thesis. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. When rolling forward a completed or edited essay to Version `N+1`, students choose a restart point (Stages 1–4, default Stage 4 — Verify and revise).
+- **References and citations:** Use `docs/referencing-harvard.md` only. Independent review (`essay_review`) and Stop 4 approval run before the tool compiles the final `.docx`.
 
-## 7. Ask for feedback
+## Phase 5 (`COMPILE`): Finish the Word file
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
-
-## 8. Edit and redraft your essay
-
-The conclusion adds nothing new. Each paragraph supports the thesis. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. Approve the save before the tool writes `.docx`.
-
-## 9. Complete your references and citations
-
-Do not restate this stage. Use `docs/referencing-harvard.md` only.
-
-## 10. Finish the Word file
-
-Do not restate this stage. Submission is out of this tool. Follow the brief’s submission rules.
+Do not restate this phase. Submission is out of this tool. Follow the brief’s submission rules.
 
 ## Essay shape
 
-From How to write a university essay. Stage 5 walks this. Drafting is not a straight line: go back to reading when a draft shows a gap.
+From How to write a university essay. Phase 3 drafting walks this. Drafting is not a straight line: go back to reading when a draft shows a gap.
 
 **Introduction** follows this argument:
 
@@ -112,7 +100,7 @@ From How to write a university essay. Stage 5 walks this. Drafting is not a stra
 - End on an assignment-specific cited finding, a limit, or a figure.
 - No new information.
 
-A transition into the next stage of the argument names the next claim. It does not only restate the paragraph just finished.
+A transition into the next part of the argument names the next claim. It does not only restate the paragraph just finished.
 
 ## What this file does not contain
 

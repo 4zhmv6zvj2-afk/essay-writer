@@ -8,9 +8,9 @@ The mark scheme is the constitution: it says what good is. The brief is the enga
 
 Where the mark scheme and the brief disagree on what is scored, on the format, on the word band, or on alignment, the mark scheme wins. Where the brief states the task, the title page, identity, and the module code, the brief prevails.
 
-Do not invent sources. Approve the save before a stage is locked. Citations stay Harvard Referencing (`docs/referencing-harvard.md`). A brief that says to spell every author in the text does not replace that guide. In the text, two or three authors are all named. Four or more authors use et al. The reference list names every author.
+Do not invent sources. Approve the checkpoint before locking the plan or final draft. Citations stay Harvard Referencing (`docs/referencing-harvard.md`). A brief that says to spell every author in the text does not replace that guide. In the text, two or three authors are all named. Four or more authors use et al. The reference list names every author.
 
-Shared checklists, clue words, source use, and academic style are in `docs/academic-writing-helpers.md`. This file does not contain a second list of ten stages.
+Shared checklists, clue words, source use, and academic style are in `docs/academic-writing-helpers.md`. This file follows the shared five-phase workflow (`Phase 1` to `Phase 5`) rather than repeating separate lists.
 
 ## When to open this file
 
@@ -36,7 +36,7 @@ Academic skills, Reflective writing, is light background. Reflection blends desc
 
 University of Sydney Learning Centre, *Reflective Writing* (2019), is the same kind of background. At university, reflection links practice, a decision, or a learning event to theory. Three levels are enough to know: descriptive, analytical, and critical. A descriptive recount is the foundation and is usually too thin for a marked assignment. Marked reflection is analytical or critical: some distance from the event, another reading of it, a link to theory, and a willingness to question the writer’s own action. As the entry moves from the event to that judgement, the language moves from what was felt to a reasoned opinion.
 
-A mind map is not a required step. Course examples from either note are not stages.
+A mind map is not a required step. Course examples from either note are not workflow phases.
 
 ## Diary shape
 
@@ -58,11 +58,11 @@ The chain of moves may teach: a decision against a real alternative, a theory on
 
 Leave these behind: the samples’ length, extra headings the brief does not allow, reference lists, and citation habits. A year printed on a sample is not a source. Do not invent a paper to match one. Do not merge samples into one diary.
 
-## Stages
+## Phases
 
-Annotated bibliography, critical review, and stages 6, 7, 9, and 10 keep the shared checklists in `docs/academic-writing-helpers.md`. The diary test inside them is below. Stages 2, 3, 5, and 8 are where this file does the work.
+Shared checklists across Phases 1 to 5 live in `docs/academic-writing-helpers.md`. The diary-specific rules for each phase are below.
 
-### 1. Analyse the task
+### Phase 1 (`INGEST_CONTRACT`): Analyse the task
 
 The chat opens with three things the student can check.
 
@@ -76,7 +76,7 @@ Say, briefly, what kind of reflection this is: a personal account that analyses 
 
 When the mark table lives only in the brief, the copy used for scoring is `marking-table.md` next to the brief. The student does not receive that copy as part of the diary. The criteria, the marks, the bands, and the words in each cell stay as printed. Do not rename a band. Leave out the marker’s form fields: participant number, comments, strengths, and areas for improvement. If the brief already has its own mark-scheme file, that file stays the copy.
 
-### 2. Establish the entries
+### Phase 1 (`INGEST_CONTRACT`): Establish the entries
 
 An essay's kept decision is the thesis. A report's kept decision is purpose and scope. A diary has no purpose-and-scope kept decision; its kept decision is the entries the brief names.
 
@@ -86,9 +86,17 @@ There is no single sentence that the whole diary has to prove.
 
 Record an initial response, then a narrower kept decision. The kept decision is still descriptive enough to see what happened, who was involved, and under what conditions. Feeling can be named. The kept decision is not saved as a feelings diary. The analysis belongs to the plan and the draft.
 
-Approve the save before the kept decision.
+Approve Stop 1 before the kept decision and diary plan are locked for drafting.
 
-### 3. Write a diary plan
+### Phase 2 (`EVIDENCE_GRAPH`): Research and diary plan
+
+#### Annotated bibliography and critical review
+
+Do not restate these research checklists here. Use the shared checklists in `docs/academic-writing-helpers.md`. Citations follow Harvard Referencing.
+
+A source earns its place because it helps analyse an entry: the decision or the event, the theory, or the impact the brief asks for. The reference list at the end of a sample diary is not a reading list. Critical-review notes stay source material and are not pasted in as the diary entries.
+
+#### Write a diary plan
 
 The plan has one part for each entry the brief names, in the brief’s order. Each part uses the chain above, adapted to the brief. Only the headings the brief allows.
 
@@ -100,45 +108,37 @@ An entry length stays on the entry. The total stays on the whole body.
 
 Sources are named as support for that entry. The plan is not a literature review.
 
-Approve the save before the plan is locked.
+Approve Stop 1 before the plan is locked for drafting.
 
-### After research, revisit the plan
+#### After research, revisit the plan
 
-After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit the entries only if the research breaks a decision or an event. A small wording change stays on the plan. A break of that claim is not a small change. A diary has no thesis.
+After verified sources are gathered and reviewed, revisit the diary plan before Stop 1 approval and drafting. Revisit the entries only if the research breaks a decision or an event. A small wording change stays on the plan. A break of that claim is not a small change. A diary has no thesis.
 
 Check that each entry’s chain still holds, that the word weights still match the brief, and that each source type is a real title, with gaps named. Leave out anything the research never showed. Do not invent sources. Use only the year printed in the opened source. Do not add a second year.
 
-If anything changes, show what changed and why, from the gathered sources, and record that in the tracking note. Approve that save again before the first draft. If a decision or an event breaks, approve stage 2 again and then approve stage 3 again. Do not silently rewrite the plan into the draft.
+If anything changes, show what changed and why from the gathered sources, update the contract and claim graph in `sequence.db`, and record fresh Stop 1 approval before drafting. Do not silently rewrite the plan into the draft.
 
-### Annotated bibliography
+### Phase 3 (`MICRO_SHEET_AND_DRAFTING`): Write your first draft
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. Citations follow Harvard Referencing.
-
-A source earns its place because it helps analyse an entry: the decision or the event, the theory, or the impact the brief asks for. The reference list at the end of a sample diary is not a reading list.
-
-### Critical review
-
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. Those notes stay source material. They are not pasted in as the diary entries.
-
-### 5. Write your first draft
-
-The chat stays quiet until the finished draft is saved.
+Drafting chat stays quiet until the sections are saved.
 
 The draft is the entries from the plan, in the voice the brief allows. Each entry walks the chain. Description opens the entry. Analysis applies theory or evidence to the decision or the event. Evaluation judges the impact, including a limit. The writer’s own response says what changed. The wording moves from what was felt at the time to a reasoned judgement, with room for uncertainty and for a concession.
 
 The draft uses only the headings the brief allows. It does not add an essay introduction and conclusion around the entries unless the brief asks for them. It does not add report sections. It does not include the marker’s comments block. It does not copy a sample’s length, its references, or its citation habits.
 
-In-text citations are Harvard Referencing: family name and year. The first Word reference list uses each gathered source in full (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry.
+In-text citations are Harvard Referencing: family name and year. The compiled Word reference list uses each gathered source in full (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry.
 
 Word counts are met. An entry length stays on the entry, and the total stays on the whole body.
 
-### 6. Re-read and make changes
+### Phase 4 (`VERIFY_AND_REVISE`): Re-read, feedback, edit, and citations
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. The read checks the diary: the headings the brief allows, the word counts, the chain in every entry, the voice the brief allows, and learning across the entries when that was asked for. A changed Word file still starts the next copy of the work and leaves the earlier copy in place.
+#### Re-read and make changes
 
-### 7. Ask for feedback
+Use the shared checklist in `docs/academic-writing-helpers.md`. The read checks the diary: the headings the brief allows, the word counts, the chain in every entry, the voice the brief allows, and learning across the entries when that was asked for. A changed Word file rolls forward onto Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise) and leaves the earlier copy in place.
 
-Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. Questions come before any later edit. They are tied to the top band and the brief:
+#### Ask for feedback
+
+Use the shared checklist in `docs/academic-writing-helpers.md`. Questions come before any later edit. They are tied to the top band and the brief:
 
 - Is each decision or event explicit, and tied to the occasion the brief names?
 - Is a theory or a source applied to it, rather than named and left?
@@ -150,17 +150,15 @@ Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.m
 
 The questions are asked again if someone tries to skip them.
 
-### 8. Edit and redraft your diary
+#### Edit and redraft your diary
 
 The edit improves the diary. It does not turn it into a third-person essay, and it does not add a report conclusion, unless the brief asked for that shape. Cuts remove repetition. They do not turn a true sentence into a false one. Entries that are over or under a per-entry allowance are brought inside it, and the whole piece is brought inside the overall allowance. The brief’s headings stay.
 
-Approve the save before the tool writes `.docx`.
+#### References and citations
 
-### 9. Complete your references and citations
+Harvard stays the Harvard Referencing guide. Use `docs/referencing-harvard.md` only. A brief line about spelling every author in the text is not adopted. Complete independent review (`essay_review`) and Stop 4 approval before the tool compiles `.docx`.
 
-Harvard stays the Harvard Referencing guide. Do not restate this stage. Use `docs/referencing-harvard.md` only. A brief line about spelling every author in the text is not adopted.
-
-### 10. Finish the Word file
+### Phase 5 (`COMPILE`): Finish the Word file
 
 The tool does not submit. It prepares the final Word file and tells the student where the brief says the file goes. The final file follows the brief’s presentation. Review notes stay in their own file. The diary does not contain the marker form.
 
