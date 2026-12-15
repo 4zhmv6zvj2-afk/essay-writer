@@ -1688,8 +1688,14 @@ def _is_removable_blank_spacer(p_el: Any) -> bool:
         if ctag == _W_PPR:
             for sub in child.iter():
                 stag = getattr(sub, "tag", None)
-                if stag == _W_SECT_PR or (
-                    isinstance(stag, str) and stag.startswith(w_prefix) and stag.endswith("Change")
+                if (
+                    stag == _W_SECT_PR
+                    or stag in _TRACKED_CHANGE_TAGS
+                    or (
+                        isinstance(stag, str)
+                        and stag.startswith(w_prefix)
+                        and stag.endswith("Change")
+                    )
                 ):
                     return False
             continue
@@ -1703,7 +1709,7 @@ def _is_removable_blank_spacer(p_el: Any) -> bool:
                 if rtag == _W_RPR:
                     for sub in r_child.iter():
                         stag = getattr(sub, "tag", None)
-                        if (
+                        if stag in _TRACKED_CHANGE_TAGS or (
                             isinstance(stag, str)
                             and stag.startswith(w_prefix)
                             and stag.endswith("Change")

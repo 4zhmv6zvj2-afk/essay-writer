@@ -1116,3 +1116,84 @@ def test_merge_runs_linear_time_on_many_same_style_runs() -> None:
     assert len(merged) == 1
     assert len(merged[0].text) == 25_000
     assert elapsed < 0.5, f"_merge_runs on 25k runs took {elapsed:.3f}s"
+
+
+def test_blank_spacer_rejects_tracked_paragraph_mark_revisions_in_ppr_and_rpr(
+    tmp_path: Path,
+) -> None:
+    from camp_cite.docx_io import (
+        DocxConvertedReference,
+        _is_removable_blank_spacer,
+        convert_docx_copy,
+    )
+    from camp_cite.model import TextRun
+    from camp_cite.registry import get_style
+
+    src = tmp_path / "tracked_blank_spacers.docx"
+    out = tmp_path / "tracked_blank_spacers_out.docx"
+
+    doc = Document()
+    doc.add_paragraph("Body text (Smith, 2023).")
+    doc.add_heading("References", level=1)
+
+    p_ref = doc.add_paragraph("Smith, A. (2023). Example article. Nature, 1(1), 1-5.")
+    assert p_ref is not None
+
+    # 1. Blank paragraph with tracked paragraph-mark deletion inside <w:pPr><w:rPr><w:del .../>
+    del_p = doc.add_paragraph()
+    del_ppr = del_p._p.get_or_add_pPr()
+    del_rpr = OxmlElement("w:rPr")
+    del_el = OxmlElement("w:del")
+    del_el.set(qn("w:id"), "11")
+    del_el.set(qn("w:author"), "Reviewer")
+    del_el.set(qn("w:date"), "2026-01-01T00:00:00Z")
+    del_rpr.append(del_el)
+    del_ppr.append(del_rpr)
+
+    # 2. Blank paragraph with tracked paragraph-mark insertion inside <w:pPr><w:rPr><w:ins .../>
+    ins_p = doc.add_paragraph()
+    ins_ppr = ins_p._p.get_or_add_pPr()
+    ins_rpr = OxmlElement("w:rPr")
+    ins_el = OxmlElement("w:ins")
+    ins_el.set(qn("w:id"), "12")
+    ins_el.set(qn("w:author"), "Reviewer")
+    ins_el.set(qn("w:date"), "2026-01-01T00:00:00Z")
+    ins_rpr.append(ins_el)
+    ins_ppr.append(ins_rpr)
+
+    # 3. Blank paragraph with tracked change nested inside <w:r><w:rPr>
+    run_rev_p = doc.add_paragraph()
+    run_rev_r = OxmlElement("w:r")
+    run_rev_rpr = OxmlElement("w:rPr")
+    run_rev_el = OxmlElement("w:moveFrom")
+    run_rev_el.set(qn("w:id"), "13")
+    run_rev_rpr.append(run_rev_el)
+    run_rev_r.append(run_rev_rpr)
+    run_rev_p._p.append(run_rev_r)
+
+    assert _is_removable_blank_spacer(del_p._p) is False
+    assert _is_removable_blank_spacer(ins_p._p) is False
+    assert _is_removable_blank_spacer(run_rev_p._p) is False
+
+    doc.add_paragraph("Appendix A: Tail")
+    doc.save(str(src))
+
+    harvard = get_style("harvard_ctr")
+    convert_docx_copy(
+        src,
+        out,
+        converted_references=(
+            DocxConvertedReference(
+                text="Smith, A. (2023) 'Example article', Nature, 1(1), pp. 1-5.",
+                runs=(TextRun("Smith, A. (2023) 'Example article', Nature, 1(1), pp. 1-5."),),
+            ),
+        ),
+        target_layout=harvard.metadata.bibliography_layout,
+        target_heading="References",
+    )
+
+    with zipfile.ZipFile(out, "r") as zf:
+        raw_xml = zf.read("word/document.xml").decode("utf-8")
+    assert 'w:id="11"' in raw_xml and "<w:del " in raw_xml
+    assert 'w:id="12"' in raw_xml and "<w:ins " in raw_xml
+    assert 'w:id="13"' in raw_xml and "<w:moveFrom " in raw_xml
