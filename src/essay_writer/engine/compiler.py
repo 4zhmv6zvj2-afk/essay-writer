@@ -35,17 +35,31 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.manuscript_codec import manuscript_to_pack
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, blocked_cover_field_keys, run_unified_gates
-from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.install.mac_handoff import copy_deliverable_to_mac
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,
     drop_stale_styles_with_effects,
+    extract_docx_body,
     new_docx,
+    open_docx_safe,
     paragraph,
     style_document,
 )
 from essay_writer.word.render import render_word
+from essay_writer.word.track_changes import TrackChangesSection, write_track_changes_docx
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
-from essay_writer.workspace.paths import module_code, relative, work_dir, workspace_root
+from essay_writer.workspace.paths import (
+    SETUP_DIRNAME,
+    essay_dir,
+    essay_id_error,
+    module_code,
+    relative,
+    sequence_number,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.workspace.vnext_projects import canonical_version_number
 
 
 def _utc_now_iso() -> str:
@@ -79,6 +93,8 @@ class CompileResult:
     provenance_path: Path
     ir_sha256: str
     ai_use_declaration: dict[str, Any] | None = None
+    track_changes_path: Path | None = None
+    track_changes_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -91,6 +107,10 @@ class CompileResult:
         }
         if self.ai_use_declaration is not None:
             payload["ai_use_declaration"] = dict(self.ai_use_declaration)
+        if self.track_changes_path is not None:
+            payload["track_changes_path"] = str(self.track_changes_path)
+        if self.track_changes_sha256 is not None:
+            payload["track_changes_sha256"] = self.track_changes_sha256
         return payload
 
 
@@ -615,6 +635,46 @@ def compile_deliverables(
     replace_bytes(findings_path, findings_bytes)
     replace_bytes(comments_path, comments_bytes)
 
+    track_changes_path: Path | None = None
+    track_changes_sha256: str | None = None
+    curr_version = sequence_number(essay_id) or sequence_number(active_store.essay_id)
+    if curr_version is not None and curr_version >= 2:
+        prev_version = curr_version - 1
+        versions_dir = essay_dir(prefix) / "versions"
+        if (
+            versions_dir.is_dir()
+            and not _has_symlink_ancestor(versions_dir)
+            and not versions_dir.is_symlink()
+        ):
+            try:
+                prev_snap = _load_version_snapshot_readonly(versions_dir, prefix, prev_version)
+            except (CompileError, OSError, ValueError):
+                prev_snap = None
+            if prev_snap is not None and prev_snap.has_content:
+                curr_snap = _VersionSnapshot(
+                    version=curr_version,
+                    docx_sections=_sections_from_docx_source(final_docx_bytes),
+                    manuscript_sections=_sections_from_manuscript(manuscript),
+                    title=manuscript.title or prefix,
+                )
+                from_secs, to_secs = _select_comparable_sections(prev_snap, curr_snap)
+                if from_secs or to_secs:
+                    candidate_tc = (
+                        dest_dir / f"{prefix}-track-changes-v{prev_version}-to-v{curr_version}.docx"
+                    )
+                    refuse_repo_write(candidate_tc)
+                    tc_stats = write_track_changes_docx(
+                        candidate_tc,
+                        module=prefix,
+                        from_version=prev_version,
+                        to_version=curr_version,
+                        from_sections=from_secs,
+                        to_sections=to_secs,
+                        title=manuscript.title or prefix,
+                    )
+                    track_changes_path = tc_stats.output_path
+                    track_changes_sha256 = tc_stats.sha256
+
     def _portable_deliverable_ref(path: Path) -> str:
         try:
             if path.parent.resolve() == active_store.db_path.parent.resolve():
@@ -628,35 +688,44 @@ def compile_deliverables(
             pass
         return path.name
 
+    recorded_deliverables: dict[str, str] = {
+        "docx_path": _portable_deliverable_ref(docx_path),
+        "findings_path": _portable_deliverable_ref(findings_path),
+        "comments_path": _portable_deliverable_ref(comments_path),
+        "provenance_path": _portable_deliverable_ref(provenance_path),
+    }
+    recorded_hashes: dict[str, str] = {
+        docx_path.name: docx_sha256,
+        findings_path.name: findings_sha256,
+        comments_path.name: comments_sha256,
+    }
+    archive_details: dict[str, Any] = {
+        "ir_sha256": manuscript.ir_sha256,
+        "docx_sha256": docx_sha256,
+        "findings_sha256": findings_sha256,
+        "comments_sha256": comments_sha256,
+        "docx_file": docx_path.name,
+        "findings_file": findings_path.name,
+        "comments_file": comments_path.name,
+        "provenance_file": provenance_path.name,
+    }
+    if track_changes_path is not None and track_changes_sha256 is not None:
+        recorded_deliverables["track_changes_path"] = _portable_deliverable_ref(track_changes_path)
+        recorded_hashes[track_changes_path.name] = track_changes_sha256
+        archive_details["track_changes_sha256"] = track_changes_sha256
+        archive_details["track_changes_file"] = track_changes_path.name
+
     active_store.record_compiled(
         manuscript.ir_sha256,
-        deliverables={
-            "docx_path": _portable_deliverable_ref(docx_path),
-            "findings_path": _portable_deliverable_ref(findings_path),
-            "comments_path": _portable_deliverable_ref(comments_path),
-            "provenance_path": _portable_deliverable_ref(provenance_path),
-        },
-        deliverable_hashes={
-            docx_path.name: docx_sha256,
-            findings_path.name: findings_sha256,
-            comments_path.name: comments_sha256,
-        },
+        deliverables=recorded_deliverables,
+        deliverable_hashes=recorded_hashes,
     )
     active_store.mark_version_archived(
         manuscript.ir_sha256,
         actor="system",
         compiled_provenance=(
             f"Compiled final deliverables for {prefix}",
-            {
-                "ir_sha256": manuscript.ir_sha256,
-                "docx_sha256": docx_sha256,
-                "findings_sha256": findings_sha256,
-                "comments_sha256": comments_sha256,
-                "docx_file": docx_path.name,
-                "findings_file": findings_path.name,
-                "comments_file": comments_path.name,
-                "provenance_file": provenance_path.name,
-            },
+            archive_details,
         ),
     )
 
@@ -697,4 +766,361 @@ def compile_deliverables(
         provenance_path=provenance_path,
         ir_sha256=manuscript.ir_sha256,
         ai_use_declaration=ai_use_declaration,
+        track_changes_path=track_changes_path,
+        track_changes_sha256=track_changes_sha256,
     )
+
+
+_OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
+
+
+@dataclass(frozen=True)
+class _VersionSnapshot:
+    version: int
+    docx_sections: tuple[TrackChangesSection, ...]
+    manuscript_sections: tuple[TrackChangesSection, ...]
+    title: str | None = None
+
+    @property
+    def has_content(self) -> bool:
+        return bool(self.docx_sections or self.manuscript_sections)
+
+
+def _has_symlink_ancestor(path: Path) -> bool:
+    cur = Path(path)
+    while True:
+        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _OS_ROOT_SYMLINK_NAMES
+        if cur.is_symlink() and not is_os_root_link:
+            return True
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
+
+
+def _sections_from_manuscript(manuscript: ManuscriptIR) -> tuple[TrackChangesSection, ...]:
+    pack = manuscript_to_pack(manuscript)
+    out: list[TrackChangesSection] = []
+    for sec in pack["sections"]:
+        heading = str(sec.get("heading") or "").strip()
+        body = str(sec.get("body") or "")
+        paras = tuple(block.strip() for block in body.split("\n\n") if block.strip())
+        if heading or paras:
+            out.append(TrackChangesSection(heading=heading, paragraphs=paras))
+    return tuple(out)
+
+
+def _sections_from_docx_source(source: Path | bytes) -> tuple[TrackChangesSection, ...]:
+    try:
+        document = open_docx_safe(source)
+        extracted = extract_docx_body(document)
+    except (OSError, ValueError):
+        return ()
+    out: list[TrackChangesSection] = []
+    for sec in extracted.sections:
+        heading = str(sec.get("heading") or "").strip()
+        body = str(sec.get("body") or "")
+        paras = tuple(line.strip() for line in body.splitlines() if line.strip())
+        if heading or paras:
+            out.append(TrackChangesSection(heading=heading, paragraphs=paras))
+    return tuple(out)
+
+
+def _select_comparable_sections(
+    from_snap: _VersionSnapshot,
+    to_snap: _VersionSnapshot,
+) -> tuple[tuple[TrackChangesSection, ...], tuple[TrackChangesSection, ...]]:
+    """Prefer matching formats on both sides so rendered Harvard citations never diff against @S#."""
+    if from_snap.docx_sections and to_snap.docx_sections:
+        return from_snap.docx_sections, to_snap.docx_sections
+    if from_snap.manuscript_sections and to_snap.manuscript_sections:
+        return from_snap.manuscript_sections, to_snap.manuscript_sections
+    return (
+        from_snap.docx_sections or from_snap.manuscript_sections,
+        to_snap.docx_sections or to_snap.manuscript_sections,
+    )
+
+
+def _parse_version_arg(raw: object) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return canonical_version_number(str(raw)) if raw >= 1 else None
+    if isinstance(raw, str):
+        return canonical_version_number(raw)
+    return None
+
+
+def _load_version_snapshot_readonly(
+    versions_dir: Path,
+    mod: str,
+    ver_num: int,
+) -> _VersionSnapshot | None:
+    ver_dir = versions_dir / str(ver_num)
+    if ver_dir.is_symlink():
+        raise CompileError(
+            "symlink-refused",
+            f"Version {ver_num} of {mod} cannot be read through a symbolic link.",
+        )
+    if not ver_dir.is_dir():
+        return None
+    try:
+        if not ver_dir.resolve().is_relative_to(versions_dir.resolve()):
+            raise CompileError(
+                "invalid-version",
+                f"Version {ver_num} path escapes the module versions folder.",
+            )
+    except OSError as exc:
+        raise CompileError(
+            "invalid-version",
+            f"Version {ver_num} of {mod} could not be accessed safely.",
+        ) from exc
+
+    db_file = ver_dir / SEQUENCE_DB_NAME
+    if db_file.is_symlink():
+        raise CompileError(
+            "symlink-refused",
+            f"Version {ver_num} record cannot be read through a symbolic link.",
+        )
+    ms_sections: tuple[TrackChangesSection, ...] = ()
+    title: str | None = None
+    if db_file.is_file():
+        ro_store = SequenceStore.open_readonly(f"{mod}-{ver_num}", db_path=db_file)
+        manuscript = ro_store.load_latest_manuscript()
+        if manuscript is not None:
+            ms_sections = _sections_from_manuscript(manuscript)
+            if manuscript.title:
+                title = manuscript.title
+
+    docx_file = ver_dir / f"{mod}-final.docx"
+    if docx_file.is_symlink():
+        raise CompileError(
+            "symlink-refused",
+            f"Version {ver_num} Word file cannot be read through a symbolic link.",
+        )
+    docx_sections: tuple[TrackChangesSection, ...] = ()
+    if docx_file.is_file():
+        docx_sections = _sections_from_docx_source(docx_file)
+
+    return _VersionSnapshot(
+        version=ver_num,
+        docx_sections=docx_sections,
+        manuscript_sections=ms_sections,
+        title=title,
+    )
+
+
+def _available_saved_versions(versions_dir: Path, mod: str) -> list[int]:
+    if not versions_dir.is_dir() or versions_dir.is_symlink():
+        return []
+    found: list[int] = []
+    try:
+        children = sorted(versions_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+    for child in children:
+        if child.is_symlink() or not child.is_dir():
+            continue
+        ver_num = canonical_version_number(child.name)
+        if ver_num is None or child.name != str(ver_num):
+            continue
+        try:
+            snap = _load_version_snapshot_readonly(versions_dir, mod, ver_num)
+        except (CompileError, OSError, ValueError):
+            continue
+        if snap is not None and snap.has_content:
+            found.append(ver_num)
+    return sorted(found)
+
+
+def _format_available_versions_sentence(mod: str, versions: Sequence[int]) -> str:
+    if not versions:
+        return f"No saved versions with a draft or compiled Word file exist yet for {mod}."
+    listed = ", ".join(f"Version {num}" for num in versions)
+    return f"Available saved versions for {mod}: {listed}."
+
+
+def generate_version_track_changes(
+    app_root: Path | str | None,
+    essay_id_or_module: str,
+    from_version: int | str,
+    to_version: int | str,
+    *,
+    output_dir: Path | None = None,
+    copy_to_documents: bool = False,
+    documents_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Generate a read-only Word Track Changes comparison between any two saved versions.
+
+    Reads both versions strictly read-only (never mutating or unarchiving any version folder)
+    and writes ``<module>-track-changes-v<from>-to-v<to>.docx`` under ``<module>/comparisons/``
+    (or a validated ``output_dir`` inside ``<module>`` outside ``versions/``).
+    """
+    if not isinstance(essay_id_or_module, str) or not essay_id_or_module.strip():
+        raise CompileError("invalid-input", "Please provide an essay ID or module code.")
+    try:
+        mod = module_code(essay_id_or_module.strip())
+    except ValueError as exc:
+        raise CompileError(
+            "invalid-input", "Please provide a valid essay ID or module code."
+        ) from exc
+    if essay_id_error(mod) is not None:
+        raise CompileError("invalid-input", f"{essay_id_or_module!r} is not a valid module code.")
+
+    if app_root is None:
+        essays_root = workspace_root() / SETUP_DIRNAME
+    else:
+        root_path = Path(app_root)
+        if (root_path / SETUP_DIRNAME).is_dir():
+            essays_root = root_path / SETUP_DIRNAME
+        elif root_path.name == SETUP_DIRNAME:
+            essays_root = root_path
+        else:
+            essays_root = root_path / SETUP_DIRNAME
+
+    module_dir = essays_root / mod
+    versions_dir = module_dir / "versions"
+    if _has_symlink_ancestor(module_dir) or _has_symlink_ancestor(versions_dir):
+        raise CompileError(
+            "symlink-refused",
+            "Version comparisons cannot use symbolic link folders.",
+            details={"module": mod},
+        )
+
+    available = _available_saved_versions(versions_dir, mod)
+    avail_sentence = _format_available_versions_sentence(mod, available)
+
+    from_num = _parse_version_arg(from_version)
+    to_num = _parse_version_arg(to_version)
+    if from_num is None or to_num is None:
+        raise CompileError(
+            "invalid-version",
+            f"Choose two valid positive version numbers to compare (for example, Version 1 and Version 2). {avail_sentence}",
+            details={"module": mod, "available_versions": available},
+        )
+    if from_num == to_num:
+        raise CompileError(
+            "same-version",
+            f"Choose two different versions to compare (both were Version {from_num}). {avail_sentence}",
+            details={"module": mod, "available_versions": available},
+        )
+
+    from_snap = _load_version_snapshot_readonly(versions_dir, mod, from_num)
+    if from_snap is None or not from_snap.has_content:
+        raise CompileError(
+            "missing-version",
+            f"Version {from_num} of {mod} does not exist or has no saved draft yet. {avail_sentence}",
+            details={
+                "module": mod,
+                "missing_version": from_num,
+                "available_versions": available,
+            },
+        )
+    to_snap = _load_version_snapshot_readonly(versions_dir, mod, to_num)
+    if to_snap is None or not to_snap.has_content:
+        raise CompileError(
+            "missing-version",
+            f"Version {to_num} of {mod} does not exist or has no saved draft yet. {avail_sentence}",
+            details={
+                "module": mod,
+                "missing_version": to_num,
+                "available_versions": available,
+            },
+        )
+
+    default_comp_dir = module_dir / "comparisons"
+    dest_dir = Path(output_dir) if output_dir is not None else default_comp_dir
+    refuse_repo_write(dest_dir)
+    if output_dir is not None:
+        raw_out = str(output_dir)
+        if "\x00" in raw_out or "\n" in raw_out or "\r" in raw_out or raw_out.startswith("~"):
+            raise CompileError(
+                "invalid-output-dir",
+                "Comparison files can only be written inside the module folder (outside archived versions).",
+                details={"module": mod, "available_versions": available},
+            )
+        if ".." in dest_dir.parts:
+            raise CompileError(
+                "invalid-output-dir",
+                "Comparison files cannot use parent-directory traversal.",
+                details={"module": mod, "available_versions": available},
+            )
+        if _has_symlink_ancestor(dest_dir):
+            raise CompileError(
+                "invalid-output-dir",
+                "Comparison files cannot be written through a symbolic link.",
+                details={"module": mod, "available_versions": available},
+            )
+        try:
+            dest_resolved = dest_dir.resolve()
+            mod_resolved = module_dir.resolve()
+            vers_resolved = versions_dir.resolve()
+        except OSError as exc:
+            raise CompileError(
+                "invalid-output-dir",
+                "Comparison files can only be written inside the module folder (outside archived versions).",
+                details={"module": mod, "available_versions": available},
+            ) from exc
+        if not dest_resolved.is_relative_to(mod_resolved) or dest_resolved.is_relative_to(
+            vers_resolved
+        ):
+            raise CompileError(
+                "invalid-output-dir",
+                "Comparison files can only be written inside the module folder (never inside archived versions).",
+                details={"module": mod, "available_versions": available},
+            )
+    elif _has_symlink_ancestor(dest_dir):
+        raise CompileError(
+            "symlink-refused",
+            "Comparison files cannot be written through a symbolic link.",
+            details={"module": mod, "available_versions": available},
+        )
+
+    out_path = dest_dir / f"{mod}-track-changes-v{from_num}-to-v{to_num}.docx"
+    refuse_repo_write(out_path)
+    if out_path.is_symlink():
+        raise CompileError(
+            "symlink-refused",
+            "Comparison files cannot overwrite a symbolic link.",
+            details={"module": mod, "available_versions": available},
+        )
+
+    from_secs, to_secs = _select_comparable_sections(from_snap, to_snap)
+    stats = write_track_changes_docx(
+        out_path,
+        module=mod,
+        from_version=from_num,
+        to_version=to_num,
+        from_sections=from_secs,
+        to_sections=to_secs,
+        title=to_snap.title or from_snap.title or mod,
+    )
+
+    copied_docs: list[dict[str, Any]] = []
+    if copy_to_documents:
+        copied_docs.append(
+            copy_deliverable_to_mac(
+                stats.output_path,
+                mac_dir=documents_dir,
+                confine_to_handoff_root=True,
+            )
+        )
+
+    return {
+        "ok": True,
+        "module": mod,
+        "from_version": from_num,
+        "to_version": to_num,
+        "from_sequence_id": f"{mod}-{from_num}",
+        "to_sequence_id": f"{mod}-{to_num}",
+        "track_changes_path": str(stats.output_path),
+        "track_changes_sha256": stats.sha256,
+        "filename": stats.output_path.name,
+        "insertions": stats.insertions,
+        "deletions": stats.deletions,
+        "unchanged_words": stats.unchanged_words,
+        "changed_paragraphs": stats.changed_paragraphs,
+        "sections_compared": stats.sections_compared,
+        "available_versions": available,
+        "copied_to_documents": copied_docs,
+    }
