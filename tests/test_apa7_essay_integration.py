@@ -276,7 +276,8 @@ class TestCampCiteAdapter:
         assert mapped.source_type == SourceType.BOOK
         assert mapped.publisher == "Academic Press"
 
-        # Negative test: organisation_abbreviation must never convert a personal author into an org
+        # Negative tests: organisation_abbreviation must never convert any non-org contributor
+        # (including personal authors with given names, surname-only, mononyms, or family-only dicts)
         personal_with_org_abbr = source_mapping_to_card(
             {
                 "source_id": "S3",
@@ -291,6 +292,39 @@ class TestCampCiteAdapter:
         assert personal_with_org_abbr.authors[0].family == "Smith"
         assert personal_with_org_abbr.authors[0].given == "Alice"
         assert personal_with_org_abbr.authors[0].organisation_abbreviation is None
+
+        for raw_non_org in (
+            evidence_record_to_source_card(
+                EvidenceRecord(
+                    source_id="S4",
+                    title="Surname-only study",
+                    authors=("Smith",),
+                    year="2022",
+                    organisation_abbreviation="WHO",
+                )
+            ),
+            evidence_record_to_source_card(
+                EvidenceRecord(
+                    source_id="S5",
+                    title="Classical treatise",
+                    authors=("Plato",),
+                    year="2022",
+                    organisation_abbreviation="WHO",
+                )
+            ),
+            source_mapping_to_card(
+                {
+                    "source_id": "S6",
+                    "title": "Dict surname-only study",
+                    "authors": [{"family": "Smith"}],
+                    "year": "2022",
+                    "organisation_abbreviation": "WHO",
+                }
+            ),
+        ):
+            assert len(raw_non_org.authors) == 1
+            assert raw_non_org.authors[0].is_organisation is False
+            assert raw_non_org.authors[0].organisation_abbreviation is None
 
 
 class TestResolverMetadataFunnel:
