@@ -1,4 +1,4 @@
-"""Clean 7-tool vNext MCP surface (6 Writer + 1 Physically Isolated Reviewer).
+"""Clean 7-tool vNext MCP surface (6 Writer + 1 isolated reviewer seat: read-only manuscript inspection; verdict-only writes).
 
 Designed for dual-era MCP ``2025-11-25`` + ``2026-07-28`` using stateless per-request
 handlers, valid JSON Schema ``outputSchema`` on every tool, dual ``structuredContent``
@@ -70,7 +70,7 @@ from essay_writer.workspace.vnext_projects import (
     vnext_project_delete as essay_project_delete,
 )
 from essay_writer.workspace.vnext_projects import (
-    vnext_upload_unassigned as legacy_essay_intake,
+    vnext_upload_unassigned as upload_unassigned_file,
 )
 from essay_writer.workspace.voice_profile import essay_voice_profile
 
@@ -136,7 +136,7 @@ def dispatch_writer_tool(
                 args,
                 client_capabilities=client_capabilities,
                 essay_voice_profile_fn=essay_voice_profile,
-                legacy_essay_intake_fn=legacy_essay_intake,
+                upload_unassigned_fn=upload_unassigned_file,
             )
         if name == "essay_research":
             return handle_research(
@@ -487,7 +487,7 @@ def dispatch_reviewer_tool(
     name: str,
     arguments: Mapping[str, Any] | None = None,
 ) -> types.CallToolResult:
-    """Stateless dispatcher for the physically isolated reviewer seat (ONLY ``essay_review``)."""
+    """Stateless dispatcher for the isolated reviewer seat (read-only manuscript inspection; verdict-only writes; ONLY ``essay_review``)."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     action = str(args.get("action") or "")
     essay_id = optional_str(args, "essay_id")
@@ -596,7 +596,7 @@ def build_vnext_writer_server() -> Server[Any]:
 
 
 def build_vnext_reviewer_server() -> Server[Any]:
-    """Build the stateless 1-tool physically isolated vNext MCP reviewer server."""
+    """Build the stateless 1-tool vNext MCP server for the isolated reviewer seat (read-only manuscript inspection; verdict-only writes)."""
 
     async def _on_list_tools(
         _ctx: Any, _params: types.PaginatedRequestParams | None
@@ -634,5 +634,5 @@ def run_vnext_writer_stdio() -> None:
 
 
 def run_vnext_reviewer_stdio() -> None:
-    """Run the 1-tool physically isolated vNext reviewer server over stdio."""
+    """Run the 1-tool vNext server for the isolated reviewer seat (read-only manuscript inspection; verdict-only writes) over stdio."""
     anyio.run(_serve_stdio, build_vnext_reviewer_server())

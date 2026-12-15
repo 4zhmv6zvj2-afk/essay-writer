@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from mcp import types
 
@@ -38,7 +39,7 @@ from essay_writer.mcp.common import (
     refuse_absolute_symlink_chain,
     refuse_symlink_chain,
     require_str,
-    run_legacy_action,
+    run_two_step_action,
     store_for,
     validate_upload_source_path,
     version_archived_refusal,
@@ -52,7 +53,7 @@ from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import confine, unassigned_dir, work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.vnext_projects import (
-    vnext_upload_unassigned as legacy_essay_intake,
+    vnext_upload_unassigned as upload_unassigned_file,
 )
 from essay_writer.workspace.voice_profile import (
     essay_voice_profile,
@@ -410,12 +411,282 @@ def _enrich_roll_forward_tutor_comments(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _IntakeContext:
+    action: str
+    args: Mapping[str, Any]
+    essay_id: str | None
+    is_roll_forward_upload: bool
+    client_capabilities: Mapping[str, Any] | None
+    essay_voice_profile_fn: Callable[..., Mapping[str, Any]]
+    upload_unassigned_fn: Callable[..., Mapping[str, Any]]
+
+
+def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
+    seq_id = require_str(ctx.args, "essay_id", "an essay ID")
+    files_res = essay_originals(essay_id=seq_id, action="list")
+    store = store_for(seq_id, ctx.args, read_only=True)
+    folder_files = _list_ordinary_folder_files(work_dir(seq_id))
+    saved_contract = store.load_contract() if store.exists() else None
+    phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
+    if saved_contract is not None:
+        summary = (
+            f"Found your saved assignment summary for {seq_id} "
+            f"({saved_contract.word_band.target_words} target words)."
+        )
+    else:
+        raw_files = files_res.get("files") if isinstance(files_res, Mapping) else None
+        legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
+        file_count = legacy_count + len(folder_files)
+        summary = (
+            f"Checked uploaded materials for {seq_id} ({file_count} file(s) found). "
+            "Save your assignment details when ready."
+        )
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
+        essay_id=seq_id,
+        phase=phase,
+        data={
+            "files": files_res,
+            "folder_files": folder_files,
+            "contract": saved_contract.to_dict() if saved_contract is not None else None,
+        },
+    )
+
+
+def _action_save_contract(ctx: _IntakeContext) -> types.CallToolResult:
+    seq_id = require_str(ctx.args, "essay_id", "an essay ID")
+    contract = _build_contract_from_args(ctx.args)
+    store = store_for(seq_id, ctx.args)
+    digest = store.save_contract(
+        contract,
+        actor="student",
+        summary=f"Confirmed {contract.genre} assignment contract",
+    )
+    phase = compute_phase(store).value
+    points = recommended_writing_sheet_points(contract.word_band.target_words)
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=True,
+        summary=(
+            f"Saved your {contract.genre} assignment details for {seq_id} "
+            f"({contract.word_band.min_words}-{contract.word_band.max_words} words). "
+            f"When we reach drafting, a quick {points}-point writing sheet will anchor your voice."
+        ),
+        essay_id=seq_id,
+        phase=phase,
+        data={
+            "contract": contract.to_dict(),
+            "contract_sha256": digest,
+            "recommended_sheet_points": points,
+        },
+    )
+
+
+def _action_voice_profile_read(ctx: _IntakeContext) -> types.CallToolResult:
+    legacy_res = ctx.essay_voice_profile_fn(action="read")
+    seq_profile = None
+    if ctx.essay_id:
+        ro_store = store_for(ctx.essay_id, ctx.args, read_only=True)
+        if ro_store.exists():
+            seq_profile = ro_store.load_profile()
+    global_profile = load_stylometric_profile()
+    active_profile = seq_profile or global_profile
+    mode_label = active_profile.mode.replace("_", " ")
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=True,
+        summary=f"Your active writing voice profile is set to {mode_label}.",
+        essay_id=ctx.essay_id,
+        data={
+            "voice_profile": legacy_res,
+            "stylometric_profile": active_profile.to_dict(),
+        },
+    )
+
+
+def _action_voice_profile_save(ctx: _IntakeContext) -> types.CallToolResult:
+    raw_profile = ctx.args.get("profile")
+    sample_text = optional_str(ctx.args, "sample_text")
+    preset = optional_str(ctx.args, "preset")
+    mode = optional_str(ctx.args, "mode")
+
+    profile: StylometricProfile
+    if isinstance(raw_profile, Mapping):
+        raw_dict = dict(raw_profile)
+        if isinstance(raw_dict.get("scrubbed_excerpts"), Sequence) and not isinstance(
+            raw_dict.get("scrubbed_excerpts"), (str, bytes)
+        ):
+            raw_dict["scrubbed_excerpts"] = [
+                scrub_voice_sample(str(item))
+                for item in raw_dict["scrubbed_excerpts"]
+                if scrub_voice_sample(str(item))
+            ]
+        profile = StylometricProfile.from_dict(raw_dict)
+    elif sample_text:
+        scrubbed_sample = scrub_voice_sample(sample_text)
+        if scrubbed_sample:
+            profile = compute_stylometric_profile([scrubbed_sample], mode="student_samples")
+        else:
+            profile = standard_profile()
+    elif preset == "esl_plain" or mode == "esl_plain":
+        profile = esl_plain_profile()
+    else:
+        profile = standard_profile()
+
+    legacy_saved: dict[str, Any] | None = None
+    if coerce_bool(ctx.args.get("save_global"), default=True):
+        if sample_text:
+            legacy_saved = save_voice_profile(mode="sample", excerpts=[sample_text])
+        else:
+            legacy_saved = save_voice_profile(
+                mode="preset",
+                preset="esl_plain" if profile.mode == "esl_plain" else "standard",
+            )
+
+    if ctx.essay_id:
+        store = store_for(ctx.essay_id, ctx.args)
+        store.save_profile(profile, actor="student")
+
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=True,
+        summary="Saved your writing voice baseline so the draft stays natural and consistent.",
+        essay_id=ctx.essay_id,
+        data={
+            "stylometric_profile": profile.to_dict(),
+            "global_voice_profile": legacy_saved,
+        },
+    )
+
+
+def _action_voice_profile_clear(ctx: _IntakeContext) -> types.CallToolResult:
+    res = run_two_step_action(
+        lambda step, fp: ctx.essay_voice_profile_fn(
+            action="clear",
+            step=step,
+            previewFingerprint=fp,
+        ),
+        requested_step=optional_str(ctx.args, "step"),
+        preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
+        auto_save=True,
+    )
+    ok = res.get("ok") is True
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=ok,
+        summary=legacy_summary(
+            res,
+            "Cleared your saved writing voice profile.",
+            "Could not clear the writing voice profile.",
+        ),
+        next_step=legacy_next_step(res, "Check your voice profile and try clearing again."),
+        essay_id=ctx.essay_id,
+        data={"result": res},
+    )
+
+
+def _action_upload_file(ctx: _IntakeContext) -> types.CallToolResult:
+    if ctx.is_roll_forward_upload:
+        archived_db_refused = version_archived_refusal(
+            "essay_intake",
+            ctx.action,
+            ctx.essay_id,
+            ctx.args,
+            check_essay_id=False,
+        )
+        if archived_db_refused is not None:
+            return archived_db_refused
+        if has_non_docx_upload_hint(ctx.args):
+            archived_target_refused = version_archived_refusal(
+                "essay_intake",
+                ctx.action,
+                ctx.essay_id,
+                ctx.args,
+            )
+            if archived_target_refused is not None:
+                return archived_target_refused
+            raise ValueError(
+                "Only an edited Word (.docx) file can be used with rollForward=True. "
+                "Upload a .docx file to start a new version."
+            )
+        return _enrich_roll_forward_tutor_comments(
+            handle_roll_forward_request(
+                "essay_intake",
+                ctx.action,
+                ctx.args,
+                client_capabilities=ctx.client_capabilities,
+                require_docx=True,
+                require_module=False,
+            )
+        )
+    if ctx.essay_id:
+        uploaded = _upload_file_to_vnext_folder(ctx.essay_id, ctx.args)
+        ro_store = store_for(ctx.essay_id, ctx.args, read_only=True)
+        phase = compute_phase(ro_store).value if ro_store.exists() else "INGEST_CONTRACT"
+        return make_result(
+            tool="essay_intake",
+            action=ctx.action,
+            ok=True,
+            summary=f"Added {uploaded['filename']} to {ctx.essay_id}.",
+            essay_id=ctx.essay_id,
+            phase=phase,
+            data={"uploaded": uploaded},
+        )
+    name = require_str(ctx.args, "name", "the file name to add")
+    module = optional_str(ctx.args, "module")
+    create_flag = coerce_bool(ctx.args.get("create"), default=False)
+    roll_forward = coerce_bool(ctx.args.get("rollForward"), default=False)
+    reading = optional_str(ctx.args, "reading")
+    res = run_two_step_action(
+        lambda step, _fp: ctx.upload_unassigned_fn(
+            name=name,
+            step=step,
+            module=module,
+            create=create_flag,
+            rollForward=roll_forward,
+            reading=reading,
+        ),
+        requested_step=optional_str(ctx.args, "step"),
+        auto_save=True,
+    )
+    ok = res.get("ok") is True
+    return make_result(
+        tool="essay_intake",
+        action=ctx.action,
+        ok=ok,
+        summary=legacy_summary(res, f"Added file {name}.", f"Could not add {name}."),
+        next_step=legacy_next_step(
+            res, f"Check that {name} is attached or in your uploads folder, then try again."
+        ),
+        essay_id=optional_str(res, "essay_id") or ctx.essay_id,
+        data={"result": res},
+    )
+
+
+_ACTION_HANDLERS: Final[dict[str, Callable[[_IntakeContext], types.CallToolResult]]] = {
+    "read_brief": _action_read_brief,
+    "save_contract": _action_save_contract,
+    "voice_profile_read": _action_voice_profile_read,
+    "voice_profile_save": _action_voice_profile_save,
+    "voice_profile_clear": _action_voice_profile_clear,
+    "upload_file": _action_upload_file,
+}
+
+
 def handle_intake(
     args: Mapping[str, Any],
     *,
     client_capabilities: Mapping[str, Any] | None = None,
     essay_voice_profile_fn: Callable[..., Mapping[str, Any]] = essay_voice_profile,
-    legacy_essay_intake_fn: Callable[..., Mapping[str, Any]] = legacy_essay_intake,
+    upload_unassigned_fn: Callable[..., Mapping[str, Any]] = upload_unassigned_file,
 ) -> types.CallToolResult:
     """Handle all ``essay_intake`` actions."""
     action = require_str(args, "action")
@@ -447,256 +718,25 @@ def handle_intake(
         if archived_refused is not None:
             return archived_refused
 
-    if action == "read_brief":
-        seq_id = require_str(args, "essay_id", "an essay ID")
-        files_res = essay_originals(essay_id=seq_id, action="list")
-        store = store_for(seq_id, args, read_only=True)
-        folder_files = _list_ordinary_folder_files(work_dir(seq_id))
-        saved_contract = store.load_contract() if store.exists() else None
-        phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
-        if saved_contract is not None:
-            summary = (
-                f"Found your saved assignment summary for {seq_id} "
-                f"({saved_contract.word_band.target_words} target words)."
-            )
-        else:
-            raw_files = files_res.get("files") if isinstance(files_res, Mapping) else None
-            legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
-            file_count = legacy_count + len(folder_files)
-            summary = (
-                f"Checked uploaded materials for {seq_id} ({file_count} file(s) found). "
-                "Save your assignment details when ready."
-            )
+    handler = _ACTION_HANDLERS.get(action)
+    if handler is None:
         return make_result(
             tool="essay_intake",
             action=action,
-            ok=True,
-            summary=summary,
-            essay_id=seq_id,
-            phase=phase,
-            data={
-                "files": files_res,
-                "folder_files": folder_files,
-                "contract": saved_contract.to_dict() if saved_contract is not None else None,
-            },
-        )
-
-    if action == "save_contract":
-        seq_id = require_str(args, "essay_id", "an essay ID")
-        contract = _build_contract_from_args(args)
-        store = store_for(seq_id, args)
-        digest = store.save_contract(
-            contract,
-            actor="student",
-            summary=f"Confirmed {contract.genre} assignment contract",
-        )
-        phase = compute_phase(store).value
-        points = recommended_writing_sheet_points(contract.word_band.target_words)
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=True,
+            ok=False,
+            error_code="unknown-action",
             summary=(
-                f"Saved your {contract.genre} assignment details for {seq_id} "
-                f"({contract.word_band.min_words}-{contract.word_band.max_words} words). "
-                f"When we reach drafting, a quick {points}-point writing sheet will anchor your voice."
+                "Choose an intake action: read_brief, save_contract, voice_profile_read, "
+                "voice_profile_save, voice_profile_clear, or upload_file."
             ),
-            essay_id=seq_id,
-            phase=phase,
-            data={
-                "contract": contract.to_dict(),
-                "contract_sha256": digest,
-                "recommended_sheet_points": points,
-            },
         )
-
-    if action == "voice_profile_read":
-        legacy_res = essay_voice_profile_fn(action="read")
-        seq_profile = None
-        if essay_id:
-            ro_store = store_for(essay_id, args, read_only=True)
-            if ro_store.exists():
-                seq_profile = ro_store.load_profile()
-        global_profile = load_stylometric_profile()
-        active_profile = seq_profile or global_profile
-        mode_label = active_profile.mode.replace("_", " ")
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=True,
-            summary=f"Your active writing voice profile is set to {mode_label}.",
-            essay_id=essay_id,
-            data={
-                "voice_profile": legacy_res,
-                "stylometric_profile": active_profile.to_dict(),
-            },
-        )
-
-    if action == "voice_profile_save":
-        raw_profile = args.get("profile")
-        sample_text = optional_str(args, "sample_text")
-        preset = optional_str(args, "preset")
-        mode = optional_str(args, "mode")
-
-        profile: StylometricProfile
-        if isinstance(raw_profile, Mapping):
-            raw_dict = dict(raw_profile)
-            if isinstance(raw_dict.get("scrubbed_excerpts"), Sequence) and not isinstance(
-                raw_dict.get("scrubbed_excerpts"), (str, bytes)
-            ):
-                raw_dict["scrubbed_excerpts"] = [
-                    scrub_voice_sample(str(item))
-                    for item in raw_dict["scrubbed_excerpts"]
-                    if scrub_voice_sample(str(item))
-                ]
-            profile = StylometricProfile.from_dict(raw_dict)
-        elif sample_text:
-            scrubbed_sample = scrub_voice_sample(sample_text)
-            if scrubbed_sample:
-                profile = compute_stylometric_profile([scrubbed_sample], mode="student_samples")
-            else:
-                profile = standard_profile()
-        elif preset == "esl_plain" or mode == "esl_plain":
-            profile = esl_plain_profile()
-        else:
-            profile = standard_profile()
-
-        legacy_saved: dict[str, Any] | None = None
-        if coerce_bool(args.get("save_global"), default=True):
-            if sample_text:
-                legacy_saved = save_voice_profile(mode="sample", excerpts=[sample_text])
-            else:
-                legacy_saved = save_voice_profile(
-                    mode="preset",
-                    preset="esl_plain" if profile.mode == "esl_plain" else "standard",
-                )
-
-        if essay_id:
-            store = store_for(essay_id, args)
-            store.save_profile(profile, actor="student")
-
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=True,
-            summary="Saved your writing voice baseline so the draft stays natural and consistent.",
-            essay_id=essay_id,
-            data={
-                "stylometric_profile": profile.to_dict(),
-                "global_voice_profile": legacy_saved,
-            },
-        )
-
-    if action == "voice_profile_clear":
-        res = run_legacy_action(
-            lambda step, fp: essay_voice_profile_fn(
-                action="clear",
-                step=step,
-                previewFingerprint=fp,
-            ),
-            requested_step=optional_str(args, "step"),
-            preview_fingerprint=optional_str(args, "previewFingerprint"),
-            auto_save=True,
-        )
-        ok = res.get("ok") is True
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=ok,
-            summary=legacy_summary(
-                res,
-                "Cleared your saved writing voice profile.",
-                "Could not clear the writing voice profile.",
-            ),
-            next_step=legacy_next_step(res, "Check your voice profile and try clearing again."),
-            essay_id=essay_id,
-            data={"result": res},
-        )
-
-    if action == "upload_file":
-        if is_roll_forward_upload:
-            archived_db_refused = version_archived_refusal(
-                "essay_intake",
-                action,
-                essay_id,
-                args,
-                check_essay_id=False,
-            )
-            if archived_db_refused is not None:
-                return archived_db_refused
-            if has_non_docx_upload_hint(args):
-                archived_target_refused = version_archived_refusal(
-                    "essay_intake",
-                    action,
-                    essay_id,
-                    args,
-                )
-                if archived_target_refused is not None:
-                    return archived_target_refused
-                raise ValueError(
-                    "Only an edited Word (.docx) file can be used with rollForward=True. "
-                    "Upload a .docx file to start a new version."
-                )
-            return _enrich_roll_forward_tutor_comments(
-                handle_roll_forward_request(
-                    "essay_intake",
-                    action,
-                    args,
-                    client_capabilities=client_capabilities,
-                    require_docx=True,
-                    require_module=False,
-                )
-            )
-        if essay_id:
-            uploaded = _upload_file_to_vnext_folder(essay_id, args)
-            ro_store = store_for(essay_id, args, read_only=True)
-            phase = compute_phase(ro_store).value if ro_store.exists() else "INGEST_CONTRACT"
-            return make_result(
-                tool="essay_intake",
-                action=action,
-                ok=True,
-                summary=f"Added {uploaded['filename']} to {essay_id}.",
-                essay_id=essay_id,
-                phase=phase,
-                data={"uploaded": uploaded},
-            )
-        name = require_str(args, "name", "the file name to add")
-        module = optional_str(args, "module")
-        create_flag = coerce_bool(args.get("create"), default=False)
-        roll_forward = coerce_bool(args.get("rollForward"), default=False)
-        reading = optional_str(args, "reading")
-        res = run_legacy_action(
-            lambda step, _fp: legacy_essay_intake_fn(
-                name=name,
-                step=step,
-                module=module,
-                create=create_flag,
-                rollForward=roll_forward,
-                reading=reading,
-            ),
-            requested_step=optional_str(args, "step"),
-            auto_save=True,
-        )
-        ok = res.get("ok") is True
-        return make_result(
-            tool="essay_intake",
-            action=action,
-            ok=ok,
-            summary=legacy_summary(res, f"Added file {name}.", f"Could not add {name}."),
-            next_step=legacy_next_step(
-                res, f"Check that {name} is attached or in your uploads folder, then try again."
-            ),
-            essay_id=optional_str(res, "essay_id") or essay_id,
-            data={"result": res},
-        )
-
-    return make_result(
-        tool="essay_intake",
+    ctx = _IntakeContext(
         action=action,
-        ok=False,
-        error_code="unknown-action",
-        summary=(
-            "Choose an intake action: read_brief, save_contract, voice_profile_read, "
-            "voice_profile_save, voice_profile_clear, or upload_file."
-        ),
+        args=args,
+        essay_id=essay_id,
+        is_roll_forward_upload=is_roll_forward_upload,
+        client_capabilities=client_capabilities,
+        essay_voice_profile_fn=essay_voice_profile_fn,
+        upload_unassigned_fn=upload_unassigned_fn,
     )
+    return handler(ctx)

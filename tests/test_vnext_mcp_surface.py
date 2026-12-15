@@ -16,6 +16,7 @@ import pytest
 from helpers import make_standard_pdf
 from mcp import types
 
+import essay_writer.mcp.common as mcp_common
 import essay_writer.mcp.server_vnext as server_vnext
 import essay_writer.server as legacy_server
 from essay_writer.domain.ir import (
@@ -1123,7 +1124,7 @@ def test_vnext_delegated_actions_and_edge_branches(
     assert dispatch_writer_tool("essay_intake", {"action": "voice_profile_clear"}).is_error is False
     monkeypatch.setattr(
         server_vnext,
-        "legacy_essay_intake",
+        "upload_unassigned_file",
         lambda **_kw: {"ok": True, "essay_id": seq_id, "next": "File staged."},
     )
     assert (
@@ -1364,3 +1365,34 @@ def test_vnext_delegated_actions_and_edge_branches(
         assert r_out.is_error is False
 
     anyio.run(_invoke_mcp_call_handlers)
+
+
+def test_mcp_helper_exports_and_unknown_action_dispatch_all_writer_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB7099-1"
+    sequence_dir("URB7099", 1).mkdir(parents=True, exist_ok=True)
+    SequenceStore(seq_id).initialize()
+
+    assert callable(getattr(mcp_common, "run_two_step_action", None))
+    assert not any(name.startswith("run_legacy") for name in dir(mcp_common))
+    assert callable(getattr(server_vnext, "upload_unassigned_file", None))
+    assert not any("essay_intake" in name for name in dir(server_vnext))
+
+    for tool_name, payload in (
+        ("essay_project", {"action": "nonexistent_action"}),
+        ("essay_intake", {"action": "nonexistent_action"}),
+        ("essay_research", {"action": "nonexistent_action", "essay_id": seq_id}),
+        ("essay_draft", {"action": "nonexistent_action", "essay_id": seq_id}),
+        ("essay_compile", {"action": "nonexistent_action", "essay_id": seq_id}),
+        ("essay_system", {"action": "nonexistent_action"}),
+    ):
+        res = dispatch_writer_tool(tool_name, payload)
+        assert res.is_error is True, tool_name
+        assert res.structured_content is not None, tool_name
+        assert res.structured_content["ok"] is False, tool_name
+        assert res.structured_content["tool"] == tool_name
+        assert res.structured_content["action"] == "nonexistent_action"
+        assert res.structured_content["error_code"] == "unknown-action", tool_name
+        _assert_plain_english(res)

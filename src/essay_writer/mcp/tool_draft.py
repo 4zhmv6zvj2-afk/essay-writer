@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Final
 
 from mcp import types
 
@@ -37,7 +38,7 @@ from essay_writer.mcp.common import (
     optional_str,
     require_str,
     roll_forward_stage_refusal,
-    run_legacy_action,
+    run_two_step_action,
     store_for,
     validate_draft_ready_for_approval,
     version_archived_refusal,
@@ -357,7 +358,7 @@ def execute_confirmed_payload(
                 ),
                 next_step="Upload your edited Word file or start a new version to make changes.",
             )
-        del_res = run_legacy_action(
+        del_res = run_two_step_action(
             lambda step, fp: essay_project_delete_fn(
                 module=module,
                 step=step,
@@ -415,6 +416,576 @@ def _default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class _DraftContext:
+    action: str
+    seq_id: str
+    args: Mapping[str, Any]
+    store: SequenceStore
+    client_capabilities: Mapping[str, Any] | None
+    essay_project_delete_fn: Callable[..., Mapping[str, Any]]
+
+
+_ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "writing_sheet_create",
+        "writing_sheet_import",
+        "writing_sheet_skip",
+        "next_section",
+        "commit_section",
+        "confirm_action",
+        "discard_action",
+        "acknowledge_word_count",
+    }
+)
+
+_READONLY_ACTIONS: Final[frozenset[str]] = frozenset({"gates", "trim_check"})
+
+
+def _try_resolve_roll_forward_tx(
+    action: str,
+    seq_id: str,
+    args: Mapping[str, Any],
+) -> types.CallToolResult | None:
+    archived_db_refused = version_archived_refusal(
+        "essay_draft",
+        action,
+        seq_id,
+        args,
+        check_essay_id=False,
+    )
+    if archived_db_refused is not None:
+        return archived_db_refused
+    tx_id_cand = optional_str(args, "tx_id")
+    is_db_pending = False
+    if tx_id_cand is not None:
+        ro_check = store_for(seq_id, args, read_only=True)
+        if (
+            ro_check.exists()
+            and not ro_check.is_version_archived()
+            and ro_check.load_pending_tx(tx_id_cand) is not None
+        ):
+            is_db_pending = True
+    rf_pending = (
+        load_roll_forward_action(tx_id_cand)
+        if tx_id_cand is not None and not is_db_pending
+        else None
+    )
+    if rf_pending is None or str(rf_pending.payload.get("parent_id") or "") != seq_id:
+        return None
+    decision_rf = "confirm" if action == "confirm_action" else "discard"
+    override_raw: str | int | None = None
+    if decision_rf == "confirm":
+        raw_ovr = (
+            args.get("start_stage")
+            if args.get("start_stage") is not None
+            else args.get("other_stage")
+        )
+        if raw_ovr is not None and (not isinstance(raw_ovr, str) or raw_ovr.strip()):
+            try:
+                override_raw = parse_roll_forward_stage(raw_ovr)
+            except RollForwardStageError as exc:
+                delete_roll_forward_action(tx_id_cand or "")
+                return roll_forward_stage_refusal("essay_draft", action, seq_id, exc)
+    ro_parent = SequenceStore.open_readonly(seq_id)
+    parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
+    current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
+    rf_resolution = resolve_roll_forward_action(
+        tx_id_cand or "",
+        expected_parent_id=seq_id,
+        current_ir_sha256=current_ir,
+        decision=decision_rf,  # type: ignore[arg-type]
+        on_confirm=lambda payload: execute_roll_forward_payload(
+            payload,
+            override_stage=override_raw,
+        ),
+    )
+    ok = rf_resolution.status in {"confirmed", "discarded"}
+    res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
+    rolled = res_payload.get("roll_forward")
+    reopened = bool(res_payload.get("reopened_module", False))
+    out_phase: str | None
+    if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
+        out_essay_id = str(rolled["essay_id"])
+        out_phase = str(rolled["phase"])
+        out_summary = format_roll_forward_summary(rolled, reopened_module=reopened)
+        out_data: dict[str, Any] = {
+            "resolution": rf_resolution.to_dict(),
+            "roll_forward": dict(rolled),
+            "reopened_module": reopened,
+        }
+    else:
+        out_essay_id = seq_id
+        out_phase = compute_phase(ro_parent).value if ro_parent.exists() else None
+        out_summary = rf_resolution.message
+        out_data = {
+            "resolution": rf_resolution.to_dict(),
+            "cancelled": rf_resolution.status == "discarded",
+        }
+    return make_result(
+        tool="essay_draft",
+        action=action,
+        ok=ok,
+        error_code=None if ok else f"tx-{rf_resolution.status}",
+        summary=out_summary,
+        essay_id=out_essay_id,
+        phase=out_phase,
+        data=out_data,
+    )
+
+
+def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
+    contract = ctx.store.load_contract() if ctx.store.exists() else None
+    word_target = ctx.args.get("word_target")
+    if word_target is None and contract is not None:
+        word_target = contract.word_band.target_words
+    rec_points = (
+        recommended_writing_sheet_points(int(word_target))
+        if isinstance(word_target, int) and not isinstance(word_target, bool) and word_target > 0
+        else None
+    )
+    title_arg = optional_str(ctx.args, "title") or (
+        contract.question if contract is not None else ctx.seq_id
+    )
+    raw_sections = ctx.args.get("sections")
+    sections_arg = (
+        raw_sections
+        if isinstance(raw_sections, list)
+        else _default_writing_sheet_sections(ctx.store)
+    )
+    wt_arg = word_target if isinstance(word_target, (int, str)) else None
+    voice_hint = optional_str(ctx.args, "voice_hint")
+    copy_to_documents = coerce_bool(ctx.args.get("copy_to_documents"), default=True)
+    created = create_writing_sheet_docx(
+        ctx.seq_id,
+        title=title_arg,
+        sections=sections_arg,
+        word_target=wt_arg,
+        voice_hint=voice_hint,
+        dest_dir=None,
+        copy_to_documents=copy_to_documents,
+    )
+    point_note = (
+        f" Aim for about {rec_points} quick rough points." if rec_points is not None else ""
+    )
+    summary = (
+        f"Created your 1-page Micro Writing Sheet ({created['filename']}).{point_note} "
+        "Open it in Microsoft Word, jot a few rough points under each heading, save it, "
+        "and let me know when you are ready to import it."
+    )
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
+        essay_id=ctx.seq_id,
+        phase=compute_phase(ctx.store).value if ctx.store.exists() else None,
+        data={"result": created, "recommended_points": rec_points},
+    )
+
+
+def _action_writing_sheet_skip(ctx: _DraftContext) -> types.CallToolResult:
+    reason = optional_str(ctx.args, "reason") or ""
+    stage_preview = (
+        coerce_bool(ctx.args.get("stage_preview"), default=False)
+        or optional_str(ctx.args, "step") == "preview"
+        or supports_elicitation(ctx.client_capabilities)
+    )
+    if stage_preview:
+        preview_lines = [
+            "You can skip the short Micro Writing Sheet and start drafting right away.",
+            "Plain academic style checks stay active automatically even when you skip.",
+        ]
+        if reason:
+            preview_lines.append(f"Reason: {reason}")
+        pending = stage_pending_action(
+            ctx.store,
+            action="writing_sheet_skip",
+            summary=f"Skip the Micro Writing Sheet for {ctx.seq_id} and start drafting",
+            diff_preview="\n".join(preview_lines),
+            payload={"kind": "writing_sheet_skip", "reason": reason},
+        )
+        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        return make_result(
+            tool="essay_draft",
+            action=ctx.action,
+            ok=True,
+            summary=(
+                f"Ready to skip the Micro Writing Sheet for {ctx.seq_id} and unlock drafting. "
+                "Confirm to start drafting now, or cancel to fill out the writing sheet first."
+            ),
+            essay_id=ctx.seq_id,
+            phase=compute_phase(ctx.store).value
+            if ctx.store.exists()
+            else "MICRO_SHEET_AND_DRAFTING",
+            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+        )
+    status = skip_micro_writing_sheet(ctx.store, actor="student", reason=reason)
+    phase = compute_phase(ctx.store).value if ctx.store.exists() else "MICRO_SHEET_AND_DRAFTING"
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=(
+            "Skipped the Micro Writing Sheet for now and unlocked section drafting. "
+            "Plain academic style checks stay active automatically."
+        ),
+        essay_id=ctx.seq_id,
+        phase=phase,
+        data={"writing_sheet_status": status},
+    )
+
+
+def _action_writing_sheet_import(ctx: _DraftContext) -> types.CallToolResult:
+    notes = _parse_seed_notes_from_args(ctx.args, store=ctx.store)
+    extracted_meta: dict[str, Any] | None = None
+    if not notes and not any(
+        ctx.args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
+    ):
+        source_path = optional_str(ctx.args, "source_path")
+        chosen_path, extracted, notes = read_writing_sheet_docx(
+            ctx.seq_id,
+            source_path=source_path,
+            base_dir=None,
+        )
+        extracted_meta = {
+            "source_file": chosen_path.name,
+            "title": extracted.get("title"),
+            "total_words": extracted.get("total_words", 0),
+            "section_count": len(extracted.get("sections", ())),
+        }
+
+    if not notes:
+        raise ValueError(
+            "No student notes were found to import. Add at least one rough bullet or sentence."
+        )
+
+    profile, saved_ms = apply_micro_writing_sheet(
+        ctx.store,
+        notes,
+        baseline_profile=load_saved_stylometric_profile(),
+        actor="student",
+    )
+    phase = compute_phase(ctx.store).value
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=(
+            f"Imported {len(notes)} writing-sheet point(s) as your live voice anchor. "
+            "We will keep your wording natural and match this tone across the rest of the essay."
+        ),
+        essay_id=ctx.seq_id,
+        phase=phase,
+        data={
+            "imported_count": len(notes),
+            "writing_sheet_status": ctx.store.get_writing_sheet_status(),
+            "stylometric_profile": profile.to_dict(),
+            "manuscript_revision": saved_ms.revision,
+            "ir_sha256": saved_ms.ir_sha256,
+            "writing_sheet": extracted_meta,
+        },
+    )
+
+
+def _action_next_section(ctx: _DraftContext) -> types.CallToolResult:
+    section_id = optional_str(ctx.args, "section_id")
+    sec_slice = next_section_slice(ctx.store, section_id=section_id)
+    brief_text = HostSliceExecutor().draft_section(sec_slice)
+    slice_dict = sec_slice.to_dict()
+    phase = compute_phase(ctx.store).value
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=(
+            f"Ready to draft section '{sec_slice.heading}' "
+            f"(about {sec_slice.target_words} words, {len(sec_slice.claims)} claim(s), "
+            f"{len(sec_slice.evidence)} verified source(s))."
+        ),
+        essay_id=ctx.seq_id,
+        phase=phase,
+        data={
+            "section_slice": slice_dict,
+            "anchored_evidence": slice_dict["anchored_evidence"],
+            "slice_brief": brief_text,
+        },
+    )
+
+
+def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
+    section_id = require_str(ctx.args, "section_id", "a section ID")
+    heading = require_str(ctx.args, "heading", "a section heading")
+    body_markdown = require_str(ctx.args, "body_markdown", "the section draft text")
+    actor = optional_str(ctx.args, "actor") or "assistant"
+    heading_locked = coerce_bool(ctx.args.get("heading_locked"), default=False)
+    visuals = _parse_visuals(ctx.args.get("visuals"))
+    title = optional_str(ctx.args, "title")
+    diff_summary = optional_str(ctx.args, "summary") or f"Update section '{heading}'"
+    wc_ack = ctx.args.get("word_count_acknowledged")
+    wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+
+    stage_preview = coerce_bool(ctx.args.get("stage_preview"), default=False) or (
+        optional_str(ctx.args, "step") == "preview"
+    )
+    if stage_preview:
+        require_drafting_stops(ctx.store)
+        payload: dict[str, Any] = {
+            "kind": "commit_section",
+            "section_id": section_id,
+            "heading": heading,
+            "body_markdown": body_markdown,
+            "actor": actor,
+            "visuals": [v.to_dict() for v in visuals],
+            "heading_locked": heading_locked,
+            "title": title,
+            "summary": diff_summary,
+            "word_count_acknowledged": wc_ack_opt,
+        }
+        pending = stage_pending_action(
+            ctx.store,
+            action="commit_section",
+            summary=diff_summary,
+            diff_preview=body_markdown[:500],
+            payload=payload,
+        )
+        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        return make_result(
+            tool="essay_draft",
+            action=ctx.action,
+            ok=True,
+            summary=(f"Preview saved for '{heading}'. Confirm to apply it or discard to cancel."),
+            essay_id=ctx.seq_id,
+            phase=compute_phase(ctx.store).value,
+            data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
+        )
+
+    commit_res = commit_section(
+        ctx.store,
+        section_id,
+        heading,
+        body_markdown,
+        actor=actor,  # type: ignore[arg-type]
+        visuals=visuals,
+        heading_locked=heading_locked,
+        title=title,
+        summary=diff_summary,
+        word_count_acknowledged=wc_ack_opt,
+    )
+    blockers_n = len(commit_res.gate_report.blockers)
+    highlights_n = len(commit_res.polish_highlights)
+    if blockers_n > 0:
+        summary = (
+            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+            f"{blockers_n} required check(s) need fixing before independent review."
+        )
+    elif highlights_n > 0:
+        summary = (
+            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+            f"All required checks passed, with {highlights_n} optional polish suggestion(s)."
+        )
+    else:
+        summary = (
+            f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
+            "All required checks passed cleanly."
+        )
+    commit_dict = commit_res.to_dict()
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
+        essay_id=ctx.seq_id,
+        phase=commit_res.phase.value,
+        data={
+            "staged": False,
+            "revision": commit_res.manuscript.revision,
+            "ir_sha256": commit_res.manuscript.ir_sha256,
+            "draft_status": commit_res.draft_status,
+            "student_approved": commit_res.student_approved,
+            "actor": commit_res.actor,
+            "gate_report": commit_dict["gate_report"],
+            "polish_highlights": commit_dict["polish_highlights"],
+            "unanchored_citation_notes": commit_dict["unanchored_citation_notes"],
+        },
+    )
+
+
+def _action_resolve_pending_tx(ctx: _DraftContext) -> types.CallToolResult:
+    tx_id = require_str(ctx.args, "tx_id", "a saved preview ID")
+    decision = "confirm" if ctx.action == "confirm_action" else "discard"
+    resolution = resolve_pending_action(
+        ctx.store,
+        tx_id,
+        decision=decision,  # type: ignore[arg-type]
+        on_confirm=lambda payload: execute_confirmed_payload(
+            ctx.store,
+            payload,
+            tx_id=tx_id,
+            essay_project_delete_fn=ctx.essay_project_delete_fn,
+        ),
+    )
+    ok = resolution.status in {"confirmed", "discarded"}
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=ok,
+        error_code=None if ok else f"tx-{resolution.status}",
+        summary=resolution.message,
+        essay_id=ctx.seq_id,
+        phase=(
+            compute_phase(ctx.store).value
+            if ctx.store.db_path.parent.exists() and ctx.store.exists()
+            else None
+        ),
+        data={"resolution": resolution.to_dict()},
+    )
+
+
+def _action_acknowledge_word_count(ctx: _DraftContext) -> types.CallToolResult:
+    acked_sha = ctx.store.acknowledge_word_count(actor="student")
+    phase = compute_phase(ctx.store).value
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=(
+            "Noted that you accept the current word count for this draft. "
+            "This choice stays saved even if you close the app and return later."
+        ),
+        essay_id=ctx.seq_id,
+        phase=phase,
+        data={"word_count_acknowledged": True, "ir_sha256": acked_sha},
+    )
+
+
+def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
+    manuscript = ctx.store.load_latest_manuscript()
+    if manuscript is None:
+        raise ValueError("No draft has been saved yet. Draft at least one section first.")
+    contract = ctx.store.load_contract()
+    evidence = ctx.store.load_evidence()
+    loaded_profile = ctx.store.load_profile()
+    wc_ack = ctx.args.get("word_count_acknowledged")
+    effective_wc_ack = (
+        wc_ack
+        if isinstance(wc_ack, bool)
+        else ctx.store.is_word_count_acknowledged(manuscript.ir_sha256)
+    )
+    loaded_evidence = load_verified_source_texts(
+        ctx.store.essay_id,
+        evidence,
+        base_dir=ctx.store.db_path.parent,
+    )
+    report = run_unified_gates(
+        manuscript,
+        contract=contract,
+        evidence=evidence,
+        profile=loaded_profile,
+        gathered_texts=loaded_evidence.gathered_texts,
+        source_texts_by_id=loaded_evidence.texts_by_source_id,
+        disk_blockers=loaded_evidence.disk_blockers,
+        word_count_acknowledged=effective_wc_ack,
+    )
+    if report.passed:
+        summary = (
+            f"All required checks passed ({report.word_count} body words, "
+            f"{len(report.cited_ids)} cited source(s), "
+            f"{len(report.polish_highlights)} polish suggestion(s))."
+        )
+    else:
+        first_msg = report.blockers[0].message if report.blockers else "Check failed."
+        summary = f"{len(report.blockers)} required check(s) still need fixing: {first_msg}"
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
+        essay_id=ctx.seq_id,
+        phase=compute_phase(ctx.store, word_count_acknowledged=effective_wc_ack).value,
+        data={"gate_report": report.to_dict()},
+    )
+
+
+def _action_trim_check(ctx: _DraftContext) -> types.CallToolResult:
+    section_id = require_str(ctx.args, "section_id", "a section ID")
+    raw_candidate = ctx.args.get("body_markdown")
+    if not isinstance(raw_candidate, str):
+        raise ValueError(
+            "Please provide the candidate trimmed section text (body_markdown) to check."
+        )
+    if not ctx.store.exists():
+        return make_result(
+            tool="essay_draft",
+            action=ctx.action,
+            ok=False,
+            error_code="missing-sequence",
+            summary=(
+                f"No saved essay record exists yet for {ctx.seq_id}. "
+                "Save a section draft before running a trim check."
+            ),
+            essay_id=ctx.seq_id,
+            phase="INGEST_CONTRACT",
+        )
+    manuscript = ctx.store.load_latest_manuscript()
+    if manuscript is None:
+        return make_result(
+            tool="essay_draft",
+            action=ctx.action,
+            ok=False,
+            error_code="missing-manuscript",
+            summary="No draft has been saved yet. Save a section before running a trim check.",
+            essay_id=ctx.seq_id,
+            phase=compute_phase(ctx.store).value,
+        )
+    section = next((sec for sec in manuscript.sections if sec.section_id == section_id), None)
+    if section is None:
+        return make_result(
+            tool="essay_draft",
+            action=ctx.action,
+            ok=False,
+            error_code="not-found",
+            summary=f"Section '{section_id}' does not exist in the saved draft yet.",
+            essay_id=ctx.seq_id,
+            phase=compute_phase(ctx.store).value,
+            data={"available_section_ids": [sec.section_id for sec in manuscript.sections]},
+        )
+    original_markdown = "\n\n".join(
+        " ".join(unit.text.strip() for unit in para if unit.text.strip())
+        for para in section.paragraphs
+        if para
+    )
+    trim_report = check_citation_safe_trim(original_markdown, raw_candidate)
+    return make_result(
+        tool="essay_draft",
+        action=ctx.action,
+        ok=True,
+        summary=str(trim_report["summary"]),
+        essay_id=ctx.seq_id,
+        phase=compute_phase(ctx.store).value,
+        data={
+            "section_id": section.section_id,
+            "heading": section.heading,
+            "version_archived": ctx.store.is_version_archived(),
+            **trim_report,
+        },
+    )
+
+
+_ACTION_HANDLERS: Final[dict[str, Callable[[_DraftContext], types.CallToolResult]]] = {
+    "writing_sheet_create": _action_writing_sheet_create,
+    "writing_sheet_skip": _action_writing_sheet_skip,
+    "writing_sheet_import": _action_writing_sheet_import,
+    "next_section": _action_next_section,
+    "commit_section": _action_commit_section,
+    "confirm_action": _action_resolve_pending_tx,
+    "discard_action": _action_resolve_pending_tx,
+    "acknowledge_word_count": _action_acknowledge_word_count,
+    "gates": _action_gates,
+    "trim_check": _action_trim_check,
+}
+
+
 def handle_draft(
     args: Mapping[str, Any],
     *,
@@ -428,546 +999,35 @@ def handle_draft(
     if refused is not None:
         return refused
     if action in {"confirm_action", "discard_action"}:
-        archived_db_refused = version_archived_refusal(
-            "essay_draft",
-            action,
-            seq_id,
-            args,
-            check_essay_id=False,
-        )
-        if archived_db_refused is not None:
-            return archived_db_refused
-        tx_id_cand = optional_str(args, "tx_id")
-        is_db_pending = False
-        if tx_id_cand is not None:
-            ro_check = store_for(seq_id, args, read_only=True)
-            if (
-                ro_check.exists()
-                and not ro_check.is_version_archived()
-                and ro_check.load_pending_tx(tx_id_cand) is not None
-            ):
-                is_db_pending = True
-        rf_pending = (
-            load_roll_forward_action(tx_id_cand)
-            if tx_id_cand is not None and not is_db_pending
-            else None
-        )
-        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == seq_id:
-            decision_rf = "confirm" if action == "confirm_action" else "discard"
-            override_raw: str | int | None = None
-            if decision_rf == "confirm":
-                raw_ovr = (
-                    args.get("start_stage")
-                    if args.get("start_stage") is not None
-                    else args.get("other_stage")
-                )
-                if raw_ovr is not None and (not isinstance(raw_ovr, str) or raw_ovr.strip()):
-                    try:
-                        override_raw = parse_roll_forward_stage(raw_ovr)
-                    except RollForwardStageError as exc:
-                        delete_roll_forward_action(tx_id_cand or "")
-                        return roll_forward_stage_refusal("essay_draft", action, seq_id, exc)
-            ro_parent = SequenceStore.open_readonly(seq_id)
-            parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
-            current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
-            rf_resolution = resolve_roll_forward_action(
-                tx_id_cand or "",
-                expected_parent_id=seq_id,
-                current_ir_sha256=current_ir,
-                decision=decision_rf,  # type: ignore[arg-type]
-                on_confirm=lambda payload: execute_roll_forward_payload(
-                    payload,
-                    override_stage=override_raw,
-                ),
-            )
-            ok = rf_resolution.status in {"confirmed", "discarded"}
-            res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
-            rolled = res_payload.get("roll_forward")
-            reopened = bool(res_payload.get("reopened_module", False))
-            out_phase: str | None
-            if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
-                out_essay_id = str(rolled["essay_id"])
-                out_phase = str(rolled["phase"])
-                out_summary = format_roll_forward_summary(rolled, reopened_module=reopened)
-                out_data: dict[str, Any] = {
-                    "resolution": rf_resolution.to_dict(),
-                    "roll_forward": dict(rolled),
-                    "reopened_module": reopened,
-                }
-            else:
-                out_essay_id = seq_id
-                out_phase = compute_phase(ro_parent).value if ro_parent.exists() else None
-                out_summary = rf_resolution.message
-                out_data = {
-                    "resolution": rf_resolution.to_dict(),
-                    "cancelled": rf_resolution.status == "discarded",
-                }
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=ok,
-                error_code=None if ok else f"tx-{rf_resolution.status}",
-                summary=out_summary,
-                essay_id=out_essay_id,
-                phase=out_phase,
-                data=out_data,
-            )
-
-    if action in {
-        "writing_sheet_create",
-        "writing_sheet_import",
-        "writing_sheet_skip",
-        "next_section",
-        "commit_section",
-        "confirm_action",
-        "discard_action",
-        "acknowledge_word_count",
-    }:
+        rf_result = _try_resolve_roll_forward_tx(action, seq_id, args)
+        if rf_result is not None:
+            return rf_result
+    if action in _ARCHIVED_GUARDED_ACTIONS:
         archived_refused = version_archived_refusal("essay_draft", action, seq_id, args)
         if archived_refused is not None:
             return archived_refused
-    store = store_for(seq_id, args, read_only=(action in {"gates", "trim_check"}))
+    store = store_for(seq_id, args, read_only=(action in _READONLY_ACTIONS))
 
-    if action == "writing_sheet_create":
-        contract = store.load_contract() if store.exists() else None
-        word_target = args.get("word_target")
-        if word_target is None and contract is not None:
-            word_target = contract.word_band.target_words
-        rec_points = (
-            recommended_writing_sheet_points(int(word_target))
-            if isinstance(word_target, int)
-            and not isinstance(word_target, bool)
-            and word_target > 0
-            else None
-        )
-        title_arg = optional_str(args, "title") or (
-            contract.question if contract is not None else seq_id
-        )
-        raw_sections = args.get("sections")
-        sections_arg = (
-            raw_sections
-            if isinstance(raw_sections, list)
-            else _default_writing_sheet_sections(store)
-        )
-        wt_arg = word_target if isinstance(word_target, (int, str)) else None
-        voice_hint = optional_str(args, "voice_hint")
-        copy_to_documents = coerce_bool(args.get("copy_to_documents"), default=True)
-        created = create_writing_sheet_docx(
-            seq_id,
-            title=title_arg,
-            sections=sections_arg,
-            word_target=wt_arg,
-            voice_hint=voice_hint,
-            dest_dir=None,
-            copy_to_documents=copy_to_documents,
-        )
-        point_note = (
-            f" Aim for about {rec_points} quick rough points." if rec_points is not None else ""
-        )
-        summary = (
-            f"Created your 1-page Micro Writing Sheet ({created['filename']}).{point_note} "
-            "Open it in Microsoft Word, jot a few rough points under each heading, save it, "
-            "and let me know when you are ready to import it."
-        )
+    handler = _ACTION_HANDLERS.get(action)
+    if handler is None:
         return make_result(
             tool="essay_draft",
             action=action,
-            ok=True,
-            summary=summary,
-            essay_id=seq_id,
-            phase=compute_phase(store).value if store.exists() else None,
-            data={"result": created, "recommended_points": rec_points},
-        )
-
-    if action == "writing_sheet_skip":
-        reason = optional_str(args, "reason") or ""
-        stage_preview = (
-            coerce_bool(args.get("stage_preview"), default=False)
-            or optional_str(args, "step") == "preview"
-            or supports_elicitation(client_capabilities)
-        )
-        if stage_preview:
-            preview_lines = [
-                "You can skip the short Micro Writing Sheet and start drafting right away.",
-                "Plain academic style checks stay active automatically even when you skip.",
-            ]
-            if reason:
-                preview_lines.append(f"Reason: {reason}")
-            pending = stage_pending_action(
-                store,
-                action="writing_sheet_skip",
-                summary=f"Skip the Micro Writing Sheet for {seq_id} and start drafting",
-                diff_preview="\n".join(preview_lines),
-                payload={"kind": "writing_sheet_skip", "reason": reason},
-            )
-            prompt = build_confirmation_prompt(pending, client_capabilities)
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=True,
-                summary=(
-                    f"Ready to skip the Micro Writing Sheet for {seq_id} and unlock drafting. "
-                    "Confirm to start drafting now, or cancel to fill out the writing sheet first."
-                ),
-                essay_id=seq_id,
-                phase=compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
-                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
-            )
-        status = skip_micro_writing_sheet(store, actor="student", reason=reason)
-        phase = compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING"
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
+            ok=False,
+            error_code="unknown-action",
             summary=(
-                "Skipped the Micro Writing Sheet for now and unlocked section drafting. "
-                "Plain academic style checks stay active automatically."
+                "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
+                "writing_sheet_skip, next_section, commit_section, confirm_action, "
+                "discard_action, acknowledge_word_count, gates, or trim_check."
             ),
             essay_id=seq_id,
-            phase=phase,
-            data={"writing_sheet_status": status},
         )
-
-    if action == "writing_sheet_import":
-        notes = _parse_seed_notes_from_args(args, store=store)
-        extracted_meta: dict[str, Any] | None = None
-        if not notes and not any(
-            args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
-        ):
-            source_path = optional_str(args, "source_path")
-            chosen_path, extracted, notes = read_writing_sheet_docx(
-                seq_id,
-                source_path=source_path,
-                base_dir=None,
-            )
-            extracted_meta = {
-                "source_file": chosen_path.name,
-                "title": extracted.get("title"),
-                "total_words": extracted.get("total_words", 0),
-                "section_count": len(extracted.get("sections", ())),
-            }
-
-        if not notes:
-            raise ValueError(
-                "No student notes were found to import. Add at least one rough bullet or sentence."
-            )
-
-        profile, saved_ms = apply_micro_writing_sheet(
-            store,
-            notes,
-            baseline_profile=load_saved_stylometric_profile(),
-            actor="student",
-        )
-        phase = compute_phase(store).value
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=(
-                f"Imported {len(notes)} writing-sheet point(s) as your live voice anchor. "
-                "We will keep your wording natural and match this tone across the rest of the essay."
-            ),
-            essay_id=seq_id,
-            phase=phase,
-            data={
-                "imported_count": len(notes),
-                "writing_sheet_status": store.get_writing_sheet_status(),
-                "stylometric_profile": profile.to_dict(),
-                "manuscript_revision": saved_ms.revision,
-                "ir_sha256": saved_ms.ir_sha256,
-                "writing_sheet": extracted_meta,
-            },
-        )
-
-    if action == "next_section":
-        section_id = optional_str(args, "section_id")
-        sec_slice = next_section_slice(store, section_id=section_id)
-        brief_text = HostSliceExecutor().draft_section(sec_slice)
-        slice_dict = sec_slice.to_dict()
-        phase = compute_phase(store).value
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=(
-                f"Ready to draft section '{sec_slice.heading}' "
-                f"(about {sec_slice.target_words} words, {len(sec_slice.claims)} claim(s), "
-                f"{len(sec_slice.evidence)} verified source(s))."
-            ),
-            essay_id=seq_id,
-            phase=phase,
-            data={
-                "section_slice": slice_dict,
-                "anchored_evidence": slice_dict["anchored_evidence"],
-                "slice_brief": brief_text,
-            },
-        )
-
-    if action == "commit_section":
-        section_id = require_str(args, "section_id", "a section ID")
-        heading = require_str(args, "heading", "a section heading")
-        body_markdown = require_str(args, "body_markdown", "the section draft text")
-        actor = optional_str(args, "actor") or "assistant"
-        heading_locked = coerce_bool(args.get("heading_locked"), default=False)
-        visuals = _parse_visuals(args.get("visuals"))
-        title = optional_str(args, "title")
-        diff_summary = optional_str(args, "summary") or f"Update section '{heading}'"
-        wc_ack = args.get("word_count_acknowledged")
-        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
-
-        stage_preview = coerce_bool(args.get("stage_preview"), default=False) or (
-            optional_str(args, "step") == "preview"
-        )
-        if stage_preview:
-            require_drafting_stops(store)
-            payload: dict[str, Any] = {
-                "kind": "commit_section",
-                "section_id": section_id,
-                "heading": heading,
-                "body_markdown": body_markdown,
-                "actor": actor,
-                "visuals": [v.to_dict() for v in visuals],
-                "heading_locked": heading_locked,
-                "title": title,
-                "summary": diff_summary,
-                "word_count_acknowledged": wc_ack_opt,
-            }
-            pending = stage_pending_action(
-                store,
-                action="commit_section",
-                summary=diff_summary,
-                diff_preview=body_markdown[:500],
-                payload=payload,
-            )
-            prompt = build_confirmation_prompt(pending, client_capabilities)
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=True,
-                summary=(
-                    f"Preview saved for '{heading}'. Confirm to apply it or discard to cancel."
-                ),
-                essay_id=seq_id,
-                phase=compute_phase(store).value,
-                data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
-            )
-
-        commit_res = commit_section(
-            store,
-            section_id,
-            heading,
-            body_markdown,
-            actor=actor,  # type: ignore[arg-type]
-            visuals=visuals,
-            heading_locked=heading_locked,
-            title=title,
-            summary=diff_summary,
-            word_count_acknowledged=wc_ack_opt,
-        )
-        blockers_n = len(commit_res.gate_report.blockers)
-        highlights_n = len(commit_res.polish_highlights)
-        if blockers_n > 0:
-            summary = (
-                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
-                f"{blockers_n} required check(s) need fixing before independent review."
-            )
-        elif highlights_n > 0:
-            summary = (
-                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
-                f"All required checks passed, with {highlights_n} optional polish suggestion(s)."
-            )
-        else:
-            summary = (
-                f"Saved draft of '{heading}' (body: {commit_res.gate_report.word_count} words, awaiting your review). "
-                "All required checks passed cleanly."
-            )
-        commit_dict = commit_res.to_dict()
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=summary,
-            essay_id=seq_id,
-            phase=commit_res.phase.value,
-            data={
-                "staged": False,
-                "revision": commit_res.manuscript.revision,
-                "ir_sha256": commit_res.manuscript.ir_sha256,
-                "draft_status": commit_res.draft_status,
-                "student_approved": commit_res.student_approved,
-                "actor": commit_res.actor,
-                "gate_report": commit_dict["gate_report"],
-                "polish_highlights": commit_dict["polish_highlights"],
-                "unanchored_citation_notes": commit_dict["unanchored_citation_notes"],
-            },
-        )
-
-    if action in {"confirm_action", "discard_action"}:
-        tx_id = require_str(args, "tx_id", "a saved preview ID")
-        decision = "confirm" if action == "confirm_action" else "discard"
-        resolution = resolve_pending_action(
-            store,
-            tx_id,
-            decision=decision,  # type: ignore[arg-type]
-            on_confirm=lambda payload: execute_confirmed_payload(
-                store,
-                payload,
-                tx_id=tx_id,
-                essay_project_delete_fn=essay_project_delete_fn,
-            ),
-        )
-        ok = resolution.status in {"confirmed", "discarded"}
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=ok,
-            error_code=None if ok else f"tx-{resolution.status}",
-            summary=resolution.message,
-            essay_id=seq_id,
-            phase=(
-                compute_phase(store).value
-                if store.db_path.parent.exists() and store.exists()
-                else None
-            ),
-            data={"resolution": resolution.to_dict()},
-        )
-
-    if action == "acknowledge_word_count":
-        acked_sha = store.acknowledge_word_count(actor="student")
-        phase = compute_phase(store).value
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=(
-                "Noted that you accept the current word count for this draft. "
-                "This choice stays saved even if you close the app and return later."
-            ),
-            essay_id=seq_id,
-            phase=phase,
-            data={"word_count_acknowledged": True, "ir_sha256": acked_sha},
-        )
-
-    if action == "gates":
-        manuscript = store.load_latest_manuscript()
-        if manuscript is None:
-            raise ValueError("No draft has been saved yet. Draft at least one section first.")
-        contract = store.load_contract()
-        evidence = store.load_evidence()
-        loaded_profile = store.load_profile()
-        wc_ack = args.get("word_count_acknowledged")
-        effective_wc_ack = (
-            wc_ack
-            if isinstance(wc_ack, bool)
-            else store.is_word_count_acknowledged(manuscript.ir_sha256)
-        )
-        loaded_evidence = load_verified_source_texts(
-            store.essay_id,
-            evidence,
-            base_dir=store.db_path.parent,
-        )
-        report = run_unified_gates(
-            manuscript,
-            contract=contract,
-            evidence=evidence,
-            profile=loaded_profile,
-            gathered_texts=loaded_evidence.gathered_texts,
-            source_texts_by_id=loaded_evidence.texts_by_source_id,
-            disk_blockers=loaded_evidence.disk_blockers,
-            word_count_acknowledged=effective_wc_ack,
-        )
-        if report.passed:
-            summary = (
-                f"All required checks passed ({report.word_count} body words, "
-                f"{len(report.cited_ids)} cited source(s), "
-                f"{len(report.polish_highlights)} polish suggestion(s))."
-            )
-        else:
-            first_msg = report.blockers[0].message if report.blockers else "Check failed."
-            summary = f"{len(report.blockers)} required check(s) still need fixing: {first_msg}"
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=summary,
-            essay_id=seq_id,
-            phase=compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
-            data={"gate_report": report.to_dict()},
-        )
-
-    if action == "trim_check":
-        section_id = require_str(args, "section_id", "a section ID")
-        raw_candidate = args.get("body_markdown")
-        if not isinstance(raw_candidate, str):
-            raise ValueError(
-                "Please provide the candidate trimmed section text (body_markdown) to check."
-            )
-        if not store.exists():
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=False,
-                error_code="missing-sequence",
-                summary=(
-                    f"No saved essay record exists yet for {seq_id}. "
-                    "Save a section draft before running a trim check."
-                ),
-                essay_id=seq_id,
-                phase="INGEST_CONTRACT",
-            )
-        manuscript = store.load_latest_manuscript()
-        if manuscript is None:
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=False,
-                error_code="missing-manuscript",
-                summary="No draft has been saved yet. Save a section before running a trim check.",
-                essay_id=seq_id,
-                phase=compute_phase(store).value,
-            )
-        section = next((sec for sec in manuscript.sections if sec.section_id == section_id), None)
-        if section is None:
-            return make_result(
-                tool="essay_draft",
-                action=action,
-                ok=False,
-                error_code="not-found",
-                summary=f"Section '{section_id}' does not exist in the saved draft yet.",
-                essay_id=seq_id,
-                phase=compute_phase(store).value,
-                data={"available_section_ids": [sec.section_id for sec in manuscript.sections]},
-            )
-        original_markdown = "\n\n".join(
-            " ".join(unit.text.strip() for unit in para if unit.text.strip())
-            for para in section.paragraphs
-            if para
-        )
-        trim_report = check_citation_safe_trim(original_markdown, raw_candidate)
-        return make_result(
-            tool="essay_draft",
-            action=action,
-            ok=True,
-            summary=str(trim_report["summary"]),
-            essay_id=seq_id,
-            phase=compute_phase(store).value,
-            data={
-                "section_id": section.section_id,
-                "heading": section.heading,
-                "version_archived": store.is_version_archived(),
-                **trim_report,
-            },
-        )
-
-    return make_result(
-        tool="essay_draft",
+    ctx = _DraftContext(
         action=action,
-        ok=False,
-        error_code="unknown-action",
-        summary=(
-            "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
-            "writing_sheet_skip, next_section, commit_section, confirm_action, "
-            "discard_action, acknowledge_word_count, gates, or trim_check."
-        ),
-        essay_id=seq_id,
+        seq_id=seq_id,
+        args=args,
+        store=store,
+        client_capabilities=client_capabilities,
+        essay_project_delete_fn=essay_project_delete_fn,
     )
+    return handler(ctx)
