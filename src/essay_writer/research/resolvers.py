@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import http.client
 import json
+import math
 import os
 import re
 import unicodedata
@@ -963,6 +964,11 @@ def _snowball_oa_pdf_url(
             continue
         if any(secret and secret in cleaned for secret in extra_secrets):
             continue
+        if (
+            redaction.scrub_preserving_paths(cleaned, [item for item in extra_secrets if item])
+            != cleaned
+        ):
+            continue
         return cleaned
     return None
 
@@ -1294,4 +1300,459 @@ def openalex_snowball(
         "later_responses": later_responses,
         "requests_made": requests_made,
         "errors": errors,
+    }
+
+
+_CROSSREF_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.crossref.org"})
+_SEMANTIC_SCHOLAR_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.semanticscholar.org"})
+_TWO_REGISTRY_DEFAULT_TIMEOUT: Final[float] = 5.0
+_TWO_REGISTRY_MAX_TIMEOUT: Final[float] = 30.0
+_TWO_REGISTRY_MAX_DOI_CHARS: Final[int] = 256
+_TWO_REGISTRY_MAX_TITLE_CHARS: Final[int] = 300
+_TWO_REGISTRY_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^>]{1,40}>")
+
+
+def _clamp_registry_timeout(timeout_seconds: float) -> float:
+    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+        return _TWO_REGISTRY_DEFAULT_TIMEOUT
+    val = float(timeout_seconds)
+    if not math.isfinite(val) or val <= 0.0:
+        return _TWO_REGISTRY_DEFAULT_TIMEOUT
+    return max(0.1, min(val, _TWO_REGISTRY_MAX_TIMEOUT))
+
+
+def _is_pinned_registry_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+    path_prefix: str,
+) -> bool:
+    if not isinstance(url, str) or not url.strip() or len(url) > safe_url.MAX_URL_LENGTH:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.casefold() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    host = (parsed.hostname or "").casefold().rstrip(".")
+    if host not in allowed_hosts:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
+    path = parsed.path or ""
+    if not path.startswith(path_prefix):
+        return False
+    if "\\" in path or ".." in path or "%2e" in path.casefold():
+        return False
+    return True
+
+
+def _registry_fetch_json(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+    path_prefix: str,
+    timeout_seconds: float,
+    registry_name: str,
+    extra_secrets: Sequence[str] = (),
+) -> tuple[dict[str, Any] | None, str | None]:
+    if not _is_pinned_registry_url(url, allowed_hosts=allowed_hosts, path_prefix=path_prefix):
+        return None, f"{registry_name}: refused unpinned URL."
+    try:
+        with safe_url.open_url(
+            url,
+            timeout=timeout_seconds,
+            max_bytes=MAX_LOOKUP_BYTES,
+            headers={"User-Agent": USER_AGENT},
+            max_attempts=1,
+            allowed_hosts=allowed_hosts,
+        ) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            if status == 404:
+                return None, None
+            if status < 200 or status >= 300:
+                return None, f"{registry_name}: HTTP {status}."
+            payload = json.loads(response.read().decode("utf-8"))
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as exc:
+        detail = _scrub_snowball_text(str(exc), extra_secrets=extra_secrets).strip()
+        return None, f"{registry_name}: {detail[:220] or 'lookup failed.'}"
+    if not isinstance(payload, dict):
+        return None, f"{registry_name}: unexpected payload."
+    return payload, None
+
+
+def _normalize_registry_title(title: str) -> str:
+    unescaped = html.unescape(title)
+    no_tags = _TWO_REGISTRY_HTML_TAG_RE.sub("", unescaped)
+    return re.sub(r"\s+", " ", no_tags).strip().rstrip(".").casefold()
+
+
+def _registry_title_matches(wanted: str, candidate: object) -> bool:
+    if not isinstance(candidate, str) or not candidate.strip():
+        return False
+    if _title_matches(wanted, candidate):
+        return True
+    norm_wanted = _normalize_registry_title(wanted)
+    return bool(norm_wanted) and norm_wanted == _normalize_registry_title(candidate)
+
+
+def _check_crossref_registry(
+    *,
+    cleaned_doi: str,
+    cleaned_title: str,
+    wanted_year: int | None,
+    timeout_seconds: float,
+    email: str | None,
+    extra_secrets: Sequence[str],
+) -> tuple[bool, bool, str | None]:
+    if cleaned_doi:
+        url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned_doi, safe='')}"
+        if email:
+            url += "?" + urllib.parse.urlencode({"mailto": email})
+        payload, err = _registry_fetch_json(
+            url,
+            allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
+            path_prefix="/works/",
+            timeout_seconds=timeout_seconds,
+            registry_name="Crossref",
+            extra_secrets=extra_secrets,
+        )
+        if payload is None:
+            return False, False, err
+        message = payload.get("message")
+        if not isinstance(message, Mapping):
+            return False, False, None
+        returned_doi = canonical_doi(message.get("DOI"))
+        if returned_doi and returned_doi != cleaned_doi:
+            return False, False, None
+        titles = message.get("title")
+        has_title = isinstance(titles, list) and any(
+            isinstance(t, str) and t.strip() for t in titles
+        )
+        if not returned_doi and not has_title:
+            return False, False, None
+        retracted, _notice = crossref_retraction_info(message)
+        return True, retracted, None
+
+    params: dict[str, Any] = {
+        "query.title": cleaned_title,
+        "rows": 5,
+        "select": "DOI,title,issued,updated-by",
+    }
+    if email:
+        params["mailto"] = email
+    url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
+    payload, err = _registry_fetch_json(
+        url,
+        allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
+        path_prefix="/works",
+        timeout_seconds=timeout_seconds,
+        registry_name="Crossref",
+        extra_secrets=extra_secrets,
+    )
+    if payload is None:
+        return False, False, err
+    message = payload.get("message")
+    items = message.get("items") if isinstance(message, Mapping) else None
+    if not isinstance(items, list):
+        return False, False, None
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        titles = item.get("title")
+        item_title = titles[0] if isinstance(titles, list) and titles else ""
+        if not _registry_title_matches(cleaned_title, item_title):
+            continue
+        if wanted_year is not None and _crossref_year(dict(item)) != wanted_year:
+            continue
+        retracted, _notice = crossref_retraction_info(item)
+        return True, retracted, None
+    return False, False, None
+
+
+def _check_openalex_registry(
+    *,
+    cleaned_doi: str,
+    cleaned_title: str,
+    wanted_year: int | None,
+    timeout_seconds: float,
+    api_key: str | None,
+    extra_secrets: Sequence[str],
+) -> tuple[bool, bool, str | None]:
+    if cleaned_doi:
+        params: dict[str, Any] = {"select": "id,doi,title,publication_year,is_retracted"}
+        if api_key:
+            params["api_key"] = api_key
+        url = (
+            "https://api.openalex.org/works/https://doi.org/"
+            + urllib.parse.quote(cleaned_doi, safe="/")
+            + "?"
+            + urllib.parse.urlencode(params)
+        )
+        payload, err = _registry_fetch_json(
+            url,
+            allowed_hosts=_OPENALEX_ALLOWED_HOSTS,
+            path_prefix="/works/",
+            timeout_seconds=timeout_seconds,
+            registry_name="OpenAlex",
+            extra_secrets=extra_secrets,
+        )
+        if payload is None:
+            return False, False, err
+        returned_doi = canonical_doi(payload.get("doi"))
+        if returned_doi and returned_doi != cleaned_doi:
+            return False, False, None
+        has_id_or_title = bool(
+            _openalex_work_id(payload.get("id"))
+            or (isinstance(payload.get("title"), str) and payload["title"].strip())
+        )
+        if not returned_doi and not has_id_or_title:
+            return False, False, None
+        return True, payload.get("is_retracted") is True, None
+
+    params = {
+        "search": cleaned_title,
+        "per-page": 5,
+        "select": "id,doi,title,publication_year,is_retracted",
+    }
+    if api_key:
+        params["api_key"] = api_key
+    url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
+    payload, err = _registry_fetch_json(
+        url,
+        allowed_hosts=_OPENALEX_ALLOWED_HOSTS,
+        path_prefix="/works",
+        timeout_seconds=timeout_seconds,
+        registry_name="OpenAlex",
+        extra_secrets=extra_secrets,
+    )
+    if payload is None:
+        return False, False, err
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return False, False, None
+    for work in results:
+        if not isinstance(work, Mapping):
+            continue
+        if not _registry_title_matches(cleaned_title, work.get("title")):
+            continue
+        if wanted_year is not None and _year_int(work.get("publication_year")) != wanted_year:
+            continue
+        return True, work.get("is_retracted") is True, None
+    return False, False, None
+
+
+def _check_semantic_scholar_registry(
+    *,
+    cleaned_doi: str,
+    cleaned_title: str,
+    wanted_year: int | None,
+    timeout_seconds: float,
+    extra_secrets: Sequence[str],
+) -> tuple[bool, bool, str | None]:
+    if cleaned_doi:
+        url = (
+            "https://api.semanticscholar.org/graph/v1/paper/DOI:"
+            + urllib.parse.quote(cleaned_doi, safe="/")
+            + "?"
+            + urllib.parse.urlencode({"fields": "paperId,title,year,externalIds"})
+        )
+        payload, err = _registry_fetch_json(
+            url,
+            allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+            path_prefix="/graph/v1/paper/",
+            timeout_seconds=timeout_seconds,
+            registry_name="Semantic Scholar",
+            extra_secrets=extra_secrets,
+        )
+        if payload is None:
+            return False, False, err
+        ext_ids = payload.get("externalIds")
+        returned_doi = canonical_doi(ext_ids.get("DOI")) if isinstance(ext_ids, Mapping) else ""
+        if returned_doi and returned_doi != cleaned_doi:
+            return False, False, None
+        has_identity = bool(
+            (isinstance(payload.get("paperId"), str) and payload["paperId"].strip())
+            or (isinstance(payload.get("title"), str) and payload["title"].strip())
+        )
+        if not returned_doi and not has_identity:
+            return False, False, None
+        retracted = payload.get("isRetracted") is True or payload.get("is_retracted") is True
+        return True, retracted, None
+
+    params = {
+        "query": cleaned_title,
+        "limit": 5,
+        "fields": "paperId,title,year,externalIds",
+    }
+    url = "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode(params)
+    payload, err = _registry_fetch_json(
+        url,
+        allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+        path_prefix="/graph/v1/paper/search",
+        timeout_seconds=timeout_seconds,
+        registry_name="Semantic Scholar",
+        extra_secrets=extra_secrets,
+    )
+    if payload is None:
+        return False, False, err
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return False, False, None
+    for paper in rows:
+        if not isinstance(paper, Mapping):
+            continue
+        if not _registry_title_matches(cleaned_title, paper.get("title")):
+            continue
+        if wanted_year is not None and _year_int(paper.get("year")) != wanted_year:
+            continue
+        retracted = paper.get("isRetracted") is True or paper.get("is_retracted") is True
+        return True, retracted, None
+    return False, False, None
+
+
+def check_two_registry_existence(
+    *,
+    doi: str | None = None,
+    title: str | None = None,
+    year: str | int | None = None,
+    timeout_seconds: float = _TWO_REGISTRY_DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Check free public registries (Crossref, OpenAlex, Semantic Scholar) for existence.
+
+    Uses ``safe_url.open_url`` with explicit single-host pinning and ``max_attempts=1``,
+    validates DOIs via ``valid_doi()`` (never letting malformed DOIs enter a URL path),
+    respects ``fixture``/``off`` resolver modes with zero network calls, and stops early
+    once two registries confirm existence (at most 3 HTTP requests per source).
+    """
+    if resolver_mode() in {"fixture", "off"}:
+        return {
+            "checked_registries": [],
+            "confirmed_registries": [],
+            "two_of_three_confirmed": False,
+            "retracted_by_registry": False,
+            "offline_skipped": True,
+            "requests_made": 0,
+            "errors": [],
+            "badge": "Registry check skipped offline",
+        }
+
+    raw_doi = doi.strip() if isinstance(doi, str) else ""
+    cleaned_doi = valid_doi(raw_doi) if raw_doi else ""
+    if len(cleaned_doi) > _TWO_REGISTRY_MAX_DOI_CHARS:
+        cleaned_doi = ""
+
+    raw_title = title.strip() if isinstance(title, str) else ""
+    cleaned_title = re.sub(r"\s+", " ", raw_title)[:_TWO_REGISTRY_MAX_TITLE_CHARS].strip()
+    wanted_year = _year_int(year)
+    effective_timeout = _clamp_registry_timeout(timeout_seconds)
+
+    if not cleaned_doi and not cleaned_title:
+        return {
+            "checked_registries": [],
+            "confirmed_registries": [],
+            "two_of_three_confirmed": False,
+            "retracted_by_registry": False,
+            "offline_skipped": False,
+            "requests_made": 0,
+            "errors": [],
+            "badge": "Not confirmed in public registries — verify this source manually",
+        }
+
+    api_key = openalex_api_key()
+    email = unpaywall_email()
+    extra_secrets = [value for value in (api_key, email) if value]
+
+    checked: list[str] = []
+    confirmed: list[str] = []
+    retracted_in: list[str] = []
+    errors: list[str] = []
+    requests_made = 0
+
+    registry_steps: tuple[tuple[str, Callable[[], tuple[bool, bool, str | None]]], ...] = (
+        (
+            "Crossref",
+            lambda: _check_crossref_registry(
+                cleaned_doi=cleaned_doi,
+                cleaned_title=cleaned_title,
+                wanted_year=wanted_year,
+                timeout_seconds=effective_timeout,
+                email=email,
+                extra_secrets=extra_secrets,
+            ),
+        ),
+        (
+            "OpenAlex",
+            lambda: _check_openalex_registry(
+                cleaned_doi=cleaned_doi,
+                cleaned_title=cleaned_title,
+                wanted_year=wanted_year,
+                timeout_seconds=effective_timeout,
+                api_key=api_key,
+                extra_secrets=extra_secrets,
+            ),
+        ),
+        (
+            "Semantic Scholar",
+            lambda: _check_semantic_scholar_registry(
+                cleaned_doi=cleaned_doi,
+                cleaned_title=cleaned_title,
+                wanted_year=wanted_year,
+                timeout_seconds=effective_timeout,
+                extra_secrets=extra_secrets,
+            ),
+        ),
+    )
+
+    for registry_name, runner in registry_steps:
+        if len(confirmed) >= 2:
+            break
+        checked.append(registry_name)
+        requests_made += 1
+        found, is_retracted, err = runner()
+        if err:
+            errors.append(err)
+        if found:
+            confirmed.append(registry_name)
+        if is_retracted:
+            retracted_in.append(registry_name)
+
+    confirmed_sorted = sorted(confirmed)
+    retracted_sorted = sorted(set(retracted_in))
+    retracted_by_registry = bool(retracted_sorted)
+    two_of_three_confirmed = len(confirmed_sorted) >= 2
+
+    if retracted_by_registry:
+        badge = f"Flagged as retracted in {' + '.join(retracted_sorted)} — do not cite"
+    elif two_of_three_confirmed:
+        badge = f"Confirmed in {' + '.join(confirmed_sorted)}"
+    elif len(confirmed_sorted) == 1:
+        badge = f"Only found in {confirmed_sorted[0]} — double-check this source"
+    else:
+        badge = "Not confirmed in public registries — verify this source manually"
+
+    return {
+        "checked_registries": checked,
+        "confirmed_registries": confirmed_sorted,
+        "two_of_three_confirmed": two_of_three_confirmed,
+        "retracted_by_registry": retracted_by_registry,
+        "offline_skipped": False,
+        "requests_made": requests_made,
+        "errors": errors,
+        "badge": badge,
     }

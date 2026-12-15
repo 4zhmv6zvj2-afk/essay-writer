@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from mcp import types
@@ -19,6 +20,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.evidence_verify import (
+    build_source_provenance_badge,
     check_downloaded_pdfs,
     inspect_downloaded_source,
     verify_and_open_evidence,
@@ -43,7 +45,10 @@ from essay_writer.mcp.confirm_mw import (
 )
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import openalex_snowball
+from essay_writer.research.resolvers import (
+    check_two_registry_existence,
+    openalex_snowball,
+)
 from essay_writer.research.search import essay_dig
 from essay_writer.research.sources import valid_doi
 from essay_writer.store.sequence_db import SequenceStore
@@ -222,6 +227,7 @@ def handle_research(
     essay_research_summary_fn: Callable[..., Mapping[str, Any]] = essay_research_summary,
     essay_research_full_fn: Callable[..., Mapping[str, Any]] = essay_research_full,
     openalex_snowball_fn: Callable[..., Mapping[str, Any]] | None = None,
+    check_two_registry_existence_fn: Callable[..., Mapping[str, Any]] | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_research`` actions."""
     action = require_str(args, "action")
@@ -562,30 +568,61 @@ def handle_research(
             catalog,
             base_dir=None,
         )
-        digest = store.save_evidence(verified.catalog, actor="assistant")
+        registry_checker = check_two_registry_existence_fn or check_two_registry_existence
+        updated_records: list[EvidenceRecord] = []
         study_quality_by_id: dict[str, dict[str, Any]] = {}
+        provenance_badges_by_id: dict[str, dict[str, Any]] = {}
+        registry_retracted_ids: list[str] = []
         for rec in verified.catalog.records:
-            notes_text = "\n".join([*rec.key_findings, *rec.quotes]).strip()
-            opened_text = str(verified.texts_by_source_id.get(rec.source_id) or "")
-            combined_text = f"{notes_text}\n{opened_text}".strip() if notes_text else opened_text
-            study_quality_by_id[rec.source_id] = assess_study_quality(
-                title=rec.title,
-                text=combined_text,
-                year=rec.year,
+            try:
+                registry_check: Mapping[str, Any] | None = registry_checker(
+                    doi=rec.doi,
+                    title=rec.title,
+                    year=rec.year,
+                )
+            except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
+                registry_check = None
+            final_rec = rec
+            if (
+                isinstance(registry_check, Mapping)
+                and registry_check.get("retracted_by_registry") is True
+            ):
+                if not final_rec.retracted:
+                    final_rec = replace(final_rec, retracted=True)
+                registry_retracted_ids.append(final_rec.source_id)
+            updated_records.append(final_rec)
+            provenance_badges_by_id[final_rec.source_id] = build_source_provenance_badge(
+                final_rec,
+                registry_check,
             )
+            notes_text = "\n".join([*final_rec.key_findings, *final_rec.quotes]).strip()
+            opened_text = str(verified.texts_by_source_id.get(final_rec.source_id) or "")
+            combined_text = f"{notes_text}\n{opened_text}".strip() if notes_text else opened_text
+            study_quality_by_id[final_rec.source_id] = assess_study_quality(
+                title=final_rec.title,
+                text=combined_text,
+                year=final_rec.year,
+            )
+        saved_catalog = EvidenceCatalog(records=tuple(updated_records))
+        digest = store.save_evidence(saved_catalog, actor="assistant")
         phase = compute_phase(store).value
+        summary = f"Saved {len(saved_catalog.records)} verified source(s) for {seq_id}."
+        if registry_retracted_ids:
+            flagged = ", ".join(registry_retracted_ids)
+            summary += f" Warning: {flagged} flagged as retracted in public registries and cannot be cited."
         return make_result(
             tool="essay_research",
             action=action,
             ok=True,
-            summary=f"Saved {len(verified.catalog.records)} verified source(s) for {seq_id}.",
+            summary=summary,
             essay_id=seq_id,
             phase=phase,
             data={
-                "source_count": len(verified.catalog.records),
+                "source_count": len(saved_catalog.records),
                 "catalog_sha256": digest,
-                "evidence": verified.catalog.to_dict(),
+                "evidence": saved_catalog.to_dict(),
                 "study_quality_by_id": study_quality_by_id,
+                "provenance_badges_by_id": provenance_badges_by_id,
             },
         )
 

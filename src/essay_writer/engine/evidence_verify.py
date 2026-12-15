@@ -694,3 +694,132 @@ def check_downloaded_pdfs(
         "missing_papers": missing_papers,
         "summary": summary,
     }
+
+
+def _format_printed_pages_clause(pages: Sequence[str]) -> str:
+    cleaned = [p.strip() for p in pages if isinstance(p, str) and p.strip()]
+    if not cleaned:
+        return ""
+    if len(cleaned) == 1:
+        return f"(p. {cleaned[0]})"
+    if len(cleaned) <= 4:
+        return f"(pp. {', '.join(cleaned)})"
+    return f"(pp. {', '.join(cleaned[:3])}, ...)"
+
+
+def build_source_provenance_badge(
+    record: EvidenceRecord,
+    registry_check: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a plain-English provenance badge combining registry checks with disk PDF opening.
+
+    Pure and composable: performs zero network or filesystem I/O. Shows clearly what the
+    local opened-file verification proved alongside public registry existence results.
+    """
+    locator = record.locator.strip()
+    file_opened = bool(record.file_sha256.strip() or locator)
+    is_pdf = locator.lower().endswith(".pdf")
+    file_label = "PDF" if is_pdf else "Source file"
+    pages = [p.strip() for p in record.printed_pages if isinstance(p, str) and p.strip()]
+    has_quotes = any(isinstance(q, str) and q.strip() for q in record.quotes)
+    quote_verified = file_opened and has_quotes
+    page_clause = _format_printed_pages_clause(pages)
+
+    if not file_opened:
+        local_clause = "Source file not opened"
+    elif quote_verified:
+        local_clause = (
+            f"{file_label} opened & quote verified {page_clause}".strip()
+            if page_clause
+            else f"{file_label} opened & quote verified"
+        )
+    else:
+        local_clause = (
+            f"{file_label} opened {page_clause}".strip() if page_clause else f"{file_label} opened"
+        )
+
+    if registry_check is None:
+        offline_skipped = True
+        checked_registries: list[str] = []
+        confirmed_registries: list[str] = []
+        retracted_by_registry = False
+        raw_registry_badge = ""
+    else:
+        offline_skipped = bool(registry_check.get("offline_skipped"))
+        raw_checked = registry_check.get("checked_registries")
+        checked_registries = (
+            [str(item).strip() for item in raw_checked if isinstance(item, str) and item.strip()]
+            if isinstance(raw_checked, Sequence) and not isinstance(raw_checked, (str, bytes))
+            else []
+        )
+        raw_confirmed = registry_check.get("confirmed_registries")
+        confirmed_registries = (
+            sorted(
+                {
+                    str(item).strip()
+                    for item in raw_confirmed
+                    if isinstance(item, str) and item.strip()
+                }
+            )
+            if isinstance(raw_confirmed, Sequence) and not isinstance(raw_confirmed, (str, bytes))
+            else []
+        )
+        retracted_by_registry = bool(registry_check.get("retracted_by_registry"))
+        raw_registry_badge = (
+            str(registry_check.get("badge")).strip()
+            if isinstance(registry_check.get("badge"), str)
+            else ""
+        )
+
+    two_of_three_confirmed = len(confirmed_registries) >= 2
+    retracted = bool(record.retracted or retracted_by_registry)
+
+    if raw_registry_badge:
+        registry_badge = raw_registry_badge
+    elif offline_skipped:
+        registry_badge = "Registry check skipped offline"
+    elif retracted_by_registry:
+        registry_badge = "Flagged as retracted in public registries — do not cite"
+    elif two_of_three_confirmed:
+        registry_badge = f"Confirmed in {' + '.join(confirmed_registries)}"
+    elif len(confirmed_registries) == 1:
+        registry_badge = f"Only found in {confirmed_registries[0]} — double-check this source"
+    else:
+        registry_badge = "Not confirmed in public registries — verify this source manually"
+
+    if retracted:
+        status = "retracted"
+        if retracted_by_registry and "retracted" in registry_badge.casefold():
+            badge = f"{registry_badge}; {local_clause}"
+        else:
+            badge = f"Retracted source — do not cite ({local_clause})"
+    elif offline_skipped:
+        status = "local_only_offline"
+        badge = f"{local_clause} (offline registry check skipped)"
+    elif two_of_three_confirmed:
+        status = "verified_two_registries"
+        badge = f"{registry_badge}; {local_clause}"
+    elif len(confirmed_registries) == 1:
+        status = "single_registry_warning"
+        badge = f"{registry_badge}; {local_clause}"
+    else:
+        status = "unconfirmed_registry_warning"
+        badge = f"{registry_badge}; {local_clause}"
+
+    return {
+        "source_id": record.source_id,
+        "status": status,
+        "badge": badge,
+        "registry_badge": registry_badge,
+        "local_verification": local_clause,
+        "file_opened": file_opened,
+        "is_pdf": is_pdf,
+        "quote_verified": quote_verified,
+        "printed_pages": pages,
+        "checked_registries": checked_registries,
+        "confirmed_registries": confirmed_registries,
+        "two_of_three_confirmed": two_of_three_confirmed,
+        "retracted": retracted,
+        "retracted_by_registry": retracted_by_registry,
+        "offline_skipped": offline_skipped,
+    }
