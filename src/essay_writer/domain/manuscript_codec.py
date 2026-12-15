@@ -18,12 +18,71 @@ from essay_writer.domain.ir import (
     VisualKind,
 )
 
+_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
+_ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
+    (90, "xc"),
+    (50, "l"),
+    (40, "xl"),
+    (10, "x"),
+    (9, "ix"),
+    (5, "v"),
+    (4, "iv"),
+    (1, "i"),
+)
+
+
+def format_roman_page(value: int) -> str | None:
+    """Format an integer in 1..99 as a canonical lowercase Roman front-matter folio."""
+    if isinstance(value, bool) or not (1 <= value <= 99):
+        return None
+    out: list[str] = []
+    rem = value
+    for num, sym in _ROMAN_PAIRS:
+        while rem >= num:
+            out.append(sym)
+            rem -= num
+    return "".join(out)
+
+
+_ROMAN_PAGE_VALUES: Final[dict[str, int]] = {
+    roman: num for num in range(1, 100) if (roman := format_roman_page(num)) is not None
+}
+
+
+def parse_roman_page(token: str) -> int | None:
+    """Parse a canonical lowercase Roman front-matter folio (i..xcix) to 1..99, else None."""
+    if not token or len(token) > 9:
+        return None
+    return _ROMAN_PAGE_VALUES.get(token)
+
+
+def is_valid_page_locator(label: str, page: str) -> bool:
+    """Validate ``p. <single>`` or ``pp. <lo>-<hi>`` for Arabic or canonical lowercase Roman."""
+    cleaned = " ".join(page.split())
+    if not cleaned:
+        return False
+    if label == "p":
+        return (cleaned.isascii() and cleaned.isdigit()) or (parse_roman_page(cleaned) is not None)
+    if label == "pp":
+        parts = [part.strip() for part in _PAGE_RANGE_SEP_RE.split(cleaned)]
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return False
+        lo_s, hi_s = parts
+        if lo_s.isascii() and lo_s.isdigit() and hi_s.isascii() and hi_s.isdigit():
+            return len(lo_s) <= 9 and len(hi_s) <= 9 and int(lo_s) <= int(hi_s)
+        lo_r = parse_roman_page(lo_s)
+        hi_r = parse_roman_page(hi_s)
+        return lo_r is not None and hi_r is not None and lo_r <= hi_r
+    return False
+
+
+_PAGE_SPAN_PAT: Final[str] = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]")
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
-    r"@S([1-9]\d*)(?:,\s*pp?\.\s*(\d+(?:\s*[-–—]\s*\d+)?))?"
+    rf"@S([1-9]\d*)(?:,\s*(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9]))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A@S([1-9]\d*)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z"
+    rf"\A@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z"
 )
 _CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -379,9 +438,7 @@ def _parse_secondary_part(part: str) -> tuple[str, str | None, str, str] | None:
     if item_match is None:
         return None
     label, page = item_match.group(2), item_match.group(3)
-    if label == "p" and (page is None or not page.isdigit()):
-        return None
-    if label == "pp" and (page is None or re.search(r"[-–—]", page) is None):
+    if label is not None and (page is None or not is_valid_page_locator(label, page)):
         return None
     norm_page = " ".join(page.split()) if page is not None else None
     return f"S{item_match.group(1)}", norm_page, primary_author, primary_year
@@ -425,9 +482,12 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
                     continue
                 for item_match in _CITE_ITEM_RE.finditer(raw_part):
                     sid = f"S{item_match.group(1)}"
-                    page = item_match.group(2)
+                    label = item_match.group(2)
+                    page = item_match.group(3)
                     if page is not None:
                         page = " ".join(page.split())
+                        if label is not None and not is_valid_page_locator(label, page):
+                            page = None
                     events.append(
                         (
                             part_start + item_match.start(),

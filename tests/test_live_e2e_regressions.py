@@ -435,7 +435,7 @@ def test_plos_digital_health_slash_folios_including_page_one_banner(tmp_path: Pa
 
 
 def test_elsevier_latex_preprint_slash_folios_and_spurious_body_number_excluded() -> None:
-    """Elsevier/LaTeX 'Title — 2/13' headers parse cleanly and drop spurious body numbers like 3356."""
+    """Elsevier/LaTeX 'Title — 2/13' headers backfill unnumbered page 1 and drop spurious body numbers like 3356."""
     pages = [
         # Page 1: unnumbered title page with a standalone body number 3356
         (
@@ -456,11 +456,11 @@ def test_elsevier_latex_preprint_slash_folios_and_spurious_body_number_excluded(
             for n in range(2, 14)
         ],
     ]
-    assert _printed_numbers(pages, None) == tuple(str(n) for n in range(2, 14))
+    assert _printed_numbers(pages, None) == tuple(str(n) for n in range(1, 14))
 
 
 def test_acm_journal_article_colon_page_folios_huang_and_chang() -> None:
-    """ACM leading ('1:2 Huang, et al.') and trailing ('Title 1:3', 'Title 111:3') folios parse cleanly."""
+    """ACM leading ('1:2 Huang, et al.') and trailing ('Title 1:3', 'Title 111:3') folios backfill page 1 cleanly."""
     # Huang et al. pattern (58 pages, article 1)
     huang_pages = [
         "A Survey on Hallucination in Large Language Models\nLei Huang et al.\nAbstract\n3356\nIntroductory prose.",
@@ -473,7 +473,7 @@ def test_acm_journal_article_colon_page_folios_huang_and_chang() -> None:
             for n in range(2, 59)
         ],
     ]
-    assert _printed_numbers(huang_pages, None) == tuple(str(n) for n in range(2, 59))
+    assert _printed_numbers(huang_pages, None) == tuple(str(n) for n in range(1, 59))
 
     # Chang et al. pattern (45 pages, article 111)
     chang_pages = [
@@ -487,7 +487,7 @@ def test_acm_journal_article_colon_page_folios_huang_and_chang() -> None:
             for n in range(2, 46)
         ],
     ]
-    assert _printed_numbers(chang_pages, None) == tuple(str(n) for n in range(2, 46))
+    assert _printed_numbers(chang_pages, None) == tuple(str(n) for n in range(1, 46))
 
 
 def test_publisher_folio_negative_guards_and_redos_safety() -> None:

@@ -15,7 +15,10 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
-_ITEM = re.compile(r"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z")
+from essay_writer.domain.manuscript_codec import is_valid_page_locator
+
+_PAGE_SPAN_PAT = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
+_ITEM = re.compile(rf"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z")
 _NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
 _CITED_IN_SEP = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE)
@@ -47,7 +50,7 @@ _INLINE_REF_LABEL = re.compile(
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
 _YEAR_OR_ND = rf"(?:{_YEAR_CORE}|no\s+date|n\.d\.)"
 _SECONDARY_YEAR_RE = re.compile(rf"\A{_YEAR_OR_ND}\Z", re.IGNORECASE)
-_PAGE_LOCATOR = r"(?:,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
+_PAGE_LOCATOR = rf"(?:,\s*pp?\.\s*{_PAGE_SPAN_PAT}|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
 
 _NAME_WORD = (
     r"[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*(?:[-'\u2010\u2011\u2019][^\W\d_]+)*"
@@ -450,9 +453,7 @@ def _parse_single_item_tail(raw_item: str) -> tuple[str, str] | None:
     if match is None:
         return None
     label, page = match.group(2), match.group(3) or ""
-    if (label == "p" and not page.isdigit()) or (
-        label == "pp" and re.search(r"[-–—]", page) is None
-    ):
+    if label is not None and not is_valid_page_locator(label, page):
         return None
     return f"S{match.group(1)}", page
 
