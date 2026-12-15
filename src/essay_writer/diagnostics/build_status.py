@@ -983,7 +983,7 @@ def finish_mid_process(
     stderr_line: str = "",
     reader_token: Any = _READER_UNOWNED,
 ) -> list[str]:
-    """The child exited. Record the code even if stage 5 already stored the draft.
+    """The child exited. Record the code even if the drafting step already stored the draft.
 
     Closing the session when the draft stores must not drop the exit. A
     non-zero code is a real stop and is said to the student. A zero code
@@ -1033,7 +1033,7 @@ def _finish_mid_process(
             # The session this reader started is already gone, and a later
             # run opened another one under the same sequence id. Say nothing
             # here and leave that session open. A missing session still
-            # records the exit, which is how stage 5 keeps the child code
+            # records the exit, which is how the drafting step keeps the child code
             # after the draft store closes the job.
             return []
         if session is not None:
@@ -1123,7 +1123,7 @@ def follow_mid_process(
 ) -> threading.Thread:
     """Read phase lines from a live Grok Build process.
 
-    shell is captured here. Stage 5 can store the draft and close the
+    shell is captured here. A drafting step can store the draft and close the
     session before the child exits. The exit record still uses this shell.
 
     The reader keeps the run folder that was current when it started. A later
@@ -1243,7 +1243,7 @@ def _finished_draft(
 ) -> bool:
     """True when this reply stores the first draft.
 
-    Stage 5 stores on the draft and starts stage 6. The finished sentence
+    The drafting step (``stage == "5"``) stores on preview and advances immediately. The finished sentence
     follows that draft. It does not wait for a confirm phase, and it does
     not add a Confirm card. A stored confirm still counts if a caller sends one.
     """

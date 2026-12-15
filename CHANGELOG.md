@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-15
 
-- Added a standalone per-student voice-profile store (`<app_root>/voice-profile.json`) and Confirm-gated MCP tool `essay_voice_profile` (`read`, `save`, and `clear`) supporting presets such as `Plain & Direct (ESL-friendly)` and scrubbed past-essay samples.
-- Added a 1-page Microsoft Word writing-sheet generator, extractor, and Confirm-gated MCP tool `essay_writing_sheet` (`create` writes `writing-sheet.docx` for typing or Microsoft Word Dictate with Mac deliverable mirroring and chat delivery; `import` extracts completed student prose into `student-outline/writing-sheet-draft.md`).
-- Wired runtime Voice Ceiling injection across Stages 5–8, extended student-outline heading and prose protection across Stages 3–8, added preserve-voice minimal editing rules at Stage 8, and updated Antigravity and student-chat guidance for scannable presentation, set-once Voice Profile onboarding, and the Stage 5 writing-sheet vs. first-draft choice.
-- Fixed narrative author-year scanning in `citations/writer_markers.py` to stay linear-time on drafts with many repeated bracketed years.
+- Consolidated the server onto the sole 7-tool, single-database (`sequence.db`) architecture (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, plus physically isolated read-only `essay_review`), retired the legacy 10-stage server, and kept pre-update essay folders untouched as read-only (`legacy-format-readonly`).
+- Added per-student voice profiles (`voice-profile.json`) and a 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`) for typing or Microsoft Word Dictate, preserving student headings, base prose, and voice ceiling across drafting and revision.
+- Added completed-version auto-archiving, edited-Word and clean-clone roll-forward to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise; Stage 5 refused), and native MCP Form Elicitation popups for Stops 1, 3, and 4, roll-forward, and archived-module reopen with durable chat fallback.
+- Split verification reporting into an honest two-line check (mechanical File check vs. Claim check), added paraphrased claim-to-source auditing against opened PDF excerpts, added unanchored citation notes while drafting, surfaced only genuine source disagreements before Stop 1, and added qualitative rubric examiner briefings (refusing numeric marks out of 100 or predicted grades).
+- Added inbound tutor/supervisor Word margin comment extraction (`word/comments.xml`) into a Stage 4 revision checklist on roll-forward (treated as untrusted feedback), automatic V2+ native Word Track Changes copies (`<module>-track-changes-v<N-1>-to-v<N>.docx`) keeping `<module>-final.docx` clean, and read-only on-demand comparison of any two versions (`essay_compile(action="track_changes")`).
+- Added first-class UK Harvard `"cited in"` secondary citations (listing only opened papers in References), a chat-only AI-Use Declaration kept out of `<module>-final.docx`, zero-LLM mechanical consistency advisories (UK/US spelling, hyphenation, undefined acronyms), and citation-safe `essay_draft(action="trim_check")`.
+- Added free OpenAlex citation snowballing (`essay_research(action="snowball")`), descriptive study-quality notes, and non-blocking two-registry provenance badges (`Crossref`, `OpenAlex`, `Semantic Scholar`; offline-safe).
+- Hardened security, performance, and accuracy across path/symlink confinement, SQLite integrity, ReDoS bounds, PDF/DOCX/Harvard/brief parsing, linear-time narrative author-year scanning, research downloads and resolvers, voice profiles and FSM voice anchors, and parallel local gate execution.
 
 ## 0.11.0 — 2026-12-12
 

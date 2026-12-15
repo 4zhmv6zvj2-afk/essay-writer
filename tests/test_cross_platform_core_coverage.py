@@ -320,9 +320,9 @@ def test_update_http_helpers_and_operator_event_helpers(
             return None
 
     monkeypatch.setattr(
-        update.safe_url, "open_url", lambda *_a, **_kw: _Resp(b'{"tag_name": "v0.12.0"}')
+        update.safe_url, "open_url", lambda *_a, **_kw: _Resp(b'{"tag_name": "v99.0.0"}')
     )
-    assert update._get_json("https://example.org/release")["tag_name"] == "v0.12.0"
+    assert update._get_json("https://example.org/release")["tag_name"] == "v99.0.0"
 
     monkeypatch.setattr(update.safe_url, "open_url", lambda *_a, **_kw: _Resp(b"[]", status=200))
     with pytest.raises(update.UpdateError, match="object"):

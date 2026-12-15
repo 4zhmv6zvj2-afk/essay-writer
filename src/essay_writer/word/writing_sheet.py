@@ -1531,7 +1531,7 @@ def _writing_sheet_import(
             "previewFingerprint": str(ready["previewFingerprint"]),
             "next": (
                 f"Imported {total_words} words across {len(headings)} sections. "
-                "Your headings and prose are now locked as the base for Stages 5 to 8."
+                "Your headings and prose are now locked as the base for drafting and revision."
             ),
         }
     )

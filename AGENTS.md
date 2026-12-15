@@ -1,6 +1,6 @@
 # Repository guide
 
-- Architecture, modules, and stage flow: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Architecture, modules, and 5-phase flow: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Contributing, setup, and full gate commands: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Test layout, fixtures, snapshots, and pin audit: [docs/testing.md](docs/testing.md)
 - Local gate script and CI path filters: [docs/gates.md](docs/gates.md)
@@ -16,7 +16,7 @@
 ## High-impact couplings
 
 - `tests/conftest.py`: `autouse=True` fixtures affect every test; write test dirs under a `tmp_path` subdirectory, preserve `HOME` env overrides, and run unrelated modules (`test_durable_state.py`, `test_install_hardening.py`, `test_student_chat_paths.py`) or the full suite after changes.
-- `src/essay_writer/prompts/` and `src/essay_writer/stages/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py --write`) and docs (`tools/generate_docs.py --write`), then run `pytest -m contract -q`.
+- `src/essay_writer/prompts/` and `src/essay_writer/mcp/server_vnext.py` (plus `src/essay_writer/install/antigravity_plugin.py` and `src/essay_writer/install/setup.py`): regenerate snapshots (`tools/update_prompt_snapshot.py --write`) and docs (`tools/generate_docs.py --write`), then run `pytest -m contract -q`.
 - `src/essay_writer/` imports: `tests/test_import_graph.py` enforces exact `CYCLE_BREAKERS` and mutual-pair allowlists; update or shrink them when changing deferred imports.
 - Refusals (`workspace/confirm.py:refuse`): sync new or changed refusal codes and `next` text with `docs/refusals.md` and run `pytest tests/test_refusals.py -q`.
 - MCP tool parameters: when tightening a tool's required parameters (such as `previewFingerprint` or `step`), check `.github/workflows/ci.yml` (the wheel-install smoke test) and `tools/release_acceptance.py` in addition to `tests/`.

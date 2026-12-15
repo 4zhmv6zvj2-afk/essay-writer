@@ -1,7 +1,7 @@
 """User-facing place for a Word file.
 
 Student chat says the chat, or a folder the student already
-named. Volume, internal, and ~/ paths are not said. Stage 6 uses this
+named. Volume, internal, and ~/ paths are not said. First-read Word checks use this
 same place. A missing or renamed draft is a question, not a guess.
 """
 
@@ -112,7 +112,7 @@ def master_word(
     master: str | None = None,
     named_folder: str | None = None,
 ) -> dict[str, object]:
-    """Stage 6 first read. Do not pick a Word file the person did not name."""
+    """First-read Word lookup during revision. Do not pick a Word file the person did not name."""
     place = chat_place(named_folder)
     output = work_dir(essay_id) / "output"
     expected = expected_draft_name(essay_id)
@@ -206,7 +206,7 @@ def _chat_path_under_root(root: Path, tail: str) -> str:
 
 
 def findings_place(essay_id: str, *, documents: Path | None = None) -> str:
-    """Independent-review findings. The project folder, not the stage 10 folder.
+    """Independent-review findings. The project folder, not the final-deliverable folder.
 
     The chat names the folder the write uses. An unmounted root does not
     invent a Documents path.

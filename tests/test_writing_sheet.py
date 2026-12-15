@@ -889,3 +889,35 @@ def test_writing_sheet_refuses_zero_word_import_and_backs_up_student_prose_on_cr
     backed_up = extract_writing_sheet(backups[0])
     assert backed_up["total_words"] > 0
     assert "Student drafted this paragraph" in backed_up["markdown"]
+
+
+def test_writing_sheet_import_save_uses_phase_neutral_next_wording(workspace: Path) -> None:
+    """Confirming a writing-sheet import returns phase-neutral next text with no legacy stage range."""
+    seq = open_sequence()
+    sections = _essay_sections()[:2]
+    raw = build_writing_sheet(title="Cooling Policy", sections=sections)
+    edited = _simulate_student_draft(
+        raw,
+        {
+            "Introduction": ["Cities absorb daytime heat and release it slowly overnight."],
+            "Reflective roof mandates": ["Reflective roofs lower peak summer cooling demand."],
+        },
+    )
+    sheet_path = work_dir(seq) / WRITING_SHEET_NAME
+    sheet_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet_path.write_bytes(edited)
+
+    preview = essay_writing_sheet(essay_id=seq, action="import", step="preview")
+    assert preview["ok"] is True, preview
+    saved = essay_writing_sheet(
+        essay_id=seq,
+        action="import",
+        step="save",
+        previewFingerprint=preview["previewFingerprint"],
+    )
+    assert saved["ok"] is True, saved
+    assert "Stages 5 to 8" not in saved["next"]
+    assert (
+        "Your headings and prose are now locked as the base for drafting and revision."
+        in saved["next"]
+    )
