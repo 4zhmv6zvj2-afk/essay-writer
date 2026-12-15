@@ -462,7 +462,7 @@ def test_consistency_spelling_flags_mixed_uk_us_and_ignores_quotes() -> None:
             (
                 "sec-1",
                 "Analysis",
-                "We analyze organizational behavior across the city center program.",
+                "We analyze organizational behavior across the city center program using two statistical analyses.",
             )
         ]
     )
@@ -627,6 +627,46 @@ def test_consistency_acronyms_handles_definitions_whitelist_order_and_quotes() -
         if f.code == "consistency-undefined-acronym"
     ] == []
 
+    # Roman numerals in headings/prose (Part IV, Henry VIII, Section VI, Chapter XII) -> clean.
+    roman_ir = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Part IV",
+                (
+                    "Part IV compares Henry VIII and Section VI alongside Chapter XII "
+                    "and World War II and Phase III."
+                ),
+            )
+        ]
+    )
+    assert [
+        f
+        for f in audit_mechanical_consistency(roman_ir)
+        if f.code == "consistency-undefined-acronym"
+    ] == []
+
+    # Non-definition parens ("see CBT", "(see CBT)", "CBT (see Smith)") still flag CBT as undefined.
+    non_def_ir = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Review",
+                (
+                    "Several clinics see CBT outcomes rise. Later trials noted (see CBT) "
+                    "and compared CBT (see Smith) across regions."
+                ),
+            )
+        ]
+    )
+    non_def_findings = [
+        f
+        for f in audit_mechanical_consistency(non_def_ir)
+        if f.code == "consistency-undefined-acronym"
+    ]
+    assert len(non_def_findings) == 1
+    assert "CBT" in non_def_findings[0].message
+
     # Used before definition (NLP) or never defined (CBT, LLM) -> flagged as advisory.
     undef_ir = _make_manuscript(
         [
@@ -651,13 +691,14 @@ def test_consistency_acronyms_handles_definitions_whitelist_order_and_quotes() -
 def test_consistency_regexes_are_linear_time_under_adversarial_input() -> None:
     adversarial = (
         'word-word-word "'
-        + ("a " * 3000)
+        + ("a " * 10000)
         + "("
-        + ("alpha " * 1500)
+        + ("alpha " * 4000)
         + "XYZ "
-        + ("beta-" * 1500)
+        + ("beta-" * 4000)
         + "end"
     )
+    assert len(adversarial) >= 50_000
     ir = _make_manuscript([("sec-1", "Stress", adversarial)])
     t0 = time.monotonic()
     _ = audit_mechanical_consistency(ir)
@@ -717,14 +758,40 @@ def test_check_citation_safe_trim_pure_cases() -> None:
     assert ok_res["dropped_or_altered_quotes"] == []
     assert ok_res["issues"] == []
 
-    # 2. Dropped citation @S2.
+    # 2. Dropped citation @S2 (with page locator).
     dropped_cite = (
         'Road pricing cuts peak traffic: "Peak private car traffic fell 18 percent" [@S1, p. 12].'
     )
     bad_cite = check_citation_safe_trim(original, dropped_cite)
     assert bad_cite["safe"] is False
-    assert bad_cite["dropped_citations"] == ["@S2"]
+    assert bad_cite["dropped_citations"] == ["@S2, p. 5"]
     assert bad_cite["dropped_or_altered_quotes"] == []
+
+    # 2b. Dropping one of two @S1 citations is flagged as unsafe.
+    dup_orig = (
+        "Point one uses evidence [@S1, p. 12]. Point two also cites that source [@S1, p. 12]."
+    )
+    dup_trimmed = "Merged point cites once [@S1, p. 12]."
+    dup_res = check_citation_safe_trim(dup_orig, dup_trimmed)
+    assert dup_res["safe"] is False
+    assert dup_res["dropped_citations"] == ["@S1, p. 12"]
+
+    # 2c. Dropping or altering a page locator on an otherwise kept source is flagged as unsafe.
+    dropped_page = (
+        'Road pricing cuts traffic: "Peak private car traffic fell 18 percent" [@S1], '
+        "and rebates protect commuters [@S2, p. 5]."
+    )
+    dropped_page_res = check_citation_safe_trim(original, dropped_page)
+    assert dropped_page_res["safe"] is False
+    assert dropped_page_res["dropped_citations"] == ["@S1, p. 12"]
+
+    altered_page = (
+        'Road pricing cuts traffic: "Peak private car traffic fell 18 percent" [@S1, p. 14], '
+        "and rebates protect commuters [@S2, p. 5]."
+    )
+    altered_page_res = check_citation_safe_trim(original, altered_page)
+    assert altered_page_res["safe"] is False
+    assert altered_page_res["dropped_citations"] == ["@S1, p. 12"]
 
     # 3. Altered direct quote (dropped "private").
     altered_quote = (
@@ -790,7 +857,7 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     assert bad_sec.structured_content is not None
     assert bad_sec.structured_content["error_code"] == "not-found"
 
-    # Safe trim on sec-2 preserves @S1, @S2, and the exact quote.
+    # Safe trim on sec-2 preserves both @S2, p. 5 citations, @S1, p. 12, and the exact quote.
     safe_trim = dispatch_writer_tool(
         "essay_draft",
         {
@@ -798,9 +865,9 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
             "essay_id": seq_id,
             "section_id": "sec-2",
             "body_markdown": (
-                "Revenues matter: "
+                "Rebates help: "
                 '"Targeted bus fare rebates offset most regressive costs for low-income workers" '
-                "[@S2, p. 5], balancing climate and equity [@S1, p. 12]."
+                "[@S2, p. 5], balancing climate and equity [@S1, p. 12; @S2, p. 5]."
             ),
         },
     )
@@ -812,7 +879,7 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     assert sc_safe["data"]["dropped_citations"] == []
     assert sc_safe["data"]["dropped_or_altered_quotes"] == []
 
-    # Unsafe trim dropping @S1 and altering quote.
+    # Unsafe trim dropping @S1, p. 12, dropping one @S2, p. 5, and altering quote.
     unsafe_trim = dispatch_writer_tool(
         "essay_draft",
         {
@@ -826,7 +893,7 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     sc_unsafe = unsafe_trim.structured_content
     assert sc_unsafe is not None
     assert sc_unsafe["data"]["safe"] is False
-    assert sc_unsafe["data"]["dropped_citations"] == ["@S1"]
+    assert sc_unsafe["data"]["dropped_citations"] == ["@S2, p. 5", "@S1, p. 12"]
     assert sc_unsafe["data"]["dropped_or_altered_quotes"] == [
         "Targeted bus fare rebates offset most regressive costs for low-income workers"
     ]
@@ -866,9 +933,9 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
             "essay_id": seq_id,
             "section_id": "sec-1",
             "body_markdown": (
-                "Charges cut congestion: "
+                "Charges cut traffic: "
                 '"Peak private car traffic fell 18 percent in the inner charging zone during weekday mornings" '
-                "[@S1, p. 12]."
+                "[@S1, p. 12]; central buses sped up [@S1, p. 13]."
             ),
         },
     )

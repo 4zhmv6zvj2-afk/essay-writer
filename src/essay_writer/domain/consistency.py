@@ -15,6 +15,7 @@ All regexes are linear-time and ReDoS-safe.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Final
 
@@ -57,12 +58,16 @@ _NON_DEF_PARENS_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:see|cf|eg|ie|compare|adapted|cited|quoted|source)\b",
     re.IGNORECASE,
 )
+# Valid 2-6 character uppercase Roman numerals (e.g., II, III, IV, VI, VIII, XII, XIV, XX).
+_ROMAN_NUMERAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?=[IVXLCDM]{2,6}$)M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$"
+)
 
-# Curated unambiguous academic UK / US spelling pairs (excludes UK noun/verb homophones like licence/license).
+# Curated unambiguous academic UK / US spelling pairs (excludes UK noun/verb homophones like
+# licence/license and shared plural nouns like analyses).
 _UK_US_PAIRS: Final[tuple[tuple[str, str], ...]] = (
-    # analyse / analyze
+    # analyse / analyze (note: "analyses" is standard US plural of "analysis", so not UK-only)
     ("analyse", "analyze"),
-    ("analyses", "analyzes"),
     ("analysed", "analyzed"),
     ("analysing", "analyzing"),
     ("analyser", "analyzer"),
@@ -260,7 +265,7 @@ _UK_US_PAIRS: Final[tuple[tuple[str, str], ...]] = (
 )
 
 _UK_WORDS: Final[frozenset[str]] = frozenset(uk for uk, _ in _UK_US_PAIRS)
-_US_WORDS: Final[frozenset[str]] = frozenset(us for _, us in _UK_US_PAIRS)
+_US_WORDS: Final[frozenset[str]] = frozenset(us for _, us in _UK_US_PAIRS) | frozenset({"analyzes"})
 
 # Common academic compounds prioritized when summarizing hyphenation inconsistencies.
 _CURATED_HYPHEN_COMPOUNDS: Final[frozenset[tuple[str, str]]] = frozenset(
@@ -331,9 +336,6 @@ UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
         "Q2",
         "Q3",
         "Q4",
-        # Common Roman numerals in academic prose (e.g. "World War II", "Phase III").
-        "II",
-        "III",
     }
 )
 
@@ -573,7 +575,11 @@ def _audit_undefined_acronyms(manuscript: ManuscriptIR) -> list[GateFinding]:
                     # Skip uses that sit inside a definition span (e.g. "(CBT)" or "CBT (...)").
                     if any(d_start <= start and end <= d_end for d_start, d_end, _ in defs):
                         continue
-                    if acro in UNIVERSAL_ACRONYM_WHITELIST or acro in defined:
+                    if (
+                        acro in UNIVERSAL_ACRONYM_WHITELIST
+                        or acro in defined
+                        or _ROMAN_NUMERAL_RE.match(acro)
+                    ):
                         continue
                     if acro not in undefined_locs:
                         undefined_locs[acro] = (section.section_id, unit.sentence_id)
@@ -648,11 +654,27 @@ def check_citation_safe_trim(
     candidate_words = len(_COUNT_WORD_RE.findall(cand_text))
     words_saved = original_words - candidate_words
 
-    orig_anchor_ids = list(
-        dict.fromkeys(anchor.source_id for anchor in extract_citation_anchors(orig_text))
-    )
-    cand_anchor_id_set = {anchor.source_id for anchor in extract_citation_anchors(cand_text)}
-    dropped_citations = [f"@{sid}" for sid in orig_anchor_ids if sid not in cand_anchor_id_set]
+    orig_anchor_keys = [
+        (anchor.source_id, (anchor.page or "").strip())
+        for anchor in extract_citation_anchors(orig_text)
+    ]
+    cand_anchor_keys = [
+        (anchor.source_id, (anchor.page or "").strip())
+        for anchor in extract_citation_anchors(cand_text)
+    ]
+    orig_counts = Counter(orig_anchor_keys)
+    cand_counts = Counter(cand_anchor_keys)
+    dropped_citations: list[str] = []
+    seen_missing_keys: set[tuple[str, str]] = set()
+    for key in orig_anchor_keys:
+        if key in seen_missing_keys:
+            continue
+        seen_missing_keys.add(key)
+        missing = orig_counts[key] - cand_counts[key]
+        if missing > 0:
+            sid, page = key
+            label = f"@{sid}, p. {page}" if page else f"@{sid}"
+            dropped_citations.extend([label] * missing)
 
     orig_quotes = _extract_paired_quotes(orig_text)
     cand_quote_norms = {
