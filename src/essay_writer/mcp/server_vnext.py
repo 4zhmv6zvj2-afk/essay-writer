@@ -53,6 +53,7 @@ from essay_writer.mcp.schemas import (
     vnext_instructions,
     vnext_reviewer_instructions,
 )
+from essay_writer.mcp.tool_camp_cite import handle_camp_cite
 from essay_writer.mcp.tool_compile import handle_compile
 from essay_writer.mcp.tool_draft import execute_confirmed_payload as _execute_confirmed_payload
 from essay_writer.mcp.tool_draft import handle_draft
@@ -167,6 +168,8 @@ def dispatch_writer_tool(
                 check_update_fn=check_update,
                 apply_update_fn=apply_update,
             )
+        if name == "camp_cite":
+            return handle_camp_cite(args)
         return make_result(
             tool=name,
             action=action or "unknown",

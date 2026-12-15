@@ -19,21 +19,49 @@ CAMP_CITE_DIR = REPO / "src" / "camp_cite"
 STDLIB_MODULES = sys.stdlib_module_names
 
 
-def _imported_roots(path: Path) -> list[tuple[int, str]]:
+_ALLOWED_LAZY_DEPS: dict[str, frozenset[str]] = {
+    "docx_io.py": frozenset({"docx", "lxml"}),
+}
+
+
+class _ImportScopeWalker(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self._fn_depth = 0
+        self.imports: list[tuple[int, str, bool]] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._fn_depth += 1
+        self.generic_visit(node)
+        self._fn_depth -= 1
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._fn_depth += 1
+        self.generic_visit(node)
+        self._fn_depth -= 1
+
+    def visit_Import(self, node: ast.Import) -> None:
+        in_fn = self._fn_depth > 0
+        for alias in node.names:
+            self.imports.append((node.lineno, alias.name.split(".")[0], in_fn))
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        in_fn = self._fn_depth > 0
+        if node.level == 0 and node.module:
+            self.imports.append((node.lineno, node.module.split(".")[0], in_fn))
+
+
+def _imported_roots(path: Path) -> list[tuple[int, str, bool]]:
     tree = ast.parse(path.read_bytes(), filename=str(path))
-    roots: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                roots.append((node.lineno, alias.name.split(".")[0]))
-        elif isinstance(node, ast.ImportFrom):
-            if node.level == 0 and node.module:
-                roots.append((node.lineno, node.module.split(".")[0]))
-    return roots
+    walker = _ImportScopeWalker()
+    walker.visit(tree)
+    return walker.imports
 
 
 def test_camp_cite_ast_imports_only_stdlib_and_self() -> None:
-    """Every module in src/camp_cite/ imports only Python stdlib and camp_cite (zero essay_writer)."""
+    """Every module in src/camp_cite/ has zero essay_writer imports and zero module-top third-party imports.
+
+    Function-body lazy ``docx``/``lxml`` imports are permitted exclusively in ``docx_io.py``.
+    """
     py_files = sorted(CAMP_CITE_DIR.rglob("*.py"))
     assert py_files, "src/camp_cite/ must contain Python modules"
 
@@ -41,11 +69,13 @@ def test_camp_cite_ast_imports_only_stdlib_and_self() -> None:
     third_party_leaks: list[str] = []
     for path in py_files:
         rel = path.relative_to(CAMP_CITE_DIR).as_posix()
-        for lineno, root in _imported_roots(path):
+        allowed_lazy = _ALLOWED_LAZY_DEPS.get(rel, frozenset())
+        for lineno, root, in_fn in _imported_roots(path):
             if root == "essay_writer":
                 essay_writer_leaks.append(f"{rel}:{lineno} -> {root}")
             elif root != "camp_cite" and root not in STDLIB_MODULES:
-                third_party_leaks.append(f"{rel}:{lineno} -> {root}")
+                if not (in_fn and root in allowed_lazy):
+                    third_party_leaks.append(f"{rel}:{lineno} (in_fn={in_fn}) -> {root}")
 
     assert essay_writer_leaks == [], f"camp_cite imports essay_writer: {essay_writer_leaks}"
     assert third_party_leaks == [], f"camp_cite imports non-stdlib: {third_party_leaks}"
@@ -133,7 +163,25 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "ar2 = apa.render_cluster(ac2, apa_plan)\n"
         "ar3 = apa.render_cluster(ac3, apa_plan)\n"
         "apa_bib = apa.render_bibliography(apa_plan)\n"
+        "gen_h = camp_cite.generate((card_a, card_b), style_id='harvard_ctr')\n"
+        "gen_a = camp_cite.generate((card_a, apa_who), style_id='apa7')\n"
+        "chk_h = camp_cite.check(\n"
+        "    camp_cite.TextDraftInput(\n"
+        "        body='Evidence shows progress (Smith, 2020a).',\n"
+        "        references=gen_h.entries[0].text,\n"
+        "    ),\n"
+        "    style_id='harvard_ctr',\n"
+        ")\n"
+        "chk_a = camp_cite.check(\n"
+        "    camp_cite.TextDraftInput(\n"
+        "        body='Evidence shows progress (Smith, 2020).',\n"
+        "        references=gen_a.entries[0].text,\n"
+        "    ),\n"
+        "    style_id='apa7',\n"
+        ")\n"
         "assert 'essay_writer' not in sys.modules\n"
+        "assert 'docx' not in sys.modules\n"
+        "assert 'lxml' not in sys.modules\n"
         "print(json.dumps({\n"
         "    'r1': r1.inline_text,\n"
         "    'r2': r2.inline_text,\n"
@@ -144,6 +192,10 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "    'apa_r3': ar3.inline_text,\n"
         "    'apa_bib': [e.text for e in apa_bib],\n"
         "    'apa_italics': [[r.text for r in e.runs if r.italic] for e in apa_bib],\n"
+        "    'gen_h_name': gen_h.style_display_name,\n"
+        "    'gen_a_name': gen_a.style_display_name,\n"
+        "    'chk_h_verdict': chk_h.verdict,\n"
+        "    'chk_a_verdict': chk_a.verdict,\n"
         "}))\n"
     )
 
@@ -185,3 +237,7 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "World Health Organization. (2020). Global health report (Report No. 123). https://who.int/report",
     ]
     assert payload["apa_italics"] == [["Journal of Policy", "12"], ["Global health report"]]
+    assert payload["gen_h_name"] == "Harvard (Cite Them Right, UK)"
+    assert payload["gen_a_name"] == "APA 7th Edition"
+    assert payload["chk_h_verdict"] == "ready"
+    assert payload["chk_a_verdict"] == "ready"

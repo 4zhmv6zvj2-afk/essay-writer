@@ -222,7 +222,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                 assert w_init.instructions is not None
                 assert len(w_init.instructions.encode("utf-8")) < 6144
                 w_tools = await writer.list_tools()
-                assert len(w_tools.tools) == 6
+                assert len(w_tools.tools) == 7
                 assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
 
                 # Physical seat isolation over live stdio: writer seat refuses essay_review.

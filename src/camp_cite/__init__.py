@@ -3,6 +3,21 @@
 from __future__ import annotations
 
 from camp_cite.casing import format_title, to_sentence_case, to_title_case
+from camp_cite.docx_io import (
+    DocxDocumentSnapshot,
+    DocxFieldMismatch,
+    DocxParagraph,
+    DocxRefusalError,
+    read_docx,
+    write_references_docx,
+)
+from camp_cite.engine import (
+    GeneratedSourceOutput,
+    GenerateResult,
+    TextDraftInput,
+    check,
+    generate,
+)
 from camp_cite.identifiers import (
     canonical_doi,
     canonical_url,
@@ -52,7 +67,13 @@ __all__ = [
     "Contributor",
     "ConvertReport",
     "DocumentCitationPlan",
+    "DocxDocumentSnapshot",
+    "DocxFieldMismatch",
+    "DocxParagraph",
+    "DocxRefusalError",
     "FieldProvenance",
+    "GenerateResult",
+    "GeneratedSourceOutput",
     "Locator",
     "MetadataResolver",
     "ParseCandidate",
@@ -67,11 +88,14 @@ __all__ = [
     "StyleMetadata",
     "StylePlugin",
     "StyledText",
+    "TextDraftInput",
     "TextRun",
     "canonical_doi",
     "canonical_url",
+    "check",
     "format_locator",
     "format_title",
+    "generate",
     "get_style",
     "list_styles",
     "normalize_arxiv_id",
@@ -80,9 +104,11 @@ __all__ = [
     "normalize_pmid",
     "page_value_kind",
     "parse_locator",
+    "read_docx",
     "register_style",
     "resolve_style_alias",
     "to_sentence_case",
     "to_title_case",
     "validate_locator",
+    "write_references_docx",
 ]

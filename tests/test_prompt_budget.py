@@ -49,7 +49,7 @@ def test_startup_instructions_and_tool_descriptions_stay_under_budget():
     assert reviewer_inst.strip()
 
     all_tools = [*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
-    assert len(all_tools) == 7
+    assert len(all_tools) == 8
     descriptions = " ".join(spec.description or "" for spec in all_tools)
     assembled = writer_inst + "\n" + reviewer_inst + "\n" + descriptions
     tokens = len(assembled) // 4

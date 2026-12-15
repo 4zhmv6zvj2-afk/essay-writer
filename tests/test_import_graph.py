@@ -1279,9 +1279,18 @@ def _camp_cite_import_graph() -> ImportGraph:
     )
 
 
+_CAMP_CITE_ALLOWED_LAZY_DEPS: dict[str, frozenset[str]] = {
+    "docx_io.py": frozenset({"docx", "lxml"}),
+}
+
+
 @pytest.mark.contract
 def test_camp_cite_is_isolated_stdlib_dag() -> None:
-    """src/camp_cite/ has zero cycles, zero essay_writer imports, and zero non-stdlib imports."""
+    """src/camp_cite/ is a cycle-free DAG with zero essay_writer imports and zero module-level non-stdlib imports.
+
+    Lazy (function-body only) ``docx`` and ``lxml`` imports are permitted exclusively
+    inside ``src/camp_cite/docx_io.py``.
+    """
     import sys
 
     assert CAMP_CITE_PACKAGE.is_dir()
@@ -1294,8 +1303,11 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
     assert "pages" in graph.modules
     assert "casing" in graph.modules
     assert "registry" in graph.modules
+    assert "docx_io" in graph.modules
+    assert "engine" in graph.modules
     assert "styles.base" in graph.modules
     assert "styles.harvard_ctr" in graph.modules
+    assert "styles.apa7" in graph.modules
 
     self_imports = sorted(edge for edge in graph.load_edges if edge[0] == edge[1])
     assert self_imports == []
@@ -1309,11 +1321,13 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
     assert _mutual_pairs(graph.load_edges | graph.deferred_edges) == set()
 
     essay_writer_leaks: list[tuple[str, str]] = []
-    non_stdlib_leaks: list[tuple[str, str]] = []
+    non_stdlib_leaks: list[tuple[str, str, str]] = []
     for path in sorted(CAMP_CITE_PACKAGE.rglob("*.py")):
         rel = path.relative_to(CAMP_CITE_PACKAGE).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        allowed_lazy = _CAMP_CITE_ALLOWED_LAZY_DEPS.get(rel, frozenset())
+        walker = _Walker()
+        walker.visit(ast.parse(path.read_text(encoding="utf-8")))
+        for kind, node in walker.records:
             roots: list[str] = []
             if isinstance(node, ast.Import):
                 roots = [alias.name.split(".")[0] for alias in node.names]
@@ -1323,6 +1337,7 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
                 if root == PACKAGE_NAME:
                     essay_writer_leaks.append((rel, root))
                 elif root != CAMP_CITE_NAME and root not in sys.stdlib_module_names:
-                    non_stdlib_leaks.append((rel, root))
+                    if not (kind == "function" and root in allowed_lazy):
+                        non_stdlib_leaks.append((rel, kind, root))
     assert essay_writer_leaks == []
     assert non_stdlib_leaks == []
