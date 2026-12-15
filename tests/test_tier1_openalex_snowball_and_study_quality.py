@@ -222,7 +222,7 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
             "../../10.1000/evil",
             "10.1000/abc?foo=1",
             "not-a-doi",
-            "https://evil.example/10.1000/abc",
+            "https://evil.example.invalid/10.1000/abc",
         ]
     )
     assert res_bad["seed_dois"] == []
@@ -454,10 +454,10 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
 
     hostile_cited_by_urls = [
-        "https://evil.example/works?filter=cites:W1",
+        "https://evil.example.invalid/works?filter=cites:W1",
         "http://api.openalex.org/works?filter=cites:W1",
-        "https://api.openalex.org.evil.example/works?filter=cites:W1",
-        "https://api.openalex.org@evil.example/works?filter=cites:W1",
+        "https://api.openalex.org.evil.example.invalid/works?filter=cites:W1",
+        "https://api.openalex.org@example.invalid/works?filter=cites:W1",
         "http://127.0.0.1:8080/works?filter=cites:W1",
         "https://api.openalex.org/../../secret?filter=cites:W1",
         "https://api.openalex.org/works",  # missing filter
@@ -487,7 +487,7 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
                     "publication_year": 2020,
                     "cited_by_count": 50,
                     "referenced_works": ["https://openalex.org/W9"],
-                    "cited_by_api_url": "https://evil.example/steal?filter=cites:W1",
+                    "cited_by_api_url": "https://evil.example.invalid/steal?filter=cites:W1",
                     "is_retracted": False,
                 }
             )
@@ -519,7 +519,7 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     assert len(res["seed_dois"]) == 3
     assert res["requests_made"] <= 6
     assert all(urllib.parse.urlsplit(u).hostname == "api.openalex.org" for u in requested_urls)
-    assert all("evil.example" not in u for u in requested_urls)
+    assert all("evil.example.invalid" not in u for u in requested_urls)
     assert all("injected" not in u for u in requested_urls)
 
     # Error messages must scrub secrets and note the skipped untrusted cited_by_api_url
