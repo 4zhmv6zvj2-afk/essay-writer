@@ -24,7 +24,12 @@ from docx.oxml.ns import qn
 from essay_writer.brief.cover_spec import cover_stored_title
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import WORD, is_reference_heading
-from essay_writer.citations.writer_markers import MarkerScan, MarkerSpan, parse_markers
+from essay_writer.citations.writer_markers import (
+    MarkerScan,
+    MarkerSpan,
+    parse_markers,
+    parse_secondary_citation_clause,
+)
 from essay_writer.research.sources import is_retracted_source
 from essay_writer.student_voice import prose_for_surface, strip_word_labels
 from essay_writer.word.docx_primitives import (
@@ -388,8 +393,12 @@ def _prepare_render_draft(
                     seen_cited.add(canon)
                     cited_ids.append(canon)
 
-    def _scan_item_counts(scan: MarkerScan) -> Counter[tuple[str, str]]:
-        return Counter((item.source_id, item.page) for span in scan.spans for item in span.items)
+    def _scan_item_counts(scan: MarkerScan) -> Counter[tuple[str, str, str | None, str | None]]:
+        return Counter(
+            (item.source_id, item.page, item.primary_author, item.primary_year)
+            for span in scan.spans
+            for item in span.items
+        )
 
     def _collect_post_surface_scan(raw_scan: MarkerScan, post_scan: MarkerScan) -> None:
         nonlocal render_error
@@ -1125,7 +1134,7 @@ def _parse_citation_instruction(instr: str) -> list[tuple[str, str]]:
     return [(sid.strip(), pg.strip()) for sid, pg in items if sid.strip()]
 
 
-def _format_citation_marker(items: Sequence[tuple[str, str]]) -> str:
+def _format_citation_marker(items: Sequence[tuple[str, str]], *, visible: str = "") -> str:
     parts: list[str] = []
     for label, raw_page in items:
         safe_page = sanitize_citation_page(raw_page)
@@ -1138,6 +1147,13 @@ def _format_citation_marker(items: Sequence[tuple[str, str]]) -> str:
             parts.append(f"@{label}, pp. {page}")
         else:
             parts.append(f"@{label}, p. {page}")
+    if len(parts) == 1:
+        vis_clean = visible.strip()
+        if vis_clean.startswith("(") and vis_clean.endswith(")"):
+            secondary = parse_secondary_citation_clause(vis_clean[1:-1])
+            if secondary is not None:
+                primary_author, primary_year, _ = secondary
+                return f"[{primary_author}, {primary_year}, cited in {parts[0]}]"
     return "[" + "; ".join(parts) + "]"
 
 
@@ -1277,7 +1293,10 @@ def read_citation_fields(
             items, visible = payload
             clean_visible = strip_control_and_bidi(str(visible))
             if all(sid in labels and sanitize_citation_page(pg) is not None for sid, pg in items):
-                marker = _format_citation_marker([(labels[sid], pg) for sid, pg in items])
+                marker = _format_citation_marker(
+                    [(labels[sid], pg) for sid, pg in items],
+                    visible=clean_visible,
+                )
                 rebuilt.append(marker)
                 markers.append(marker)
                 matched.append(

@@ -31,7 +31,10 @@ from lxml import etree
 from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import fold_name, is_reference_heading
-from essay_writer.citations.writer_markers import parse_markers
+from essay_writer.citations.writer_markers import (
+    parse_markers,
+    parse_secondary_citation_clause,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
     EvidenceCatalog,
@@ -434,6 +437,27 @@ def _extract_paragraphs(
                 ):
                     vis_clean = strip_control_and_bidi(str(visible)).strip()
                     if (
+                        vis_clean.startswith("(")
+                        and vis_clean.endswith(")")
+                        and "cited" in vis_clean.casefold()
+                    ):
+                        if len(items) == 1:
+                            secondary = parse_secondary_citation_clause(vis_clean[1:-1])
+                            if secondary is not None:
+                                primary_author, primary_year, _ = secondary
+                                rebuilt.append(
+                                    f"[{primary_author}, {primary_year}, cited in "
+                                    f"{_format_marker_item(items[0][0], items[0][1])}]"
+                                )
+                                field_relinked += 1
+                                continue
+                        elif any(
+                            parse_secondary_citation_clause(seg.strip()) is not None
+                            for seg in vis_clean[1:-1].split(";")
+                        ):
+                            rebuilt.append(vis_clean)
+                            continue
+                    if (
                         len(items) == 1
                         and not vis_clean.startswith("(")
                         and not str(items[0][1]).strip()
@@ -509,7 +533,7 @@ def _looks_like_cover_block(
         if _MODULE_CODE_LINE_RE.match(text) and len(text.split()) <= 12:
             continue
         # A title line on a cover page is short and does not contain multi-sentence prose.
-        if len(text.split()) <= 25 and ". " not in text and "[@S" not in text:
+        if len(text.split()) <= 25 and ". " not in text and "@S" not in text:
             continue
         return False
     return True
@@ -683,6 +707,25 @@ def _relink_parenthetical_citations(
             pref_match = _CITE_PREFIX_RE.match(part)
             prefix_text = pref_match.group("prefix") if pref_match is not None else ""
             candidate = part[len(prefix_text) :].strip() if prefix_text else part
+            secondary = parse_secondary_citation_clause(candidate)
+            if secondary is not None:
+                primary_author, primary_year, sec_tail = secondary
+                sec_match = _CITE_ITEM_TAIL_RE.search(sec_tail)
+                if sec_match is not None:
+                    sec_author = sec_tail[: sec_match.start()].strip()
+                    sec_year = sec_match.group("year").strip()
+                    sec_page = (sec_match.group("page") or "").strip()
+                    if sec_author and any(ch.isupper() for ch in sec_author):
+                        saw_any_citation = True
+                        sid = lookup.resolve(sec_author, sec_year)
+                        if sid is not None:
+                            resolved_markers.append(
+                                f"{primary_author}, {primary_year}, cited in "
+                                f"{_format_marker_item(sid, sec_page)}"
+                            )
+                            continue
+                        unresolved_parts.append(part)
+                        continue
             tail = _CITE_ITEM_TAIL_RE.search(candidate)
             if tail is None:
                 unresolved_parts.append(part)

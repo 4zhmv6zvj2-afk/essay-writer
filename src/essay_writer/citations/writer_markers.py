@@ -16,6 +16,17 @@ from typing import Any, Literal
 
 _ITEM = re.compile(r"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z")
 _NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
+_CITED_IN_SEP = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
+_SECONDARY_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE)
+_SECONDARY_NAME_TOKEN = re.compile(
+    r"\A(?:(?:al|el)-)?[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*"
+    r"(?:[-'\u2010\u2011\u2019][^\W\d_]+)*\.?\Z",
+    re.UNICODE,
+)
+_SECONDARY_LEADING_PARTICLES = frozenset("van von de del della da di du la le wa bin".split())
+_SECONDARY_INTERIOR_CONNECTORS = frozenset(
+    "and & of for the in on to at by with de del della da di du la le les des van von der den wa bin".split()
+)
 _MODEL_REF_KEYS = (
     "references_markdown",
     "references",
@@ -34,6 +45,7 @@ _INLINE_REF_LABEL = re.compile(
 )
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
 _YEAR_OR_ND = rf"(?:{_YEAR_CORE}|no\s+date|n\.d\.)"
+_SECONDARY_YEAR_RE = re.compile(rf"\A{_YEAR_OR_ND}\Z", re.IGNORECASE)
 _PAGE_LOCATOR = r"(?:,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
 
 _NAME_WORD = (
@@ -312,6 +324,8 @@ class MarkerIssue:
 class MarkerItem:
     source_id: str
     page: str = ""
+    primary_author: str | None = None
+    primary_year: str | None = None
 
 
 @dataclass(frozen=True)
@@ -357,21 +371,105 @@ def _broken_end(text: str, index: int) -> int:
     return end
 
 
+def _is_valid_primary_author(author: str) -> bool:
+    cleaned = " ".join(author.strip().split())
+    if not cleaned or len(cleaned) > 160:
+        return False
+    if any(ch in cleaned for ch in "@[]();:?!0123456789"):
+        return False
+    base = _SECONDARY_ET_AL_TAIL.sub("", cleaned).strip()
+    if not base:
+        return False
+    tokens = base.split()
+    has_name_word = False
+    last_idx = len(tokens) - 1
+    for idx, raw_tok in enumerate(tokens):
+        if raw_tok.endswith(",") and idx == last_idx:
+            return False
+        tok = raw_tok.rstrip(",")
+        if not tok:
+            return False
+        low = tok.casefold()
+        if idx == 0:
+            if (
+                low in _SECONDARY_LEADING_PARTICLES
+                and len(tokens) >= 2
+                and not raw_tok.endswith(",")
+            ):
+                continue
+            if _SECONDARY_NAME_TOKEN.fullmatch(tok) is None:
+                return False
+            has_name_word = True
+            continue
+        if low in _SECONDARY_INTERIOR_CONNECTORS:
+            if idx == last_idx or raw_tok.endswith(","):
+                return False
+            continue
+        if _SECONDARY_NAME_TOKEN.fullmatch(tok) is None:
+            return False
+        has_name_word = True
+    return has_name_word
+
+
+def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
+    """Parse ``<Primary Author>, <Year>, cited in <secondary>`` into ``(author, year, secondary)``."""
+    if not isinstance(clause, str) or "cited" not in clause.casefold():
+        return None
+    parts = _CITED_IN_SEP.split(clause.strip())
+    if len(parts) != 2:
+        return None
+    left, right = parts[0].strip(), parts[1].strip()
+    if not left or not right:
+        return None
+    author_raw, sep, year_raw = left.rpartition(",")
+    if not sep:
+        return None
+    primary_author = " ".join(author_raw.strip().split())
+    primary_year = " ".join(year_raw.strip().split())
+    if not _is_valid_primary_author(primary_author):
+        return None
+    if _SECONDARY_YEAR_RE.fullmatch(primary_year) is None:
+        return None
+    return primary_author, primary_year, right
+
+
+def _parse_single_item_tail(raw_item: str) -> tuple[str, str] | None:
+    match = _ITEM.fullmatch(raw_item)
+    if match is None:
+        return None
+    label, page = match.group(2), match.group(3) or ""
+    if (label == "p" and not page.isdigit()) or (
+        label == "pp" and re.search(r"[-–—]", page) is None
+    ):
+        return None
+    return f"S{match.group(1)}", page
+
+
 def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
     parts = [part.strip() for part in inside.split(";")]
     if not parts or any(not part for part in parts):
         return None
     items: list[MarkerItem] = []
     for part in parts:
-        match = _ITEM.fullmatch(part)
-        if match is None:
+        direct = _parse_single_item_tail(part)
+        if direct is not None:
+            items.append(MarkerItem(direct[0], direct[1]))
+            continue
+        secondary = parse_secondary_citation_clause(part)
+        if secondary is None:
             return None
-        label, page = match.group(2), match.group(3) or ""
-        if (label == "p" and not page.isdigit()) or (
-            label == "pp" and re.search(r"[-–—]", page) is None
-        ):
+        primary_author, primary_year, right = secondary
+        parsed_right = _parse_single_item_tail(right)
+        if parsed_right is None:
             return None
-        items.append(MarkerItem(f"S{match.group(1)}", page))
+        items.append(
+            MarkerItem(
+                parsed_right[0],
+                parsed_right[1],
+                primary_author=primary_author,
+                primary_year=primary_year,
+            )
+        )
     return tuple(items)
 
 

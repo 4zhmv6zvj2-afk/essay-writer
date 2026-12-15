@@ -785,18 +785,35 @@ class CitationAnchor(_IRModel):
     source_id: str
     page: str | None = None
     raw_marker: str = ""
+    primary_author: str | None = None
+    primary_year: str | None = None
 
     def __post_init__(self) -> None:
         _require_source_id(self.source_id, "source_id")
         _require_optional_str(self.page, "page", allow_empty=True)
         _require_str(self.raw_marker, "raw_marker", allow_empty=True)
+        _require_optional_str(self.primary_author, "primary_author", allow_empty=False)
+        _require_optional_str(self.primary_year, "primary_year", allow_empty=False)
+        if (self.primary_author is None) != (self.primary_year is None):
+            raise ValueError(
+                "primary_author and primary_year must either both be set or both be None"
+            )
+
+    @property
+    def is_secondary(self) -> bool:
+        return self.primary_author is not None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "source_id": self.source_id,
             "page": self.page,
             "raw_marker": self.raw_marker,
         }
+        if self.primary_author is not None:
+            out["primary_author"] = self.primary_author
+        if self.primary_year is not None:
+            out["primary_year"] = self.primary_year
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CitationAnchor:
@@ -805,6 +822,8 @@ class CitationAnchor(_IRModel):
             source_id=_require_key(m, "source_id", "CitationAnchor"),
             page=m.get("page"),
             raw_marker=m.get("raw_marker", ""),
+            primary_author=m.get("primary_author"),
+            primary_year=m.get("primary_year"),
         )
 
 
