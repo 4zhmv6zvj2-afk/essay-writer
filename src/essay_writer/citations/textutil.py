@@ -234,6 +234,8 @@ _ABBREVIATIONS = frozenset(
     }
 )
 _DOTTED_ACRONYM = re.compile(r"(?:[a-z]\.)+[a-z]\.?")
+_SENT_END_NO_QUOTES_RE = re.compile(r"[.!?](?=\s|\Z)")
+_SENT_EVENT_WITH_QUOTES_RE = re.compile(r'[.!?](?=\s|\Z)|["\u201c\u201d]')
 _QUOTE_OPENERS = {'"': '"', "“": "”"}
 
 
@@ -247,18 +249,25 @@ def _word_before(text: str, index: int) -> str:
 
 def abbreviation_before(text: str, index: int) -> bool:
     """True when the full stop at index closes an abbreviation or an initial."""
+    if index <= 0:
+        return False
+    prev = text[index - 1]
+    if not (prev.isalpha() or prev in ".’-"):
+        return False
     token = _word_before(text, index)
     if not token:
         return False
+    if len(token) == 1 and token.isupper():
+        return True
     folded = token.casefold()
     if folded.strip(".’-") in _ABBREVIATIONS:
         return True
-    if _DOTTED_ACRONYM.fullmatch(folded):
-        return True
-    return len(token) == 1 and token.isupper()
+    return _DOTTED_ACRONYM.fullmatch(folded) is not None
 
 
 def _quotes_balanced(text: str) -> bool:
+    if '"' not in text and "\u201c" not in text:
+        return False
     return text.count('"') % 2 == 0 and text.count("“") == text.count("”")
 
 
@@ -277,29 +286,39 @@ def _end_after_quote(text: str, index: int) -> bool:
 def _split_sentences(text: str, *, track_quotes: bool) -> list[str]:
     found: list[str] = []
     start = 0
-    index = 0
+    if not track_quotes or ('"' not in text and "\u201c" not in text):
+        for match in _SENT_END_NO_QUOTES_RE.finditer(text):
+            index = match.start()
+            if text[index] == "." and abbreviation_before(text, index):
+                continue
+            chunk = text[start : index + 1].strip()
+            if chunk:
+                found.append(chunk)
+            start = index + 1
+        tail = text[start:].strip()
+        if tail:
+            found.append(tail)
+        return found
+
     closing: str | None = None
-    length = len(text)
-    while index < length:
-        char = text[index]
-        if track_quotes and closing is None and char in _QUOTE_OPENERS:
+    for match in _SENT_EVENT_WITH_QUOTES_RE.finditer(text):
+        index = match.start()
+        char = match.group(0)
+        if closing is None and char in _QUOTE_OPENERS:
             closing = _QUOTE_OPENERS[char]
-        elif track_quotes and closing is not None and char == closing:
+        elif closing is not None and char == closing:
             closing = None
             if index > 0 and text[index - 1] in ".!?" and _end_after_quote(text, index + 1):
                 chunk = text[start : index + 1].strip()
                 if chunk:
                     found.append(chunk)
                 start = index + 1
-        elif (
-            closing is None and char in ".!?" and (index + 1 >= length or text[index + 1].isspace())
-        ):
+        elif closing is None and char in ".!?":
             if not (char == "." and abbreviation_before(text, index)):
                 chunk = text[start : index + 1].strip()
                 if chunk:
                     found.append(chunk)
                 start = index + 1
-        index += 1
     tail = text[start:].strip()
     if tail:
         found.append(tail)

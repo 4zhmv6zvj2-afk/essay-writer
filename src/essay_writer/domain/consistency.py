@@ -41,6 +41,10 @@ _SPACE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 _HORIZONTAL_SPACES_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]+$")
 
 # Acronym tokens: uppercase 2-6 letters with optional plural/possessive suffix, outside alphanumeric/marker runs.
+_HAS_TWO_UPPER_RE: Final[re.Pattern[str]] = re.compile(r"[A-Z]{2}")
+_ACRONYM_DEF_GATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*(?:(?:hereafter|or|also|abbreviated)\s+)?[A-Z]{2}|[A-Z]{2,6}s?\s*\(\s*[A-Za-z]"
+)
 _ACRONYM_USE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9@])([A-Z]{2,6})(?:'s|’s|s)?(?![A-Za-z0-9])"
 )
@@ -266,6 +270,10 @@ _UK_US_PAIRS: Final[tuple[tuple[str, str], ...]] = (
 
 _UK_WORDS: Final[frozenset[str]] = frozenset(uk for uk, _ in _UK_US_PAIRS)
 _US_WORDS: Final[frozenset[str]] = frozenset(us for _, us in _UK_US_PAIRS) | frozenset({"analyzes"})
+_SPELLING_KIND: Final[dict[str, bool]] = {
+    **{w: True for w in _UK_WORDS},
+    **{w: False for w in _US_WORDS},
+}
 
 # Common academic compounds prioritized when summarizing hyphenation inconsistencies.
 _CURATED_HYPHEN_COMPOUNDS: Final[frozenset[tuple[str, str]]] = frozenset(
@@ -342,21 +350,30 @@ UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
 
 def _paired_double_quote_spans(text: str) -> list[tuple[int, int]]:
     """Linear-time scan returning (outer_start, outer_end) spans of paired double quotes."""
+    if '"' not in text and "\u201c" not in text:
+        return []
     spans: list[tuple[int, int]] = []
-    open_pos: int | None = None
-    expected_close: str | None = None
-    for idx, ch in enumerate(text):
-        if open_pos is None:
-            if ch == '"':
-                open_pos = idx
-                expected_close = '"'
-            elif ch == "\u201c":
-                open_pos = idx
-                expected_close = "\u201d"
-        elif ch == expected_close:
-            spans.append((open_pos, idx + 1))
-            open_pos = None
-            expected_close = None
+    pos = 0
+    n = len(text)
+    while pos < n:
+        q1 = text.find('"', pos)
+        q2 = text.find("\u201c", pos)
+        if q1 < 0:
+            if q2 < 0:
+                break
+            open_pos = q2
+            close_ch = "\u201d"
+        elif q2 < 0 or q1 < q2:
+            open_pos = q1
+            close_ch = '"'
+        else:
+            open_pos = q2
+            close_ch = "\u201d"
+        close_pos = text.find(close_ch, open_pos + 1)
+        if close_pos < 0:
+            break
+        spans.append((open_pos, close_pos + 1))
+        pos = close_pos + 1
     return spans
 
 
@@ -394,24 +411,50 @@ def _clean_non_quoted_prose(text: str) -> str:
 
 def _audit_mixed_spelling(
     units: Sequence[tuple[str, str, str]],
+    *,
+    all_text: str | None = None,
 ) -> list[GateFinding]:
+    if all_text is None:
+        all_text = "\n".join(cleaned for _, _, cleaned in units)
+    all_tokens = set(
+        _ALPHA_WORD_RE.findall(all_text.lower())
+        if all_text.isascii()
+        else (m.lower() for m in _ALPHA_WORD_RE.findall(all_text))
+    )
+    uk_in_doc = all_tokens & _UK_WORDS
+    us_in_doc = all_tokens & _US_WORDS
+    if not uk_in_doc or not us_in_doc:
+        return []
+
+    target_words = uk_in_doc | us_in_doc
     uk_hits: list[str] = []
     uk_seen: set[str] = set()
     us_hits: list[str] = []
     us_seen: set[str] = set()
     first_uk_loc: tuple[int, str, str] | None = None
     first_us_loc: tuple[int, str, str] | None = None
+    spelling_kind = _SPELLING_KIND
 
     for idx, (section_id, sentence_id, cleaned) in enumerate(units):
-        for match in _ALPHA_WORD_RE.finditer(cleaned):
-            word = match.group(0).lower()
-            if word in _UK_WORDS:
+        lowered = cleaned.lower()
+        if not any(w in lowered for w in target_words):
+            continue
+        tokens = (
+            _ALPHA_WORD_RE.findall(lowered)
+            if cleaned.isascii()
+            else [m.lower() for m in _ALPHA_WORD_RE.findall(cleaned)]
+        )
+        for word in tokens:
+            kind = spelling_kind.get(word)
+            if kind is None:
+                continue
+            if kind:
                 if word not in uk_seen:
                     uk_seen.add(word)
                     uk_hits.append(word)
                 if first_uk_loc is None:
                     first_uk_loc = (idx, section_id, sentence_id)
-            elif word in _US_WORDS:
+            else:
                 if word not in us_seen:
                     us_seen.add(word)
                     us_hits.append(word)
@@ -450,16 +493,21 @@ def _audit_mixed_spelling(
 
 def _audit_mixed_hyphenation(
     units: Sequence[tuple[str, str, str]],
+    *,
+    all_stripped: str | None = None,
 ) -> list[GateFinding]:
-    hyphen_locs: dict[tuple[str, str], tuple[str, str]] = {}
-    open_locs: dict[tuple[str, str], tuple[str, str]] = {}
+    if all_stripped is not None and "-" not in all_stripped:
+        return []
 
+    hyphen_locs: dict[tuple[str, str], tuple[str, str]] = {}
+
+    # 1. Collect hyphenated two-word compounds (lowercase, or sentence-initial titlecase).
     for section_id, sentence_id, cleaned in units:
-        stripped = cleaned.lstrip()
+        if "-" not in cleaned:
+            continue
+        stripped = cleaned.lstrip() if all_stripped is None else cleaned
         if not stripped:
             continue
-
-        # 1. Collect hyphenated two-word compounds (lowercase, or sentence-initial titlecase).
         for match in _HYPHEN_COMPOUND_RE.finditer(stripped):
             raw_w1, raw_w2 = match.group(1), match.group(2)
             if not raw_w1.islower() and match.start() != 0:
@@ -468,21 +516,67 @@ def _audit_mixed_hyphenation(
             if pair not in hyphen_locs:
                 hyphen_locs[pair] = (section_id, sentence_id)
 
-        # 2. Collect adjacent open two-word prose tokens separated strictly by horizontal spaces.
+    if not hyphen_locs:
+        return []
+
+    # 2. Find first matching adjacent open two-word compound for any hyphenated pair.
+    open_locs: dict[tuple[str, str], tuple[str, str]] = {}
+    remaining_pairs = set(hyphen_locs)
+    remaining_w2 = {w2 for _, w2 in remaining_pairs}
+    pair_gate_re: re.Pattern[str] | None = None
+    if len(hyphen_locs) <= 250:
+        if all_stripped is None:
+            all_stripped = "\n".join(cleaned.lstrip() for _, _, cleaned in units)
+        active_pairs = [
+            (w1, w2)
+            for w1, w2 in hyphen_locs
+            if (f" {w2}" in all_stripped or f"\t{w2}" in all_stripped)
+            and (w1 in all_stripped or w1.capitalize() in all_stripped)
+        ]
+        if not active_pairs:
+            return []
+        alts = "|".join(
+            f"(?:{re.escape(w1)}|{re.escape(w1.capitalize())})[ \\t]+{re.escape(w2)}"
+            for w1, w2 in active_pairs
+        )
+        pair_gate_re = re.compile(rf"\b(?:{alts})\b")
+        if pair_gate_re.search(all_stripped) is None:
+            return []
+        remaining_pairs = set(active_pairs)
+        remaining_w2 = {w2 for _, w2 in remaining_pairs}
+
+    for section_id, sentence_id, cleaned in units:
+        stripped = cleaned.lstrip() if all_stripped is None else cleaned
+        if not stripped:
+            continue
+        if pair_gate_re is not None:
+            if pair_gate_re.search(stripped) is None:
+                continue
+        elif not any(w2 in stripped for w2 in remaining_w2):
+            continue
         tokens = list(_SPACE_TOKEN_RE.finditer(stripped))
         for idx in range(len(tokens) - 1):
-            t1, t2 = tokens[idx], tokens[idx + 1]
-            raw_w1, raw_w2 = t1.group(1), t2.group(1)
-            if not raw_w2.islower():
+            t2 = tokens[idx + 1]
+            raw_w2 = t2.group(1)
+            if raw_w2 not in remaining_w2:
                 continue
+            t1 = tokens[idx]
+            raw_w1 = t1.group(1)
             if not raw_w1.islower() and t1.start() != 0:
                 continue
-            gap = stripped[t1.end() : t2.start()]
-            if not _HORIZONTAL_SPACES_RE.match(gap):
-                continue
             pair = (raw_w1.lower(), raw_w2)
-            if pair not in open_locs:
-                open_locs[pair] = (section_id, sentence_id)
+            if pair not in remaining_pairs:
+                continue
+            gap = stripped[t1.end() : t2.start()]
+            if gap != " " and not _HORIZONTAL_SPACES_RE.match(gap):
+                continue
+            open_locs[pair] = (section_id, sentence_id)
+            remaining_pairs.remove(pair)
+            if not remaining_pairs:
+                break
+            remaining_w2 = {w2 for _, w2 in remaining_pairs}
+        if not remaining_pairs:
+            break
 
     mixed_pairs = [pair for pair in hyphen_locs if pair in open_locs]
     if not mixed_pairs:
@@ -513,6 +607,8 @@ def _audit_mixed_hyphenation(
 
 def _extract_acronym_definitions(text: str) -> list[tuple[int, int, str]]:
     """Return ordered (start, end, acronym) spans where an acronym is defined in ``text``."""
+    if "(" not in text or _ACRONYM_DEF_GATE_RE.search(text) is None:
+        return []
     defs: list[tuple[int, int, str]] = []
     for match in _ACRONYM_DEF_AFTER_RE.finditer(text):
         defs.append((match.start(), match.end(), match.group(1)))
@@ -525,7 +621,10 @@ def _extract_acronym_definitions(text: str) -> list[tuple[int, int, str]]:
     return defs
 
 
-def _audit_undefined_acronyms(manuscript: ManuscriptIR) -> list[GateFinding]:
+def _audit_undefined_acronyms(
+    manuscript: ManuscriptIR,
+    cleaned_by_section: Sequence[Sequence[tuple[str, str]]] | None = None,
+) -> list[GateFinding]:
     defined: set[str] = set()
 
     # Definitions in title or section headings count as defined before body prose.
@@ -537,53 +636,65 @@ def _audit_undefined_acronyms(manuscript: ManuscriptIR) -> list[GateFinding]:
     undefined_order: list[str] = []
     undefined_locs: dict[str, tuple[str, str]] = {}
 
-    for section in manuscript.sections:
+    for sec_idx, section in enumerate(manuscript.sections):
         if section.heading.strip():
             heading_clean = _clean_non_quoted_prose(section.heading)
             for _, _, acro in _extract_acronym_definitions(heading_clean):
                 defined.add(acro)
 
-        for para in section.paragraphs:
-            for unit in para:
-                if unit.origin == "quote" or not unit.text.strip():
-                    continue
-                cleaned = _clean_non_quoted_prose(unit.text)
-                if not cleaned:
-                    continue
+        sec_units = (
+            cleaned_by_section[sec_idx]
+            if cleaned_by_section is not None
+            else [
+                (unit.sentence_id, cleaned)
+                for para in section.paragraphs
+                for unit in para
+                if unit.origin != "quote"
+                and unit.text.strip()
+                and (cleaned := _clean_non_quoted_prose(unit.text))
+            ]
+        )
 
-                defs = _extract_acronym_definitions(cleaned)
-                uses = [
-                    (match.start(), match.end(), match.group(1))
-                    for match in _ACRONYM_USE_RE.finditer(cleaned)
-                ]
-                if not defs and not uses:
+        sec_blob = "\n".join(c for _, c in sec_units)
+        if _HAS_TWO_UPPER_RE.search(sec_blob) is None:
+            continue
+
+        for sentence_id, cleaned in sec_units:
+            if _HAS_TWO_UPPER_RE.search(cleaned) is None:
+                continue
+            defs = _extract_acronym_definitions(cleaned) if "(" in cleaned else []
+            uses = [
+                (match.start(), match.end(), match.group(1))
+                for match in _ACRONYM_USE_RE.finditer(cleaned)
+            ]
+            if not defs and not uses:
+                continue
+
+            # Merge definitions and uses left-to-right so definitions at/covering a use
+            # register before the use is checked.
+            events: list[tuple[int, int, int, str]] = []
+            for start, end, acro in defs:
+                events.append((start, 0, end, acro))
+            for start, end, acro in uses:
+                events.append((start, 1, end, acro))
+            events.sort(key=lambda item: (item[0], item[1]))
+
+            for start, kind, end, acro in events:
+                if kind == 0:
+                    defined.add(acro)
                     continue
-
-                # Merge definitions and uses left-to-right so definitions at/covering a use
-                # register before the use is checked.
-                events: list[tuple[int, int, int, str]] = []
-                for start, end, acro in defs:
-                    events.append((start, 0, end, acro))
-                for start, end, acro in uses:
-                    events.append((start, 1, end, acro))
-                events.sort(key=lambda item: (item[0], item[1]))
-
-                for start, kind, end, acro in events:
-                    if kind == 0:
-                        defined.add(acro)
-                        continue
-                    # Skip uses that sit inside a definition span (e.g. "(CBT)" or "CBT (...)").
-                    if any(d_start <= start and end <= d_end for d_start, d_end, _ in defs):
-                        continue
-                    if (
-                        acro in UNIVERSAL_ACRONYM_WHITELIST
-                        or acro in defined
-                        or _ROMAN_NUMERAL_RE.match(acro)
-                    ):
-                        continue
-                    if acro not in undefined_locs:
-                        undefined_locs[acro] = (section.section_id, unit.sentence_id)
-                        undefined_order.append(acro)
+                # Skip uses that sit inside a definition span (e.g. "(CBT)" or "CBT (...)").
+                if defs and any(d_start <= start and end <= d_end for d_start, d_end, _ in defs):
+                    continue
+                if (
+                    acro in UNIVERSAL_ACRONYM_WHITELIST
+                    or acro in defined
+                    or _ROMAN_NUMERAL_RE.match(acro)
+                ):
+                    continue
+                if acro not in undefined_locs:
+                    undefined_locs[acro] = (section.section_id, sentence_id)
+                    undefined_order.append(acro)
 
     if not undefined_order:
         return []
@@ -618,22 +729,33 @@ def audit_mechanical_consistency(manuscript: ManuscriptIR) -> list[GateFinding]:
         return []
 
     cleaned_units: list[tuple[str, str, str]] = []
+    cleaned_by_section: list[list[tuple[str, str]]] = []
     for section in manuscript.sections:
+        sec_cleaned: list[tuple[str, str]] = []
         for para in section.paragraphs:
             for unit in para:
-                if unit.origin == "quote" or not unit.text.strip():
+                if unit.origin == "quote":
                     continue
-                cleaned = _clean_non_quoted_prose(unit.text)
+                raw = unit.text
+                if not raw.strip():
+                    continue
+                if '"' not in raw and "\u201c" not in raw and "@S" not in raw:
+                    cleaned = " ".join(raw.split())
+                else:
+                    cleaned = _clean_non_quoted_prose(raw)
                 if cleaned:
                     cleaned_units.append((section.section_id, unit.sentence_id, cleaned))
+                    sec_cleaned.append((unit.sentence_id, cleaned))
+        cleaned_by_section.append(sec_cleaned)
 
     if not cleaned_units:
         return []
 
+    all_text = "\n".join(cleaned for _, _, cleaned in cleaned_units)
     findings: list[GateFinding] = []
-    findings.extend(_audit_mixed_spelling(cleaned_units))
-    findings.extend(_audit_mixed_hyphenation(cleaned_units))
-    findings.extend(_audit_undefined_acronyms(manuscript))
+    findings.extend(_audit_mixed_spelling(cleaned_units, all_text=all_text))
+    findings.extend(_audit_mixed_hyphenation(cleaned_units, all_stripped=all_text))
+    findings.extend(_audit_undefined_acronyms(manuscript, cleaned_by_section))
     return findings
 
 

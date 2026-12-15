@@ -178,19 +178,6 @@ def _compute_letters(
     return letters
 
 
-def _list_key(
-    ident: str,
-    source: Mapping[str, Any],
-    style: Mapping[str, Any],
-) -> tuple[str, tuple[int, str], str, str]:
-    return (
-        sort_name(source).casefold(),
-        _year_key(_base_year(source, style)),
-        (clean_text(source.get("title")) or "").casefold(),
-        ident,
-    )
-
-
 def _form(raw: object) -> Form:
     value = raw or "parenthetical"
     if value == "parenthetical":
@@ -243,7 +230,11 @@ def _render_single(
 
 
 def _page_bit(raw_page: object, style: Mapping[str, Any]) -> str:
+    if raw_page == "":
+        return ""
     text = clean_text(raw_page) or ""
+    if not text:
+        return ""
     page = _PAGE_LABEL.sub("", text)
     if not page:
         return ""
@@ -283,6 +274,8 @@ class HarvardCatalog:
         self._letters = letters
         self._style = style
         self._exact_styled: dict[str, StyledLine] | None = None
+        self._cite_cache: dict[tuple[Any, ...], str] = {}
+        self._source_cite_meta: dict[str, tuple[str, str, str]] = {}
 
     @classmethod
     def from_sources(
@@ -361,49 +354,127 @@ class HarvardCatalog:
             ]
         raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
 
+    def _source_meta(self, canon: str, source: Mapping[str, Any]) -> tuple[str, str, str]:
+        meta = self._source_cite_meta.get(canon)
+        if meta is None:
+            year = _with_letter(
+                _base_year(source, self._style),
+                self._letters.get(canon, ""),
+            )
+            meta = (cite_name(source, self._style), sort_name(source), year)
+            self._source_cite_meta[canon] = meta
+        return meta
+
     def cite(
         self,
         markers: CitationSpan | Mapping[str, Any] | Sequence[Mapping[str, Any]],
     ) -> str:
         """Render one in-text citation (parenthetical, narrative, or multi-work bracket)."""
-        rows = self._resolve_marker_rows(markers)
-        if not rows:
-            return ""
-        items: list[_CiteItem] = []
-        for index, marker in enumerate(rows):
-            ident = _canonical_id(marker)
+        cache_key: tuple[Any, ...] | None = None
+        if isinstance(markers, Mapping):
+            ident = _canonical_id(markers)
             found = self._pool.get(ident)
             if found is None:
                 raise ValueError(f"{ident} is not in the list.")
             canon, source = found
-            year = _with_letter(
-                _base_year(source, self._style),
-                self._letters.get(canon, ""),
+            meta_fast = self._source_cite_meta.get(canon)
+            if meta_fast is not None:
+                c_name, _, year = meta_fast
+            else:
+                year = _with_letter(
+                    _base_year(source, self._style),
+                    self._letters.get(canon, ""),
+                )
+                c_name = cite_name(source, self._style)
+            return _render_single(
+                _form(markers.get("form")),
+                c_name,
+                year,
+                _page_bit(markers.get("page"), self._style),
+                primary_author=clean_text(markers.get("primary_author")) or None,
+                primary_year=clean_text(markers.get("primary_year")) or None,
             )
-            primary_author = clean_text(marker.get("primary_author")) or None
-            primary_year = clean_text(marker.get("primary_year")) or None
-            items.append(
-                _CiteItem(
-                    index,
-                    _form(marker.get("form")),
-                    cite_name(source, self._style),
-                    sort_name(source),
-                    year,
-                    _page_bit(marker.get("page"), self._style),
-                    primary_author=primary_author,
-                    primary_year=primary_year,
+        if isinstance(markers, Sequence) or not (
+            hasattr(markers, "form") and hasattr(markers, "items")
+        ):
+            rows = self._resolve_marker_rows(markers)
+            if not rows:
+                return ""
+            items: list[_CiteItem] = []
+            for index, marker in enumerate(rows):
+                ident = _canonical_id(marker)
+                found = self._pool.get(ident)
+                if found is None:
+                    raise ValueError(f"{ident} is not in the list.")
+                canon, source = found
+                c_name, s_name, year = self._source_meta(canon, source)
+                primary_author = clean_text(marker.get("primary_author")) or None
+                primary_year = clean_text(marker.get("primary_year")) or None
+                items.append(
+                    _CiteItem(
+                        index,
+                        _form(marker.get("form")),
+                        c_name,
+                        s_name,
+                        year,
+                        _page_bit(marker.get("page"), self._style),
+                        primary_author=primary_author,
+                        primary_year=primary_year,
+                    )
+                )
+        else:
+            span_items = markers.items
+            if not span_items:
+                return ""
+            span_form = _form(markers.form)
+            cache_key = (
+                span_form,
+                tuple(
+                    (
+                        item.source_id,
+                        item.page,
+                        getattr(item, "primary_author", None),
+                        getattr(item, "primary_year", None),
+                    )
+                    for item in span_items
+                ),
+            )
+            cached = self._cite_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            items = []
+            for index, span_item in enumerate(span_items):
+                ident = clean_text(span_item.source_id) or ""
+                found = self._pool.get(ident)
+                if found is None:
+                    raise ValueError(f"{ident} is not in the list.")
+                canon, source = found
+                c_name, s_name, year = self._source_meta(canon, source)
+                primary_author = clean_text(getattr(span_item, "primary_author", None)) or None
+                primary_year = clean_text(getattr(span_item, "primary_year", None)) or None
+                items.append(
+                    _CiteItem(
+                        index,
+                        span_form,
+                        c_name,
+                        s_name,
+                        year,
+                        _page_bit(span_item.page, self._style),
+                        primary_author=primary_author,
+                        primary_year=primary_year,
+                    )
+                )
+        if len(items) > 1:
+            items.sort(
+                key=lambda item: (
+                    _year_key(item.primary_year or item.year),
+                    (item.primary_author or item.sort_name).casefold(),
+                    item.index,
                 )
             )
-        items.sort(
-            key=lambda item: (
-                _year_key(item.primary_year or item.year),
-                (item.primary_author or item.sort_name).casefold(),
-                item.index,
-            )
-        )
         if len(items) == 1:
             item = items[0]
-            return _render_single(
+            rendered = _render_single(
                 item.form,
                 item.name,
                 item.year,
@@ -411,17 +482,21 @@ class HarvardCatalog:
                 primary_author=item.primary_author,
                 primary_year=item.primary_year,
             )
-        insides = [
-            _inside(
-                item.name,
-                item.year,
-                item.page_bit,
-                primary_author=item.primary_author,
-                primary_year=item.primary_year,
-            )
-            for item in items
-        ]
-        return "(" + str(self._style["citation_separator"]).join(insides) + ")"
+        else:
+            insides = [
+                _inside(
+                    item.name,
+                    item.year,
+                    item.page_bit,
+                    primary_author=item.primary_author,
+                    primary_year=item.primary_year,
+                )
+                for item in items
+            ]
+            rendered = "(" + str(self._style["citation_separator"]).join(insides) + ")"
+        if cache_key is not None:
+            self._cite_cache[cache_key] = rendered
+        return rendered
 
     def reference_entries(
         self,
@@ -445,14 +520,16 @@ class HarvardCatalog:
                 chosen.append(found)
         ordered = sorted(
             chosen,
-            key=lambda pair: _list_key(pair[0], pair[1], self._style),
+            key=lambda pair: (
+                self._source_meta(pair[0], pair[1])[1].casefold(),
+                _year_key(_base_year(pair[1], self._style)),
+                (clean_text(pair[1].get("title")) or "").casefold(),
+                pair[0],
+            ),
         )
         entries: list[ReferenceEntry] = []
         for canon, source in ordered:
-            year_display = _with_letter(
-                _base_year(source, self._style),
-                self._letters.get(canon, ""),
-            )
+            year_display = self._source_meta(canon, source)[2]
             styled = format_reference_styled(
                 source,
                 year_override=year_display,
