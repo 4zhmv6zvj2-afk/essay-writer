@@ -20,6 +20,7 @@ from essay_writer.brief.brief_checks import decorative_citations
 from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
 from essay_writer.citations.textutil import count_words, is_reference_heading, sentences
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
+from essay_writer.domain.consistency import audit_mechanical_consistency
 from essay_writer.domain.ir import (
     AssignmentContract,
     CitationAnchor,
@@ -1093,15 +1094,19 @@ def run_unified_gates(
         voice_profile = profile if profile is not None else standard_profile()
         gate3_findings = audit_student_voice_preservation(manuscript, voice_profile)
 
-    # Gate 4 — Sliding-Window Stylometric & Anti-Template Audit
+    # Gate 4 — Sliding-Window Stylometric, Anti-Template & Mechanical Consistency Audit
     # Always runs whenever the manuscript has prose (falling back to standard_profile()
     # when no student voice profile is saved).
     gate4_findings: list[GateFinding] = []
     if word_count > 0 and (profile is not None or use_default_stylometry_profile):
-        gate4_findings = audit_stylometry(
-            manuscript,
-            profile if profile is not None else standard_profile(),
+        gate4_findings = list(
+            audit_stylometry(
+                manuscript,
+                profile if profile is not None else standard_profile(),
+            )
         )
+    if word_count > 0:
+        gate4_findings.extend(audit_mechanical_consistency(manuscript))
 
     all_findings = [*gate1_findings, *gate2_findings, *gate3_findings, *gate4_findings]
     blockers = tuple(f for f in all_findings if f.severity == "blocker")

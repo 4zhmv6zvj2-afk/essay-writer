@@ -303,6 +303,7 @@ def handle_compile(
             output_dir=output_dir,
             word_count_acknowledged=None,
         )
+        declaration = getattr(result, "ai_use_declaration", None)
         copied_docs: list[dict[str, Any]] = []
         if coerce_bool(args.get("copy_to_documents"), default=False):
             mac_dir_raw = optional_str(args, "documents_dir")
@@ -326,6 +327,7 @@ def handle_compile(
                     phase=compute_phase(store).value,
                     data={
                         "deliverables": result.to_dict(),
+                        "ai_use_declaration": declaration,
                         "copied_to_documents": copied_docs,
                         "version_archived": store.is_version_archived(),
                     },
@@ -338,6 +340,13 @@ def handle_compile(
         )
         if copied_docs:
             summary += " Also copied the Word deliverables to your Documents folder."
+        if isinstance(declaration, Mapping):
+            raw_stmt = declaration.get("statement")
+            if isinstance(raw_stmt, str) and raw_stmt.strip():
+                summary += (
+                    "\n\nUniversity AI-Use Declaration (chat only — not added to your Word file):\n"
+                    f"{raw_stmt.strip()}"
+                )
         return make_result(
             tool="essay_compile",
             action=action,
@@ -347,6 +356,7 @@ def handle_compile(
             phase=compute_phase(store).value,
             data={
                 "deliverables": result.to_dict(),
+                "ai_use_declaration": declaration,
                 "copied_to_documents": copied_docs,
                 "version_archived": store.is_version_archived(),
             },

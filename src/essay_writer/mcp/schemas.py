@@ -326,7 +326,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         description=(
             "Create/import Micro Writing Sheets as live voice anchors, fetch 1-section drafting "
             "slices, stage/commit sections with unified gates, resolve previews, acknowledge "
-            "word count, and run gate audits."
+            "word count, run gate audits, and check citation-safe word-limit trims."
         ),
         input_schema={
             "type": "object",
@@ -343,6 +343,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                         "discard_action",
                         "acknowledge_word_count",
                         "gates",
+                        "trim_check",
                     ],
                 },
                 "essay_id": {"type": "string"},
