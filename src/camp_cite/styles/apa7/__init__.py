@@ -122,60 +122,68 @@ def _compute_et_al_shown_counts(
       ``et al.`` (if ``k == n - 1``, list all ``n`` authors).
     """
     creators_by_id: dict[str, tuple[Any, ...]] = {}
+    folded_names_by_id: dict[str, tuple[str, ...]] = {}
     shown: dict[str, int] = {}
     identities: dict[str, str] = {}
     base_years: dict[str, str] = {}
 
+    # Seed initial colliding buckets for works eligible for et al. shortening (O(total authors)).
+    initial_buckets: dict[tuple[str, bool, str], list[SourceCard]] = {}
     for card in cards:
+        sid = card.source_id
         creators, _role = primary_creators(card)
-        creators_by_id[card.source_id] = creators
-        identities[card.source_id] = author_identity_key(card)
-        base_years[card.source_id] = base_year_label(card.published_date, missing_year)
+        creators_by_id[sid] = creators
+        identities[sid] = author_identity_key(card)
+        base_years[sid] = base_year_label(card.published_date, missing_year)
         n = len(creators)
         if n >= et_al_from:
-            shown[card.source_id] = 1
-        else:
-            shown[card.source_id] = n
-
-    def _collision_signature(card: SourceCard) -> tuple[tuple[str, ...], bool, str]:
-        sid = card.source_id
-        creators = creators_by_id[sid]
-        k = shown[sid]
-        include_init = sid in lead_initials_ids
-        names = tuple(
-            fold_sort_text(
-                in_text_author_name(creators[i], include_initials=(i == 0 and include_init))
+            shown[sid] = 1
+            include_init = sid in lead_initials_ids
+            folded = tuple(
+                fold_sort_text(
+                    in_text_author_name(creators[i], include_initials=(i == 0 and include_init))
+                )
+                for i in range(n)
             )
-            for i in range(min(k, len(creators)))
-        )
-        truncated = k < len(creators) or card.has_et_al
-        return (names, truncated, base_years[sid])
+            folded_names_by_id[sid] = folded
+            initial_buckets.setdefault((folded[0], True, base_years[sid]), []).append(card)
+        else:
+            shown[sid] = n
 
-    # Bounded expansion: each pass strictly increases at least one shown[sid] up to len(creators)
-    max_steps = max((len(c) for c in creators_by_id.values()), default=0) + 1
-    for _ in range(max_steps):
-        buckets: dict[tuple[tuple[str, ...], bool, str], list[SourceCard]] = {}
-        for card in cards:
-            if len(creators_by_id[card.source_id]) >= et_al_from:
-                buckets.setdefault(_collision_signature(card), []).append(card)
+    def _needs_expansion(group: list[SourceCard]) -> bool:
+        if len(group) < 2:
+            return False
+        first_ident = identities[group[0].source_id]
+        if all(identities[c.source_id] == first_ident for c in group[1:]):
+            return False
+        return any(shown[c.source_id] < len(creators_by_id[c.source_id]) for c in group)
 
-        progressed = False
-        for group in buckets.values():
-            distinct_identities = {identities[c.source_id] for c in group}
-            if len(distinct_identities) < 2:
-                continue
+    # Incrementally refine only active colliding buckets by the newly revealed author slot(s).
+    active_buckets = [group for group in initial_buckets.values() if _needs_expansion(group)]
+    while active_buckets:
+        next_buckets: list[list[SourceCard]] = []
+        for group in active_buckets:
+            sub_buckets: dict[tuple[tuple[str, ...], bool], list[SourceCard]] = {}
             for card in group:
                 sid = card.source_id
                 n = len(creators_by_id[sid])
-                if shown[sid] < n:
-                    nxt = shown[sid] + 1
+                prev_k = shown[sid]
+                if prev_k < n:
+                    nxt = prev_k + 1
                     # APA 7th 8.18: never use "et al." to stand for a single remaining author
                     if nxt == n - 1:
                         nxt = n
                     shown[sid] = nxt
-                    progressed = True
-        if not progressed:
-            break
+                    revealed = folded_names_by_id[sid][prev_k:nxt]
+                else:
+                    nxt = prev_k
+                    revealed = ()
+                truncated = nxt < n or card.has_et_al
+                sub_buckets.setdefault((revealed, truncated), []).append(card)
+            for sub in sub_buckets.values():
+                if _needs_expansion(sub):
+                    next_buckets.append(sub)
+        active_buckets = next_buckets
 
     return shown
 
@@ -344,9 +352,9 @@ class Apa7Plugin(BaseStylePlugin):
             if is_first:
                 if parenthetical:
                     text = f"{full_name} [{abbr}]"
-                    return ((TextRun(text),), text, False, "")
-                return ((TextRun(full_name),), full_name, False, f"{abbr}, ")
-            return ((TextRun(abbr),), abbr, False, "")
+                    return ((TextRun(text),), f"{org_key}\x1f{text}", False, "")
+                return ((TextRun(full_name),), f"{org_key}\x1f{full_name}", False, f"{abbr}, ")
+            return ((TextRun(abbr),), f"{org_key}\x1f{abbr}", False, "")
 
         creators, _role = primary_creators(card)
         if not creators:
@@ -372,7 +380,7 @@ class Apa7Plugin(BaseStylePlugin):
             parenthetical_and=str(self._style.get("parenthetical_and", "&")),
             narrative_and=str(self._style.get("narrative_and", "and")),
         )
-        return ((TextRun(text),), text, False, "")
+        return ((TextRun(text),), f"{author_identity_key(card)}\x1f{text}", False, "")
 
     def _cluster_item_sort_key(
         self,
@@ -385,9 +393,10 @@ class Apa7Plugin(BaseStylePlugin):
         if item.secondary_of is not None and clean_str(item.secondary_of.author):
             prim_author = fold_sort_text(clean_str(item.secondary_of.author))
             prim_year = clean_str(item.secondary_of.year)
+            is_ascii_year = prim_year.isascii() and prim_year.isdigit() and len(prim_year) <= 4
             return (
                 ((prim_author, ""),),
-                (1, int(prim_year), 0, 0, "") if prim_year.isdigit() else (0, 0, 0, 0, prim_year),
+                (1, int(prim_year), 0, 0, "") if is_ascii_year else (0, 0, 0, 0, prim_year),
                 "",
                 index,
             )

@@ -47,15 +47,16 @@ _MONTH_NAMES = (
 _FOUR_DIGIT_YEAR = re.compile(r"^(?:ca\.\s+)?\d{4}(?:\u2013\d{4})?$")
 _PAGE_LABEL_PREFIX = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
 _PAGE_RANGE_SEP = re.compile(
-    r"([A-Za-z]?\d+|[ivxlcdmIVXLCDM]+)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d+|[ivxlcdmIVXLCDM]+)"
+    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
+    re.ASCII,
 )
 _ORDINAL_EDITION = re.compile(
     r"^(\d{1,4})(st|nd|rd|th)(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _NUMERIC_EDITION = re.compile(
     r"^(\d{1,4})(?:\s*+(?:edn\.?|ed\.?|edition))?$",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 _ARTICLE_PREFIX = re.compile(r"^article\s*+(?:no\.?|number)?\s*+[:.]?\s*+", re.IGNORECASE)
 _VOLUME_PREFIX = re.compile(r"^vol(?:ume)?\.?\s*+", re.IGNORECASE)

@@ -1179,3 +1179,234 @@ def test_edited_books_unpublished_thesis_original_date_full_date_suffixes_and_ca
         plugin.parse_citations("(Smith, 2020)")
     with pytest.raises(NotImplementedError):
         plugin.parse_references("Smith, A. (2020). Title.")
+
+
+def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
+    plugin = _apa()
+    cards = (
+        SourceCard(
+            source_id="digits",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2020),
+            title="Long digit pages",
+            container_title="Journal of Safety",
+            volume="1",
+            pages="1" * 32000,
+        ),
+        SourceCard(
+            source_id="romans",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Jones", given="Ben"),),
+            published_date=PartialDate(year=2021),
+            title="Long roman pages",
+            container_title="Journal of Safety",
+            volume="2",
+            pages="i" * 32000,
+        ),
+    )
+    started = time.perf_counter()
+    plan = plugin.plan_document(cards)
+    bib = plugin.render_bibliography(plan)
+    elapsed = time.perf_counter() - started
+    assert len(bib) == 2
+    assert elapsed < 0.1, f"Quadratic page-range regex took {elapsed:.3f}s"
+
+
+def test_rematch_secondary_ref_non_ascii_and_huge_year_do_not_crash() -> None:
+    plugin = _apa()
+    cards = (
+        SourceCard(
+            source_id="s1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Jones", given="Ben"),),
+            published_date=PartialDate(year=2020),
+            title="Secondary source one",
+            publisher="Press",
+        ),
+        SourceCard(
+            source_id="s2",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Clark", given="Dana"),),
+            published_date=PartialDate(year=2021),
+            title="Secondary source two",
+            publisher="Press",
+        ),
+    )
+    cluster = CitationCluster(
+        "sec_bad_years",
+        "parenthetical",
+        (
+            CitationItem("s1", secondary_of=SecondaryRef(author="Smith", year="\u00b2")),
+            CitationItem("s2", secondary_of=SecondaryRef(author="Smith", year="9" * 4500)),
+        ),
+        0,
+    )
+    plan = plugin.plan_document(cards, (cluster,))
+    rendered = plugin.render_cluster(cluster, plan)
+    assert "as cited in Jones, 2020" in rendered.inline_text
+    assert "as cited in Clark, 2021" in rendered.inline_text
+
+
+def test_rematch_et_al_collision_expansion_linear_for_500_shared_authors() -> None:
+    plugin = _apa()
+    shared = tuple(Contributor(family=f"Coauthor{i:03d}", given="Alex") for i in range(500))
+    cards = (
+        SourceCard(
+            source_id="big_a",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(*shared, Contributor(family="AlphaTail", given="Sam")),
+            published_date=PartialDate(year=2020),
+            title="Large consortium paper A",
+            container_title="Nature",
+        ),
+        SourceCard(
+            source_id="big_b",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(*shared, Contributor(family="BetaTail", given="Pat")),
+            published_date=PartialDate(year=2020),
+            title="Large consortium paper B",
+            container_title="Nature",
+        ),
+    )
+    c1 = CitationCluster("b1", "parenthetical", (CitationItem("big_a"),), 0)
+    c2 = CitationCluster("b2", "parenthetical", (CitationItem("big_b"),), 1)
+
+    started = time.perf_counter()
+    plan = plugin.plan_document(cards, (c1, c2))
+    r1 = plugin.render_cluster(c1, plan)
+    r2 = plugin.render_cluster(c2, plan)
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 0.2, f"et al. expansion took {elapsed:.3f}s"
+    assert "& AlphaTail, 2020)" in r1.inline_text
+    assert "& BetaTail, 2020)" in r2.inline_text
+
+
+def test_rematch_distinct_et_al_teams_do_not_collapse_while_same_team_collapses() -> None:
+    plugin = _apa()
+    cards = (
+        SourceCard(
+            source_id="team_a_2020",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Smith", given="Ada"),
+                Contributor(family="Jones", given="Ben"),
+                Contributor(family="Brown", given="Carl"),
+            ),
+            published_date=PartialDate(year=2020),
+            title="Team A first paper",
+            container_title="Journal A",
+        ),
+        SourceCard(
+            source_id="team_a_2021",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Smith", given="Ada"),
+                Contributor(family="Jones", given="Ben"),
+                Contributor(family="Brown", given="Carl"),
+            ),
+            published_date=PartialDate(year=2021),
+            title="Team A second paper",
+            container_title="Journal A",
+        ),
+        SourceCard(
+            source_id="team_b_2021",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Smith", given="Ada"),
+                Contributor(family="Patel", given="Raj"),
+                Contributor(family="Lee", given="Min"),
+            ),
+            published_date=PartialDate(year=2021),
+            title="Team B paper",
+            container_title="Journal B",
+        ),
+    )
+    c_distinct = CitationCluster(
+        "distinct",
+        "parenthetical",
+        (CitationItem("team_b_2021"), CitationItem("team_a_2020")),
+        0,
+    )
+    c_same_team = CitationCluster(
+        "same",
+        "parenthetical",
+        (CitationItem("team_a_2021"), CitationItem("team_a_2020")),
+        1,
+    )
+    # Plan separately so team_a_2021 vs team_b_2021 don't collide on 2021 in the distinct-team test
+    plan_distinct = plugin.plan_document((cards[0], cards[2]), (c_distinct,))
+    assert (
+        plugin.render_cluster(c_distinct, plan_distinct).inline_text
+        == "(Smith et al., 2020; Smith et al., 2021)"
+    )
+
+    plan_same = plugin.plan_document((cards[0], cards[1]), (c_same_team,))
+    assert plugin.render_cluster(c_same_team, plan_same).inline_text == "(Smith et al., 2020, 2021)"
+
+
+def test_rematch_other_source_type_fallback_rendering() -> None:
+    plugin = _apa()
+    cards = (
+        SourceCard(
+            source_id="other_standalone",
+            source_type=SourceType.OTHER,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2020),
+            title="Unclassified White Paper?",
+            publisher="Policy Institute",
+            url="https://example.org/whitepaper",
+        ),
+        SourceCard(
+            source_id="other_anon",
+            source_type=SourceType.OTHER,
+            authors=(),
+            published_date=PartialDate(year=2021),
+            title="Anonymous Manual!",
+            publisher="Open Press",
+        ),
+        SourceCard(
+            source_id="other_container",
+            source_type=SourceType.OTHER,
+            authors=(Contributor(family="Lee", given="Min"),),
+            published_date=PartialDate(year=2022),
+            title="Contained Misc Entry",
+            container_title="Proceedings Archive",
+            volume="7",
+            issue="2",
+            pages="10-20",
+        ),
+    )
+    c_anon = CitationCluster("oa", "parenthetical", (CitationItem("other_anon"),), 0)
+    plan = plugin.plan_document(cards, (c_anon,))
+    assert plan.extra.get("unsupported_source_types", {}) == {}
+    r_anon = plugin.render_cluster(c_anon, plan)
+    assert r_anon.inline_text == "(Anonymous Manual!, 2021)"
+    assert [r.text for r in r_anon.inline_runs if r.italic] == ["Anonymous Manual!"]
+
+    full_plan = plugin.plan_document(cards)
+    by_id = {e.source_id: e for e in plugin.render_bibliography(full_plan)}
+
+    assert (
+        by_id["other_standalone"].text
+        == "Smith, A. (2020). Unclassified white paper? Policy Institute. https://example.org/whitepaper"
+    )
+    assert [r.text for r in by_id["other_standalone"].runs if r.italic] == [
+        "Unclassified white paper?"
+    ]
+    assert "?." not in by_id["other_standalone"].text
+    assert not by_id["other_standalone"].text.endswith(".")
+
+    assert by_id["other_anon"].text == "Anonymous manual! (2021). Open Press."
+    assert [r.text for r in by_id["other_anon"].runs if r.italic] == ["Anonymous manual!"]
+    assert "!." not in by_id["other_anon"].text
+
+    assert (
+        by_id["other_container"].text
+        == "Lee, M. (2022). Contained misc entry. Proceedings Archive, 7(2), 10\u201320."
+    )
+    assert [r.text for r in by_id["other_container"].runs if r.italic] == [
+        "Proceedings Archive",
+        "7",
+    ]
