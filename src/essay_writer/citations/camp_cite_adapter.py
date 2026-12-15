@@ -153,13 +153,15 @@ def _apply_org_abbreviation(
     if not abbr or len(authors) != 1:
         return authors
     sole = authors[0]
+    if not sole.is_organisation and sole.given.strip():
+        return authors
     literal_name = sole.literal.strip() or sole.family.strip()
     if not literal_name:
         return authors
     updated = replace(
         sole,
         family=literal_name,
-        given="" if not sole.is_organisation else sole.given,
+        given="",
         literal=literal_name,
         is_organisation=True,
         organisation_abbreviation=abbr,

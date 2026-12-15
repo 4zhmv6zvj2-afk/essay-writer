@@ -86,6 +86,10 @@ _REF_YEAR_BRACKETED = re.compile(
     rf"\(\s*{_YEAR_OR_ND}(?:,\s*{_MONTHS}(?:\s+\d{{1,2}})?)?\s*\)[.,]?",
     re.IGNORECASE,
 )
+_REF_ANON_YEAR_PERIOD = re.compile(
+    rf"\.\s++\(\s*{_YEAR_OR_ND}(?:,\s*{_MONTHS}(?:\s+\d{{1,2}})?)?\s*\)\.\s++",
+    re.IGNORECASE,
+)
 _REF_YEAR_UNBRACKETED = re.compile(rf",\s*{_YEAR_OR_ND}\.", re.IGNORECASE)
 _REF_ALLOWED_AUTHOR_PAREN = re.compile(
     r"\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)"
@@ -806,8 +810,32 @@ def _has_reference_tail(
     return not unbracketed_year and _has_publisher_only_tail(tail, author_kind, author_lead)
 
 
+def _is_anonymous_apa_reference_entry(normalized: str) -> bool:
+    """True for APA 7th anonymous-title references like ``Title. (2022). Publisher.``."""
+    match = _REF_ANON_YEAR_PERIOD.search(normalized)
+    if match is None:
+        return False
+    title_lead = normalized[: match.start()].strip()
+    if not title_lead or len(title_lead) > 260 or "@S" in title_lead:
+        return False
+    if not title_lead[0].isupper() or ". " in title_lead or title_lead[-1] in "?!":
+        return False
+    if not (1 <= len(title_lead.split()) <= 35):
+        return False
+    rest = normalized[match.end() :].strip()
+    if not rest:
+        return False
+    if _has_place_publisher_tail(rest):
+        return True
+    if any(pattern.search(rest) for pattern in _REF_TAIL_STRONG_MARKERS):
+        return True
+    return _is_publisher_phrase(rest)
+
+
 def _is_reference_entry(normalized: str) -> bool:
     if _has_available_ref_entry(normalized):
+        return True
+    if _is_anonymous_apa_reference_entry(normalized):
         return True
     for year_pattern, unbracketed in ((_REF_YEAR_BRACKETED, False), (_REF_YEAR_UNBRACKETED, True)):
         for match in year_pattern.finditer(normalized):

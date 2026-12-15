@@ -44,7 +44,7 @@ TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
 _VALID_GENRES: Final[frozenset[str]] = frozenset({"essay", "report", "reflective_diary"})
 _VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
 DEFAULT_REFERENCING_STYLE: Final[ReferencingStyle] = "harvard_ctr"
-_STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),]+")
+_STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),.]+")
 _REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
     "harvard": "harvard_ctr",
     "harvard_ctr": "harvard_ctr",

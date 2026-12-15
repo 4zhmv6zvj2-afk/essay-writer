@@ -98,7 +98,9 @@ class TestSparseHashSafeIR:
             ("apa7", "apa7"),
             ("APA 7", "apa7"),
             ("APA 7th", "apa7"),
+            ("APA 7th ed.", "apa7"),
             ("APA 7th Edition", "apa7"),
+            ("APA 7th Edition.", "apa7"),
         ],
     )
     def test_contract_referencing_style_normalization(self, raw_style: str, expected: str) -> None:
@@ -274,6 +276,22 @@ class TestCampCiteAdapter:
         assert mapped.source_type == SourceType.BOOK
         assert mapped.publisher == "Academic Press"
 
+        # Negative test: organisation_abbreviation must never convert a personal author into an org
+        personal_with_org_abbr = source_mapping_to_card(
+            {
+                "source_id": "S3",
+                "title": "Personal study",
+                "authors": ["Smith, Alice"],
+                "year": "2022",
+                "organisation_abbreviation": "WHO",
+            }
+        )
+        assert len(personal_with_org_abbr.authors) == 1
+        assert personal_with_org_abbr.authors[0].is_organisation is False
+        assert personal_with_org_abbr.authors[0].family == "Smith"
+        assert personal_with_org_abbr.authors[0].given == "Alice"
+        assert personal_with_org_abbr.authors[0].organisation_abbreviation is None
+
 
 class TestResolverMetadataFunnel:
     def test_crossref_extracts_rich_fields_without_invention(self) -> None:
@@ -302,7 +320,11 @@ class TestResolverMetadataFunnel:
             ],
             "translator": [{"family": "Dupont", "given": "Marie"}],
         }
-        rec = resolvers._record_from_crossref_message(msg)
+        rec = resolvers.crossref_lookup(
+            "Climate Governance",
+            fetch=lambda _q: {"message": {"items": [msg]}},
+        )
+        assert rec is not None
         assert rec["doi"] == "10.1234/book.2022.01"
         assert rec["source_type"] == "book-chapter"
         assert rec["subtitle"] == "Institutions and Adaptation"
@@ -317,7 +339,13 @@ class TestResolverMetadataFunnel:
         assert rec["translators"] == ["Dupont, Marie"]
 
         # Sparse payload must not invent missing fields
-        sparse = resolvers._record_from_crossref_message({"DOI": "10.5555/minimal"})
+        sparse = resolvers.crossref_lookup(
+            "Minimal Study",
+            fetch=lambda _q: {
+                "message": {"items": [{"DOI": "10.5555/minimal", "title": ["Minimal Study"]}]}
+            },
+        )
+        assert sparse is not None
         assert sparse["doi"] == "10.5555/minimal"
         for absent in (
             "editors",
@@ -332,10 +360,14 @@ class TestResolverMetadataFunnel:
         ):
             assert absent not in sparse
 
-    def test_openalex_extracts_rich_fields_without_invention(self) -> None:
+    def test_openalex_extracts_rich_fields_without_invention(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from essay_writer.research import resolvers
 
         work = {
+            "title": "Climate Adaptation Metrics",
+            "publication_year": 2023,
             "doi": "https://doi.org/10.1234/oa.2023.77",
             "type_crossref": "journal-article",
             "publication_date": "2023-03-09",
@@ -355,7 +387,10 @@ class TestResolverMetadataFunnel:
                 "landing_page_url": "https://example.org/oa-article",
             },
         }
-        rec = resolvers._record_from_openalex_work(work)
+        monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+        monkeypatch.setattr(resolvers, "_lookup_json", lambda _url: {"results": [work]})
+        rec = resolvers.openalex_lookup("Climate Adaptation Metrics", year=2023)
+        assert rec is not None
         assert rec["doi"] == "10.1234/oa.2023.77"
         assert rec["source_type"] == "journal-article"
         assert rec["published_date"] == "2023-03-09"
@@ -424,22 +459,38 @@ class TestBriefReferencingDetection:
         assert det["edition_mismatch"] is None
         assert referencing_style_notice(brief) is None
 
-    def test_apa6_triggers_edition_mismatch_warning(self) -> None:
+    @pytest.mark.parametrize(
+        ("brief", "expected_edition"),
+        [
+            (
+                "Genre: essay\nQuestion: Evaluate therapy outcomes.\nReferencing: APA 6th edition.\n",
+                "APA 6th",
+            ),
+            (
+                "Genre: essay\nQuestion: Evaluate therapy outcomes.\nReferencing: APA 9th edition.\n",
+                "APA 9th",
+            ),
+            (
+                "Genre: essay\nQuestion: Evaluate therapy outcomes.\nUse APA 9 for all citations.\n",
+                "APA 9th",
+            ),
+        ],
+    )
+    def test_non_7th_apa_edition_triggers_edition_mismatch_warning(
+        self, brief: str, expected_edition: str
+    ) -> None:
         from essay_writer.brief.assignment_gate import (
             detect_referencing_styles,
             referencing_style_notice,
         )
 
-        brief = (
-            "Genre: essay\nQuestion: Evaluate therapy outcomes.\nReferencing: APA 6th edition.\n"
-        )
         det = detect_referencing_styles(brief)
-        assert det["edition_mismatch"] == "APA 6th"
+        assert det["edition_mismatch"] == expected_edition
         assert det["recommended_style"] == "apa7"
         assert det["recommended_display_name"] == "APA 7th Edition"
         notice = referencing_style_notice(brief)
         assert notice is not None
-        assert "APA 6th" in notice
+        assert expected_edition in notice
         assert "APA 7th Edition" in notice
 
     @pytest.mark.parametrize(
@@ -495,6 +546,17 @@ class TestBriefReferencingDetection:
         assert det_na2["supported_styles"] == ["harvard_ctr"]
         assert det_na2["choice_required"] is False
 
+        # Trailing "not acceptable" guards
+        det_not_acceptable_h = detect_referencing_styles("Harvard referencing is not acceptable.")
+        assert det_not_acceptable_h["supported_styles"] == []
+        assert det_not_acceptable_h["detected_styles"] == []
+
+        det_not_acceptable_a = detect_referencing_styles(
+            "Use Harvard referencing; APA is not acceptable."
+        )
+        assert det_not_acceptable_a["supported_styles"] == ["harvard_ctr"]
+        assert det_not_acceptable_a["choice_required"] is False
+
         # City-name and technical standard guards
         cities = (
             "Compare retail growth in Chicago and Vancouver. "
@@ -517,6 +579,15 @@ class TestBriefReferencingDetection:
         elapsed = time.monotonic() - t0
         assert elapsed < 1.0, f"detect_referencing_styles took {elapsed:.2f}s on adversarial input"
         assert isinstance(res["detected_styles"], list)
+
+        # Possessive whitespace guard against quadratic backtracking after style name
+        t1 = time.monotonic()
+        res_ws = detect_referencing_styles("Harvard" + " " * 100000 + "x")
+        elapsed_ws = time.monotonic() - t1
+        assert elapsed_ws < 0.05, (
+            f"detect_referencing_styles took {elapsed_ws:.3f}s on 100k spaces (ReDoS)"
+        )
+        assert res_ws["supported_styles"] == ["harvard_ctr"]
 
 
 class TestWriterMarkersApa:
@@ -563,6 +634,19 @@ class TestWriterMarkersApa:
         issue = check_writer_text(leaked_text, sources)
         assert issue is not None
         assert issue.code in {"author-year", "references-from-model"}
+
+    def test_negative_context_prose_does_not_trigger_writer_markers(self) -> None:
+        from essay_writer.citations.writer_markers import check_writer_text, is_reference_line
+
+        sources = [{"short_id": "S1", "author": "Smith, Alice", "year": "2020"}]
+        prose_samples = (
+            "The book is currently in press and forthcoming next spring.",
+            "The note marked n.d.-a was ignored as cited in the memo.",
+            "The manual (2022) describes policy.",
+        )
+        for sample in prose_samples:
+            assert check_writer_text(sample, sources) is None
+            assert is_reference_line(sample) is False
 
     def test_writer_markers_linear_time_redos_safety(self) -> None:
         import time
@@ -1204,7 +1288,14 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
         )
 
         # Step 1: Compile a real APA 7th .docx via render_word_document
-        from essay_writer.engine.compiler import _evidence_to_word_sources
+        word_sources = [
+            {
+                **rec.to_dict(),
+                "short_id": rec.source_id,
+                "id": rec.source_id,
+            }
+            for rec in evidence.records
+        ]
 
         compiled_bytes, _ = render_word_document(
             {
@@ -1228,7 +1319,7 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
                     },
                 ],
             },
-            _evidence_to_word_sources(evidence),
+            word_sources,
             {"module_code": "PSY3001", "referencing_style": "apa7"},
         )
 
@@ -1293,11 +1384,9 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
 
         from docx import Document
 
-        from essay_writer.engine.word_import import (
-            _build_citation_lookup,
-            _relink_paragraph_citations,
-            import_edited_word_manuscript,
-        )
+        from essay_writer.engine.word_import import import_edited_word_manuscript
+        from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
+        from essay_writer.word.render import render_word_document
 
         contract = AssignmentContract(
             brief_sha256="e" * 64,
@@ -1325,17 +1414,41 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
                     doi="10.1234/jup.2020.01",
                     source_type="journal_article",
                 ),
+                EvidenceRecord(
+                    source_id="S2",
+                    title="Anonymous policy manual",
+                    authors=(),
+                    year="2022",
+                    publisher="Policy Press",
+                    source_type="book",
+                ),
+                EvidenceRecord(
+                    source_id="S3",
+                    title="Global health transit report",
+                    authors=("World Health Organization",),
+                    organisation_abbreviation="WHO",
+                    year="2023",
+                    publisher="World Health Organization",
+                    source_type="report",
+                ),
             )
         )
 
-        # Student accidentally deleted the "References" heading, leaving bare APA reference lines at the end
+        # 1. Student deleted "References" heading, leaving both authored and anonymous APA refs;
+        #    ordinary narrative prose containing keywords ("in press", "forthcoming", "n.d.-a",
+        #    "as cited in", "The manual (2022) describes policy.") must survive untouched.
         doc = Document()
         doc.add_heading("Introduction", level=1)
         doc.add_paragraph("Urban transit recovers quickly with redundancy (Smith & Jones, 2020).")
+        doc.add_paragraph("The book is currently in press and forthcoming next spring.")
+        doc.add_paragraph("The note marked n.d.-a was ignored as cited in the memo.")
+        doc.add_paragraph("The manual (2022) describes policy.")
         doc.add_paragraph(
             "Smith, A., & Jones, B. (2020). Urban transit resilience. "
             "Journal of Urban Policy, 12(3), 45–60. https://doi.org/10.1234/jup.2020.01"
         )
+        doc.add_paragraph("Anonymous policy manual. (2022). Policy Press.")
+        doc.add_paragraph("Undated policy manual. (n.d.). Policy Press.")
         path = tmp_path / "headingless-refs.docx"
         doc.save(path)
 
@@ -1346,7 +1459,8 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
             evidence=evidence,
             parent_manuscript=None,
         )
-        assert imported.stripped_reference_lines == 1
+        assert imported.stripped_reference_lines == 3
+        assert imported.unrecognized_citations == ()
         body = "\n".join(
             unit.text
             for sec in imported.manuscript.sections
@@ -1354,12 +1468,85 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
             for unit in para
         )
         assert "[@S1]" in body
+        assert "The book is currently in press and forthcoming next spring." in body
+        assert "The note marked n.d.-a was ignored as cited in the memo." in body
+        assert "The manual (2022) describes policy." in body
         assert "https://doi.org/10.1234/jup.2020.01" not in body
+        assert "Anonymous policy manual. (2022). Policy Press." not in body
+        assert "Undated policy manual. (n.d.). Policy Press." not in body
 
-        # ReDoS / linear-time safety on adversarial parenthetical text
-        lookup = _build_citation_lookup(evidence, referencing_style="apa7")
-        adversarial = ("(" + "Smith, " * 50 + "2020, " * 30 + "n.d.-a) ") * 10
+        # 2. End-to-end compile -> re-import -> re-compile for narrative group-author + page locator
+        #    covering both "(WHO, 2023, p. 5)" and "[WHO] (2023, p. 5)" variants
+        for variant_text in (
+            "World Health Organization (WHO, 2023, p. 5) emphasizes corridor safety. "
+            "Later WHO (2023, p. 9) repeats this point.",
+            "World Health Organization [WHO] (2023, p. 5) emphasizes corridor safety. "
+            "Later WHO (2023, p. 9) repeats this point.",
+        ):
+            group_doc = Document()
+            group_doc.add_heading("Introduction", level=1)
+            group_doc.add_paragraph(variant_text)
+            group_path = tmp_path / "group-page.docx"
+            group_doc.save(group_path)
+
+            group_imp = import_edited_word_manuscript(
+                group_path,
+                sequence_id="PSY3003-2",
+                contract=contract,
+                evidence=evidence,
+                parent_manuscript=None,
+            )
+            recompiled_bytes, _ = render_word_document(
+                {
+                    "title": "Group Page Roundtrip",
+                    "sections": [
+                        {
+                            "heading": sec.heading,
+                            "paragraphs": [
+                                " ".join(u.text for u in para) for para in sec.paragraphs
+                            ],
+                        }
+                        for sec in group_imp.manuscript.sections
+                    ],
+                },
+                [
+                    {
+                        "short_id": "S3",
+                        "source_id": "S3",
+                        "title": "Global health transit report",
+                        "authors": ["World Health Organization"],
+                        "organisation_abbreviation": "WHO",
+                        "year": "2023",
+                        "publisher": "World Health Organization",
+                        "source_type": "report",
+                    }
+                ],
+                {"module_code": "PSY3003", "referencing_style": "apa7"},
+            )
+            recompiled_doc = open_docx_safe(recompiled_bytes)
+            recompiled_body = next(
+                paragraph_text(p)
+                for p in recompiled_doc.paragraphs
+                if "corridor safety" in paragraph_text(p)
+            )
+            assert "World Health Organization (WHO, 2023, p. 5)" in recompiled_body
+            assert "World Health Organization (World Health Organization" not in recompiled_body
+            assert "WHO (2023, p. 9)" in recompiled_body
+
+        # 3. ReDoS / linear-time safety through public import_edited_word_manuscript
+        adv_doc = Document()
+        adv_doc.add_heading("Introduction", level=1)
+        adv_doc.add_paragraph(("(" + "Smith, " * 50 + "2020, " * 30 + "n.d.-a) ") * 10)
+        adv_path = tmp_path / "adversarial.docx"
+        adv_doc.save(adv_path)
+
         t0 = time.monotonic()
-        _relink_paragraph_citations(adversarial, lookup)
+        import_edited_word_manuscript(
+            adv_path,
+            sequence_id="PSY3004-2",
+            contract=contract,
+            evidence=evidence,
+            parent_manuscript=None,
+        )
         elapsed = time.monotonic() - t0
-        assert elapsed < 1.0, f"_relink_paragraph_citations took {elapsed:.2f}s"
+        assert elapsed < 1.0, f"import_edited_word_manuscript took {elapsed:.2f}s"

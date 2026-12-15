@@ -76,14 +76,30 @@ _NARRATIVE_YEAR_START = re.compile(
     re.IGNORECASE,
 )
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
+_BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
+
+
+def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
+    if not candidate or len(prefix) < len(candidate):
+        return False
+    if prefix[-len(candidate) :].casefold() != candidate.casefold():
+        return False
+    boundary_pos = len(prefix) - len(candidate)
+    return boundary_pos == 0 or not prefix[boundary_pos - 1].isalnum()
 
 
 def _strip_redundant_narrative_author(
     span: MarkerSpan,
     visible: str,
     preceding_text: str,
+    *,
+    full_org_name: str = "",
 ) -> str:
-    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``."""
+    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``.
+
+    Preserves APA 7th first-mention group abbreviation when converting
+    ``World Health Organization [@S11, p. 5]`` -> ``World Health Organization (WHO, 2023, p. 5)``.
+    """
     if (
         span.form != "parenthetical"
         or not preceding_text
@@ -109,14 +125,17 @@ def _strip_redundant_narrative_author(
             return visible
         rests.append(rest)
     prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
-    if len(prefix) < len(lead_author):
-        return visible
-    if prefix[-len(lead_author) :].casefold() != lead_author.casefold():
-        return visible
-    boundary_pos = len(prefix) - len(lead_author)
-    if boundary_pos > 0 and prefix[boundary_pos - 1].isalnum():
-        return visible
-    return "(" + "; ".join(rests) + ")"
+    if _ends_with_author_boundary(prefix, lead_author):
+        return "(" + "; ".join(rests) + ")"
+    abbr_match = _BRACKET_ORG_ABBR_TAIL.search(lead_author)
+    if abbr_match is not None:
+        base_author = lead_author[: abbr_match.start()].strip()
+        abbr = abbr_match.group(1)
+        if _ends_with_author_boundary(prefix, base_author):
+            return "(" + "; ".join(f"{abbr}, {r}" for r in rests) + ")"
+    if full_org_name and _ends_with_author_boundary(prefix, full_org_name):
+        return "(" + "; ".join(rests) + ")"
+    return visible
 
 
 def _clean_text(value: object) -> str:
@@ -333,7 +352,10 @@ class _PreparedRender:
         )
         rendered = self.plugin.render_cluster(cluster, self.plan)
         raw_visible = rendered.inline_text
-        visible = _strip_redundant_narrative_author(span, raw_visible, preceding_text)
+        full_org_name = _sole_org_name_for_cluster(cluster, self.plan)
+        visible = _strip_redundant_narrative_author(
+            span, raw_visible, preceding_text, full_org_name=full_org_name
+        )
         if visible != raw_visible:
             inline_runs: tuple[TextRun, ...] = (TextRun(visible),)
         else:
@@ -425,6 +447,15 @@ def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
     return chunks
 
 
+def _sole_org_name_for_cluster(cluster: CitationCluster, plan: DocumentCitationPlan) -> str:
+    if len(cluster.items) != 1:
+        return ""
+    card = plan.cards.get(cluster.items[0].source_id)
+    if card is None or len(card.authors) != 1 or not card.authors[0].is_organisation:
+        return ""
+    return (card.authors[0].literal or card.authors[0].family).strip()
+
+
 def _render_surface_text(
     text: str,
     scan: MarkerScan,
@@ -457,8 +488,9 @@ def _render_surface_text(
                 id_map=id_map,
             )
             rendered = plugin.render_cluster(cluster, plan)
+            full_org_name = _sole_org_name_for_cluster(cluster, plan)
             replacement = _strip_redundant_narrative_author(
-                span, rendered.inline_text, text[: span.start]
+                span, rendered.inline_text, text[: span.start], full_org_name=full_org_name
             )
         out = out[: span.start] + replacement + out[span.end :]
     return out

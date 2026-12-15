@@ -1788,7 +1788,15 @@ def _relink_narrative_citations(
             formatted = [
                 _format_marker_item(sid, pg) for sid, (_, pg) in zip(sids, year_pages, strict=True)
             ]
-            replacements.append((p_start, p_end, "[" + "; ".join(formatted) + "]"))
+            # Drop trailing "[ABBR]" from prose before replacing "(2023, p. 5)" -> "[@S11, p. 5]"
+            author_slice = text[abs_author_start:p_start]
+            bracket_abbr = _TRAILING_ORG_BRACKET_ACRONYM_RE.search(author_slice.rstrip())
+            replace_start = (
+                abs_author_start + bracket_abbr.start() + 1
+                if bracket_abbr is not None and not is_possessive
+                else p_start
+            )
+            replacements.append((replace_start, p_end, "[" + "; ".join(formatted) + "]"))
         relinked_count += len(sids)
 
     if not replacements:
