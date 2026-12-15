@@ -33,7 +33,6 @@ from camp_cite.names import (
 )
 from camp_cite.names import (
     KNOWN_ORGANISATIONS,
-    ROMAN_SUFFIXES,
     fold_name,
     is_initial_token,
     is_initials_only,
@@ -92,15 +91,12 @@ from camp_cite.names import (
     title_caps_surname_word as title_caps_surname_word,
 )
 
-_PARTICLES = AUTHOR_PARTICLES
-_ROMAN_SUFFIXES = ROMAN_SUFFIXES
 _ORG_EXACT = KNOWN_ORGANISATIONS
 _fold_name = fold_name
 _strip_accents = strip_accents
 _is_initial = is_initial_token
 _is_initials_only = is_initials_only
 _is_personal_given_token = is_personal_given_token
-_is_particle = is_surname_particle
 _normalize_surname_case = normalize_surname_case
 
 TOKEN_MIN = 6

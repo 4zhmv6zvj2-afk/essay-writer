@@ -22,7 +22,7 @@ _PAGE_RANGE = re.compile(
 )
 _ARTICLE_ID = re.compile(r"^(?:[A-Za-z]\d{2,8}|\d{5,8})$")
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
-_RANGE_SEP = re.compile(r"\s*[-–—]\s*")
+_RANGE_SEP = re.compile(r"\s*+[-–—]\s*+")
 _TIMESTAMP = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?))?$")
 _NON_PAGE_LOCATOR = re.compile(
     r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶+|figs?\.|figures?|secs?\.|sections?|§+|"

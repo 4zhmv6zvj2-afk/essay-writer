@@ -1281,11 +1281,9 @@ def _camp_cite_import_graph() -> ImportGraph:
 
 @pytest.mark.contract
 def test_camp_cite_is_isolated_stdlib_dag() -> None:
-    """src/camp_cite/ has zero cycles, zero essay_writer imports, and zero non-stdlib imports (outside docx_io.py)."""
+    """src/camp_cite/ has zero cycles, zero essay_writer imports, and zero non-stdlib imports."""
     import sys
 
-    assert CYCLE_BREAKERS == frozenset()
-    assert MUTUAL_PAIRS == frozenset()
     assert CAMP_CITE_PACKAGE.is_dir()
 
     graph = _camp_cite_import_graph()
@@ -1325,8 +1323,6 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
                 if root == PACKAGE_NAME:
                     essay_writer_leaks.append((rel, root))
                 elif root != CAMP_CITE_NAME and root not in sys.stdlib_module_names:
-                    if rel == "docx_io.py" and root in {"docx", "lxml"}:
-                        continue
                     non_stdlib_leaks.append((rel, root))
     assert essay_writer_leaks == []
     assert non_stdlib_leaks == []

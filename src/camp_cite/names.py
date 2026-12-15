@@ -36,7 +36,7 @@ __all__ = [
     "title_caps_surname_word",
 ]
 
-_AUTHOR_PAREN_QUALIFIER = r"(?:\(\s*eds?\.?\s*\)|\(\s*(?-i:[A-Z][A-Z0-9&.\-]{1,15})\s*\))"
+_QUALIFIER_INNER = re.compile(r"^\s*+(?:[Ee][Dd][Ss]?\.?|(?-i:[A-Z][A-Z0-9&.\-]{1,15}))\s*+$")
 _TRAILING_ED_PAREN = re.compile(r"\(\s*+eds?\.?\s*+\)$", re.IGNORECASE)
 _INITIAL_SPLIT = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
@@ -691,6 +691,54 @@ def _is_author_header_span(span: str) -> bool:
     return True
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _ends_with_family_paren(text: str, low: int, high: int, folded_family_cf: str) -> bool:
+    pos = high
+    while pos > low and text[pos - 1] in " \t\r\n,.;:":
+        pos -= 1
+    needed = len(folded_family_cf)
+    if pos - low < needed:
+        return False
+    start = pos - needed
+    if text[start:pos].casefold() != folded_family_cf:
+        return False
+    return start == 0 or not _is_word_char(text[start - 1])
+
+
+def _rightmost_header_barrier(segment: str) -> int:
+    """Return index past the rightmost token/char that cannot appear in an author header span."""
+    barrier = -1
+    for idx, ch in enumerate(segment):
+        if ch in "!?;:":
+            barrier = idx + 1
+    for tok_match in re.finditer(r"\S+", segment):
+        cleaned = tok_match.group(0).strip(".,'\"-&/")
+        if not cleaned:
+            continue
+        if cleaned.casefold() in _AUTHOR_HEADER_CONNECTORS or cleaned[0].isupper():
+            continue
+        barrier = max(barrier, tok_match.end())
+    return barrier
+
+
+def _strip_one_trailing_qualifier(text: str, low: int, high: int) -> int | None:
+    """Strip one trailing ``(ed.)`` / ``(eds)`` / ``(ACRONYM)`` before ``high`` in O(1)."""
+    pos = high
+    while pos > low and text[pos - 1] in " \t\r\n,.;:":
+        pos -= 1
+    if pos <= low or text[pos - 1] != ")":
+        return None
+    open_pos = text.rfind("(", low, pos - 1)
+    if open_pos < low:
+        return None
+    if _QUALIFIER_INNER.fullmatch(text[open_pos + 1 : pos - 1]) is None:
+        return None
+    return open_pos
+
+
 def author_year_present(body: str, family: str, year: str) -> bool:
     """True when the year is the first bracket after that family name."""
     if not family or not year:
@@ -699,30 +747,62 @@ def author_year_present(body: str, family: str, year: str) -> bool:
     folded_family = fold_name(family).strip()
     if not folded_family:
         return False
+
+    year_re = re.compile(rf"\(\s*+{re.escape(year)}\s*+[a-z]?\s*+\)", re.IGNORECASE)
     if folded_family.endswith(")"):
-        direct = (
-            rf"(?<!\w){re.escape(folded_family)}[\s,.;:]*"
-            rf"(?:{_AUTHOR_PAREN_QUALIFIER}[\s,.;:]*)*"
-            rf"\(\s*{re.escape(year)}\s*[a-z]?\s*\)"
-        )
-        return re.search(direct, folded_body, re.IGNORECASE) is not None
-    plain = rf"\b{re.escape(folded_family)}\b[^()\n]*\(\s*{re.escape(year)}\s*[a-z]?\s*\)"
-    if re.search(plain, folded_body, re.IGNORECASE) is not None:
-        return True
-    qual_year = re.compile(
-        rf"(?:{_AUTHOR_PAREN_QUALIFIER}[\s,.;:]*)+"
-        rf"\(\s*{re.escape(year)}\s*[a-z]?\s*\)",
-        re.IGNORECASE,
-    )
-    family_re = re.compile(rf"\b{re.escape(folded_family)}\b", re.IGNORECASE)
-    for match in qual_year.finditer(folded_body):
-        line_start = folded_body.rfind("\n", 0, match.start()) + 1
-        prefix = folded_body[line_start : match.start()]
-        paren_barrier = max(prefix.rfind("("), prefix.rfind(")"))
-        segment = prefix[paren_barrier + 1 :]
-        for fam_match in family_re.finditer(segment):
-            if _is_author_header_span(segment[fam_match.end() :]):
+        folded_family_cf = folded_family.casefold()
+        prev_end = 0
+        for match in year_re.finditer(folded_body):
+            cur_end = match.start()
+            if _ends_with_family_paren(folded_body, prev_end, cur_end, folded_family_cf):
                 return True
+            while cur_end > prev_end:
+                nxt = _strip_one_trailing_qualifier(folded_body, prev_end, cur_end)
+                if nxt is None:
+                    break
+                cur_end = nxt
+                if _ends_with_family_paren(folded_body, prev_end, cur_end, folded_family_cf):
+                    return True
+            prev_end = match.end()
+        return False
+
+    family_re = re.compile(rf"\b{re.escape(folded_family)}\b", re.IGNORECASE)
+    prev_end = 0
+    for match in year_re.finditer(folded_body):
+        year_start = match.start()
+        line_start = folded_body.rfind("\n", prev_end, year_start) + 1
+        if line_start < prev_end:
+            line_start = prev_end
+        line_prefix = folded_body[line_start:year_start]
+        paren_barrier = max(line_prefix.rfind("("), line_prefix.rfind(")"))
+        tail = line_prefix[paren_barrier + 1 :]
+        if family_re.search(tail) is not None:
+            return True
+
+        # Strip one or more trailing author qualifiers backwards in strictly linear time.
+        cur_end = year_start
+        stripped_any = False
+        while cur_end > prev_end:
+            nxt = _strip_one_trailing_qualifier(folded_body, prev_end, cur_end)
+            if nxt is None:
+                break
+            cur_end = nxt
+            stripped_any = True
+        if stripped_any:
+            q_line_start = folded_body.rfind("\n", prev_end, cur_end) + 1
+            if q_line_start < prev_end:
+                q_line_start = prev_end
+            q_prefix = folded_body[q_line_start:cur_end]
+            q_barrier = max(q_prefix.rfind("("), q_prefix.rfind(")"))
+            segment = q_prefix[q_barrier + 1 :]
+            if segment:
+                min_valid_end = _rightmost_header_barrier(segment)
+                for fam_match in family_re.finditer(segment):
+                    if fam_match.end() >= min_valid_end and _is_author_header_span(
+                        segment[fam_match.end() :]
+                    ):
+                        return True
+        prev_end = match.end()
     return False
 
 

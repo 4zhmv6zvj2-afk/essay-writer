@@ -19,15 +19,15 @@ def _normalize_key(name: str) -> str:
 
 
 def register_style(plugin: StylePlugin, *, replace: bool = False) -> None:
-    """Register a ``StylePlugin`` and its aliases in the global registry."""
+    """Register a ``StylePlugin`` and its aliases atomically in the global registry."""
     meta = plugin.metadata
     style_id = _normalize_key(meta.style_id)
     if not style_id:
         raise ValueError("Style metadata must define a non-empty style_id.")
     if style_id in _PLUGINS and not replace:
         raise ValueError(f"Style {meta.style_id!r} is already registered.")
-    _PLUGINS[style_id] = plugin
-    _ALIASES[style_id] = style_id
+
+    alias_keys: list[str] = [style_id]
     for alias in (*meta.aliases, meta.display_name):
         norm = _normalize_key(alias)
         if not norm:
@@ -35,7 +35,12 @@ def register_style(plugin: StylePlugin, *, replace: bool = False) -> None:
         existing = _ALIASES.get(norm)
         if existing is not None and existing != style_id and not replace:
             raise ValueError(f"Style alias {alias!r} is already registered to {existing!r}.")
-        _ALIASES[norm] = style_id
+        if norm not in alias_keys:
+            alias_keys.append(norm)
+
+    _PLUGINS[style_id] = plugin
+    for key in alias_keys:
+        _ALIASES[key] = style_id
 
 
 def resolve_style_alias(name: str) -> str | None:
@@ -59,5 +64,5 @@ def list_styles() -> tuple[StyleMetadata, ...]:
     return tuple(_PLUGINS[key].metadata for key in sorted(_PLUGINS))
 
 
-# Register built-in Stage 1 styles.
+# Register built-in styles.
 register_style(HarvardCtrPlugin())

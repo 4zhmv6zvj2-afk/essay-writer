@@ -45,8 +45,6 @@ def test_camp_cite_ast_imports_only_stdlib_and_self() -> None:
             if root == "essay_writer":
                 essay_writer_leaks.append(f"{rel}:{lineno} -> {root}")
             elif root != "camp_cite" and root not in STDLIB_MODULES:
-                if rel == "docx_io.py" and root in {"docx", "lxml"}:
-                    continue
                 third_party_leaks.append(f"{rel}:{lineno} -> {root}")
 
     assert essay_writer_leaks == [], f"camp_cite imports essay_writer: {essay_writer_leaks}"
@@ -70,7 +68,7 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     shutil.copytree(CAMP_CITE_DIR, solo_root / "camp_cite")
 
     script = (
-        "import importlib.abc, json, sys\n"
+        "import importlib.abc, json, pathlib, sys\n"
         "class _BlockEssayWriter(importlib.abc.MetaPathFinder):\n"
         "    def find_spec(self, fullname, path=None, target=None):\n"
         "        if fullname == 'essay_writer' or fullname.startswith('essay_writer.'):\n"
@@ -78,6 +76,8 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "        return None\n"
         "sys.meta_path.insert(0, _BlockEssayWriter())\n"
         "import camp_cite\n"
+        f"solo_root_path = pathlib.Path({str(solo_root.resolve())!r})\n"
+        "assert pathlib.Path(camp_cite.__file__).resolve().is_relative_to(solo_root_path), camp_cite.__file__\n"
         "from camp_cite.model import (\n"
         "    CitationCluster, CitationItem, Contributor, Locator, PartialDate, SourceCard,\n"
         ")\n"

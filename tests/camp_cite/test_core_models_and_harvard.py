@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -38,6 +39,7 @@ from camp_cite.model import (
 )
 from camp_cite.names import (
     AUTHOR_PARTICLES,
+    author_year_present,
     family_name,
     fold_name,
     fold_sort_text,
@@ -280,6 +282,42 @@ def test_registry_default_and_aliases() -> None:
 
     with pytest.raises(ValueError):
         register_style(HarvardCtrPlugin())
+
+    # Atomic registration: alias conflict must leave registry completely unchanged
+    before_styles = list_styles()
+
+    class _ConflictingStyle(HarvardCtrPlugin):
+        @property
+        def metadata(self):
+            from camp_cite.model import StyleMetadata
+
+            return StyleMetadata(
+                style_id="conflicting_temp_style",
+                display_name="Conflicting Temp Style",
+                family="author_date",
+                aliases=("temp_unique_alias", "harvard"),
+            )
+
+    with pytest.raises(ValueError, match="already registered"):
+        register_style(_ConflictingStyle())
+
+    assert list_styles() == before_styles
+    assert resolve_style_alias("conflicting_temp_style") is None
+    assert resolve_style_alias("temp_unique_alias") is None
+    with pytest.raises(KeyError):
+        get_style("conflicting_temp_style")
+
+
+def test_author_year_present_is_linear_on_adversarial_qualifiers() -> None:
+    payload_no_year = "(" + "(ed.)" * 8000 + ")"
+    started = time.perf_counter()
+    assert author_year_present(payload_no_year, "Smith", "2020") is False
+    assert time.perf_counter() - started < 0.1
+
+    payload_with_year = "Smith " + "(ed.) " * 8000 + "(2020)"
+    started = time.perf_counter()
+    assert author_year_present(payload_with_year, "Smith", "2020") is True
+    assert time.perf_counter() - started < 0.1
 
 
 def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:

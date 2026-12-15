@@ -215,10 +215,13 @@ class _FakeNotePlugin(BaseStylePlugin):
         loc = format_locator(item.locator) if item.locator is not None else ""
         loc_suffix = f", {loc}" if loc else ""
         if state["is_ibid"]:
-            note_runs: tuple[TextRun, ...] = (
-                TextRun("Ibid.", italic=True),
-                TextRun(f"{loc_suffix}."),
-            )
+            if loc_suffix:
+                note_runs: tuple[TextRun, ...] = (
+                    TextRun("Ibid.", italic=True),
+                    TextRun(f"{loc_suffix}."),
+                )
+            else:
+                note_runs = (TextRun("Ibid.", italic=True),)
         elif state["is_subsequent"]:
             lead = card.authors[0].family if card.authors else "Anon"
             short = card.short_title or card.title
@@ -376,8 +379,8 @@ def test_fake_note_plugin_exercises_footnote_first_subsequent_and_ibid() -> None
 
     r2 = plugin.render_cluster(c2, plan)
     assert r2.inline_runs == (TextRun("2", superscript=True),)
-    assert r2.note_text == "Ibid.." or r2.note_text == "Ibid."
-    assert r2.note_runs[0] == TextRun("Ibid.", italic=True)
+    assert r2.note_text == "Ibid."
+    assert r2.note_runs == (TextRun("Ibid.", italic=True),)
 
     r3 = plugin.render_cluster(c3, plan)
     assert r3.inline_runs == (TextRun("3", superscript=True),)

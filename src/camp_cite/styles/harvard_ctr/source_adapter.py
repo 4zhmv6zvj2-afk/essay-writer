@@ -135,7 +135,11 @@ def _partial_date_accessed(date: PartialDate | None) -> str:
 def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
     """Project a ``SourceCard`` into a Harvard CTR formatting mapping."""
     out: dict[str, Any] = {"source_id": card.source_id}
-    if card.authors:
+    legacy_author = card.extra.get("legacy_author")
+    if legacy_author is not None:
+        if legacy_author:
+            out["author"] = legacy_author
+    elif card.authors:
         author_dicts = [
             entry for contrib in card.authors if (entry := _contributor_to_dict(contrib))
         ]
@@ -145,23 +149,43 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
             out["authors"] = author_dicts
             if len(card.authors) == 1 and card.authors[0].is_organisation:
                 out["organisation"] = True
-    if card.editors:
+    if card.extra.get("legacy_organisation") == "true":
+        out["organisation"] = True
+
+    legacy_editor = card.extra.get("legacy_editor")
+    if legacy_editor is not None:
+        if legacy_editor:
+            out["editor"] = legacy_editor
+    elif card.editors:
         editor_dicts = [
             entry for contrib in card.editors if (entry := _contributor_to_dict(contrib))
         ]
         if editor_dicts:
             out["editors"] = editor_dicts
-    if card.translators:
+
+    legacy_translator = card.extra.get("legacy_translator")
+    if legacy_translator is not None:
+        if legacy_translator:
+            out["translator"] = legacy_translator
+    elif card.translators:
         translator_dicts = [
             entry for contrib in card.translators if (entry := _contributor_to_dict(contrib))
         ]
         if translator_dicts:
             out["translators"] = translator_dicts
 
+    legacy_year = card.extra.get("legacy_year")
+    legacy_pub_date = card.extra.get("legacy_published_date")
     year_str, pub_date = _partial_date_year_and_published(card.published_date)
-    if year_str:
+    if legacy_year is not None:
+        if legacy_year:
+            out["year"] = legacy_year
+    elif year_str:
         out["year"] = year_str
-    if pub_date:
+    if legacy_pub_date is not None:
+        if legacy_pub_date:
+            out["published_date"] = legacy_pub_date
+    elif pub_date:
         out["published_date"] = pub_date
     accessed = _partial_date_accessed(card.accessed_date)
     if accessed:
@@ -199,13 +223,16 @@ def source_card_to_mapping(card: SourceCard) -> dict[str, Any]:
         out["genre"] = card.genre.strip()
     if card.report_number.strip():
         out["number"] = card.report_number.strip()
+    legacy_locator = card.extra.get("legacy_locator")
+    if legacy_locator:
+        out["locator"] = legacy_locator
 
     raw_type = card.raw_source_type.strip()
     mapped_type = _CARD_TYPE_TO_CSL.get(str(card.source_type), "")
-    if mapped_type:
-        out["type"] = mapped_type
-    elif raw_type:
+    if raw_type:
         out["type"] = raw_type
+    elif mapped_type:
+        out["type"] = mapped_type
     return out
 
 
@@ -319,17 +346,24 @@ def _contributor_from_string(text: str, *, is_org: bool, role: str) -> Contribut
     return Contributor(family=text, literal=text, is_mononym=(len(text.split()) == 1), role=role)
 
 
-def mapping_to_source_card(source: Mapping[str, Any]) -> SourceCard:
+def mapping_to_source_card(
+    source: Mapping[str, Any],
+    *,
+    source_id: str | None = None,
+) -> SourceCard:
     """Convert a legacy Harvard source mapping dict into a ``SourceCard``."""
-    sid = ""
-    for key in ("source_id", "id", "short_id"):
-        ident = clean_text(source.get(key))
-        if ident:
-            sid = ident
-            break
+    sid = source_id or ""
+    if not sid:
+        for key in ("source_id", "id", "short_id"):
+            ident = clean_text(source.get(key))
+            if ident:
+                sid = ident
+                break
     is_org = source.get("organisation") is True
+    raw_authors = source.get("authors")
+    has_structured_authors = isinstance(raw_authors, (list, tuple)) and bool(raw_authors)
     authors, has_et_al = _contributors_from_raw(
-        source.get("authors"),
+        raw_authors,
         source.get("author"),
         is_org=is_org,
         role="author",
@@ -350,6 +384,30 @@ def mapping_to_source_card(source: Mapping[str, Any]) -> SourceCard:
     source_type = _CSL_TO_CARD_TYPE.get(raw_type, SourceType.OTHER)
     accessed_raw = clean_str(source.get("accessed"))
     accessed_date = PartialDate(raw=accessed_raw) if accessed_raw else None
+
+    extra: dict[str, str] = {}
+    if not has_structured_authors and source.get("author") is not None:
+        extra["legacy_author"] = clean_str(source.get("author"))
+    if is_org:
+        extra["legacy_organisation"] = "true"
+    if not isinstance(source.get("editors"), (list, tuple)) and isinstance(
+        source.get("editor"), str
+    ):
+        extra["legacy_editor"] = clean_str(source.get("editor"))
+    if not isinstance(source.get("translators"), (list, tuple)) and isinstance(
+        source.get("translator"), str
+    ):
+        extra["legacy_translator"] = clean_str(source.get("translator"))
+    raw_year = clean_str(source.get("year"))
+    if raw_year:
+        extra["legacy_year"] = raw_year
+    raw_pub = clean_str(source.get("published_date")) or clean_str(source.get("date"))
+    if raw_pub:
+        extra["legacy_published_date"] = raw_pub
+    raw_locator = clean_str(source.get("locator"))
+    if raw_locator:
+        extra["legacy_locator"] = raw_locator
+
     return SourceCard(
         source_id=sid,
         source_type=source_type,
@@ -373,4 +431,5 @@ def mapping_to_source_card(source: Mapping[str, Any]) -> SourceCard:
         report_number=clean_str(source.get("number")),
         doi=clean_str(source.get("doi")),
         url=clean_str(source.get("url")),
+        extra=extra,
     )

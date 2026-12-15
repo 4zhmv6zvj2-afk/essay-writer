@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 from camp_cite.model import (
     BibliographyLayout,
@@ -103,12 +103,23 @@ __all__ = [
     "split_chapter_container",
     "structured_author_text",
     "style_reference_line",
+    "validate_citation_form",
     "volume_label",
     "with_year_letter",
     "year_sort_key",
 ]
 
 _YEAR_NUMBER = re.compile(r"(\d{4})")
+
+
+def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
+    """Validate and normalize a Harvard citation form."""
+    value = raw or "parenthetical"
+    if value == "parenthetical":
+        return "parenthetical"
+    if value == "narrative":
+        return "narrative"
+    raise ValueError("The citation form is not parenthetical or narrative.")
 
 
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
@@ -247,6 +258,45 @@ class HarvardCtrPlugin(BaseStylePlugin):
             cards=card_map,
             bibliography_order=tuple(sid for sid, _src in ordered_pairs),
             year_suffixes=letters,
+            extra={"mappings": mapping_by_id},
+        )
+
+    def plan_subset(
+        self,
+        plan: DocumentCitationPlan,
+        source_ids: Sequence[str],
+    ) -> DocumentCitationPlan:
+        """Build a bibliography sub-plan for ``source_ids`` preserving ``plan.year_suffixes``."""
+        cached_mappings = plan.extra.get("mappings")
+        mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
+        chosen_pairs: list[tuple[str, Mapping[str, Any]]] = []
+        seen: set[str] = set()
+        for sid in source_ids:
+            if not sid or sid in seen:
+                continue
+            card = plan.cards.get(sid)
+            if card is None:
+                raise ValueError(f"{sid} is not in the list.")
+            seen.add(sid)
+            mapping = mapping_by_id.get(sid)
+            chosen_pairs.append(
+                (sid, mapping if isinstance(mapping, Mapping) else source_card_to_mapping(card))
+            )
+        ordered_pairs = sorted(
+            chosen_pairs,
+            key=lambda pair: (
+                reference_sort_key(pair[1], self._style),
+                year_sort_key(_base_year(pair[1], self._style)),
+                fold_sort_text(clean_text(pair[1].get("title")) or ""),
+                pair[0],
+            ),
+        )
+        return DocumentCitationPlan(
+            style_id=plan.style_id,
+            cards=plan.cards,
+            bibliography_order=tuple(sid for sid, _src in ordered_pairs),
+            year_suffixes=plan.year_suffixes,
+            extra=plan.extra,
         )
 
     def render_cluster(
@@ -254,15 +304,21 @@ class HarvardCtrPlugin(BaseStylePlugin):
         cluster: CitationCluster,
         plan: DocumentCitationPlan,
     ) -> RenderedCitation:
+        form = validate_citation_form(cluster.form)
         if not cluster.items:
             return RenderedCitation(inline_runs=())
 
+        cached_mappings = plan.extra.get("mappings")
+        mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
         rendered_rows: list[tuple[int, str, str, str, str, str, str, str | None, str | None]] = []
         for idx, item in enumerate(cluster.items):
             card = plan.cards.get(item.source_id)
             if card is None:
                 raise ValueError(f"{item.source_id} is not in the list.")
-            mapping = source_card_to_mapping(card)
+            raw_mapping = mapping_by_id.get(item.source_id)
+            mapping = (
+                raw_mapping if isinstance(raw_mapping, Mapping) else source_card_to_mapping(card)
+            )
             c_name = cite_name(mapping, self._style)
             s_name = sort_name(mapping)
             year = with_year_letter(
@@ -327,7 +383,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
         if len(rendered_rows) == 1:
             _idx, name, _sname, year, loc, prefix, suffix, prim_author, prim_year = rendered_rows[0]
             if (
-                cluster.form == "narrative"
+                form == "narrative"
                 and not cluster.suppress_author
                 and not (prim_author and prim_year)
                 and name
@@ -378,12 +434,17 @@ class HarvardCtrPlugin(BaseStylePlugin):
         self,
         plan: DocumentCitationPlan,
     ) -> tuple[ReferenceEntry, ...]:
+        cached_mappings = plan.extra.get("mappings")
+        mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
         entries: list[ReferenceEntry] = []
         for sid in plan.bibliography_order:
             card = plan.cards.get(sid)
             if card is None:
                 continue
-            mapping = source_card_to_mapping(card)
+            raw_mapping = mapping_by_id.get(sid)
+            mapping = (
+                raw_mapping if isinstance(raw_mapping, Mapping) else source_card_to_mapping(card)
+            )
             year_display = with_year_letter(
                 _base_year(mapping, self._style),
                 plan.year_suffixes.get(sid, ""),
