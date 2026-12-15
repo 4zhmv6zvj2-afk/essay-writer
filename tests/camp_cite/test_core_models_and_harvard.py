@@ -12,6 +12,7 @@ from camp_cite.casing import format_title, to_sentence_case, to_title_case
 from camp_cite.identifiers import (
     canonical_doi,
     canonical_url,
+    is_doi_url,
     normalize_arxiv_id,
     normalize_isbn,
     normalize_issn,
@@ -144,8 +145,20 @@ def test_identifiers_normalization_and_validation() -> None:
     assert (
         canonical_doi("https://doi.org/10.1038/S41586-020-2649-2.") == "10.1038/s41586-020-2649-2"
     )
+    assert canonical_doi("http://dx.doi.org/10.1000/XYZ") == "10.1000/xyz"
+    assert canonical_doi("doi.org/10.1000/xyz") == "10.1000/xyz"
     assert canonical_doi("doi: 10.1000/abc?foo=1") == ""
     assert canonical_doi("10.1000/../evil") == ""
+    assert canonical_doi("https://evil.example/doi.org/10.1000/xyz") == ""
+    assert canonical_doi("https://doi.org.evil.example/10.1000/xyz") == ""
+    assert is_doi_url("https://doi.org/10.1000/xyz") is True
+    assert is_doi_url("http://dx.doi.org/10.1000/xyz") is True
+    assert is_doi_url("doi.org/10.1000/xyz") is True
+    assert is_doi_url("https://evil.example/doi.org/10.1000/xyz") is False
+    assert is_doi_url("https://doi.org.evil.example/10.1000/xyz") is False
+    assert is_doi_url("https://doi.org@example.invalid/10.1000/xyz") is False
+    assert is_doi_url("evil.example/doi.org/10.1000/xyz") is False
+    assert is_doi_url("https://doi.org/") is False
 
     assert canonical_url("https://Example.COM:443/path/page.") == "https://example.com/path/page"
     assert canonical_url("http://example.org:80/a") == "http://example.org/a"

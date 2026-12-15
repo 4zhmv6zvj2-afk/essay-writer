@@ -18,7 +18,7 @@ from camp_cite.docx_io import (
     read_docx,
     write_references_docx,
 )
-from camp_cite.identifiers import canonical_doi, canonical_url
+from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
 from camp_cite.model import (
     BibliographyLayout,
     CheckCoverage,
@@ -393,16 +393,9 @@ def _parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
 
 
 def _looks_like_doi_string(raw: str) -> bool:
-    low = raw.strip().casefold()
-    return (
-        low.startswith("10.")
-        or low.startswith("doi:")
-        or low.startswith("https://doi.org/")
-        or low.startswith("http://doi.org/")
-        or low.startswith("https://dx.doi.org/")
-        or low.startswith("http://dx.doi.org/")
-        or low.startswith("doi.org/")
-    )
+    text = raw.strip()
+    low = text.casefold()
+    return low.startswith(("10.", "doi:")) or is_doi_url(text)
 
 
 def _tag_user_provenance(card: SourceCard) -> SourceCard:

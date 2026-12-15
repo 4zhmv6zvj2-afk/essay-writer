@@ -829,3 +829,29 @@ def test_generate_retracted_warning_and_harvard_webpage_accessed_checklist() -> 
     checklist_joined = "\n".join(res.before_you_submit).casefold()
     assert "retract" in checklist_joined
     assert "accessed" in checklist_joined
+
+
+def test_generate_rejects_spoofed_doi_substring_url_as_non_doi() -> None:
+    from camp_cite.engine import _card_from_input, _looks_like_doi_string
+
+    spoofed = "https://evil.example/doi.org/10.1000/xyz"
+    assert _looks_like_doi_string(spoofed) is False
+    assert _looks_like_doi_string("https://doi.org.evil.example/10.1000/xyz") is False
+    assert _looks_like_doi_string("https://doi.org@example.invalid/10.1000/xyz") is False
+    assert _looks_like_doi_string("evil.example/doi.org/10.1000/xyz") is False
+
+    assert _looks_like_doi_string("https://doi.org/10.1000/resolved") is True
+    assert _looks_like_doi_string("http://dx.doi.org/10.1000/resolved") is True
+    assert _looks_like_doi_string("doi.org/10.1000/resolved") is True
+
+    card, _ = _card_from_input(spoofed, 0)
+    assert card.source_type == SourceType.WEBPAGE
+    assert card.doi == ""
+    assert card.url == spoofed
+
+    resolver = _FakeResolver()
+    res = generate(
+        (spoofed, "https://doi.org/10.1000/resolved"), style_id="apa7", resolver=resolver
+    )
+    assert resolver.doi_calls == ["10.1000/resolved"]
+    assert any(spoofed in entry.text for entry in res.entries)
