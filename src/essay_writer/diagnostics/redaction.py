@@ -349,7 +349,17 @@ def _replace_stored_secrets(text: str, secrets: list[str] | None = None) -> str:
         return text
     ordered = sorted(candidates, key=len, reverse=True)
     pattern = re.compile("|".join(re.escape(needle) for needle in ordered))
-    return pattern.sub(REDACTED, text)
+    spans = [(match.start(), match.end()) for match in pattern.finditer(text)]
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(REDACTED)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def scrub_secrets(text: str, secrets: list[str] | None = None) -> str:
