@@ -833,6 +833,10 @@ def _citation_field_visible_edited(
         for part in parts:
             tail = _CITE_ITEM_TAIL_RE.search(part)
             if tail is None:
+                bare = _BARE_YEAR_PAGE_RE.fullmatch(part)
+                if bare is not None and expected_years:
+                    if _normalize_year_key(bare.group("year")) not in expected_years:
+                        return True
                 continue
             author_part = part[: tail.start()].strip()
             year_part = tail.group("year").strip()

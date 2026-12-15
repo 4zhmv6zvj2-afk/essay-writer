@@ -18,6 +18,9 @@ from essay_writer.brief.assignment_gate import (
 )
 from essay_writer.brief.cover_spec import (
     blocked_identity_keys_from_record,
+    cover_field_rows_from_resolved,
+    print_cover_row,
+    resolve_cover_spec_from_record,
     title_page_spec,
 )
 from essay_writer.brief.diary import entry_count, named_entries
@@ -39,6 +42,7 @@ from essay_writer.word.writing_sheet import (
     GUIDE_START_MARKER,
     extract_writing_sheet,
 )
+from essay_writer.workspace.sequence_handoff import essay_handoff
 
 
 def _sha256(text: str) -> str:
@@ -317,3 +321,174 @@ def test_anonymous_marking_diary_and_uk_percent_mark_scheme_fixes() -> None:
     assert _format_of(md_brief) == "essay"
     assert "First Class" in _scheme_in_brief(md_brief)
     assert "First Class" not in _brief_without_scheme(md_brief)
+
+
+def test_narrative_citation_with_page_survives_word_roundtrip_without_duplicating_author(
+    tmp_path: Path,
+) -> None:
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                "S3",
+                "Commuter Transit Shift",
+                ("Abulibdeh, A.",),
+                "2017",
+                printed_pages=("222", "225"),
+            ),
+            EvidenceRecord(
+                "S4",
+                "Commuter Transit Follow-up",
+                ("Abulibdeh, A.",),
+                "2019",
+                printed_pages=("14",),
+            ),
+        )
+    )
+    contract = AssignmentContract(
+        brief_sha256=_sha256("brief"),
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate commuter transport.",
+        word_band=WordBand(500, 3000, 1500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=(),
+        rubric_criteria=(),
+        gather_floor=2,
+    )
+    sources = [
+        {"id": "S3", "author": "Abulibdeh, A.", "year": "2017", "title": "Commuter Transit Shift"},
+        {
+            "id": "S4",
+            "author": "Abulibdeh, A.",
+            "year": "2019",
+            "title": "Commuter Transit Follow-up",
+        },
+    ]
+
+    # Render student-imported narrative citation markers (including possessive form).
+    rendered = render_word(
+        {
+            "title": "Transit Policy",
+            "sections": [
+                {
+                    "heading": "Analysis",
+                    "paragraphs": [
+                        "Abulibdeh [@S3, p. 222] argues that bus lanes shift ridership.",
+                        "Abulibdeh's [@S3, p. 222] findings match later work [@S4, p. 14].",
+                    ],
+                }
+            ],
+        },
+        sources,
+        {"title": "Transit Policy", "module_code": "POL301"},
+    )
+    docx_path = tmp_path / "narrative-roundtrip.docx"
+    docx_path.write_bytes(rendered)
+    doc = Document(str(docx_path))
+    all_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Abulibdeh (2017, p. 222) argues" in all_text
+    assert "Abulibdeh (Abulibdeh, 2017" not in all_text
+    assert "Abulibdeh's (2017, p. 222) findings" in all_text
+    assert "Abulibdeh's (Abulibdeh, 2017" not in all_text
+    assert "(Abulibdeh, 2019, p. 14)" in all_text
+
+    # Re-importing the rendered Word file preserves the clean markers; editing year is honoured.
+    for p in doc.paragraphs:
+        if "Abulibdeh (2017, p. 222) argues" in p.text:
+            for t_el in p._p.iter(qn("w:t")):
+                if t_el.text and "2017, p. 222" in t_el.text:
+                    t_el.text = "(2019, p. 14)"
+    doc.save(str(docx_path))
+
+    imported = import_edited_word_manuscript(
+        docx_path,
+        sequence_id="POL301-2",
+        contract=contract,
+        evidence=evidence,
+        parent_manuscript=None,
+    )
+    body = " ".join(u.text for p in imported.manuscript.sections[0].paragraphs for u in p)
+    anchors = [(a.source_id, a.page) for a in extract_citation_anchors(body)]
+    assert ("S4", "14") in anchors
+    assert ("S3", "222") in anchors
+
+
+def test_harvard_year_letters_handle_mixed_initials_and_et_al_collisions() -> None:
+    sources = [
+        {"id": "s1", "author": "Smith, J.", "year": "2022", "title": "Alpha policy"},
+        {"id": "s2", "author": "John Smith", "year": "2022", "title": "Beta policy"},
+        {
+            "id": "s3",
+            "author": "Jones, A.; Brown, B.; Clark, C.; Davis, D.",
+            "year": "2022",
+            "title": "First cohort study",
+        },
+        {
+            "id": "s4",
+            "author": "Jones, A.; Evans, E.; Foster, F.; Green, G.",
+            "year": "2022",
+            "title": "Second cohort study",
+        },
+        {"id": "s5", "author": "Smith, A.", "year": "2022", "title": "Different initial"},
+    ]
+    cat = HarvardCatalog.from_sources(sources)
+    assert cat.cite({"source_id": "s1"}) == "(Smith, 2022a)"
+    assert cat.cite({"source_id": "s2"}) == "(Smith, 2022b)"
+    assert cat.cite({"source_id": "s3"}) == "(Jones et al., 2022a)"
+    assert cat.cite({"source_id": "s4"}) == "(Jones et al., 2022b)"
+    # Distinct initial (Smith, A.) stays separate from Smith, J.
+    assert cat.cite({"source_id": "s5"}) == "(Smith, 2022)"
+
+
+def test_unfilled_programme_cover_ask_prints_blank_label_not_house_placeholders() -> None:
+    brief = (
+        "Module code: POL301\n"
+        "Cover page must include the title, programme, module code, and word count.\n"
+    )
+    spec = title_page_spec(brief)
+    assert spec["programme"] is True
+    record = {"title_page": spec, "module_code": "POL301"}
+    resolved = resolve_cover_spec_from_record(
+        "POL301-1",
+        record,
+        brief,
+        {"title": "Regional Governance"},
+        {"title": "Regional Governance", "word_count": {"counted": 2100}},
+    )
+    rows = cover_field_rows_from_resolved(
+        resolved,
+        {"title": "Regional Governance"},
+        {"title": "Regional Governance", "word_count": {"counted": 2100}},
+        essay=True,
+    )
+    printed = [print_cover_row(row) for row in rows]
+    joined = "\n".join(printed)
+    assert "Programme:" in printed
+    assert "Teaching partner" not in joined
+    assert "Awarding university" not in joined
+    assert "Undergraduate programme" not in joined
+    assert "PROG01" not in joined
+
+
+def test_sequence_handoff_export_refuses_whitespace_padded_upload_filenames(
+    workspace: Path,
+) -> None:
+    essay_id = "POL301-1"
+    seq_dir = workspace / "Essay-writer" / "POL301" / "versions" / "1"
+    (seq_dir / "tracking").mkdir(parents=True, exist_ok=True)
+    (seq_dir / "state.json").write_text(
+        '{"essay_id": "POL301-1", "sequence": 1, "sequence_id": "POL301-1"}\n',
+        encoding="utf-8",
+    )
+    (seq_dir / "tracking" / "stage.json").write_text(
+        '{"current": "5", "saved": ["1"]}\n',
+        encoding="utf-8",
+    )
+    uploads = workspace / "uploads" / "POL301"
+    uploads.mkdir(parents=True, exist_ok=True)
+    (uploads / " stray-leading-space.pdf").write_bytes(b"%PDF-1.4\n%fake\n")
+
+    preview = essay_handoff(action="export", step="preview", essay_id=essay_id)
+    assert preview["ok"] is False
+    assert preview["refused"] == "handoff"
+    assert "stray-leading-space.pdf" in preview["reason"]

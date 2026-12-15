@@ -57,6 +57,49 @@ if TYPE_CHECKING:
 
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
+_NARRATIVE_YEAR_START = re.compile(r"^(?:\d{4}[a-z]?|no\s+date|n\.d\.)(?:\b|$)", re.IGNORECASE)
+_POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
+
+
+def _strip_redundant_narrative_author(
+    span: MarkerSpan,
+    visible: str,
+    preceding_text: str,
+) -> str:
+    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``."""
+    if (
+        span.form != "parenthetical"
+        or not preceding_text
+        or not preceding_text[-1].isspace()
+        or not (visible.startswith("(") and visible.endswith(")"))
+        or any(item.primary_author for item in span.items)
+    ):
+        return visible
+    parts = [part.strip() for part in visible[1:-1].split(";")]
+    if not parts:
+        return visible
+    lead_author = ""
+    rests: list[str] = []
+    for part in parts:
+        author, sep, rest = part.partition(", ")
+        author = author.strip()
+        rest = rest.strip()
+        if not sep or not author or _NARRATIVE_YEAR_START.match(rest) is None:
+            return visible
+        if not lead_author:
+            lead_author = author
+        elif author.casefold() != lead_author.casefold():
+            return visible
+        rests.append(rest)
+    prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
+    if len(prefix) < len(lead_author):
+        return visible
+    if prefix[-len(lead_author) :].casefold() != lead_author.casefold():
+        return visible
+    boundary_pos = len(prefix) - len(lead_author)
+    if boundary_pos > 0 and prefix[boundary_pos - 1].isalnum():
+        return visible
+    return "(" + "; ".join(rests) + ")"
 
 
 def _clean_text(value: object) -> str:
@@ -237,7 +280,7 @@ class _PreparedRender:
             raise ValueError(self.render_error)
         return self
 
-    def render_span(self, span: MarkerSpan) -> _RenderedCitation:
+    def render_span(self, span: MarkerSpan, *, preceding_text: str = "") -> _RenderedCitation:
         items: list[tuple[str, str]] = []
         for item in span.items:
             if item.source_id in self.duplicate_keys:
@@ -253,7 +296,7 @@ class _PreparedRender:
             if not canon:
                 raise ValueError(f"{item.source_id}: missing source id.")
             items.append((canon, item.page))
-        visible = self.catalog.cite(span)
+        visible = _strip_redundant_narrative_author(span, self.catalog.cite(span), preceding_text)
         return _RenderedCitation(visible=visible, field_items=tuple(items))
 
     def listed_reference_ids(self) -> tuple[str, ...]:
@@ -345,7 +388,9 @@ def _render_surface_text(
                 for item in span.items
             ):
                 continue
-            replacement = catalog.cite(span)
+            replacement = _strip_redundant_narrative_author(
+                span, catalog.cite(span), text[: span.start]
+            )
         out = out[: span.start] + replacement + out[span.end :]
     return out
 
@@ -587,7 +632,7 @@ def _render_span_text(
         if span.start > cursor:
             font(para.add_run(text[cursor : span.start]), size, bold=bold)
         try:
-            citation = prepared.render_span(span)
+            citation = prepared.render_span(span, preceding_text=text[: span.start])
         except ValueError:
             if strict_markers:
                 raise
