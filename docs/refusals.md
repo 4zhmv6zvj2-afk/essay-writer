@@ -36,7 +36,7 @@ The where column is a file name. The test owns the codes.
 | files | kind must be upload, brief, or sequence | refuse | Ask for uploaded files, the assignment brief, or sequence files, then try again. | files.py |
 | files | sequence read needs a numbered sequence id, such as MOD1011AA-1 | refuse | Send a numbered essay ID such as MOD1011AA-1, then try again. | files.py |
 | files | read needs the file name inside this essay | refuse | The reason sentence names the next step. | files.py |
-| files | brief read only opens brief.md, brief.txt, or brief.docx | refuse | The reason sentence names the next step. | files.py |
+| files | brief read only opens brief.md, brief.txt, brief.docx, or brief.pdf | refuse | The reason sentence names the next step. | files.py |
 | files | that file is not in this essay | refuse | The reason sentence names the next step. | files.py |
 | cross-essay | (built at the tool) | refuse | Name a PDF file from this essay. | files.py |
 | invented | Do not invent a student folder path. | refuse | Name a folder you chose. I will not invent one. | files.py |

@@ -914,8 +914,8 @@ def essay_originals(
     if kind == "brief" and path.name.lower() not in BRIEF_NAMES:
         return refuse(
             "files",
-            "brief read only opens brief.md, brief.txt, or brief.docx",
-            next="Ask for brief.md, brief.txt, or brief.docx.",
+            "brief read only opens brief.md, brief.txt, brief.docx, or brief.pdf",
+            next="Ask for brief.md, brief.txt, brief.docx, or brief.pdf.",
         )
     if not path.is_file():
         return refuse(

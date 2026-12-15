@@ -15,9 +15,14 @@ _OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(
     "essay_writer_opening_ask", default=None
 )
 
+_BRIEF_READ_ORDER = ("brief.md", "brief.txt", "brief.docx", "brief.pdf")
+
 _TABLE_HEADING = re.compile(
-    r"(?i)^#{0,3}\s*(?:marking criteria(?:\s*/\s*feedback form)?|"
-    r"assessment criteria|grade descriptors|marking table|feedback form)\b"
+    r"(?i)^#{0,3}\s*+"
+    r"(?:[^.;!?\n–—\-:|]{1,64}[–—\-:|]\s*+)?"
+    r"(?:(?:generic|undergraduate|postgraduate|module)\s++)?"
+    r"(?:marking\s++criteria(?:\s*+/\s*+feedback\s++form)?|"
+    r"assessment\s++criteria|grade\s++descriptors|marking\s++table|feedback\s++form)\b"
 )
 _KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?|rubric)\b")
 _FORM_FIELD = re.compile(
@@ -25,21 +30,28 @@ _FORM_FIELD = re.compile(
     r"areas for improvement|marker(?:'s|s)? comments)\b"
 )
 _HAS_BAND = re.compile(
-    r"(?i)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3}|"
-    r"\b(?:high distinction|distinction|merit|credit)\b)"
+    r"(?im)(?:\d{1,3}\s*+\+|\d{1,3}\s*+[-–]\s*+\d{1,3}|"
+    r"\b(?:high\s++distinction|distinction|merit|credit|"
+    r"first\s++class|1st(?:\s++class)?|upper\s++second|lower\s++second|2:1|2:2|3rd(?:\s++class)?|"
+    r"(?:upper|middle|mid|lower)\s++(?:100|[1-9]?\d))\b|"
+    r"(?:\||(?<![ \t])(?:[ \t]*+\t| {2,}+))[ \t]*+(?:first|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])|"
+    r"^[ \t]*+(?:first|pass|fail)\b(?=[ \t]*+$|[ \t]*+[:|(–—\-/]| {2,}|\t|[ \t]++\d))"
 )
 _RUBRIC_LEAD = re.compile(
     r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
-    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect)\b"
+    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect|"
+    r"classification|category|grade|band)\b"
 )
 _BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
 _NAMED_BAND_TOKEN = re.compile(
-    r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|pass|fail)\b"
+    r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|"
+    r"pass|fail|(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b"
 )
 _TABULAR_SEP = re.compile(r"\||\t| {2,}")
 _RUBRIC_STOP_LABEL = re.compile(
-    r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
-    r"question|assignment\s+task|task|assignment\s+ask|ask)\s*:?\s*$"
+    r"(?i)^#{0,3}\s*+(?:assignment\s++question|essay\s++question|report\s++question|"
+    r"question|assessment\s++task|assignment\s++task|task\s++description|task|prompt|"
+    r"assignment\s++ask|ask)\s*+(?::\s*+)?$"
 )
 PERCENT_RE = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 
@@ -74,9 +86,9 @@ def keep_opening(essay_id: str, opening: Any) -> None:
 
 
 def brief_path(essay_id: str) -> Path | None:
-    """First non-empty brief file (``brief.md``, ``brief.txt``, ``brief.docx``) on disk."""
+    """First non-empty brief file (``brief.md``, ``brief.txt``, ``brief.docx``, ``brief.pdf``) on disk."""
     folder = essay_dir(essay_id)
-    for name in ("brief.md", "brief.txt", "brief.docx"):
+    for name in _BRIEF_READ_ORDER:
         if name not in BRIEF_NAMES:
             continue
         path = folder / name
@@ -109,7 +121,7 @@ def _read_module_brief(essay_id: str) -> str:
     if not folder.is_dir():
         return ""
     chunks: list[str] = []
-    for name in ("brief.md", "brief.txt", "brief.docx"):
+    for name in _BRIEF_READ_ORDER:
         if name not in BRIEF_NAMES:
             continue
         path = folder / name
