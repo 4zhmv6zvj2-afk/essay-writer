@@ -33,7 +33,7 @@ The separate pass-or-fail verification gate run on the isolated reviewer seat th
 _Avoid_: Quality check, EQR audit, peer review
 
 **Reviewer Seat**:
-The physically isolated read-only MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) authorized to inspect saved drafts and record an independent review verdict; the 6-tool writer server (`essay-writer`) always refuses `essay_review`.
+The isolated MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) with read-only manuscript inspection and verdict-only writes, authorized to inspect saved drafts and record an independent review verdict; the 6-tool writer server (`essay-writer`) always refuses `essay_review`.
 _Avoid_: Reviewer mode, grader role, reviewer persona
 
 **Mac Deliverable Handoff**:

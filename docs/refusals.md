@@ -31,7 +31,6 @@ The where column is a file name. The test owns the codes.
 | search | Name the search query. An empty query does not invent papers. | refuse | The reason sentence names the next step. | search.py |
 | search | (built at the tool) | refuse | The reason sentence names the next step. | search.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | downloads.py |
-| annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | downloads.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | files.py |
 | files | action must be list, read, or page_image | refuse | Send action as list, read, or page_image. | files.py |
 | files | kind must be upload, brief, or sequence | refuse | Ask for uploaded files, the assignment brief, or sequence files, then try again. | files.py |

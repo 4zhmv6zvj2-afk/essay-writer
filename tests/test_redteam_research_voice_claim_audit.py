@@ -142,7 +142,7 @@ def test_classify_download_accepts_pdf_about_paywalls_and_read_gap_pdf_stays_ret
         }
     )
     save_download_state(seq, state)
-    leftovers = leftover_addresses(seq, vnext_sequence=True)
+    leftovers = leftover_addresses(seq)
     assert any(row.get("url") == "https://repo.example.org/cut.pdf" for row in leftovers)
 
 
@@ -212,7 +212,7 @@ def test_retracted_sources_excluded_from_writer_lines_and_leftover_addresses(
         + "\n",
         encoding="utf-8",
     )
-    leftovers = leftover_addresses(seq, vnext_sequence=True)
+    leftovers = leftover_addresses(seq)
     urls = {row.get("url") for row in leftovers}
     assert "https://repo.example.org/unpaywall-retracted.pdf" not in urls
     assert "https://repo.example.org/unpaywall-good.pdf" in urls
