@@ -24,6 +24,7 @@ from essay_writer.citations.harvard._authors import (
     line_covers_cite,
     line_names_surname,
     normalize_author,
+    reference_sort_key,
     sort_name,
 )
 from essay_writer.citations.harvard._format import (
@@ -44,7 +45,7 @@ from essay_writer.citations.harvard._verify import (
     verify_references,
 )
 from essay_writer.citations.writer_markers import marker_ids
-from essay_writer.research.sources import family_name, short_form
+from essay_writer.research.sources import family_name, fold_sort_text, short_form
 
 __all__ = [
     "HANDBOOK_NAME",
@@ -69,6 +70,13 @@ __all__ = [
 
 Form = Literal["parenthetical", "narrative"]
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
+_NON_PAGE_LOCATOR = re.compile(
+    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|figs?\.|figures?|secs?\.|sections?|"
+    r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|vols?\.|volumes?|"
+    r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
+    r"fns?\.|n\.)\s+\S",
+    re.IGNORECASE,
+)
 _YEAR_NUMBER = re.compile(r"(\d{4})")
 
 
@@ -162,7 +170,7 @@ def _compute_letters(
     for ident, source in sources:
         if not ident:
             continue
-        title = (clean_text(source.get("title")) or "").casefold()
+        title = fold_sort_text(clean_text(source.get("title")) or "")
         key = (author_identity_key(source), _base_year(source, style))
         groups.setdefault(key, []).append((title, ident))
     letters: dict[str, str] = {}
@@ -235,6 +243,8 @@ def _page_bit(raw_page: object, style: Mapping[str, Any]) -> str:
     text = clean_text(raw_page) or ""
     if not text:
         return ""
+    if _NON_PAGE_LOCATOR.match(text):
+        return text
     page = _PAGE_LABEL.sub("", text)
     if not page:
         return ""
@@ -468,7 +478,7 @@ class HarvardCatalog:
             items.sort(
                 key=lambda item: (
                     _year_key(item.primary_year or item.year),
-                    (item.primary_author or item.sort_name).casefold(),
+                    fold_sort_text(item.primary_author or item.sort_name),
                     item.index,
                 )
             )
@@ -521,9 +531,9 @@ class HarvardCatalog:
         ordered = sorted(
             chosen,
             key=lambda pair: (
-                self._source_meta(pair[0], pair[1])[1].casefold(),
+                reference_sort_key(pair[1], self._style),
                 _year_key(_base_year(pair[1], self._style)),
-                (clean_text(pair[1].get("title")) or "").casefold(),
+                fold_sort_text(clean_text(pair[1].get("title")) or ""),
                 pair[0],
             ),
         )

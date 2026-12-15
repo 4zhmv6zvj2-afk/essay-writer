@@ -121,7 +121,7 @@ def test_harvard_normalizes_all_caps_personal_surnames_including_unicode_hyphens
         ),
         (
             "GARCIA-LOPEZ, A.; ÇELİK, A.",
-            "Garcia-Lopez, A.; Çelik, A.",
+            "Garcia-Lopez, A. and Çelik, A.",
             "(Garcia-Lopez and Çelik, 2024)",
         ),
     ]

@@ -19,6 +19,7 @@ from essay_writer.research.sources import (
 )
 from essay_writer.research.sources import (
     author_year_present,
+    fold_sort_text,
     is_all_caps_surname_word,
     is_generational_suffix,
     is_organisation_name,
@@ -27,7 +28,10 @@ from essay_writer.research.sources import (
     split_given_suffix,
     split_natural_person,
     split_natural_person_parts,
+    split_trailing_editor_paren,
+    strip_trailing_editor_paren,
     surname,
+    surname_start_index,
     title_caps_surname_word,
 )
 
@@ -39,24 +43,37 @@ __all__ = [
     "clean_str",
     "clean_text",
     "format_harvard_author",
+    "format_natural_initials_list",
     "given_initials",
+    "is_anonymous_periodical",
     "join_authors",
     "lead_surname",
     "line_covers_cite",
     "line_names_surname",
     "normalize_author",
     "parse_authors",
+    "reference_sort_key",
     "sort_name",
     "structured_author_text",
 ]
 
-_CONJUNCTION = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
-_CONJUNCTION_CAPTURE = re.compile(r"(\s+(?:and|&)\s+)", re.IGNORECASE)
+_PERIODICAL_TYPES = frozenset(
+    {
+        "article-journal",
+        "journal-article",
+        "article-newspaper",
+        "newspaper",
+        "article-magazine",
+        "magazine",
+    }
+)
+
+_CONJUNCTION = re.compile(r"(?<!\s)\s++(?:and|&)\s++", re.IGNORECASE)
+_CONJUNCTION_CAPTURE = re.compile(r"((?<!\s)\s++(?:and|&)\s++)", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _INITIAL_SEP = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
-_TOKEN_ET_AL = re.compile(r"\s+(?:et\.?\s+al\.?|and\s+others)\Z", re.IGNORECASE)
-_TRAILING_ED_PAREN = re.compile(r"(?:\s*\(\s*eds?\.?\s*\))+\s*$", re.IGNORECASE)
+_TOKEN_ET_AL = re.compile(r"(?<!\s)\s++(?:et\.?\s++al\.?|and\s++others)\Z", re.IGNORECASE)
 _TRAILING_AUTHOR_PAREN = re.compile(
     r"(?:\s*(?:\(\s*(?:[Ee][Dd][Ss]?\.?)\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
 )
@@ -134,6 +151,8 @@ def _parse_inverted_sequence(
             is_generational_suffix(fam)
             or is_organisation_name(fam)
             or is_organisation_name(raw_given)
+            or _is_loose_initial_part(fam)
+            or any(ch.isdigit() or ch in "()[]" for ch in fam)
         ):
             return None
         given_core, inline_suffix = split_given_suffix(raw_given)
@@ -142,7 +161,10 @@ def _parse_inverted_sequence(
         valid_given = _is_loose_initial_part(given_core) or (
             allow_given_words
             and all(_is_personal_given_token(tok) for tok in given_core.split())
-            and split_natural_person(fam) is None
+            and not (
+                split_natural_person(fam) is not None
+                and split_natural_person(given_core) is not None
+            )
         )
         if not valid_given:
             return None
@@ -248,6 +270,12 @@ def normalize_author(
     stripped = text.strip()
     if is_organisation_name(stripped):
         return text
+    stripped, ed_suffix = split_trailing_editor_paren(stripped)
+    if ed_suffix:
+        if not stripped:
+            return text
+        if is_organisation_name(stripped):
+            return f"{stripped}{ed_suffix}"
     suffix = ""
     et_al = _ET_AL.search(stripped)
     if et_al is not None:
@@ -257,6 +285,7 @@ def normalize_author(
         head = stripped
     if not head:
         return text
+    tail_suffix = suffix + ed_suffix
     if ";" in head:
         pieces: list[str] = []
         for raw_piece in head.split(";"):
@@ -268,7 +297,7 @@ def normalize_author(
             trail_ws = raw_piece[len(raw_piece.rstrip()) :]
             norm = normalize_author(inner, organisation=False)
             pieces.append(f"{lead_ws}{norm}{trail_ws}")
-        return ";".join(pieces) + suffix
+        return ";".join(pieces) + tail_suffix
     if _CONJUNCTION_CAPTURE.search(head):
         tokens = _CONJUNCTION_CAPTURE.split(head)
         rendered: list[str] = []
@@ -279,10 +308,10 @@ def normalize_author(
                 rendered.append(_normalize_inverted_chunk(token))
             else:
                 rendered.append(_normalize_natural_person(token))
-        return "".join(rendered) + suffix
+        return "".join(rendered) + tail_suffix
     if "," in head:
-        return _normalize_inverted_chunk(head) + suffix
-    return _normalize_natural_person(head) + suffix
+        return _normalize_inverted_chunk(head) + tail_suffix
+    return _normalize_natural_person(head) + tail_suffix
 
 
 def given_initials(given: str) -> str:
@@ -323,29 +352,43 @@ def join_authors(parts: Sequence[str], style: Mapping[str, Any] | None = None) -
 
 
 def format_harvard_author(author: str, *, organisation: bool = False) -> str:
-    """Format personal given-name-first authors as ``Family, Initials.`` while keeping organisations intact."""
+    """Format personal authors as ``Family, Initials.`` while keeping organisations intact."""
     if not isinstance(author, str) or not author.strip():
         return author
     cleaned = author.strip()
     if organisation:
         return cleaned
     normalized = normalize_author(cleaned, organisation=False)
-    if is_organisation_name(normalized) or ";" in normalized:
+    if is_organisation_name(normalized):
         return normalized
+    body, ed_suffix = split_trailing_editor_paren(normalized)
+    if ed_suffix:
+        if not body:
+            return normalized
+        if is_organisation_name(body):
+            return f"{body}{ed_suffix}"
     suffix = ""
-    et_al = _ET_AL.search(normalized)
+    et_al = _ET_AL.search(body)
     if et_al is not None:
-        head = normalized[: et_al.start()].strip()
+        head = body[: et_al.start()].strip()
         suffix = " et al."
     else:
-        head = normalized
+        head = body
+    tail_suffix = suffix + ed_suffix
     if not head or is_organisation_name(head):
-        return normalized
+        return f"{head}{tail_suffix}" if (head and tail_suffix) else normalized
+    if ";" in head:
+        semi_pieces = [piece.strip() for piece in head.split(";") if piece.strip()]
+        if not semi_pieces:
+            return normalized
+        formatted_pieces = [format_harvard_author(piece) for piece in semi_pieces]
+        return join_authors(formatted_pieces) + tail_suffix
     if "," in head:
+        raw_chunks = [c.strip().rstrip(",").strip() for c in _CONJUNCTION.split(head) if c.strip()]
+        all_chunks_have_comma = len(raw_chunks) >= 2 and all("," in c for c in raw_chunks)
         rendered_items: list[str] = []
         converted = False
-        for raw_chunk in _CONJUNCTION.split(head):
-            chunk_clean = raw_chunk.strip().rstrip(",").strip()
+        for chunk_clean in raw_chunks:
             if not chunk_clean:
                 continue
             if "," not in chunk_clean:
@@ -361,24 +404,17 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
                 if len(chunk_clean.split()) == 1:
                     rendered_items.append(chunk_clean)
                     continue
-                return f"{head}{suffix}" if suffix else normalized
+                return f"{head}{tail_suffix}" if tail_suffix else normalized
             subparts = [part.strip() for part in chunk_clean.split(",") if part.strip()]
-            inv = _parse_inverted_sequence(subparts, allow_given_words=(len(subparts) <= 3))
+            allow_words = (len(raw_chunks) == 1 and len(subparts) <= 3) or all_chunks_have_comma
+            inv = _parse_inverted_sequence(subparts, allow_given_words=allow_words)
             if inv is not None:
-                if any(gen_suffix for _fam, _giv, gen_suffix in inv):
-                    for fam, giv, gen_suffix in inv:
-                        rendered_items.append(_format_person_entry(fam, giv, gen_suffix))
-                    converted = True
-                    continue
-                if all(_is_loose_initial_part(giv) for _fam, giv, _suf in inv):
-                    for fam, giv, gen_suffix in inv:
-                        rendered_items.append(
-                            f"{normalize_surname_case(fam)}, {giv}"
-                            if not gen_suffix
-                            else _format_person_entry(fam, giv, gen_suffix)
-                        )
-                    continue
-                return f"{head}{suffix}" if suffix else normalized
+                for fam, giv, gen_suffix in inv:
+                    entry = _format_person_entry(fam, giv, gen_suffix)
+                    rendered_items.append(entry)
+                    if entry != f"{normalize_surname_case(fam)}, {giv}":
+                        converted = True
+                continue
             natural_splits = [split_natural_person_parts(part) for part in subparts]
             if len(subparts) >= 2 and all(item is not None for item in natural_splits):
                 for item in natural_splits:
@@ -387,10 +423,10 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
                         rendered_items.append(_format_person_entry(family, given, gen_suffix))
                 converted = True
                 continue
-            return f"{head}{suffix}" if suffix else normalized
+            return f"{head}{tail_suffix}" if tail_suffix else normalized
         if not rendered_items or not converted:
-            return f"{head}{suffix}" if suffix else normalized
-        return join_authors(rendered_items) + suffix
+            return f"{head}{tail_suffix}" if tail_suffix else normalized
+        return join_authors(rendered_items) + tail_suffix
 
     chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
     if not chunks:
@@ -410,10 +446,15 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
         if len(chunk.split()) == 1:
             rendered.append(chunk)
             continue
-        return f"{head}{suffix}" if suffix else normalized
+        return f"{head}{tail_suffix}" if tail_suffix else normalized
     if not converted:
-        return f"{head}{suffix}" if suffix else normalized
-    return join_authors(rendered) + suffix
+        return f"{head}{tail_suffix}" if tail_suffix else normalized
+    if any(
+        is_all_caps_surname_word(rendered[idx]) and _is_loose_initial_part(rendered[idx + 1])
+        for idx in range(len(rendered) - 1)
+    ):
+        return f"{head}{tail_suffix}" if tail_suffix else normalized
+    return join_authors(rendered) + tail_suffix
 
 
 def _record_text(record: Mapping[str, Any]) -> str:
@@ -479,14 +520,14 @@ def _initials_only(part: str) -> bool:
 
 
 def _natural_family(part: str) -> str:
-    kept = [word for word in part.split() if not _dotted_initial_token(word)]
+    raw_words = part.split()
+    had_leading_initials = bool(raw_words) and _dotted_initial_token(raw_words[0])
+    kept = [word for word in raw_words if not _dotted_initial_token(word)]
     while len(kept) > 1 and is_generational_suffix(kept[-1]):
         kept.pop()
     if not kept:
         return ""
-    start = len(kept) - 1
-    while start > 0 and is_surname_particle(kept[start - 1]):
-        start -= 1
+    start = surname_start_index(kept, has_leading_given=had_leading_initials)
     return " ".join(kept[start:])
 
 
@@ -585,7 +626,7 @@ def _comma_only(text: str) -> list[str]:
 def parse_authors(text: str) -> list[str]:
     """Extract ordered family names from a plain author string."""
     stripped = _ET_AL.sub("", text.strip()).strip()
-    stripped = _TRAILING_ED_PAREN.sub("", stripped).strip()
+    stripped = strip_trailing_editor_paren(stripped)
     if not stripped:
         return []
     if ";" in stripped:
@@ -602,14 +643,29 @@ def parse_authors(text: str) -> list[str]:
 def _is_plain_organisation(author: str) -> bool:
     if not author or ";" in author:
         return False
-    if is_organisation_name(author):
+    cleaned = strip_trailing_editor_paren(author)
+    if not cleaned:
+        return False
+    if is_organisation_name(cleaned):
         return True
-    if "," in author:
+    if "," in cleaned:
         return False
-    if _CONJUNCTION.search(author) or _ET_AL.search(author):
+    if _CONJUNCTION.search(cleaned) or _ET_AL.search(cleaned):
         return False
-    words = author.split()
-    return len(words) >= 2 and not _initials_only(author) and split_natural_person(author) is None
+    words = cleaned.split()
+    return len(words) >= 2 and not _initials_only(cleaned) and split_natural_person(cleaned) is None
+
+
+def is_anonymous_periodical(source: Mapping[str, Any]) -> bool:
+    """True when a periodical article has no author and substitutes container-title."""
+    if _structured_families(source):
+        return False
+    if clean_text(source.get("author")):
+        return False
+    if not clean_text(source.get("container")):
+        return False
+    src_type = clean_str(source.get("type")).casefold()
+    return src_type in _PERIODICAL_TYPES
 
 
 def _structured_has_et_al(source: Mapping[str, Any]) -> bool:
@@ -654,6 +710,8 @@ def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
 
 def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     """In-text author label for one source."""
+    if is_anonymous_periodical(source):
+        return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
     raw_author = clean_text(source.get("author")) or ""
     if (
@@ -684,6 +742,8 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 
 def sort_name(source: Mapping[str, Any]) -> str:
     """Lead author or title sort key for alphabetical ordering."""
+    if is_anonymous_periodical(source):
+        return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
     raw_author = clean_text(source.get("author")) or ""
     if (
@@ -699,6 +759,180 @@ def sort_name(source: Mapping[str, Any]) -> str:
     if names:
         return names[0]
     return clean_text(source.get("title")) or ""
+
+
+def _demote_surname_particles(family: str) -> tuple[str, str]:
+    """Split leading lowercase particles for CSL ``demote-non-dropping-particle='sort-only'``."""
+    words = family.split()
+    if len(words) <= 1:
+        return (fold_sort_text(family), "")
+    idx = 0
+    while idx < len(words) - 1 and is_surname_particle(words[idx]):
+        idx += 1
+    if idx == 0:
+        return (fold_sort_text(family), "")
+    return (
+        fold_sort_text(" ".join(words[idx:])),
+        fold_sort_text(" ".join(words[:idx])),
+    )
+
+
+def _person_sort_tuple(text: str) -> tuple[str, str, str]:
+    cleaned = strip_trailing_editor_paren(text)
+    if not cleaned:
+        return ("", "", "")
+    if is_organisation_name(cleaned):
+        return (fold_sort_text(cleaned), "", "")
+    if "," in cleaned:
+        subparts = _comma_parts(cleaned)
+        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
+        if inv is not None and len(inv) == 1:
+            fam, giv, _suf = inv[0]
+            main, particle = _demote_surname_particles(normalize_surname_case(fam))
+            return (main, particle, fold_sort_text(given_initials(giv)))
+        family, given = (part.strip() for part in cleaned.split(",", 1))
+        if family and given:
+            given_core, _suf = split_given_suffix(given)
+            main, particle = _demote_surname_particles(normalize_surname_case(family))
+            return (main, particle, fold_sort_text(given_initials(given_core)))
+    split = split_natural_person_parts(cleaned)
+    if split is not None:
+        family, given, _suf = split
+        main, particle = _demote_surname_particles(normalize_surname_case(family))
+        return (main, particle, fold_sort_text(given_initials(given)))
+    main, particle = _demote_surname_particles(normalize_surname_case(cleaned))
+    return (main, particle, "")
+
+
+def reference_sort_key(
+    source: Mapping[str, Any],
+    style: Mapping[str, Any] | None = None,
+) -> tuple[tuple[str, str, str], int, tuple[tuple[str, str, str], ...]]:
+    """Structured A-Z sort key: folded diacritics, demoted particles, and full author-group order."""
+    del style
+    if is_anonymous_periodical(source):
+        container = clean_text(source.get("container")) or ""
+        return ((fold_sort_text(container), "", ""), 1, ())
+    records = source.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        tuples: list[tuple[str, str, str]] = []
+        has_et_al = False
+        for record in records:
+            if isinstance(record, str):
+                raw = record.strip()
+                if _ET_AL.search(raw) is not None:
+                    has_et_al = True
+                    raw = _ET_AL.sub("", raw).strip()
+                if raw:
+                    tuples.append(_person_sort_tuple(normalize_author(raw)))
+            elif isinstance(record, Mapping):
+                if record.get("et_al") is True:
+                    has_et_al = True
+                org = record.get("organisation")
+                if isinstance(org, str) and org.strip():
+                    tuples.append((fold_sort_text(org.strip()), "", ""))
+                else:
+                    family = clean_text(record.get("family")) or ""
+                    given = clean_text(record.get("given")) or ""
+                    if family:
+                        if given:
+                            given_core, _suf = split_given_suffix(given)
+                            main, particle = _demote_surname_particles(
+                                normalize_surname_case(family)
+                            )
+                            tuples.append(
+                                (main, particle, fold_sort_text(given_initials(given_core)))
+                            )
+                        else:
+                            main, particle = _demote_surname_particles(family)
+                            tuples.append((main, particle, ""))
+        if tuples:
+            count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
+            return (tuples[0], count, tuple(tuples[1:]))
+    raw_author = clean_text(source.get("author")) or ""
+    if raw_author:
+        is_org = source.get("organisation") is True
+        if is_org or _is_plain_organisation(raw_author):
+            return ((fold_sort_text(raw_author), "", ""), 1, ())
+        norm = normalize_author(raw_author, organisation=False)
+        norm = strip_trailing_editor_paren(norm)
+        has_et_al = _ET_AL.search(norm) is not None
+        head = _ET_AL.sub("", norm).strip() if has_et_al else norm
+        if head:
+            if is_organisation_name(head):
+                return ((fold_sort_text(head), "", ""), 4 if has_et_al else 1, ())
+            chunks = _split_identity_authors(head)
+            tuples = [_person_sort_tuple(chunk) for chunk in chunks if chunk.strip()]
+            if tuples:
+                count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
+                return (tuples[0], count, tuple(tuples[1:]))
+    title = clean_text(source.get("title")) or ""
+    return ((fold_sort_text(title), "", ""), 1, ())
+
+
+def _format_natural_initial_person(chunk: str) -> str:
+    cleaned = chunk.strip()
+    if not cleaned:
+        return ""
+    if is_organisation_name(cleaned):
+        return cleaned
+    if "," in cleaned:
+        subparts = _comma_parts(cleaned)
+        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
+        if inv is not None and len(inv) == 1:
+            fam, giv, gen_suffix = inv[0]
+            fam_norm = normalize_surname_case(fam)
+            inits = given_initials(giv)
+            base = f"{inits} {fam_norm}" if inits else fam_norm
+            return f"{base} {gen_suffix}" if gen_suffix else base
+    split = split_natural_person_parts(cleaned)
+    if split is not None:
+        family, given, gen_suffix = split
+        fam_norm = normalize_surname_case(family)
+        inits = given_initials(given)
+        base = f"{inits} {fam_norm}" if inits else fam_norm
+        return f"{base} {gen_suffix}" if gen_suffix else base
+    return cleaned
+
+
+def format_natural_initials_list(
+    raw: object,
+    style: Mapping[str, Any] | None = None,
+) -> tuple[str, int]:
+    """Format editor/translator names as ``Initial. Surname`` and return ``(text, count)``."""
+    if isinstance(raw, (list, tuple)):
+        parts: list[str] = []
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                parts.append(_format_natural_initial_person(normalize_author(item.strip())))
+            elif isinstance(item, Mapping):
+                org = item.get("organisation")
+                if isinstance(org, str) and org.strip():
+                    parts.append(org.strip())
+                    continue
+                family = clean_text(item.get("family")) or ""
+                given = clean_text(item.get("given")) or ""
+                suffix = clean_text(item.get("suffix")) or ""
+                if family and given:
+                    given_core, inline_suffix = split_given_suffix(given)
+                    eff_suffix = suffix or inline_suffix
+                    inits = given_initials(given_core)
+                    fam_norm = normalize_surname_case(family)
+                    base = f"{inits} {fam_norm}" if inits else fam_norm
+                    parts.append(f"{base} {eff_suffix}" if eff_suffix else base)
+                elif family:
+                    parts.append(family)
+        parts = [p for p in parts if p]
+        return (join_authors(parts, style), len(parts))
+    text = clean_text(raw)
+    if not text:
+        return ("", 0)
+    if is_organisation_name(text):
+        return (text, 1)
+    chunks = _split_identity_authors(normalize_author(text))
+    parts = [_format_natural_initial_person(chunk) for chunk in chunks if chunk.strip()]
+    parts = [p for p in parts if p]
+    return (join_authors(parts, style), len(parts))
 
 
 def _normalize_person_string(text: str) -> str:
@@ -833,6 +1067,7 @@ def _identity_author(source: Mapping[str, Any]) -> str:
         return ""
     is_org = source.get("organisation") is True
     author = normalize_author(author, organisation=is_org)
+    author = strip_trailing_editor_paren(author)
     has_et_al = _ET_AL.search(author) is not None
     head = _ET_AL.sub("", author).strip() if has_et_al else author
     if not head:
@@ -853,6 +1088,8 @@ def _identity_author(source: Mapping[str, Any]) -> str:
 
 def author_identity_key(source: Mapping[str, Any]) -> str:
     """Identity key grouping works by the same author for year-letter disambiguation."""
+    if is_anonymous_periodical(source):
+        return "periodical:" + (clean_text(source.get("container")) or "").casefold()
     organisation = _organisation_name(source)
     if organisation:
         return "org:" + organisation.casefold()
@@ -867,9 +1104,10 @@ def lead_surname(author: str) -> str:
     if not author:
         return ""
     cleaned = _ET_AL.sub("", author.strip()).strip()
-    stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
-    if stripped:
-        cleaned = stripped
+    if cleaned.endswith(")"):
+        stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
+        if stripped:
+            cleaned = stripped
     if not cleaned:
         return ""
     if "," in cleaned:

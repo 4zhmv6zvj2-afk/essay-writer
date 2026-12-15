@@ -15,13 +15,17 @@ from essay_writer.citations.harvard._authors import (
     structured_author_text,
 )
 from essay_writer.citations.harvard._format import (
+    ROMAN_PAGE_PATTERN,
     ReferenceDocument,
     ReferenceParagraph,
     article_label,
+    edition_label,
     issue_label,
+    needs_accessed_date,
     page_label,
     page_prefix,
     page_value_kind,
+    split_chapter_container,
     volume_label,
 )
 from essay_writer.citations.harvard._style import HANDBOOK_NAME
@@ -29,10 +33,13 @@ from essay_writer.citations.textutil import fold_name
 from essay_writer.research.sources import TOKEN_MIN, author_year_present, canonical_doi
 from essay_writer.runtime_data import handbook_text as packaged_handbook_text
 
+_ARABIC_PAGE_ITEM = r"(?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?)"
+_ROMAN_PAGE_ITEM = rf"(?:{ROMAN_PAGE_PATTERN}(?:\s*[-–—]\s*{ROMAN_PAGE_PATTERN})*(?![\w\-–—]))"
 _PP = re.compile(
-    r"\b(p{1,2})\.\s*"
-    r"((?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?)"
-    r"(?:\s*,\s*(?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?))*)"
+    rf"\b(p{{1,2}})\.(?:"
+    rf"\s*+({_ARABIC_PAGE_ITEM}(?:\s*,\s*{_ARABIC_PAGE_ITEM})*)"
+    rf"|\s++({_ROMAN_PAGE_ITEM}(?:\s*,\s*{_ROMAN_PAGE_ITEM})*)"
+    rf"|(?!m\.)({_ROMAN_PAGE_ITEM}(?:\s*,\s*{_ROMAN_PAGE_ITEM})*))"
 )
 _DOI = re.compile(r"(?:\bdoi:\s*|https?://(?:dx\.)?doi\.org/)(\S+)", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
@@ -94,6 +101,10 @@ def _dois_in(text: str) -> list[str]:
 
 def _norm_span(value: str) -> str:
     return re.sub(r"\s+", "", value).replace("–", "-").replace("—", "-")
+
+
+def _pp_span(match: re.Match[str]) -> str:
+    return _norm_span(match.group(2) or match.group(3) or match.group(4) or "")
 
 
 def _norm_url(value: str) -> str:
@@ -233,7 +244,22 @@ def _web_locator_misses(
     accessed = clean_str(source.get("accessed"))
     wanted_date = _norm_date(accessed).casefold()
     found_dates = [_norm_date(item) for item in _ACCESSED.findall(text)]
-    web = bool(url) and not container and not doi
+    vol = volume_label(source.get("volume"))
+    iss = issue_label(source.get("issue"))
+    art = article_label(source.get("article_number"))
+    if not art:
+        raw_pg = page_label(source.get("pages"))
+        if raw_pg and page_value_kind(raw_pg) == "article":
+            art = raw_pg
+    web = needs_accessed_date(
+        source,
+        container=container or None,
+        volume=vol,
+        issue=iss,
+        article_number=art,
+        doi=doi or None,
+        url=url or None,
+    )
     if wanted_date:
         lowered = [item.casefold() for item in found_dates]
         if wanted_date not in lowered:
@@ -315,11 +341,12 @@ def _source_misses(
     italic = "".join(run.text for run in paragraph.runs if run.italic)
     container = clean_str(source.get("container"))
     if container:
-        if container.casefold() not in italic.casefold():
+        _chap_prefix, italic_container = split_chapter_container(container)
+        if italic_container.casefold() not in italic.casefold():
             misses.append(
                 ComplianceMiss(
                     code="journal-italic",
-                    detail=f"Journal title {container} is not italic for {label}.",
+                    detail=f"Journal title {italic_container} is not italic for {label}.",
                 )
             )
         title = clean_str(source.get("title"))
@@ -327,7 +354,7 @@ def _source_misses(
             lowered = text.casefold()
             folded_title = title.casefold()
             title_at = lowered.find(folded_title)
-            container_at = lowered.find(container.casefold())
+            container_at = lowered.find(italic_container.casefold())
             if 0 <= title_at < container_at:
                 before = lowered[:title_at].rstrip()
                 after = lowered[title_at + len(folded_title) :].lstrip()
@@ -339,8 +366,9 @@ def _source_misses(
                         )
                     )
     page_hits = list(_PP.finditer(text))
-    printed_pages = [_norm_span(match.group(2)) for match in page_hits]
-    stored_pages = page_label(source.get("pages")) or ""
+    printed_pages = [_pp_span(match) for match in page_hits]
+    raw_stored_pages = page_label(source.get("pages")) or ""
+    stored_pages = raw_stored_pages
     if stored_pages and page_value_kind(stored_pages) == "article":
         stored_pages = ""
     pages = _norm_span(stored_pages)
@@ -362,9 +390,7 @@ def _source_misses(
                     detail=f"Reference for {label} prints pp. {extra}, which is not a gathered page.",
                 )
             )
-        shown_labels = [
-            match.group(1) + "." for match in page_hits if _norm_span(match.group(2)) == pages
-        ]
+        shown_labels = [match.group(1) + "." for match in page_hits if _pp_span(match) == pages]
         if expected not in shown_labels:
             shown = ", ".join(shown_labels) if shown_labels else "none"
             misses.append(
@@ -392,7 +418,7 @@ def _source_misses(
                     detail=f"Reference for {label} should show {slot}.",
                 )
             )
-    edition = clean_str(source.get("edition"))
+    edition = edition_label(source.get("edition")) or clean_str(source.get("edition"))
     ordinal = re.search(r"\b(\d+)(st|nd|rd|th)\b", edition, re.IGNORECASE)
     if ordinal:
         wanted = f"{ordinal.group(1)}{ordinal.group(2).lower()} edn"
@@ -404,6 +430,8 @@ def _source_misses(
                 )
             )
     article = article_label(source.get("article_number")) or ""
+    if not article and raw_stored_pages and page_value_kind(raw_stored_pages) == "article":
+        article = raw_stored_pages
     if article and container and not re.search(rf"\b{re.escape(article)}\b", text):
         misses.append(
             ComplianceMiss(
