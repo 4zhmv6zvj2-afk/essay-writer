@@ -82,6 +82,26 @@ _PLEASE = re.compile(
     r"please\s+cite(?:\s+this\s+article)?\s+as:\s*",
     re.IGNORECASE,
 )
+_TO_CITE_ARTICLE = re.compile(r"\bto\s+cite\s+this\s+article\s*:\s*", re.IGNORECASE)
+_COVER_BOILERPLATE_START = re.compile(
+    r"(?i)^(?:view\s+the\s+article\s+online|this\s+content\s+was\s+downloaded|"
+    r"content\s+from\s+this\s+work|downloaded\b|accessed\b|terms\b|https?://|doi\s*:)"
+)
+_PUBLISHER_COVER_STRONG_CUE = re.compile(
+    r"(?i)(?:"
+    r"\bto\s+cite\s+this\s+article\s*:|"
+    r"\byour\s+use\s+of\s+the\s+jstor\s+archive\b|"
+    r"\bjstor\s+is\s+a\s+not-for-profit\b|"
+    r"\bview\s+the\s+article\s+online\s+for\s+updates\s+and\s+enhancements\b|"
+    r"\bthis\s+content\s+was\s+downloaded\s+from\b|"
+    r"\bjstor\s+download\s+cover\b|"
+    r"\bstable\s+url\s*:\s*https?://(?:www\.)?jstor\.org/|"
+    r"\biopscience\.iop\.org\b"
+    r")"
+)
+_PUBLISHER_COVER_SOFT_CUE = re.compile(
+    r"(?i)(?:\bjstor\.org\b|\biopscience\b|\bcontent\s+from\s+this\s+work\s+may\s+be\s+used\b)"
+)
 _PLEASE_CITE = re.compile(
     r"please\s+cite(?:\s+this\s+article)?\s+as:\s*([^\n]+)",
     re.IGNORECASE,
@@ -1007,6 +1027,56 @@ def _please_surnames(body: str) -> set[str]:
     return {match.group(1).casefold()}
 
 
+def _is_publisher_cover_sheet(page_text: str) -> bool:
+    """True when a page is a publisher/repository download cover sheet (e.g. JSTOR, IOP)."""
+    if not isinstance(page_text, str) or not page_text.strip():
+        return False
+    has_body_section = any(
+        _BODY_SECTION_HEADING.match(ln.strip()) for ln in page_text.splitlines() if ln.strip()
+    )
+    if has_body_section:
+        return False
+    return (
+        _PUBLISHER_COVER_STRONG_CUE.search(page_text) is not None
+        or _PUBLISHER_COVER_SOFT_CUE.search(page_text) is not None
+    )
+
+
+def _to_cite_year(first_page: str) -> str | None:
+    """Publication year printed on a publisher 'To cite this article:' line."""
+    lines = [ln.strip() for ln in first_page.splitlines() if ln.strip()]
+    if not lines and first_page.strip():
+        lines = [first_page.strip()]
+    for index, line in enumerate(lines):
+        match = _TO_CITE_ARTICLE.search(line)
+        if match is None:
+            continue
+        rest = line[match.end() :].strip()
+        if (
+            index + 1 < len(lines)
+            and not _COVER_BOILERPLATE_START.match(lines[index + 1])
+            and not _BODY_SECTION_HEADING.match(lines[index + 1])
+        ):
+            rest = f"{rest} {lines[index + 1]}".strip()
+        rest = rest[:240]
+        cut = _DOWNLOAD.search(rest)
+        if cut:
+            rest = rest[: cut.start()]
+        paren = _year_in(rest)
+        if paren:
+            return paren
+        years = [
+            ym.group("year")
+            for ym in _STANDALONE_YEAR.finditer(rest)
+            if not _is_year_range(rest, ym.start("year"), ym.end("year"))
+            and not _NON_ARTICLE_TRAP.search(rest[max(0, ym.start("year") - 24) : ym.start("year")])
+        ]
+        unique = list(dict.fromkeys(years))
+        if len(unique) == 1:
+            return unique[0]
+    return None
+
+
 def publication_year(first_page: str) -> str | None:
     """Year on this file's own cite or copyright line.
 
@@ -1026,6 +1096,9 @@ def publication_year(first_page: str) -> str | None:
         if year:
             return year
         return _one_year(_header_cites(first_page), _please_surnames(body))
+    to_cite_year = _to_cite_year(first_page)
+    if to_cite_year:
+        return to_cite_year
     copyright_year = _copyright_year(first_page)
     if copyright_year:
         return copyright_year
@@ -1441,7 +1514,11 @@ _EDGE_EXPLICIT_PAGE_OF = re.compile(
     re.IGNORECASE,
 )
 _EDGE_INLINE_EXPLICIT_PAGE_OF = re.compile(
-    r"\bpage[ \t]++([1-9]\d{0,3})[ \t]++of[ \t]++([1-9]\d{0,3})\b",
+    r"\bpage[ \t]*+([1-9]\d{0,3})[ \t]*+of[ \t]*+([1-9]\d{0,3})(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_ALL_N_OF_M = re.compile(
+    r"(?<!\d)(?P<page>[1-9]\d{0,3})[ \t]++of[ \t]++(?P<total>[1-9]\d{0,3})(?!\d)",
     re.IGNORECASE,
 )
 _EDGE_INSTITUTIONAL_PAGE = re.compile(
@@ -1499,14 +1576,17 @@ _EDGE_PAGE_LABEL = re.compile(
     r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3}|[ivxlc]{1,9})(?:\s*[-–—])?$",
     re.IGNORECASE,
 )
+_EDGE_BRACKET_FOLIO = re.compile(r"^\[\s*+([1-9]\d{0,3})\s*+\]$")
 _EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)\S")
 _EDGE_TRAILING_DELIM = re.compile(
-    r"(?P<before>\S[^\n]{0,200}?)(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)(?P<num>[1-9]\d{0,3})$"
+    r"(?P<before>\S[^\n]{0,200}?)(?P<delim>\s{2,}+|\t|\s*+[|·•—–]\s*+)(?P<num>[1-9]\d{0,3})$"
 )
 _EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z](?:\.|[A-Za-z'’\-]+))")
 _EDGE_TRAILING_SPACE = re.compile(
     r"(?<![A-Za-z'’.\-])(?P<prev>[A-Za-z][A-Za-z'’.\-]{0,80})\s++(?P<num>[1-9]\d{0,3})$"
 )
+_TRAILING_DIGIT_PREV = re.compile(r"^(?:\d{1,4}|\(\d{4}\)|\d{1,4}\(\d{1,3}\))$")
+_TABLE_ROW_HEAD_STOP = frozenset({"table", "figure", "fig", "chart", "box", "exhibit"})
 _MONTH_WORDS = frozenset(
     {
         "january",
@@ -1714,10 +1794,16 @@ def _slash_prefix_allowed(prefix: str) -> bool:
     return not any(tok in _SLASH_CONTEXT_BLOCK for tok in recent)
 
 
-def _extract_inline_page_of(prefix: str, *, total_pages: int | None) -> str | None:
-    """Return N from an explicit 'Page N of M' cue inside a merged running-header prefix."""
+def _extract_inline_page_of(
+    prefix: str,
+    *,
+    total_pages: int | None,
+    page_idx: int | None = None,
+) -> str | None:
+    """Return N from an explicit 'Page N of M' cue inside a merged or squeezed edge header."""
     if total_pages is None or total_pages < 2:
         return None
+    hits: list[int] = []
     for match in _EDGE_INLINE_EXPLICIT_PAGE_OF.finditer(prefix):
         page_num = int(match.group(1))
         total_num = int(match.group(2))
@@ -1728,8 +1814,66 @@ def _extract_inline_page_of(prefix: str, *, total_pages: int | None) -> str | No
             prev_tok = before.split()[-1].rstrip(",.;:")
             if prev_tok and prev_tok[0].islower() and prev_tok.casefold() != "al":
                 continue
-        return str(page_num)
-    return None
+        hits.append(page_num)
+    if not hits:
+        return None
+    if page_idx is not None and (page_idx + 1) in hits:
+        return str(page_idx + 1)
+    return str(hits[0])
+
+
+def _extract_multi_page_of(
+    line: str,
+    *,
+    total_pages: int | None,
+    page_idx: int | None = None,
+) -> str | None:
+    """When an edge line has multiple 'N of M' spans, prefer the one with M == total_pages."""
+    if total_pages is None or total_pages < 2:
+        return None
+    matches = list(_ALL_N_OF_M.finditer(line))
+    if len(matches) < 2:
+        return None
+    exact_hits: list[int] = []
+    for match in matches:
+        page_num = int(match.group("page"))
+        total_num = int(match.group("total"))
+        if total_num != total_pages or not (1 <= page_num <= total_num):
+            continue
+        before = line[: match.start()]
+        before_stripped = before.rstrip()
+        is_explicit_page = False
+        if before_stripped:
+            prev_tok_raw = before_stripped.split()[-1]
+            prev = prev_tok_raw.rstrip(",.;:)")
+            prev_clean = prev.casefold()
+            if prev_clean == "page":
+                is_explicit_page = True
+                before_page = before_stripped[: len(before_stripped) - len(prev_tok_raw)].rstrip()
+                if prev_tok_raw[0] == "p" and before_page:
+                    prior = before_page.split()[-1].rstrip(",.;:")
+                    if prior and prior[0].islower() and prior.casefold() != "al":
+                        continue
+            elif not (
+                before.endswith(("  ", "\t"))
+                or before_stripped[-1] in "|·•—–-"
+                or (
+                    prev
+                    and prev_clean not in _NON_FOLIO_BEFORE
+                    and not prev_clean.endswith(("©", "(c)"))
+                    and (prev[-1].isdigit() or prev[0].isupper() or prev_clean == "al")
+                )
+            ):
+                continue
+        after = line[match.end() :].lstrip()
+        if after and after[0].islower() and not is_explicit_page:
+            continue
+        exact_hits.append(page_num)
+    if not exact_hits:
+        return None
+    if page_idx is not None and (page_idx + 1) in exact_hits:
+        return str(page_idx + 1)
+    return str(exact_hits[0])
 
 
 def _extract_institutional_page_header(line: str) -> tuple[str, bool] | None:
@@ -1814,9 +1958,18 @@ def _extract_page_of(
         return _valid_page_of(explicit_standalone.group(1), explicit_standalone.group(2))
     if len(line) > _MAX_EDGE_LINE_CHARS:
         if is_edge:
-            return _extract_inline_page_of(
-                line[:_MAX_EDGE_LINE_CHARS],
+            prefix = line[:_MAX_EDGE_LINE_CHARS]
+            inline_hit = _extract_inline_page_of(
+                prefix,
                 total_pages=total_pages,
+                page_idx=page_idx,
+            )
+            if inline_hit is not None:
+                return inline_hit
+            return _extract_multi_page_of(
+                prefix,
+                total_pages=total_pages,
+                page_idx=page_idx,
             )
         return None
     if not is_edge:
@@ -1843,6 +1996,9 @@ def _extract_page_of(
     bare = _BARE_PAGE_OF.match(line)
     if bare is not None:
         return _valid_page_of(bare.group(1), bare.group(2))
+    multi_exact = _extract_multi_page_of(line, total_pages=total_pages, page_idx=page_idx)
+    if multi_exact is not None:
+        return multi_exact
     edge_tail = _EDGE_PAGE_OF.search(line)
     if edge_tail is not None:
         return _valid_page_of(edge_tail.group(1), edge_tail.group(2))
@@ -1866,7 +2022,11 @@ def _extract_page_of(
             ):
                 if prev[-1].isdigit() or prev[0].isupper() or prev_clean == "al":
                     return candidate
-    inline_explicit = _extract_inline_page_of(line, total_pages=total_pages)
+    inline_explicit = _extract_inline_page_of(
+        line,
+        total_pages=total_pages,
+        page_idx=page_idx,
+    )
     if inline_explicit is not None:
         return inline_explicit
     if total_pages is not None and total_pages >= 2:
@@ -1961,6 +2121,29 @@ _SENTENCE_CASE_NON_FOLIO_BEFORE = frozenset(
 _N_OF_M_TAIL = re.compile(r"(?i)\b\d+\s+of\s+\d+\s*$")
 
 
+def _extract_trailing_after_digit_folio(line: str) -> str | None:
+    """Extract a soft trailing folio after a digit token on a running header (e.g. 'Issue 3 116')."""
+    words = line.split()
+    if len(words) < 3:
+        return None
+    last = words[-1]
+    if not re.fullmatch(r"[1-9]\d{0,3}", last):
+        return None
+    if not _TRAILING_DIGIT_PREV.fullmatch(words[-2]):
+        return None
+    first = words[0]
+    if not first or not first[0].isupper():
+        return None
+    if first.rstrip(".:").casefold() in _TABLE_ROW_HEAD_STOP:
+        return None
+    prefix_words = words[:-1]
+    alpha_words = sum(1 for w in prefix_words if any(ch.isalpha() for ch in w))
+    num_tokens = sum(1 for w in prefix_words if any(ch.isdigit() for ch in w))
+    if alpha_words < 2 or alpha_words < num_tokens:
+        return None
+    return last
+
+
 def _edge_folio_tokens(
     line: str,
     *,
@@ -1985,6 +2168,13 @@ def _edge_folio_tokens(
         if label_tok.isdigit() or (label_tok.islower() and parse_roman_page(label_tok) is not None):
             tokens.append(label_tok)
             return tokens
+    bracketed = _EDGE_BRACKET_FOLIO.fullmatch(line)
+    if bracketed is not None:
+        bracket_tok = bracketed.group(1)
+        tokens.append(bracket_tok)
+        if soft_out is not None:
+            soft_out.add(bracket_tok)
+        return tokens
     inst = _extract_institutional_page_header(line)
     if inst is not None:
         folio_tok, is_strong = inst
@@ -2004,13 +2194,21 @@ def _edge_folio_tokens(
         before_tokens = trail_delim.group("before").split()
         prev_word = before_tokens[-1].rstrip(".,:;").casefold() if before_tokens else ""
         if prev_word not in _NON_FOLIO_BEFORE and not prev_word.endswith(("©", "(c)")):
-            tokens.append(trail_delim.group("num"))
+            num_tok = trail_delim.group("num")
+            tokens.append(num_tok)
+            if (
+                len(before_tokens) == 1
+                and not trail_delim.group("delim").strip()
+                and soft_out is not None
+            ):
+                soft_out.add(num_tok)
     else:
         trail_space = _EDGE_TRAILING_SPACE.search(line)
         if trail_space is not None:
             prev = trail_space.group("prev")
             prev_clean = prev.rstrip(".").casefold()
             is_upper_or_al = prev[0].isupper() or prev.casefold() == "al."
+            is_single_word_prefix = len(line.split()) == 2
             is_sentence_case_head = (
                 not is_upper_or_al
                 and bool(line)
@@ -2023,20 +2221,26 @@ def _edge_folio_tokens(
             if (is_upper_or_al or is_sentence_case_head) and prev_clean not in _NON_FOLIO_BEFORE:
                 num_tok = trail_space.group("num")
                 tokens.append(num_tok)
-                if is_sentence_case_head and soft_out is not None:
+                if (is_sentence_case_head or is_single_word_prefix) and soft_out is not None:
                     soft_out.add(num_tok)
+        else:
+            after_digit = _extract_trailing_after_digit_folio(line)
+            if after_digit is not None:
+                tokens.append(after_digit)
+                if soft_out is not None:
+                    soft_out.add(after_digit)
     return tokens
 
 
 def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[str, ...]:
     total_pages = len(page_texts)
-    page_candidates: list[list[str]] = []
-    page_is_structured: list[bool] = []
-    page_soft_tokens: list[set[str]] = []
+    raw_structured: list[list[str] | None] = []
+    raw_edge_hits: list[list[str]] = []
+    raw_body_hits: list[list[str]] = []
+    raw_soft_tokens: list[set[str]] = []
     for page_idx, text in enumerate(page_texts):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         seen_on_page: set[str] = set()
-        candidates: list[str] = []
         margin_indices = {idx for idx, line in enumerate(lines) if _MARGIN_LINE_NUM.match(line)}
         has_margin_line_numbers = len(margin_indices) >= 3
         edge_indices = {0, 1, len(lines) - 2, len(lines) - 1} if lines else set()
@@ -2054,6 +2258,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         # Prefer explicit header/footer 'N of M', 'Page N of M', or exact-total 'N / M'
         # page indicators over spurious body numbers like figure axis ticks or margin line numbers.
         page_of_hits: list[str] = []
+        exact_total_page_of_hits: list[str] = []
         for line_idx, token in enumerate(lines):
             if has_margin_line_numbers and line_idx in margin_indices:
                 continue
@@ -2066,10 +2271,24 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if hit is not None and hit not in seen_on_page:
                 seen_on_page.add(hit)
                 page_of_hits.append(hit)
+                if total_pages >= 2:
+                    window = token[:_MAX_EDGE_LINE_CHARS]
+                    hit_int = int(hit)
+                    if any(
+                        int(m.group("page")) == hit_int and int(m.group("total")) == total_pages
+                        for m in _ALL_N_OF_M.finditer(window)
+                    ) or any(
+                        int(m.group(1)) == hit_int and int(m.group(2)) == total_pages
+                        for m in _EDGE_INLINE_EXPLICIT_PAGE_OF.finditer(window)
+                    ):
+                        exact_total_page_of_hits.append(hit)
         if page_of_hits:
-            page_candidates.append(page_of_hits)
-            page_is_structured.append(True)
-            page_soft_tokens.append(set())
+            if len(page_of_hits) > 1 and exact_total_page_of_hits:
+                page_of_hits = exact_total_page_of_hits
+            raw_structured.append(page_of_hits)
+            raw_edge_hits.append([])
+            raw_body_hits.append([])
+            raw_soft_tokens.append(set())
             continue
 
         # Prefer explicit ACM '<article>:<page>' running-head folios over bare edge/body numbers.
@@ -2084,9 +2303,10 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                 seen_on_page.add(acm_hit)
                 acm_hits.append(acm_hit)
         if acm_hits:
-            page_candidates.append(acm_hits)
-            page_is_structured.append(True)
-            page_soft_tokens.append(set())
+            raw_structured.append(acm_hits)
+            raw_edge_hits.append([])
+            raw_body_hits.append([])
+            raw_soft_tokens.append(set())
             continue
 
         # Prefer explicit institutional 'Page <N> ...' / 'Page <roman> ...' edge headers.
@@ -2106,9 +2326,10 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                 if not is_strong:
                     inst_soft.add(folio_tok)
         if inst_hits and any(tok not in inst_soft for tok in inst_hits):
-            page_candidates.append(inst_hits)
-            page_is_structured.append(True)
-            page_soft_tokens.append(inst_soft)
+            raw_structured.append(inst_hits)
+            raw_edge_hits.append([])
+            raw_body_hits.append([])
+            raw_soft_tokens.append(inst_soft)
             continue
 
         edge_hits: list[str] = []
@@ -2132,17 +2353,51 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                         edge_hits.append(item)
                     else:
                         body_hits.append(item)
-        has_non_year_edge = any(
-            tok not in soft_hits and not _YEAR_TOKEN.fullmatch(tok) for tok in edge_hits
-        )
-        if has_non_year_edge:
-            candidates.extend(edge_hits)
-        else:
-            candidates.extend(edge_hits)
-            candidates.extend(body_hits)
+        raw_structured.append(None)
+        raw_edge_hits.append(edge_hits)
+        raw_body_hits.append(body_hits)
+        raw_soft_tokens.append(soft_hits)
+
+    # Reject constant publisher watermark/logo numbers (e.g. Springer '123') that repeat
+    # identically on >= 3 pages and >= 40% of pages before spine detection and backfill.
+    constant_watermarks: set[str] = set()
+    if total_pages >= 3:
+        watermark_counts: dict[str, int] = {}
+        for p_idx in range(total_pages):
+            if raw_structured[p_idx] is not None:
+                continue
+            edge = raw_edge_hits[p_idx]
+            soft = raw_soft_tokens[p_idx]
+            has_non_year_edge = any(
+                tok not in soft and not _YEAR_TOKEN.fullmatch(tok) for tok in edge
+            )
+            active = edge if has_non_year_edge else [*edge, *raw_body_hits[p_idx]]
+            for tok in {t for t in active if t.isdigit()}:
+                watermark_counts[tok] = watermark_counts.get(tok, 0) + 1
+        constant_watermarks = {
+            tok
+            for tok, count in watermark_counts.items()
+            if count >= 3 and count * 5 >= total_pages * 2
+        }
+
+    page_candidates: list[list[str]] = []
+    page_is_structured: list[bool] = []
+    page_soft_tokens: list[set[str]] = []
+    for p_idx in range(total_pages):
+        structured = raw_structured[p_idx]
+        if structured is not None:
+            page_candidates.append(structured)
+            page_is_structured.append(True)
+            page_soft_tokens.append(raw_soft_tokens[p_idx])
+            continue
+        edge = [tok for tok in raw_edge_hits[p_idx] if tok not in constant_watermarks]
+        body = [tok for tok in raw_body_hits[p_idx] if tok not in constant_watermarks]
+        soft = {tok for tok in raw_soft_tokens[p_idx] if tok not in constant_watermarks}
+        has_non_year_edge = any(tok not in soft and not _YEAR_TOKEN.fullmatch(tok) for tok in edge)
+        candidates = list(edge) if has_non_year_edge else [*edge, *body]
         page_candidates.append(candidates)
         page_is_structured.append(False)
-        page_soft_tokens.append(soft_hits)
+        page_soft_tokens.append(soft)
 
     page_nums = [{int(tok) for tok in cands if tok.isdigit()} for cands in page_candidates]
     page_roman_nums = [
@@ -2292,9 +2547,12 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         for toks in verified_by_page
     ]
 
-    # Unnumbered opening page backfill (e.g. BMC 'Page 2 of N' or Copernicus '9071–9098').
+    # Unnumbered opening page backfill (e.g. BMC 'Page 2 of N', Copernicus '9071–9098',
+    # or IOP download cover sheet followed by unnumbered article page 1).
+    cover_page0 = total_pages >= 2 and _is_publisher_cover_sheet(page_texts[0])
     if (
         total_pages >= 2
+        and not cover_page0
         and page_texts[0].strip()
         and not page_is_structured[0]
         and not roman_by_page[0]
@@ -2304,6 +2562,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         if (
             k >= 2
             and (k - 1) not in arabic_by_page[0]
+            and not _page_range_starts_with(page_texts[0], k)
             and (article_number is None or str(k - 1) != article_number)
         ):
             sequence_confirmed = (
@@ -2314,6 +2573,30 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if sequence_confirmed:
                 verified_by_page[0].insert(0, str(k - 1))
                 arabic_by_page[0].add(k - 1)
+    elif (
+        cover_page0
+        and total_pages >= 3
+        and page_texts[1].strip()
+        and not page_is_structured[1]
+        and not roman_by_page[1]
+        and not arabic_by_page[1]
+        and len(arabic_by_page[2]) == 1
+    ):
+        k = next(iter(arabic_by_page[2]))
+        if (
+            k >= 2
+            and not _page_range_starts_with(page_texts[0], k)
+            and (article_number is None or str(k - 1) != article_number)
+        ):
+            sequence_confirmed = (
+                (page_is_structured[2] and k == 2)
+                or (total_pages >= 4 and (k + 1) in arabic_by_page[3])
+                or _page_range_starts_with(page_texts[0], k - 1)
+                or _page_range_starts_with(page_texts[1], k - 1)
+            )
+            if sequence_confirmed:
+                verified_by_page[1].insert(0, str(k - 1))
+                arabic_by_page[1].add(k - 1)
 
     # Single-page interior gap backfill (e.g. glued folio between v and v + 2).
     if total_pages >= 3:
@@ -2922,6 +3205,9 @@ def open_for_citation(
         source_gaps = [gap for gap in source_gaps if _is_byte_mask_gap(gap)]
     unquoted = bool(has_blank or loaded.fresh_blank_gaps or source_gaps)
     first_page = page_texts[0] if page_texts else ""
+    year = publication_year(first_page)
+    if year is None and len(page_texts) >= 2 and _is_publisher_cover_sheet(first_page):
+        year = publication_year(page_texts[1])
     printed = _printed_numbers(page_texts, number)
     stripped_body = strip_repeated_edge_headers(page_texts, printed_pages=printed)
     body_text = stripped_body if stripped_body != text else ""
@@ -2931,7 +3217,7 @@ def open_for_citation(
         number,
         compound_author(text),
         unquoted,
-        year=publication_year(first_page),
+        year=year,
         body_text=body_text,
     )
 

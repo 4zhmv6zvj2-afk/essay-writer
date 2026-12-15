@@ -118,6 +118,44 @@ _SPACE_AFTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[^\W\d_])[-\u2010\u2011][ \t\u00a0]++([^\W\d_])"
 )
 _LETTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])")
+_FOOTNOTE_ABBREV_BEFORE_DOT: Final[frozenset[str]] = frozenset(
+    {
+        "pp",
+        "no",
+        "nos",
+        "vol",
+        "vols",
+        "fig",
+        "figs",
+        "sec",
+        "ch",
+        "art",
+        "eq",
+        "col",
+        "tab",
+        "ed",
+        "eds",
+        "ff",
+        "ll",
+        "pt",
+        "ver",
+        "rev",
+        "par",
+        "para",
+        "app",
+        "ref",
+        "num",
+        "vs",
+        "cf",
+        "al",
+    }
+)
+_PUNCT_FOOTNOTE_SUP_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:"
+    r"(?P<prev>[^\W\d_]|[\u201d\u2019)\]]|(?<=[^\W\d_])['\"])(?P<punct>[.,;:?!'\"\u201d\u2019])"
+    r"|(?P<qprev>(?<=\S)[.,;:?!])(?P<qpunct>['\"\u201d\u2019])"
+    r")\d{1,3}(?=\s|\Z)"
+)
 _EDITORIAL_CAP_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
 ZERO_WIDTH_TRANS: Final[dict[int, int | None]] = str.maketrans(
@@ -152,6 +190,35 @@ def normalize_quote_text(text: str) -> str:
         cleaned = _EDITORIAL_CAP_BRACKET_RE.sub(r"\1", cleaned)
         cleaned = _SIC_BRACKET_RE.sub("", cleaned)
     return " ".join(cleaned.split()).strip().casefold()
+
+
+def strip_punctuation_footnote_superscripts(text: str) -> str:
+    """Strip strictly punctuation-attached 1-3 digit footnote superscripts from source text.
+
+    Guards against decimals (``3.14``, ``.05``), thousands separators (``1,000``),
+    ratios/times (``10:30``), reference abbreviations (``p.12``, ``pp.14``, ``vol.3``),
+    opening quotes before digits (``"12 students"``), and standalone statistics.
+    """
+    if not text:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        punct = match.group("punct")
+        if punct is not None:
+            prev = match.group("prev")
+            if punct == "." and prev.isalpha():
+                punct_pos = match.start("punct")
+                scan = punct_pos - 1
+                min_scan = max(0, punct_pos - 16)
+                while scan >= min_scan and text[scan].isalpha():
+                    scan -= 1
+                word = text[scan + 1 : punct_pos]
+                if len(word) <= 1 or word.casefold() in _FOOTNOTE_ABBREV_BEFORE_DOT:
+                    return match.group(0)
+            return prev + punct
+        return match.group("qprev") + match.group("qpunct")
+
+    return _PUNCT_FOOTNOTE_SUP_RE.sub(_replace, text)
 
 
 def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
@@ -304,6 +371,25 @@ def quote_appears_in_text(quote: str, source_text: str) -> bool:
             norm_quote, norm_margin_wrapped
         ):
             return True
+    stripped_fn = strip_punctuation_footnote_superscripts(source_text)
+    if stripped_fn != source_text:
+        norm_fn = normalize_quote_text(stripped_fn)
+        if _quote_matches_normalized(norm_quote, norm_fn):
+            return True
+        norm_fn_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_fn)
+        if norm_fn_wrapped != norm_fn and _quote_matches_normalized(norm_quote, norm_fn_wrapped):
+            return True
+    if stripped_margin != source_text:
+        stripped_margin_fn = strip_punctuation_footnote_superscripts(stripped_margin)
+        if stripped_margin_fn != stripped_margin:
+            norm_margin_fn = normalize_quote_text(stripped_margin_fn)
+            if _quote_matches_normalized(norm_quote, norm_margin_fn):
+                return True
+            norm_margin_fn_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_margin_fn)
+            if norm_margin_fn_wrapped != norm_margin_fn and _quote_matches_normalized(
+                norm_quote, norm_margin_fn_wrapped
+            ):
+                return True
     return False
 
 
