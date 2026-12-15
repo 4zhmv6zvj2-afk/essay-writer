@@ -1,4 +1,4 @@
-"""Comprehensive tests for vNext PR 4: 7-tool MCP surface, <6 KB instructions, and Part B fixes."""
+"""Comprehensive tests for the 8-tool MCP surface (7 writer + 1 reviewer), <6 KB instructions, and Part B fixes."""
 
 from __future__ import annotations
 

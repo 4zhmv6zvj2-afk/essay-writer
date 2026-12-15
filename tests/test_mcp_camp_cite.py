@@ -1169,3 +1169,53 @@ def test_camp_cite_refuses_invalid_sources_item_types(
         sc_check = _assert_conforms(check_res)
         assert sc_check["ok"] is False
         assert sc_check["error_code"] == "invalid-input"
+
+
+def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+
+    monkeypatch.setattr(
+        resolvers_mod,
+        "_lookup_json",
+        lambda url: (
+            {
+                "message": {
+                    "DOI": "10.1000/xml-safe",
+                    "type": "journal-article",
+                    "title": ["Clean\x00 Output\x0b Under\u202e Control"],
+                    "author": [{"family": "Sm\x07ith\u2066", "given": "Ada\u200e"}],
+                    "container-title": ["Policy\x1f Review"],
+                    "volume": "7",
+                    "pages": "1-10",
+                    "issued": {"date-parts": [[2024]]},
+                }
+            }
+            if "api.crossref.org/works/10.1000%2Fxml-safe" in url
+            else None
+        ),
+    )
+    out_docx = ws / "camp-cite" / "sanitized.docx"
+    res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "allow_online_lookup": True,
+            "sources": ["10.1000/xml-safe"],
+            "output_docx": str(out_docx),
+        },
+    )
+    sc = _assert_conforms(res)
+    assert sc["ok"] is True
+    assert out_docx.is_file()
+    ref_text = sc["data"]["entries"][0]["text"]
+    assert "Smith, A." in ref_text
+    assert "Clean output under control" in ref_text
+    assert "Policy Review" in ref_text
+    for bad_ch in ("\x00", "\x07", "\x0b", "\x1f", "\u202e", "\u2066", "\u200e"):
+        assert bad_ch not in ref_text

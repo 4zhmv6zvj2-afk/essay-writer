@@ -166,6 +166,58 @@ def _doi_in_text(doi: str, text: str) -> bool:
     return bool(compact) and compact in re.sub(r"\s+", "", folded)
 
 
+_UNSAFE_REGISTRY_CHARS_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
+_MAX_REGISTRY_CONTRIBUTORS: Final[int] = 100
+_MAX_REGISTRY_TITLE_CHARS: Final[int] = 2_000
+_MAX_REGISTRY_NAME_CHARS: Final[int] = 200
+_MAX_REGISTRY_FIELD_CHARS: Final[int] = 500
+
+
+def _clean_registry_str(raw: object, *, max_chars: int = _MAX_REGISTRY_FIELD_CHARS) -> str:
+    """Require a str, strip XML-illegal control/bidi chars, and cap length."""
+    if not isinstance(raw, str):
+        return ""
+    cleaned = _UNSAFE_REGISTRY_CHARS_RE.sub("", raw).strip()
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rstrip()
+    return cleaned
+
+
+def _extract_capped_contributors(
+    raw: object,
+    extract_one: Callable[[Mapping[str, Any]], str],
+    *,
+    limit: int = _MAX_REGISTRY_CONTRIBUTORS,
+) -> list[str]:
+    """Bound contributor lists to ``limit`` while preserving the final contributor."""
+    if not isinstance(raw, list):
+        return []
+    head: list[str] = []
+    last_head_idx = -1
+    for idx, item in enumerate(raw):
+        if not isinstance(item, Mapping):
+            continue
+        entry = extract_one(item)
+        if not entry:
+            continue
+        head.append(entry)
+        last_head_idx = idx
+        if len(head) >= limit:
+            break
+    if len(head) < limit or last_head_idx >= len(raw) - 1:
+        return head
+    for idx in range(len(raw) - 1, last_head_idx, -1):
+        item = raw[idx]
+        if not isinstance(item, Mapping):
+            continue
+        tail = extract_one(item)
+        if tail:
+            return [*head[: limit - 1], tail]
+    return head
+
+
 def crossref_retraction_info(message: Mapping[str, Any]) -> tuple[bool, str]:
     """Return (True, notice_doi) when Crossref updated-by marks a work retracted."""
     updates = message.get("updated-by")
@@ -174,33 +226,32 @@ def crossref_retraction_info(message: Mapping[str, Any]) -> tuple[bool, str]:
     for item in updates:
         if not isinstance(item, Mapping):
             continue
-        kind = str(item.get("type") or "").strip().casefold()
-        label = str(item.get("label") or "").strip().casefold()
+        kind = _clean_registry_str(item.get("type"), max_chars=_MAX_REGISTRY_NAME_CHARS).casefold()
+        label = _clean_registry_str(
+            item.get("label"), max_chars=_MAX_REGISTRY_NAME_CHARS
+        ).casefold()
         if kind == "retraction" or label == "retraction":
-            notice_doi = str(item.get("DOI") or "").strip()
+            notice_doi = _clean_registry_str(item.get("DOI"), max_chars=_MAX_REGISTRY_FIELD_CHARS)
             return True, notice_doi
     return False, ""
 
 
+def _crossref_person_entry(item: Mapping[str, Any]) -> str:
+    family = _clean_registry_str(item.get("family"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    given = _clean_registry_str(item.get("given"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if family and given:
+        combined = f"{family}, {given}"
+        return combined[:_MAX_REGISTRY_NAME_CHARS].rstrip()
+    if family:
+        return family
+    return _clean_registry_str(
+        item.get("name"), max_chars=_MAX_REGISTRY_NAME_CHARS
+    ) or _clean_registry_str(item.get("literal"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+
+
 def _crossref_people_list(raw: object) -> list[str]:
     """Extract verified Crossref contributor entries as 'Family, Given' (or literal/name)."""
-    if not isinstance(raw, list):
-        return []
-    out: list[str] = []
-    for item in raw:
-        if not isinstance(item, Mapping):
-            continue
-        family = str(item.get("family") or "").strip()
-        given = str(item.get("given") or "").strip()
-        if family and given:
-            out.append(f"{family}, {given}")
-        elif family:
-            out.append(family)
-        else:
-            name = str(item.get("name") or item.get("literal") or "").strip()
-            if name:
-                out.append(name)
-    return out
+    return _extract_capped_contributors(raw, _crossref_person_entry)
 
 
 def _crossref_published_date(message: Mapping[str, Any]) -> str:
@@ -227,12 +278,13 @@ def _crossref_published_date(message: Mapping[str, Any]) -> str:
 
 
 def _crossref_institution_name(raw: object) -> str:
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
+    cleaned = _clean_registry_str(raw, max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if cleaned:
+        return cleaned
     if isinstance(raw, Mapping):
-        name = raw.get("name")
-        if isinstance(name, str) and name.strip():
-            return name.strip()
+        name = _clean_registry_str(raw.get("name"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+        if name:
+            return name
     if isinstance(raw, list):
         for item in raw:
             found = _crossref_institution_name(item)
@@ -243,32 +295,32 @@ def _crossref_institution_name(raw: object) -> str:
 
 def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
-    doi = message.get("DOI")
-    if isinstance(doi, str) and doi.strip():
-        record["doi"] = doi.strip()
-    for key, field in (
-        ("title", "title"),
-        ("container-title", "container"),
-        ("short-container-title", "container_title_short"),
-        ("subtitle", "subtitle"),
-        ("volume", "volume"),
-        ("issue", "issue"),
-        ("page", "pages"),
-        ("publisher", "publisher"),
-        ("publisher-location", "place"),
-        ("edition-number", "edition"),
-        ("edition", "edition"),
-        ("ISBN", "isbn"),
-        ("ISSN", "issn"),
-        ("type", "source_type"),
+    doi = _clean_registry_str(message.get("DOI"), max_chars=_MAX_REGISTRY_FIELD_CHARS)
+    if doi:
+        record["doi"] = doi
+    for key, field, limit in (
+        ("title", "title", _MAX_REGISTRY_TITLE_CHARS),
+        ("container-title", "container", _MAX_REGISTRY_FIELD_CHARS),
+        ("short-container-title", "container_title_short", _MAX_REGISTRY_NAME_CHARS),
+        ("subtitle", "subtitle", _MAX_REGISTRY_TITLE_CHARS),
+        ("volume", "volume", _MAX_REGISTRY_NAME_CHARS),
+        ("issue", "issue", _MAX_REGISTRY_NAME_CHARS),
+        ("page", "pages", _MAX_REGISTRY_NAME_CHARS),
+        ("publisher", "publisher", _MAX_REGISTRY_NAME_CHARS),
+        ("publisher-location", "place", _MAX_REGISTRY_NAME_CHARS),
+        ("edition-number", "edition", _MAX_REGISTRY_NAME_CHARS),
+        ("edition", "edition", _MAX_REGISTRY_NAME_CHARS),
+        ("ISBN", "isbn", _MAX_REGISTRY_NAME_CHARS),
+        ("ISSN", "issn", _MAX_REGISTRY_NAME_CHARS),
+        ("type", "source_type", _MAX_REGISTRY_NAME_CHARS),
     ):
         if field in record:
             continue
         value = message.get(key)
-        if isinstance(value, list) and value and isinstance(value[0], str) and value[0].strip():
-            record[field] = value[0].strip()
-        elif isinstance(value, str) and value.strip():
-            record[field] = value.strip()
+        raw_val = value[0] if isinstance(value, list) and value else value
+        cleaned = _clean_registry_str(raw_val, max_chars=limit)
+        if cleaned:
+            record[field] = cleaned
     inst = _crossref_institution_name(message.get("institution"))
     if inst:
         record["institution"] = inst
@@ -285,9 +337,9 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     if translators:
         record["translators"] = translators
     page = record.pop("pages", None)
-    article = message.get("article-number")
-    if isinstance(article, str) and article.strip():
-        record["article_number"] = article.strip()
+    article = _clean_registry_str(message.get("article-number"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if article:
+        record["article_number"] = article
     if isinstance(page, str) and page.strip():
         kind = page_value_kind(page)
         if kind == "article" and "article_number" not in record:
@@ -343,8 +395,10 @@ def _surname(author: object) -> str | None:
 def _year_int(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned and cleaned.isascii() and cleaned.isdigit() and len(cleaned) <= 4:
+            return int(cleaned)
     return None
 
 
@@ -539,63 +593,56 @@ def _openalex_has_author(work: dict[str, Any], wanted: str) -> bool:
     return False
 
 
+def _openalex_author_entry(item: Mapping[str, Any]) -> str:
+    author = item.get("author")
+    name = ""
+    if isinstance(author, Mapping):
+        name = _clean_registry_str(author.get("display_name"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    elif isinstance(author, str):
+        name = _clean_registry_str(author, max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if not name:
+        name = _clean_registry_str(item.get("raw_author_name"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    return name
+
+
 def _openalex_authors_list(work: Mapping[str, Any]) -> list[str]:
-    authorships = work.get("authorships")
-    if not isinstance(authorships, list):
-        return []
-    out: list[str] = []
-    for item in authorships:
-        if not isinstance(item, Mapping):
-            continue
-        author = item.get("author")
-        name = ""
-        if isinstance(author, Mapping):
-            raw = author.get("display_name")
-            if isinstance(raw, str) and raw.strip():
-                name = raw.strip()
-        elif isinstance(author, str) and author.strip():
-            name = author.strip()
-        if not name:
-            raw_name = item.get("raw_author_name")
-            if isinstance(raw_name, str) and raw_name.strip():
-                name = raw_name.strip()
-        if name:
-            out.append(name)
-    return out
+    return _extract_capped_contributors(work.get("authorships"), _openalex_author_entry)
 
 
 def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
-    doi = canonical_doi(work.get("doi"))
+    doi = canonical_doi(_clean_registry_str(work.get("doi"), max_chars=_MAX_REGISTRY_FIELD_CHARS))
     if doi:
         record["doi"] = doi
-    title = work.get("title") or work.get("display_name")
-    if isinstance(title, str) and title.strip():
-        record["title"] = title.strip()
+    title = _clean_registry_str(
+        work.get("title"), max_chars=_MAX_REGISTRY_TITLE_CHARS
+    ) or _clean_registry_str(work.get("display_name"), max_chars=_MAX_REGISTRY_TITLE_CHARS)
+    if title:
+        record["title"] = title
     authors = _openalex_authors_list(work)
     if authors:
         record["authors"] = authors
-    raw_type = work.get("type_crossref") or work.get("type")
-    if isinstance(raw_type, str) and raw_type.strip():
-        record["source_type"] = raw_type.strip()
-    pub_date = work.get("publication_date")
-    if isinstance(pub_date, str) and pub_date.strip():
-        record["published_date"] = pub_date.strip()
+    raw_type = _clean_registry_str(
+        work.get("type_crossref"), max_chars=_MAX_REGISTRY_NAME_CHARS
+    ) or _clean_registry_str(work.get("type"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if raw_type:
+        record["source_type"] = raw_type
+    pub_date = _clean_registry_str(work.get("publication_date"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+    if pub_date:
+        record["published_date"] = pub_date
     pub_year = _year_int(work.get("publication_year"))
     if pub_year is not None and 1000 <= pub_year <= 2100:
         record["year"] = str(pub_year)
     biblio = work.get("biblio")
     if isinstance(biblio, dict):
-        vol = biblio.get("volume")
-        if isinstance(vol, str) and vol.strip():
-            record["volume"] = vol.strip()
-        iss = biblio.get("issue")
-        if isinstance(iss, str) and iss.strip():
-            record["issue"] = iss.strip()
-        first_p = biblio.get("first_page")
-        last_p = biblio.get("last_page")
-        first_s = first_p.strip() if isinstance(first_p, str) and first_p.strip() else ""
-        last_s = last_p.strip() if isinstance(last_p, str) and last_p.strip() else ""
+        vol = _clean_registry_str(biblio.get("volume"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+        if vol:
+            record["volume"] = vol
+        iss = _clean_registry_str(biblio.get("issue"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+        if iss:
+            record["issue"] = iss
+        first_s = _clean_registry_str(biblio.get("first_page"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+        last_s = _clean_registry_str(biblio.get("last_page"), max_chars=_MAX_REGISTRY_NAME_CHARS)
         if first_s and last_s and first_s != last_s:
             page_val = f"{first_s}-{last_s}"
         else:
@@ -609,23 +656,29 @@ def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     if isinstance(primary, dict):
         source = primary.get("source") or {}
         if isinstance(source, dict):
-            name = source.get("display_name")
-            if isinstance(name, str) and name.strip():
-                record["container"] = name.strip()
-            short_name = source.get("abbreviated_title")
-            if isinstance(short_name, str) and short_name.strip():
-                record["container_title_short"] = short_name.strip()
-            issn_val = source.get("issn_l")
-            if not (isinstance(issn_val, str) and issn_val.strip()):
+            name = _clean_registry_str(
+                source.get("display_name"), max_chars=_MAX_REGISTRY_FIELD_CHARS
+            )
+            if name:
+                record["container"] = name
+            short_name = _clean_registry_str(
+                source.get("abbreviated_title"), max_chars=_MAX_REGISTRY_NAME_CHARS
+            )
+            if short_name:
+                record["container_title_short"] = short_name
+            issn_val = _clean_registry_str(source.get("issn_l"), max_chars=_MAX_REGISTRY_NAME_CHARS)
+            if not issn_val:
                 issn_list = source.get("issn")
-                if isinstance(issn_list, list) and issn_list and isinstance(issn_list[0], str):
-                    issn_val = issn_list[0]
-            if isinstance(issn_val, str) and issn_val.strip():
-                record["issn"] = issn_val.strip()
-            host_org = source.get("host_organization_name")
-            if isinstance(host_org, str) and host_org.strip():
-                record["publisher"] = host_org.strip()
-    oa_url = openalex_oa_url(work)
+                if isinstance(issn_list, list) and issn_list:
+                    issn_val = _clean_registry_str(issn_list[0], max_chars=_MAX_REGISTRY_NAME_CHARS)
+            if issn_val:
+                record["issn"] = issn_val
+            host_org = _clean_registry_str(
+                source.get("host_organization_name"), max_chars=_MAX_REGISTRY_NAME_CHARS
+            )
+            if host_org:
+                record["publisher"] = host_org
+    oa_url = _clean_registry_str(openalex_oa_url(work), max_chars=_MAX_REGISTRY_TITLE_CHARS)
     if oa_url:
         record["url"] = oa_url
     if work.get("is_retracted") is True:

@@ -83,7 +83,7 @@ def test_render_plugin_vnext_default_skill_and_rules_use_seven_tool_surface():
     assert body.startswith("\n")
     assert body.lstrip("\n") == rules
 
-    # All 7 vNext tools are documented.
+    # All 7 core essay workflow tools (6 writer + 1 reviewer) are documented.
     for tool_name in (
         "essay_project",
         "essay_intake",

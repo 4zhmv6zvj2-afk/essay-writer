@@ -1178,7 +1178,7 @@ _RETIRED_LEGACY_10_STAGE_PATHS: tuple[str, ...] = (
 
 @pytest.mark.contract
 def test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules() -> None:
-    """Live 7-tool vNext runtime has zero transitive imports of legacy 10-stage modules and all retired files are gone."""
+    """Live 8-tool vNext runtime has zero transitive imports of legacy 10-stage modules and all retired files are gone."""
     graph = import_graph()
     assert CYCLE_BREAKERS == frozenset()
     assert MUTUAL_PAIRS == frozenset()

@@ -1,4 +1,4 @@
-"""Prompt-bundle budget and single-source guards for the 7-tool vNext server.
+"""Prompt-bundle budget and single-source guards for the 8-tool vNext server.
 
 The startup instructions, reviewer instructions, Antigravity skill, and 7 tool
 descriptions stay compact so the host catalog never bloats student chats, and
