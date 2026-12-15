@@ -309,12 +309,19 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         or _paths.refuse_internal_volume(resolved)
     ):
         return False
-    temp_roots = (
-        Path(tempfile.gettempdir()).resolve(),
+    tempdir = Path(tempfile.gettempdir()).resolve()
+    if resolved == tempdir:
+        return False
+    shared_temp_roots: list[Path] = [
         Path("/", "tmp").resolve(),
         Path("/", "var", "tmp").resolve(),
-    )
-    if any(resolved == root or resolved.is_relative_to(root) for root in temp_roots):
+    ]
+    try:
+        if tempdir.is_dir() and (tempdir.stat().st_mode & 0o002) != 0:
+            shared_temp_roots.append(tempdir)
+    except OSError:
+        pass
+    if any(resolved == root or resolved.is_relative_to(root) for root in shared_temp_roots):
         return False
     try:
         docs_root = (Path.home() / "Documents").resolve()

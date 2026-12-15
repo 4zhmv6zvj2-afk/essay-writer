@@ -40,8 +40,10 @@ def _gif(width: int = 1, height: int = 1) -> bytes:
     return b"GIF89a" + struct.pack("<HHBBB", width, height, 0, 0, 0)
 
 
-def _webp() -> bytes:
-    return b"RIFF" + struct.pack("<I", 8) + b"WEBP" + b"VP8 "
+def _webp(width: int = 1, height: int = 1) -> bytes:
+    vp8_payload = b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", width, height)
+    vp8_chunk = b"VP8 " + struct.pack("<I", len(vp8_payload)) + vp8_payload
+    return b"RIFF" + struct.pack("<I", 4 + len(vp8_chunk)) + b"WEBP" + vp8_chunk
 
 
 def _png_header_only(width: int, height: int) -> bytes:

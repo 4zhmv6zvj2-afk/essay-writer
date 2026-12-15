@@ -783,13 +783,9 @@ def test_webp_fail_closed_updater_pinning_setup_tmp_brief_meta_and_page_span(
     assert new_req is not None
     assert new_req._safe_url_allowed_hosts == update._ASSET_HOSTS  # type: ignore[attr-defined]
 
-    # 3. setup_store.safe_beside_mirror_dir rejects /tmp/<sub_dir> via is_relative_to.
-    tmp_sub = Path(tempfile.gettempdir()) / "essay-writer-sub-test"
-    tmp_sub.mkdir(exist_ok=True)
-    try:
-        assert setup_store.safe_beside_mirror_dir(tmp_sub) is False
-    finally:
-        tmp_sub.rmdir()
+    # 3. setup_store.safe_beside_mirror_dir rejects /tmp/<sub_dir> and /var/tmp/<sub_dir> via is_relative_to.
+    assert setup_store.safe_beside_mirror_dir(Path("/tmp/essay-writer-sub-test")) is False
+    assert setup_store.safe_beside_mirror_dir(Path("/var/tmp/essay-writer-sub-test")) is False
 
     # 4. brief/assignment_gate._read_brief_meta caps read size at 2 MiB.
     ws = tmp_path / "ws"
