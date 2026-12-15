@@ -94,7 +94,11 @@ def test_sequence_delete_preview_and_save_leaves_sibling_and_module(workspace):
 def test_deleting_an_older_sequence_leaves_the_last_saved_pointer(workspace):
     _two_sequences()
     assert read_last_saved(MODULE) == 2
-    deleted = vnext_project_delete(MODULE, "save", version=f"{MODULE}-1")
+    draft = vnext_project_delete(MODULE, "preview", version=f"{MODULE}-1")
+    assert draft["ok"] is True
+    deleted = vnext_project_delete(
+        MODULE, "save", version=f"{MODULE}-1", previewFingerprint=draft["previewFingerprint"]
+    )
     assert deleted["deleted"] is True
     assert not sequence_dir(MODULE, 1).exists()
     assert sequence_dir(MODULE, 2).is_dir()
@@ -153,10 +157,11 @@ def test_sequence_delete_refuses_invalid_inputs_and_symlinks(workspace, tmp_path
     assert (outside / "keep.txt").is_file()
 
 
-def test_sequence_both_reuses_saved_mac_path_and_explicit_local_paths_win(workspace):
+def test_sequence_both_reuses_saved_mac_path_and_explicit_local_paths_win(workspace, monkeypatch):
     _two_sequences()
     mac = workspace.parent / f"{workspace.name}-mac"
     mac.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(mac))
     saved = _store_mac_copy(2, mac, f"{MODULE}-2.docx", b"saved-copy")
     stray = mac / "notes.docx"
     stray.write_bytes(b"stray")

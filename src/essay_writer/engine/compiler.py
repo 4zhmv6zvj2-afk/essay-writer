@@ -416,8 +416,45 @@ def compile_deliverables(
     unified gate blockers pass.
     """
     active_store = store if store is not None else SequenceStore(essay_id)
-    dest_dir = Path(output_dir) if output_dir is not None else work_dir(essay_id)
+    expected_work_dir = work_dir(essay_id)
+    dest_dir = Path(output_dir) if output_dir is not None else expected_work_dir
     refuse_repo_write(dest_dir)
+    if output_dir is not None:
+        raw_out = str(output_dir)
+        if "\x00" in raw_out or "\n" in raw_out or "\r" in raw_out or raw_out.startswith("~"):
+            raise CompileError(
+                "invalid-output-dir",
+                "Compiled deliverables can only be written inside the active essay folder.",
+            )
+        if ".." in dest_dir.parts:
+            raise CompileError(
+                "invalid-output-dir",
+                "Compiled deliverables cannot use parent-directory traversal.",
+            )
+        cur = dest_dir
+        while True:
+            is_os_root_link = cur.parent == cur.parent.parent and cur.name in {"var", "tmp", "etc"}
+            if cur.is_symlink() and not is_os_root_link:
+                raise CompileError(
+                    "invalid-output-dir",
+                    "Compiled deliverables cannot be written through a symbolic link.",
+                )
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        try:
+            dest_resolved = dest_dir.resolve()
+            work_resolved = expected_work_dir.resolve()
+        except OSError as exc:
+            raise CompileError(
+                "invalid-output-dir",
+                "Compiled deliverables can only be written inside the active essay folder.",
+            ) from exc
+        if not dest_resolved.is_relative_to(work_resolved):
+            raise CompileError(
+                "invalid-output-dir",
+                "Compiled deliverables can only be written inside the active essay folder.",
+            )
 
     if active_store.is_version_archived():
         raise CompileError(
@@ -449,7 +486,45 @@ def compile_deliverables(
 
     contract = active_store.load_contract()
     evidence = active_store.load_evidence()
+    claim_graph = active_store.load_claim_graph()
     profile = active_store.load_profile()
+
+    if active_store.is_contract_reopen_required() or (
+        contract is not None and claim_graph is not None and not active_store.is_plan_approved()
+    ):
+        raise CompileError(
+            "plan-approval-required",
+            "Your assignment summary or argument plan changed and must be approved before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if active_store.is_drafting_reopen_required():
+        raise CompileError(
+            "unreviewed-manuscript",
+            "Drafting was reopened for this version. Finish revising and re-run independent review before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if (
+        contract is not None
+        and manuscript.contract_sha256
+        and contract.content_sha256() != manuscript.contract_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            "Your assignment summary changed after this draft was reviewed. "
+            "Approve the updated plan and re-run independent review before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if (
+        evidence is not None
+        and manuscript.evidence_sha256
+        and evidence.catalog_sha256 != manuscript.evidence_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            "Your verified source list changed after this draft was reviewed. "
+            "Re-run independent review on the latest draft before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
 
     effective_wc_ack = (
         active_store.is_word_count_acknowledged(manuscript.ir_sha256)
@@ -520,12 +595,14 @@ def compile_deliverables(
         gate_report=gate_report,
         contract=contract,
     )
+    findings_sha256 = hashlib.sha256(findings_bytes).hexdigest()
     comments_bytes = _render_comments_docx(
         prefix=prefix,
         sequence_id=active_store.essay_id,
         revision_log=manuscript.student_revision_log,
         revision_tickets=verdict.revision_tickets,
     )
+    comments_sha256 = hashlib.sha256(comments_bytes).hexdigest()
 
     compiled_at = _utc_now_iso()
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -554,21 +631,28 @@ def compile_deliverables(
             "comments_path": _portable_deliverable_ref(comments_path),
             "provenance_path": _portable_deliverable_ref(provenance_path),
         },
-    )
-    active_store.mark_version_archived(manuscript.ir_sha256, actor="system")
-
-    active_store.append_provenance(
-        "compiled",
-        actor="system",
-        summary=f"Compiled final deliverables for {prefix}",
-        details={
-            "ir_sha256": manuscript.ir_sha256,
-            "docx_sha256": docx_sha256,
-            "docx_file": docx_path.name,
-            "findings_file": findings_path.name,
-            "comments_file": comments_path.name,
-            "provenance_file": provenance_path.name,
+        deliverable_hashes={
+            docx_path.name: docx_sha256,
+            findings_path.name: findings_sha256,
+            comments_path.name: comments_sha256,
         },
+    )
+    active_store.mark_version_archived(
+        manuscript.ir_sha256,
+        actor="system",
+        compiled_provenance=(
+            f"Compiled final deliverables for {prefix}",
+            {
+                "ir_sha256": manuscript.ir_sha256,
+                "docx_sha256": docx_sha256,
+                "findings_sha256": findings_sha256,
+                "comments_sha256": comments_sha256,
+                "docx_file": docx_path.name,
+                "findings_file": findings_path.name,
+                "comments_file": comments_path.name,
+                "provenance_file": provenance_path.name,
+            },
+        ),
     )
 
     provenance_payload = _build_provenance_payload(

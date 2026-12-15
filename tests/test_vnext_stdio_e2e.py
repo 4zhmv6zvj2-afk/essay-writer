@@ -477,7 +477,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                 assert approved["data"]["student_approved"] is True
 
                 # Back on writer subprocess #2: compile deliverables & pack redacted support.zip.
-                support_zip = tmp_path / "support.zip"
+                support_zip = ws_root / "support.zip"
                 compiled = await _call_ok(
                     writer2,
                     "essay_compile",
@@ -529,7 +529,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
     assert sidecars == [], f"Unexpected SQLite sidecars lingered on disk: {sidecars}"
 
     # 4. Verify 0600 redacted support.zip contains scrubbed sequence-snapshot.json.
-    support_zip = tmp_path / "support.zip"
+    support_zip = ws_root / "support.zip"
     assert support_zip.is_file()
     if os.name == "posix":
         assert stat.S_IMODE(support_zip.stat().st_mode) == 0o600

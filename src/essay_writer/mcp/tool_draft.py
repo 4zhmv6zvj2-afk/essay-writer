@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from typing import Any
 
 from mcp import types
@@ -34,7 +33,6 @@ from essay_writer.mcp.common import (
     legacy_readonly_refusal,
     legacy_summary,
     make_result,
-    optional_db_path,
     optional_str,
     require_str,
     roll_forward_stage_refusal,
@@ -280,18 +278,27 @@ def execute_confirmed_payload(
     if kind == "approve_draft":
         raw_target = payload.get("ir_sha256")
         expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
-        wc_ack = payload.get("word_count_acknowledged")
-        wc_ack_opt = wc_ack if isinstance(wc_ack, bool) else None
+        raw_contract_sha = payload.get("contract_sha256")
+        expected_contract_sha = (
+            raw_contract_sha.strip() if isinstance(raw_contract_sha, str) else None
+        )
+        raw_evidence_sha = payload.get("evidence_sha256")
+        expected_evidence_sha = (
+            raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
+        )
         try:
             manuscript, _gate_report, effective_wc_ack = validate_draft_ready_for_approval(
                 store,
                 expected_ir_sha256=expected_ir_sha,
-                word_count_acknowledged=wc_ack_opt,
+                expected_contract_sha256=expected_contract_sha,
+                expected_evidence_sha256=expected_evidence_sha,
+                word_count_acknowledged=None,
             )
         except CompileError as exc:
             if tx_id and exc.code in {
                 "missing-manuscript",
                 "unreviewed-manuscript",
+                "plan-approval-required",
                 "gate-blockers",
             }:
                 store.discard_pending_tx(tx_id)
@@ -359,11 +366,21 @@ def execute_confirmed_payload(
                 previewFingerprint=fp,
             ),
             requested_step="save",
+            auto_save=True,
         )
         if del_res.get("ok") is not True:
             raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
         return {"result": del_res}
     if kind == "restore_backup":
+        if store.is_version_archived():
+            raise WorkflowGateError(
+                "version-archived-readonly",
+                (
+                    f"Version {store.essay_id} is finished and archived so your approved Word "
+                    "file stays protected. Start a new version to make changes."
+                ),
+                next_step="Upload your edited Word file or start a new version to make changes.",
+            )
         snapshot_id = str(payload["snapshot"])
         expected_sha = (
             str(payload["sequence_db_sha256"])
@@ -371,16 +388,10 @@ def execute_confirmed_payload(
             and payload["sequence_db_sha256"].strip()
             else None
         )
-        raw_db_override = payload.get("db_path")
-        db_override = (
-            Path(raw_db_override)
-            if isinstance(raw_db_override, str) and raw_db_override.strip()
-            else None
-        )
         restore_res = restore_sequence_backup(
             store.essay_id,
             snapshot_id,
-            db_path=db_override,
+            db_path=None,
             expected_sha256=expected_sha,
         )
         return {"result": restore_res}
@@ -539,7 +550,6 @@ def handle_draft(
         )
         wt_arg = word_target if isinstance(word_target, (int, str)) else None
         voice_hint = optional_str(args, "voice_hint")
-        db_override = optional_db_path(args)
         copy_to_documents = coerce_bool(args.get("copy_to_documents"), default=True)
         created = create_writing_sheet_docx(
             seq_id,
@@ -547,7 +557,7 @@ def handle_draft(
             sections=sections_arg,
             word_target=wt_arg,
             voice_hint=voice_hint,
-            dest_dir=db_override.parent if db_override is not None else None,
+            dest_dir=None,
             copy_to_documents=copy_to_documents,
         )
         point_note = (
@@ -624,11 +634,10 @@ def handle_draft(
             args.get(k) is not None for k in ("seed_notes", "markdown", "sections")
         ):
             source_path = optional_str(args, "source_path")
-            db_override = optional_db_path(args)
             chosen_path, extracted, notes = read_writing_sheet_docx(
                 seq_id,
                 source_path=source_path,
-                base_dir=db_override.parent if db_override is not None else None,
+                base_dir=None,
             )
             extracted_meta = {
                 "source_file": chosen_path.name,

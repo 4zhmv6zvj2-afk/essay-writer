@@ -24,6 +24,11 @@ from typing import Any
 
 from essay_writer import __version__
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
+from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
+    is_legacy_readonly_folder,
+    sanitize_imported_sequence_db,
+)
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import (
     PREVIEW,
@@ -447,16 +452,29 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
 
 
 def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
-    if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+    if (
+        not raw_name
+        or "\x00" in raw_name
+        or "\\" in raw_name
+        or "\n" in raw_name
+        or "\r" in raw_name
+    ):
         return "The handoff archive contains an invalid path."
+    if raw_name != raw_name.strip():
+        return "The handoff archive contains an invalid path with leading or trailing whitespace."
     if raw_name.startswith("/") or raw_name.startswith("~") or re.match(r"^[A-Za-z]:", raw_name):
         return "The handoff archive contains an absolute path."
     trimmed = raw_name[:-1] if is_dir and raw_name.endswith("/") else raw_name
     parts = trimmed.split("/")
-    if not parts or any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+    if not parts or any(
+        part != part.strip() or part in ("", ".", "..") or part.startswith(".") for part in parts
+    ):
         return "The handoff archive contains a hidden or parent-directory path."
-    if parts[-1].casefold() in _EXCLUDED_BASENAMES:
+    leaf_folded = parts[-1].casefold()
+    if leaf_folded in _EXCLUDED_BASENAMES:
         return "The handoff archive contains disallowed setup files."
+    if leaf_folded.startswith(f"{SEQUENCE_DB_NAME}-") or leaf_folded == ".sequence.db.lock":
+        return "The handoff archive contains disallowed temporary database files."
     if raw_name == "manifest.json" and not is_dir:
         return None
     if len(parts) < 2 and not is_dir:
@@ -913,7 +931,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
 def _sanitize_imported_state(
     staging: Path, target_essay_id: str, target_num: int, *, remapped: bool
 ) -> None:
-    """Strip any imported EQR verdicts and remap essay identifiers when required."""
+    """Strip any imported EQR verdicts/approvals/triggers and remap essay identifiers when required."""
+    for child in sorted(staging.iterdir()):
+        if child.is_file() and not child.is_symlink() and child.name.casefold() == SEQUENCE_DB_NAME:
+            sanitize_imported_sequence_db(child, target_essay_id, remapped=remapped)
     state_path = staging / "state.json"
     if not state_path.is_file():
         return
@@ -933,7 +954,12 @@ def _sanitize_imported_state(
         write_staged_state(staging, state)
 
 
-def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, Any]:
+def _import_sequence(
+    step: str | None,
+    archive_path: str | None,
+    *,
+    reject_legacy_versions: bool = True,
+) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
         return phase
@@ -967,6 +993,19 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             "handoff",
             f"{module} is archived. Unarchive it before importing.",
             next=f"Unarchive {module}, then try importing again.",
+        )
+
+    has_vnext_db = any(arcname.casefold() == f"sequence/{SEQUENCE_DB_NAME}" for arcname in entries)
+    if is_legacy_readonly_folder(mod_dir) or (
+        (reject_legacy_versions or has_vnext_db)
+        and any(
+            is_legacy_readonly_folder(sequence_dir(module, num)) for num in sequence_numbers(module)
+        )
+    ):
+        return refuse(
+            "handoff",
+            f"{module} was created in a previous version of Essay Writer and is kept read-only.",
+            next="Choose a new module code or try importing into a fresh essay.",
         )
 
     existing = sequence_numbers(module)
@@ -1043,6 +1082,12 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
 
     resolved_shared: list[tuple[Path, bytes]] = []
     for target_root, rel, data in shared_entries:
+        if rel != rel.strip() or any(part != part.strip() for part in rel.split("/")):
+            return refuse(
+                "handoff",
+                "Invalid shared file path during import.",
+                next="Export a fresh handoff zip from the source app and try again.",
+            )
         try:
             dest = confine(target_root, rel)
         except ValueError:
@@ -1068,6 +1113,8 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     kept_existing: list[str] = []
     try:
         for rel, data in sequence_entries:
+            if rel != rel.strip() or any(part != part.strip() for part in rel.split("/")):
+                raise ValueError("Invalid sequence path with leading or trailing whitespace.")
             dest = confine(staging, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             replace_bytes(dest, data)
@@ -1149,6 +1196,8 @@ def essay_handoff(
     step: str | None = None,
     essay_id: str | None = None,
     archive_path: str | None = None,
+    *,
+    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     """Confirm-gated export or import of one portable sequence handoff zip."""
     if action == "export":
@@ -1162,7 +1211,7 @@ def essay_handoff(
                 "Do not pass a sequence when importing a handoff archive.",
                 next="Import with the handoff zip path only.",
             )
-        return _import_sequence(step, archive_path)
+        return _import_sequence(step, archive_path, reject_legacy_versions=reject_legacy_versions)
     return refuse(
         "handoff",
         "action must be export or import.",

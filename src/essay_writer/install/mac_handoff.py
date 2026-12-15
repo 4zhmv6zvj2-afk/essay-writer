@@ -20,6 +20,7 @@ from essay_writer.install import host_env
 from essay_writer.install import quarantine as _quarantine
 from essay_writer.install.host_env import internal_volume, under
 from essay_writer.prompt_loader import text
+from essay_writer.store.sequence_db import is_recorded_compiled_deliverable
 from essay_writer.student_voice import say
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace import setup_store
@@ -31,7 +32,14 @@ from essay_writer.workspace.durable import (
     repo_save_refused,
 )
 from essay_writer.workspace.known_paths import is_roam_root
-from essay_writer.workspace.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
+from essay_writer.workspace.paths import (
+    SETUP_DIRNAME,
+    kb1_root,
+    module_code,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 MAC_DIRNAME = "Essay-writer-deliverables"
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"  # noqa: S105
@@ -329,28 +337,54 @@ def choose_mac_handoff(
     return result
 
 
-def _validate_mac_handoff_dir(folder: Path, *, raw: str | None = None) -> str | None:
-    """Reject traversal, NUL, symlinks, repo, roam roots, internal volumes, and system/workspace roots."""
-    if (raw is not None and "\x00" in raw) or "\x00" in str(folder):
+_MAC_OS_ROOT_SYMLINKS = frozenset({"var", "tmp", "etc"})
+
+
+def _has_symlink_ancestor(path: Path) -> bool:
+    """True if ``path`` or any ancestor (ignoring macOS /var, /tmp, /etc root links) is a symlink."""
+    cur = path
+    while True:
+        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
+        try:
+            if cur.is_symlink() and not is_os_root_link:
+                return True
+        except OSError:
+            return True
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
+
+
+def _validate_mac_handoff_dir(
+    folder: Path,
+    *,
+    raw: str | None = None,
+    confine_to_handoff_root: bool = False,
+) -> str | None:
+    """Reject traversal, NUL, symlinks, dotfiles, repo, roam roots, internal volumes, and unsafe targets."""
+    if (raw is not None and ("\x00" in raw or "\n" in raw or "\r" in raw)) or any(
+        ch in str(folder) for ch in ("\x00", "\n", "\r")
+    ):
         return "That Mac handoff folder path is not valid."
     if (raw is not None and ".." in Path(raw.replace("\\", "/")).parts) or ".." in folder.parts:
         return "That Mac handoff folder path is not valid."
-    for candidate in (folder, *folder.parents):
-        try:
-            if candidate.is_symlink():
-                return "The Mac handoff folder cannot be or sit inside a symbolic link."
-        except OSError:
-            return "That Mac handoff folder path is not valid."
-    if internal_volume(folder):
+    expanded = folder.expanduser()
+    anchored = expanded if expanded.is_absolute() else (Path.cwd() / expanded)
+    if _has_symlink_ancestor(anchored):
+        return "The Mac handoff folder cannot be or sit inside a symbolic link."
+    if internal_volume(anchored):
         return "That folder is not a copy path on this computer."
-    if repo_save_refused(folder):
+    if repo_save_refused(anchored):
         return "The code checkout is not a Mac handoff folder."
-    if is_roam_root(folder):
+    if is_roam_root(anchored):
         return "Name a dedicated Mac handoff folder, not home, whole Documents, or whole Volumes."
     try:
-        resolved = folder.expanduser().resolve()
+        resolved = anchored.resolve()
     except (OSError, ValueError):
         return "That Mac handoff folder path is not valid."
+    if any(part.startswith(".") for part in resolved.parts if part not in {"", "."}):
+        return "Choose a dedicated Mac handoff folder, not a hidden or dot-directory."
     system_exact: set[Path] = set()
     for candidate in (*_SYSTEM_EXACT_ROOTS, Path(tempfile.gettempdir())):
         try:
@@ -366,7 +400,15 @@ def _validate_mac_handoff_dir(folder: Path, *, raw: str | None = None) -> str | 
             tree_resolved = tree
         if resolved == tree_resolved or resolved.is_relative_to(tree_resolved):
             return "Choose a dedicated Mac handoff folder, not a system directory."
-    workspace_roots = [workspace_root(), kb1_root()]
+    try:
+        kb_resolved = kb1_root().resolve()
+    except OSError:
+        kb_resolved = None
+    if kb_resolved is not None and (
+        resolved == kb_resolved or resolved.is_relative_to(kb_resolved)
+    ):
+        return "Choose a Mac handoff folder outside the KB1 folder."
+    workspace_roots = [workspace_root()]
     if essay_paths.CLOUD_WORKSPACE.is_dir():
         workspace_roots.append(essay_paths.CLOUD_WORKSPACE)
     for root in workspace_roots:
@@ -381,10 +423,28 @@ def _validate_mac_handoff_dir(folder: Path, *, raw: str | None = None) -> str | 
     except OSError:
         ws_resolved = None
     if ws_resolved is not None:
+        if confine_to_handoff_root and resolved.is_relative_to(ws_resolved):
+            return "Choose a Mac handoff folder outside the essay workspace."
         for sub in (SETUP_DIRNAME, "uploads", "loose", "KB1"):
             sub_resolved = (ws_resolved / sub).resolve()
             if resolved == sub_resolved or resolved.is_relative_to(sub_resolved):
                 return "Choose a Mac handoff folder outside the essay workspace."
+    if confine_to_handoff_root:
+        allowed_roots: list[Path] = []
+        for cand_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
+            if cand_root is None:
+                continue
+            try:
+                allowed_roots.append(cand_root.expanduser().resolve())
+            except OSError:
+                continue
+        if not allowed_roots or not any(
+            resolved == root or resolved.is_relative_to(root) for root in allowed_roots
+        ):
+            return (
+                "Deliverables can only be copied into your configured Documents/Essay Bot "
+                "handoff folder."
+            )
     return None
 
 
@@ -741,24 +801,30 @@ def sequence_mac_candidates(
 
 
 def _app_generated_deliverable(path: Path) -> bool:
-    """True when the product wrote this path for a sequence."""
+    """True ONLY when ``sequence.db`` cryptographically verifies this compiled deliverable (never uploaded/imported files)."""
     try:
-        return essay_id_from_deliverable_path(path) is not None
+        essay_id = essay_id_from_deliverable_path(path)
+        if essay_id is None:
+            return False
+        seq_folder = work_dir(essay_id).resolve()
+        resolved = path.expanduser().resolve()
+        rel = resolved.relative_to(seq_folder).parts
+        mod = module_code(essay_id)
+        if len(rel) == 1:
+            compiled_names = {
+                f"{mod}-final.docx",
+                f"{mod}-findings.docx",
+                f"{mod}-comments.docx",
+            }
+            if rel[0] in compiled_names:
+                return is_recorded_compiled_deliverable(seq_folder, rel[0], resolved)
+        return False
     except (OSError, ValueError):
         return False
 
 
 def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
     """Clear quarantine and provenance on an app-generated Documents copy."""
-    if not generated:
-        return {
-            "ok": True,
-            "cleared": [],
-            "absent": [],
-            "noop": True,
-            "skipped": True,
-            "reason": "not-an-app-deliverable",
-        }
     if Path(path).suffix.lower() == ".zip":
         return {
             "ok": True,
@@ -767,6 +833,15 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
             "noop": True,
             "skipped": True,
             "reason": "archive-keeps-quarantine",
+        }
+    if not generated:
+        return {
+            "ok": True,
+            "cleared": [],
+            "absent": [],
+            "noop": True,
+            "skipped": True,
+            "reason": "not-an-app-deliverable",
         }
     result = dict(_quarantine.clear_mac_quarantine(path))
     result["skipped"] = False
@@ -803,24 +878,60 @@ def copy_deliverable_to_mac(
     remember_fn: Callable[[Path, Path], None] | None = None,
     max_bytes: int | None = None,
     open_fn: Callable[..., int] | None = None,
+    confine_to_handoff_root: bool = False,
+    confine_source_to_workspace: bool = False,
+    trusted_generated: bool = False,
 ) -> dict[str, Any]:
     """Copy an existing .docx or .zip onto the Mac. Other files stay where they are."""
-    if "\x00" in str(source):
+    raw_source = str(source)
+    if "\x00" in raw_source or "\n" in raw_source or "\r" in raw_source:
         return {
             "ok": False,
             "copied": False,
-            "source": str(source),
+            "source": raw_source,
             "reason": "That deliverable path is not valid.",
         }
+    if any(part == ".." for part in raw_source.replace("\\", "/").split("/")):
+        return {
+            "ok": False,
+            "copied": False,
+            "source": raw_source,
+            "reason": "Deliverable paths cannot contain parent-directory traversal.",
+        }
     path = Path(source).expanduser()
-    if path.is_symlink():
+    anchored_source = path if path.is_absolute() else (Path.cwd() / path)
+    if _has_symlink_ancestor(anchored_source):
         return {
             "ok": False,
             "copied": False,
             "source": str(path),
             "reason": "Symbolic links are not copied.",
         }
+    if internal_volume(anchored_source):
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(path),
+            "reason": "Files on protected volumes are not copied.",
+        }
+    if path.name.startswith(".") or path.name.casefold() in {
+        *SETUP_SENSITIVE_FILES,
+        "incident.jsonl",
+    }:
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(path),
+            "reason": "Internal or hidden files are not copied.",
+        }
     if path.is_dir():
+        if confine_source_to_workspace:
+            return {
+                "ok": False,
+                "copied": False,
+                "source": str(path),
+                "reason": "Provide a single compiled deliverable file rather than a folder.",
+            }
         files = [
             child
             for child in sorted(path.iterdir())
@@ -837,6 +948,9 @@ def copy_deliverable_to_mac(
                 remember_fn=remember_fn,
                 max_bytes=max_bytes,
                 open_fn=open_fn,
+                confine_to_handoff_root=confine_to_handoff_root,
+                confine_source_to_workspace=confine_source_to_workspace,
+                trusted_generated=trusted_generated,
             )
             for child in files
         ]
@@ -860,7 +974,24 @@ def copy_deliverable_to_mac(
             "source": str(path),
             "reason": "That deliverable is not a file.",
         }
-    generated = _app_generated_deliverable(path)
+    if confine_source_to_workspace:
+        try:
+            essays_root = (workspace_root() / SETUP_DIRNAME).resolve()
+            if not anchored_source.resolve().is_relative_to(essays_root):
+                return {
+                    "ok": False,
+                    "copied": False,
+                    "source": str(path),
+                    "reason": "Only deliverables inside the essay workspace can be copied.",
+                }
+        except OSError:
+            return {
+                "ok": False,
+                "copied": False,
+                "source": str(path),
+                "reason": "That deliverable path is not valid.",
+            }
+    generated = bool(trusted_generated) or _app_generated_deliverable(path)
     folder = _mac_copy_folder(path, mac_dir, mac_dir_fn=mac_dir_fn, seq_dir_fn=seq_dir_fn)
     if folder is None:
         return {
@@ -872,7 +1003,11 @@ def copy_deliverable_to_mac(
             "next": say(MAC_NOT_MOUNTED_CHAT),
         }
     raw_mac = str(mac_dir) if mac_dir is not None else None
-    unsafe = _validate_mac_handoff_dir(folder, raw=raw_mac)
+    unsafe = _validate_mac_handoff_dir(
+        folder,
+        raw=raw_mac,
+        confine_to_handoff_root=confine_to_handoff_root,
+    )
     if unsafe is not None:
         return {
             "ok": False,

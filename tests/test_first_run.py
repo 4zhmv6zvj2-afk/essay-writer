@@ -876,14 +876,37 @@ def test_quarantine_clearing_is_scoped_to_app_generated_deliverables(tmp_path, m
     mac = tmp_path / "mac"
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
 
-    output = tmp_path / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
-    output.mkdir(parents=True)
-    generated = output / "annotation.docx"
-    generated.write_bytes(b"generated")
+    import hashlib
+
+    from essay_writer.store.sequence_db import SequenceStore
+
+    seq_dir = tmp_path / "Essay-writer" / "MOD1011AA" / "versions" / "1"
+    seq_dir.mkdir(parents=True)
+    generated = seq_dir / "MOD1011AA-final.docx"
+    generated_bytes = b"generated-compiled-docx"
+    generated.write_bytes(generated_bytes)
+    store = SequenceStore("MOD1011AA-1")
+    store.initialize()
+    store.record_compiled(
+        "a" * 64,
+        deliverables={"docx_path": generated.name},
+        deliverable_hashes={generated.name: hashlib.sha256(generated_bytes).hexdigest()},
+    )
     result = copy_deliverable_to_mac(generated, mac_dir=mac)
     assert result["copied"] is True
-    assert calls == [mac / "annotation.docx"]
+    assert calls == [mac / "MOD1011AA-final.docx"]
     assert result["quarantine"]["skipped"] is False
+
+    # Unrecorded files placed in versions/1/output/ or Downloads/ never clear quarantine.
+    calls.clear()
+    unrecorded_out = seq_dir / "output" / "annotation.docx"
+    unrecorded_out.parent.mkdir(parents=True)
+    unrecorded_out.write_bytes(b"untrusted-upload")
+    out_result = copy_deliverable_to_mac(unrecorded_out, mac_dir=mac)
+    assert out_result["copied"] is True
+    assert calls == []
+    assert out_result["quarantine"]["skipped"] is True
+    assert out_result["quarantine"]["reason"] == "not-an-app-deliverable"
 
     calls.clear()
     loose = tmp_path / "Downloads" / "MyEssay.docx"

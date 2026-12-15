@@ -350,12 +350,16 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
     seq1_state = ws_b / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
     seq1_before = seq1_state.read_text(encoding="utf-8")
 
-    remap_preview = essay_handoff("import", step="preview", archive_path=str(handoff_zip))
+    remap_preview = essay_handoff(
+        "import", step="preview", archive_path=str(handoff_zip), reject_legacy_versions=False
+    )
     assert remap_preview["ok"] is True
     assert remap_preview["target_essay_id"] == "MOD1004AA-2"
     assert remap_preview["remapped"] is True
 
-    remap_save = essay_handoff("import", step="save", archive_path=str(handoff_zip))
+    remap_save = essay_handoff(
+        "import", step="save", archive_path=str(handoff_zip), reject_legacy_versions=False
+    )
     assert remap_save["ok"] is True
     assert remap_save["essay_id"] == "MOD1004AA-2"
     assert remap_save["remapped"] is True
@@ -704,9 +708,13 @@ def test_handoff_import_strips_forged_eqr(workspace: Path, tmp_path: Path) -> No
     assert "eqr" not in load_state("MOD1004AA-1")
 
     # Remapped import also strips eqr verdicts while rewriting identifiers.
-    preview2 = essay_handoff("import", "preview", archive_path=str(bundle))
+    preview2 = essay_handoff(
+        "import", "preview", archive_path=str(bundle), reject_legacy_versions=False
+    )
     assert preview2["ok"] is True, preview2
-    imported2 = essay_handoff("import", "save", archive_path=str(bundle))
+    imported2 = essay_handoff(
+        "import", "save", archive_path=str(bundle), reject_legacy_versions=False
+    )
     assert imported2["ok"] is True, imported2
     assert imported2["essay_id"] == "MOD1004AA-2"
     state2 = load_state("MOD1004AA-2")

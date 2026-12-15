@@ -436,8 +436,14 @@ def write_private_zip(
     """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
 
     refuse_repo_write(dest)
-    if dest.is_symlink():
-        raise OSError("refusing symlink destination")
+    cur = dest
+    while True:
+        is_os_root_link = cur.parent == cur.parent.parent and cur.name in {"var", "tmp", "etc"}
+        if cur.is_symlink() and not is_os_root_link:
+            raise OSError("refusing symlink destination")
+        if cur.parent == cur:
+            break
+        cur = cur.parent
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{dest.name}-",

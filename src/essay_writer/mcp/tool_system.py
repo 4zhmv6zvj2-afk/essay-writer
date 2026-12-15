@@ -24,12 +24,15 @@ from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.common import (
     coerce_bool,
+    confine_db_path_for_sequence,
     legacy_next_step,
     legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_db_path,
     optional_str,
+    refuse_absolute_symlink_chain,
+    refuse_symlink_chain,
     require_str,
     run_legacy_action,
     store_for,
@@ -37,9 +40,21 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import build_confirmation_prompt, stage_pending_action
 from essay_writer.mcp.schemas import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
-from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
+    SequenceStore,
+    is_legacy_readonly_folder,
+)
 from essay_writer.workspace.durable import refuse_repo_write
-from essay_writer.workspace.paths import SETUP_DIRNAME, module_code, work_dir, workspace_root
+from essay_writer.workspace.paths import (
+    SETUP_DIRNAME,
+    confine,
+    module_code,
+    refuse_internal_volume,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 _SENSITIVE_KEY_TOKENS: Final[frozenset[str]] = frozenset(
     {
@@ -198,6 +213,7 @@ def handle_system(
                 consensus_plan=consensus_plan,
             ),
             requested_step=optional_str(args, "step"),
+            auto_save=False,
         )
         ok = setup_res.get("ok") is True
         return make_result(
@@ -284,12 +300,12 @@ def handle_system(
         refused = legacy_readonly_refusal("essay_system", action, seq_id, args)
         if refused is not None:
             return refused
-        db_override = optional_db_path(args)
         mode = optional_str(args, "mode") or "list"
         if mode == "create":
             archived_refused = version_archived_refusal("essay_system", action, seq_id, args)
             if archived_refused is not None:
                 return archived_refused
+            db_override = confine_db_path_for_sequence(seq_id, optional_db_path(args))
             reason = optional_str(args, "reason") or "manual"
             created = create_sequence_backup(seq_id, db_path=db_override, reason=reason)
             return make_result(
@@ -301,6 +317,7 @@ def handle_system(
                 data=created,
             )
         if mode == "list":
+            db_override = confine_db_path_for_sequence(seq_id, optional_db_path(args))
             snaps = list_sequence_backups(seq_id, db_path=db_override)
             summary = (
                 f"Found {len(snaps)} saved backup snapshot(s) for {seq_id}."
@@ -319,6 +336,7 @@ def handle_system(
             archived_refused = version_archived_refusal("essay_system", action, seq_id, args)
             if archived_refused is not None:
                 return archived_refused
+            db_override = confine_db_path_for_sequence(seq_id, optional_db_path(args))
             snapshot_id = require_str(args, "snapshot", "the backup snapshot name to restore")
             verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
             store = store_for(seq_id, args)
@@ -335,7 +353,6 @@ def handle_system(
                     "kind": "restore_backup",
                     "snapshot": snapshot_id,
                     "sequence_db_sha256": verified["sequence_db_sha256"],
-                    "db_path": str(db_override) if db_override is not None else None,
                 },
             )
             prompt = build_confirmation_prompt(pending, client_capabilities)
@@ -360,18 +377,84 @@ def handle_system(
         )
 
     if action == "support_bundle":
+        ws_root = workspace_root()
+        ws_resolved = ws_root.resolve()
         dest_raw = optional_str(args, "output_path")
-        dest = (
-            Path(dest_raw).expanduser()
-            if dest_raw is not None
-            else workspace_root() / diagnostics_incident.BUNDLE_NAME
+        if dest_raw is not None:
+            if "\x00" in dest_raw or "\n" in dest_raw or "\r" in dest_raw:
+                raise ValueError("That support bundle path is not valid.")
+            if any(part == ".." for part in dest_raw.replace("\\", "/").split("/")):
+                raise ValueError("Support bundle paths cannot climb out of the workspace.")
+            raw_dest = Path(dest_raw).expanduser()
+            if raw_dest.is_absolute():
+                refuse_absolute_symlink_chain(raw_dest)
+                dest = raw_dest
+            else:
+                if ws_root.is_symlink():
+                    raise OSError("Workspace folder cannot be a symlink.")
+                refuse_symlink_chain(ws_root / dest_raw, ws_root)
+                dest = confine(ws_root, dest_raw)
+            refuse_repo_write(dest)
+            dest_resolved = dest.resolve()
+            if not dest_resolved.is_relative_to(ws_resolved):
+                raise ValueError(
+                    "Support bundles can only be saved inside your Essay Writer workspace folder."
+                )
+            rel_parts = dest_resolved.relative_to(ws_resolved).parts
+            if not rel_parts or any(part.startswith(".") for part in rel_parts):
+                raise ValueError(
+                    "Support bundles cannot overwrite hidden files or dot-directories."
+                )
+            dest_folded = dest_resolved.name.strip().casefold()
+            if (
+                dest_resolved.suffix.casefold() != ".zip"
+                or dest_folded == SEQUENCE_DB_NAME
+                or dest_folded.startswith(f"{SEQUENCE_DB_NAME}-")
+                or dest_folded in {".sequence.db.lock", "incident.jsonl", *SETUP_SENSITIVE_FILES}
+            ):
+                raise ValueError(
+                    "Support bundles must be saved as a .zip file inside your workspace."
+                )
+            cur_ancestor = dest_resolved.parent
+            while True:
+                if is_legacy_readonly_folder(cur_ancestor):
+                    raise ValueError(
+                        "Cannot write a support bundle into a read-only previous-version folder."
+                    )
+                ancestor_db = cur_ancestor / SEQUENCE_DB_NAME
+                if ancestor_db.is_file() and not ancestor_db.is_symlink():
+                    try:
+                        ro_parent = SequenceStore.open_readonly(
+                            cur_ancestor.name or "check", db_path=ancestor_db
+                        )
+                        if ro_parent.is_version_archived():
+                            raise ValueError(
+                                "Cannot write a support bundle into an archived essay version folder."
+                            )
+                    except ValueError:
+                        raise
+                    except OSError:
+                        pass
+                if cur_ancestor == ws_resolved or cur_ancestor.parent == cur_ancestor:
+                    break
+                cur_ancestor = cur_ancestor.parent
+        else:
+            dest = ws_root / diagnostics_incident.BUNDLE_NAME
+            refuse_absolute_symlink_chain(dest)
+            refuse_repo_write(dest)
+
+        snap_db = (
+            confine_db_path_for_sequence(essay_id, optional_db_path(args))
+            if essay_id is not None
+            else None
         )
-        refuse_repo_write(dest)
+        if essay_id is None and optional_db_path(args) is not None:
+            raise ValueError("Custom database paths are not allowed.")
         redacted_incidents = [
             (name, redaction.redact_bytes(payload))
             for name, payload in diagnostics_incident.locked_incident_files()
         ]
-        snapshot_bytes = _build_scrubbed_sequence_snapshot(essay_id, db_path=optional_db_path(args))
+        snapshot_bytes = _build_scrubbed_sequence_snapshot(essay_id, db_path=snap_db)
         entries = diagnostics_incident.pack_support_zip(
             dest,
             redacted_incidents,
@@ -399,7 +482,45 @@ def handle_system(
         source_raw = optional_str(args, "source_path")
         targets: list[Path] = []
         if source_raw:
-            targets.append(Path(source_raw).expanduser())
+            if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+                raise ValueError("That deliverable path is not valid.")
+            if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+                raise ValueError("Deliverable paths cannot climb out of the workspace.")
+            ws_root = workspace_root()
+            essays_root = (ws_root / SETUP_DIRNAME).resolve()
+            cand = Path(source_raw).expanduser()
+            if cand.is_absolute():
+                refuse_absolute_symlink_chain(cand)
+            else:
+                if ws_root.is_symlink():
+                    raise OSError("Workspace folder cannot be a symlink.")
+                refuse_symlink_chain(ws_root / source_raw, ws_root)
+                cand = confine(ws_root, source_raw)
+            if refuse_internal_volume(cand):
+                raise ValueError("Files on protected volumes cannot be copied.")
+            if cand.is_symlink() or not cand.is_file():
+                raise ValueError(
+                    "Provide a regular compiled deliverable file inside your workspace."
+                )
+            cand_resolved = cand.resolve()
+            if cand_resolved.name.casefold() in {*SETUP_SENSITIVE_FILES, "incident.jsonl"} or (
+                cand_resolved.name == diagnostics_incident.BUNDLE_NAME
+            ):
+                raise ValueError("Internal or private support files cannot be copied to Documents.")
+            if not cand_resolved.is_relative_to(essays_root):
+                raise ValueError(
+                    "Only deliverables inside your Essay Writer workspace can be copied to Documents."
+                )
+            if essay_id is not None:
+                seq_root = work_dir(essay_id).resolve()
+                if not cand_resolved.is_relative_to(seq_root):
+                    raise ValueError(
+                        "Deliverable source_path must stay inside the requested essay folder."
+                    )
+            rel_parts = cand_resolved.relative_to(essays_root).parts
+            if any(part.startswith(".") for part in rel_parts):
+                raise ValueError("Hidden files cannot be copied to Documents.")
+            targets.append(cand)
         elif essay_id:
             prefix = module_code(essay_id)
             folder = work_dir(essay_id)
@@ -415,7 +536,15 @@ def handle_system(
             raise ValueError(
                 "No compiled Word document was found to copy. Compile your essay first or provide a file path."
             )
-        results = [copy_deliverable_to_mac(path, mac_dir=mac_dir) for path in targets]
+        results = [
+            copy_deliverable_to_mac(
+                path,
+                mac_dir=mac_dir,
+                confine_to_handoff_root=True,
+                confine_source_to_workspace=True,
+            )
+            for path in targets
+        ]
         ok = all(item.get("ok") is True for item in results)
         summary = (
             f"Copied {len(results)} Word deliverable(s) to your Documents folder."

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -29,22 +30,31 @@ from essay_writer.mcp.confirm_mw import (
     stage_roll_forward_action,
     supports_elicitation,
 )
-from essay_writer.store.sequence_db import SequenceStore, is_legacy_readonly_folder
+from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
+    SequenceStore,
+    is_legacy_readonly_folder,
+    sequence_db_path,
+)
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.workspace.durable import RepoSaveRefused, replace_bytes
 from essay_writer.workspace.paths import (
+    SETUP_DIRNAME,
     archived_path,
     confine,
     essay_dir,
     essay_id_error,
     is_archived,
+    module_code,
     read_last_saved,
+    refuse_internal_volume,
     sequence_dir,
     sequence_numbers,
     unassigned_dir,
     work_dir,
     workspace_root,
 )
+from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.vnext_projects import (
     normalize_version_target,
     parse_sequence_id,
@@ -343,18 +353,127 @@ def optional_str(args: Mapping[str, Any], key: str) -> str | None:
     return None
 
 
+_SENSITIVE_SOURCE_NAMES: Final[frozenset[str]] = frozenset(
+    {*SETUP_SENSITIVE_FILES, "incident.jsonl", SEQUENCE_DB_NAME, ".sequence.db.lock"}
+)
+MAX_UPLOAD_FILE_BYTES: Final[int] = 50 * 1024 * 1024
+
+
 def optional_db_path(args: Mapping[str, Any]) -> Path | None:
     """Extract an optional explicit sequence.db path override from tool arguments."""
     raw = optional_str(args, "db_path")
-    return Path(raw) if raw is not None else None
+    if raw is None:
+        return None
+    if "\x00" in raw or "\n" in raw or "\r" in raw:
+        raise ValueError("Custom database paths are not allowed.")
+    if raw.startswith("~"):
+        raise ValueError("Custom database paths are not allowed.")
+    if any(part == ".." for part in raw.replace("\\", "/").split("/")):
+        raise ValueError("Custom database paths are not allowed.")
+    return Path(raw)
+
+
+def confine_db_path_for_sequence(essay_id: str, db_path: Path | None) -> Path | None:
+    """Confine an explicit ``db_path`` override strictly to ``sequence_db_path(essay_id)``."""
+    if db_path is None:
+        return None
+    if db_path.name.casefold() != SEQUENCE_DB_NAME:
+        raise ValueError("Custom database paths are not allowed.")
+    refuse_absolute_symlink_chain(db_path)
+    expected = sequence_db_path(essay_id).resolve()
+    try:
+        resolved = db_path.resolve()
+    except OSError as exc:
+        raise ValueError("Custom database paths are not allowed.") from exc
+    if resolved != expected:
+        raise ValueError("Custom database paths are not allowed.")
+    return db_path
 
 
 def store_for(essay_id: str, args: Mapping[str, Any], *, read_only: bool = False) -> SequenceStore:
     """Open a read-write or read-only SequenceStore for ``essay_id`` and ``args``."""
-    db_path = optional_db_path(args)
+    db_path = confine_db_path_for_sequence(essay_id, optional_db_path(args))
     if read_only:
         return SequenceStore.open_readonly(essay_id, db_path=db_path)
     return SequenceStore(essay_id, db_path=db_path)
+
+
+def validate_upload_source_path(
+    src: Path,
+    *,
+    active_essay_id: str | None = None,
+    active_module: str | None = None,
+    max_bytes: int = MAX_UPLOAD_FILE_BYTES,
+) -> Path:
+    """Validate an uploaded or roll-forward source path against secrets, dotfiles, volumes, cross-essay reads, and size."""
+    if refuse_internal_volume(src):
+        raise ValueError("Files on protected volumes cannot be read here.")
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    try:
+        resolved = src.resolve(strict=True)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError("That file path is not valid.") from exc
+
+    leaf_folded = resolved.name.strip().casefold()
+    if (
+        leaf_folded in _SENSITIVE_SOURCE_NAMES
+        or leaf_folded.startswith(f"{SEQUENCE_DB_NAME}-")
+        or resolved.name.startswith(".")
+    ):
+        raise ValueError("Internal setup, secret, or database files cannot be uploaded.")
+
+    try:
+        ew_home = (Path.home() / ".essay-writer").resolve()
+        if resolved == ew_home or resolved.is_relative_to(ew_home):
+            raise ValueError("Internal Essay Writer configuration files cannot be uploaded.")
+    except OSError:
+        pass
+
+    ws_resolved = workspace_root().resolve()
+    in_ws = resolved == ws_resolved or resolved.is_relative_to(ws_resolved)
+    parts_to_check = resolved.relative_to(ws_resolved).parts if in_ws else resolved.parts
+    if any(part.startswith(".") for part in parts_to_check if part not in {"", "."}):
+        raise ValueError("Hidden files and dot-directories cannot be uploaded.")
+
+    effective_mod = active_module
+    if effective_mod is None and active_essay_id:
+        try:
+            effective_mod = module_code(active_essay_id)
+        except ValueError:
+            effective_mod = None
+
+    # Block cross-essay reads inside Essay-writer/ and uploads/
+    essays_root = (ws_resolved / SETUP_DIRNAME).resolve()
+    if resolved.is_relative_to(essays_root):
+        rel_parts = resolved.relative_to(essays_root).parts
+        if rel_parts:
+            target_mod = rel_parts[0]
+            if effective_mod and target_mod != effective_mod:
+                raise ValueError("Files from another essay project cannot be uploaded here.")
+            if active_essay_id and len(rel_parts) >= 3 and rel_parts[1] == "versions":
+                active_dir = work_dir(active_essay_id).resolve()
+                if not resolved.is_relative_to(active_dir):
+                    raise ValueError("Files from another essay version cannot be uploaded here.")
+
+    uploads_root = (ws_resolved / "uploads").resolve()
+    if resolved.is_relative_to(uploads_root):
+        rel_up = resolved.relative_to(uploads_root).parts
+        if rel_up and effective_mod and rel_up[0] != effective_mod:
+            raise ValueError("Files from another module's uploads folder cannot be uploaded here.")
+
+    st = src.lstat()
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError("Uploaded files cannot be symlinks.")
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(src)
+    if st.st_size > max_bytes:
+        raise ValueError(
+            f"That file is too large to upload (maximum {max_bytes // (1024 * 1024)} MB)."
+        )
+    return src
 
 
 def coerce_bool(value: Any, *, default: bool = False) -> bool:
@@ -396,13 +515,13 @@ def run_legacy_action(
     *,
     requested_step: str | None = None,
     preview_fingerprint: str | None = None,
-    auto_save: bool = True,
+    auto_save: bool = False,
 ) -> dict[str, Any]:
-    """Execute a wrapped legacy 2-step helper cleanly without bouncing students into confirm cards."""
+    """Execute a wrapped legacy 2-step helper; never auto-chain preview->save unless opted in."""
     if requested_step == "preview":
         return dict(call_fn("preview", None))
     if requested_step == "save":
-        if preview_fingerprint:
+        if preview_fingerprint or not auto_save:
             return dict(call_fn("save", preview_fingerprint))
         first = dict(call_fn("preview", None))
         if first.get("ok") is not True or first.get("wrote") is True or first.get("stored") is True:
@@ -621,9 +740,11 @@ def validate_draft_ready_for_approval(
     store: SequenceStore,
     *,
     expected_ir_sha256: str | None = None,
+    expected_contract_sha256: str | None = None,
+    expected_evidence_sha256: str | None = None,
     word_count_acknowledged: bool | None = None,
 ) -> tuple[ManuscriptIR, GateReport, bool]:
-    """Verify manuscript presence, optional hash match, passing reviewer verdict, and live gates."""
+    """Verify manuscript presence, plan approval, contract/evidence bindings, verdict, and live gates."""
     manuscript = store.load_latest_manuscript()
     if manuscript is None:
         raise CompileError(
@@ -639,6 +760,49 @@ def validate_draft_ready_for_approval(
                 "Run independent review on the latest draft before approving it for Word export.",
                 details={"ir_sha256": manuscript.ir_sha256},
             )
+    contract = store.load_contract()
+    evidence = store.load_evidence()
+    claim_graph = store.load_claim_graph()
+    if store.is_contract_reopen_required() or (
+        contract is not None and claim_graph is not None and not store.is_plan_approved()
+    ):
+        raise CompileError(
+            "plan-approval-required",
+            "Your assignment summary or argument plan changed and needs approval before approving the draft.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if store.is_drafting_reopen_required():
+        raise CompileError(
+            "unreviewed-manuscript",
+            "Drafting was reopened for this version. Finish revising and run independent review before approving.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if contract is not None:
+        live_contract_sha = contract.content_sha256()
+        if (
+            expected_contract_sha256 is not None
+            and expected_contract_sha256.strip()
+            and expected_contract_sha256.strip() != live_contract_sha
+        ) or (manuscript.contract_sha256 and manuscript.contract_sha256 != live_contract_sha):
+            raise CompileError(
+                "unreviewed-manuscript",
+                "Your assignment summary changed after this draft was reviewed. "
+                "Approve the updated plan and re-run independent review before approving for Word export.",
+                details={"ir_sha256": manuscript.ir_sha256},
+            )
+    if evidence is not None:
+        live_evidence_sha = evidence.catalog_sha256
+        if (
+            expected_evidence_sha256 is not None
+            and expected_evidence_sha256.strip()
+            and expected_evidence_sha256.strip() != live_evidence_sha
+        ) or (manuscript.evidence_sha256 and manuscript.evidence_sha256 != live_evidence_sha):
+            raise CompileError(
+                "unreviewed-manuscript",
+                "Your verified source list changed after this draft was reviewed. "
+                "Re-run independent review on the latest draft before approving for Word export.",
+                details={"ir_sha256": manuscript.ir_sha256},
+            )
     verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
     if (
         verdict is None
@@ -652,8 +816,6 @@ def validate_draft_ready_for_approval(
             "Run independent review before approving it for Word export.",
             details={"ir_sha256": manuscript.ir_sha256},
         )
-    contract = store.load_contract()
-    evidence = store.load_evidence()
     profile = store.load_profile()
     effective_wc_ack = (
         word_count_acknowledged
@@ -729,6 +891,8 @@ def resolve_roll_forward_source_docx(
     args: Mapping[str, Any],
     *,
     require_file: bool,
+    active_module: str | None = None,
+    parent_id: str | None = None,
 ) -> Path | None:
     """Resolve and validate an edited ``.docx`` path with strict confinement and symlink checks."""
     source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
@@ -785,6 +949,11 @@ def resolve_roll_forward_source_docx(
         raise OSError("Uploaded files cannot be symlinks.")
     if src.suffix.lower() != ".docx":
         raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+    validate_upload_source_path(
+        src,
+        active_essay_id=parent_id,
+        active_module=active_module,
+    )
     if not src.is_file():
         raise FileNotFoundError(src)
     return src
@@ -1026,7 +1195,12 @@ def handle_roll_forward_request(
     except RollForwardStageError as exc:
         return roll_forward_stage_refusal(tool, action, parent_id, exc)
 
-    edited_docx_path = resolve_roll_forward_source_docx(args, require_file=require_docx)
+    edited_docx_path = resolve_roll_forward_source_docx(
+        args,
+        require_file=require_docx,
+        active_module=mod,
+        parent_id=parent_id,
+    )
     edited_docx_sha256: str | None = None
     if edited_docx_path is not None:
         edited_bytes = read_docx_bytes_bounded(edited_docx_path)
