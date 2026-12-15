@@ -15,7 +15,9 @@ save keeps it. A removed id is not given to another entry.
 from __future__ import annotations
 
 import hashlib
+import html
 import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -705,6 +707,128 @@ def _id_set(record: Mapping[str, Any]) -> set[str]:
     return found
 
 
+_CHAR_TRANSLIT = str.maketrans(
+    {
+        "ø": "o",
+        "Ø": "O",
+        "ł": "l",
+        "Ł": "L",
+        "đ": "d",
+        "Đ": "D",
+        "ß": "ss",
+        "æ": "ae",
+        "Æ": "AE",
+        "œ": "oe",
+        "Œ": "OE",
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u2010": "-",
+    }
+)
+_HTML_BLOCK_TAG = re.compile(r"</?(?:br|div|h[1-6]|li|p|td|th|tr)\b[^>]*>", re.IGNORECASE)
+_HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
+_LEADING_ARTICLE = re.compile(r"^(?:the|a|an)\s+(?=\S+\s+\S+)")
+
+
+def _strip_accents(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.translate(_CHAR_TRANSLIT))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _norm_title_for_match(value: str) -> str:
+    unescaped = html.unescape(value)
+    no_tags = _HTML_TAG.sub("", _HTML_BLOCK_TAG.sub(" ", unescaped))
+    ascii_folded = _strip_accents(no_tags)
+    amp_folded = re.sub(r"\s*&\s*", " and ", ascii_folded)
+    cleaned = re.sub(r"[^a-z0-9]+", " ", amp_folded.casefold()).strip()
+    return _LEADING_ARTICLE.sub("", cleaned)
+
+
+def _norm_author_piece(value: str) -> str:
+    unescaped = html.unescape(value)
+    ascii_folded = _strip_accents(unescaped)
+    return re.sub(r"[^a-z0-9]+", " ", ascii_folded.casefold()).strip()
+
+
+def _given_tokens(given: str) -> list[str]:
+    return [tok for tok in _norm_author_piece(given).split() if tok]
+
+
+def _given_compatible(left: list[str], right: list[str]) -> bool:
+    if not left or not right:
+        return not left and not right
+    limit = min(len(left), len(right), 2)
+    for idx in range(limit):
+        a, b = left[idx], right[idx]
+        if a == b:
+            continue
+        if len(a) == 1 and b.startswith(a):
+            continue
+        if len(b) == 1 and a.startswith(b):
+            continue
+        return False
+    return True
+
+
+def _single_author_match(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    left_org = text(left.get("organisation"))
+    right_org = text(right.get("organisation"))
+    if left_org or right_org:
+        left_label = left_org or (text(left.get("family")) if not text(left.get("given")) else "")
+        right_label = right_org or (
+            text(right.get("family")) if not text(right.get("given")) else ""
+        )
+        if not left_label or not right_label:
+            return False
+        norm_l = re.sub(r"^the\s+(?=\S+)", "", _norm_author_piece(left_label))
+        norm_r = re.sub(r"^the\s+(?=\S+)", "", _norm_author_piece(right_label))
+        return bool(norm_l) and norm_l == norm_r
+    left_family = _norm_author_piece(text(left.get("family")))
+    right_family = _norm_author_piece(text(right.get("family")))
+    if not left_family or left_family != right_family:
+        return False
+    return _given_compatible(
+        _given_tokens(text(left.get("given"))),
+        _given_tokens(text(right.get("given"))),
+    )
+
+
+def _extract_authors_for_match(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw_authors = record.get("authors")
+    if isinstance(raw_authors, list) and raw_authors:
+        cleaned = [html.unescape(item) if isinstance(item, str) else item for item in raw_authors]
+        parsed = structured_authors(cleaned)
+        if parsed:
+            return parsed
+    raw_author = author_text(record)
+    if not raw_author:
+        return []
+    return structured_authors(html.unescape(raw_author))
+
+
+def _authors_match(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    left_list = _extract_authors_for_match(left)
+    right_list = _extract_authors_for_match(right)
+    if not left_list or not right_list:
+        return False
+    left_et = any(item.get("et_al") is True for item in left_list)
+    right_et = any(item.get("et_al") is True for item in right_list)
+    if left_et and right_et:
+        limit = min(len(left_list), len(right_list))
+        return all(
+            _single_author_match(a, b)
+            for a, b in zip(left_list[:limit], right_list[:limit], strict=True)
+        )
+    if left_et != right_et:
+        et_side, full_side = (left_list, right_list) if left_et else (right_list, left_list)
+        if len(full_side) <= len(et_side):
+            return False
+        return all(_single_author_match(a, b) for a, b in zip(et_side, full_side, strict=False))
+    if len(left_list) != len(right_list):
+        return False
+    return all(_single_author_match(a, b) for a, b in zip(left_list, right_list, strict=True))
+
+
 def _tya(record: Mapping[str, Any]) -> tuple[str, str, str]:
     return (
         fold_piece(title_text(record)),
@@ -750,6 +874,13 @@ def same_source(
     title, year, author = _tya(one)
     if title and year and author and (title, year, author) == _tya(other):
         return True
+    norm_year_left = year_text(one)
+    norm_year_right = year_text(other)
+    if norm_year_left and norm_year_left == norm_year_right:
+        norm_title_left = _norm_title_for_match(title_text(one))
+        norm_title_right = _norm_title_for_match(title_text(other))
+        if norm_title_left and norm_title_left == norm_title_right and _authors_match(one, other):
+            return True
     return False
 
 
@@ -1037,71 +1168,440 @@ _ORG_EXACT = frozenset(
 )
 _ORG_WORDS = frozenset(
     {
+        "academy",
+        "administration",
         "agency",
+        "assembly",
         "association",
         "authority",
         "bureau",
-        "centre",
+        "cabinet",
         "center",
+        "centre",
+        "chancellor",
+        "chancery",
         "commission",
         "committee",
+        "confederation",
+        "congress",
+        "conservancy",
         "consortium",
+        "constabulary",
+        "consulate",
+        "co-operative",
+        "cooperative",
         "corporation",
         "council",
+        "customs",
         "department",
         "directorate",
+        "embassy",
+        "exchequer",
+        "executive",
         "federation",
+        "forum",
         "foundation",
         "government",
+        "health",
+        "hospital",
+        "inspectorate",
         "institute",
         "institution",
+        "judiciary",
+        "laboratories",
+        "laboratory",
+        "legislature",
+        "library",
         "ministry",
+        "municipal",
+        "municipality",
+        "museum",
+        "observatory",
         "office",
+        "ombudsman",
         "organisation",
         "organization",
+        "panel",
         "parliament",
         "partnership",
-        "programme",
+        "police",
+        "presidency",
         "program",
+        "programme",
+        "registrar",
+        "registry",
+        "regulator",
+        "revenue",
         "secretariat",
+        "senate",
         "society",
+        "syndicate",
+        "taskforce",
+        "treasury",
+        "tribunal",
         "university",
     }
 )
+_SINGLE_ORG_WORDS = frozenset({"eurostat", "europol", "government", "interpol", "parliament"})
+_ORG_ACRONYMS = frozenset(
+    {
+        "BBC",
+        "BMA",
+        "BSI",
+        "CDC",
+        "CMA",
+        "CQC",
+        "DEFRA",
+        "DHSC",
+        "DWP",
+        "EPA",
+        "EU",
+        "FAO",
+        "FCA",
+        "FCDO",
+        "FDA",
+        "GLA",
+        "GMC",
+        "HMRC",
+        "HSE",
+        "ICO",
+        "IEC",
+        "IEEE",
+        "IETF",
+        "ILO",
+        "IMF",
+        "IPCC",
+        "ISO",
+        "MHRA",
+        "NAO",
+        "NASA",
+        "NATO",
+        "NHS",
+        "NICE",
+        "NIH",
+        "NIHR",
+        "NMC",
+        "OBR",
+        "OECD",
+        "ONS",
+        "PHE",
+        "SRA",
+        "TFL",
+        "UKHSA",
+        "UKRI",
+        "UN",
+        "UNDP",
+        "UNEP",
+        "UNESCO",
+        "UNHCR",
+        "UNICEF",
+        "WHO",
+        "WMO",
+        "WTO",
+    }
+)
+_ORG_PREFIX_ACRONYMS = _ORG_ACRONYMS | frozenset({"HM", "H.M.", "UK", "U.K.", "U.N.", "US", "U.S."})
+_UK_REGULATOR_RE = re.compile(r"^Of(?:[cgqstw][a-z]{1,6}|rail|S)$")
+_ACRO_HYPHEN_RE = re.compile(r"^[A-Z]{2,5}-[A-Z][a-z][A-Za-z-]*$")
+_PREFIX_ACRO_RE = re.compile(r"^(?:(?:UK|HM)[A-Z]{2,}|UN[BCDFGHJKLMNPQRSTVWXZ][A-Z]+)$")
 _BANK_QUALIFIERS = frozenset(
     {
         "african",
         "asian",
         "central",
+        "commercial",
         "development",
         "european",
         "federal",
         "inter-american",
         "international",
+        "investment",
         "national",
         "reserve",
+        "royal",
+        "savings",
         "world",
     }
 )
+_COURT_QUALIFIERS = frozenset(
+    {
+        "administrative",
+        "appeals",
+        "appellate",
+        "bankruptcy",
+        "circuit",
+        "constitutional",
+        "county",
+        "criminal",
+        "crown",
+        "district",
+        "employment",
+        "european",
+        "family",
+        "federal",
+        "high",
+        "international",
+        "magistrates",
+        "probate",
+        "supreme",
+        "tax",
+        "uk",
+    }
+)
+_SERVICE_QUALIFIERS = frozenset(
+    {
+        "ambulance",
+        "border",
+        "civil",
+        "coastguard",
+        "correctional",
+        "crown",
+        "diplomatic",
+        "emergency",
+        "employment",
+        "fire",
+        "foreign",
+        "forest",
+        "health",
+        "immigration",
+        "information",
+        "internal",
+        "meteorological",
+        "national",
+        "park",
+        "postal",
+        "prison",
+        "probation",
+        "prosecution",
+        "public",
+        "research",
+        "revenue",
+        "security",
+        "social",
+        "statistical",
+        "weather",
+        "wildlife",
+    }
+)
+_BOARD_QUALIFIERS = frozenset(
+    {
+        "advisory",
+        "audit",
+        "aviation",
+        "economic",
+        "editorial",
+        "education",
+        "energy",
+        "environment",
+        "ethics",
+        "executive",
+        "federal",
+        "financial",
+        "governing",
+        "health",
+        "housing",
+        "labor",
+        "labour",
+        "medical",
+        "national",
+        "nursing",
+        "parole",
+        "planning",
+        "policy",
+        "regulators",
+        "regulatory",
+        "review",
+        "safety",
+        "school",
+        "standards",
+        "transport",
+        "water",
+    }
+)
+_FUND_QUALIFIERS = frozenset(
+    {
+        "charitable",
+        "climate",
+        "development",
+        "emergency",
+        "european",
+        "global",
+        "international",
+        "monetary",
+        "national",
+        "pension",
+        "public",
+        "research",
+        "sovereign",
+        "trust",
+        "united",
+    }
+)
+_SURVEY_QUALIFIERS = frozenset(
+    {"british", "geological", "national", "ordnance", "public", "social", "statistical", "us"}
+)
+_TRUST_QUALIFIERS = frozenset(
+    {
+        "charitable",
+        "civic",
+        "conservation",
+        "education",
+        "foundation",
+        "health",
+        "hospital",
+        "housing",
+        "national",
+        "nhs",
+        "wellcome",
+        "wildlife",
+        "woodland",
+    }
+)
+_UNION_QUALIFIERS = frozenset(
+    {
+        "african",
+        "civil",
+        "credit",
+        "european",
+        "international",
+        "national",
+        "postal",
+        "student",
+        "students",
+        "trade",
+        "workers",
+    }
+)
+_OF_HEADWORDS = frozenset(
+    {
+        "bank",
+        "board",
+        "chamber",
+        "chambers",
+        "church",
+        "city",
+        "college",
+        "company",
+        "conference",
+        "convention",
+        "county",
+        "court",
+        "faculty",
+        "fellows",
+        "fellowship",
+        "friends",
+        "guild",
+        "house",
+        "houses",
+        "kingdom",
+        "league",
+        "order",
+        "principality",
+        "province",
+        "republic",
+        "school",
+        "secretary",
+        "state",
+        "states",
+        "synod",
+        "trust",
+        "union",
+    }
+)
+_CORP_SUFFIXES = frozenset({"corp", "gmbh", "inc", "llc", "llp", "ltd", "plc", "pty"})
+
+
+def _is_org_acronym_token(token: str) -> bool:
+    bare = token.strip(".,;:()[]{}\"'")
+    if not bare or not bare.isascii() or "'" in bare or bare in _ROMAN_SUFFIXES:
+        return False
+    if bare in _ORG_ACRONYMS:
+        return True
+    if _ACRO_HYPHEN_RE.fullmatch(bare) is not None:
+        return True
+    if _PREFIX_ACRO_RE.fullmatch(bare) is not None:
+        return True
+    letters = [ch for ch in bare if ch.isalpha()]
+    if len(letters) >= 3 and bare.isupper() and not any(ch in "AEIOUY" for ch in letters):
+        return True
+    return bare.isupper() and len(letters) >= 1 and any(ch.isdigit() or ch == "&" for ch in bare)
+
+
+def _has_multiword_org_cue(raw_tokens: list[str], words: list[str]) -> bool:
+    if len(words) < 2:
+        return False
+    if words[0] == "the":
+        return True
+    head_raw = raw_tokens[0].strip(".,;:()[]{}\"'")
+    if head_raw in _ORG_PREFIX_ACRONYMS or _is_org_acronym_token(head_raw):
+        return True
+    alpha_tokens = [
+        tok.strip(".,;:()[]{}\"'") for tok in raw_tokens if any(c.isalpha() for c in tok)
+    ]
+    if (
+        len(alpha_tokens) >= 2
+        and all(tok.isascii() and tok.isupper() for tok in alpha_tokens)
+        and not any(_is_initial(tok) for tok in raw_tokens)
+        and any(tok in _ORG_PREFIX_ACRONYMS or _is_org_acronym_token(tok) for tok in alpha_tokens)
+    ):
+        return True
+    if any(word in _ORG_WORDS for word in words):
+        return True
+    if any(word in _CORP_SUFFIXES for word in words[1:]):
+        return True
+    if len(words) >= 3 and "for" in words[1:-1]:
+        return True
+    for idx, word in enumerate(words[:-1]):
+        if word in _OF_HEADWORDS and words[idx + 1] == "of":
+            return True
+    qualifier_pairs = (
+        ("bank", _BANK_QUALIFIERS),
+        ("court", _COURT_QUALIFIERS),
+        ("service", _SERVICE_QUALIFIERS),
+        ("board", _BOARD_QUALIFIERS),
+        ("fund", _FUND_QUALIFIERS),
+        ("survey", _SURVEY_QUALIFIERS),
+        ("trust", _TRUST_QUALIFIERS),
+        ("union", _UNION_QUALIFIERS),
+    )
+    for headword, qualifiers in qualifier_pairs:
+        for idx, word in enumerate(words):
+            if word == headword and idx > 0 and any(q in qualifiers for q in words[:idx]):
+                return True
+    return False
 
 
 def is_organisation_name(value: str) -> bool:
     """True when an author string names a corporate or institutional body."""
     cleaned = re.sub(r"\s+", " ", value).strip()
-    if not cleaned:
+    if not cleaned or ";" in cleaned:
         return False
     folded = cleaned.casefold()
     if folded in _ORG_EXACT:
         return True
-    words = [
-        re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", token).casefold() for token in cleaned.split()
-    ]
+    if "," in cleaned:
+        parts = [part.strip() for part in cleaned.split(",") if part.strip()]
+        if len(parts) == 2:
+            after_tokens = parts[1].split()
+            if _is_initials_only(parts[1]) or (
+                after_tokens
+                and all(_is_personal_given_token(tok) for tok in after_tokens)
+                and not is_organisation_name(parts[0])
+            ):
+                return False
+    raw_tokens = cleaned.split()
+    words = [re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", token).casefold() for token in raw_tokens]
     words = [w for w in words if w]
-    if len(words) < 2:
+    if not words:
         return False
-    if any(word in _ORG_WORDS for word in words):
-        return True
-    return words[-1] == "bank" and any(word in _BANK_QUALIFIERS for word in words[:-1])
+    if len(words) == 1:
+        bare_raw = raw_tokens[0].strip(".,;:()[]{}\"'")
+        return (
+            words[0] in _SINGLE_ORG_WORDS
+            or _UK_REGULATOR_RE.fullmatch(bare_raw) is not None
+            or _is_org_acronym_token(bare_raw)
+        )
+    return _has_multiword_org_cue(raw_tokens, words)
 
 
 def split_natural_person(value: str) -> tuple[str, str] | None:

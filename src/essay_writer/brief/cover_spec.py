@@ -14,10 +14,71 @@ from essay_writer.workspace.paths import module_code, sequence_number
 NAME_KEYS = frozenset({"student_name", "student"})
 NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registration_number"})
 
+_CODE_CORE = r"[A-Z]{2,6}(?:\d{3,4}(?:[A-Z]{2,8})?|[ -]\d{3,4}[A-Z]{0,8})"
+_CODE_BOUNDARY = r"(?!\d|-\d|\.\d)\b"
 _MODULE_CODE = re.compile(
-    r"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*([A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?)\b"
+    rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
+    rf"(?i:(?:module|course|unit|subject|paper)(?:[ \t]+code\b[ \t]*[:\-]?|[ \t]*[:\-]))"
+    rf"[ \t]*({_CODE_CORE}){_CODE_BOUNDARY}"
 )
-_MODULE_TITLE = re.compile(r"(?im)^[ \t]*module[ \t]+title[ \t]*:[ \t]*(\S.*)$")
+_INLINE_MODULE_CODE = re.compile(
+    rf"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*({_CODE_CORE}){_CODE_BOUNDARY}"
+)
+_MODULE_TITLE = re.compile(
+    r"(?im)^[ \t]*(?:module|course|unit|subject|paper)[ \t]+title[ \t]*:[ \t]*(\S.*)$"
+)
+_LABELLED_CODE_TITLE = re.compile(
+    rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
+    rf"(?i:(?:module|course|unit|subject|paper)(?:[ \t]+code)?[ \t]*[:\-])[ \t]*"
+    rf"(?P<code>{_CODE_CORE}){_CODE_BOUNDARY}"
+    rf"(?:[ \t]*(?::|[—–]|-[ \t])[ \t]*|[ \t]+)(?P<title>[A-Za-z][^\n]*)$"
+)
+_HEADER_CODE_TITLE = re.compile(
+    rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?P<code>{_CODE_CORE}){_CODE_BOUNDARY}"
+    rf"[ \t]*(?::|[—–]|-[ \t])[ \t]*(?P<title>[A-Z][^\n]*)$"
+)
+_NON_MODULE_PREFIXES = frozenset(
+    {
+        "ANNEX",
+        "AY",
+        "BLDG",
+        "CHAP",
+        "COVID",
+        "DOI",
+        "EU",
+        "FIG",
+        "FY",
+        "GRANT",
+        "HALL",
+        "HTML",
+        "HTTP",
+        "IEEE",
+        "ISBN",
+        "ISO",
+        "ISSN",
+        "JSON",
+        "NO",
+        "PAGE",
+        "PART",
+        "PP",
+        "REF",
+        "RFC",
+        "ROOM",
+        "SARS",
+        "SEC",
+        "SECT",
+        "STEP",
+        "TAB",
+        "TASK",
+        "TERM",
+        "UK",
+        "UN",
+        "US",
+        "VOL",
+        "WEEK",
+        "YAML",
+    }
+)
 _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
 _TITLE_PAGE = re.compile(
@@ -318,22 +379,52 @@ def mint_module_id(title: str) -> str:
     return raw
 
 
+def _is_valid_module_code(code: str, *, unlabelled: bool = False) -> bool:
+    prefix_match = re.match(r"^([A-Z]{2,6})", code)
+    if not prefix_match:
+        return False
+    prefix = prefix_match.group(1)
+    if prefix in _NON_MODULE_PREFIXES:
+        return False
+    if unlabelled and len(prefix) == 2 and re.match(r"^[A-Z]{2}[ -](?:19|20)\d{2}$", code):
+        return False
+    return True
+
+
+def _header_code_and_title(plain: str) -> tuple[str | None, str]:
+    for pattern, unlabelled in ((_LABELLED_CODE_TITLE, False), (_HEADER_CODE_TITLE, True)):
+        for match in pattern.finditer(plain):
+            code = match.group("code").strip()
+            if _is_valid_module_code(code, unlabelled=unlabelled):
+                return code, match.group("title").strip()
+    return None, ""
+
+
 def module_title_from_brief(text: str) -> str:
     """The module title line the brief prints, or empty string when absent."""
     if not isinstance(text, str) or not text.strip():
         return ""
-    match = _MODULE_TITLE.search(_plain_brief(text))
-    return match.group(1).strip() if match else ""
+    plain = _plain_brief(text)
+    match = _MODULE_TITLE.search(plain)
+    if match:
+        return match.group(1).strip()
+    _code, title = _header_code_and_title(plain)
+    return title
 
 
 def module_id_from_brief(text: str) -> str | None:
     """The code the brief prints, or a short id from the module title."""
     if not isinstance(text, str) or not text.strip():
         return None
-    plain = unmarked_labels(text)
-    found = _MODULE_CODE.findall(plain)
+    plain = _plain_brief(text)
+    found = [code for code in _MODULE_CODE.findall(plain) if _is_valid_module_code(code)]
+    if not found:
+        found = [code for code in _INLINE_MODULE_CODE.findall(plain) if _is_valid_module_code(code)]
     if found:
         return max(found, key=len)
+    header_code, _header_title = _header_code_and_title(plain)
+    if header_code:
+        return header_code
     title = module_title_from_brief(text)
     if title:
         return mint_module_id(title)
@@ -532,7 +623,12 @@ def stated_cover_values(text: str) -> list[str]:
             value = match.group(1).strip()
             if value:
                 values.append(value)
-    values.extend(_MODULE_CODE.findall(text))
+    values.extend(code for code in _MODULE_CODE.findall(text) if _is_valid_module_code(code))
+    header_code, header_title = _header_code_and_title(_plain_brief(text))
+    if header_code and header_code not in values:
+        values.append(header_code)
+    if header_title and header_title not in values:
+        values.append(header_title)
     return values
 
 
