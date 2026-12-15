@@ -322,6 +322,7 @@ def _run_coverage(root: Path) -> tuple[int, str]:
                 "pytest",
                 "-q",
                 "--cov=essay_writer",
+                "--cov=camp_cite",
                 "--cov-report=term",
                 "--cov-fail-under=85",
             ],

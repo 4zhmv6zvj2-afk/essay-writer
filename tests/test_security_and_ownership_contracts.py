@@ -15,11 +15,13 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+import camp_cite
 import essay_writer
 
 pytestmark = pytest.mark.contract
 
 REPO = Path(__file__).resolve().parents[1]
+ALL_SRC_ROOT = REPO / "src"
 SRC_ROOT = REPO / "src" / "essay_writer"
 TESTS_ROOT = REPO / "tests"
 
@@ -49,7 +51,7 @@ def _iter_python_files(root: Path, *, skip_vendor: bool = True) -> list[Path]:
 def test_no_weak_md5_or_sha1_hashes_in_src_or_tests() -> None:
     """Ban hashlib.md5/sha1 across src and tests so weak-hash CodeQL alerts cannot land."""
     violations: list[str] = []
-    for root in (SRC_ROOT, TESTS_ROOT):
+    for root in (ALL_SRC_ROOT, TESTS_ROOT):
         for path in _iter_python_files(root):
             tree = ast.parse(path.read_bytes(), filename=str(path))
             for node in ast.walk(tree):
@@ -78,33 +80,37 @@ def test_no_weak_md5_or_sha1_hashes_in_src_or_tests() -> None:
 
 
 def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
-    """Every compiled regex in src/essay_writer completes adversarial inputs in <100ms."""
+    """Every compiled regex in src/essay_writer and src/camp_cite completes adversarial inputs in <100ms."""
     slow: list[str] = []
     checked = 0
-    for modinfo in pkgutil.walk_packages(essay_writer.__path__, essay_writer.__name__ + "."):
-        if "._vendor" in modinfo.name or modinfo.name.endswith(".__main__"):
-            continue
-        mod = importlib.import_module(modinfo.name)
-        for attr, val in vars(mod).items():
-            if not isinstance(val, re.Pattern):
+    for pkg in (essay_writer, camp_cite):
+        for modinfo in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+            if "._vendor" in modinfo.name or modinfo.name.endswith(".__main__"):
                 continue
-            checked += 1
-            is_bytes = isinstance(val.pattern, bytes)
-            for payload in _ADVERSARIAL_REGEX_PAYLOADS:
-                sample: str | bytes = payload.encode("ascii") if is_bytes else payload
-                started = time.perf_counter()
-                val.search(sample)
-                elapsed = time.perf_counter() - started
-                if elapsed > 0.1:
-                    slow.append(f"{modinfo.name}.{attr}: {elapsed:.3f}s on {payload[:24]!r}")
+            mod = importlib.import_module(modinfo.name)
+            for attr, val in vars(mod).items():
+                if not isinstance(val, re.Pattern):
+                    continue
+                checked += 1
+                is_bytes = isinstance(val.pattern, bytes)
+                for payload in _ADVERSARIAL_REGEX_PAYLOADS:
+                    sample: str | bytes = payload.encode("ascii") if is_bytes else payload
+                    started = time.perf_counter()
+                    val.search(sample)
+                    elapsed = time.perf_counter() - started
+                    if elapsed > 0.1:
+                        slow.append(f"{modinfo.name}.{attr}: {elapsed:.3f}s on {payload[:24]!r}")
     assert checked > 100
     assert slow == []
 
 
 def test_author_particles_table_has_one_owner() -> None:
-    """Only research/sources.py may define AUTHOR_PARTICLES (no shadow copies)."""
+    """Only camp_cite/names.py may define AUTHOR_PARTICLES (re-exported by research/sources.py)."""
+    from camp_cite import names as camp_names
+    from essay_writer.research import sources as sources_mod
+
     definers: list[str] = []
-    for path in _iter_python_files(SRC_ROOT):
+    for path in _iter_python_files(ALL_SRC_ROOT):
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in tree.body:
             targets: list[ast.AST] = []
@@ -117,8 +123,9 @@ def test_author_particles_table_has_one_owner() -> None:
                     "AUTHOR_PARTICLES",
                     "_AUTHOR_PARTICLES",
                 }:
-                    definers.append(path.relative_to(SRC_ROOT).as_posix())
-    assert definers == ["research/sources.py"]
+                    definers.append(path.relative_to(ALL_SRC_ROOT).as_posix())
+    assert definers == ["camp_cite/names.py"]
+    assert sources_mod.AUTHOR_PARTICLES is camp_names.AUTHOR_PARTICLES
 
 
 def test_state_json_writes_stay_in_workspace_state() -> None:

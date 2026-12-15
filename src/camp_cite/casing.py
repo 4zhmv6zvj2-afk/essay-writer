@@ -1,0 +1,404 @@
+"""Deterministic title-case and sentence-case helpers with acronym and provenance protection."""
+
+from __future__ import annotations
+
+import re
+
+from camp_cite.model import FieldProvenance, TitleCasing
+
+_WORD_CHUNK = re.compile(r"(\s+)")
+_HYPHEN_SPLIT = re.compile(r"([-\u2010\u2011\u2013\u2014/])")
+_ROMAN_UPPER = re.compile(
+    r"^(?:M{1,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
+    r"|(?:CM|CD|DC{0,3}|C{1,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
+    r"|(?:XC|XL|LX{0,3}|X{1,3})(?:IX|IV|V?I{0,3})"
+    r"|(?:IX|IV|VI{0,3}|I{1,3}))$"
+)
+_KNOWN_ACRONYMS = frozenset(
+    {
+        "AI",
+        "BBC",
+        "CDC",
+        "DNA",
+        "EU",
+        "FDA",
+        "GDP",
+        "HIV",
+        "ICT",
+        "IMF",
+        "IPCC",
+        "IT",
+        "MRI",
+        "NASA",
+        "NATO",
+        "NHS",
+        "NICE",
+        "NIH",
+        "OECD",
+        "ONS",
+        "RNA",
+        "UK",
+        "UN",
+        "UNESCO",
+        "UNICEF",
+        "US",
+        "USA",
+        "WHO",
+        "WTO",
+    }
+)
+_MINOR_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "but",
+        "by",
+        "for",
+        "in",
+        "nor",
+        "of",
+        "off",
+        "on",
+        "or",
+        "per",
+        "so",
+        "the",
+        "to",
+        "up",
+        "via",
+        "yet",
+    }
+)
+_ROMAN_PROPER_NAMES = frozenset(
+    {
+        "charles",
+        "edward",
+        "elizabeth",
+        "george",
+        "henry",
+        "james",
+        "king",
+        "louis",
+        "paul",
+        "pope",
+        "queen",
+        "richard",
+        "william",
+    }
+)
+_ROMAN_LEAD_WORDS = _ROMAN_PROPER_NAMES | frozenset(
+    {
+        "war",
+        "part",
+        "type",
+        "stage",
+        "phase",
+        "grade",
+        "class",
+        "chapter",
+        "section",
+        "volume",
+        "vol",
+        "world",
+    }
+)
+_LEAD_PUNCT = "([{\"'‘“"
+_TRAIL_PUNCT = ")]}\"'’”,.;:!?"
+
+
+def _is_roman_token(token: str) -> bool:
+    _lead, core, _trail = _split_affixes(token)
+    return bool(core) and _ROMAN_UPPER.fullmatch(core) is not None
+
+
+def _protected_phrase_word_indices(chunks: list[str]) -> set[int]:
+    """Identify word chunk indices belonging to proper Roman phrases (e.g. 'World War II', 'Henry VIII')."""
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    protected: set[int] = set()
+    for pos_i, chunk_idx in enumerate(word_pos):
+        if not _is_roman_token(chunks[chunk_idx]):
+            continue
+        if pos_i >= 1:
+            prev_idx = word_pos[pos_i - 1]
+            _l, prev_core, _t = _split_affixes(chunks[prev_idx])
+            if prev_core and prev_core[0].isupper():
+                prev_low = prev_core.casefold()
+                if prev_low in _ROMAN_PROPER_NAMES:
+                    protected.add(prev_idx)
+                    if pos_i >= 2 and prev_low == "paul":
+                        prev2_idx = word_pos[pos_i - 2]
+                        _l2, prev2_core, _t2 = _split_affixes(chunks[prev2_idx])
+                        if prev2_core.casefold() == "john":
+                            protected.add(prev2_idx)
+                elif prev_low == "war" and pos_i >= 2:
+                    prev2_idx = word_pos[pos_i - 2]
+                    _l2, prev2_core, _t2 = _split_affixes(chunks[prev2_idx])
+                    if prev2_core.casefold() == "world" and prev2_core[0].isupper():
+                        protected.add(prev2_idx)
+                        protected.add(prev_idx)
+    return protected
+
+
+def _split_affixes(token: str) -> tuple[str, str, str]:
+    start = 0
+    end = len(token)
+    while start < end and token[start] in _LEAD_PUNCT:
+        start += 1
+    while end > start and token[end - 1] in _TRAIL_PUNCT:
+        end -= 1
+    return token[:start], token[start:end], token[end:]
+
+
+def _is_protected_segment(
+    core: str,
+    *,
+    prev_core: str = "",
+    all_caps_input: bool = False,
+) -> bool:
+    if not core:
+        return False
+    # Mixed-case or alphanumeric tokens: pH, iPhone, McDonald, COVID-19, 3D, CO2, mRNA
+    if any(ch.isdigit() for ch in core):
+        return True
+    if any(ch.isupper() for ch in core[1:]) and any(ch.islower() for ch in core):
+        return True
+    # Single-letter pronoun "I"
+    if core == "I":
+        return True
+    # Uppercase Roman numerals (II, III, IV, VIII, or single V/X/L/C/D/M after a Roman cue)
+    if _ROMAN_UPPER.fullmatch(core) is not None:
+        if len(core) >= 2 and core in {
+            "II",
+            "III",
+            "IV",
+            "VI",
+            "VII",
+            "VIII",
+            "IX",
+            "XI",
+            "XII",
+            "XIII",
+            "XIV",
+            "XV",
+            "XVI",
+            "XVII",
+            "XVIII",
+            "XIX",
+            "XX",
+        }:
+            return True
+        if prev_core.casefold() in _ROMAN_LEAD_WORDS:
+            return True
+    # Acronyms
+    letters = [ch for ch in core if ch.isalpha()]
+    if len(letters) >= 2 and all(ch.isupper() for ch in letters):
+        if not all_caps_input:
+            return True
+        if core in _KNOWN_ACRONYMS:
+            return True
+        if len(letters) >= 3 and not any(ch in "AEIOUY" for ch in letters):
+            return True
+    return False
+
+
+def _capitalize_segment(core: str) -> str:
+    if not core:
+        return core
+    return core[0].upper() + core[1:].lower()
+
+
+def _is_all_caps_title(title: str) -> bool:
+    words = [w for w in re.findall(r"[A-Za-z]+", title) if len(w) >= 2]
+    return len(words) >= 3 and all(w.isupper() for w in words)
+
+
+def _should_skip_recasing(
+    provenance: FieldProvenance | str | None,
+    title_casing: TitleCasing | None,
+    target: TitleCasing,
+) -> bool:
+    if provenance == FieldProvenance.PARSED_REFERENCE or provenance == "parsed_reference":
+        return True
+    if title_casing is not None and title_casing == target:
+        return True
+    return False
+
+
+def _transform_segment_sentence(
+    seg: str,
+    *,
+    capitalize: bool,
+    prev_core: str,
+    all_caps_input: bool,
+) -> str:
+    lead, core, trail = _split_affixes(seg)
+    if not core:
+        return seg
+    if _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
+        return f"{lead}{core}{trail}"
+    if capitalize:
+        return f"{lead}{_capitalize_segment(core)}{trail}"
+    return f"{lead}{core.lower()}{trail}"
+
+
+def _transform_segment_title(
+    seg: str,
+    *,
+    force_cap: bool,
+    prev_core: str,
+    all_caps_input: bool,
+    minor_words: frozenset[str],
+) -> str:
+    lead, core, trail = _split_affixes(seg)
+    if not core:
+        return seg
+    if _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
+        return f"{lead}{core}{trail}"
+    lowered = core.lower()
+    if force_cap or lowered not in minor_words:
+        return f"{lead}{_capitalize_segment(core)}{trail}"
+    return f"{lead}{lowered}{trail}"
+
+
+def to_sentence_case(
+    title: str,
+    *,
+    provenance: FieldProvenance | str | None = None,
+    title_casing: TitleCasing | None = None,
+) -> str:
+    """Convert a title to sentence case while protecting acronyms, mixed-case tokens, and Roman numerals.
+
+    Preserves ``title`` unchanged when ``provenance`` is ``parsed_reference`` or
+    ``title_casing`` is already ``"sentence"``.
+    """
+    if not title or _should_skip_recasing(provenance, title_casing, "sentence"):
+        return title
+    all_caps = _is_all_caps_title(title)
+    chunks = _WORD_CHUNK.split(title)
+    phrase_protected = set() if all_caps else _protected_phrase_word_indices(chunks)
+    out: list[str] = []
+    cap_next = True
+    prev_core = ""
+
+    for idx, chunk in enumerate(chunks):
+        if not chunk or chunk.isspace():
+            out.append(chunk)
+            continue
+        if idx in phrase_protected:
+            out.append(chunk)
+            _l, word_core, trail = _split_affixes(chunk)
+            if word_core:
+                prev_core = word_core
+            cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+            continue
+        subparts = _HYPHEN_SPLIT.split(chunk)
+        rebuilt: list[str] = []
+        seg_cap = cap_next
+        local_prev = prev_core
+        for sub in subparts:
+            if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
+                rebuilt.append(sub)
+                if sub == "\u2014":
+                    seg_cap = True
+                continue
+            transformed = _transform_segment_sentence(
+                sub,
+                capitalize=seg_cap,
+                prev_core=local_prev,
+                all_caps_input=all_caps,
+            )
+            rebuilt.append(transformed)
+            _l, core_now, _t = _split_affixes(sub)
+            if core_now:
+                local_prev = core_now
+                seg_cap = False
+        rendered = "".join(rebuilt)
+        out.append(rendered)
+        _l, word_core, trail = _split_affixes(chunk)
+        if word_core:
+            prev_core = word_core
+        cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+    return "".join(out)
+
+
+def to_title_case(
+    title: str,
+    *,
+    provenance: FieldProvenance | str | None = None,
+    title_casing: TitleCasing | None = None,
+    minor_words: frozenset[str] = _MINOR_WORDS,
+) -> str:
+    """Convert a title to title case while protecting acronyms, mixed-case tokens, and Roman numerals.
+
+    Preserves ``title`` unchanged when ``provenance`` is ``parsed_reference`` or
+    ``title_casing`` is already ``"title"``.
+    """
+    if not title or _should_skip_recasing(provenance, title_casing, "title"):
+        return title
+    all_caps = _is_all_caps_title(title)
+    chunks = _WORD_CHUNK.split(title)
+    word_indices = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    if not word_indices:
+        return title
+    first_idx = word_indices[0]
+    last_idx = word_indices[-1]
+
+    out: list[str] = []
+    cap_next = True
+    prev_core = ""
+
+    for idx, chunk in enumerate(chunks):
+        if not chunk or chunk.isspace():
+            out.append(chunk)
+            continue
+        is_edge = idx == first_idx or idx == last_idx
+        subparts = _HYPHEN_SPLIT.split(chunk)
+        rebuilt: list[str] = []
+        local_prev = prev_core
+        first_sub = True
+        for sub in subparts:
+            if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
+                rebuilt.append(sub)
+                continue
+            force_cap = is_edge or cap_next or not first_sub
+            transformed = _transform_segment_title(
+                sub,
+                force_cap=force_cap,
+                prev_core=local_prev,
+                all_caps_input=all_caps,
+                minor_words=minor_words,
+            )
+            rebuilt.append(transformed)
+            _l, core_now, _t = _split_affixes(sub)
+            if core_now:
+                local_prev = core_now
+                first_sub = False
+        rendered = "".join(rebuilt)
+        out.append(rendered)
+        _l, word_core, trail = _split_affixes(chunk)
+        if word_core:
+            prev_core = word_core
+        cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+    return "".join(out)
+
+
+def format_title(
+    title: str,
+    *,
+    target_casing: TitleCasing = "raw",
+    current_casing: TitleCasing = "raw",
+    provenance: FieldProvenance | str | None = None,
+) -> str:
+    """Apply requested title casing only when safe (never re-cases ``parsed_reference``)."""
+    if not title or target_casing == "raw":
+        return title
+    if provenance == FieldProvenance.PARSED_REFERENCE or provenance == "parsed_reference":
+        return title
+    if current_casing == target_casing:
+        return title
+    if target_casing == "sentence":
+        return to_sentence_case(title, provenance=provenance, title_casing=current_casing)
+    return to_title_case(title, provenance=provenance, title_casing=current_casing)

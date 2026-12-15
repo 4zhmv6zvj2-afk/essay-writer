@@ -1,9 +1,9 @@
-"""Pure Cite Them Right Harvard Referencing core package.
+"""Pure Cite Them Right Harvard Referencing core facade for Essay Writer.
 
-Provides ``HarvardCatalog`` for indexed in-text citations, A-Z sorted &
-disambiguated reference entries (with styled runs in one pass), saved-line
-styling, withheld/rejected filtering, marker coverage checks, and compliance
-verification (against in-memory ``ReferenceDocument`` or lazily-opened ``.docx``).
+Delegates in-text citation rendering, year-letter disambiguation, A-Z sorting,
+and reference-list assembly directly to ``camp_cite.styles.harvard_ctr.HarvardCtrPlugin``,
+while keeping ``@S#`` marker coverage, withheld/rejected line filtering, handbook
+compliance verification, and lazy ``.docx`` reading on the Essay Writer side.
 
 Zero ``python-docx``, ``cite_open``, ``saved_sources``, ``citation_limits``,
 ``workspace``, or ``word`` imports at package load time.
@@ -14,18 +14,37 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, Never, Protocol
+from typing import Any, Literal, Protocol
 
+from camp_cite.model import (
+    CitationCluster as CampCitationCluster,
+)
+from camp_cite.model import (
+    CitationItem as CampCitationItem,
+)
+from camp_cite.model import (
+    DocumentCitationPlan,
+    SecondaryRef,
+)
+from camp_cite.pages import parse_locator
+from camp_cite.styles.harvard_ctr import (
+    HarvardCtrPlugin,
+    mapping_to_source_card,
+    validate_citation_form,
+)
 from essay_writer.citations.harvard._authors import (
-    author_identity_key,
-    cite_name,
+    cite_name as cite_name,
+)
+from essay_writer.citations.harvard._authors import (
     clean_str,
     clean_text,
     line_covers_cite,
     line_names_surname,
     normalize_author,
-    reference_sort_key,
     sort_name,
+)
+from essay_writer.citations.harvard._authors import (
+    reference_sort_key as reference_sort_key,
 )
 from essay_writer.citations.harvard._format import (
     ReferenceDocument,
@@ -45,7 +64,7 @@ from essay_writer.citations.harvard._verify import (
     verify_references,
 )
 from essay_writer.citations.writer_markers import marker_ids
-from essay_writer.research.sources import family_name, fold_sort_text, short_form
+from essay_writer.research.sources import family_name, short_form
 
 __all__ = [
     "HANDBOOK_NAME",
@@ -69,15 +88,6 @@ __all__ = [
 ]
 
 Form = Literal["parenthetical", "narrative"]
-_PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
-_NON_PAGE_LOCATOR = re.compile(
-    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|figs?\.|figures?|secs?\.|sections?|"
-    r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|vols?\.|volumes?|"
-    r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
-    r"fns?\.|n\.)\s+\S",
-    re.IGNORECASE,
-)
-_YEAR_NUMBER = re.compile(r"(\d{4})")
 
 
 class CitationItem(Protocol):
@@ -96,160 +106,12 @@ class CitationSpan(Protocol):
     def items(self) -> Sequence[CitationItem]: ...
 
 
-class _CiteItem:
-    __slots__ = (
-        "form",
-        "index",
-        "name",
-        "page_bit",
-        "primary_author",
-        "primary_year",
-        "sort_name",
-        "year",
-    )
-
-    def __init__(
-        self,
-        index: int,
-        form: Form,
-        name: str,
-        sort_name_val: str,
-        year: str,
-        page_bit: str,
-        primary_author: str | None = None,
-        primary_year: str | None = None,
-    ) -> None:
-        self.index = index
-        self.form = form
-        self.name = name
-        self.sort_name = sort_name_val
-        self.year = year
-        self.page_bit = page_bit
-        self.primary_author = primary_author
-        self.primary_year = primary_year
-
-
 def _canonical_id(record: Mapping[str, Any]) -> str:
     for key in ("source_id", "id", "short_id"):
         ident = clean_text(record.get(key))
         if ident:
             return ident
     return ""
-
-
-def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
-    return clean_text(source.get("year")) or str(style["missing_year"])
-
-
-def _with_letter(year: str, letter: str) -> str:
-    if not letter:
-        return year
-    if re.fullmatch(r"\d{4}", year):
-        return f"{year}{letter}"
-    return f"{year} {letter}"
-
-
-def _year_key(year: str) -> tuple[int, str]:
-    match = _YEAR_NUMBER.match(year)
-    if match:
-        return (int(match.group(1)), year)
-    return (10**9, year.casefold())
-
-
-def _letter(index: int) -> str:
-    if 0 <= index < 26:
-        return chr(ord("a") + index)
-    raise ValueError("Too many works share this author and year.")
-
-
-def _compute_letters(
-    sources: Sequence[tuple[str, Mapping[str, Any]]],
-    style: Mapping[str, Any],
-) -> dict[str, str]:
-    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for ident, source in sources:
-        if not ident:
-            continue
-        title = fold_sort_text(clean_text(source.get("title")) or "")
-        key = (author_identity_key(source), _base_year(source, style))
-        groups.setdefault(key, []).append((title, ident))
-    letters: dict[str, str] = {}
-    for rows in groups.values():
-        seen: list[str] = []
-        for _title, ident in sorted(rows):
-            if ident not in seen:
-                seen.append(ident)
-        if len(seen) < 2:
-            continue
-        for index, ident in enumerate(seen):
-            letters[ident] = _letter(index)
-    return letters
-
-
-def _form(raw: object) -> Form:
-    value = raw or "parenthetical"
-    if value == "parenthetical":
-        return "parenthetical"
-    if value == "narrative":
-        return "narrative"
-    raise ValueError("The citation form is not parenthetical or narrative.")
-
-
-def _inside(
-    name: str,
-    year: str,
-    page_bit: str,
-    *,
-    primary_author: str | None = None,
-    primary_year: str | None = None,
-) -> str:
-    text = f"{name}, {year}" if name else year
-    if page_bit:
-        text = f"{text}, {page_bit}"
-    if primary_author and primary_year:
-        return f"{primary_author}, {primary_year}, cited in {text}"
-    return text
-
-
-def _render_single(
-    form: Form,
-    name: str,
-    year: str,
-    page_bit: str,
-    *,
-    primary_author: str | None = None,
-    primary_year: str | None = None,
-) -> str:
-    inside = _inside(
-        name,
-        year,
-        page_bit,
-        primary_author=primary_author,
-        primary_year=primary_year,
-    )
-    if (primary_author and primary_year) or form == "parenthetical" or not name:
-        return f"({inside})"
-    if form == "narrative":
-        if page_bit:
-            return f"{name} ({year}, {page_bit})"
-        return f"{name} ({year})"
-    unexpected: Never = form
-    raise ValueError(unexpected)
-
-
-def _page_bit(raw_page: object, style: Mapping[str, Any]) -> str:
-    if raw_page == "":
-        return ""
-    text = clean_text(raw_page) or ""
-    if not text:
-        return ""
-    if _NON_PAGE_LOCATOR.match(text):
-        return text
-    page = _PAGE_LABEL.sub("", text)
-    if not page:
-        return ""
-    label = style["page_range"] if re.search(r"[-–—,]", page) else style["page_single"]
-    return f"{label} {page}"
 
 
 def _entry_cite_token(entry: Mapping[str, Any]) -> str:
@@ -264,8 +126,21 @@ def _entry_cite_token(entry: Mapping[str, Any]) -> str:
     return ""
 
 
+def _build_camp_item(
+    canon: str,
+    raw_page: object,
+    primary_author: object,
+    primary_year: object,
+) -> CampCitationItem:
+    locator = parse_locator(raw_page) if raw_page != "" else None
+    p_author = clean_text(primary_author)
+    p_year = clean_text(primary_year)
+    secondary = SecondaryRef(author=p_author, year=p_year) if (p_author and p_year) else None
+    return CampCitationItem(source_id=canon, locator=locator, secondary_of=secondary)
+
+
 class HarvardCatalog:
-    """Indexed Cite Them Right catalog with single-pass disambiguation and styling."""
+    """Indexed Cite Them Right catalog delegating citation and bibliography assembly to ``HarvardCtrPlugin``."""
 
     def __init__(
         self,
@@ -273,19 +148,18 @@ class HarvardCatalog:
         sources: tuple[Mapping[str, Any], ...],
         keyed_sources: tuple[tuple[str, Mapping[str, Any]], ...],
         pool: dict[str, tuple[str, Mapping[str, Any]]],
-        cited: tuple[tuple[str, Mapping[str, Any]], ...],
-        letters: dict[str, str],
+        plugin: HarvardCtrPlugin,
+        plan: DocumentCitationPlan,
         style: Mapping[str, Any],
     ) -> None:
         self._sources = sources
         self._keyed_sources = keyed_sources
         self._pool = pool
-        self._cited = cited
-        self._letters = letters
+        self._plugin = plugin
+        self._plan = plan
         self._style = style
         self._exact_styled: dict[str, StyledLine] | None = None
         self._cite_cache: dict[tuple[Any, ...], str] = {}
-        self._source_cite_meta: dict[str, tuple[str, str, str]] = {}
 
     @classmethod
     def from_sources(
@@ -316,10 +190,15 @@ class HarvardCatalog:
                 if alias and alias not in pool:
                     pool[alias] = entry
 
+        cards = tuple(
+            mapping_to_source_card(source, source_id=canon) for canon, source in keyed_sources
+        )
+        plugin = HarvardCtrPlugin(style=resolved_style)
+
         if cited_ids is None:
-            chosen = list(keyed_sources)
+            plan = plugin.plan_document(cards)
         else:
-            chosen = []
+            chosen_items: list[CampCitationItem] = []
             seen_chosen: set[str] = set()
             for ident in cited_ids:
                 if not ident:
@@ -330,113 +209,75 @@ class HarvardCatalog:
                 if found[0] in seen_chosen:
                     continue
                 seen_chosen.add(found[0])
-                chosen.append(found)
+                chosen_items.append(CampCitationItem(source_id=found[0]))
+            plan = plugin.plan_document(
+                cards,
+                (CampCitationCluster("__cited__", "parenthetical", tuple(chosen_items)),),
+            )
 
-        letters = _compute_letters(chosen, resolved_style)
         return cls(
             sources=clean_sources,
             keyed_sources=tuple(keyed_sources),
             pool=pool,
-            cited=tuple(chosen),
-            letters=letters,
+            plugin=plugin,
+            plan=plan,
             style=resolved_style,
         )
 
-    def _resolve_marker_rows(
-        self,
-        markers: CitationSpan | Mapping[str, Any] | Sequence[Mapping[str, Any]],
-    ) -> list[dict[str, Any]]:
-        if isinstance(markers, Mapping):
-            return [dict(markers)]
-        if isinstance(markers, Sequence):
-            return [dict(m) for m in markers]
-        if hasattr(markers, "form") and hasattr(markers, "items"):
-            span_form = markers.form
-            return [
-                {
-                    "source_id": item.source_id,
-                    "form": span_form,
-                    "page": item.page,
-                    "primary_author": getattr(item, "primary_author", None),
-                    "primary_year": getattr(item, "primary_year", None),
-                }
-                for item in markers.items
-            ]
-        raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
-
-    def _source_meta(self, canon: str, source: Mapping[str, Any]) -> tuple[str, str, str]:
-        meta = self._source_cite_meta.get(canon)
-        if meta is None:
-            year = _with_letter(
-                _base_year(source, self._style),
-                self._letters.get(canon, ""),
-            )
-            meta = (cite_name(source, self._style), sort_name(source), year)
-            self._source_cite_meta[canon] = meta
-        return meta
+    def _lookup_canon(self, ident: str) -> str:
+        found = self._pool.get(ident)
+        if found is None:
+            raise ValueError(f"{ident} is not in the list.")
+        return found[0]
 
     def cite(
         self,
         markers: CitationSpan | Mapping[str, Any] | Sequence[Mapping[str, Any]],
     ) -> str:
         """Render one in-text citation (parenthetical, narrative, or multi-work bracket)."""
-        cache_key: tuple[Any, ...] | None = None
         if isinstance(markers, Mapping):
-            ident = _canonical_id(markers)
-            found = self._pool.get(ident)
-            if found is None:
-                raise ValueError(f"{ident} is not in the list.")
-            canon, source = found
-            meta_fast = self._source_cite_meta.get(canon)
-            if meta_fast is not None:
-                c_name, _, year = meta_fast
-            else:
-                year = _with_letter(
-                    _base_year(source, self._style),
-                    self._letters.get(canon, ""),
-                )
-                c_name = cite_name(source, self._style)
-            return _render_single(
-                _form(markers.get("form")),
-                c_name,
-                year,
-                _page_bit(markers.get("page"), self._style),
-                primary_author=clean_text(markers.get("primary_author")) or None,
-                primary_year=clean_text(markers.get("primary_year")) or None,
+            canon = self._lookup_canon(_canonical_id(markers))
+            form = validate_citation_form(markers.get("form"))
+            item = _build_camp_item(
+                canon,
+                markers.get("page"),
+                markers.get("primary_author"),
+                markers.get("primary_year"),
             )
-        if isinstance(markers, Sequence) or not (
-            hasattr(markers, "form") and hasattr(markers, "items")
-        ):
-            rows = self._resolve_marker_rows(markers)
-            if not rows:
+            cluster = CampCitationCluster("cite", form, (item,))
+            return self._plugin.render_cluster(cluster, self._plan).inline_text
+
+        if isinstance(markers, Sequence):
+            if not markers:
                 return ""
-            items: list[_CiteItem] = []
-            for index, marker in enumerate(rows):
-                ident = _canonical_id(marker)
-                found = self._pool.get(ident)
-                if found is None:
-                    raise ValueError(f"{ident} is not in the list.")
-                canon, source = found
-                c_name, s_name, year = self._source_meta(canon, source)
-                primary_author = clean_text(marker.get("primary_author")) or None
-                primary_year = clean_text(marker.get("primary_year")) or None
-                items.append(
-                    _CiteItem(
-                        index,
-                        _form(marker.get("form")),
-                        c_name,
-                        s_name,
-                        year,
-                        _page_bit(marker.get("page"), self._style),
-                        primary_author=primary_author,
-                        primary_year=primary_year,
+            camp_items: list[CampCitationItem] = []
+            first_form: Form = "parenthetical"
+            for idx, marker in enumerate(markers):
+                if not isinstance(marker, Mapping):
+                    raise TypeError(
+                        "markers must be a CitationSpan, mapping, or sequence of mappings."
+                    )
+                canon = self._lookup_canon(_canonical_id(marker))
+                item_form = validate_citation_form(marker.get("form"))
+                if idx == 0:
+                    first_form = item_form
+                camp_items.append(
+                    _build_camp_item(
+                        canon,
+                        marker.get("page"),
+                        marker.get("primary_author"),
+                        marker.get("primary_year"),
                     )
                 )
-        else:
+            cluster_form: Form = first_form if len(camp_items) == 1 else "parenthetical"
+            cluster = CampCitationCluster("cite", cluster_form, tuple(camp_items))
+            return self._plugin.render_cluster(cluster, self._plan).inline_text
+
+        if hasattr(markers, "form") and hasattr(markers, "items"):
             span_items = markers.items
             if not span_items:
                 return ""
-            span_form = _form(markers.form)
+            span_form = validate_citation_form(markers.form)
             cache_key = (
                 span_form,
                 tuple(
@@ -452,61 +293,21 @@ class HarvardCatalog:
             cached = self._cite_cache.get(cache_key)
             if cached is not None:
                 return cached
-            items = []
-            for index, span_item in enumerate(span_items):
-                ident = clean_text(span_item.source_id) or ""
-                found = self._pool.get(ident)
-                if found is None:
-                    raise ValueError(f"{ident} is not in the list.")
-                canon, source = found
-                c_name, s_name, year = self._source_meta(canon, source)
-                primary_author = clean_text(getattr(span_item, "primary_author", None)) or None
-                primary_year = clean_text(getattr(span_item, "primary_year", None)) or None
-                items.append(
-                    _CiteItem(
-                        index,
-                        span_form,
-                        c_name,
-                        s_name,
-                        year,
-                        _page_bit(span_item.page, self._style),
-                        primary_author=primary_author,
-                        primary_year=primary_year,
-                    )
+            camp_items = [
+                _build_camp_item(
+                    self._lookup_canon(clean_text(span_item.source_id) or ""),
+                    span_item.page,
+                    getattr(span_item, "primary_author", None),
+                    getattr(span_item, "primary_year", None),
                 )
-        if len(items) > 1:
-            items.sort(
-                key=lambda item: (
-                    _year_key(item.primary_year or item.year),
-                    fold_sort_text(item.primary_author or item.sort_name),
-                    item.index,
-                )
-            )
-        if len(items) == 1:
-            item = items[0]
-            rendered = _render_single(
-                item.form,
-                item.name,
-                item.year,
-                item.page_bit,
-                primary_author=item.primary_author,
-                primary_year=item.primary_year,
-            )
-        else:
-            insides = [
-                _inside(
-                    item.name,
-                    item.year,
-                    item.page_bit,
-                    primary_author=item.primary_author,
-                    primary_year=item.primary_year,
-                )
-                for item in items
+                for span_item in span_items
             ]
-            rendered = "(" + str(self._style["citation_separator"]).join(insides) + ")"
-        if cache_key is not None:
+            cluster = CampCitationCluster("cite", span_form, tuple(camp_items))
+            rendered = self._plugin.render_cluster(cluster, self._plan).inline_text
             self._cite_cache[cache_key] = rendered
-        return rendered
+            return rendered
+
+        raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
 
     def reference_entries(
         self,
@@ -514,66 +315,36 @@ class HarvardCatalog:
     ) -> tuple[ReferenceEntry, ...]:
         """Return A-Z sorted ReferenceEntry objects with styled runs in one pass."""
         if ids is None:
-            chosen = list(self._cited)
+            plan = self._plan
         else:
-            chosen = []
-            seen: set[str] = set()
-            for ident in ids:
-                if not ident:
-                    continue
-                found = self._pool.get(ident)
-                if found is None:
-                    raise ValueError(f"{ident} is not in the list.")
-                if found[0] in seen:
-                    continue
-                seen.add(found[0])
-                chosen.append(found)
-        ordered = sorted(
-            chosen,
-            key=lambda pair: (
-                reference_sort_key(pair[1], self._style),
-                _year_key(_base_year(pair[1], self._style)),
-                fold_sort_text(clean_text(pair[1].get("title")) or ""),
-                pair[0],
-            ),
+            chosen_ids = [self._lookup_canon(ident) for ident in ids if ident]
+            plan = self._plugin.plan_subset(self._plan, chosen_ids)
+
+        return tuple(
+            ReferenceEntry(
+                source_id="" if entry.source_id.startswith("__anon_") else entry.source_id,
+                year_display=entry.year_display,
+                text=entry.text,
+                runs=tuple(TextRun(run.text, run.italic) for run in entry.runs),
+            )
+            for entry in self._plugin.render_bibliography(plan)
         )
-        entries: list[ReferenceEntry] = []
-        for canon, source in ordered:
-            year_display = self._source_meta(canon, source)[2]
-            styled = format_reference_styled(
-                source,
-                year_override=year_display,
-                style=self._style,
-            )
-            public_id = "" if canon.startswith("__anon_") else canon
-            entries.append(
-                ReferenceEntry(
-                    source_id=public_id,
-                    year_display=year_display,
-                    text=styled.text,
-                    runs=styled.runs,
-                )
-            )
-        return tuple(entries)
 
     def _build_exact_styled(self) -> dict[str, StyledLine]:
         if self._exact_styled is None:
             table: dict[str, StyledLine] = {}
-            for canon, source in self._keyed_sources:
+            all_ids = [canon for canon, _src in self._keyed_sources]
+            all_plan = self._plugin.plan_subset(self._plan, all_ids)
+            for entry in self._plugin.render_bibliography(all_plan):
+                if entry.text and entry.text not in table:
+                    table[entry.text] = StyledLine(
+                        text=entry.text,
+                        runs=tuple(TextRun(run.text, run.italic) for run in entry.runs),
+                    )
+            for _canon, source in self._keyed_sources:
                 plain_styled = format_reference_styled(source, style=self._style)
                 if plain_styled.text and plain_styled.text not in table:
                     table[plain_styled.text] = plain_styled
-                year_display = _with_letter(
-                    _base_year(source, self._style),
-                    self._letters.get(canon, ""),
-                )
-                lettered = format_reference_styled(
-                    source,
-                    year_override=year_display,
-                    style=self._style,
-                )
-                if lettered.text and lettered.text not in table:
-                    table[lettered.text] = lettered
             self._exact_styled = table
         return self._exact_styled
 
@@ -663,16 +434,11 @@ class HarvardCatalog:
             if generated and any(line == generated for line in cleaned_lines):
                 return True
             if found is not None:
-                year_display = _with_letter(
-                    _base_year(source, self._style),
-                    self._letters.get(found[0], ""),
-                )
-                lettered = format_reference_styled(
-                    source,
-                    year_override=year_display,
-                    style=self._style,
-                ).text
-                if lettered and any(line == lettered for line in cleaned_lines):
+                sub_plan = self._plugin.plan_subset(self._plan, [found[0]])
+                lettered_entries = self._plugin.render_bibliography(sub_plan)
+                if lettered_entries and any(
+                    line == lettered_entries[0].text for line in cleaned_lines
+                ):
                     return True
         return False
 

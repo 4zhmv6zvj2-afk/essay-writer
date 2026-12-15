@@ -1196,3 +1196,133 @@ def test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules() 
     assert violations == [], (
         "vNext runtime transitively imports legacy 10-stage modules:\n" + "\n".join(violations)
     )
+
+
+CAMP_CITE_PACKAGE = REPO / "src" / "camp_cite"
+CAMP_CITE_NAME = "camp_cite"
+
+
+def _camp_cite_module_id(path: Path) -> str:
+    parts = list(path.relative_to(CAMP_CITE_PACKAGE).parts)
+    if parts[-1] == "__init__.py":
+        parts = parts[:-1]
+        if not parts:
+            return "__init__"
+    else:
+        parts[-1] = parts[-1][: -len(".py")]
+    return ".".join(parts)
+
+
+def _camp_cite_import_graph() -> ImportGraph:
+    files: dict[str, Path] = {}
+    for path in CAMP_CITE_PACKAGE.rglob("*.py"):
+        mod_id = _camp_cite_module_id(path)
+        if mod_id in files:
+            raise AssertionError(f"two camp_cite files share module id {mod_id}")
+        files[mod_id] = path
+    modules = set(files)
+    packages = {name for name, path in files.items() if path.name == "__init__.py"}
+    load: set[tuple[str, str]] = set()
+    deferred: set[tuple[str, str]] = set()
+
+    def _resolve_camp_from(current: str, node: ast.ImportFrom) -> str | None:
+        if node.level == 0:
+            mod = node.module or ""
+            if mod == CAMP_CITE_NAME:
+                return "__init__"
+            prefix = CAMP_CITE_NAME + "."
+            if mod.startswith(prefix):
+                return mod[len(prefix) :]
+            return None
+        parts = _package_parts(current, packages)
+        drop = node.level - 1
+        if drop > len(parts):
+            return None
+        base = parts[: len(parts) - drop]
+        if node.module:
+            base.extend(node.module.split("."))
+        return "__init__" if not base else ".".join(base)
+
+    for mod_id, path in files.items():
+        walker = _Walker()
+        walker.visit(ast.parse(path.read_text(encoding="utf-8")))
+        for kind, node in walker.records:
+            targets: list[str] = []
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == CAMP_CITE_NAME and "__init__" in modules:
+                        targets.append("__init__")
+                    elif alias.name.startswith(CAMP_CITE_NAME + "."):
+                        sub = alias.name[len(CAMP_CITE_NAME) + 1 :]
+                        if sub in modules:
+                            targets.append(sub)
+            else:
+                base = _resolve_camp_from(mod_id, node)
+                if base is not None:
+                    if base in modules:
+                        targets.append(base)
+                    for alias in node.names:
+                        if alias.name == "*":
+                            continue
+                        sub = alias.name if base == "__init__" else f"{base}.{alias.name}"
+                        if sub in modules and sub not in targets:
+                            targets.append(sub)
+            for target in targets:
+                if kind == "module":
+                    load.add((mod_id, target))
+                elif kind == "function":
+                    deferred.add((mod_id, target))
+    return ImportGraph(
+        modules=frozenset(modules),
+        load_edges=frozenset(load),
+        deferred_edges=frozenset(deferred),
+    )
+
+
+@pytest.mark.contract
+def test_camp_cite_is_isolated_stdlib_dag() -> None:
+    """src/camp_cite/ has zero cycles, zero essay_writer imports, and zero non-stdlib imports."""
+    import sys
+
+    assert CAMP_CITE_PACKAGE.is_dir()
+
+    graph = _camp_cite_import_graph()
+    assert "__init__" in graph.modules
+    assert "model" in graph.modules
+    assert "names" in graph.modules
+    assert "identifiers" in graph.modules
+    assert "pages" in graph.modules
+    assert "casing" in graph.modules
+    assert "registry" in graph.modules
+    assert "styles.base" in graph.modules
+    assert "styles.harvard_ctr" in graph.modules
+
+    self_imports = sorted(edge for edge in graph.load_edges if edge[0] == edge[1])
+    assert self_imports == []
+    multi = [
+        tuple(sorted(component))
+        for component in _components(graph.modules, graph.load_edges)
+        if len(component) > 1
+    ]
+    assert multi == []
+    assert _cycle_breakers(graph) == set()
+    assert _mutual_pairs(graph.load_edges | graph.deferred_edges) == set()
+
+    essay_writer_leaks: list[tuple[str, str]] = []
+    non_stdlib_leaks: list[tuple[str, str]] = []
+    for path in sorted(CAMP_CITE_PACKAGE.rglob("*.py")):
+        rel = path.relative_to(CAMP_CITE_PACKAGE).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            roots: list[str] = []
+            if isinstance(node, ast.Import):
+                roots = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                roots = [node.module.split(".")[0]]
+            for root in roots:
+                if root == PACKAGE_NAME:
+                    essay_writer_leaks.append((rel, root))
+                elif root != CAMP_CITE_NAME and root not in sys.stdlib_module_names:
+                    non_stdlib_leaks.append((rel, root))
+    assert essay_writer_leaks == []
+    assert non_stdlib_leaks == []
