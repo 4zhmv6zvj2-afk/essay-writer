@@ -607,6 +607,56 @@ def _organisation_name(source: Mapping[str, Any]) -> str:
     return ""
 
 
+def _canonical_person_identity(text: str) -> str:
+    """Normalize a personal author to ``family, initials`` so ``Smith, J.`` matches ``John Smith``."""
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+    if is_organisation_name(cleaned):
+        return cleaned
+    if "," in cleaned:
+        family, given = (part.strip() for part in cleaned.split(",", 1))
+        if family and given:
+            family_norm = normalize_surname_case(family)
+            initials = given_initials(given)
+            return f"{family_norm}, {initials}" if initials else family_norm
+    split = split_natural_person(cleaned)
+    if split is not None:
+        family, given = split
+        family_norm = normalize_surname_case(family)
+        initials = given_initials(given)
+        return f"{family_norm}, {initials}" if initials else family_norm
+    return _normalize_person_string(cleaned)
+
+
+def _split_identity_authors(text: str) -> list[str]:
+    """Split a flat author string into individual author chunks for identity matching."""
+    if ";" in text:
+        return [piece.strip() for piece in text.split(";") if piece.strip()]
+    chunks: list[str] = []
+    for raw in _CONJUNCTION.split(text):
+        piece = raw.strip().rstrip(",").strip()
+        if not piece:
+            continue
+        if is_organisation_name(piece) or "," not in piece:
+            chunks.append(piece)
+            continue
+        subparts = [p.strip() for p in piece.split(",") if p.strip()]
+        if (
+            len(subparts) >= 4
+            and len(subparts) % 2 == 0
+            and all(_is_loose_initial_part(subparts[i]) for i in range(1, len(subparts), 2))
+        ):
+            chunks.extend(f"{subparts[i]}, {subparts[i + 1]}" for i in range(0, len(subparts), 2))
+        elif len(subparts) >= 2 and all(
+            not _is_loose_initial_part(p) and split_natural_person(p) is not None for p in subparts
+        ):
+            chunks.extend(subparts)
+        else:
+            chunks.append(piece)
+    return chunks
+
+
 def _identity_author(source: Mapping[str, Any]) -> str:
     records = source.get("authors")
     if isinstance(records, (list, tuple)) and records:
@@ -618,7 +668,7 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                 if _ET_AL.search(raw) is not None:
                     has_et_al = True
                     raw = _ET_AL.sub("", raw).strip()
-                piece = _normalize_person_string(normalize_author(raw)) if raw else ""
+                piece = _canonical_person_identity(normalize_author(raw)) if raw else ""
             elif isinstance(record, Mapping):
                 if record.get("et_al") is True:
                     has_et_al = True
@@ -629,21 +679,41 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                     family = clean_text(record.get("family"))
                     given = clean_text(record.get("given"))
                     if given and family:
-                        family = normalize_surname_case(family)
-                    piece = f"{given} {family}" if given and family else (family or "")
+                        family_norm = normalize_surname_case(family)
+                        initials = given_initials(given)
+                        piece = f"{family_norm}, {initials}" if initials else family_norm
+                    else:
+                        piece = family or ""
             else:
                 continue
             if piece:
                 parts.append(piece)
-        joined = " and ".join(parts)
-        return f"{joined} et al." if has_et_al and joined else joined
+        if not parts:
+            return ""
+        if has_et_al or len(parts) >= 4:
+            return f"{parts[0]} et al."
+        return " and ".join(parts)
     author = clean_text(source.get("author")) or ""
-    if author:
-        author = normalize_author(author, organisation=source.get("organisation") is True)
-        if _ET_AL.search(author) is not None:
-            head = _ET_AL.sub("", author).strip()
-            return f"{_normalize_person_string(head)} et al." if head else ""
-    return _normalize_person_string(author) if author else ""
+    if not author:
+        return ""
+    is_org = source.get("organisation") is True
+    author = normalize_author(author, organisation=is_org)
+    has_et_al = _ET_AL.search(author) is not None
+    head = _ET_AL.sub("", author).strip() if has_et_al else author
+    if not head:
+        return ""
+    if is_org or is_organisation_name(head):
+        return f"{head} et al." if has_et_al else head
+    parts = [
+        ident
+        for chunk in _split_identity_authors(head)
+        if (ident := _canonical_person_identity(chunk))
+    ]
+    if not parts:
+        return ""
+    if has_et_al or len(parts) >= 4:
+        return f"{parts[0]} et al."
+    return " and ".join(parts)
 
 
 def author_identity_key(source: Mapping[str, Any]) -> str:

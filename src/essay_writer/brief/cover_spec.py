@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from essay_writer.brief import brief_io as essay_brief_io
-from essay_writer.brief.programme import PROGRAMME, STUDENT_KEYS
+from essay_writer.brief.programme import STUDENT_KEYS
 from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.workspace.paths import module_code, sequence_number
 
@@ -1187,11 +1187,7 @@ def cover_field_rows_from_resolved(
     rows: list[CoverFieldRow] = []
 
     if spec.get("programme"):
-        if resolved.programme:
-            rows.append(CoverFieldRow("Programme", resolved.programme, "asked", "programme"))
-        else:
-            for programme_key in ("partner", "award", "title", "code"):
-                rows.append(CoverFieldRow("", str(PROGRAMME[programme_key]), "house", "programme"))
+        rows.append(CoverFieldRow("Programme", resolved.programme, "asked", "programme"))
 
     counted_str = str(resolved.counted_words) if resolved.counted_words is not None else ""
 

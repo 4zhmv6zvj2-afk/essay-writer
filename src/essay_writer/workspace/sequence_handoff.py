@@ -181,6 +181,8 @@ def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
     folded = tuple(part.casefold() for part in rel_parts)
     if len(folded) >= 2 and folded[0] == "output" and folded[-1].endswith("-handoff.zip"):
         return True
+    if folded and folded[-1].startswith(f"{SEQUENCE_DB_NAME}-"):
+        return True
     return folded in {("mac-deliverables.json",), ("tracking", "mac-deliverables.json")}
 
 
@@ -343,6 +345,14 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     load_state(essay_id)
 
     collected = _collect_export_files(essay_id)
+    for arcname, _path in collected:
+        arc_err = _validate_arcname(arcname, is_dir=False)
+        if arc_err is not None:
+            return refuse(
+                "handoff",
+                f"Cannot export {arcname!r}: {arc_err}",
+                next="Rename that file or folder to remove leading/trailing spaces or invalid characters, then export again.",
+            )
     if len(collected) > MAX_ARCHIVE_FILES:
         return refuse(
             "handoff",
