@@ -1,6 +1,6 @@
 """Prompt-bundle budget and single-source guards for the 8-tool vNext server.
 
-The startup instructions, reviewer instructions, Antigravity skill, and 7 tool
+The startup instructions, reviewer instructions, Antigravity skill, and 8 tool
 descriptions stay compact so the host catalog never bloats student chats, and
 retired 10-stage prompt trees remain absent.
 """
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.contract
 REPO = Path(__file__).resolve().parents[1]
 PROMPTS = REPO / "src" / "essay_writer" / "prompts"
 
-# Approximate budget: startup instructions + all 7 tool descriptions (~4 chars/token).
+# Approximate budget: startup instructions + all 8 tool descriptions (~4 chars/token).
 MAX_ASSEMBLED_TOKENS = 4_000
 MAX_STARTUP_INSTRUCTIONS_BYTES = 6_000
 
