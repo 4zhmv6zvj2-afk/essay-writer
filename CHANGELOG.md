@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 — 2026-12-16
+
+- Improved UK Cite Them Right Harvard referencing accuracy across sorting, author parsing, formatting, and verification: diacritic-folded and particle-demoted full author-group A–Z ordering, generational suffixes (`Jr.`, `III`), capitalized surname particles (`Van Staden`, `De Vries`), inverted full given names and natural-order editors, edited book chapters with non-italic `in ... (eds)` containers, online news day/month dates and `(Accessed: ...)`, bounded numeric editions, e-locators, Roman numeral reference page ranges (`pp. xi-xv`), UK think-tank/NGO corporate authors, double-punctuation cleanup, and `_runs.py` italicization fixes.
+- Improved academic PDF folio extraction and direct-quote matching across real publisher layouts (Springer, MDPI, JSTOR, IOPscience, Cambridge Core, PLOS ONE, Nature, BMC, ACL Anthology, Copernicus, US GAO): lowercase Roman front-matter pages (`i`–`xcix`) with full range verification, constant watermark/logo rejection, cover-sheet and single-page gap recovery, tight-kerned `Page N of M` and trailing-digit/bracketed folio parsing, repeated running-header stripping on multi-page PDFs, space-after-hyphen PDF wrap fallback, and hardened punctuation-attached footnote-superscript quote matching.
+- Improved UK university assignment brief and mark-scheme parsing: fixed citation-exclusion cross-clause inversion and strict word-limit scoping, added `Assessment Task`/`Essay Title`/`Prompt` and `"Critically evaluate"` prompt extraction, supported Keele notched marking criteria with prose-line guards, enabled `brief.pdf` and PDF mark-scheme discovery, and eliminated super-linear regex backtracking across brief/rubric scanners.
+- Added privacy-safe, code-only gate blocker logging (`gate_blockers` events in `sequence.db`, excluded from student `<module>-provenance.json`) and surfaced read-only retry/blocker summaries in `SequenceStore.summarize_gate_blockers()`, `support.zip` (`sequence-snapshot.json`), and `vnext_health`.
+- Tightened internal maintainability and verification hygiene: ratcheted the contract test pin ceiling (`MAX_PINS`) from `436` down to `53`, aligned reviewer-seat isolation wording (`read-only manuscript inspection; verdict-only writes`), refactored MCP action dispatchers into dispatch tables, and removed dead `vnext_sequence=False` branches.
+
 ## 0.12.0 — 2026-12-15
 
 - Consolidated the server onto the sole 7-tool, single-database (`sequence.db`) architecture (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, plus physically isolated read-only `essay_review`), retired the legacy 10-stage server, and kept pre-update essay folders untouched as read-only (`legacy-format-readonly`).
