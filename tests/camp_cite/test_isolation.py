@@ -112,12 +112,38 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "r1 = style.render_cluster(c1, plan)\n"
         "r2 = style.render_cluster(c2, plan)\n"
         "bib = style.render_bibliography(plan)\n"
+        "apa = camp_cite.get_style('apa7')\n"
+        "assert apa.metadata.style_id == 'apa7'\n"
+        "assert camp_cite.get_style('apa 7th').metadata.style_id == 'apa7'\n"
+        "apa_who = SourceCard(\n"
+        "    source_id='W1',\n"
+        "    source_type='report',\n"
+        "    authors=(Contributor(literal='World Health Organization', is_organisation=True, organisation_abbreviation='WHO'),),\n"
+        "    published_date=PartialDate(year=2020),\n"
+        "    title='Global Health Report',\n"
+        "    report_number='123',\n"
+        "    publisher='World Health Organization',\n"
+        "    url='https://who.int/report',\n"
+        ")\n"
+        "ac1 = CitationCluster('ao-1', 'parenthetical', (CitationItem('W1'),), 0)\n"
+        "ac2 = CitationCluster('ao-2', 'parenthetical', (CitationItem('W1'),), 1)\n"
+        "ac3 = CitationCluster('ao-3', 'parenthetical', (CitationItem('S1', Locator('page_range', '14', '16')),), 2)\n"
+        "apa_plan = apa.plan_document((card_a, apa_who), (ac1, ac2, ac3))\n"
+        "ar1 = apa.render_cluster(ac1, apa_plan)\n"
+        "ar2 = apa.render_cluster(ac2, apa_plan)\n"
+        "ar3 = apa.render_cluster(ac3, apa_plan)\n"
+        "apa_bib = apa.render_bibliography(apa_plan)\n"
         "assert 'essay_writer' not in sys.modules\n"
         "print(json.dumps({\n"
         "    'r1': r1.inline_text,\n"
         "    'r2': r2.inline_text,\n"
         "    'bib': [e.text for e in bib],\n"
         "    'italics': [[r.text for r in e.runs if r.italic] for e in bib],\n"
+        "    'apa_r1': ar1.inline_text,\n"
+        "    'apa_r2': ar2.inline_text,\n"
+        "    'apa_r3': ar3.inline_text,\n"
+        "    'apa_bib': [e.text for e in apa_bib],\n"
+        "    'apa_italics': [[r.text for r in e.runs if r.italic] for e in apa_bib],\n"
         "}))\n"
     )
 
@@ -151,3 +177,11 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "Smith, A. (2020b) Beta book. London: Penguin.",
     ]
     assert payload["italics"] == [["Journal of Policy"], ["Beta book"]]
+    assert payload["apa_r1"] == "(World Health Organization [WHO], 2020)"
+    assert payload["apa_r2"] == "(WHO, 2020)"
+    assert payload["apa_r3"] == "(Smith, 2020, pp. 14\u201316)"
+    assert payload["apa_bib"] == [
+        "Smith, A. (2020). Alpha study. Journal of Policy, 12(3), 14\u201328. https://doi.org/10.1000/alpha",
+        "World Health Organization. (2020). Global health report (Report No. 123). https://who.int/report",
+    ]
+    assert payload["apa_italics"] == [["Journal of Policy", "12"], ["Global health report"]]
