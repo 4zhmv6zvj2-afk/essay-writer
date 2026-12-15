@@ -347,6 +347,86 @@ class OpenedPaper:
     unquoted: bool
     gaps_name: str = GAPS_NAME
     year: str | None = None
+    body_text: str = ""
+
+
+_EDGE_DIGITS_RE = re.compile(r"\d+")
+_EDGE_DASHES_TRANS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "------")
+_MAX_EDGE_HEADER_CHARS = 200
+
+
+def _edge_line_skeleton(line: str) -> str:
+    cleaned = " ".join(line.translate(_EDGE_DASHES_TRANS).split()).casefold()
+    if not cleaned:
+        return ""
+    return _EDGE_DIGITS_RE.sub("#", cleaned)
+
+
+def _is_standalone_edge_folio(line: str, printed_set: frozenset[str]) -> bool:
+    token = " ".join(line.split()).strip(" -\u2013\u2014[]()|")
+    if not token or len(token) > 12:
+        return False
+    if printed_set:
+        return token in printed_set or token.casefold() in printed_set
+    return (token.isascii() and token.isdigit()) or parse_roman_page(token) is not None
+
+
+def strip_repeated_edge_headers(
+    page_texts: Sequence[str],
+    *,
+    printed_pages: Sequence[str] = (),
+) -> str:
+    """Strip repeated page-edge running headers/footers and edge folios across >= 3 pages.
+
+    Inspects ONLY the top 2 and bottom 2 non-empty lines of each page (never interior body lines).
+    An edge line is stripped ONLY when its digit-skeleton repeats on >= 3 distinct pages, or when
+    it is a standalone verified printed folio on an edge line and at least 3 pages carry edge folios.
+    """
+    if len(page_texts) < 3:
+        return "\n".join(page for page in page_texts if page.strip())
+
+    printed_set = frozenset(p.strip() for p in printed_pages if isinstance(p, str) and p.strip())
+    page_lines: list[list[str]] = [page.splitlines() for page in page_texts]
+    edge_sets: list[set[int]] = []
+    skeleton_pages: dict[str, set[int]] = {}
+    folio_pages: set[int] = set()
+
+    for page_idx, lines in enumerate(page_lines):
+        non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
+        edges = set(non_empty[:2]) | set(non_empty[-2:])
+        edge_sets.append(edges)
+        for idx in edges:
+            raw = lines[idx].strip()
+            if not raw or len(raw) > _MAX_EDGE_HEADER_CHARS:
+                continue
+            if _is_standalone_edge_folio(raw, printed_set):
+                folio_pages.add(page_idx)
+            skel = _edge_line_skeleton(raw)
+            if skel and (skel != "#" or not printed_set):
+                skeleton_pages.setdefault(skel, set()).add(page_idx)
+
+    repeated_skeletons = {skel for skel, pages in skeleton_pages.items() if len(pages) >= 3}
+    strip_folios = len(folio_pages) >= 3
+    if not repeated_skeletons and not strip_folios:
+        return "\n".join(page for page in page_texts if page.strip())
+
+    cleaned_pages: list[str] = []
+    for lines, edges in zip(page_lines, edge_sets, strict=True):
+        kept: list[str] = []
+        for idx, ln in enumerate(lines):
+            if idx in edges:
+                raw = ln.strip()
+                if raw and len(raw) <= _MAX_EDGE_HEADER_CHARS:
+                    if strip_folios and _is_standalone_edge_folio(raw, printed_set):
+                        continue
+                    skel = _edge_line_skeleton(raw)
+                    if skel in repeated_skeletons:
+                        continue
+            kept.append(ln)
+        joined_page = "\n".join(kept)
+        if joined_page.strip():
+            cleaned_pages.append(joined_page)
+    return "\n".join(cleaned_pages)
 
 
 def pdf_magic(body: bytes) -> bool:
@@ -2842,13 +2922,17 @@ def open_for_citation(
         source_gaps = [gap for gap in source_gaps if _is_byte_mask_gap(gap)]
     unquoted = bool(has_blank or loaded.fresh_blank_gaps or source_gaps)
     first_page = page_texts[0] if page_texts else ""
+    printed = _printed_numbers(page_texts, number)
+    stripped_body = strip_repeated_edge_headers(page_texts, printed_pages=printed)
+    body_text = stripped_body if stripped_body != text else ""
     return OpenedPaper(
         text,
-        _printed_numbers(page_texts, number),
+        printed,
         number,
         compound_author(text),
         unquoted,
         year=publication_year(first_page),
+        body_text=body_text,
     )
 
 

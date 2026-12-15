@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -59,6 +59,9 @@ class VerifiedEvidenceBundle:
     catalog: EvidenceCatalog
     texts_by_source_id: Mapping[str, str]
     gathered_texts: tuple[str, ...]
+    edge_stripped_texts_by_source_id: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,9 @@ class LoadedEvidenceTexts:
     gathered_texts: tuple[str, ...]
     texts_by_source_id: Mapping[str, str]
     disk_blockers: tuple[GateFinding, ...]
+    edge_stripped_texts_by_source_id: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 def _subject_label(source_id: str | None) -> str:
@@ -207,8 +213,8 @@ def _open_verified_file(
     source_id: str | None,
     locator: str,
     read_only: bool = False,
-) -> tuple[str, tuple[str, ...], bool]:
-    """Open an already-confined file via ``cite_open`` and return ``(text, printed_pages, is_pdf)``."""
+) -> tuple[str, tuple[str, ...], bool, str]:
+    """Open an already-confined file via ``cite_open`` and return ``(text, printed_pages, is_pdf, body_text)``."""
     subject = _subject_label(source_id)
     cite_essay_id: str | None = None
     try:
@@ -225,7 +231,7 @@ def _open_verified_file(
                 f"{subject} could not be verified because no readable text could be "
                 f"extracted from the PDF ({locator})."
             )
-        return text, opened.printed_pages, True
+        return text, opened.printed_pages, True, opened.body_text
 
     text = read_gathered_text(target, cite_essay_id)
     if not text.strip():
@@ -233,7 +239,7 @@ def _open_verified_file(
             f"{subject} could not be verified because no readable text could be "
             f"extracted from the downloaded file ({locator})."
         )
-    return text, (), False
+    return text, (), False, ""
 
 
 def inspect_downloaded_source(
@@ -263,7 +269,7 @@ def inspect_downloaded_source(
         base_dir=base_dir,
     )
     actual_sha = file_sha256(target)
-    text, printed_pages, is_pdf = _open_verified_file(
+    text, printed_pages, is_pdf, _edge_stripped = _open_verified_file(
         target,
         essay_id,
         source_id=None,
@@ -305,6 +311,7 @@ def verify_and_open_evidence(
 
     verified_records: list[EvidenceRecord] = []
     texts_map: dict[str, str] = {}
+    edge_stripped_map: dict[str, str] = {}
     gathered_list: list[str] = []
 
     for rec in catalog.records:
@@ -321,7 +328,7 @@ def verify_and_open_evidence(
                 f"does not match the file on disk ({rec.locator})."
             )
 
-        text, extracted_pages, is_pdf = _open_verified_file(
+        text, extracted_pages, is_pdf, edge_stripped_text = _open_verified_file(
             target,
             essay_id,
             source_id=rec.source_id,
@@ -349,7 +356,10 @@ def verify_and_open_evidence(
                     )
 
         for quote in rec.quotes:
-            if quote.strip() and not quote_appears_in_text(quote, text):
+            if quote.strip() and not (
+                quote_appears_in_text(quote, text)
+                or (bool(edge_stripped_text) and quote_appears_in_text(quote, edge_stripped_text))
+            ):
                 raise ValueError(
                     f"Source @{rec.source_id} contains a quote that was not found in the opened "
                     f"file ({rec.locator})."
@@ -362,6 +372,8 @@ def verify_and_open_evidence(
         )
         verified_records.append(verified_rec)
         texts_map[rec.source_id] = text
+        if edge_stripped_text:
+            edge_stripped_map[rec.source_id] = edge_stripped_text
         gathered_list.append(text)
 
     verified_catalog = EvidenceCatalog(records=tuple(verified_records))
@@ -369,6 +381,7 @@ def verify_and_open_evidence(
         catalog=verified_catalog,
         texts_by_source_id=MappingProxyType(texts_map),
         gathered_texts=tuple(gathered_list),
+        edge_stripped_texts_by_source_id=MappingProxyType(edge_stripped_map),
     )
 
 
@@ -388,6 +401,7 @@ def load_verified_source_texts(
         )
 
     texts_map: dict[str, str] = {}
+    edge_stripped_map: dict[str, str] = {}
     gathered_list: list[str] = []
     blockers: list[GateFinding] = []
 
@@ -464,7 +478,7 @@ def load_verified_source_texts(
             continue
 
         try:
-            text, _pages, _is_pdf = _open_verified_file(
+            text, _pages, _is_pdf, edge_stripped_text = _open_verified_file(
                 target,
                 essay_id,
                 source_id=rec.source_id,
@@ -487,12 +501,15 @@ def load_verified_source_texts(
             continue
 
         texts_map[rec.source_id] = text
+        if edge_stripped_text:
+            edge_stripped_map[rec.source_id] = edge_stripped_text
         gathered_list.append(text)
 
     return LoadedEvidenceTexts(
         gathered_texts=tuple(gathered_list),
         texts_by_source_id=MappingProxyType(texts_map),
         disk_blockers=tuple(blockers),
+        edge_stripped_texts_by_source_id=MappingProxyType(edge_stripped_map),
     )
 
 
