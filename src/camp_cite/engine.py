@@ -135,6 +135,7 @@ _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
         "section",
         "chapter",
         "appendix",
+        "appendices",
         "annex",
         "phase",
         "stage",
@@ -148,10 +149,33 @@ _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
         "report",
         "act",
         "policy",
+        "strategy",
         "model",
+        "framework",
+        "theory",
+        "hypothesis",
+        "example",
+        "case",
         "data",
+        "evidence",
         "study",
         "review",
+        "results",
+        "result",
+        "conclusion",
+        "conclusions",
+        "introduction",
+        "discussion",
+        "methods",
+        "methodology",
+        "abstract",
+        "summary",
+        "analysis",
+        "findings",
+        "finding",
+        "overview",
+        "background",
+        "context",
         "plan",
         "draft",
         "chart",
@@ -1507,15 +1531,6 @@ def _split_plain_text_draft(text: str) -> tuple[list[DocxParagraph], list[DocxPa
     return body, refs, ref_heading, appendix_skipped
 
 
-def _looks_like_docx_path(target: object) -> bool:
-    if isinstance(target, Path):
-        return True
-    if isinstance(target, str) and "\n" not in target and "\r" not in target:
-        stripped = target.strip().casefold()
-        return stripped.endswith((".docx", ".doc"))
-    return False
-
-
 # ---------------------------------------------------------------------------
 # Standalone check()
 # ---------------------------------------------------------------------------
@@ -1528,7 +1543,11 @@ def check(
     sources: Sequence[SourceCard | Mapping[str, Any]] = (),
     source_verifier: SourceVerifier | None = None,
 ) -> CheckReport:
-    """Audit a ``.docx`` file or plain-text draft for citation & reference compliance."""
+    """Audit a ``.docx`` file (``Path``) or plain-text draft (``str`` / ``TextDraftInput``).
+
+    Only ``pathlib.Path`` targets are read from disk; plain ``str`` targets are
+    always treated as inline text and never opened as filesystem paths.
+    """
     plugin = get_style(style_id)
     meta = plugin.metadata
     canon_style = meta.style_id
@@ -1540,10 +1559,10 @@ def check(
     ref_paras: list[DocxParagraph] = []
     coverage_notes: list[str] = []
 
-    if _looks_like_docx_path(target):
+    if isinstance(target, Path):
         from_docx = True
         try:
-            snapshot = read_docx(Path(target))  # type: ignore[arg-type]
+            snapshot = read_docx(target)
         except DocxRefusalError as exc:
             return CheckReport(
                 style_id=canon_style,
@@ -1567,19 +1586,26 @@ def check(
         ref_paras = list(snapshot.reference_paragraphs)
         coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]
     elif isinstance(target, TextDraftInput):
-        body_paras = [
-            DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
-            for i, line in enumerate(target.body.splitlines())
-            if line.strip()
-        ]
-        ref_lines = [line.strip() for line in target.references.splitlines() if line.strip()]
-        for i, line in enumerate(ref_lines):
-            if is_reference_heading_line(line) and i == 0:
-                continue
-            if is_appendix_stop_line(line):
-                coverage_notes.append(f"Stopped References scan at '{line}'.")
-                break
-            ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+        if target.references.strip():
+            body_paras = [
+                DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
+                for i, line in enumerate(target.body.splitlines())
+                if line.strip()
+            ]
+            ref_lines = [line.strip() for line in target.references.splitlines() if line.strip()]
+            for i, line in enumerate(ref_lines):
+                if is_reference_heading_line(line) and i == 0:
+                    continue
+                if is_appendix_stop_line(line):
+                    coverage_notes.append(f"Stopped References scan at '{line}'.")
+                    break
+                ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+        else:
+            body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target.body)
+            if app_skipped:
+                coverage_notes.append(
+                    f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
+                )
     elif isinstance(target, str):
         body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target)
         if app_skipped:

@@ -1,4 +1,4 @@
-"""Clean 7-tool vNext MCP surface (6 Writer + 1 isolated reviewer seat: read-only manuscript inspection; verdict-only writes).
+"""Clean 8-tool vNext MCP surface (7 Writer + 1 isolated reviewer: read-only manuscript inspection; verdict-only writes).
 
 Designed for dual-era MCP ``2025-11-25`` + ``2026-07-28`` using stateless per-request
 handlers, valid JSON Schema ``outputSchema`` on every tool, dual ``structuredContent``
@@ -105,7 +105,7 @@ def dispatch_writer_tool(
     *,
     client_capabilities: Mapping[str, Any] | None = None,
 ) -> types.CallToolResult:
-    """Stateless dispatcher for the 6 writer tools (never exposes ``essay_review``)."""
+    """Stateless dispatcher for the 7 writer tools (never exposes ``essay_review``)."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     action = str(args.get("action") or "")
     essay_id = optional_str(args, "essay_id")
@@ -566,7 +566,7 @@ def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
 
 
 def build_vnext_writer_server() -> Server[Any]:
-    """Build the stateless 6-tool vNext MCP writer server."""
+    """Build the stateless 7-tool vNext MCP writer server."""
 
     async def _on_list_tools(
         _ctx: Any, _params: types.PaginatedRequestParams | None
@@ -632,7 +632,7 @@ async def _serve_stdio(server: Server[Any]) -> None:
 
 
 def run_vnext_writer_stdio() -> None:
-    """Run the 6-tool vNext writer server over stdio."""
+    """Run the 7-tool vNext writer server over stdio."""
     anyio.run(_serve_stdio, build_vnext_writer_server())
 
 

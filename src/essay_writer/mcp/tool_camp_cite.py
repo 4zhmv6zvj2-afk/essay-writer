@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import camp_cite
 from camp_cite import (
@@ -23,24 +23,40 @@ from essay_writer.mcp.common import (
     require_str,
     validate_upload_source_path,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers
 from essay_writer.workspace.durable import refuse_repo_write
-from essay_writer.workspace.paths import refuse_internal_volume, workspace_root
+from essay_writer.workspace.paths import confine, refuse_internal_volume, workspace_root
 
-_MAX_QUERY_TITLE_CHARS = 300
-_MAX_QUERY_AUTHOR_CHARS = 120
+MAX_CAMP_CITE_SOURCES: Final[int] = 100
+MAX_ONLINE_LOOKUPS: Final[int] = 30
+CAMP_CITE_OUTPUT_DIRNAME: Final[str] = "camp-cite"
+_MAX_QUERY_TITLE_CHARS: Final[int] = 300
+_MAX_QUERY_AUTHOR_CHARS: Final[int] = 120
 
 
 class _EssayWriterMetadataResolver:
     """Opt-in MetadataResolver backed by Essay Writer's free public registries.
 
     Sends ONLY bibliographic identifiers or short title/author/year metadata —
-    never student prose.
+    never student prose — and enforces a strict per-call outbound lookup cap.
     """
+
+    def __init__(self, *, max_lookups: int = MAX_ONLINE_LOOKUPS) -> None:
+        self._max_lookups = max(0, int(max_lookups))
+        self.lookups_used = 0
+        self.budget_exhausted = False
+
+    def _consume_budget(self) -> bool:
+        if self.lookups_used >= self._max_lookups:
+            self.budget_exhausted = True
+            return False
+        self.lookups_used += 1
+        return True
 
     def resolve_doi(self, doi: str) -> SourceCard | None:
         cleaned = doi.strip()
-        if not cleaned:
+        if not cleaned or not self._consume_budget():
             return None
         record = resolvers.crossref_doi_lookup(cleaned)
         source_tag = FieldProvenance.CROSSREF
@@ -60,7 +76,7 @@ class _EssayWriterMetadataResolver:
     ) -> tuple[SourceCard, ...]:
         clean_title = " ".join(title.strip().split())[:_MAX_QUERY_TITLE_CHARS]
         clean_author = " ".join(author.strip().split())[:_MAX_QUERY_AUTHOR_CHARS]
-        if not clean_title:
+        if not clean_title or not self._consume_budget():
             return ()
         record = resolvers.crossref_lookup(
             clean_title,
@@ -119,34 +135,53 @@ def _validate_camp_cite_input_path(raw: str) -> Path:
     return validate_upload_source_path(path)
 
 
+def _camp_cite_output_root() -> Path:
+    return workspace_root() / CAMP_CITE_OUTPUT_DIRNAME
+
+
 def _validate_camp_cite_output_path(raw: str) -> Path:
-    path = _reject_unsafe_raw_path(raw, label="output")
-    if path.suffix.casefold() != ".docx":
+    """Strictly confine ``output_docx`` writes to ``<workspace>/camp-cite/``."""
+    cleaned = raw.strip()
+    if not cleaned or "\x00" in cleaned or "\n" in cleaned or "\r" in cleaned:
+        raise ValueError("That output path is not valid.")
+    normalized = cleaned.replace("\\", "/")
+    if any(part == ".." for part in normalized.split("/")):
+        raise ValueError("Parent directory traversal ('..') is not allowed in output paths.")
+
+    allowed_root = _camp_cite_output_root()
+    refuse_absolute_symlink_chain(allowed_root)
+
+    is_relative = not (
+        normalized.startswith("/") or normalized.startswith("~") or Path(cleaned).is_absolute()
+    )
+    if is_relative:
+        target = confine(allowed_root, normalized)
+        if target.suffix.casefold() != ".docx":
+            raise ValueError("The output file path must end with .docx.")
+        refuse_absolute_symlink_chain(target)
+        refuse_repo_write(target)
+        return target
+
+    candidate = Path(cleaned).expanduser()
+    if candidate.suffix.casefold() != ".docx":
         raise ValueError("The output file path must end with .docx.")
-    if refuse_internal_volume(path):
+    if refuse_internal_volume(candidate):
         raise ValueError("Files cannot be saved on protected volumes.")
-    refuse_absolute_symlink_chain(path)
-    refuse_repo_write(path)
-    if path.name.startswith("."):
+    refuse_absolute_symlink_chain(candidate)
+    refuse_repo_write(candidate)
+    if candidate.name.startswith("."):
         raise ValueError("Hidden dot-files cannot be used as output paths.")
 
-    resolved_parent = path.parent.resolve()
-    try:
-        ew_home = (Path.home() / ".essay-writer").resolve()
-        if resolved_parent == ew_home or resolved_parent.is_relative_to(ew_home):
-            raise ValueError("Files cannot be saved inside internal Essay Writer settings.")
-    except OSError:
-        pass
-
-    ws_resolved = workspace_root().resolve()
-    in_ws = resolved_parent == ws_resolved or resolved_parent.is_relative_to(ws_resolved)
-    parts_to_check = (
-        resolved_parent.relative_to(ws_resolved).parts if in_ws else resolved_parent.parts
-    )
-    if any(part.startswith(".") for part in parts_to_check if part not in {"", "."}):
+    allowed_resolved = allowed_root.resolve()
+    resolved_target = candidate.parent.resolve() / candidate.name
+    if resolved_target == allowed_resolved or not resolved_target.is_relative_to(allowed_resolved):
+        raise ValueError(
+            "Standalone Camp Cite Word files can only be saved inside your workspace's camp-cite/ folder."
+        )
+    rel_parts = resolved_target.relative_to(allowed_resolved).parts
+    if any(part.startswith(".") for part in rel_parts if part not in {"", "."}):
         raise ValueError("Hidden dot-directories cannot be used as output paths.")
-
-    return path
+    return resolved_target
 
 
 def _serialize_runs(runs: tuple[camp_cite.TextRun, ...]) -> list[dict[str, Any]]:
@@ -261,6 +296,10 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
         raw_sources = args.get("sources")
         if not isinstance(raw_sources, list) or not raw_sources:
             raise ValueError("Please provide a non-empty 'sources' list to generate references.")
+        if len(raw_sources) > MAX_CAMP_CITE_SOURCES:
+            raise ValueError(
+                f"At most {MAX_CAMP_CITE_SOURCES} sources can be processed in a single call."
+            )
         allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
         overwrite = coerce_bool(args.get("overwrite"), default=False)
         raw_output_docx = optional_str(args, "output_docx")
@@ -288,12 +327,25 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
         except KeyError as exc:
             raise ValueError(str(exc)) from exc
 
+        payload = _serialize_generate_result(gen_result)
+        if resolver is not None and resolver.budget_exhausted:
+            payload["warnings"] = [
+                *payload["warnings"],
+                (
+                    f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
+                    "remaining sources were formatted using supplied fields only."
+                ),
+            ]
+        if gen_result.used_online_lookup:
+            payload["untrusted"] = True
+            payload["untrusted_notice"] = UNTRUSTED_FENCE
+
         return make_result(
             tool="camp_cite",
             action=action,
             ok=True,
             summary=gen_result.summary,
-            data=_serialize_generate_result(gen_result),
+            data=payload,
         )
 
     if action == "check":
@@ -303,19 +355,24 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
         raw_body = optional_str(args, "body")
         raw_refs = optional_str(args, "references")
 
-        target: Path | str | TextDraftInput
+        target: Path | TextDraftInput
         if raw_file:
             target = _validate_camp_cite_input_path(raw_file)
         elif raw_body is not None or raw_refs is not None:
             target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
         elif raw_text:
-            target = raw_text
+            # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
+            target = TextDraftInput(body=raw_text)
         else:
             raise ValueError(
                 "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to check."
             )
 
         raw_sources = args.get("sources")
+        if isinstance(raw_sources, list) and len(raw_sources) > MAX_CAMP_CITE_SOURCES:
+            raise ValueError(
+                f"At most {MAX_CAMP_CITE_SOURCES} sources can be supplied in a single call."
+            )
         sources_seq = raw_sources if isinstance(raw_sources, list) else ()
         try:
             report = camp_cite.check(
@@ -327,6 +384,8 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
             raise ValueError(str(exc)) from exc
 
         serialized = _serialize_check_report(report)
+        serialized["untrusted"] = True
+        serialized["untrusted_notice"] = UNTRUSTED_FENCE
         if report.verdict == "refused":
             first_issue = report.issues[0] if report.issues else None
             return make_result(

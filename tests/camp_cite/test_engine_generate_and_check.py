@@ -373,7 +373,7 @@ def test_docx_security_refusals_legacy_encrypted_corrupt_symlink_zipbomb_xxe(
     assert rep_bomb.verdict == "refused"
     assert rep_bomb.issues[0].code == "zip-bounds-exceeded"
 
-    # XML external entity (XXE) refusal
+    # XML external entity (XXE) refusal (UTF-8 and UTF-16LE/BE)
     xxe_doc = _write_docx(tmp_path / "xxe.docx", [("Hello", "Normal", False)])
     xxe_xml = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
@@ -385,6 +385,19 @@ def test_docx_security_refusals_legacy_encrypted_corrupt_symlink_zipbomb_xxe(
     rep_xxe = check(xxe_doc, style_id="apa7")
     assert rep_xxe.verdict == "refused"
     assert rep_xxe.issues[0].code == "unsafe-xml"
+
+    xxe_utf16_str = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:body></w:document>"
+    )
+    for enc in ("utf-16", "utf-16-be"):
+        xxe_u16_doc = _write_docx(tmp_path / f"xxe_{enc}.docx", [("Hello", "Normal", False)])
+        _inject_zip_entries(xxe_u16_doc, {"word/document.xml": xxe_utf16_str.encode(enc)})
+        rep_u16 = check(xxe_u16_doc, style_id="apa7")
+        assert rep_u16.verdict == "refused", enc
+        assert rep_u16.issues[0].code == "unsafe-xml", enc
 
 
 # ---------------------------------------------------------------------------
@@ -607,11 +620,14 @@ def test_check_containers_zotero_endnote_comments_track_changes_footnotes_and_ho
     assert any("footnote" in i.message.casefold() for i in uncited)
 
 
-def test_check_negative_context_prose_and_adversarial_linear_regex() -> None:
+def test_check_negative_context_prose_and_adversarial_linear_regex(tmp_path: Path) -> None:
     ordinary_prose = TextDraftInput(
         body=(
             "Between 2018 and 2022 (around 2020), city spending rose sharply (see Figure 1, 2020). "
             "The Budget (2020) and Survey (2021) confirmed that GDP rose 15% (in 2020 alone). "
+            "Results (2021) show a rise in transit use. "
+            "The Conclusion (2020) summarises the argument. "
+            "Discussion (2022) and Methodology (2020) outline key limits. "
             "References to public parks increased in Section 3 (2022) and Appendix A (2023). "
             "As Smith (2023) notes, targeted funding helps."
         ),
@@ -619,6 +635,14 @@ def test_check_negative_context_prose_and_adversarial_linear_regex() -> None:
     )
     rep = check(ordinary_prose, style_id="harvard_ctr")
     assert rep.verdict == "ready", rep.issues
+
+    # Plain str looking like a .docx path is NEVER opened from disk (only Path reads files)
+    corrupt_on_disk = tmp_path / "secret.docx"
+    corrupt_on_disk.write_bytes(b"not a valid zip")
+    rep_str_path = check(str(corrupt_on_disk), style_id="apa7")
+    assert rep_str_path.verdict == "ready", rep_str_path.issues
+    assert rep_str_path.coverage.body_paragraphs_scanned == 1
+    assert rep_str_path.coverage.references_scanned == 0
 
     # Adversarial long inputs complete in linear time (<0.2s)
     adversarial = TextDraftInput(
@@ -749,6 +773,12 @@ def test_check_table_citations_field_mismatches_endnotes_and_appendix_stop_varia
     bad_field_p = (
         '<w:p><w:fldSimple w:instr=" CITATION Smith2023 ">'
         "<w:r><w:t>Error! Reference source not found.</w:t></w:r>"
+        "</w:fldSimple>"
+        '<w:fldSimple w:instr=" CITATION Smith2023 \\l 2057 ">'
+        "<w:r><w:t>(Smith, 2020)</w:t></w:r>"
+        "</w:fldSimple>"
+        '<w:fldSimple w:instr=" CITATION Smith2023 \\l 2057 ">'
+        "<w:r><w:t>(Smith, 2023)</w:t></w:r>"
         "</w:fldSimple></w:p>"
     )
     endnotes_xml = (
@@ -769,7 +799,8 @@ def test_check_table_citations_field_mismatches_endnotes_and_appendix_stop_varia
     snap = read_docx(broken_field_doc)
     assert snap.has_endnotes is True
     assert snap.endnote_count == 1
-    assert len(snap.field_visible_mismatches) == 1
+    assert len(snap.field_visible_mismatches) == 2
+    assert any(m.visible_text == "(Smith, 2020)" for m in snap.field_visible_mismatches)
     rep_bad = check(broken_field_doc, style_id="harvard_ctr")
     assert rep_bad.verdict == "needs_input"
     assert "citation-field-mismatch" in {i.code for i in rep_bad.issues}

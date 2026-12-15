@@ -14,6 +14,8 @@ import essay_writer.research.resolvers as resolvers_mod
 import essay_writer.research.safe_url as safe_url_mod
 from essay_writer.mcp.schemas import REVIEWER_TOOL_SPECS, WRITER_TOOL_NAMES, WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
+from essay_writer.mcp.tool_camp_cite import MAX_CAMP_CITE_SOURCES, MAX_ONLINE_LOOKUPS
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 
 
 def _json_type_matches(value: Any, schema_type: str | list[str]) -> bool:
@@ -70,6 +72,7 @@ def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _make_clean_harvard_docx(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     doc = Document()
     doc.add_paragraph("Urban policy shifts quickly (Smith, 2023).")
     doc.add_heading("References", level=1)
@@ -89,7 +92,7 @@ def test_camp_cite_registered_on_writer_only_and_lists_styles(
     assert "camp_cite" in WRITER_TOOL_NAMES
     assert all(spec.name != "camp_cite" for spec in REVIEWER_TOOL_SPECS)
 
-    # Reviewer seat remains physically isolated
+    # Reviewer connection remains physically isolated
     rev_res = dispatch_reviewer_tool("camp_cite", {"action": "styles"})
     assert rev_res.is_error is True
     assert rev_res.structured_content is not None
@@ -106,7 +109,7 @@ def test_camp_cite_registered_on_writer_only_and_lists_styles(
     assert ids["apa7"] == "APA 7th Edition"
 
 
-def test_camp_cite_generate_offline_by_default_and_no_essay_required(
+def test_camp_cite_generate_offline_by_default_and_confined_output_docx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _setup_workspace(tmp_path, monkeypatch)
@@ -119,7 +122,8 @@ def test_camp_cite_generate_offline_by_default_and_no_essay_required(
     monkeypatch.setattr(resolvers_mod, "crossref_lookup", _forbid_network)
     monkeypatch.setattr(resolvers_mod, "openalex_lookup", _forbid_network)
 
-    out_docx = ws / "standalone-refs.docx"
+    # 1. Explicit path inside <workspace>/camp-cite/ succeeds
+    out_docx = ws / "camp-cite" / "standalone-refs.docx"
     res = dispatch_writer_tool(
         "camp_cite",
         {
@@ -148,13 +152,30 @@ def test_camp_cite_generate_offline_by_default_and_no_essay_required(
     assert sc["data"]["style_id"] == "apa7"
     assert sc["data"]["style_display_name"] == "APA 7th Edition"
     assert sc["data"]["used_online_lookup"] is False
-    assert sc["data"]["output_docx"] == str(out_docx)
+    assert "untrusted" not in sc["data"]
+    assert Path(sc["data"]["output_docx"]).resolve() == out_docx.resolve()
     assert out_docx.is_file()
     assert sc["data"]["before_you_submit"]
     assert all("[missing" not in e["text"].casefold() for e in sc["data"]["entries"])
 
+    # 2. Relative filename confines cleanly under <workspace>/camp-cite/refs.docx
+    res_rel = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "harvard_ctr",
+            "sources": [{"title": "Clean Transit", "authors": ["Smith, A."], "year": "2023"}],
+            "output_docx": "refs.docx",
+        },
+    )
+    sc_rel = _assert_conforms(res_rel)
+    assert sc_rel["ok"] is True
+    expected_rel = (ws / "camp-cite" / "refs.docx").resolve()
+    assert Path(sc_rel["data"]["output_docx"]).resolve() == expected_rel
+    assert expected_rel.is_file()
 
-def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata(
+
+def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata_and_sets_untrusted_fence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_workspace(tmp_path, monkeypatch)
@@ -211,6 +232,8 @@ def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata(
     sc = _assert_conforms(res)
     assert sc["ok"] is True
     assert sc["data"]["used_online_lookup"] is True
+    assert sc["data"]["untrusted"] is True
+    assert sc["data"]["untrusted_notice"] == UNTRUSTED_FENCE
     assert doi_calls == ["10.1000/meta-only"]
     assert query_calls == [("Electric Bus Networks", 2022, None)]
     refs_text = "\n".join(e["text"] for e in sc["data"]["entries"])
@@ -218,7 +241,57 @@ def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata(
     assert "Chen, L." in refs_text
 
 
-def test_camp_cite_check_docx_and_text_without_essay_setup(
+def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+
+    # Oversized sources list (> MAX_CAMP_CITE_SOURCES) is refused cleanly
+    too_many = [{"title": f"Work {i}", "year": "2023"} for i in range(MAX_CAMP_CITE_SOURCES + 1)]
+    res_over = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "generate", "style_id": "apa7", "sources": too_many},
+    )
+    assert res_over.is_error is True
+    assert res_over.structured_content is not None
+    assert res_over.structured_content["error_code"] == "invalid-input"
+
+    # Outbound registry lookup budget caps at MAX_ONLINE_LOOKUPS per call
+    lookup_count = 0
+
+    def _counting_doi(doi: str) -> dict[str, Any] | None:
+        nonlocal lookup_count
+        lookup_count += 1
+        return {
+            "title": f"Resolved {doi}",
+            "authors": [f"Author{lookup_count}, Ada"],
+            "year": "2023",
+            "doi": doi,
+            "source_type": "journal_article",
+        }
+
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _counting_doi)
+    monkeypatch.setattr(resolvers_mod, "doi_org_lookup", lambda _d: None)
+
+    doi_batch = [f"10.1000/item-{i}" for i in range(MAX_ONLINE_LOOKUPS + 10)]
+    res_cap = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "allow_online_lookup": True,
+            "sources": doi_batch,
+        },
+    )
+    sc_cap = _assert_conforms(res_cap)
+    assert sc_cap["ok"] is True
+    assert lookup_count == MAX_ONLINE_LOOKUPS
+    assert any("limit reached" in w.casefold() for w in sc_cap["data"]["warnings"])
+    assert sc_cap["data"]["untrusted"] is True
+    assert sc_cap["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+
+def test_camp_cite_check_docx_text_untrusted_fence_and_no_text_path_bypass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _setup_workspace(tmp_path, monkeypatch)
@@ -232,8 +305,10 @@ def test_camp_cite_check_docx_and_text_without_essay_setup(
     assert sc_ok["ok"] is True
     assert sc_ok["data"]["verdict"] == "ready"
     assert sc_ok["data"]["coverage"]["pdf_page_checks_run"] is False
+    assert sc_ok["data"]["untrusted"] is True
+    assert sc_ok["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
-    # Plain text check catching APA defects
+    # Plain text check catching APA defects + untrusted fence
     res_txt = dispatch_writer_tool(
         "camp_cite",
         {
@@ -246,11 +321,28 @@ def test_camp_cite_check_docx_and_text_without_essay_setup(
     sc_txt = _assert_conforms(res_txt)
     assert sc_txt["ok"] is True
     assert sc_txt["data"]["verdict"] == "needs_input"
+    assert sc_txt["data"]["untrusted"] is True
+    assert sc_txt["data"]["untrusted_notice"] == UNTRUSTED_FENCE
     issue_codes = {i["code"] for i in sc_txt["data"]["issues"]}
     assert "intext-and-in-apa-parenthetical" in issue_codes
     assert "ref-available-at-in-apa" in issue_codes
 
-    # Legacy .doc returns refused cleanly
+    # Regression (CWE-22): passing a filesystem path via `text=` NEVER opens the file on disk!
+    corrupt_doc = ws / "private.docx"
+    corrupt_doc.write_bytes(b"not a zip archive")
+    res_text_path = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "check", "style_id": "apa7", "text": str(corrupt_doc)},
+    )
+    sc_text_path = _assert_conforms(res_text_path)
+    assert sc_text_path["ok"] is True
+    assert sc_text_path["data"]["verdict"] == "ready"
+    assert sc_text_path["data"]["coverage"]["body_paragraphs_scanned"] == 1
+    assert sc_text_path["data"]["coverage"]["references_scanned"] == 0
+    assert sc_text_path["data"]["untrusted"] is True
+    assert sc_text_path["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+    # Legacy .doc via file_path returns refused cleanly with untrusted fence
     legacy = ws / "old.doc"
     legacy.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
     res_legacy = dispatch_writer_tool(
@@ -261,9 +353,11 @@ def test_camp_cite_check_docx_and_text_without_essay_setup(
     assert sc_legacy["ok"] is False
     assert sc_legacy["error_code"] == "legacy-doc"
     assert sc_legacy["data"]["verdict"] == "refused"
+    assert sc_legacy["data"]["untrusted"] is True
+    assert sc_legacy["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
 
-def test_camp_cite_refuses_symlinks_traversal_secrets_and_repo_writes(
+def test_camp_cite_refuses_symlinks_traversal_secrets_repo_and_out_of_root_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = _setup_workspace(tmp_path, monkeypatch)
@@ -289,10 +383,12 @@ def test_camp_cite_refuses_symlinks_traversal_secrets_and_repo_writes(
     assert res_trav.structured_content is not None
     assert res_trav.structured_content["error_code"] == "invalid-input"
 
-    # 3. Symlink output refusal
-    link_dir = ws / "linked_dir"
+    # 3. Symlink output refusal inside camp-cite/
+    camp_root = ws / "camp-cite"
+    camp_root.mkdir(parents=True, exist_ok=True)
     real_dir = ws / "real_dir"
     real_dir.mkdir()
+    link_dir = camp_root / "linked_dir"
     os.symlink(real_dir, link_dir)
     res_sym_out = dispatch_writer_tool(
         "camp_cite",
@@ -323,7 +419,49 @@ def test_camp_cite_refuses_symlinks_traversal_secrets_and_repo_writes(
     assert res_repo.structured_content["error_code"] == "repo-write-refused"
     assert not (repo_root / "should-never-write.docx").exists()
 
-    # 5. Hidden dot-file refusal on check
+    # 5. Out-of-root arbitrary write refusal (~/Documents/Thesis.docx)
+    outside_path = tmp_path / "Documents" / "Thesis.docx"
+    outside_path.parent.mkdir(parents=True, exist_ok=True)
+    res_outside = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "sources": [{"title": "Test Book", "authors": ["Smith, A."], "year": "2023"}],
+            "output_docx": str(outside_path),
+        },
+    )
+    assert res_outside.is_error is True
+    assert res_outside.structured_content is not None
+    assert res_outside.structured_content["error_code"] == "invalid-input"
+    assert not outside_path.exists()
+
+    # 6. Archived essay / uploads / KB1 overwrite refusal inside workspace
+    archived_final = ws / "Essay-writer" / "MOD1001" / "versions" / "1" / "MOD1001-final.docx"
+    archived_final.parent.mkdir(parents=True, exist_ok=True)
+    archived_final.write_bytes(b"ORIGINAL_ARCHIVED_CONTENT")
+    for forbidden_out in (
+        archived_final,
+        ws / "uploads" / "MOD1001" / "out.docx",
+        ws / "KB1" / "out.docx",
+        ws / "root-level.docx",
+    ):
+        res_forb = dispatch_writer_tool(
+            "camp_cite",
+            {
+                "action": "generate",
+                "style_id": "apa7",
+                "sources": [{"title": "Test Book", "authors": ["Smith, A."], "year": "2023"}],
+                "output_docx": str(forbidden_out),
+                "overwrite": True,
+            },
+        )
+        assert res_forb.is_error is True, forbidden_out
+        assert res_forb.structured_content is not None
+        assert res_forb.structured_content["error_code"] == "invalid-input"
+    assert archived_final.read_bytes() == b"ORIGINAL_ARCHIVED_CONTENT"
+
+    # 7. Hidden dot-file refusal on check
     hidden_doc = ws / ".secret.docx"
     _make_clean_harvard_docx(hidden_doc)
     res_hidden = dispatch_writer_tool(

@@ -36,7 +36,14 @@ _ENCRYPTED_MARKERS: Final[tuple[bytes, ...]] = (
     "EncryptionInfo".encode("utf-16le"),
     "EncryptedPackage".encode("utf-16le"),
 )
-_UNSAFE_XML_TOKENS: Final[tuple[bytes, ...]] = (b"<!ENTITY", b"<!DOCTYPE")
+_UNSAFE_XML_TOKENS: Final[tuple[bytes, ...]] = (
+    b"<!ENTITY",
+    b"<!DOCTYPE",
+    "<!ENTITY".encode("utf-16le"),
+    "<!DOCTYPE".encode("utf-16le"),
+    "<!ENTITY".encode("utf-16be"),
+    "<!DOCTYPE".encode("utf-16be"),
+)
 _MAC_SYSTEM_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -108,7 +115,7 @@ _APPENDIX_STOP_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:\s*+[:\u2013\u2014-]\s*+[^\n]{1,70})?$",
     re.IGNORECASE,
 )
-_YEAR_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:1[5-9]\d{2}|20\d{2})\b")
+_YEAR_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(?:1[6-9]|20)\d{2}(?!\d)")
 _WORD_FIELD_ERROR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:error!\s++reference\s++source\s++not\s++found|invalid\s++source\s++specified)",
     re.IGNORECASE,
@@ -410,9 +417,9 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
 def _parse_xml_safe(xml_bytes: bytes) -> Any:
     from lxml import etree
 
-    upper_head = xml_bytes[:65536].upper()
+    upper_bytes = xml_bytes.upper()
     for token in _UNSAFE_XML_TOKENS:
-        if token in upper_head or token in xml_bytes.upper():
+        if token in upper_bytes or token in xml_bytes:
             raise DocxRefusalError(
                 "unsafe-xml",
                 "This Word document contains disallowed XML entity or DOCTYPE declarations.",
@@ -425,13 +432,21 @@ def _parse_xml_safe(xml_bytes: bytes) -> Any:
         load_dtd=False,
     )
     try:
-        return etree.fromstring(xml_bytes, parser=parser)
+        root = etree.fromstring(xml_bytes, parser=parser)
     except etree.LxmlError as exc:
         raise DocxRefusalError(
             "corrupt-docx",
             "This Word document contains unreadable XML.",
             "Open the file in Word and re-save it as .docx, then try checking again.",
         ) from exc
+    docinfo = root.getroottree().docinfo
+    if docinfo.doctype or docinfo.internalDTD is not None or docinfo.externalDTD is not None:
+        raise DocxRefusalError(
+            "unsafe-xml",
+            "This Word document contains disallowed XML entity or DOCTYPE declarations.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    return root
 
 
 def _style_name_map(styles_xml: bytes | None) -> dict[str, str]:

@@ -57,7 +57,7 @@ def vnext_reviewer_instructions() -> str:
 
 
 def base_output_schema(extra_properties: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Build the shared JSON Schema output contract advertised by all 7 MCP tools."""
+    """Build the shared JSON Schema output contract advertised by all 8 MCP tools."""
     properties: dict[str, Any] = {
         "ok": {"type": "boolean"},
         "tool": {"type": "string"},
