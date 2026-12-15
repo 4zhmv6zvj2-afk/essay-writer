@@ -24,7 +24,7 @@ import json
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,6 +67,13 @@ _VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
 _VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
 _CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
 _DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
+_TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
+_MAX_TUTOR_COMMENTS: Final[int] = 200
+_MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
+_MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
+_MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
+_MAX_TUTOR_DATE_CHARS: Final[int] = 64
+_MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 _SQLITE_MIN_BYTES: Final[int] = 100
@@ -176,6 +183,55 @@ _ALLOWED_INDEXES: Final[frozenset[str]] = frozenset({"idx_review_verdicts_ir_pas
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def _normalize_tutor_comments(
+    comments: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate, cap, and normalize tutor comment checklist entries for ``meta`` storage."""
+    if isinstance(comments, (str, bytes)) or not isinstance(comments, Sequence):
+        raise TypeError("comments must be a sequence of mappings")
+    normalized: list[dict[str, Any]] = []
+    for raw in comments:
+        if len(normalized) >= _MAX_TUTOR_COMMENTS:
+            break
+        if not isinstance(raw, Mapping):
+            raise TypeError(f"Each tutor comment must be a mapping, got {type(raw).__name__}")
+        comment_text = (
+            str(raw.get("comment_text") or "").strip()[:_MAX_TUTOR_COMMENT_CHARS].rstrip()
+        )
+        if not comment_text:
+            continue
+        idx = len(normalized) + 1
+        comment_id = str(raw.get("comment_id") or f"tutor-comment-{idx}").strip()[:64]
+        if not comment_id:
+            comment_id = f"tutor-comment-{idx}"
+        author = str(raw.get("author") or "Tutor").strip()[:_MAX_TUTOR_AUTHOR_CHARS] or "Tutor"
+        raw_date = raw.get("date")
+        date_val = (
+            str(raw_date).strip()[:_MAX_TUTOR_DATE_CHARS]
+            if isinstance(raw_date, str) and raw_date.strip()
+            else None
+        )
+        quoted_excerpt = (
+            str(raw.get("quoted_excerpt") or "").strip()[:_MAX_TUTOR_EXCERPT_CHARS].rstrip()
+        )
+        section_heading = (
+            str(raw.get("section_heading") or "").strip()[:_MAX_TUTOR_HEADING_CHARS].rstrip()
+        )
+        resolved = bool(raw.get("resolved", False))
+        normalized.append(
+            {
+                "comment_id": comment_id,
+                "author": author,
+                "date": date_val,
+                "comment_text": comment_text,
+                "quoted_excerpt": quoted_excerpt,
+                "section_heading": section_heading,
+                "resolved": resolved,
+            }
+        )
+    return normalized
 
 
 def _compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) -> str:
@@ -1446,6 +1502,44 @@ class SequenceStore:
                 (key, value),
             )
 
+    def save_tutor_comments(
+        self,
+        comments: Sequence[Mapping[str, Any]],
+        *,
+        actor: str = "student",
+        summary: str = "",
+    ) -> list[dict[str, Any]]:
+        """Persist bounded tutor revision comments in ``meta`` and log count-only provenance."""
+        normalized = _normalize_tutor_comments(comments)
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_TUTOR_COMMENTS_META_KEY, canonical_json(normalized)),
+            )
+            self._insert_provenance(
+                conn,
+                event_type="tutor_comments_imported",
+                actor=actor,
+                summary=summary or f"Imported {len(normalized)} tutor comment(s)",
+                details={"comment_count": len(normalized)},
+                created_at=now,
+            )
+        return normalized
+
+    def load_tutor_comments(self) -> list[dict[str, Any]]:
+        """Return persisted tutor revision comments for this version, or ``[]``."""
+        raw = self.get_meta(_TUTOR_COMMENTS_META_KEY)
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(parsed, list):
+            return []
+        return [dict(item) for item in parsed if isinstance(item, dict)]
+
     def acknowledge_word_count(
         self,
         ir_sha256: str | None = None,
@@ -1820,6 +1914,7 @@ class SequenceStore:
         imported_manuscript: ManuscriptIR | None = None,
         parent_id: str,
         imported_docx_sha256: str | None = None,
+        tutor_comments: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Atomically reset a cloned child ``sequence.db`` for a roll-forward target stage (1-4)."""
         if not isinstance(child_sequence_id, str) or not child_sequence_id.strip():
@@ -1836,6 +1931,9 @@ class SequenceStore:
         child_id = child_sequence_id.strip()
         parent_clean = parent_id.strip()
         from_docx = imported_manuscript is not None
+        normalized_comments = (
+            _normalize_tutor_comments(tutor_comments) if tutor_comments is not None else []
+        )
         now = _utc_now_iso()
 
         with self._write_tx(_allow_archived_reset=True) as conn:
@@ -1845,7 +1943,7 @@ class SequenceStore:
                 ("sequence_id", child_id),
             )
 
-            # Always clear completion, archive, approvals, verdicts, word-count acks, and pending previews.
+            # Always clear completion, archive, approvals, verdicts, word-count acks, stale tutor comments, and pending previews.
             clear_keys = (
                 _VERSION_ARCHIVED_META_KEY,
                 _VERSION_ARCHIVED_AT_META_KEY,
@@ -1855,6 +1953,7 @@ class SequenceStore:
                 _DRAFT_APPROVED_META_KEY,
                 _WORD_COUNT_ACK_META_KEY,
                 "word_count_acknowledged",
+                _TUTOR_COMMENTS_META_KEY,
             )
             conn.executemany("DELETE FROM meta WHERE key = ?", [(k,) for k in clear_keys])
             conn.execute("DELETE FROM review_verdicts")
@@ -1941,6 +2040,20 @@ class SequenceStore:
                             "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                             (_WRITING_SHEET_STATUS_META_KEY, "skipped"),
                         )
+
+            if normalized_comments:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (_TUTOR_COMMENTS_META_KEY, canonical_json(normalized_comments)),
+                )
+                self._insert_provenance(
+                    conn,
+                    event_type="tutor_comments_imported",
+                    actor="student",
+                    summary=f"Imported {len(normalized_comments)} tutor comment(s)",
+                    details={"comment_count": len(normalized_comments)},
+                    created_at=now,
+                )
 
             actor = "student" if from_docx else "system"
             self._insert_provenance(

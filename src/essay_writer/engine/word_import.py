@@ -17,12 +17,16 @@ roll-forward into a new version without touching the archived parent version:
 from __future__ import annotations
 
 import hashlib
+import io
 import re
-from collections.abc import Sequence
+import zipfile
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
+
+from lxml import etree
 
 from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.harvard import HarvardCatalog
@@ -41,13 +45,17 @@ from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.research.sources import is_organisation_name, surname
 from essay_writer.word.docx_primitives import (
     COVER_WORD_COUNT_RE,
+    MAX_DOCX_MEMBER_BYTES,
+    SKIP_REVISION_TAGS,
     docx_style_names,
     is_page_break_paragraph,
     open_docx_safe,
     paragraph_style_name,
     paragraph_text,
     read_docx_bytes_bounded,
+    read_zip_member_bounded,
     strip_control_and_bidi,
+    validate_docx_archive,
 )
 from essay_writer.word.render import paragraph_segments, sanitize_citation_page
 
@@ -107,6 +115,66 @@ _COVER_LABEL_RE: Final[re.Pattern[str]] = re.compile(
 _MODULE_CODE_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,8}\d{2,6}[A-Z]{0,4}\b")
 _SENTENCE_SPLIT_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[.?!;:\n]")
 
+MAX_TUTOR_COMMENTS: Final[int] = 200
+MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
+MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
+MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
+MAX_TUTOR_DATE_CHARS: Final[int] = 64
+MAX_TUTOR_HEADING_CHARS: Final[int] = 200
+MAX_COMMENTS_XML_BYTES: Final[int] = 2 * 1024 * 1024
+MAX_STYLES_XML_BYTES: Final[int] = 2 * 1024 * 1024
+
+_W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W_COMMENT: Final[str] = f"{{{_W_NS}}}comment"
+_W_COMMENT_RANGE_START: Final[str] = f"{{{_W_NS}}}commentRangeStart"
+_W_COMMENT_RANGE_END: Final[str] = f"{{{_W_NS}}}commentRangeEnd"
+_W_COMMENT_REFERENCE: Final[str] = f"{{{_W_NS}}}commentReference"
+_W_ID: Final[str] = f"{{{_W_NS}}}id"
+_W_AUTHOR: Final[str] = f"{{{_W_NS}}}author"
+_W_DATE: Final[str] = f"{{{_W_NS}}}date"
+_W_P: Final[str] = f"{{{_W_NS}}}p"
+_W_PPR: Final[str] = f"{{{_W_NS}}}pPr"
+_W_PSTYLE: Final[str] = f"{{{_W_NS}}}pStyle"
+_W_STYLE: Final[str] = f"{{{_W_NS}}}style"
+_W_STYLE_ID: Final[str] = f"{{{_W_NS}}}styleId"
+_W_NAME: Final[str] = f"{{{_W_NS}}}name"
+_W_VAL: Final[str] = f"{{{_W_NS}}}val"
+_W_T: Final[str] = f"{{{_W_NS}}}t"
+_W_TAB: Final[str] = f"{{{_W_NS}}}tab"
+_W_BR: Final[str] = f"{{{_W_NS}}}br"
+_W_CR: Final[str] = f"{{{_W_NS}}}cr"
+_W_BODY: Final[str] = f"{{{_W_NS}}}body"
+_UNSAFE_XML_DECL_RE: Final[re.Pattern[bytes]] = re.compile(
+    rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE
+)
+_SAFE_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
+
+
+@dataclass(frozen=True)
+class TutorComment:
+    """One sanitized Microsoft Word margin comment extracted from ``word/comments.xml``."""
+
+    comment_id: str
+    author: str
+    date: str | None
+    comment_text: str
+    quoted_excerpt: str
+    section_heading: str
+    resolved: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "comment_id": self.comment_id,
+            "author": self.author,
+            "date": self.date,
+            "comment_text": self.comment_text,
+            "quoted_excerpt": self.quoted_excerpt,
+            "section_heading": self.section_heading,
+            "resolved": self.resolved,
+        }
+
 
 @dataclass(frozen=True)
 class WordImportResult:
@@ -118,6 +186,7 @@ class WordImportResult:
     unrecognized_citations: tuple[str, ...]
     stripped_cover_lines: int
     stripped_reference_lines: int
+    tutor_comments: tuple[TutorComment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -790,6 +859,360 @@ def _relink_paragraph_citations(
     return step2, relinked_paren + relinked_narr, unrecognized
 
 
+def _parse_xml_safe(raw: bytes) -> Any | None:
+    """Parse bounded OOXML bytes with DTD/entity resolution strictly disabled."""
+    if not raw or not raw.strip():
+        return None
+    if _UNSAFE_XML_DECL_RE.search(raw) is not None:
+        return None
+    parser = etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+        collect_ids=False,
+    )
+    try:
+        return etree.fromstring(raw, parser=parser)
+    except etree.LxmlError:
+        return None
+
+
+def _find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
+    """Locate a ZIP member by exact path first, then case-insensitive normalized path."""
+    names = archive.namelist()
+    if target_path in names:
+        return target_path
+    target_folded = target_path.lstrip("/").casefold()
+    for name in names:
+        if name.lstrip("/").casefold() == target_folded:
+            return name
+    return None
+
+
+def _sanitize_single_line(text: str, max_len: int) -> str:
+    cleaned = " ".join(strip_control_and_bidi(text).split())
+    if len(cleaned) > max_len:
+        return cleaned[:max_len].rstrip()
+    return cleaned
+
+
+def _sanitize_comment_body(text: str) -> str:
+    cleaned = strip_control_and_bidi(text).replace("\r\n", "\n").replace("\r", "\n")
+    lines = [" ".join(line.split()) for line in cleaned.split("\n")]
+    joined = "\n".join(line for line in lines if line).strip()
+    if len(joined) > MAX_TUTOR_COMMENT_CHARS:
+        return joined[:MAX_TUTOR_COMMENT_CHARS].rstrip()
+    return joined
+
+
+def _sanitize_comment_date(raw: str | None) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = _sanitize_single_line(raw, MAX_TUTOR_DATE_CHARS)
+    if not cleaned:
+        return None
+    if _SAFE_ISO_DATE_RE.fullmatch(cleaned) is None:
+        return None
+    return cleaned
+
+
+def _collect_comment_node_text(comment_el: Any) -> str:
+    """Extract revision-aware text from one ``<w:comment>`` element."""
+    p_nodes = comment_el.findall(_W_P)
+    if p_nodes:
+        parts = [paragraph_text(p_el).strip() for p_el in p_nodes]
+        return _sanitize_comment_body("\n".join(part for part in parts if part))
+
+    chunks: list[str] = []
+
+    def _walk(node: Any) -> None:
+        tag = getattr(node, "tag", None)
+        if tag in SKIP_REVISION_TAGS:
+            return
+        if tag == _W_T:
+            if node.text:
+                chunks.append(node.text)
+            return
+        if tag == _W_TAB:
+            chunks.append(" ")
+            return
+        if tag in (_W_BR, _W_CR):
+            chunks.append("\n")
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(comment_el)
+    return _sanitize_comment_body("".join(chunks))
+
+
+def _parse_styles_map(styles_root: Any) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    if styles_root is None:
+        return mapping
+    for child in styles_root:
+        if getattr(child, "tag", None) != _W_STYLE:
+            continue
+        sid = child.get(_W_STYLE_ID)
+        if not sid:
+            continue
+        name_el = child.find(_W_NAME)
+        raw_name = name_el.get(_W_VAL) if name_el is not None else None
+        mapping[sid] = str(raw_name or sid)
+    return mapping
+
+
+def _p_element_style_name(p_el: Any, style_names: Mapping[str, str]) -> str:
+    p_pr = p_el.find(_W_PPR)
+    p_style = p_pr.find(_W_PSTYLE) if p_pr is not None else None
+    if p_style is None:
+        return "Normal"
+    sid = p_style.get(_W_VAL)
+    if not sid:
+        return "Normal"
+    return style_names.get(sid, sid)
+
+
+def _collect_document_comment_anchors(
+    body_el: Any,
+    *,
+    known_ids: frozenset[str],
+    style_names: Mapping[str, str],
+    known_headings: frozenset[str] = frozenset(),
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Map Word comment ``w:id`` values to revision-aware anchored excerpts and section headings."""
+    if body_el is None or not known_ids:
+        return {}, {}
+
+    excerpt_cap = MAX_TUTOR_EXCERPT_CHARS * 2
+    active_ids: list[str] = []
+    excerpt_chunks: dict[str, list[str]] = {}
+    excerpt_lens: dict[str, int] = {}
+    fallback_para: dict[str, str] = {}
+    anchor_headings: dict[str, str] = {}
+
+    current_heading = ""
+    current_para_el: Any = None
+    current_para_text_cache: str | None = None
+
+    def _current_para_visible() -> str:
+        nonlocal current_para_text_cache
+        if current_para_el is None:
+            return ""
+        if current_para_text_cache is None:
+            current_para_text_cache = paragraph_text(current_para_el).strip()
+        return current_para_text_cache
+
+    def _close_ranges_inside_skipped(node: Any) -> None:
+        if not active_ids:
+            return
+        for descendant in node.iter(_W_COMMENT_RANGE_END):
+            cid = descendant.get(_W_ID)
+            if cid in active_ids:
+                active_ids.remove(cid)
+
+    def _append_active(piece: str) -> None:
+        if not piece or not active_ids:
+            return
+        for cid in active_ids:
+            cur_len = excerpt_lens.get(cid, 0)
+            if cur_len >= excerpt_cap:
+                continue
+            take = piece[: excerpt_cap - cur_len]
+            excerpt_chunks.setdefault(cid, []).append(take)
+            excerpt_lens[cid] = cur_len + len(take)
+
+    def _walk(node: Any, *, in_para: bool) -> None:
+        nonlocal current_heading, current_para_el, current_para_text_cache
+        tag = getattr(node, "tag", None)
+        if tag in SKIP_REVISION_TAGS:
+            _close_ranges_inside_skipped(node)
+            return
+
+        if tag == _W_COMMENT_RANGE_START:
+            cid = node.get(_W_ID)
+            if cid is not None and cid in known_ids:
+                if cid not in active_ids:
+                    active_ids.append(cid)
+                anchor_headings.setdefault(cid, current_heading)
+                if current_para_el is not None:
+                    fallback_para.setdefault(cid, _current_para_visible())
+            return
+
+        if tag == _W_COMMENT_RANGE_END:
+            cid = node.get(_W_ID)
+            if cid is not None and cid in active_ids:
+                active_ids.remove(cid)
+            return
+
+        if tag == _W_COMMENT_REFERENCE:
+            cid = node.get(_W_ID)
+            if cid is not None and cid in known_ids:
+                anchor_headings.setdefault(cid, current_heading)
+                if current_para_el is not None:
+                    fallback_para.setdefault(cid, _current_para_visible())
+            return
+
+        if tag == _W_P and not in_para:
+            if active_ids:
+                for cid in active_ids:
+                    if excerpt_chunks.get(cid) and excerpt_lens.get(cid, 0) < excerpt_cap:
+                        excerpt_chunks[cid].append(" ")
+                        excerpt_lens[cid] = excerpt_lens.get(cid, 0) + 1
+            prev_para = current_para_el
+            prev_cache = current_para_text_cache
+            current_para_el = node
+            current_para_text_cache = None
+
+            style_name = _p_element_style_name(node, style_names)
+            is_heading_style = style_name.casefold().startswith("heading")
+            if is_heading_style or known_headings:
+                p_txt = _current_para_visible()
+                if p_txt and not _is_references_heading(p_txt):
+                    norm_h = _normalize_heading_key(p_txt)
+                    if is_heading_style or (norm_h in known_headings and len(p_txt.split()) <= 20):
+                        current_heading = _sanitize_single_line(p_txt, MAX_TUTOR_HEADING_CHARS)
+
+            for child in node:
+                _walk(child, in_para=True)
+
+            current_para_el = prev_para
+            current_para_text_cache = prev_cache
+            return
+
+        if tag == _W_T:
+            if node.text:
+                _append_active(node.text)
+            return
+
+        if tag in (_W_TAB, _W_BR, _W_CR):
+            _append_active(" ")
+            return
+
+        for child in node:
+            _walk(child, in_para=in_para)
+
+    for child in body_el:
+        _walk(child, in_para=False)
+
+    excerpts: dict[str, str] = {}
+    headings: dict[str, str] = {}
+    for cid in known_ids:
+        raw_range = "".join(excerpt_chunks.get(cid, ()))
+        cleaned = _sanitize_single_line(raw_range, MAX_TUTOR_EXCERPT_CHARS)
+        if not cleaned:
+            cleaned = _sanitize_single_line(fallback_para.get(cid, ""), MAX_TUTOR_EXCERPT_CHARS)
+        excerpts[cid] = cleaned
+        headings[cid] = anchor_headings.get(cid, "")
+    return excerpts, headings
+
+
+def _extract_docx_comments_from_bytes(
+    raw_bytes: bytes,
+    *,
+    document: Any | None = None,
+    known_headings: frozenset[str] = frozenset(),
+) -> tuple[TutorComment, ...]:
+    """Extract bounded, sanitized tutor comments from pre-validated ``.docx`` archive bytes."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
+            comments_member = _find_zip_member(archive, "word/comments.xml")
+            if comments_member is None:
+                return ()
+            try:
+                comments_bytes = read_zip_member_bounded(
+                    archive, comments_member, MAX_COMMENTS_XML_BYTES
+                )
+            except ValueError:
+                return ()
+
+            comments_root = _parse_xml_safe(comments_bytes)
+            if comments_root is None:
+                return ()
+
+            raw_entries: list[tuple[str, str, str | None, str]] = []
+            for comment_el in comments_root.iter(_W_COMMENT):
+                if len(raw_entries) >= MAX_TUTOR_COMMENTS:
+                    break
+                comment_text = _collect_comment_node_text(comment_el)
+                if not comment_text:
+                    continue
+                raw_id = str(comment_el.get(_W_ID) or "")
+                author = (
+                    _sanitize_single_line(
+                        str(comment_el.get(_W_AUTHOR) or ""), MAX_TUTOR_AUTHOR_CHARS
+                    )
+                    or "Tutor"
+                )
+                date_val = _sanitize_comment_date(comment_el.get(_W_DATE))
+                raw_entries.append((raw_id, author, date_val, comment_text))
+
+            if not raw_entries:
+                return ()
+
+            known_ids = frozenset(raw_id for raw_id, _, _, _ in raw_entries if raw_id)
+            body_el: Any = None
+            style_names: dict[str, str] = {}
+
+            if document is not None:
+                doc_el = getattr(document, "element", None)
+                body_el = getattr(doc_el, "body", None) if doc_el is not None else None
+                style_names = docx_style_names(document)
+            else:
+                styles_member = _find_zip_member(archive, "word/styles.xml")
+                if styles_member is not None:
+                    try:
+                        styles_bytes = read_zip_member_bounded(
+                            archive, styles_member, MAX_STYLES_XML_BYTES
+                        )
+                        style_names = _parse_styles_map(_parse_xml_safe(styles_bytes))
+                    except ValueError:
+                        style_names = {}
+                doc_member = _find_zip_member(archive, "word/document.xml")
+                if doc_member is not None:
+                    try:
+                        doc_bytes = read_zip_member_bounded(
+                            archive, doc_member, MAX_DOCX_MEMBER_BYTES
+                        )
+                        doc_root = _parse_xml_safe(doc_bytes)
+                        if doc_root is not None:
+                            body_el = doc_root.find(_W_BODY)
+                    except ValueError:
+                        body_el = None
+
+            excerpts, headings = _collect_document_comment_anchors(
+                body_el,
+                known_ids=known_ids,
+                style_names=style_names,
+                known_headings=known_headings,
+            )
+
+            extracted: list[TutorComment] = []
+            for idx, (raw_id, author, date_val, comment_text) in enumerate(raw_entries, start=1):
+                extracted.append(
+                    TutorComment(
+                        comment_id=f"tutor-comment-{idx}",
+                        author=author,
+                        date=date_val,
+                        comment_text=comment_text,
+                        quoted_excerpt=excerpts.get(raw_id, ""),
+                        section_heading=headings.get(raw_id, ""),
+                        resolved=False,
+                    )
+                )
+            return tuple(extracted)
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return ()
+
+
+def extract_docx_comments(docx_path: Path) -> tuple[TutorComment, ...]:
+    """Safely extract bounded Microsoft Word margin comments from ``word/comments.xml``."""
+    raw_bytes = read_docx_bytes_bounded(Path(docx_path))
+    validate_docx_archive(raw_bytes)
+    return _extract_docx_comments_from_bytes(raw_bytes)
+
+
 def _build_section_id_resolver(
     *,
     contract: AssignmentContract | None,
@@ -869,6 +1292,11 @@ def import_edited_word_manuscript(
         parent_manuscript=parent_manuscript,
     )
     known_headings_set = frozenset(by_heading.keys())
+    tutor_comments = _extract_docx_comments_from_bytes(
+        raw_bytes,
+        document=document,
+        known_headings=known_headings_set,
+    )
 
     grouped: list[tuple[str, list[str]]] = []
     current_heading = ""
@@ -996,4 +1424,5 @@ def import_edited_word_manuscript(
         unrecognized_citations=tuple(unrecognized_all),
         stripped_cover_lines=stripped_cover,
         stripped_reference_lines=stripped_refs,
+        tutor_comments=tutor_comments,
     )
