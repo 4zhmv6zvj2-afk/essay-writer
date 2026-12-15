@@ -522,7 +522,7 @@ def _authors_before_plain_final(left: str) -> list[str]:
         return parse_authors(left)
     parts = _comma_parts(left)
     inv = _parse_inverted_sequence(parts, allow_given_words=(len(parts) <= 3))
-    if inv is not None:
+    if inv is not None and any(suf for _fam, _given, suf in inv):
         return [fam for fam, _given, _suf in inv]
     return [_one_author(part) for part in parts]
 
