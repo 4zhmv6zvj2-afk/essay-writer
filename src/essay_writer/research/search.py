@@ -479,7 +479,12 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
     next_cursor = meta.get("next_cursor")
     # A short page, or a missing cursor, has no further official page.
     if isinstance(next_cursor, str) and next_cursor.strip() and row_count >= 5:
-        body["next_cursor"] = next_cursor.strip()
+        cursor_text = next_cursor.strip()
+        if (
+            not _url_contains_secret(cursor_text)
+            and _redact_remote_detail(cursor_text) == cursor_text
+        ):
+            body["next_cursor"] = cursor_text
     return body
 
 

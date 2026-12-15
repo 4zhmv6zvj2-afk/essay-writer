@@ -449,7 +449,7 @@ def _clean_ceiling_rules(ceiling: Sequence[str]) -> list[str]:
     for raw in ceiling:
         if not isinstance(raw, str):
             raise ValueError("Each ceiling rule must be a string.")
-        item = _strip_inline_sensitive_tokens(" ".join(raw.split()))
+        item = _neutralize_fence_markers(_strip_inline_sensitive_tokens(" ".join(raw.split())))
         if not item:
             continue
         item = item[:MAX_CEILING_RULE_CHARS].rstrip()
@@ -472,7 +472,7 @@ def _clean_excerpts(excerpts: Sequence[str] | None) -> list[str]:
     for raw in excerpts:
         if not isinstance(raw, str):
             raise ValueError("Each excerpt must be a string.")
-        scrubbed = _scrub_prose(raw)
+        scrubbed = scrub_voice_sample(raw)
         if not scrubbed:
             continue
         trimmed = _trim_excerpt(

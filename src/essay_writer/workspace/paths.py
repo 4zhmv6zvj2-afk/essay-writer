@@ -716,6 +716,8 @@ def student_chat_path(raw: object) -> str:
     text = raw.strip().replace("\\", "/")
     if text.casefold() == "open":
         return text
+    if len(text) > 1024:
+        return "a folder you named on this computer"
     try:
         expanded = Path(text).expanduser()
         resolved = (

@@ -676,7 +676,7 @@ def apply_lookup_fields(
     """Fill blank resolver fields when the gathered text supports a match."""
     title, doi_in_file = _gathered_title_or_doi(source, text)
     needs_fill = any(field not in source for field in RESOLVER_FILLABLE)
-    needs_retraction_check = "retracted" not in source
+    needs_retraction_check = source.get("retracted") is not True
     if (not needs_fill and not needs_retraction_check) or (title is None and doi_in_file is None):
         return source, [], {}
 

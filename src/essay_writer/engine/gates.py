@@ -194,10 +194,13 @@ def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str
         return []
     parts = [p.strip() for p in _PAGE_RANGE_SEP_RE.split(raw) if p.strip()]
     if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        start_num, end_num = int(parts[0]), int(parts[1])
-        if start_num <= end_num and (end_num - start_num) <= 50:
-            missing = [str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages]
-            return missing
+        if len(parts[0]) <= 9 and len(parts[1]) <= 9:
+            start_num, end_num = int(parts[0]), int(parts[1])
+            if start_num <= end_num and (end_num - start_num) <= 50:
+                missing = [
+                    str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages
+                ]
+                return missing
         return [p for p in parts if p not in printed_pages]
     return [p for p in parts if p not in printed_pages]
 
@@ -291,10 +294,10 @@ def _audit_unquoted_exact(
 
     for section in manuscript.sections:
         for para in section.paragraphs:
-            non_quote_units = [u for u in para if u.origin != "quote"]
-            if not non_quote_units:
+            para_units = [u for u in para if u.text.strip()]
+            if not para_units:
                 continue
-            para_text = " ".join(u.text.strip() for u in non_quote_units if u.text.strip())
+            para_text = " ".join(u.text.strip() for u in para_units)
             if not para_text:
                 continue
             spans = _quote_spans(para_text)
@@ -314,8 +317,8 @@ def _audit_unquoted_exact(
                     ):
                         flagged_sentences.add(g_sent)
                         hit_unit = next(
-                            (u for u in non_quote_units if g_sent in u.text),
-                            non_quote_units[0],
+                            (u for u in para_units if g_sent in u.text),
+                            para_units[0],
                         )
                         findings.append(
                             GateFinding(

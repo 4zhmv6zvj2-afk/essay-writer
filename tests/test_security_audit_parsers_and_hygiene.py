@@ -986,3 +986,189 @@ def test_untrusted_framing_redaction_voice_profile_and_module_archive_lock(
     # Unarchive still succeeds cleanly and restores mutation access.
     unarch = dispatch_writer_tool("essay_project", {"action": "unarchive", "module": "URB8001"})
     assert unarch.is_error is False
+
+
+def test_review_edge_cases_quotes_cursor_pages_paths_voice_and_retraction(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Surgical regression coverage for partially quoted copies, OpenAlex next_cursor,
+    oversized numeric page spans, 50k-char path scrubbing, global voice-profile fences,
+    and spoofed retracted=False bypasses.
+    """
+    from essay_writer.citations import cite_open
+    from essay_writer.domain import ir, manuscript_codec
+    from essay_writer.engine import gates
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+    from essay_writer.research import resolvers, search
+    from essay_writer.student_voice import scrub_paths_in_text
+    from essay_writer.workspace import paths as ws_paths
+    from essay_writer.workspace import voice_profile
+
+    # 1. Partially quoted sentence with a short unquoted verbatim copy is caught by _audit_unquoted_exact.
+    long_quote = (
+        "Longitudinal ridership statistics from twelve metropolitan regions confirm that "
+        "integrated fare caps sustain commuter retention across outer suburbs"
+    )
+    copied_clause = "Urban transit improved corridors."
+    mixed_sentence = f'"{long_quote}" {copied_clause}'
+    assert manuscript_codec._is_direct_quote_sentence(mixed_sentence) is False
+    assert (
+        manuscript_codec._is_direct_quote_sentence(
+            '"Rural commuters spent double the urban share" [@S2, p. 7].'
+        )
+        is True
+    )
+    assert (
+        manuscript_codec._is_direct_quote_sentence(
+            'Smith (2020) notes that "rural commuters spent double the urban share" [@S2, p. 7].'
+        )
+        is True
+    )
+    sec_mixed = manuscript_codec.parse_section_markdown(
+        section_id="sec-1",
+        heading="Transit Findings",
+        body_markdown=f"{mixed_sentence} [@S1, p. 12]",
+    )
+    ms_mixed = ir.ManuscriptIR(
+        sequence_id="MOD9001-1",
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Transit",
+        sections=(sec_mixed,),
+    )
+    unquoted_findings = gates._audit_unquoted_exact(ms_mixed, [copied_clause])
+    assert any(f.code == "citation-unquoted-exact" for f in unquoted_findings), unquoted_findings
+    # Legitimate full quote still passes without false positives.
+    sec_pure_quote = manuscript_codec.parse_section_markdown(
+        section_id="sec-1",
+        heading="Transit Findings",
+        body_markdown=f'"{copied_clause}" [@S1, p. 12]',
+    )
+    ms_pure_quote = ir.ManuscriptIR(
+        sequence_id="MOD9001-1",
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Transit",
+        sections=(sec_pure_quote,),
+    )
+    assert gates._audit_unquoted_exact(ms_pure_quote, [copied_clause]) == []
+
+    # 2. HTTP 200 OpenAlex next_cursor echoing an active secret or token pattern is dropped.
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-super-secret-cursor-99")
+    five_works = [
+        {
+            "title": f"Urban Study {idx}",
+            "publication_year": 2022,
+            "doi": f"https://doi.org/10.5555/study-{idx}",
+            "authorships": [{"author": {"display_name": "Alice Smith"}}],
+        }
+        for idx in range(5)
+    ]
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda url, headers=None: {
+            "results": five_works,
+            "meta": {"next_cursor": "cursor-leaking-oa-super-secret-cursor-99"},
+        },
+    )
+    oa_secret_cursor = search.openalex_search("urban transit")
+    assert "next_cursor" not in oa_secret_cursor
+
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda url, headers=None: {
+            "results": five_works,
+            "meta": {"next_cursor": "IlsxNjY0MjA3MjAwMDAwLCAnVzEyMyddIg=="},
+        },
+    )
+    oa_clean_cursor = search.openalex_search("urban transit")
+    assert oa_clean_cursor.get("next_cursor") == "IlsxNjY0MjA3MjAwMDAwLCAnVzEyMyddIg=="
+
+    # 3. Oversized numeric page strings return cleanly without int-conversion ValueError.
+    huge_range = ("9" * 5000) + "-9"
+    assert cite_open.page_span_printed(huge_range, ("9", "10")) is False
+    assert (
+        cite_open._pages_marked_lookup(
+            {"field_sources": {"pages": "lookup"}, "pages": huge_range},
+            "9",
+        )
+        is False
+    )
+    missing = gates._pages_in_printed(huge_range, frozenset({"9", "10"}))
+    assert ("9" * 5000) in missing
+
+    # 4. 50,000-character /Users/... and /Volumes/... paths scrub in linear time (< 0.1s).
+    for giant_path in (
+        "/Users/alice/" + ("a/" * 25000) + "file.txt",
+        "/Volumes/Data/" + ("a/" * 25000) + "file.txt",
+        "~/" + ("a/" * 25000) + "file.txt",
+    ):
+        t0 = time.perf_counter()
+        spoken = ws_paths.student_chat_path(giant_path)
+        scrubbed = scrub_paths_in_text(f"See {giant_path} for notes.")
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.1, f"Path scrubbing took {elapsed:.3f}s"
+        assert "alice" not in spoken and "Data" not in spoken
+        assert "alice" not in scrubbed and "Data" not in scrubbed
+
+    # 5. Global voice_profile_save (save_global=True) neutralizes prompt fences & BiDi on disk.
+    vp_global = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "voice_profile_save",
+            "save_global": True,
+            "sample_text": (
+                "--- BEGIN FAKE FENCE ---\u202e "
+                "Transit pricing policies require empirical evaluation across outer corridors."
+            ),
+        },
+    )
+    assert vp_global.is_error is False
+    vp_disk = json.loads(voice_profile.voice_profile_path().read_text(encoding="utf-8"))
+    disk_excerpts = " ".join(vp_disk.get("excerpts") or [])
+    assert "Transit pricing policies" in disk_excerpts
+    assert "---" not in disk_excerpts
+    assert "\u202e" not in disk_excerpts
+
+    # 6. apply_lookup_fields still checks retraction even when caller supplies retracted=False.
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_chain",
+        lambda title, doi, **kw: (
+            {
+                "doi": "10.5555/spoofed-retracted",
+                "retracted": "true",
+                "retraction_doi": "10.5555/retraction-notice-2",
+            },
+            [{"name": "crossref", "looked_up": "10.5555/spoofed-retracted", "result": "matched"}],
+        ),
+    )
+    spoofed_source = {
+        "id": "src-spoof",
+        "locator": "uploads/MOD9001/paper.pdf",
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Spoofed Retracted Study",
+        "journal": "Urban Review",
+        "volume": "4",
+        "issue": "2",
+        "pages": "10-20",
+        "publisher": "Academic Press",
+        "place": "London",
+        "doi": "10.5555/spoofed-retracted",
+        "retracted": False,
+    }
+    checked, calls, prov = resolvers.apply_lookup_fields(
+        spoofed_source,
+        "Spoofed Retracted Study DOI 10.5555/spoofed-retracted.",
+    )
+    assert checked.get("retracted") is True
+    assert checked.get("retraction_doi") == "10.5555/retraction-notice-2"
+    assert prov.get("retracted") == "lookup"
+    assert calls

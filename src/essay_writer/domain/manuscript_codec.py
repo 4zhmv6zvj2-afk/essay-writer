@@ -445,7 +445,7 @@ def _paired_quote_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _is_direct_quote_sentence(text: str) -> bool:
-    stripped = strip_citation_markers(text).strip()
+    stripped = re.sub(r"\s+([.?!,;:])", r"\1", strip_citation_markers(text).strip())
     if not stripped:
         return False
     # Entire sentence wrapped in a single uninterrupted quotation span.
@@ -454,20 +454,22 @@ def _is_direct_quote_sentence(text: str) -> bool:
     ):
         return True
     spans = _paired_quote_spans(stripped)
-    if not spans:
+    if len(spans) != 1:
         return False
-    quoted_chars = sum(end - start for start, end in spans)
-    if quoted_chars <= 0 or (quoted_chars / len(stripped)) < 0.7:
+    start, end = spans[0]
+    quoted_chars = end - start
+    if quoted_chars <= 0:
         return False
-    unquoted_parts: list[str] = []
-    cursor = 0
-    for start, end in spans:
-        if start > cursor:
-            unquoted_parts.append(stripped[cursor:start])
-        cursor = end
-    if cursor < len(stripped):
-        unquoted_parts.append(stripped[cursor:])
-    return len(_WORD_RE.findall(" ".join(unquoted_parts))) < 6
+    # Trailing prose after the closing quote (outside parenthetical citations/punctuation)
+    # makes this a mixed sentence rather than a pure direct-quote sentence.
+    trailing = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", stripped[end:])
+    if _WORD_RE.findall(trailing):
+        return False
+    leading = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", stripped[:start]).strip()
+    effective_len = quoted_chars + len(leading)
+    if effective_len <= 0 or (quoted_chars / effective_len) < 0.65:
+        return False
+    return len(_WORD_RE.findall(leading)) < 5
 
 
 def _match_seed_note(

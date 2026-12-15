@@ -2154,8 +2154,11 @@ def page_span_printed(claimed: str, printed: tuple[str, ...]) -> bool:
             if checked > _MAX_PRINTED_SPAN_PAGES or piece not in have:
                 return False
             continue
-        start = int(span.group(1))
-        end = int(span.group(2))
+        start_s, end_s = span.group(1), span.group(2)
+        if len(start_s) > 9 or len(end_s) > 9:
+            return False
+        start = int(start_s)
+        end = int(end_s)
         if end < start or end - start + 1 > _MAX_PRINTED_SPAN_PAGES:
             return False
         if checked + (end - start + 1) > _MAX_PRINTED_SPAN_PAGES:
@@ -2228,13 +2231,21 @@ def lookup_page_covers(source: dict[str, Any], claimed: str) -> bool:
     span = re.fullmatch(r"(\d+)[-–—](\d+)", stored_text)
     if span is None:
         return False
-    lo, hi = int(span.group(1)), int(span.group(2))
+    lo_s, hi_s = span.group(1), span.group(2)
+    if len(lo_s) > 9 or len(hi_s) > 9:
+        return False
+    lo, hi = int(lo_s), int(hi_s)
     if claimed_text.isdigit():
+        if len(claimed_text) > 9:
+            return False
         return lo <= int(claimed_text) <= hi
     claimed_span = re.fullmatch(r"(\d+)[-–—](\d+)", claimed_text)
     if claimed_span is None:
         return False
-    c_lo, c_hi = int(claimed_span.group(1)), int(claimed_span.group(2))
+    c_lo_s, c_hi_s = claimed_span.group(1), claimed_span.group(2)
+    if len(c_lo_s) > 9 or len(c_hi_s) > 9:
+        return False
+    c_lo, c_hi = int(c_lo_s), int(c_hi_s)
     return lo <= c_lo <= c_hi <= hi
 
 
