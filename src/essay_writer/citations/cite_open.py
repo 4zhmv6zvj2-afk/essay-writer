@@ -1384,7 +1384,7 @@ _EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—�
 _EDGE_TRAILING_DELIM = re.compile(
     r"(?P<before>\S[^\n]{0,200}?)(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)(?P<num>[1-9]\d{0,3})$"
 )
-_EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z][A-Za-z'’\-]+)\b")
+_EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z](?:\.|[A-Za-z'’\-]+))")
 _EDGE_TRAILING_SPACE = re.compile(
     r"(?<![A-Za-z'’.\-])(?P<prev>[A-Za-z][A-Za-z'’.\-]{0,80})\s++(?P<num>[1-9]\d{0,3})$"
 )
@@ -1709,7 +1709,50 @@ def _extract_acm_edge_folio(line: str, *, total_pages: int | None = None) -> str
     return None
 
 
-def _edge_folio_tokens(line: str, *, total_pages: int | None = None) -> list[str]:
+_SENTENCE_CASE_NON_FOLIO_BEFORE = frozenset(
+    {
+        "of",
+        "in",
+        "to",
+        "for",
+        "by",
+        "on",
+        "at",
+        "from",
+        "with",
+        "and",
+        "or",
+        "as",
+        "per",
+        "the",
+        "a",
+        "an",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "has",
+        "have",
+        "had",
+        "not",
+        "no",
+        "than",
+        "about",
+        "over",
+        "under",
+        "between",
+    }
+)
+_N_OF_M_TAIL = re.compile(r"(?i)\b\d+\s+of\s+\d+\s*$")
+
+
+def _edge_folio_tokens(
+    line: str,
+    *,
+    total_pages: int | None = None,
+    soft_out: set[str] | None = None,
+) -> list[str]:
     """Extract folio candidates from a page's top/bottom header or footer edge line."""
     if len(line) > _MAX_EDGE_LINE_CHARS:
         return []
@@ -1744,9 +1787,21 @@ def _edge_folio_tokens(line: str, *, total_pages: int | None = None) -> list[str
         if trail_space is not None:
             prev = trail_space.group("prev")
             prev_clean = prev.rstrip(".").casefold()
-            is_running_head = prev[0].isupper() or prev.casefold() == "al."
-            if is_running_head and prev_clean not in _NON_FOLIO_BEFORE:
-                tokens.append(trail_space.group("num"))
+            is_upper_or_al = prev[0].isupper() or prev.casefold() == "al."
+            is_sentence_case_head = (
+                not is_upper_or_al
+                and bool(line)
+                and line[0].isupper()
+                and len(line.split()) >= 3
+                and not prev.endswith((":", "=", ";", ","))
+                and prev_clean not in _SENTENCE_CASE_NON_FOLIO_BEFORE
+                and _N_OF_M_TAIL.search(line) is None
+            )
+            if (is_upper_or_al or is_sentence_case_head) and prev_clean not in _NON_FOLIO_BEFORE:
+                num_tok = trail_space.group("num")
+                tokens.append(num_tok)
+                if is_sentence_case_head and soft_out is not None:
+                    soft_out.add(num_tok)
     return tokens
 
 
@@ -1754,6 +1809,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
     total_pages = len(page_texts)
     page_candidates: list[list[str]] = []
     page_is_structured: list[bool] = []
+    page_soft_tokens: list[set[str]] = []
     for page_idx, text in enumerate(page_texts):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         seen_on_page: set[str] = set()
@@ -1790,6 +1846,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         if page_of_hits:
             page_candidates.append(page_of_hits)
             page_is_structured.append(True)
+            page_soft_tokens.append(set())
             continue
 
         # Prefer explicit ACM '<article>:<page>' running-head folios over bare edge/body numbers.
@@ -1806,10 +1863,12 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         if acm_hits:
             page_candidates.append(acm_hits)
             page_is_structured.append(True)
+            page_soft_tokens.append(set())
             continue
 
         edge_hits: list[str] = []
         body_hits: list[str] = []
+        soft_hits: set[str] = set()
         for line_idx, token in enumerate(lines):
             if has_margin_line_numbers and line_idx in margin_indices:
                 continue
@@ -1818,7 +1877,9 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if re.fullmatch(r"[1-9]\d{0,3}", token):
                 extracted.append(token)
             elif is_edge:
-                extracted.extend(_edge_folio_tokens(token, total_pages=total_pages))
+                extracted.extend(
+                    _edge_folio_tokens(token, total_pages=total_pages, soft_out=soft_hits)
+                )
             for item in extracted:
                 if item not in seen_on_page:
                     seen_on_page.add(item)
@@ -1826,7 +1887,9 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                         edge_hits.append(item)
                     else:
                         body_hits.append(item)
-        has_non_year_edge = any(not _YEAR_TOKEN.fullmatch(tok) for tok in edge_hits)
+        has_non_year_edge = any(
+            tok not in soft_hits and not _YEAR_TOKEN.fullmatch(tok) for tok in edge_hits
+        )
         if has_non_year_edge:
             candidates.extend(edge_hits)
         else:
@@ -1834,9 +1897,22 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             candidates.extend(body_hits)
         page_candidates.append(candidates)
         page_is_structured.append(False)
+        page_soft_tokens.append(soft_hits)
 
     page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
-    has_structured_doc_folios = total_pages >= 2 and any(page_is_structured)
+    structured_indices = [i for i, is_s in enumerate(page_is_structured) if is_s]
+    has_structured_doc_folios = False
+    if total_pages >= 2 and len(structured_indices) >= 2:
+        has_structured_doc_folios = True
+    elif total_pages >= 2 and len(structured_indices) == 1:
+        s_idx = structured_indices[0]
+        s_vals = page_nums[s_idx]
+        chains_to_neighbour = any(
+            (s_idx > 0 and (v - 1) in page_nums[s_idx - 1])
+            or (s_idx + 1 < total_pages and (v + 1) in page_nums[s_idx + 1])
+            for v in s_vals
+        )
+        has_structured_doc_folios = chains_to_neighbour
 
     connected_nums: list[set[int]] = [
         {int(tok) for tok in cands} if is_struct else set()
@@ -1894,6 +1970,10 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if article_number and token == article_number:
                 continue
             if unstructured_under_structured_doc and int(token) not in connected_nums[page_idx]:
+                continue
+            if token in page_soft_tokens[page_idx] and not _is_sequential_in(
+                page_nums, page_idx, int(token)
+            ):
                 continue
             if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(
                 page_nums, page_idx, int(token)

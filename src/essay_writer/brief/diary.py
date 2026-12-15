@@ -43,8 +43,12 @@ _BLOCK_END = re.compile(
     r"rubric|feedback form)\b"
 )
 
-_OCCASION = re.compile(r"(?i)one entry for each [^:\n]{0,60}:\s*([^\n.]+)")
-_ENTRY_COUNT = re.compile(r"(?i)\b(\d+|two|three|four|five|six|seven|eight)\s+entries\b")
+_OCCASION = re.compile(r"(?i)one entry for each [^:\n.]{0,60}:\s*([^\n.]+)")
+_ENTRY_COUNT = re.compile(
+    r"(?i)\b(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"(?:\s+(?:weekly|daily|monthly|reflective|separate|distinct|short|brief|structured|journal|diary))?"
+    r"\s+entries\b"
+)
 _WORD_NUM = {
     "two": 2,
     "three": 3,
@@ -53,6 +57,10 @@ _WORD_NUM = {
     "six": 6,
     "seven": 7,
     "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
 }
 _LIST_HEAD = re.compile(
     r"(?i)^\s*#{0,3}\s*"
@@ -60,7 +68,7 @@ _LIST_HEAD = re.compile(
     r"(?:\s+[A-Za-z][A-Za-z'-]*){0,4}"
     r"\s*:?\s*$"
 )
-_LIST_ITEM = re.compile(r"^\s*+(?:[-*]|\d{1,2}[.)])\s++(\S.*)$")
+_LIST_ITEM = re.compile(r"^\s*+(?:[-*•]|\d{1,2}[.)])\s++(\S.*)$")
 _BUDGET_UNIT = (
     r"(?:(?:approx\.?|approximately|about|around|up\s+to|max\.?|min\.?|~)\s*)?"
     r"\d[\d,]{0,10}(?:\s*[-–—]\s*\d[\d,]{0,10})?\s*"
@@ -176,7 +184,8 @@ def named_entries(text: str) -> list[str]:
         return _split_list(match.group(1))
     names: list[str] = []
     capture = False
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
         stripped = line.strip()
         if _LIST_HEAD.match(stripped):
             if capture and names:
@@ -192,8 +201,15 @@ def named_entries(text: str) -> list[str]:
                 names.append(cleaned)
             continue
         if not stripped:
-            if names:
+            if names and not any(
+                _LIST_ITEM.match(nxt.strip()) for nxt in lines[idx + 1 : idx + 3] if nxt.strip()
+            ):
                 break
+            continue
+        if stripped.startswith("#") or (_BLOCK_END.match(stripped) and ":" in stripped[:40]):
+            break
+        # Indented continuation/description line under a bullet item: keep going if more items follow.
+        if names and line[:1] in {" ", "\t"}:
             continue
         break
     return names

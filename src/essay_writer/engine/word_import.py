@@ -800,6 +800,50 @@ def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
     )
 
 
+_VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\bpp?\.?\s*(\d+(?:\s*[-–—]\s*\d+)?)")
+
+
+def _citation_field_visible_edited(
+    items: Sequence[tuple[str, str]],
+    vis_clean: str,
+    lookup: _CitationLookup,
+) -> bool:
+    """Return True when a student visibly edited a Word CITATION field away from its hidden instrText."""
+    expected_pages = sorted(p for _, raw_pg in items if (p := sanitize_citation_page(raw_pg)))
+    visible_pages = sorted(
+        p for raw_pg in _VIS_PAGE_RE.findall(vis_clean) if (p := sanitize_citation_page(raw_pg))
+    )
+    if expected_pages != visible_pages:
+        return True
+
+    if (
+        vis_clean.startswith("(")
+        and vis_clean.endswith(")")
+        and "cited" not in vis_clean.casefold()
+    ):
+        parts = [p.strip() for p in vis_clean[1:-1].split(";") if p.strip()]
+        if len(parts) != len(items):
+            return True
+        expected_ids = {sid for sid, _ in items}
+        expected_years = {
+            _normalize_year_key(str(row.get("year") or ""))
+            for row in lookup.marker_sources
+            if str(row.get("id") or "") in expected_ids
+        }
+        for part in parts:
+            tail = _CITE_ITEM_TAIL_RE.search(part)
+            if tail is None:
+                continue
+            author_part = part[: tail.start()].strip()
+            year_part = tail.group("year").strip()
+            if expected_years and _normalize_year_key(year_part) not in expected_years:
+                return True
+            resolved = lookup.resolve(author_part, year_part)
+            if resolved is not None and resolved not in expected_ids:
+                return True
+    return False
+
+
 def _extract_paragraphs(
     document: Any,
     lookup: _CitationLookup,
@@ -832,11 +876,16 @@ def _extract_paragraphs(
                     rebuilt.append(strip_control_and_bidi(str(payload)))
                     continue
                 items, visible = payload
+                vis_clean = strip_control_and_bidi(str(visible)).strip()
+                if not vis_clean:
+                    continue
                 if items and all(
                     sid in lookup.active_ids and sanitize_citation_page(pg) is not None
                     for sid, pg in items
                 ):
-                    vis_clean = strip_control_and_bidi(str(visible)).strip()
+                    if _citation_field_visible_edited(items, vis_clean, lookup):
+                        rebuilt.append(vis_clean)
+                        continue
                     if (
                         vis_clean.startswith("(")
                         and vis_clean.endswith(")")
@@ -921,6 +970,7 @@ def _looks_like_cover_block(
 ) -> bool:
     if not lines:
         return False
+    has_explicit = False
     for item in lines:
         text = item.text.strip()
         if not text:
@@ -930,11 +980,19 @@ def _looks_like_cover_block(
             cover_values_norm=cover_values_norm,
             cover_labels_norm=cover_labels_norm,
         ):
+            has_explicit = True
             continue
         if _MODULE_CODE_LINE_RE.match(text) and len(text.split()) <= 12:
+            has_explicit = True
             continue
-        # A title line on a cover page is short and does not contain multi-sentence prose.
-        if len(text.split()) <= 25 and ". " not in text and "@S" not in text:
+        # A title line on a cover page is short and does not contain prose sentences or citations.
+        if (
+            len(text.split()) <= 25
+            and ". " not in text
+            and "@S" not in text
+            and _CITE_ITEM_TAIL_RE.search(text) is None
+            and (has_explicit or not text.endswith("."))
+        ):
             continue
         return False
     return True
@@ -1024,9 +1082,14 @@ def _strip_cover_and_references(
 
     if page_break_idx is not None:
         cover_slice = [p for p in paragraphs[:page_break_idx] if not p.is_page_break and p.text]
-        cover_title_candidate = _pick_cover_title(cover_slice)
-        stripped_cover = len(cover_slice)
-        body_start = page_break_idx + 1
+        if _looks_like_cover_block(
+            cover_slice,
+            cover_values_norm=frozen_cover_values,
+            cover_labels_norm=frozen_cover_labels,
+        ):
+            cover_title_candidate = _pick_cover_title(cover_slice)
+            stripped_cover = len(cover_slice)
+            body_start = page_break_idx + 1
     elif first_heading_idx is not None and first_heading_idx > 0:
         prefix_slice = [p for p in paragraphs[:first_heading_idx] if not p.is_page_break and p.text]
         if _looks_like_cover_block(

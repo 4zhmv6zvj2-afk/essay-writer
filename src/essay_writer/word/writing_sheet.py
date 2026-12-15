@@ -775,6 +775,7 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     instructions_is_shaded = False
     in_guide = False
     guide_is_shaded = False
+    after_guide_end = False
     awaiting_draft_start = False
     sections: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -786,6 +787,7 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
             instructions_is_shaded = False
             in_guide = False
             guide_is_shaded = False
+            after_guide_end = False
             heading_text = text[:MAX_WRITING_SHEET_HEADING_CHARS].strip()
             if heading_text:
                 current = {"heading": heading_text, "paragraphs": []}
@@ -815,15 +817,17 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
             if current is not None:
                 in_guide = True
                 guide_is_shaded = shaded
+                after_guide_end = False
             continue
         if text == GUIDE_END_MARKER:
             if current is not None:
                 in_guide = False
                 guide_is_shaded = False
                 awaiting_draft_start = True
+                after_guide_end = True
             continue
 
-        if shaded:
+        if shaded and not after_guide_end:
             continue
 
         if current is None:
@@ -854,6 +858,10 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
 
         if text == DRAFT_PLACEHOLDER:
             continue
+        if DRAFT_PLACEHOLDER in text:
+            text = " ".join(text.replace(DRAFT_PLACEHOLDER, " ").split()).strip()
+            if not text:
+                continue
 
         if awaiting_draft_start:
             if text == DRAFT_LABEL:

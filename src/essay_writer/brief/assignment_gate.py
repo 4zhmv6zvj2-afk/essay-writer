@@ -95,10 +95,10 @@ _DIARY_KIND = (
 )
 _FORMAT_KIND = rf"({_DIARY_KIND}|{_REPORT_KIND}|{_ESSAY_KIND})"
 _FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*format[ \t]*:[ \t]*(?:an?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*format[ \t]*:[ \t]*(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
 )
 _GENRE_FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*genre[ \t]*:[ \t]*(?:an?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*genre[ \t]*:[ \t]*(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
 )
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
@@ -152,8 +152,10 @@ _STOP = COMMON_STOPWORDS | frozenset(
         "before",
     }
 )
-BAND_RANGE = re.compile(r"(\d{1,3})\s*[-–]\s*(\d{1,3})")
-_NUMERIC_BAND = re.compile(r"(?<!\d)(?P<label>\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
+BAND_RANGE = re.compile(r"(\d{1,3})\s*%?\s*[-–]\s*(\d{1,3})\s*%?")
+_NUMERIC_BAND = re.compile(
+    r"(?<!\d)(?P<label>\d{1,3}\s*%?\s*\+|\d{1,3}\s*%?\s*[-–]\s*\d{1,3}\s*%?)(?!\d)"
+)
 _BAND_LINE = re.compile(
     r"(?im)^(?P<label>high distinction|distinction|excellent|outstanding|"
     r"first class|first|merit|credit|pass|fail)\b[^\n]{0,80}"
@@ -753,13 +755,24 @@ def _block_after(
     return "\n".join(taken).strip()
 
 
+def _opens_scheme(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if stripped.startswith(("|", "-", "*", "•")):
+        return True
+    if BAND_RANGE.search(stripped) or _NUMERIC_BAND.search(stripped) or _BAND_LINE.match(stripped):
+        return True
+    return _opens_weights(stripped)
+
+
 def _scheme_block(brief: str) -> str:
     """Text under a mark scheme heading in the brief, whether or not it names bands.
 
     A mark scheme heading with nothing under it captures nothing. Later prose
     or a labelled field is not that block, so it is not read as one.
     """
-    return _block_after(brief, _SCHEME_HEAD)
+    return _block_after(brief, _SCHEME_HEAD, skip_blank=True, opens=_opens_scheme)
 
 
 def _weights_block(brief: str) -> str:
@@ -1018,16 +1031,29 @@ def _question_cue(text: str) -> str | None:
 def _brief_without_scheme(brief: str) -> str:
     bounds = marking_table_bounds(brief)
     lines: list[str] = []
+    raw_lines = brief.splitlines()
     skip = False
-    for index, line in enumerate(brief.splitlines()):
+    saw_scheme_body = False
+    for index, line in enumerate(raw_lines):
         if bounds is not None and bounds[0] <= index < bounds[1]:
             continue
         if _SCHEME_HEAD.match(line.strip()):
             skip = True
+            saw_scheme_body = False
             continue
         if skip:
             if not line.strip():
+                if saw_scheme_body:
+                    skip = False
+                    continue
+                next_nonempty = next(
+                    (ln.strip() for ln in raw_lines[index + 1 :] if ln.strip()), ""
+                )
+                if _opens_scheme(next_nonempty):
+                    continue
                 skip = False
+                continue
+            saw_scheme_body = True
             continue
         lines.append(line)
     return "\n".join(lines)
@@ -1189,13 +1215,13 @@ def gate_content_words(text: str) -> list[str]:
 
 
 def numeric_band(label: str) -> tuple[float, str] | None:
-    compact = re.sub(r"\s+", "", label)
+    compact = re.sub(r"[\s%]+", "", label)
     plus = re.fullmatch(r"(\d{1,3})\+", compact)
     if plus:
         low = int(plus.group(1))
         if low > 100:
             return None
-        return (low + 0.5, re.sub(r"\s+", "", label))
+        return (low + 0.5, compact)
     numbers = re.fullmatch(r"(\d{1,3})[-–](\d{1,3})", compact)
     if numbers is None:
         return None
@@ -1205,7 +1231,7 @@ def numeric_band(label: str) -> tuple[float, str] | None:
         left, right = right, left
     if right > 100 or right <= left:
         return None
-    return (float(right), re.sub(r"\s+", "", label))
+    return (float(right), compact)
 
 
 def _highest_band(text: str) -> str | None:

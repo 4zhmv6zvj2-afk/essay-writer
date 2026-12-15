@@ -1174,7 +1174,13 @@ def _iter_para_children(element: Any) -> list[Any]:
     for child in element:
         if child.tag in {qn("w:r"), qn("w:fldSimple")}:
             nodes.append(child)
-        elif child.tag in {qn("w:hyperlink"), qn("w:ins")}:
+        elif child.tag in {
+            qn("w:hyperlink"),
+            qn("w:ins"),
+            qn("w:moveTo"),
+            qn("w:sdt"),
+            qn("w:sdtContent"),
+        }:
             nodes.extend(_iter_para_children(child))
     return nodes
 
