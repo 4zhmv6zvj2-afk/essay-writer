@@ -423,7 +423,9 @@ def _build_provenance_payload(
         "revision_log": [diff.to_dict() for diff in manuscript.student_revision_log],
         "review_seal": verdict.to_dict(),
         "compiled_at": compiled_at,
-        "provenance_events": list(provenance_events),
+        "provenance_events": [
+            event for event in provenance_events if event.get("event_type") != "gate_blockers"
+        ],
     }
 
 
