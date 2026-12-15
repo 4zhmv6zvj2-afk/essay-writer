@@ -755,3 +755,46 @@ def test_camp_cite_convert_confinement_symlinks_and_online_budget(
     )
     assert sc_budget["data"]["untrusted"] is True
     assert sc_budget["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+
+def test_camp_cite_convert_refuses_malicious_rels_target_without_cwe209_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import zipfile
+
+    ws = _setup_workspace(tmp_path, monkeypatch)
+    clean_doc = _make_clean_harvard_docx(ws / "clean-source.docx")
+    crafted = ws / "malicious-rels.docx"
+    attacker_sentinel = "ATTACKER_SECRET_TARGET_987654"
+    poisoned_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+        f'Target="../{attacker_sentinel}.xml"/>'
+        "</Relationships>"
+    ).encode()
+
+    with zipfile.ZipFile(clean_doc, "r") as zin, zipfile.ZipFile(crafted, "w") as zout:
+        for info in zin.infolist():
+            if info.filename != "word/_rels/document.xml.rels":
+                zout.writestr(info, zin.read(info.filename))
+        zout.writestr("word/_rels/document.xml.rels", poisoned_rels)
+
+    res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "apa7",
+            "file_path": str(crafted),
+        },
+    )
+    sc = _assert_conforms(res)
+    assert sc["ok"] is False
+    assert sc["error_code"] == "corrupt-docx"
+    assert sc["data"]["verdict"] == "refused"
+    assert sc["data"]["untrusted"] is True
+    assert sc["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+    dumped = json.dumps(res.model_dump(by_alias=True, exclude_none=False))
+    assert attacker_sentinel not in dumped

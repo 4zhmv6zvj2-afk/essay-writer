@@ -2002,9 +2002,10 @@ def _detect_source_style_and_check_mixing(
     all_prose = [*body_paras, *table_paras]
     has_numeric = _has_unquoted_numeric_citations(all_prose)
 
-    # Scan parenthetical citations using a neutral author-date pass
+    # Scan parenthetical and narrative citations using a neutral author-date pass
     apa_cit_amp = 0
     harvard_cit_and = 0
+    narrative_amp = 0
     apa_cit_strong = 0
     harvard_cit_strong = 0
     total_author_year_cits = 0
@@ -2037,6 +2038,11 @@ def _detect_source_style_and_check_mixing(
                     if meta.get("has_and") and not is_org:
                         harvard_cit_and += 1
                         harvard_cit_strong += 1
+                elif cand.cluster.form == "narrative":
+                    # Narrative 'and' is valid in BOTH APA 7th and Harvard CTR (neutral).
+                    # Narrative '&' is invalid in both styles and signals mixed/broken style.
+                    if meta.get("has_amp") and not is_org:
+                        narrative_amp += 1
                 sec = str(meta.get("secondary_connector", ""))
                 if sec == "as cited in":
                     apa_cit_strong += 1
@@ -2116,8 +2122,12 @@ def _detect_source_style_and_check_mixing(
         if _APA_REF_DATE_DOT_RE.search(raw):
             apa_ref_soft += 1
 
-    # Mixed style checks (parentheticals or references)
-    if (apa_cit_amp > 0 and harvard_cit_and > 0) or (apa_cit_strong > 0 and harvard_cit_strong > 0):
+    # Mixed style checks (within body, within references, or body vs references)
+    if (
+        (apa_cit_amp > 0 and harvard_cit_and > 0)
+        or (apa_cit_strong > 0 and harvard_cit_strong > 0)
+        or (narrative_amp > 0 and (harvard_cit_strong > 0 or harvard_ref_strong > 0))
+    ):
         return (
             None,
             (
@@ -2137,27 +2147,45 @@ def _detect_source_style_and_check_mixing(
             ),
         )
 
+    if (apa_cit_strong > 0 and harvard_ref_strong > 0) or (
+        harvard_cit_strong > 0 and apa_ref_strong > 0
+    ):
+        return (
+            None,
+            (
+                "mixed-source-style",
+                "Detected conflicting styles between in-text citations and the References list.",
+                "Align in-text citations and References to one consistent source style before converting.",
+            ),
+        )
+
     if requested_source != "auto":
         return (requested_source, None)
 
-    harvard_score = harvard_cit_strong * 3 + harvard_ref_strong * 3 + harvard_ref_soft
-    apa_score = apa_cit_strong * 3 + apa_ref_strong * 3 + apa_ref_soft
+    harvard_strong_total = harvard_cit_strong + harvard_ref_strong
+    apa_strong_total = apa_cit_strong + apa_ref_strong
+    if apa_strong_total > 0 and harvard_strong_total == 0:
+        detected = "apa7"
+    elif harvard_strong_total > 0 and apa_strong_total == 0:
+        detected = "harvard_ctr"
+    else:
+        harvard_score = harvard_strong_total * 3 + harvard_ref_soft
+        apa_score = apa_strong_total * 3 + apa_ref_soft
+        if harvard_score == 0 and apa_score == 0:
+            if total_author_year_cits == 0 and not ref_paras:
+                return (
+                    None,
+                    (
+                        "empty-input",
+                        "No citations or references were found to convert.",
+                        "Provide a draft containing citations and a References list.",
+                    ),
+                )
+            # Fallback when citations/references are style-neutral (e.g. single author + year):
+            detected = "apa7" if target_style_id == "harvard_ctr" else "harvard_ctr"
+            return (detected, None)
+        detected = "harvard_ctr" if harvard_score >= apa_score else "apa7"
 
-    if harvard_score == 0 and apa_score == 0:
-        if total_author_year_cits == 0 and not ref_paras:
-            return (
-                None,
-                (
-                    "empty-input",
-                    "No citations or references were found to convert.",
-                    "Provide a draft containing citations and a References list.",
-                ),
-            )
-        # Fallback when citations/references are style-neutral (e.g. single author + year):
-        detected = "apa7" if target_style_id == "harvard_ctr" else "harvard_ctr"
-        return (detected, None)
-
-    detected = "harvard_ctr" if harvard_score >= apa_score else "apa7"
     if detected == target_style_id:
         tgt_name = get_style(target_style_id).metadata.display_name
         return (
@@ -2592,7 +2620,7 @@ def convert(
             )
 
         body_paras = list(snapshot.body_paragraphs)
-        table_paras = list(snapshot.table_paragraphs)
+        table_paras = [p for p in snapshot.table_paragraphs if not p.in_post_references]
         ref_paras = list(snapshot.reference_paragraphs)
         ref_heading = snapshot.references_heading
         coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]

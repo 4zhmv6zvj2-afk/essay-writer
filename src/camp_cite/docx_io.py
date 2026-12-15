@@ -74,7 +74,32 @@ _W_NAME: Final[str] = f"{{{_W_NS}}}name"
 _W_INS: Final[str] = f"{{{_W_NS}}}ins"
 _W_DEL: Final[str] = f"{{{_W_NS}}}del"
 _W_MOVE_FROM: Final[str] = f"{{{_W_NS}}}moveFrom"
+_W_MOVE_TO: Final[str] = f"{{{_W_NS}}}moveTo"
+_W_R_PR_CHANGE: Final[str] = f"{{{_W_NS}}}rPrChange"
+_W_P_PR_CHANGE: Final[str] = f"{{{_W_NS}}}pPrChange"
+_W_SECT_PR_CHANGE: Final[str] = f"{{{_W_NS}}}sectPrChange"
+_W_TBL_PR_CHANGE: Final[str] = f"{{{_W_NS}}}tblPrChange"
+_W_TBL_GRID_CHANGE: Final[str] = f"{{{_W_NS}}}tblGridChange"
+_W_TR_PR_CHANGE: Final[str] = f"{{{_W_NS}}}trPrChange"
+_W_TC_PR_CHANGE: Final[str] = f"{{{_W_NS}}}tcPrChange"
+_W_NUMBERING_CHANGE: Final[str] = f"{{{_W_NS}}}numberingChange"
 _W_DEL_TEXT: Final[str] = f"{{{_W_NS}}}delText"
+_TRACKED_CHANGE_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        _W_INS,
+        _W_DEL,
+        _W_MOVE_FROM,
+        _W_MOVE_TO,
+        _W_R_PR_CHANGE,
+        _W_P_PR_CHANGE,
+        _W_SECT_PR_CHANGE,
+        _W_TBL_PR_CHANGE,
+        _W_TBL_GRID_CHANGE,
+        _W_TR_PR_CHANGE,
+        _W_TC_PR_CHANGE,
+        _W_NUMBERING_CHANGE,
+    }
+)
 _W_FLD_CHAR: Final[str] = f"{{{_W_NS}}}fldChar"
 _W_FLD_CHAR_TYPE: Final[str] = f"{{{_W_NS}}}fldCharType"
 _W_FLD_SIMPLE: Final[str] = f"{{{_W_NS}}}fldSimple"
@@ -147,6 +172,7 @@ class DocxParagraph:
     style_name: str = "Normal"
     in_table: bool = False
     is_heading: bool = False
+    in_post_references: bool = False
 
 
 @dataclass(frozen=True)
@@ -405,7 +431,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                             "word/footnotes.xml",
                             "word/endnotes.xml",
                             "word/comments.xml",
-                        } or info.filename.casefold().endswith(".xml"):
+                        } or info.filename.casefold().endswith((".xml", ".rels")):
                             member_chunks.append(chunk)
             except (zipfile.BadZipFile, RuntimeError) as exc:
                 msg = str(exc).casefold()
@@ -616,7 +642,7 @@ def _extract_paragraph(
     def _walk(node: Any) -> None:
         nonlocal has_tracked, txbx_count, native_fields, field_depth, in_result
         tag = getattr(node, "tag", None)
-        if tag in {_W_INS, _W_DEL}:
+        if tag in _TRACKED_CHANGE_TAGS:
             has_tracked = True
         if tag == _W_TXBX_CONTENT:
             txbx_count += 1
@@ -739,11 +765,33 @@ def _count_nonempty_notes(xml_bytes: bytes | None, item_tag: str) -> int:
     return count
 
 
+def _has_tracked_changes_in_xml(root: Any) -> bool:
+    """Return True when an OOXML part contains any Word Track Changes revision element."""
+    w_prefix = f"{{{_W_NS}}}"
+    for el in root.iter():
+        tag = getattr(el, "tag", None)
+        if tag in _TRACKED_CHANGE_TAGS:
+            return True
+        if isinstance(tag, str) and tag.startswith(w_prefix) and tag.endswith("Change"):
+            return True
+    return False
+
+
+def _is_header_or_footer_member(filename: str) -> bool:
+    folded = filename.casefold()
+    return folded.startswith(("word/header", "word/footer")) and folded.endswith(".xml")
+
+
 def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     """Safely inspect and extract paragraphs, tables, references, and features from a ``.docx`` file."""
     source = Path(path)
     raw = _read_file_bytes_bounded(source)
     members = _validate_and_read_zip_members(raw)
+
+    # Validate package relationship XML parts upfront so XXE/DOCTYPE in .rels is always refused
+    for member_name, member_bytes in members.items():
+        if member_name.casefold().endswith(".rels"):
+            _parse_xml_safe(member_bytes)
 
     style_names = _style_name_map(members.get("word/styles.xml"))
     doc_root = _parse_xml_safe(members["word/document.xml"])
@@ -755,17 +803,31 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
             "Open the file in Word and re-save it as .docx, then try checking again.",
         )
 
-    all_body_paras: list[DocxParagraph] = []
+    body_out: list[DocxParagraph] = []
     table_paras: list[DocxParagraph] = []
+    ref_out: list[DocxParagraph] = []
+    ref_heading = ""
+    appendix_stop_label = ""
+    appendix_skipped = 0
     table_count = 0
-    has_tracked_changes = False
+    has_tracked_changes = _has_tracked_changes_in_xml(doc_root)
     text_box_count = 0
     third_party_set: set[str] = set()
     native_fields_total = 0
     mismatches: list[DocxFieldMismatch] = []
 
+    # Also scan word/header*.xml and word/footer*.xml for Track Changes
+    for member_name, member_bytes in members.items():
+        if _is_header_or_footer_member(member_name):
+            hf_root = _parse_xml_safe(member_bytes)
+            if _has_tracked_changes_in_xml(hf_root):
+                has_tracked_changes = True
+
     p_idx = 0
+    body_table_para_idx = 0
     tbl_cells_seen = 0
+    state = "body"  # "body" -> "references" -> "post_references"
+
     for child in body_el:
         if child.tag == _W_P:
             para, tracked, txbx, native = _extract_paragraph(
@@ -781,9 +843,28 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
             has_tracked_changes = has_tracked_changes or tracked
             text_box_count += txbx
             native_fields_total += native
-            if para.text.strip():
-                all_body_paras.append(para)
+            visible = para.text.strip()
+            if not visible:
+                continue
+            if state == "body":
+                if is_reference_heading_line(visible):
+                    ref_heading = visible
+                    state = "references"
+                else:
+                    body_out.append(para)
+            elif state == "references":
+                if is_appendix_stop_line(visible, is_heading=para.is_heading):
+                    appendix_stop_label = visible
+                    state = "post_references"
+                    appendix_skipped += 1
+                else:
+                    ref_out.append(para)
+            else:
+                appendix_skipped += 1
         elif child.tag == _W_TBL:
+            is_post_ref_tbl = state != "body"
+            if state == "references":
+                state = "post_references"
             table_count += 1
             for tr in child.findall(_W_TR):
                 for tc in tr.findall(_W_TC):
@@ -791,9 +872,10 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                         break
                     tbl_cells_seen += 1
                     for p_el in tc.findall(_W_P):
+                        para_idx = len(table_paras) if is_post_ref_tbl else body_table_para_idx
                         para, tracked, txbx, native = _extract_paragraph(
                             p_el,
-                            index=len(table_paras),
+                            index=para_idx,
                             style_names=style_names,
                             in_table=True,
                             location_prefix=f"Table {table_count} cell",
@@ -804,37 +886,25 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                         text_box_count += txbx
                         native_fields_total += native
                         if para.text.strip():
-                            table_paras.append(para)
+                            if is_post_ref_tbl:
+                                table_paras.append(
+                                    DocxParagraph(
+                                        index=para.index,
+                                        text=para.text,
+                                        runs=para.runs,
+                                        style_name=para.style_name,
+                                        in_table=True,
+                                        is_heading=para.is_heading,
+                                        in_post_references=True,
+                                    )
+                                )
+                            else:
+                                body_table_para_idx += 1
+                                table_paras.append(para)
 
     footnote_count = _count_nonempty_notes(members.get("word/footnotes.xml"), _W_FOOTNOTE)
     endnote_count = _count_nonempty_notes(members.get("word/endnotes.xml"), _W_ENDNOTE)
     comment_count = _count_nonempty_notes(members.get("word/comments.xml"), _W_COMMENT)
-
-    # Split body paragraphs vs References section with unstyled Appendix stop guard
-    body_out: list[DocxParagraph] = []
-    ref_out: list[DocxParagraph] = []
-    ref_heading = ""
-    appendix_stop_label = ""
-    appendix_skipped = 0
-    state = "body"  # "body" -> "references" -> "post_references"
-
-    for para in all_body_paras:
-        visible = para.text.strip()
-        if state == "body":
-            if is_reference_heading_line(visible):
-                ref_heading = visible
-                state = "references"
-            else:
-                body_out.append(para)
-        elif state == "references":
-            if is_appendix_stop_line(visible, is_heading=para.is_heading):
-                appendix_stop_label = visible
-                state = "post_references"
-                appendix_skipped += 1
-            else:
-                ref_out.append(para)
-        else:
-            appendix_skipped += 1
 
     third_party_sorted = tuple(sorted(third_party_set))
     notes: list[str] = []
@@ -951,17 +1021,13 @@ def write_references_docx(
             p.paragraph_format.first_line_indent = Inches(-layout.hanging_indent_inches)
         p.paragraph_format.space_after = Pt(max(0.0, layout.space_after_pt))
         runs = entry.runs if entry.runs else (TextRun(entry.text),)
-        for tr in runs:
-            if not tr.text:
-                continue
-            r = p.add_run(tr.text)
-            r.italic = tr.italic
-            r.bold = tr.bold
-            r.font.superscript = tr.superscript
-            r.font.small_caps = tr.small_caps
-            r.font.name = "Arial"
-            r.font.size = Pt(12)
-            r.font.color.rgb = RGBColor(0, 0, 0)
+        _append_styled_runs_to_paragraph(
+            p,
+            runs,
+            default_font_name="Arial",
+            default_font_size_pt=12.0,
+            default_rgb=(0, 0, 0),
+        )
 
     doc.core_properties.author = ""
     doc.core_properties.last_modified_by = ""
@@ -1043,65 +1109,37 @@ def _flatten_third_party_fields_in_paragraph(p_el: Any) -> None:
                     idx += 1
                 p_el.remove(child)
 
-    # 2. Flatten complex fields (<w:fldChar begin> ... <w:fldChar separate> ... <w:fldChar end>)
+    # 2. Single-pass O(N) stack flatten of complex fields (<w:fldChar begin> ... <w:fldChar end>)
     children = list(p_el)
-    i = 0
-    while i < len(children):
-        el = children[i]
+    stack: list[dict[str, Any]] = []
+    remove_indices: set[int] = set()
+
+    for idx, el in enumerate(children):
         if getattr(el, "tag", None) != _W_R:
-            i += 1
             continue
-        fld_begin = el.find(_W_FLD_CHAR)
-        if fld_begin is None or str(fld_begin.get(_W_FLD_CHAR_TYPE) or "") != "begin":
-            i += 1
-            continue
+        for sub in el:
+            stag = getattr(sub, "tag", None)
+            if stag == _W_FLD_CHAR:
+                kind = str(sub.get(_W_FLD_CHAR_TYPE) or "")
+                if kind == "begin":
+                    stack.append({"begin_idx": idx, "sep_idx": None, "instr_parts": []})
+                elif kind == "separate" and stack and stack[-1]["sep_idx"] is None:
+                    stack[-1]["sep_idx"] = idx
+                elif kind == "end" and stack:
+                    frame = stack.pop()
+                    if not stack and _is_third_party_field_instr("".join(frame["instr_parts"])):
+                        b_idx = int(frame["begin_idx"])
+                        s_idx = frame["sep_idx"]
+                        if s_idx is not None:
+                            remove_indices.update(range(b_idx, int(s_idx) + 1))
+                            remove_indices.add(idx)
+                        else:
+                            remove_indices.update(range(b_idx, idx + 1))
+            elif stag == _W_INSTR_TEXT and stack and stack[-1]["sep_idx"] is None and sub.text:
+                stack[-1]["instr_parts"].append(sub.text)
 
-        # Scan forward to matching end at depth 0
-        depth = 0
-        sep_idx: int | None = None
-        end_idx: int | None = None
-        instr_parts: list[str] = []
-        j = i
-        while j < len(children):
-            cur = children[j]
-            if getattr(cur, "tag", None) == _W_R:
-                for sub in cur:
-                    stag = getattr(sub, "tag", None)
-                    if stag == _W_FLD_CHAR:
-                        kind = str(sub.get(_W_FLD_CHAR_TYPE) or "")
-                        if kind == "begin":
-                            depth += 1
-                        elif kind == "separate" and depth == 1 and sep_idx is None:
-                            sep_idx = j
-                        elif kind == "end":
-                            depth -= 1
-                            if depth == 0:
-                                end_idx = j
-                                break
-                    elif stag == _W_INSTR_TEXT and depth >= 1 and sep_idx is None and sub.text:
-                        instr_parts.append(sub.text)
-            if end_idx is not None:
-                break
-            j += 1
-
-        if end_idx is None:
-            i += 1
-            continue
-
-        if _is_third_party_field_instr("".join(instr_parts)):
-            # Remove begin..separate runs (and fldData) and end run; keep visible runs in between
-            remove_indices: list[int] = []
-            if sep_idx is not None:
-                remove_indices.extend(range(i, sep_idx + 1))
-                remove_indices.append(end_idx)
-            else:
-                remove_indices.extend(range(i, end_idx + 1))
-            for r_idx in reversed(remove_indices):
-                p_el.remove(children[r_idx])
-            children = list(p_el)
-            continue
-
-        i = end_idx + 1
+    for r_idx in sorted(remove_indices, reverse=True):
+        p_el.remove(children[r_idx])
 
 
 def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, Any]]:
@@ -1212,92 +1250,184 @@ def _clone_run_with_text(orig_r: Any, text: str) -> Any:
     return new_r
 
 
+def _append_styled_runs_to_paragraph(
+    para_obj: Any,
+    runs: Sequence[TextRun],
+    *,
+    base_rpr: Any | None = None,
+    default_font_name: str | None = None,
+    default_font_size_pt: float | None = None,
+    default_rgb: tuple[int, int, int] | None = None,
+) -> None:
+    """Append styled ``TextRun`` elements to ``para_obj`` (shared by write & convert writers)."""
+    from docx.shared import Pt, RGBColor
+
+    for tr in runs:
+        if not tr.text:
+            continue
+        if base_rpr is not None:
+            r_el = _make_styled_run_element(
+                tr.text,
+                base_rpr=base_rpr,
+                italic=tr.italic,
+                bold=tr.bold,
+                superscript=tr.superscript,
+                small_caps=tr.small_caps,
+                parent_para=para_obj,
+            )
+            para_obj._p.append(r_el)
+        else:
+            r = para_obj.add_run(tr.text)
+            r.italic = tr.italic
+            r.bold = tr.bold
+            r.font.superscript = tr.superscript
+            r.font.small_caps = tr.small_caps
+            if default_font_name:
+                r.font.name = default_font_name
+            if default_font_size_pt is not None:
+                r.font.size = Pt(default_font_size_pt)
+            if default_rgb is not None:
+                r.font.color.rgb = RGBColor(*default_rgb)
+
+
 def _apply_span_replacements_to_paragraph(
     p_el: Any,
     para_obj: Any,
     replacements: Sequence[DocxSpanReplacement],
 ) -> int:
-    """Apply verified non-overlapping span replacements surgically to ``p_el`` in reverse order."""
+    """Apply verified non-overlapping span replacements surgically to ``p_el`` in O(N) time."""
     if not replacements:
         return 0
-    ordered = sorted(replacements, key=lambda r: r.start, reverse=True)
-    applied = 0
+    segments = _collect_visible_run_segments(p_el)
+    if not segments:
+        return 0
+    full_text = "".join(seg[2] for seg in segments)
+    n_text = len(full_text)
+    n_segs = len(segments)
 
-    for rep in ordered:
-        segments = _collect_visible_run_segments(p_el)
-        if not segments:
-            continue
-        full_text = "".join(seg[2] for seg in segments)
-        if rep.start < 0 or rep.end > len(full_text) or rep.start >= rep.end:
+    # Filter to valid, strictly non-overlapping replacements sorted ascending by start
+    valid_reps: list[DocxSpanReplacement] = []
+    last_end = 0
+    for rep in sorted(replacements, key=lambda r: r.start):
+        if rep.start < last_end or rep.start < 0 or rep.end > n_text or rep.start >= rep.end:
             continue
         if full_text[rep.start : rep.end] != rep.expected_text:
             continue
+        valid_reps.append(rep)
+        last_end = rep.end
+    if not valid_reps:
+        return 0
 
-        overlapping = [seg for seg in segments if seg[1] > rep.start and seg[0] < rep.end]
+    # Pre-index each <w:r> element's full text span and simple-children validity in O(S)
+    run_spans: dict[int, tuple[int, int, str, Any]] = {}
+    for seg_start, seg_end, seg_text, r_el, _t_el in segments:
+        rid = id(r_el)
+        prev = run_spans.get(rid)
+        if prev is None:
+            run_spans[rid] = (seg_start, seg_end, seg_text, r_el)
+        else:
+            run_spans[rid] = (prev[0], seg_end, prev[2] + seg_text, r_el)
+
+    def _run_is_simple(r_el: Any) -> bool:
+        return all(getattr(child, "tag", None) in {_W_RPR, _W_T} for child in r_el)
+
+    # Single advancing cursor over segments to resolve each replacement's touched runs in O(S + M)
+    resolved: list[tuple[DocxSpanReplacement, list[Any], Any]] = []
+    seg_cursor = 0
+    for rep in valid_reps:
+        while seg_cursor < n_segs and segments[seg_cursor][1] <= rep.start:
+            seg_cursor += 1
+        scan = seg_cursor
+        overlapping: list[tuple[int, int, str, Any, Any]] = []
+        while scan < n_segs and segments[scan][0] < rep.end:
+            overlapping.append(segments[scan])
+            scan += 1
         if not overlapping:
             continue
         first_seg = overlapping[0]
         parent = first_seg[3].getparent()
         if parent is None or any(seg[3].getparent() is not parent for seg in overlapping):
             continue
-        # Do not rewrite across non-<w:t> control elements (tabs/line breaks)
         if any(getattr(seg[4], "tag", None) != _W_T for seg in overlapping):
             continue
-
-        # Collect distinct <w:r> elements touched (in document order)
         touched_runs: list[Any] = []
         for seg in overlapping:
             if not touched_runs or touched_runs[-1] is not seg[3]:
                 touched_runs.append(seg[3])
-
-        # Verify touched runs contain only simple <w:rPr>/<w:t> children (never drop drawings/bookmarks)
-        if any(
-            getattr(child, "tag", None) not in {_W_RPR, _W_T}
-            for r_el in touched_runs
-            for child in r_el
-        ):
+        if not all(_run_is_simple(r_el) for r_el in touched_runs):
             continue
+        resolved.append((rep, touched_runs, parent))
+        # Keep seg_cursor at the last overlapping segment so a next replacement in the same run sees it
+        seg_cursor = max(seg_cursor, scan - 1)
 
-        # Compute full text of first_r and last_r so prefix/suffix before/after replacement stay intact
-        first_r = touched_runs[0]
-        last_r = touched_runs[-1]
-        first_r_segs = [seg for seg in segments if seg[3] is first_r]
-        last_r_segs = [seg for seg in segments if seg[3] is last_r]
-        first_r_start = first_r_segs[0][0]
-        first_r_text = "".join(seg[2] for seg in first_r_segs)
-        last_r_start = last_r_segs[0][0]
-        last_r_text = "".join(seg[2] for seg in last_r_segs)
+    if not resolved:
+        return 0
 
-        prefix_text = first_r_text[: max(0, rep.start - first_r_start)]
-        suffix_text = last_r_text[max(0, rep.end - last_r_start) :]
-        base_rpr = first_r.find(_W_RPR)
+    # Merge adjacent replacements that share a boundary <w:r> into contiguous run-groups
+    groups: list[tuple[list[Any], list[tuple[DocxSpanReplacement, Any]], Any]] = []
+    for rep, touched_runs, parent in resolved:
+        base_rpr = touched_runs[0].find(_W_RPR)
+        if groups and groups[-1][2] is parent and groups[-1][0][-1] is touched_runs[0]:
+            grp_runs, grp_reps, _grp_parent = groups[-1]
+            for r_el in touched_runs[1:]:
+                grp_runs.append(r_el)
+            grp_reps.append((rep, base_rpr))
+        else:
+            groups.append((list(touched_runs), [(rep, base_rpr)], parent))
+
+    applied = 0
+    for grp_runs, grp_reps, parent in groups:
+        first_r = grp_runs[0]
+        last_r = grp_runs[-1]
+        grp_start = run_spans[id(first_r)][0]
+        grp_end = run_spans[id(last_r)][1]
+        grp_text = full_text[grp_start:grp_end]
 
         new_nodes: list[Any] = []
-        if prefix_text:
-            new_nodes.append(_clone_run_with_text(first_r, prefix_text))
-        for tr in rep.replacement_runs:
-            if not tr.text:
-                continue
-            new_nodes.append(
-                _make_styled_run_element(
-                    tr.text,
-                    base_rpr=base_rpr,
-                    italic=tr.italic,
-                    bold=tr.bold,
-                    superscript=tr.superscript,
-                    small_caps=tr.small_caps,
-                    parent_para=para_obj,
+        rel_cursor = 0
+        # Walk replacement slices left-to-right across grp_text; O(group_len)
+        run_cursor_idx = 0
+        for rep, base_rpr in grp_reps:
+            rep_rel_start = rep.start - grp_start
+            rep_rel_end = rep.end - grp_start
+            if rep_rel_start > rel_cursor:
+                # Preserve untouched text between previous replacement and this one using its owning run
+                slice_abs_start = grp_start + rel_cursor
+                while (
+                    run_cursor_idx + 1 < len(grp_runs)
+                    and run_spans[id(grp_runs[run_cursor_idx])][1] <= slice_abs_start
+                ):
+                    run_cursor_idx += 1
+                new_nodes.append(
+                    _clone_run_with_text(
+                        grp_runs[run_cursor_idx], grp_text[rel_cursor:rep_rel_start]
+                    )
                 )
-            )
-        if suffix_text:
-            new_nodes.append(_clone_run_with_text(last_r, suffix_text))
+            for tr in rep.replacement_runs:
+                if not tr.text:
+                    continue
+                new_nodes.append(
+                    _make_styled_run_element(
+                        tr.text,
+                        base_rpr=base_rpr,
+                        italic=tr.italic,
+                        bold=tr.bold,
+                        superscript=tr.superscript,
+                        small_caps=tr.small_caps,
+                        parent_para=para_obj,
+                    )
+                )
+            rel_cursor = rep_rel_end
+            applied += 1
 
-        insert_pos = list(parent).index(first_r)
-        for offset, node in enumerate(new_nodes):
-            parent.insert(insert_pos + offset, node)
-        for old_r in touched_runs:
+        if rel_cursor < len(grp_text):
+            new_nodes.append(_clone_run_with_text(last_r, grp_text[rel_cursor:]))
+
+        # O(1) linked-list sibling insertions via addprevious + O(1) removals
+        for node in new_nodes:
+            first_r.addprevious(node)
+        for old_r in grp_runs:
             parent.remove(old_r)
-        applied += 1
 
     return applied
 
@@ -1391,8 +1521,10 @@ def convert_docx_copy(
     """
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.opc.exceptions import PackageNotFoundError
     from docx.shared import Inches, Pt
     from docx.text.paragraph import Paragraph
+    from lxml import etree
 
     src = Path(input_path)
     dest = Path(output_path)
@@ -1417,7 +1549,21 @@ def convert_docx_copy(
         _parse_xml_safe(xml_bytes)
 
     style_names = _style_name_map(members.get("word/styles.xml"))
-    doc = Document(io.BytesIO(raw_bytes))
+    try:
+        doc = Document(io.BytesIO(raw_bytes))
+    except (
+        KeyError,
+        ValueError,
+        zipfile.BadZipFile,
+        PackageNotFoundError,
+        etree.LxmlError,
+        OSError,
+    ) as exc:
+        raise DocxRefusalError(
+            "corrupt-docx",
+            "This Word archive is damaged or contains unsupported package relationships and cannot be converted safely.",
+            "Open the file in Word and re-save a clean .docx copy, then try converting again.",
+        ) from exc
     body_el = doc.element.body
 
     align_map = {
@@ -1479,6 +1625,9 @@ def convert_docx_copy(
             if state == "references" and first_post_ref_el is None:
                 first_post_ref_el = child
                 state = "post_references"
+            if state != "body":
+                # Post-references / Appendix tables — NEVER touch or flatten!
+                continue
             for tr in child.findall(_W_TR):
                 for tc in tr.findall(_W_TC):
                     if tbl_cells_seen >= MAX_TABLE_CELLS:
@@ -1543,19 +1692,7 @@ def convert_docx_copy(
                 )
             new_p.paragraph_format.space_after = Pt(max(0.0, target_layout.space_after_pt))
             runs = entry.runs if entry.runs else (TextRun(entry.text),)
-            for tr in runs:
-                if not tr.text:
-                    continue
-                r_el = _make_styled_run_element(
-                    tr.text,
-                    base_rpr=template_rpr,
-                    italic=tr.italic,
-                    bold=tr.bold,
-                    superscript=tr.superscript,
-                    small_caps=tr.small_caps,
-                    parent_para=new_p,
-                )
-                new_p._p.append(r_el)
+            _append_styled_runs_to_paragraph(new_p, runs, base_rpr=template_rpr)
 
             if anchor_el is not None:
                 anchor_el.addprevious(new_p._p)
@@ -1570,6 +1707,20 @@ def convert_docx_copy(
 
     _drop_stale_styles_with_effects(doc)
     buf = io.BytesIO()
-    doc.save(buf)
+    try:
+        doc.save(buf)
+    except (
+        KeyError,
+        ValueError,
+        zipfile.BadZipFile,
+        PackageNotFoundError,
+        etree.LxmlError,
+        OSError,
+    ) as exc:
+        raise DocxRefusalError(
+            "corrupt-docx",
+            "This Word archive could not be re-saved cleanly after conversion.",
+            "Open the file in Word and re-save a clean .docx copy, then try converting again.",
+        ) from exc
     _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
     return dest

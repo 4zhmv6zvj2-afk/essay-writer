@@ -821,3 +821,279 @@ def test_parser_and_convert_regexes_linear_time_on_adversarial_inputs() -> None:
     apa.parse_references([adversarial_ref])
     elapsed = time.monotonic() - t0
     assert elapsed < 0.75, f"Adversarial parser input took {elapsed:.3f}s (expected < 0.75s)"
+
+
+# ---------------------------------------------------------------------------
+# 6. Rematch 1 Regression Tests (Parser, Track Changes, Appendix Tables, O(n))
+# ---------------------------------------------------------------------------
+
+
+def test_narrative_tail_case_sensitive_org_abbr_and_collapsed_apa_years() -> None:
+    # Case 1: "Research (Smith, 2020) shows growth." parses as parenthetical (Smith, 2020)
+    rep1 = convert(
+        TextDraftInput(
+            body="Research (Smith, 2020) shows growth.",
+            references="Smith, A. (2020) 'Growth study', Policy Review, 10(1), pp. 1-10.",
+        ),
+        target_style="apa7",
+    )
+    assert rep1.verdict == "ready", rep1.summary
+    assert rep1.citations_converted == 1
+    assert "Research (Smith, 2020) shows growth." in rep1.converted_text
+
+    # Case 2: "Brown (Smith, 2020) argues this." with separate Brown 2020 and Smith 2020 refs
+    # MUST link (Smith, 2020) to Smith's source — NEVER rewrite to "Brown (2020)"!
+    rep2 = convert(
+        TextDraftInput(
+            body="Brown (Smith, 2020) argues this.",
+            references=(
+                "Brown, K. (2020) 'Brown study', Transport Policy, 5(1), pp. 1-5.\n"
+                "Smith, A. (2020) 'Smith study', Policy Review, 10(2), pp. 11-20."
+            ),
+        ),
+        target_style="apa7",
+    )
+    assert rep2.verdict == "ready", rep2.summary
+    assert rep2.citations_converted == 1
+    assert "Brown (Smith, 2020) argues this." in rep2.converted_text
+    assert "Brown (2020)" not in rep2.converted_text
+
+    # Case 3: "Prose (Smith, 2020, 2021) confirms this." (APA -> Harvard CTR)
+    # MUST convert BOTH collapsed years cleanly to "(Smith, 2020; Smith, 2021)" with citations_converted == 1!
+    rep3 = convert(
+        TextDraftInput(
+            body="Prose (Smith, 2020, 2021) confirms this.",
+            references=(
+                "Smith, A. (2020). First study. Policy Review, 10(1), 1\u201310.\n"
+                "Smith, A. (2021). Second study. Policy Review, 11(1), 11\u201320."
+            ),
+        ),
+        target_style="harvard_ctr",
+        source_style="apa7",
+    )
+    assert rep3.verdict == "ready", rep3.summary
+    assert rep3.citations_converted == 1
+    assert "Prose (Smith, 2020; Smith, 2021) confirms this." in rep3.converted_text
+
+    # Case 4: Genuine ALL-CAPS org abbreviation narrative mention still parses cleanly
+    apa = Apa7Plugin()
+    org_cands = apa.parse_citations("World Health Organization (WHO, 2020) reported gains.")
+    assert len(org_cands) == 1
+    assert org_cands[0].cluster is not None
+    assert org_cands[0].cluster.form == "narrative"
+    assert org_cands[0].raw_text == "World Health Organization (WHO, 2020)"
+
+
+def test_convert_refuses_movefrom_moveto_rprchange_and_header_tracked_changes(
+    tmp_path: Path,
+) -> None:
+    base = _save_clean_harvard_docx(tmp_path / "base-tc.docx")
+    out_never = tmp_path / "never-written-tc.docx"
+
+    # 1. w:moveFrom / w:moveTo
+    doc_mv = Document(str(base))
+    doc_mv.paragraphs[1]._p.append(
+        parse_xml(
+            f'<w:moveFrom {nsdecls("w")} w:id="2" w:author="Editor" w:date="2025-01-01T00:00:00Z">'
+            "<w:r><w:t>moved</w:t></w:r></w:moveFrom>"
+        )
+    )
+    mv_path = tmp_path / "move.docx"
+    doc_mv.save(str(mv_path))
+    r_mv = convert(mv_path, target_style="apa7", output_docx=out_never)
+    assert r_mv.verdict == "refused" and r_mv.issues[0].code == "tracked-changes-refused"
+    assert not out_never.exists()
+
+    # 2. w:rPrChange inside w:rPr
+    doc_rpr = Document(str(base))
+    rpr_run = doc_rpr.paragraphs[1].runs[0]._r
+    rpr = rpr_run.find(qn("w:rPr"))
+    if rpr is None:
+        rpr = OxmlElement("w:rPr")
+        rpr_run.insert(0, rpr)
+    rpr.append(
+        parse_xml(
+            f'<w:rPrChange {nsdecls("w")} w:id="3" w:author="Editor" w:date="2025-01-01T00:00:00Z">'
+            "<w:rPr><w:b/></w:rPr></w:rPrChange>"
+        )
+    )
+    rpr_path = tmp_path / "rprchange.docx"
+    doc_rpr.save(str(rpr_path))
+    r_rpr = convert(rpr_path, target_style="apa7", output_docx=out_never)
+    assert r_rpr.verdict == "refused" and r_rpr.issues[0].code == "tracked-changes-refused"
+    assert not out_never.exists()
+
+    # 3. <w:ins> inside word/header1.xml
+    hdr_xml = (
+        f"<w:hdr {nsdecls('w')}><w:p>"
+        '<w:ins w:id="4" w:author="Editor" w:date="2025-01-01T00:00:00Z">'
+        "<w:r><w:t>Header tracked edit</w:t></w:r></w:ins>"
+        "</w:p></w:hdr>"
+    ).encode()
+    hdr_path = _inject_zip_member(base, tmp_path / "hdr-tc.docx", "word/header1.xml", hdr_xml)
+    r_hdr = convert(hdr_path, target_style="apa7", output_docx=out_never)
+    assert r_hdr.verdict == "refused" and r_hdr.issues[0].code == "tracked-changes-refused"
+    assert not out_never.exists()
+
+
+def test_convert_preserves_appendix_tables_untouched_while_converting_body_tables(
+    tmp_path: Path,
+) -> None:
+    doc = Document()
+    doc.add_paragraph("Body introduction (Smith and Jones, 2023).")
+
+    # Body table BEFORE References -> MUST be converted!
+    body_tbl = doc.add_table(rows=1, cols=2)
+    body_tbl.cell(0, 0).text = "Study"
+    body_tbl.cell(0, 1).text = "Core evidence (Smith and Jones, 2023)."
+
+    doc.add_heading("References", level=1)
+    rp = doc.add_paragraph()
+    rp.add_run("Smith, A. and Jones, B. (2023) 'Urban policy', ")
+    rr = rp.add_run("Transport Policy")
+    rr.italic = True
+    rp.add_run(", 12(2), pp. 10-20. Available at: doi:10.1000/tbl1.")
+
+    # Appendix A + Appendix table AFTER References -> MUST stay byte-for-byte unchanged!
+    doc.add_paragraph("Appendix A: Raw Coding Matrix")
+    app_tbl = doc.add_table(rows=1, cols=2)
+    app_tbl.cell(0, 0).text = "Raw note"
+    app_tbl.cell(0, 1).text = "Keep raw verbatim (Smith and Jones, 2023)."
+
+    src = tmp_path / "with-tables.docx"
+    out = tmp_path / "with-tables-apa7.docx"
+    doc.save(str(src))
+
+    rep = convert(src, target_style="apa7", output_docx=out)
+    assert rep.verdict == "ready", rep.summary
+    assert rep.citations_converted == 2  # body paragraph + body table ONLY
+
+    out_doc = Document(str(out))
+    assert out_doc.tables[0].cell(0, 1).text == "Core evidence (Smith & Jones, 2023)."
+    assert out_doc.tables[1].cell(0, 1).text == "Keep raw verbatim (Smith and Jones, 2023)."
+
+
+def test_auto_detect_apa_narrative_and_with_parenthetical_amp_and_prose_guards() -> None:
+    # Valid APA 7th: parenthetical '&' + narrative 'and' auto-detects as apa7!
+    valid_apa = TextDraftInput(
+        body=(
+            "Recent evidence (Smith & Jones, 2023) and Brown and Lee (2022) discuss this. "
+            "The report is (in press) and details are (forthcoming) soon. "
+            "Study (in press) and Research (forthcoming) are non-citation labels."
+        ),
+        references=(
+            "Brown, K., & Lee, M. (2022). Bus lanes. Transport Studies, 10(1), 1\u201310.\n"
+            "Smith, A., & Jones, B. (2023). Rail access. Transport Policy, 12(2), 11\u201320."
+        ),
+    )
+    rep = convert(valid_apa, target_style="harvard_ctr", source_style="auto")
+    assert rep.verdict == "ready", rep.summary
+    assert rep.source_style_id == "apa7"
+    assert rep.citations_converted == 2
+    assert "(Smith and Jones, 2023) and Brown and Lee (2022) discuss this." in rep.converted_text
+    assert "The report is (in press) and details are (forthcoming) soon." in rep.converted_text
+    assert (
+        "Study (in press) and Research (forthcoming) are non-citation labels." in rep.converted_text
+    )
+
+    # Invalid mixed: APA parenthetical '&' in body vs Harvard References -> refused as mixed-source-style!
+    mixed_body_refs = TextDraftInput(
+        body="Recent evidence (Smith & Jones, 2023) and Brown and Lee (2022) discuss this.",
+        references=(
+            "Brown, K. and Lee, M. (2022) 'Bus lanes', Transport Studies, 10(1), pp. 1-10.\n"
+            "Smith, A. and Jones, B. (2023) 'Rail access', Transport Policy, 12(2), pp. 11-20."
+        ),
+    )
+    rep_mix = convert(mixed_body_refs, target_style="harvard_ctr", source_style="auto")
+    assert rep_mix.verdict == "refused"
+    assert rep_mix.issues[0].code == "mixed-source-style"
+
+    # Invalid narrative '&' mixed with Harvard parenthetical -> refused as mixed-source-style!
+    mixed_narr_amp = TextDraftInput(
+        body="Brown & Lee (2022) and later evidence (Smith and Jones, 2023) conflict.",
+        references=(
+            "Brown, K. and Lee, M. (2022) 'Bus lanes', Transport Studies, 10(1), pp. 1-10.\n"
+            "Smith, A. and Jones, B. (2023) 'Rail access', Transport Policy, 12(2), pp. 11-20."
+        ),
+    )
+    rep_na = convert(mixed_narr_amp, target_style="apa7", source_style="auto")
+    assert rep_na.verdict == "refused"
+    assert rep_na.issues[0].code == "mixed-source-style"
+
+
+def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
+    tmp_path: Path,
+) -> None:
+    from camp_cite.docx_io import (
+        DocxSpanReplacement,
+        _apply_span_replacements_to_paragraph,
+        _flatten_third_party_fields_in_paragraph,
+    )
+    from camp_cite.model import TextRun
+    from camp_cite.styles._parse_common import (
+        find_double_quoted_spans,
+        is_strictly_inside_quotes,
+        split_reference_sentences,
+    )
+
+    # 1. O(log Q) quote span lookup with 4,000 quoted spans + citations
+    chunk = '"quoted (Smith, 2020)" outside (Smith, 2020) '
+    big_quoted = chunk * 4000
+    t0 = time.monotonic()
+    q_spans = find_double_quoted_spans(big_quoted)
+    assert len(q_spans) == 4000
+    for q_start, q_end in q_spans:
+        assert is_strictly_inside_quotes(q_start + 2, q_end - 1, q_spans) is True
+    assert time.monotonic() - t0 < 0.5
+
+    # 2. O(n) split_reference_sentences on "A. " * 16000
+    t1 = time.monotonic()
+    sents = split_reference_sentences("A. " * 16000)
+    assert len(sents) == 1
+    assert time.monotonic() - t1 < 0.5
+
+    # 3. O(N) _apply_span_replacements_to_paragraph on 2,000 repeated citations
+    doc = Document()
+    cit = "(Smith and Jones, 2023)"
+    rep_str = "(Smith & Jones, 2023)"
+    body_para = doc.add_paragraph((cit + " ") * 2000)
+    step = len(cit) + 1
+    reps = [
+        DocxSpanReplacement(
+            start=i * step,
+            end=i * step + len(cit),
+            expected_text=cit,
+            replacement_runs=(TextRun(rep_str),),
+        )
+        for i in range(2000)
+    ]
+    t2 = time.monotonic()
+    applied = _apply_span_replacements_to_paragraph(body_para._p, body_para, reps)
+    elapsed_rep = time.monotonic() - t2
+    assert applied == 2000
+    assert elapsed_rep < 0.5, f"2,000 span replacements took {elapsed_rep:.3f}s"
+    assert body_para.text.startswith(rep_str)
+    assert cit not in body_para.text
+
+    # 4. O(N) _flatten_third_party_fields_in_paragraph on 5,000 unclosed begin runs
+    doc_f = Document()
+    fp = doc_f.add_paragraph()
+    for _ in range(5000):
+        r = OxmlElement("w:r")
+        fc = OxmlElement("w:fldChar")
+        fc.set(qn("w:fldCharType"), "begin")
+        r.append(fc)
+        fp._p.append(r)
+    t3 = time.monotonic()
+    _flatten_third_party_fields_in_paragraph(fp._p)
+    elapsed_flat = time.monotonic() - t3
+    assert elapsed_flat < 0.2, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
+
+    # 5. XXE in .rels is refused cleanly before python-docx touches the archive
+    clean = _save_clean_harvard_docx(tmp_path / "clean-rels.docx")
+    xxe_rels = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "y">]><Relationships/>'
+    bad_rels = _inject_zip_member(
+        clean, tmp_path / "xxe-rels.docx", "word/_rels/document.xml.rels", xxe_rels
+    )
+    r_xxe = convert(bad_rels, target_style="apa7")
+    assert r_xxe.verdict == "refused" and r_xxe.issues[0].code == "unsafe-xml"

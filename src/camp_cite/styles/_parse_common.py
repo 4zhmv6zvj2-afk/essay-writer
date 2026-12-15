@@ -8,6 +8,7 @@ DOI and host checks exclusively use ``camp_cite.identifiers`` and ``urlsplit().h
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, Final, Literal
@@ -47,10 +48,9 @@ _YEAR_CORE_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _NARRATIVE_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?P<abbr>[A-Z][A-Z0-9&]{1,11}),\s*+)?"
-    r"(?P<year>(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)"
+    r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
+    r"(?P<year>(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s*+[a-z])?|forthcoming))"
     r"(?![A-Za-z0-9])",
-    re.IGNORECASE,
 )
 _SECONDARY_CONNECTOR_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(as\s++)?cited\s++in\b",
@@ -206,6 +206,7 @@ _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
         "example",
         "data",
         "evidence",
+        "research",
         "study",
         "review",
         "results",
@@ -385,13 +386,14 @@ def is_strictly_inside_quotes(
     end: int,
     quote_spans: Sequence[tuple[int, int]],
 ) -> bool:
-    """True when ``(start, end)`` falls strictly inside any double-quoted span."""
-    for q_start, q_end in quote_spans:
-        if q_start > start:
-            break
-        if q_start < start and end <= q_end:
-            return True
-    return False
+    """True when ``(start, end)`` falls strictly inside any double-quoted span (O(log Q))."""
+    if not quote_spans:
+        return False
+    idx = bisect_right(quote_spans, (start, -1))
+    if idx == 0:
+        return False
+    q_start, q_end = quote_spans[idx - 1]
+    return q_start < start and end <= q_end
 
 
 # ---------------------------------------------------------------------------
@@ -622,27 +624,29 @@ def split_reference_sentences(text: str) -> list[str]:
             and ch in ".!?"
             and (i + 1 == n or s[i + 1].isspace())
         ):
-            segment = s[start : i + 1].strip()
-            low_seg = segment.casefold()
             is_abbrev = False
             if ch == ".":
-                last_word = low_seg.rsplit(None, 1)[-1] if low_seg else ""
+                win_start = max(start, i - 24)
+                tail_win = s[win_start : i + 1]
+                low_win = tail_win.casefold()
+                last_word = low_win.rsplit(None, 1)[-1] if low_win else ""
                 if last_word in _ABBREV_ENDINGS or any(
-                    low_seg.endswith(f" {abbr}") for abbr in _ABBREV_ENDINGS
+                    low_win.endswith(f" {abbr}") for abbr in _ABBREV_ENDINGS
                 ):
                     is_abbrev = True
                 # Single capital initial like "A." or "J." before surname/next initial
                 elif (
-                    len(segment) >= 2
-                    and segment[-2].isalpha()
-                    and segment[-2].isupper()
-                    and (len(segment) == 2 or segment[-3] in " .-(")
+                    len(tail_win) >= 2
+                    and tail_win[-2].isalpha()
+                    and tail_win[-2].isupper()
+                    and (i - start == 1 or s[i - 2] in " .-(")
                 ):
                     is_abbrev = True
                 # Numbered abbreviation like "No." or "Vol."
                 elif last_word.endswith(("vol.", "no.", "ed.", "eds.", "pp.", "p.")):
                     is_abbrev = True
             if not is_abbrev:
+                segment = s[start : i + 1].strip()
                 clean_seg = segment.rstrip(".") if ch == "." else segment
                 if clean_seg:
                     out.append(clean_seg)
@@ -1190,6 +1194,16 @@ def parse_author_date_citations(
         narr_m = _NARRATIVE_TAIL_RE.match(inner)
         if narr_m is not None and sec_m is None and ";" not in inner:
             narr_author = _extract_narrative_author_span(text, p_start)
+            if narr_author is not None:
+                a_start, a_text = narr_author
+                abbr = (narr_m.group("abbr") or "").strip()
+                # An org abbreviation inside parens (e.g. "World Health Organization (WHO, 2020)")
+                # is only a narrative first-mention if the preceding phrase is an organisation;
+                # otherwise "(WHO, 2020)" is an ordinary parenthetical citation.
+                if abbr and not (
+                    is_organisation_name(a_text) or org_acronym(a_text) == abbr.casefold()
+                ):
+                    narr_author = None
             if narr_author is not None:
                 a_start, a_text = narr_author
                 if is_strictly_inside_quotes(a_start, p_end, quote_spans):
