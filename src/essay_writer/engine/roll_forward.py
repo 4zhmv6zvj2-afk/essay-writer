@@ -21,6 +21,7 @@ from typing import Any, Final
 from essay_writer.domain.ir import EvidenceCatalog
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import (
     DRAFT_JSON_NAME,
     SEQUENCE_DB_NAME,
@@ -394,12 +395,18 @@ def roll_forward_sequence(
             )
             replace_bytes(staging / "imported-edits.docx", edited_bytes)
 
+        imported_tutor_comments = (
+            [comment.to_dict() for comment in word_result.tutor_comments]
+            if word_result is not None and word_result.tutor_comments
+            else []
+        )
         staging_store.reset_for_roll_forward(
             child_id,
             target_stage=stage,
             imported_manuscript=word_result.manuscript if word_result is not None else None,
             parent_id=parent_id,
             imported_docx_sha256=word_result.docx_sha256 if word_result is not None else None,
+            tutor_comments=imported_tutor_comments,
         )
 
         # Remove transient staging lock file before publishing.
@@ -417,8 +424,9 @@ def roll_forward_sequence(
     ro_child = SequenceStore.open_readonly(child_id)
     ro_parent = SequenceStore.open_readonly(parent_id)
     child_phase = compute_phase(ro_child).value
+    persisted_tutor_comments = ro_child.load_tutor_comments()
 
-    return {
+    result: dict[str, Any] = {
         "parent_id": parent_id,
         "essay_id": child_id,
         "module": module,
@@ -437,5 +445,11 @@ def roll_forward_sequence(
         "stripped_reference_lines": (
             word_result.stripped_reference_lines if word_result is not None else 0
         ),
+        "tutor_comments": persisted_tutor_comments,
+        "tutor_comment_count": len(persisted_tutor_comments),
         "parent_archived": ro_parent.is_version_archived(),
     }
+    if persisted_tutor_comments:
+        result["untrusted"] = True
+        result["untrusted_notice"] = UNTRUSTED_FENCE
+    return result
