@@ -33,6 +33,7 @@ from essay_writer.brief.vision import is_image_suffix, saved_photo_words
 from essay_writer.citations.harvard import normalize_author, page_value_kind
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.diagnostics.incident import note
+from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_page
 from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
@@ -287,11 +288,15 @@ _NARRATIVE_PAGE = re.compile(
     # author the page check has to look at, not only the last one.
     r"\b([A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,5}"
     r"(?:[ \t]++(?:and|&)[ \t]++[A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,3})?"
-    r"(?:[ \t]++et[ \t]++al\.?)?)\s++\(\s*+\d{4}[a-z]?,\s*+pp?\.\s*+([0-9]+(?:\s*+[–-]\s*+[0-9]+)?)\)"
+    r"(?:[ \t]++et[ \t]++al\.?)?)\s++\(\s*+\d{4}[a-z]?,\s*+pp?\.\s*+"
+    r"([0-9]+(?:\s*+[–-]\s*+[0-9]+)?|[ivxlc]{1,9}(?:\s*+[–-]\s*+[ivxlc]{1,9})?)\)"
 )
 _YEAR_TOKEN = re.compile(r"^(?:1[6-9]\d{2}|20\d{2})$")
 _BRACKET_WITH_YEAR = re.compile(r"\(((?:[^()\n\d]++|\d(?!\d{3}))*+\d{4}[^()\n]*+)\)")
-_PAGE_ITEM = re.compile(r"\s*([^,;()\n]+),\s*(\d{4}[a-z]?),\s*pp?\.\s*(\d+(?:\s*[–-]\s*\d+)?)\s*")
+_PAGE_ITEM = re.compile(
+    r"\s*([^,;()\n]+),\s*(\d{4}[a-z]?),\s*pp?\.\s*"
+    r"(\d+(?:\s*[–-]\s*\d+)?|[ivxlc]{1,9}(?:\s*[–-]\s*[ivxlc]{1,9})?)\s*"
+)
 _ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
 
@@ -1355,6 +1360,40 @@ _EDGE_EXPLICIT_PAGE_OF = re.compile(
     r"\bpage\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
 )
+_EDGE_INLINE_EXPLICIT_PAGE_OF = re.compile(
+    r"\bpage[ \t]++([1-9]\d{0,3})[ \t]++of[ \t]++([1-9]\d{0,3})\b",
+    re.IGNORECASE,
+)
+_EDGE_INSTITUTIONAL_PAGE = re.compile(
+    r"^page[ \t]++(?P<folio>[1-9]\d{0,3}|[ivxlc]{1,9})(?=$|[ \t]|[|·•—–])(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_PAGE_HEADER_STRONG_DELIM = re.compile(r"^(?:[ \t]{2,}+|\t|[ \t]*+[|·•—–][ \t]*+)")
+_PAGE_HEADER_REPORT_ID = re.compile(r"^[A-Z]{2,12}(?:-[A-Z0-9]{1,16}){1,4}$")
+_PAGE_HEADER_ABBREV_DOT = re.compile(
+    r"(?:\b(?:[A-Z]|al|Inc|Ltd|Co|Dept|Corp|Gov|No|Vol|Ed|Rev)\.$)"
+)
+_PAGE_HEADER_MINOR_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "by",
+        "for",
+        "from",
+        "in",
+        "of",
+        "on",
+        "or",
+        "per",
+        "the",
+        "to",
+        "with",
+    }
+)
+_PAGE_RANGE_CUE = re.compile(r"(?<!\d)([1-9]\d{0,4})[ \t]*+[–—-][ \t]*+([1-9]\d{0,4})(?!\d)")
 _EDGE_RUNNING_PAGE_OF = re.compile(
     r"^(?P<prefix>[^\n]{1,480}?)\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
@@ -1377,7 +1416,7 @@ _EDGE_ACM_LEADING = re.compile(r"^([1-9]\d{0,3}):([1-9]\d{0,3})[ \t]++[A-Z]")
 _ACM_FOLIO_TOKEN = re.compile(r"([1-9]\d{0,3}):([1-9]\d{0,3})")
 _MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
 _EDGE_PAGE_LABEL = re.compile(
-    r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
+    r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3}|[ivxlc]{1,9})(?:\s*[-–—])?$",
     re.IGNORECASE,
 )
 _EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)\S")
@@ -1595,6 +1634,93 @@ def _slash_prefix_allowed(prefix: str) -> bool:
     return not any(tok in _SLASH_CONTEXT_BLOCK for tok in recent)
 
 
+def _extract_inline_page_of(prefix: str, *, total_pages: int | None) -> str | None:
+    """Return N from an explicit 'Page N of M' cue inside a merged running-header prefix."""
+    if total_pages is None or total_pages < 2:
+        return None
+    for match in _EDGE_INLINE_EXPLICIT_PAGE_OF.finditer(prefix):
+        page_num = int(match.group(1))
+        total_num = int(match.group(2))
+        if total_num != total_pages or not (1 <= page_num <= total_num):
+            continue
+        before = prefix[: match.start()].rstrip()
+        if match.group(0)[0] == "p" and before:
+            prev_tok = before.split()[-1].rstrip(",.;:")
+            if prev_tok and prev_tok[0].islower() and prev_tok.casefold() != "al":
+                continue
+        return str(page_num)
+    return None
+
+
+def _extract_institutional_page_header(line: str) -> tuple[str, bool] | None:
+    """Extract folio from leading edge 'Page <N> ...' or 'Page <roman> ...' headers.
+
+    Returns ``(folio, is_strong)`` where ``is_strong`` is True for standalone labels,
+    delimiter-separated headers, report-code headers (e.g. ``GAO-24-106185``), or
+    title-case running heads, and False for weaker candidates requiring sequential
+    confirmation across pages. Ordinary prose sentences are rejected.
+    """
+    if len(line) > _MAX_EDGE_LINE_CHARS:
+        return None
+    match = _EDGE_INSTITUTIONAL_PAGE.match(line)
+    if match is None:
+        return None
+    folio = match.group("folio")
+    if not folio.isdigit():
+        if not folio.islower() or parse_roman_page(folio) is None:
+            return None
+    rest = match.group("rest")
+    rest_stripped = rest.strip()
+    if not rest_stripped:
+        return folio, True
+    if re.match(r"^of\b", rest_stripped, re.IGNORECASE):
+        return None
+    has_strong_delim = _PAGE_HEADER_STRONG_DELIM.match(rest) is not None
+    tail = rest_stripped.lstrip("|·•—–").strip()
+    if not tail:
+        return folio, True
+    if tail[0] in ",:;":
+        return None
+    words = tail.split()
+    first_word = words[0]
+    if not first_word or first_word[0].islower():
+        return None
+    if tail.endswith((".", "!", "?")) and _PAGE_HEADER_ABBREV_DOT.search(tail) is None:
+        return None
+    first_clean = first_word.strip("()[].,")
+    is_report_id = bool(
+        _PAGE_HEADER_REPORT_ID.fullmatch(first_clean)
+        or (
+            first_clean.isupper()
+            and len(first_clean) >= 2
+            and any(ch.isalpha() for ch in first_clean)
+        )
+    )
+    if has_strong_delim or is_report_id:
+        return folio, True
+    content_words = [
+        cleaned
+        for word in words
+        if (cleaned := word.strip("()[].,;:"))
+        and cleaned.casefold() not in _PAGE_HEADER_MINOR_WORDS
+    ]
+    if content_words and all(w[0].isupper() or w[0].isdigit() for w in content_words):
+        return folio, True
+    return folio, False
+
+
+def _page_range_starts_with(text: str, start_num: int) -> bool:
+    """True when ``text`` contains a bibliographic page-range cue starting at ``start_num``."""
+    if start_num < 1 or not text:
+        return False
+    for match in _PAGE_RANGE_CUE.finditer(text[:4096]):
+        lo = int(match.group(1))
+        hi = int(match.group(2))
+        if lo == start_num and lo < hi and (hi - lo) <= 2000:
+            return True
+    return False
+
+
 def _extract_page_of(
     line: str,
     *,
@@ -1607,6 +1733,11 @@ def _extract_page_of(
     if explicit_standalone is not None:
         return _valid_page_of(explicit_standalone.group(1), explicit_standalone.group(2))
     if len(line) > _MAX_EDGE_LINE_CHARS:
+        if is_edge:
+            return _extract_inline_page_of(
+                line[:_MAX_EDGE_LINE_CHARS],
+                total_pages=total_pages,
+            )
         return None
     if not is_edge:
         if total_pages is not None and total_pages >= 2 and page_idx is not None:
@@ -1655,6 +1786,9 @@ def _extract_page_of(
             ):
                 if prev[-1].isdigit() or prev[0].isupper() or prev_clean == "al":
                     return candidate
+    inline_explicit = _extract_inline_page_of(line, total_pages=total_pages)
+    if inline_explicit is not None:
+        return inline_explicit
     if total_pages is not None and total_pages >= 2:
         standalone_slash = _STANDALONE_SLASH_PAGE_OF.match(line)
         if standalone_slash is not None:
@@ -1767,7 +1901,16 @@ def _edge_folio_tokens(
         return tokens
     labeled = _EDGE_PAGE_LABEL.fullmatch(line)
     if labeled is not None:
-        tokens.append(labeled.group(1))
+        label_tok = labeled.group(1)
+        if label_tok.isdigit() or (label_tok.islower() and parse_roman_page(label_tok) is not None):
+            tokens.append(label_tok)
+            return tokens
+    inst = _extract_institutional_page_header(line)
+    if inst is not None:
+        folio_tok, is_strong = inst
+        tokens.append(folio_tok)
+        if not is_strong and soft_out is not None:
+            soft_out.add(folio_tok)
         return tokens
     lead_delim = _EDGE_LEADING_DELIM.match(line)
     if lead_delim is not None:
@@ -1866,6 +2009,28 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             page_soft_tokens.append(set())
             continue
 
+        # Prefer explicit institutional 'Page <N> ...' / 'Page <roman> ...' edge headers.
+        inst_hits: list[str] = []
+        inst_soft: set[str] = set()
+        for line_idx, token in enumerate(lines):
+            if has_margin_line_numbers and line_idx in margin_indices:
+                continue
+            if line_idx not in edge_indices:
+                continue
+            inst_hit = _extract_institutional_page_header(token)
+            if inst_hit is None:
+                continue
+            folio_tok, is_strong = inst_hit
+            if folio_tok not in inst_hits:
+                inst_hits.append(folio_tok)
+                if not is_strong:
+                    inst_soft.add(folio_tok)
+        if inst_hits and any(tok not in inst_soft for tok in inst_hits):
+            page_candidates.append(inst_hits)
+            page_is_structured.append(True)
+            page_soft_tokens.append(inst_soft)
+            continue
+
         edge_hits: list[str] = []
         body_hits: list[str] = []
         soft_hits: set[str] = set()
@@ -1899,50 +2064,59 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         page_is_structured.append(False)
         page_soft_tokens.append(soft_hits)
 
-    page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
+    page_nums = [{int(tok) for tok in cands if tok.isdigit()} for cands in page_candidates]
+    page_roman_nums = [
+        {val for tok in cands if not tok.isdigit() and (val := parse_roman_page(tok)) is not None}
+        for cands in page_candidates
+    ]
     structured_indices = [i for i, is_s in enumerate(page_is_structured) if is_s]
     has_structured_doc_folios = False
     if total_pages >= 2 and len(structured_indices) >= 2:
         has_structured_doc_folios = True
     elif total_pages >= 2 and len(structured_indices) == 1:
         s_idx = structured_indices[0]
-        s_vals = page_nums[s_idx]
         chains_to_neighbour = any(
             (s_idx > 0 and (v - 1) in page_nums[s_idx - 1])
             or (s_idx + 1 < total_pages and (v + 1) in page_nums[s_idx + 1])
-            for v in s_vals
+            for v in page_nums[s_idx]
+        ) or any(
+            (s_idx > 0 and (v - 1) in page_roman_nums[s_idx - 1])
+            or (s_idx + 1 < total_pages and (v + 1) in page_roman_nums[s_idx + 1])
+            for v in page_roman_nums[s_idx]
         )
         has_structured_doc_folios = chains_to_neighbour
 
-    connected_nums: list[set[int]] = [
-        {int(tok) for tok in cands} if is_struct else set()
-        for cands, is_struct in zip(page_candidates, page_is_structured, strict=False)
-    ]
-    if has_structured_doc_folios:
-        for page_idx in range(total_pages):
-            if page_is_structured[page_idx]:
+    def _propagate_connected(nums_by_page: list[set[int]]) -> list[set[int]]:
+        connected: list[set[int]] = [
+            set(nums) if is_struct else set()
+            for nums, is_struct in zip(nums_by_page, page_is_structured, strict=False)
+        ]
+        if not has_structured_doc_folios:
+            return connected
+        for p_idx in range(total_pages):
+            if page_is_structured[p_idx]:
                 continue
-            for val in page_nums[page_idx]:
-                if page_idx > 0 and (val - 1) in connected_nums[page_idx - 1]:
-                    connected_nums[page_idx].add(val)
-                elif (
-                    page_idx > 1
-                    and not connected_nums[page_idx - 1]
-                    and (val - 2) in connected_nums[page_idx - 2]
-                ):
-                    connected_nums[page_idx].add(val)
-        for page_idx in range(total_pages - 1, -1, -1):
-            if page_is_structured[page_idx]:
+            for val in nums_by_page[p_idx]:
+                if p_idx > 0 and (val - 1) in connected[p_idx - 1]:
+                    connected[p_idx].add(val)
+                elif p_idx > 1 and not connected[p_idx - 1] and (val - 2) in connected[p_idx - 2]:
+                    connected[p_idx].add(val)
+        for p_idx in range(total_pages - 1, -1, -1):
+            if page_is_structured[p_idx]:
                 continue
-            for val in page_nums[page_idx]:
-                if page_idx + 1 < total_pages and (val + 1) in connected_nums[page_idx + 1]:
-                    connected_nums[page_idx].add(val)
+            for val in nums_by_page[p_idx]:
+                if p_idx + 1 < total_pages and (val + 1) in connected[p_idx + 1]:
+                    connected[p_idx].add(val)
                 elif (
-                    page_idx + 2 < total_pages
-                    and not connected_nums[page_idx + 1]
-                    and (val + 2) in connected_nums[page_idx + 2]
+                    p_idx + 2 < total_pages
+                    and not connected[p_idx + 1]
+                    and (val + 2) in connected[p_idx + 2]
                 ):
-                    connected_nums[page_idx].add(val)
+                    connected[p_idx].add(val)
+        return connected
+
+    connected_nums = _propagate_connected(page_nums)
+    connected_roman_nums = _propagate_connected(page_roman_nums)
 
     def _is_sequential_in(nums_by_page: list[set[int]], page_idx: int, value: int) -> bool:
         if page_idx > 0 and (value - 1) in nums_by_page[page_idx - 1]:
@@ -1961,25 +2135,133 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             and (value + 2) in nums_by_page[page_idx + 2]
         )
 
-    found: list[str] = []
+    verified_by_page: list[list[str]] = []
     for page_idx, candidates in enumerate(page_candidates):
         unstructured_under_structured_doc = (
             has_structured_doc_folios and not page_is_structured[page_idx]
         )
+        kept: list[str] = []
         for token in candidates:
-            if article_number and token == article_number:
+            if token.isdigit():
+                if article_number and token == article_number:
+                    continue
+                val = int(token)
+                if unstructured_under_structured_doc and val not in connected_nums[page_idx]:
+                    continue
+                if token in page_soft_tokens[page_idx] and not _is_sequential_in(
+                    page_nums, page_idx, val
+                ):
+                    continue
+                if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(page_nums, page_idx, val):
+                    continue
+                kept.append(token)
+            else:
+                rval = parse_roman_page(token)
+                if rval is None:
+                    continue
+                if unstructured_under_structured_doc and rval not in connected_roman_nums[page_idx]:
+                    continue
+                if token in page_soft_tokens[page_idx] and not _is_sequential_in(
+                    page_roman_nums, page_idx, rval
+                ):
+                    continue
+                kept.append(token)
+        verified_by_page.append(kept)
+
+    # Dominant-spine outlier filtering: when a >=3-page PDF has a clear monotonic +1 Arabic
+    # spine (folio - page_idx == constant on >=3 pages and >= half of Arabic-folio pages),
+    # exclude spurious non-spine numbers on pages belonging to or adjacent to that spine.
+    if total_pages >= 3:
+        offset_pages: dict[int, set[int]] = {}
+        arabic_page_count = 0
+        for page_idx, tokens in enumerate(verified_by_page):
+            arabic_vals = [int(tok) for tok in tokens if tok.isdigit()]
+            if not arabic_vals:
                 continue
-            if unstructured_under_structured_doc and int(token) not in connected_nums[page_idx]:
-                continue
-            if token in page_soft_tokens[page_idx] and not _is_sequential_in(
-                page_nums, page_idx, int(token)
+            arabic_page_count += 1
+            for val in arabic_vals:
+                offset_pages.setdefault(val - page_idx, set()).add(page_idx)
+        if arabic_page_count >= 3 and offset_pages:
+            ranked = sorted(
+                offset_pages.items(),
+                key=lambda pair: len(pair[1]),
+                reverse=True,
+            )
+            best_offset, spine_pages = ranked[0]
+            is_unique_best = len(ranked) == 1 or len(spine_pages) > len(ranked[1][1])
+            if (
+                is_unique_best
+                and len(spine_pages) >= 3
+                and len(spine_pages) * 2 >= arabic_page_count
+            ):
+                lo_idx = max(0, min(spine_pages) - 1)
+                hi_idx = min(total_pages - 1, max(spine_pages) + 1)
+                for page_idx in range(lo_idx, hi_idx + 1):
+                    if page_is_structured[page_idx]:
+                        continue
+                    expected = page_idx + best_offset
+                    verified_by_page[page_idx] = [
+                        tok
+                        for tok in verified_by_page[page_idx]
+                        if not tok.isdigit() or int(tok) == expected
+                    ]
+
+    arabic_by_page = [{int(tok) for tok in toks if tok.isdigit()} for toks in verified_by_page]
+    roman_by_page = [
+        {val for tok in toks if not tok.isdigit() and (val := parse_roman_page(tok)) is not None}
+        for toks in verified_by_page
+    ]
+
+    # Unnumbered opening page backfill (e.g. BMC 'Page 2 of N' or Copernicus '9071–9098').
+    if (
+        total_pages >= 2
+        and page_texts[0].strip()
+        and not page_is_structured[0]
+        and not roman_by_page[0]
+        and len(arabic_by_page[1]) == 1
+    ):
+        k = next(iter(arabic_by_page[1]))
+        if (
+            k >= 2
+            and (k - 1) not in arabic_by_page[0]
+            and (article_number is None or str(k - 1) != article_number)
+        ):
+            sequence_confirmed = (
+                (page_is_structured[1] and k == 2)
+                or (total_pages >= 3 and (k + 1) in arabic_by_page[2])
+                or _page_range_starts_with(page_texts[0], k - 1)
+            )
+            if sequence_confirmed:
+                verified_by_page[0].insert(0, str(k - 1))
+                arabic_by_page[0].add(k - 1)
+
+    # Single-page interior gap backfill (e.g. glued folio between v and v + 2).
+    if total_pages >= 3:
+        snapshot_arabic = [set(nums) for nums in arabic_by_page]
+        for page_idx in range(1, total_pages - 1):
+            if (
+                not page_texts[page_idx].strip()
+                or page_is_structured[page_idx]
+                or roman_by_page[page_idx]
             ):
                 continue
-            if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(
-                page_nums, page_idx, int(token)
-            ):
-                continue
-            found.append(token)
+            prev_nums = snapshot_arabic[page_idx - 1]
+            next_nums = snapshot_arabic[page_idx + 1]
+            curr_nums = snapshot_arabic[page_idx]
+            bridge_vals = [
+                v + 1
+                for v in sorted(prev_nums)
+                if (v + 2) in next_nums and (v + 1) not in curr_nums
+            ]
+            if len(bridge_vals) == 1:
+                fill = str(bridge_vals[0])
+                if article_number is None or fill != article_number:
+                    verified_by_page[page_idx].append(fill)
+                    arabic_by_page[page_idx].add(bridge_vals[0])
+
+    found: list[str] = []
+    for tokens in verified_by_page:
+        found.extend(tokens)
     return tuple(found)
 
 
@@ -2763,37 +3045,60 @@ _MAX_PRINTED_SPAN_PAGES = 500
 def page_span_printed(claimed: str, printed: tuple[str, ...]) -> bool:
     """True when every claimed page is in the printed list.
 
-    A hyphen, en dash, or em dash between two numbers is that whole span.
-    A comma keeps the named pages only. A page the file does not print is
-    not a printed page.
+    A hyphen, en dash, or em dash between two numbers (Arabic or canonical
+    lowercase Roman) is that whole span. A comma keeps the named pages only.
+    A page the file does not print is not a printed page.
     """
     if not isinstance(claimed, str) or not claimed.strip() or not printed:
         return False
-    pieces = re.findall(r"\d+\s*[-–—]\s*\d+|\d+", claimed)
+    stripped = re.sub(r"^(?:pp?\.|pages?)\s*", "", claimed.strip(), flags=re.IGNORECASE)
+    pieces = [part.strip() for part in stripped.split(",") if part.strip()]
     if not pieces or len(pieces) > _MAX_PRINTED_SPAN_PAGES:
         return False
     have = set(printed)
     checked = 0
     for piece in pieces:
-        span = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", piece)
-        if span is None:
+        if piece.isascii() and piece.isdigit():
             checked += 1
             if checked > _MAX_PRINTED_SPAN_PAGES or piece not in have:
                 return False
             continue
-        start_s, end_s = span.group(1), span.group(2)
-        if len(start_s) > 9 or len(end_s) > 9:
-            return False
-        start = int(start_s)
-        end = int(end_s)
-        if end < start or end - start + 1 > _MAX_PRINTED_SPAN_PAGES:
-            return False
-        if checked + (end - start + 1) > _MAX_PRINTED_SPAN_PAGES:
-            return False
-        for number in range(start, end + 1):
-            checked += 1
-            if str(number) not in have:
+        arabic_span = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", piece)
+        if arabic_span is not None:
+            start_s, end_s = arabic_span.group(1), arabic_span.group(2)
+            if len(start_s) > 9 or len(end_s) > 9:
                 return False
+            start = int(start_s)
+            end = int(end_s)
+            if end < start or end - start + 1 > _MAX_PRINTED_SPAN_PAGES:
+                return False
+            if checked + (end - start + 1) > _MAX_PRINTED_SPAN_PAGES:
+                return False
+            for number in range(start, end + 1):
+                checked += 1
+                if str(number) not in have:
+                    return False
+            continue
+        if parse_roman_page(piece) is not None:
+            checked += 1
+            if checked > _MAX_PRINTED_SPAN_PAGES or piece not in have:
+                return False
+            continue
+        roman_span = re.fullmatch(r"([ivxlc]{1,9})\s*[-–—]\s*([ivxlc]{1,9})", piece)
+        if roman_span is not None:
+            r_start = parse_roman_page(roman_span.group(1))
+            r_end = parse_roman_page(roman_span.group(2))
+            if r_start is None or r_end is None or r_end < r_start:
+                return False
+            if checked + (r_end - r_start + 1) > _MAX_PRINTED_SPAN_PAGES:
+                return False
+            for number in range(r_start, r_end + 1):
+                checked += 1
+                tok = format_roman_page(number)
+                if tok is None or tok not in have:
+                    return False
+            continue
+        return False
     return True
 
 

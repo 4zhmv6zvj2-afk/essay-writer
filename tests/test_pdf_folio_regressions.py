@@ -1,0 +1,477 @@
+"""Synthetic regression tests for PDF folio extraction and lowercase Roman page markers.
+
+Covers four real-world publisher PDF folio issues without copyrighted/third-party files:
+1. Merged wide-table ``Page N of M ...`` edge headers (>300 and >512 chars).
+2. Institutional ``Page <N> ...`` and lowercase Roman front-matter ``Page <roman> ...`` headers.
+3. Unnumbered opening-page backfill, single-page interior-gap backfill, and dominant-spine
+   outlier filtering.
+4. End-to-end lowercase Roman page markers across ``writer_markers``, ``manuscript_codec``,
+   ``engine.gates``, ``cite_open.page_span_printed``, ``HarvardCatalog``, and ``word.render``.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from helpers import docx_citation_fields, make_standard_pdf
+
+from essay_writer.citations.cite_open import (
+    _extract_page_of,
+    _printed_numbers,
+    open_for_citation,
+    page_span_printed,
+)
+from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.writer_markers import check_writer_text, parse_markers
+from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
+from essay_writer.domain.manuscript_codec import (
+    extract_citation_anchors,
+    parse_section_markdown,
+)
+from essay_writer.engine.gates import run_unified_gates
+from essay_writer.word.render import render_word
+
+
+def _make_manuscript(body_markdown: str) -> ManuscriptIR:
+    section = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=body_markdown,
+        heading_locked=False,
+    )
+    return ManuscriptIR(
+        sequence_id="MOD1004AA-1",
+        revision=1,
+        contract_sha256="",
+        evidence_sha256="",
+        title="Synthetic Folio Verification Draft",
+        sections=(section,),
+    )
+
+
+def _run_citation_gates(body_markdown: str, printed_pages: tuple[str, ...]) -> list[str]:
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Synthetic Evaluation Report",
+                authors=("Campbell, A.",),
+                year="2024",
+                locator="sources/report.pdf",
+                printed_pages=printed_pages,
+            ),
+        )
+    )
+    report = run_unified_gates(_make_manuscript(body_markdown), evidence=evidence)
+    return [f.code for f in report.blockers if f.gate_group == "citation"]
+
+
+# ---------------------------------------------------------------------------
+# 1. BMC-style unnumbered page 1 + merged wide-table Page N of M header
+# ---------------------------------------------------------------------------
+
+
+def test_bmc_unnumbered_opening_page_and_merged_wide_table_header(tmp_path: Path) -> None:
+    """BMC-style Page 2..6 of 6 backfills '1' and extracts merged >300 / >512 char table headers."""
+    wide_table_header_350 = (
+        "Campbell et al. BMC Public Health (2022) 22:1778 Page 4 of 6 "
+        "Table 3 Table of Associations between Housing Quality, Neighbourhood Access, "
+        "Household Energy Burden, Indoor Thermal Comfort, Commuting Resilience, "
+        "Preventive Care Attendance, and Self-Reported Wellbeing Scores Across All "
+        "Regional Cohorts Included in the Longitudinal Panel Study"
+    )
+    assert len(wide_table_header_350) > 300
+
+    wide_table_header_600 = wide_table_header_350 + (
+        " with sensitivity adjustments for baseline household income, municipal transit "
+        "density, seasonal temperature anomalies, tenancy duration, building insulation "
+        "grade, local clinic capacity, and regional employment volatility across five "
+        "consecutive survey waves"
+    )
+    assert len(wide_table_header_600) > 512
+
+    for merged_header in (wide_table_header_350, wide_table_header_600):
+        pages = [
+            [
+                "Campbell et al. BMC Public Health (2022) 22:1778",
+                "RESEARCH ARTICLE",
+                "Housing quality and community health outcomes",
+                "Abstract",
+                "Background: Longitudinal housing metrics predict clinical outcomes.",
+            ],
+            [
+                "Campbell et al. BMC Public Health (2022) 22:1778 Page 2 of 6",
+                "Methods and cohort recruitment across regional clinics.",
+            ],
+            [
+                "Campbell et al. BMC Public Health (2022) 22:1778 Page 3 of 6",
+                "Statistical modelling and sensitivity checks.",
+            ],
+            [
+                merged_header,
+                "Adjusted odds ratios remained stable across subgroups.",
+            ],
+            [
+                "Campbell et al. BMC Public Health (2022) 22:1778 Page 5 of 6",
+                "Discussion of policy implications for municipal housing standards.",
+            ],
+            [
+                "Campbell et al. BMC Public Health (2022) 22:1778 Page 6 of 6",
+                "Conclusions and funding acknowledgements.",
+            ],
+        ]
+        pdf_path = tmp_path / f"bmc-{len(merged_header)}.pdf"
+        pdf_path.write_bytes(make_standard_pdf(pages))
+        opened = open_for_citation(pdf_path)
+
+        assert opened.printed_pages == ("1", "2", "3", "4", "5", "6")
+        blockers = _run_citation_gates(
+            (
+                "Opening cohort metrics highlight strong housing effects [@S1, p. 1]. "
+                "Subgroup associations hold in the wide summary table [@S1, p. 4]."
+            ),
+            opened.printed_pages,
+        )
+        assert blockers == []
+
+    # Merged header with wrong total_pages must NOT match
+    assert (
+        _extract_page_of(
+            wide_table_header_600,
+            is_edge=True,
+            total_pages=12,
+        )
+        is None
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. Copernicus-style high range + spurious body/edge 6, 2, 1
+# ---------------------------------------------------------------------------
+
+
+def test_copernicus_high_range_backfills_opening_page_and_filters_outliers(
+    tmp_path: Path,
+) -> None:
+    """Copernicus 9071-9098 with 9072..9076 on pp. 2-6 backfills '9071' and drops stray 6, 2, 1."""
+    pages = [
+        [
+            "Atmos. Chem. Phys., 23, 9071-9098, 2023",
+            "Regional aerosol transport over coastal basins",
+            "6",
+            "2",
+            "1",
+            "Abstract: Boundary-layer mixing controls seasonal particulate levels.",
+        ],
+        ["9072", "Section 2: Field campaign instruments and calibration.", "6"],
+        ["9073", "Section 3: Vertical profile measurements across stations.", "2"],
+        ["9074", "Section 4: Chemical speciation and optical depth trends.", "1"],
+        ["9075", "Section 5: Model comparison and uncertainty budget."],
+        ["9076", "Section 6: Summary of coastal aerosol fluxes."],
+    ]
+    pdf_path = tmp_path / "copernicus.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+    opened = open_for_citation(pdf_path)
+
+    assert opened.printed_pages == ("9071", "9072", "9073", "9074", "9075", "9076")
+    # Also confirm Unicode en-dash range header directly on extracted page texts
+    endash_pages = [
+        "\n".join(pages[0]).replace("9071-9098", "9071\u20139098"),
+        *("\n".join(p) for p in pages[1:]),
+    ]
+    assert _printed_numbers(endash_pages, None) == (
+        "9071",
+        "9072",
+        "9073",
+        "9074",
+        "9075",
+        "9076",
+    )
+    assert "6" not in opened.printed_pages
+    assert "2" not in opened.printed_pages
+    assert "1" not in opened.printed_pages
+    assert (
+        _run_citation_gates(
+            "Coastal aerosol fluxes vary seasonally [@S1, p. 9071].",
+            opened.printed_pages,
+        )
+        == []
+    )
+    assert "citation-unprinted-page" in _run_citation_gates(
+        "Unprinted stray folio should stay blocked [@S1, p. 6].",
+        opened.printed_pages,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. ACL-style high range with glued interior folio and range-header end-page
+# ---------------------------------------------------------------------------
+
+
+def test_acl_interior_gap_backfill_and_range_header_end_page_filtered(
+    tmp_path: Path,
+) -> None:
+    """ACL pages 8989-8994 backfills glued '8991' between 8990 and 8992 and drops stray 8994 on p. 1."""
+    pages = [
+        [
+            "Proceedings of the 61st Annual Meeting of the ACL, pages 8989-8994",
+            "Evaluating Reasoning Consistency in Retrieval Systems",
+            "Abstract: We measure claim fidelity across multi-hop benchmarks.",
+            "8989",
+        ],
+        ["2 Related Work", "Prior benchmarks evaluated single-hop accuracy.", "8990"],
+        [
+            "3 Error Analysis",
+            "Long-context synthesis remains difficult for ma8991",
+        ],
+        ["4 Experimental Setup", "All models used deterministic decoding.", "8992"],
+        ["5 Results", "Retrieval grounding reduced unsupported claims.", "8993"],
+        ["6 Conclusion", "Structured citation checks improve reliability.", "8994"],
+    ]
+    pdf_path = tmp_path / "acl.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+    opened = open_for_citation(pdf_path)
+
+    assert opened.printed_pages == ("8989", "8990", "8991", "8992", "8993", "8994")
+    # Ensure 8994 appears only once (from p. 6, not duplicated from p. 1 range header)
+    assert opened.printed_pages.count("8994") == 1
+    # Also confirm Unicode en-dash range header when p. 1 omits its standalone 8989 folio
+    acl_endash_unnumbered_p1 = [
+        "Proceedings of the 61st Annual Meeting of the ACL, pages 8989\u20138994\nTitle\nAbstract",
+        *("\n".join(p) for p in pages[1:]),
+    ]
+    assert _printed_numbers(acl_endash_unnumbered_p1, None) == (
+        "8989",
+        "8990",
+        "8991",
+        "8992",
+        "8993",
+        "8994",
+    )
+
+    # Blank interior page between 8990 and 8992 must NEVER be backfilled (anti-fabrication)
+    blank_gap_pages = [
+        "Title\n8989",
+        "Page two text\n8990",
+        "",
+        "Page four text\n8992",
+    ]
+    assert "8991" not in _printed_numbers(blank_gap_pages, None)
+
+
+# ---------------------------------------------------------------------------
+# 4. Scientific Reports-style dominant spine filtering table batch sizes 64, 128
+# ---------------------------------------------------------------------------
+
+
+def test_scientific_reports_spine_filters_table_batch_outliers(tmp_path: Path) -> None:
+    """Dominant 1..6 folio spine drops spurious bottom-edge table batch sizes 64 and 128."""
+    pages = [
+        ["1", "Scientific Reports | Coastal flood forecasting", "Introduction text."],
+        ["2", "Study area and tide-gauge network."],
+        ["3", "Hydrodynamic model architecture."],
+        ["4", "Validation across storm surge events."],
+        [
+            "5",
+            "Table 2 Ablation of batch size on segmentation accuracy.",
+            "64 IoU 0.812 F1 0.884 Recall 0.871",
+            "128 IoU 0.819 F1 0.890 Recall 0.879",
+        ],
+        ["6", "Conclusion and open data availability."],
+    ]
+    pdf_path = tmp_path / "scirep.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+    opened = open_for_citation(pdf_path)
+
+    assert opened.printed_pages == ("1", "2", "3", "4", "5", "6")
+    assert "64" not in opened.printed_pages
+    assert "128" not in opened.printed_pages
+
+
+# ---------------------------------------------------------------------------
+# 5. GAO-style institutional headers + lowercase Roman front-matter end-to-end
+# ---------------------------------------------------------------------------
+
+
+def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -> None:
+    """GAO cover + Page i..iii + Page 1..3 extracts folios, passes gates/Harvard, blocks bad markers."""
+    pages = [
+        [
+            "United States Government Accountability Office",
+            "Report to Congressional Committees",
+            "GAO-24-106185",
+            "Environmental Cleanup",
+            "May 2024",
+        ],
+        [
+            "Page i GAO-24-106185 Environmental Cleanup",
+            "Contents",
+            "Letter and executive highlights.",
+        ],
+        [
+            "Page ii GAO-24-106185 Environmental Cleanup",
+            "Tables",
+            "Summary of remediation schedules.",
+        ],
+        [
+            "Page iii GAO-24-106185 Environmental Cleanup",
+            "Abbreviations",
+            "EPA Environmental Protection Agency.",
+        ],
+        [
+            "Page 1 GAO-24-106185 Environmental Cleanup",
+            "Background on legacy remediation sites.",
+            "42",
+        ],
+        [
+            "Page 2 GAO-24-106185 Environmental Cleanup",
+            "Cost estimates and milestone tracking.",
+            "100",
+        ],
+        [
+            "Page 3 GAO-24-106185 Environmental Cleanup",
+            "Recommendations for executive action.",
+        ],
+    ]
+    pdf_path = tmp_path / "gao-report.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+    opened = open_for_citation(pdf_path)
+
+    assert opened.printed_pages == ("i", "ii", "iii", "1", "2", "3")
+
+    # page_span_printed supports canonical lowercase Roman tokens and ranges
+    assert page_span_printed("i", opened.printed_pages) is True
+    assert page_span_printed("i-iii", opened.printed_pages) is True
+    assert page_span_printed("i\u2013iii", opened.printed_pages) is True
+    assert page_span_printed("ix", opened.printed_pages) is False
+    assert page_span_printed("iiiv", opened.printed_pages) is False
+    assert page_span_printed("iii-i", opened.printed_pages) is False
+    assert page_span_printed("i-3", opened.printed_pages) is False
+
+    # Valid Roman single, Roman range (hyphen and en-dash), and Arabic pass unified gates
+    valid_text = (
+        "Front-matter contents outline the audit scope [@S1, p. i]. "
+        "Prefatory tables and abbreviations span three pages [@S1, pp. i-iii]. "
+        "En-dash front-matter ranges also pass cleanly [@S1, pp. i\u2013iii]. "
+        "Recommendations appear on the third numbered body page [@S1, p. 3]."
+    )
+    assert _run_citation_gates(valid_text, opened.printed_pages) == []
+
+    # Anchors and markers parse cleanly for valid Roman locators (including iv–vi)
+    scan_ok = parse_markers("Check [@S1, p. i], [@S1, pp. i-iii], and [@S1, pp. iv\u2013vi].")
+    assert scan_ok.broken == ()
+    assert [span.items[0].page for span in scan_ok.spans] == ["i", "i-iii", "iv\u2013vi"]
+    anchors_ok = extract_citation_anchors(
+        "Check [@S1, p. i], [@S1, pp. i-iii], and [@S1, pp. iv\u2013vi]."
+    )
+    assert [a.page for a in anchors_ok] == ["i", "i-iii", "iv\u2013vi"]
+
+    # Unprinted Roman page ix -> citation-unprinted-page
+    unprinted_blockers = _run_citation_gates(
+        "Fabricated front-matter page must fail [@S1, p. ix].",
+        opened.printed_pages,
+    )
+    assert "citation-unprinted-page" in unprinted_blockers
+    assert "citation-broken-marker" not in unprinted_blockers
+
+    # Partially unprinted Roman range ii-iv (iv missing) -> citation-unprinted-page
+    partial_blockers = _run_citation_gates(
+        "Range extending past printed front matter must fail [@S1, pp. ii-iv].",
+        opened.printed_pages,
+    )
+    assert "citation-unprinted-page" in partial_blockers
+
+    # Malformed markers -> citation-broken-marker
+    for bad_marker in (
+        "[@S1, p. abc]",
+        "[@S1, p. iiiv]",
+        "[@S1, p. in]",
+        "[@S1, p. id]",
+        "[@S1, p. mix]",
+        "[@S1, p. civil]",
+        "[@S1, p. did]",
+        "[@S1, pp. iii-i]",
+        "[@S1, pp. i-3]",
+        "[@S1, pp. i]",
+        "[@S1, p. i-iii]",
+        "[@S1, p. I]",
+    ):
+        scan_bad = parse_markers(f"Bad cite {bad_marker}.")
+        assert scan_bad.broken, f"Expected broken marker for {bad_marker}"
+        bad_blockers = _run_citation_gates(f"Bad cite {bad_marker}.", opened.printed_pages)
+        assert "citation-broken-marker" in bad_blockers, (bad_marker, bad_blockers)
+
+    # Raw author-year with Roman page is still refused by writer_markers
+    raw_issue = check_writer_text("According to (GAO, 2024, p. i) the cleanup stalled.", [])
+    assert raw_issue is not None
+    assert raw_issue.code == "author-year"
+
+    # HarvardCatalog & Word rendering produce clean Harvard Roman in-text citations
+    source = {
+        "source_id": "src-gao",
+        "short_id": "S1",
+        "author": "Government Accountability Office",
+        "organisation": True,
+        "year": "2024",
+        "title": "Environmental Cleanup",
+        "place": "Washington, DC",
+        "publisher": "GAO",
+    }
+    catalog = HarvardCatalog.from_sources([source])
+    assert catalog.cite(parse_markers("[@S1, p. i]").spans[0]) == (
+        "(Government Accountability Office, 2024, p. i)"
+    )
+    assert catalog.cite(parse_markers("[@S1, pp. i-iii]").spans[0]) == (
+        "(Government Accountability Office, 2024, pp. i-iii)"
+    )
+
+    docx_bytes = render_word(
+        {
+            "title": "Cleanup Review",
+            "sections": [
+                {
+                    "heading": "Overview",
+                    "paragraphs": [
+                        "Scope summary [@S1, p. i] and front matter [@S1, pp. i-iii].",
+                    ],
+                }
+            ],
+        },
+        sources=[source],
+        requirements={"title": "Cleanup Review"},
+    )
+    docx_path = tmp_path / "roman-render.docx"
+    docx_path.write_bytes(docx_bytes)
+    fields = docx_citation_fields(docx_path)
+    visible = [field["visible"] for field in fields]
+    assert "(Government Accountability Office, 2024, p. i)" in visible
+    assert "(Government Accountability Office, 2024, pp. i-iii)" in visible
+
+
+# ---------------------------------------------------------------------------
+# 6. Prose sentence & non-Roman negative guards + ReDoS safety
+# ---------------------------------------------------------------------------
+
+
+def test_prose_sentence_and_non_roman_headers_never_invent_folios() -> None:
+    """Prose 'Page 3 shows...' and non-Roman words after 'Page ' never invent folios."""
+    single_prose = ["Page 3 shows that the effect doubled.\nAdditional analysis follows."]
+    assert _printed_numbers(single_prose, None) == ()
+
+    non_roman_headers = [
+        "Page in GAO-24-106185 Environmental Cleanup\nBody text.",
+        "Page id GAO-24-106185 Environmental Cleanup\nBody text.",
+        "Page mix GAO-24-106185 Environmental Cleanup\nBody text.",
+        "Page civil GAO-24-106185 Environmental Cleanup\nBody text.",
+        "Page did GAO-24-106185 Environmental Cleanup\nBody text.",
+        "Page iiiv GAO-24-106185 Environmental Cleanup\nBody text.",
+    ]
+    assert _printed_numbers(non_roman_headers, None) == ()
+
+    # Adversarial long line ReDoS check on _extract_page_of and _printed_numbers
+    payload = "Campbell et al. " + (" " * 50_000) + "Page 2 of 4 Table 3"
+    t0 = time.monotonic()
+    assert _extract_page_of(payload, is_edge=True, total_pages=4) is None
+    assert _printed_numbers([payload, payload], None) == ()
+    assert time.monotonic() - t0 < 0.1

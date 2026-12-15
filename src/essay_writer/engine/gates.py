@@ -39,7 +39,9 @@ from essay_writer.domain.manuscript_codec import (
     MARGIN_LINE_NUM_RE,
     ZERO_WIDTH_TRANS,
     extract_citation_anchors,
+    format_roman_page,
     normalize_quote_text,
+    parse_roman_page,
     quote_appears_in_normalized,
 )
 from essay_writer.domain.stylometry import (
@@ -268,6 +270,20 @@ def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str
                 ]
                 return missing
         return [p for p in parts if p not in printed_pages]
+    if len(parts) == 2:
+        start_roman = parse_roman_page(parts[0])
+        end_roman = parse_roman_page(parts[1])
+        if (
+            start_roman is not None
+            and end_roman is not None
+            and start_roman <= end_roman
+            and (end_roman - start_roman) <= 50
+        ):
+            return [
+                tok
+                for n in range(start_roman, end_roman + 1)
+                if (tok := format_roman_page(n)) is not None and tok not in printed_pages
+            ]
     return [p for p in parts if p not in printed_pages]
 
 
