@@ -768,11 +768,12 @@ def test_manually_archived_module_reopen_confirm_cancel_popup_and_chat_fallback(
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
     assert not (workspace_root() / ".pending-rollforward" / f"{tx_cancel}.json").exists()
 
-    # 2. Elicitation-capable host: cancel popup AND Stage 5 refusal leave archived.json & V1 untouched!
+    # 2. Elicitation-capable host: without reopen_archived_module=True, popup is shown;
+    #    cancel AND Stage 5 refusal leave archived.json & V1 untouched; accept reopens!
     caps = {"elicitation": {"form": {}}}
 
     async def _run_reopen_popups() -> None:
-        # Even passing reopen_archived_module=True on an elicitation-capable host still shows the popup!
+        # Omitting reopen_archived_module (or False) on an elicitation-capable host shows the popup!
         sess_decl = _FakeElicitSession(response=types.ElicitResult(action="decline"))
         res_decl = await dispatch_writer_tool_async(
             "essay_project",
@@ -780,7 +781,6 @@ def test_manually_archived_module_reopen_confirm_cancel_popup_and_chat_fallback(
                 "action": "clone",
                 "module": module,
                 "parent": v1_id,
-                "reopen_archived_module": True,
             },
             client_capabilities=caps,
             session=sess_decl,
@@ -788,6 +788,54 @@ def test_manually_archived_module_reopen_confirm_cancel_popup_and_chat_fallback(
         assert res_decl.is_error is False
         assert len(sess_decl.calls) == 1
         assert f"Reopen Archived Module — {module}" in sess_decl.calls[0]["message"]
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes_before
+        assert not sequence_dir(module, 2).exists()
+        assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+        # stage_preview=True or step="preview" with reopen_archived_module=True still stages & shows popup!
+        for preview_arg in ({"stage_preview": True}, {"step": "preview"}):
+            sess_prev = _FakeElicitSession(response=types.ElicitResult(action="decline"))
+            res_prev = await dispatch_writer_tool_async(
+                "essay_project",
+                {
+                    "action": "clone",
+                    "module": module,
+                    "parent": v1_id,
+                    "reopen_archived_module": True,
+                    **preview_arg,
+                },
+                client_capabilities=caps,
+                session=sess_prev,
+            )
+            assert res_prev.is_error is False
+            assert len(sess_prev.calls) == 1
+            assert f"Reopen Archived Module — {module}" in sess_prev.calls[0]["message"]
+            assert is_archived(module) is True
+            assert marker.read_bytes() == marker_bytes_before
+            assert not sequence_dir(module, 2).exists()
+            assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+        # Invalid stage (Stage 5) with reopen_archived_module=True is refused BEFORE mutating anything!
+        sess_s5_direct = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        res_s5_direct = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "start_stage": "5",
+                "reopen_archived_module": True,
+            },
+            client_capabilities=caps,
+            session=sess_s5_direct,
+        )
+        assert res_s5_direct.is_error is True
+        assert res_s5_direct.structured_content is not None
+        assert res_s5_direct.structured_content["error_code"] == "invalid-roll-forward-stage"
+        assert len(sess_s5_direct.calls) == 0
         assert is_archived(module) is True
         assert marker.read_bytes() == marker_bytes_before
         assert not sequence_dir(module, 2).exists()
@@ -888,6 +936,91 @@ def test_manually_archived_module_reopen_confirm_cancel_popup_and_chat_fallback(
     assert is_archived(module) is False
     assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 4. Elicitation-capable host WITH explicit reopen_archived_module=True executes directly
+    #    without re-opening the reopen popup form (both clone and upload_file(rollForward=True)).
+    async def _run_direct_reopen_on_elicitation_host() -> None:
+        _writer_ok("essay_project", {"action": "archive", "module": module})
+        assert is_archived(module) is True
+        sess_clone = _FakeElicitSession(
+            response=types.ElicitResult(action="decline"),
+        )
+        res_clone = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "start_stage": "4",
+                "reopen_archived_module": True,
+            },
+            client_capabilities=caps,
+            session=sess_clone,
+        )
+        assert res_clone.is_error is False
+        assert res_clone.structured_content is not None
+        assert len(sess_clone.calls) == 0
+        assert res_clone.structured_content["data"]["staged"] is False
+        assert res_clone.structured_content["data"]["reopened_module"] is True
+        assert res_clone.structured_content["essay_id"] == f"{module}-4"
+        assert is_archived(module) is False
+        assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
+        assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+        # Sibling failure path: invalid/empty .docx with reopen_archived_module=True on elicitation host
+        # rolls back archived.json byte-for-byte without opening a popup or touching V1!
+        _writer_ok("essay_project", {"action": "archive", "module": module})
+        marker_bytes_elic_err = marker.read_bytes()
+        sess_err_docx = _FakeElicitSession(
+            response=types.ElicitResult(action="decline"),
+        )
+        res_err_docx = await dispatch_writer_tool_async(
+            "essay_intake",
+            {
+                "action": "upload_file",
+                "essay_id": v1_id,
+                "file_path": str(empty_docx),
+                "rollForward": True,
+                "reopen_archived_module": True,
+            },
+            client_capabilities=caps,
+            session=sess_err_docx,
+        )
+        assert res_err_docx.is_error is True
+        assert len(sess_err_docx.calls) == 0
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes_elic_err
+        assert not sequence_dir(module, 5).exists()
+        assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+        # Sibling path: upload_file(rollForward=True, reopen_archived_module=True) on elicitation host
+        sess_upload = _FakeElicitSession(
+            response=types.ElicitResult(action="decline"),
+        )
+        res_upload = await dispatch_writer_tool_async(
+            "essay_intake",
+            {
+                "action": "upload_file",
+                "essay_id": v1_id,
+                "file_path": str(edited_docx),
+                "rollForward": True,
+                "start_stage": "4",
+                "reopen_archived_module": True,
+            },
+            client_capabilities={"_meta": {"capabilities": {"elicitation": {"form": {}}}}},
+            session=sess_upload,
+        )
+        assert res_upload.is_error is False
+        assert res_upload.structured_content is not None
+        assert len(sess_upload.calls) == 0
+        assert res_upload.structured_content["data"]["staged"] is False
+        assert res_upload.structured_content["data"]["reopened_module"] is True
+        assert res_upload.structured_content["essay_id"] == f"{module}-5"
+        assert is_archived(module) is False
+        assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
+        assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    anyio.run(_run_direct_reopen_on_elicitation_host)
 
 
 # ---------------------------------------------------------------------------
