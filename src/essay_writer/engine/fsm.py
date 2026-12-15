@@ -10,6 +10,7 @@ Zero MCP transport or server imports.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1303,6 +1304,20 @@ def commit_section(
         disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )
+    if gate_report.blockers:
+        store.append_provenance(
+            "gate_blockers",
+            actor="system",
+            summary=f"{len(gate_report.blockers)} gate blocker(s) on revision {saved.revision}",
+            details={
+                "revision": saved.revision,
+                "ir_sha256": saved.ir_sha256,
+                "section_id": section_id,
+                "blocker_count": len(gate_report.blockers),
+                "blocker_codes": list(dict.fromkeys(b.code for b in gate_report.blockers)),
+                "blocker_code_counts": dict(Counter(b.code for b in gate_report.blockers)),
+            },
+        )
     unanchored_notes = tuple(
         MappingProxyType({k: tuple(v) if isinstance(v, list) else v for k, v in item.items()})
         for item in find_unanchored_citations(parsed_section, evidence)

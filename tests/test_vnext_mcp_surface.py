@@ -647,10 +647,11 @@ def test_end_to_end_vnext_7_tool_mcp_workflow(
         assert Path(deliverables[key]).is_file(), key
     assert (docs_dir / "URB7010-final.docx").is_file()
 
-    # Part B #3 check: provenance.json matches sequence.db 1-to-1 and includes 'compiled'!
+    # Part B #3 check: provenance.json matches student-facing sequence.db events (excluding internal gate_blockers) and includes 'compiled'!
     prov_json = json.loads(Path(deliverables["provenance_path"]).read_text(encoding="utf-8"))
     db_events = SequenceStore.open_readonly("URB7010-1").list_provenance()
-    assert prov_json["provenance_events"] == db_events
+    public_db_events = [ev for ev in db_events if ev["event_type"] != "gate_blockers"]
+    assert prov_json["provenance_events"] == public_db_events
     assert prov_json["provenance_events"][-1]["event_type"] == "compiled"
 
 
