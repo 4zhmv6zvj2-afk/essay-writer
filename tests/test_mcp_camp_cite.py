@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from docx import Document
@@ -813,7 +814,8 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
 
     def _fake_lookup_json(url: str) -> dict[str, Any] | None:
-        if "api.crossref.org/works/10.1000%2Fbook1" in url:
+        parsed = urlsplit(url)
+        if parsed.hostname == "api.crossref.org" and parsed.path == "/works/10.1000%2Fbook1":
             return {
                 "message": {
                     "DOI": "10.1000/book1",
@@ -833,7 +835,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
                     ],
                 }
             }
-        if "api.crossref.org/works/10.1000%2Farticle1" in url:
+        if parsed.hostname == "api.crossref.org" and parsed.path == "/works/10.1000%2Farticle1":
             return {
                 "message": {
                     "DOI": "10.1000/article1",
@@ -931,8 +933,9 @@ def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_o
 
     # 1. Crossref title-based enrichment fills missing Harvard publisher_place during APA -> Harvard convert
     def _crossref_book_json(url: str) -> dict[str, Any] | None:
-        if "api.crossref.org/works?" in url:
-            if "type%3Ajournal-article" in url or "type:journal-article" in url:
+        parsed = urlsplit(url)
+        if parsed.hostname == "api.crossref.org" and parsed.path == "/works" and parsed.query:
+            if "type:journal-article" in parse_qs(parsed.query).get("filter", []):
                 return {"message": {"items": []}}
             return {
                 "message": {
@@ -971,9 +974,10 @@ def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_o
 
     # 2. OpenAlex fallback when Crossref misses: title-based convert enrichment + retraction flag
     def _openalex_fallback_json(url: str) -> dict[str, Any] | None:
-        if "api.crossref.org" in url:
+        parsed = urlsplit(url)
+        if parsed.hostname == "api.crossref.org":
             return {"message": {"items": []}}
-        if "api.openalex.org/works?" in url:
+        if parsed.hostname == "api.openalex.org" and parsed.path == "/works" and parsed.query:
             return {
                 "results": [
                     {
@@ -1179,11 +1183,10 @@ def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
 
-    monkeypatch.setattr(
-        resolvers_mod,
-        "_lookup_json",
-        lambda url: (
-            {
+    def _xml_safe_lookup(url: str) -> dict[str, Any] | None:
+        parsed = urlsplit(url)
+        if parsed.hostname == "api.crossref.org" and parsed.path == "/works/10.1000%2Fxml-safe":
+            return {
                 "message": {
                     "DOI": "10.1000/xml-safe",
                     "type": "journal-article",
@@ -1195,10 +1198,9 @@ def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
                     "issued": {"date-parts": [[2024]]},
                 }
             }
-            if "api.crossref.org/works/10.1000%2Fxml-safe" in url
-            else None
-        ),
-    )
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "_lookup_json", _xml_safe_lookup)
     out_docx = ws / "camp-cite" / "sanitized.docx"
     res = dispatch_writer_tool(
         "camp_cite",
