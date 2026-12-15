@@ -139,7 +139,7 @@ jobs:
         if: matrix.python-version == '3.12'
         run: |
           set -o pipefail
-          python tools/pin_audit.py --max-pins 436 | tee "$RUNNER_TEMP/pin-audit.txt"
+          python tools/pin_audit.py --max-pins 53 | tee "$RUNNER_TEMP/pin-audit.txt"
           {
             echo "### Pin audit"
             tail -n 1 "$RUNNER_TEMP/pin-audit.txt"
