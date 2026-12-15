@@ -1137,11 +1137,11 @@ _EDGE_LEADING_SLASH_PAGE_OF = re.compile(
     re.IGNORECASE,
 )
 _PUBLISHER_BANNER_CUE = re.compile(
-    r"(?:\bdoi\b|https?://|\||\b(?:1[6-9]\d{2}|20\d{2})\b[ \t]++[1-9]\d{0,3}[ \t]*+/)",
+    r"(?:doi\.org|\bdoi\b|\b10\.\d{4,9}/|https?://|\||\bpage\b)",
     re.IGNORECASE,
 )
 _EDGE_ACM_LEADING = re.compile(r"^([1-9]\d{0,3}):([1-9]\d{0,3})[ \t]++[A-Z]")
-_EDGE_ACM_TRAILING = re.compile(r"[ \t]++([1-9]\d{0,3}):([1-9]\d{0,3})$")
+_ACM_FOLIO_TOKEN = re.compile(r"([1-9]\d{0,3}):([1-9]\d{0,3})")
 _MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
 _EDGE_PAGE_LABEL = re.compile(
     r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
@@ -1327,6 +1327,22 @@ def _valid_acm_folio(
     return str(page_num)
 
 
+_SLASH_NON_FOLIO_BEFORE = _NON_FOLIO_BEFORE | frozenset(
+    {
+        "ratio",
+        "scale",
+        "odds",
+        "published",
+        "accepted",
+        "received",
+        "revised",
+        "updated",
+        "dated",
+        "submitted",
+    }
+)
+
+
 def _slash_prefix_allowed(prefix: str) -> bool:
     stripped = prefix.strip()
     if not stripped:
@@ -1334,7 +1350,7 @@ def _slash_prefix_allowed(prefix: str) -> bool:
     prev = stripped.split()[-1].rstrip(".,:;)").casefold()
     if not prev or prev in {"page", "p"}:
         return True
-    return prev not in _NON_FOLIO_BEFORE and not prev.endswith(("©", "(c)"))
+    return prev not in _SLASH_NON_FOLIO_BEFORE and not prev.endswith(("©", "(c)"))
 
 
 def _extract_page_of(
@@ -1424,13 +1440,17 @@ def _extract_page_of(
 
 def _extract_acm_edge_folio(line: str, *, total_pages: int | None = None) -> str | None:
     """Return page N from an ACM edge running head ('1:2 Author' or 'Running Title 111:3')."""
+    if len(line) > _MAX_EDGE_LINE_CHARS:
+        return None
     lead_acm = _EDGE_ACM_LEADING.match(line)
     if lead_acm is not None:
         return _valid_acm_folio(lead_acm.group(1), lead_acm.group(2), total_pages=total_pages)
-    trail_acm = _EDGE_ACM_TRAILING.search(line)
-    if trail_acm is not None:
-        before = line[: trail_acm.start()].strip()
-        if before and _DOWNLOAD.search(before) is None:
+    stripped = line.rstrip(" \t")
+    parts = stripped.rsplit(None, 1)
+    if len(parts) == 2:
+        before, tail = parts[0].strip(), parts[1]
+        trail_acm = _ACM_FOLIO_TOKEN.fullmatch(tail)
+        if trail_acm is not None and before and _DOWNLOAD.search(before) is None:
             prev_tokens = before.split()
             prev = prev_tokens[-1].rstrip(".,:;)") if prev_tokens else ""
             prev_clean = prev.casefold()
@@ -1574,10 +1594,6 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         page_is_structured.append(False)
 
     page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
-    structured_page_nums = [
-        {int(tok) for tok in cands} if is_struct else set()
-        for cands, is_struct in zip(page_candidates, page_is_structured, strict=False)
-    ]
     has_structured_doc_folios = total_pages >= 2 and any(page_is_structured)
 
     def _is_sequential_in(nums_by_page: list[set[int]], page_idx: int, value: int) -> bool:
@@ -1606,7 +1622,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if article_number and token == article_number:
                 continue
             if unstructured_under_structured_doc and not _is_sequential_in(
-                structured_page_nums, page_idx, int(token)
+                page_nums, page_idx, int(token)
             ):
                 continue
             if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(

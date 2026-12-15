@@ -11,6 +11,7 @@ from helpers import make_standard_pdf
 
 from essay_writer.citations.cite_open import (
     _edge_folio_tokens,
+    _extract_acm_edge_folio,
     _extract_page_of,
     _printed_numbers,
     open_for_citation,
@@ -515,14 +516,48 @@ def test_publisher_folio_negative_guards_and_redos_safety() -> None:
     ]
     assert _printed_numbers(false_acm_pages, None) == ()
 
-    # ReDoS timing checks on adversarial inputs
+    # Mid-page 'Published 2023 2/12' and date/ratio-prefixed edge slash lines must NOT match
+    twelve_published_pages = [
+        "Title\nAuthor\nAbstract\nMethods\nPublished 2023 1/12\nResults\nDiscussion\nSummary\nClosing remark.",
+        "Title\nAuthor\nAbstract\nMethods\nPublished 2023 2/12\nResults\nDiscussion\nSummary\nClosing remark.",
+        *[f"Received 3/12\nBody prose on page {i}." for i in range(3, 13)],
+    ]
+    assert _printed_numbers(twelve_published_pages, None) == ()
+
+    # ReDoS timing checks on adversarial inputs (including 50k-space O(n^2) trap on _extract_acm_edge_folio)
+    t_acm = time.monotonic()
+    adversarial_spaces = "a" + " " * 50_000 + "a"
+    assert _extract_acm_edge_folio(adversarial_spaces, total_pages=12) is None
+    assert _printed_numbers([adversarial_spaces], None) == ()
+    assert time.monotonic() - t_acm < 0.05
+
     n = 10_000
     t0 = time.monotonic()
     for payload in ("a" + " " * n + "a", "1 / " * (n // 4), "111:2 " * (n // 6)):
         _extract_page_of(payload, is_edge=True, total_pages=12)
         _edge_folio_tokens(payload, total_pages=12)
+        _extract_acm_edge_folio(payload, total_pages=12)
     elapsed = time.monotonic() - t0
     assert elapsed < 0.25, f"Folio parsing too slow on adversarial input: {elapsed:.3f}s"
+
+
+def test_mixed_structured_page_one_and_plain_folios_keeps_all_pages_and_drops_spurious_body() -> (
+    None
+):
+    """A 12-page PDF with a page-1 DOI '1 / 12' banner and plain edge folios 2..12 keeps all 12 pages."""
+    pages = [
+        (
+            "Title of Study\n"
+            "Author Name\n"
+            "Abstract\n"
+            "3356\n"
+            "Journal | https://doi.org/10.1000/example.1 1 / 12\n"
+            "Introductory prose.\n"
+            "Closing line."
+        ),
+        *[f"Body prose on page {n}.\n3356\n{n}" for n in range(2, 13)],
+    ]
+    assert _printed_numbers(pages, None) == tuple(str(n) for n in range(1, 13))
 
 
 # ---------------------------------------------------------------------------
