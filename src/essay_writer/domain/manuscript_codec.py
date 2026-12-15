@@ -17,9 +17,30 @@ from essay_writer.domain.ir import (
     VisualKind,
 )
 
-_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[\s*+(@S[1-9]\d*+[^\]]*+)\]")
+_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]")
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
     r"@S([1-9]\d*)(?:,\s*pp?\.\s*(\d+(?:\s*[-–—]\s*\d+)?))?"
+)
+_CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A@S([1-9]\d*)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z"
+)
+_CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*cited\s+in\s+", re.IGNORECASE)
+_SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
+)
+_SECONDARY_YEAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:(?:1[6-9]|20)\d{2}[a-z]?|no\s+date|n\.d\.)\Z", re.IGNORECASE
+)
+_SECONDARY_NAME_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:(?:al|el)-)?[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*"
+    r"(?:[-'\u2010\u2011\u2019][^\W\d_]+)*\.?\Z",
+    re.UNICODE,
+)
+_SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
+    "van von de del della da di du la le wa bin".split()
+)
+_SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
+    "and & of for the in on to at by with de del della da di du la le les des van von der den wa bin".split()
 )
 _NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
@@ -222,6 +243,76 @@ def strip_citation_markers(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _is_valid_secondary_author(author: str) -> bool:
+    cleaned = " ".join(author.strip().split())
+    if not cleaned or len(cleaned) > 160:
+        return False
+    if any(ch in cleaned for ch in "@[]();:?!0123456789"):
+        return False
+    base = _SECONDARY_ET_AL_TAIL_RE.sub("", cleaned).strip()
+    if not base:
+        return False
+    tokens = base.split()
+    has_name_word = False
+    last_idx = len(tokens) - 1
+    for idx, raw_tok in enumerate(tokens):
+        if raw_tok.endswith(",") and idx == last_idx:
+            return False
+        tok = raw_tok.rstrip(",")
+        if not tok:
+            return False
+        low = tok.casefold()
+        if idx == 0:
+            if (
+                low in _SECONDARY_LEADING_PARTICLES
+                and len(tokens) >= 2
+                and not raw_tok.endswith(",")
+            ):
+                continue
+            if _SECONDARY_NAME_TOKEN_RE.fullmatch(tok) is None:
+                return False
+            has_name_word = True
+            continue
+        if low in _SECONDARY_INTERIOR_CONNECTORS:
+            if idx == last_idx or raw_tok.endswith(","):
+                return False
+            continue
+        if _SECONDARY_NAME_TOKEN_RE.fullmatch(tok) is None:
+            return False
+        has_name_word = True
+    return has_name_word
+
+
+def _parse_secondary_part(part: str) -> tuple[str, str | None, str, str] | None:
+    if "cited" not in part.casefold():
+        return None
+    halves = _CITED_IN_SEP_RE.split(part.strip())
+    if len(halves) != 2:
+        return None
+    left, right = halves[0].strip(), halves[1].strip()
+    if not left or not right:
+        return None
+    author_raw, sep, year_raw = left.rpartition(",")
+    if not sep:
+        return None
+    primary_author = " ".join(author_raw.strip().split())
+    primary_year = " ".join(year_raw.strip().split())
+    if not _is_valid_secondary_author(primary_author):
+        return None
+    if _SECONDARY_YEAR_RE.fullmatch(primary_year) is None:
+        return None
+    item_match = _CITE_ITEM_EXACT_RE.fullmatch(right)
+    if item_match is None:
+        return None
+    label, page = item_match.group(2), item_match.group(3)
+    if label == "p" and (page is None or not page.isdigit()):
+        return None
+    if label == "pp" and (page is None or re.search(r"[-–—]", page) is None):
+        return None
+    norm_page = " ".join(page.split()) if page is not None else None
+    return f"S{item_match.group(1)}", norm_page, primary_author, primary_year
+
+
 def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
     """Extract ordered CitationAnchors from bracketed and narrative @S# markers."""
     if "@S" not in text:
@@ -234,17 +325,40 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
         start, end = match.span()
         raw_bracket = match.group(0)
         inner = match.group(1)
-        for item_match in _CITE_ITEM_RE.finditer(inner):
-            sid = f"S{item_match.group(1)}"
-            page = item_match.group(2)
-            if page is not None:
-                page = " ".join(page.split())
-            events.append(
-                (
-                    start + item_match.start(),
-                    CitationAnchor(source_id=sid, page=page, raw_marker=raw_bracket),
+        offset = 0
+        for raw_part in inner.split(";"):
+            part_start = start + 1 + offset
+            offset += len(raw_part) + 1
+            stripped_part = raw_part.strip()
+            if not stripped_part:
+                continue
+            secondary = _parse_secondary_part(stripped_part)
+            if secondary is not None:
+                sid, page, primary_author, primary_year = secondary
+                events.append(
+                    (
+                        part_start,
+                        CitationAnchor(
+                            source_id=sid,
+                            page=page,
+                            raw_marker=raw_bracket,
+                            primary_author=primary_author,
+                            primary_year=primary_year,
+                        ),
+                    )
                 )
-            )
+                continue
+            for item_match in _CITE_ITEM_RE.finditer(raw_part):
+                sid = f"S{item_match.group(1)}"
+                page = item_match.group(2)
+                if page is not None:
+                    page = " ".join(page.split())
+                events.append(
+                    (
+                        part_start + item_match.start(),
+                        CitationAnchor(source_id=sid, page=page, raw_marker=raw_bracket),
+                    )
+                )
         for idx in range(start, end):
             chars[idx] = " "
 

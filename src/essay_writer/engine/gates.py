@@ -12,6 +12,7 @@ Zero I/O, zero MCP/server imports, zero LLM calls.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -94,6 +95,26 @@ _IDENTITY_NUMBER_KEYS: Final[frozenset[str]] = frozenset(
 _IDENTITY_EMAIL_KEYS: Final[frozenset[str]] = frozenset(
     {"email", "e mail", "student email", "email address"}
 )
+_SECONDARY_OVERUSE_MIN_COUNT: Final[int] = 3
+_SECONDARY_OVERUSE_MAX_RATIO: Final[float] = 0.25
+_SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
+)
+_SECONDARY_AUTHOR_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?:,\s*(?:and|&)\s+|,|\band\b|&)\s*", re.IGNORECASE
+)
+_SECONDARY_PARTICLE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:van\s+der|van\s+den|von\s+der|de\s+la|van|von|de|del|della|da|di|du|la|le|wa|bin)\s+",
+    re.IGNORECASE,
+)
+_LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<=[^\W\d_])-[ \t]*\r?\n[ \t]*(?=[^\W\d_])"
+)
+_SURNAME_PUNCT_TRANS: Final[dict[int, int | None]] = str.maketrans(
+    "\u2018\u2019\u2010\u2011\u00a0",
+    "''-- ",
+    "\u00ad",
+)
 
 
 @dataclass(frozen=True)
@@ -157,9 +178,9 @@ def _collect_unit_anchors(
     text: str,
 ) -> list[CitationAnchor]:
     merged: list[CitationAnchor] = []
-    seen: set[tuple[str, str | None]] = set()
+    seen: set[tuple[str, str | None, str | None, str | None]] = set()
     for anchor in (*locked, *extract_citation_anchors(text)):
-        key = (anchor.source_id, anchor.page)
+        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
         if key not in seen:
             seen.add(key)
             merged.append(anchor)
@@ -168,7 +189,7 @@ def _collect_unit_anchors(
 
 def _collect_visual_anchors(visual: VisualBlock) -> list[CitationAnchor]:
     merged: list[CitationAnchor] = []
-    seen: set[tuple[str, str | None]] = set()
+    seen: set[tuple[str, str | None, str | None, str | None]] = set()
     candidates: list[CitationAnchor] = [
         *visual.label_citations,
         *extract_citation_anchors(visual.label),
@@ -179,7 +200,7 @@ def _collect_visual_anchors(visual: VisualBlock) -> list[CitationAnchor]:
         for cell in row:
             candidates.extend(extract_citation_anchors(cell))
     for anchor in candidates:
-        key = (anchor.source_id, anchor.page)
+        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
         if key not in seen:
             seen.add(key)
             merged.append(anchor)
@@ -396,11 +417,70 @@ def _check_writer_marker_text(
     return findings
 
 
+def _strip_combining_marks(text: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
+    )
+
+
+def _normalize_surname_haystack(text: str) -> tuple[str, str, str, str]:
+    base = unicodedata.normalize("NFC", text).translate(_SURNAME_PUNCT_TRANS)
+    joined = " ".join(_LINEBREAK_HYPHEN_RE.sub("", base).split()).casefold()
+    kept = " ".join(_LINEBREAK_HYPHEN_RE.sub("-", base).split()).casefold()
+    return joined, kept, _strip_combining_marks(joined), _strip_combining_marks(kept)
+
+
+def _extract_primary_author_candidates(primary_author: str) -> list[str]:
+    stripped = _SECONDARY_ET_AL_TAIL_RE.sub("", primary_author.strip()).strip()
+    if not stripped:
+        return []
+    return [part.strip() for part in _SECONDARY_AUTHOR_SPLIT_RE.split(stripped) if part.strip()]
+
+
+def _primary_author_in_source_text(primary_author: str, source_text: str) -> bool:
+    """Return True when every primary author surname appears as a word match in ``source_text``."""
+    if not isinstance(source_text, str) or not source_text.strip():
+        return False
+    candidates = _extract_primary_author_candidates(primary_author)
+    if not candidates:
+        return False
+    joined, kept, ascii_joined, ascii_kept = _normalize_surname_haystack(source_text)
+    for raw_name in candidates:
+        variants = [raw_name]
+        stripped_particle = _SECONDARY_PARTICLE_PREFIX_RE.sub("", raw_name).strip()
+        if stripped_particle and stripped_particle != raw_name and len(stripped_particle) >= 3:
+            variants.append(stripped_particle)
+        matched = False
+        for variant in variants:
+            norm = " ".join(
+                unicodedata.normalize("NFC", variant).translate(_SURNAME_PUNCT_TRANS).split()
+            ).casefold()
+            if not norm:
+                continue
+            pat = re.compile(rf"(?<!\w){re.escape(norm)}(?!\w)")
+            if pat.search(joined) is not None or pat.search(kept) is not None:
+                matched = True
+                break
+            ascii_norm = _strip_combining_marks(norm)
+            if ascii_norm and ascii_norm != norm:
+                ascii_pat = re.compile(rf"(?<!\w){re.escape(ascii_norm)}(?!\w)")
+                if (
+                    ascii_pat.search(ascii_joined) is not None
+                    or ascii_pat.search(ascii_kept) is not None
+                ):
+                    matched = True
+                    break
+        if not matched:
+            return False
+    return True
+
+
 def _audit_anchor(
     anchor: CitationAnchor,
     *,
     evidence: EvidenceCatalog | None,
     rejected_ids: frozenset[str],
+    source_texts_by_id: Mapping[str, str] | None = None,
     section_id: str,
     sentence_id: str | None,
     excerpt: str,
@@ -420,8 +500,8 @@ def _audit_anchor(
                 remediation=f"Remove @{sid} and support the claim with an accepted source.",
             )
         )
+    rec = evidence.get(sid) if evidence is not None else None
     if evidence is not None:
-        rec = evidence.get(sid)
         if rec is None:
             findings.append(
                 GateFinding(
@@ -488,6 +568,35 @@ def _audit_anchor(
                                 remediation="Cite only printed page numbers verified in the opened PDF.",
                             )
                         )
+    if (
+        anchor.primary_author is not None
+        and sid not in rejected_ids
+        and (
+            (evidence is not None and rec is not None and not rec.retracted)
+            or (evidence is None and source_texts_by_id is not None)
+        )
+    ):
+        src_text = (source_texts_by_id or {}).get(sid, "")
+        if not _primary_author_in_source_text(anchor.primary_author, src_text):
+            findings.append(
+                GateFinding(
+                    code="citation-secondary-unverified",
+                    severity="blocker",
+                    gate_group="citation",
+                    section_id=section_id,
+                    sentence_id=sentence_id,
+                    message=(
+                        f"Secondary citation ({anchor.primary_author}, {anchor.primary_year}, "
+                        f"cited in @{sid}) could not be verified: primary author "
+                        f"{anchor.primary_author!r} does not appear in the opened PDF text for @{sid}."
+                    ),
+                    excerpt=excerpt[:180],
+                    remediation=(
+                        f"Verify that @{sid}'s opened PDF actually cites {anchor.primary_author} "
+                        f"({anchor.primary_year}), or remove the unverified 'cited in' attribution."
+                    ),
+                )
+            )
     return findings
 
 
@@ -554,6 +663,9 @@ def _run_gate1_citations(
             cited_seen.add(source_id)
             cited_order.append(source_id)
 
+    total_citations = 0
+    secondary_citations = 0
+
     for section in manuscript.sections:
         if section.heading.strip():
             if is_reference_heading(section.heading):
@@ -581,12 +693,16 @@ def _run_gate1_citations(
                     )
                 )
                 for anchor in extract_citation_anchors(section.heading):
+                    total_citations += 1
+                    if anchor.primary_author is not None:
+                        secondary_citations += 1
                     _record_cited(anchor.source_id)
                     findings.extend(
                         _audit_anchor(
                             anchor,
                             evidence=evidence,
                             rejected_ids=rejected_ids,
+                            source_texts_by_id=source_texts_by_id,
                             section_id=section.section_id,
                             sentence_id=None,
                             excerpt=section.heading,
@@ -605,12 +721,16 @@ def _run_gate1_citations(
                 )
                 anchors = _collect_unit_anchors(unit.locked_citations, unit.text)
                 for anchor in anchors:
+                    total_citations += 1
+                    if anchor.primary_author is not None:
+                        secondary_citations += 1
                     _record_cited(anchor.source_id)
                     findings.extend(
                         _audit_anchor(
                             anchor,
                             evidence=evidence,
                             rejected_ids=rejected_ids,
+                            source_texts_by_id=source_texts_by_id,
                             section_id=section.section_id,
                             sentence_id=unit.sentence_id,
                             excerpt=unit.text,
@@ -673,17 +793,45 @@ def _run_gate1_citations(
                             )
                         )
             for anchor in _collect_visual_anchors(visual):
+                total_citations += 1
+                if anchor.primary_author is not None:
+                    secondary_citations += 1
                 _record_cited(anchor.source_id)
                 findings.extend(
                     _audit_anchor(
                         anchor,
                         evidence=evidence,
                         rejected_ids=rejected_ids,
+                        source_texts_by_id=source_texts_by_id,
                         section_id=section.section_id,
                         sentence_id=None,
                         excerpt=visual.label,
                     )
                 )
+
+    if secondary_citations > 0 and total_citations > 0:
+        secondary_ratio = secondary_citations / total_citations
+        if (
+            secondary_citations >= _SECONDARY_OVERUSE_MIN_COUNT
+            or secondary_ratio > _SECONDARY_OVERUSE_MAX_RATIO
+        ):
+            findings.append(
+                GateFinding(
+                    code="citation-secondary-overuse",
+                    severity="advisory",
+                    gate_group="citation",
+                    message=(
+                        f"This draft uses {secondary_citations} secondary ('cited in') "
+                        f"citation(s) out of {total_citations} total citations "
+                        f"({secondary_ratio * 100:.0f}%). UK universities advise consulting "
+                        "and citing primary sources directly whenever accessible."
+                    ),
+                    remediation=(
+                        "Where the original primary source is accessible, open and cite it "
+                        "directly rather than relying on secondary referencing."
+                    ),
+                )
+            )
 
     if gathered_texts:
         findings.extend(_audit_unquoted_exact(manuscript, gathered_texts))
