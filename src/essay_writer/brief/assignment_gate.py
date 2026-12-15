@@ -106,10 +106,15 @@ _QUESTION_FIELDS = (
     re.compile(r"(?im)^[ \t]*essay\s+question[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*report\s+question[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*assessment\s+task[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*assignment\s+task[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*task\s+description[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*task[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*prompt[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*assignment\s+ask[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*ask[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*essay\s+title[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*assessment\s+title[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*title[ \t]*:[ \t]*(.+)$"),
 )
 _QUESTION_LABELS = (
@@ -117,12 +122,18 @@ _QUESTION_LABELS = (
     "essay question",
     "report question",
     "question",
+    "assessment task",
     "assignment task",
+    "task description",
     "task",
+    "prompt",
     "assignment ask",
     "ask",
+    "essay title",
+    "assessment title",
     "title",
 )
+_TITLE_QUESTION_LABELS = frozenset({"essay title", "assessment title", "title"})
 _FIELD_LINE = re.compile(r"(?i)^[A-Za-z][A-Za-z ]{0,40}:\s*\S")
 _STOP = COMMON_STOPWORDS | frozenset(
     {
@@ -155,6 +166,10 @@ _STOP = COMMON_STOPWORDS | frozenset(
 BAND_RANGE = re.compile(r"(\d{1,3})\s*%?\s*[-–]\s*(\d{1,3})\s*%?")
 _NUMERIC_BAND = re.compile(
     r"(?<!\d)(?P<label>\d{1,3}\s*%?\s*\+|\d{1,3}\s*%?\s*[-–]\s*\d{1,3}\s*%?)(?!\d)"
+)
+_NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s+(?P<score>100|[1-9]?\d))\b")
+_TABLE_UK_BAND = re.compile(
+    r"(?i)(?:\||\t| {2,})\s*(?P<label>first class|first|1st|2:1|2:2|3rd|pass|fail)\b"
 )
 _BAND_LINE = re.compile(
     r"(?im)^(?P<label>high distinction|distinction|excellent|outstanding|"
@@ -215,9 +230,34 @@ _LINE_START_TYPE = re.compile(
 _NEGATION = re.compile(r"(?i)\b(?:not|never|no|cannot|can['’]t|don['’]t|doesn['’]t|won['’]t)\b")
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _TASK_OPEN = re.compile(
-    r"(?i)^(?:evaluate|analyse|analyze|assess|discuss|compare|contrast|"
-    r"criticise|criticize|define|describe|explain|justify|outline|review|"
+    r"(?i)^(?:(?:critically|briefly|thoroughly|carefully|systematically)\s+)?"
+    r"(?:evaluate|analyse|analyze|assess|discuss|examine|compare|contrast|"
+    r"explore|criticise|criticize|define|describe|explain|justify|outline|review|"
     r"summarise|summarize)\b"
+)
+_CUE_SKIP_HEAD = re.compile(
+    r"(?i)^(?:#{1,6}\s+)?"
+    r"(?:(?:assessment|module|submission|coursework|student|general)\s+)?"
+    r"(?:faqs?|frequently\s+asked\s+questions?|common\s+questions?|"
+    r"marking\s+criteria(?:\s*/\s*feedback\s+form)?|"
+    r"assessment\s+criteria|grading\s+criteria|grade\s+descriptors|"
+    r"marking\s+table|feedback\s+form|marking\s+rubric)\s*:?\s*$"
+)
+_FAQ_QUESTION = re.compile(
+    r"(?i)^(?:"
+    r"what\s+(?:happens\s+)?if\s+(?:i|my|we)\b"
+    r"|(?:how|where|when|who|can|may|do|does|will|should)\s+"
+    r"(?:do\s+|should\s+|can\s+|must\s+|will\s+)?(?:i|we|students?)\s+"
+    r"(?:submit|upload|hand\s+in|request|apply|contact|email|check|access|find|"
+    r"format|reference|cite|use\s+turnitin|get\s+(?:feedback|an?\s+extension))\b"
+    r"|(?:what|how|when|where|who|can|do|does|is|are|will|should)\b[^?]{0,160}\b"
+    r"(?:turnitin|moodle|blackboard|canvas|mitigating\s+circumstances|"
+    r"extenuating\s+circumstances|late\s+submission|late\s+penalty|"
+    r"word\s+(?:count|limit)|submission\s+(?:date|deadline|portal|link)|"
+    r"anonymous\s+marking|re-?sit|reassessment|more\s+than\s+one\s+piece\s+of\s+assessment|"
+    r"my\s+(?:module|grade|marks?|feedback|extension|assessment|submission)|"
+    r"academic\s+misconduct|plagiarism)\b"
+    r")"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 _HARVARD_NON_REF = re.compile(
@@ -554,7 +594,8 @@ def _opens_weights(first: str) -> bool:
 
 _LABELLED_FIELD = re.compile(
     r"(?i)^\s*(?:genre|format|assignment\s+question|essay\s+question|report\s+question|"
-    r"question|assignment\s+task|task|assignment\s+ask|ask|title|assignment\s+title)\s*:"
+    r"question|assessment\s+task|assignment\s+task|task\s+description|task|prompt|"
+    r"assignment\s+ask|ask|essay\s+title|assessment\s+title|title|assignment\s+title)\s*:"
 )
 
 
@@ -761,7 +802,12 @@ def _opens_scheme(line: str) -> bool:
         return False
     if stripped.startswith(("|", "-", "*", "•")):
         return True
-    if BAND_RANGE.search(stripped) or _NUMERIC_BAND.search(stripped) or _BAND_LINE.match(stripped):
+    if (
+        BAND_RANGE.search(stripped)
+        or _NUMERIC_BAND.search(stripped)
+        or _NOTCHED_BAND.search(stripped)
+        or _BAND_LINE.match(stripped)
+    ):
         return True
     return _opens_weights(stripped)
 
@@ -1006,14 +1052,33 @@ def _format_cue(text: str) -> str | None:
 def _question_cue(text: str) -> str | None:
     """One task sentence, or one question that ends in a question mark.
 
-    The mark scheme block is left out, so a bullet under that heading is not
+    The mark scheme block, unbanded marking-criteria blocks, and FAQ blocks
+    are left out, so rubric bullets and administrative FAQs are not read as
     the question. A labelled line is left to the label reader. Nothing is written.
     """
     if not text or not text.strip():
         return None
     body = _brief_without_scheme(unmarked_labels(text))
+    skip_mode: str | None = None
+    skip_seen_body = False
     for line in body.splitlines():
-        stripped = _BULLET.sub("", line.strip(), count=1).strip()
+        raw = line.strip()
+        if not raw:
+            if skip_mode == "plain" and skip_seen_body:
+                skip_mode = None
+                skip_seen_body = False
+            continue
+        if _CUE_SKIP_HEAD.match(raw):
+            skip_mode = "md" if raw.startswith("#") else "plain"
+            skip_seen_body = False
+            continue
+        if raw.startswith("#"):
+            skip_mode = None
+            skip_seen_body = False
+        if skip_mode is not None:
+            skip_seen_body = True
+            continue
+        stripped = _BULLET.sub("", raw, count=1).strip()
         if not stripped or _FIELD_LINE.match(stripped) or _LABELLED_FIELD.match(stripped):
             continue
         for sentence in _SENTENCE_BREAK.split(stripped):
@@ -1022,6 +1087,8 @@ def _question_cue(text: str) -> str | None:
                 continue
             words = re.findall(r"[A-Za-z0-9']+", sentence)
             if len(words) < 3:
+                continue
+            if sentence.endswith("?") and _FAQ_QUESTION.search(sentence):
                 continue
             if _TASK_OPEN.match(sentence) or sentence.endswith("?"):
                 return sentence
@@ -1181,12 +1248,12 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
         tuple(
             pair
             for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
-            if pair[0][0] != "title"
+            if pair[0][0] not in _TITLE_QUESTION_LABELS
         ),
         tuple(
             pair
             for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
-            if pair[0][0] == "title"
+            if pair[0][0] in _TITLE_QUESTION_LABELS
         ),
     ):
         for (_label, field_pattern), _standalone in group:
@@ -1259,6 +1326,28 @@ def _highest_band(text: str) -> str | None:
         if score > best_score:
             best_score = score
             best_label = printed
+    for match in _NOTCHED_BAND.finditer(text):
+        score = float(int(match.group("score")))
+        if score > best_score:
+            best_score = score
+            best_label = re.sub(r"\s+", " ", match.group("label")).strip()
+    if best_label is None:
+        uk_ranks = {
+            "first class": 84.0,
+            "first": 80.0,
+            "1st": 80.0,
+            "2:1": 65.0,
+            "2:2": 55.0,
+            "3rd": 45.0,
+            "pass": 50.0,
+            "fail": 0.0,
+        }
+        for match in _TABLE_UK_BAND.finditer(text):
+            label = re.sub(r"\s+", " ", match.group("label")).strip()
+            score = uk_ranks.get(label.casefold(), -1.0)
+            if score > best_score:
+                best_score = score
+                best_label = label
     return best_label
 
 

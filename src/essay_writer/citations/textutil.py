@@ -22,10 +22,43 @@ _STATED_COUNT = re.compile(r"(?i)\b(\d[\d,]*)\s+words?\b")
 _SECTION_NEAR = re.compile(
     r"(?i)\b(?:each|per|every)\s+(?:entry|section|part)\b|\bper[- ]entry\b|\beach entry\b"
 )
-_CITATIONS_COUNT = re.compile(r"(?i)in-text citations?\s+count")
+_CITATIONS_COUNT = re.compile(
+    r"(?i)(?:"
+    r"\bin-text\s+citations?\s+(?:counts?|(?:(?:are|is)\s+)?(?:included|counted))\b"
+    r"|(?<!\bnot\s)\binclud(?:e|es|ing)\s+(?:all\s+)?in-text\s+citations?\b"
+    r"|\bcitations?\s+(?:(?:are|is)\s+(?:included|counted)|counts?)\s+(?:in|towards?)\s+(?:the\s+)?word\s+(?:count|limit)\b"
+    r")"
+)
 _CITATIONS_EXCLUDE = re.compile(
-    r"(?i)(?:exclud\w+|not count|do not count).{0,48}in-text citations?"
-    r"|in-text citations?.{0,48}(?:exclud|not count|do not count)"
+    r"(?i)(?:(?<!\bnot\s)exclud\w+|(?:do\s+)?not\s+count|not\s+includ\w+)[^.;!?\n]{0,48}\bin-text\s+citations?\b"
+    r"|\bin-text\s+citations?\b[^.;!?\n]{0,48}(?:(?<!\bnot\s)exclud\w+|(?:do\s+)?not\s+count|not\s+includ\w+)"
+)
+_STRICT_MAX_GLOBAL = re.compile(
+    r"(?i)(?:"
+    r"\b(?:strict|hard|absolute)\s+(?:maximum|max|upper\s+limit|word\s+limit|word\s+count|limit|cap)\b"
+    r"|(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*10\s*%\s*"
+    r"(?:(?:leeway|allowance|tolerance|margin|buffer|overrun|rule|policy)\s+)?"
+    r"(?:does\s+not|do\s+not|will\s+not|shall\s+not|cannot|doesn['’]t|won['’]t)\s+apply\b"
+    r"|\b10\s*%\s*(?:leeway|allowance|tolerance|margin|buffer|overrun)\s+"
+    r"(?:does\s+not|do\s+not|will\s+not|shall\s+not|cannot|doesn['’]t|won['’]t)\s+apply\b"
+    r"|\b(?:no|without(?:\s+any|\s+a)?)\s+(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*10\s*%"
+    r"|\b(?:no|without(?:\s+any|\s+a)?)\s+(?:(?:\+\s*/\s*-\s*|\+/-|±|\+)\s*)?10\s*%\s*"
+    r"(?:leeway|allowance|tolerance|margin|buffer|overrun)\b"
+    r"|\b(?:no|without(?:\s+any)?)\s+(?:word[- ]count\s+|upper\s+)?leeway\b"
+    r")"
+)
+_STRICT_MAX_BEFORE = re.compile(
+    r"(?i)(?:"
+    r"\b(?:max(?:imum)?|strict|hard)\s+(?:word\s+)?(?:count|limit|length)\b[^.;!?\n]{0,48}$"
+    r"|\b(?:max(?:imum)?(?:\s+(?:of|is))?|strict(?:ly)?(?:\s+max(?:imum)?)?|"
+    r"must\s+not\s+exceed|should\s+not\s+exceed|cannot\s+exceed|may\s+not\s+exceed|"
+    r"not\s+(?:to\s+)?exceed|no\s+more\s+than|capped\s+at|"
+    r"up\s+to\s+a\s+max(?:imum)?\s+of)\s*(?::\s*)?(?:about\s+|approximately\s+)?$"
+    r")"
+)
+_STRICT_MAX_AFTER = re.compile(
+    r"(?i)^\s*(?:[,;:\-(]|\bis\s+a\b)?\s*"
+    r"(?:(?:strict|hard|absolute)\s+)?max(?:imum)?(?:\s*[,;.)]|\s*$)"
 )
 
 
@@ -93,10 +126,45 @@ def _matches_for(text: str, pattern: re.Pattern[str], role: str) -> list[re.Matc
     return matches
 
 
+def _is_strict_max(text: str, stated_match: re.Match[str], *, allow_global: bool) -> bool:
+    """True when the brief explicitly states a strict maximum / no +10% leeway."""
+    if allow_global and _STRICT_MAX_GLOBAL.search(text):
+        return True
+    start = stated_match.start()
+    end = stated_match.end()
+    line_start = text.rfind("\n", 0, start)
+    sent_left = max(
+        text.rfind(".", max(0, start - 80), start),
+        text.rfind("!", max(0, start - 80), start),
+        text.rfind("?", max(0, start - 80), start),
+    )
+    before_start = max(0, start - 80, sent_left + 1)
+    if line_start >= before_start:
+        prev_line_start = text.rfind("\n", 0, line_start) + 1
+        prev_line = text[prev_line_start:line_start].strip()
+        if not prev_line or _STATED_COUNT.search(prev_line):
+            before_start = line_start + 1
+        else:
+            before_start = max(before_start, prev_line_start)
+    before = text[before_start:start]
+    if _STRICT_MAX_BEFORE.search(before.replace("\n", " ")):
+        return True
+    after_limit = min(len(text), end + 80)
+    after_end = after_limit
+    for sep in ("\n", ".", "!", "?"):
+        idx = text.find(sep, end, after_end)
+        if idx != -1:
+            after_end = idx
+    after = text[end:after_end]
+    return _STRICT_MAX_AFTER.search(after) is not None
+
+
 def _band_from_matches(
     text: str,
     word_matches: list[re.Match[str]],
     stated_matches: list[re.Match[str]],
+    *,
+    allow_global_strict: bool = False,
 ) -> dict[str, Any]:
     """One band. A bare count uses the ten-percent band. A printed range wins."""
     rules: dict[str, Any] = {}
@@ -120,7 +188,10 @@ def _band_from_matches(
         stated = _count_token(stated_matches[0].group(1))
     if low is None and stated is not None and stated > 0:
         low = round(stated * 0.9)
-        high = round(stated * 1.1)
+        if _is_strict_max(text, stated_matches[0], allow_global=allow_global_strict):
+            high = stated
+        else:
+            high = round(stated * 1.1)
     if low is None or high is None:
         return rules
     rules["min"] = low
@@ -144,6 +215,7 @@ def word_band_from_brief_text(text: str) -> dict[str, Any]:
         text,
         _matches_for(text, _WORD_TOKEN, "total"),
         _matches_for(text, _STATED_COUNT, "total"),
+        allow_global_strict=True,
     )
     if not rules:
         return rules

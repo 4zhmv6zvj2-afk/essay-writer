@@ -1,0 +1,441 @@
+"""Regression tests for UK assignment brief, word-count, rubric, and PDF discovery parsing."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from helpers import make_standard_pdf, open_sequence
+
+from essay_writer.brief.assignment_gate import (
+    _question_of,
+    mark_scheme_text,
+    read_assignment,
+)
+from essay_writer.brief.brief_io import brief_path, marking_table_span
+from essay_writer.citations.textutil import (
+    citations_excluded_from_text,
+    word_band_from_brief_text,
+)
+from essay_writer.diagnostics.vnext_health import vnext_essay_health
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.paths import BRIEF_NAMES, SCHEME_NAMES, essay_dir, write_last_saved
+
+
+def _plant_md(module: str, brief: str) -> str:
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(brief, encoding="utf-8")
+    return open_sequence(module)
+
+
+class TestCitationsExcludedFromText:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            (
+                "Word Limit: 2,500 words (+/- 10%, excluding reference list and bibliography; "
+                "in-text citations are included)"
+            ),
+            (
+                "The word count excludes the bibliography and appendices. "
+                "In-text citations are included in the word count."
+            ),
+            "References are excluded; in-text citations are included.",
+            "Word count: 2,000 words, including in-text citations.",
+            "Citations are included in the word count.",
+            "In-text citations count towards the word limit.",
+        ],
+    )
+    def test_uk_included_phrasings_return_false(self, text: str) -> None:
+        assert citations_excluded_from_text(text) is False
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Word limit: 2,500 words (excluding in-text citations and references).",
+            "In-text citations do not count towards the word count.",
+            "In-text citations are excluded from the word limit.",
+            "In-text citations are not included in the word count.",
+            "Word count: 2,000 words, not including in-text citations.",
+        ],
+    )
+    def test_genuine_exclusions_still_return_true(self, text: str) -> None:
+        assert citations_excluded_from_text(text) is True
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            (
+                "The word count excludes the bibliography and appendices. "
+                "Use Harvard in-text citations throughout your essay."
+            ),
+            "References are excluded; format in-text citations using Harvard style.",
+            "Word count: 2,000 words.",
+        ],
+    )
+    def test_clause_boundaries_do_not_bleed_exclusions(self, text: str) -> None:
+        assert citations_excluded_from_text(text) is None
+
+    def test_word_band_and_assignment_propagate_included_flag(self, workspace: Path) -> None:
+        brief = (
+            "Module code: UKC1001\n"
+            "Genre: essay\n"
+            "Question: Critically evaluate municipal flood resilience funding.\n"
+            "Word Limit: 2,500 words (+/- 10%, excluding reference list and bibliography; "
+            "in-text citations are included)\n"
+        )
+        band = word_band_from_brief_text(brief)
+        assert band["exclude_in_text_citations"] is False
+        assert band["min"] == 2250
+        assert band["max"] == 2750
+
+        seq = _plant_md("UKC1001", brief)
+        record = read_assignment(seq)
+        assert record["exclude_in_text_citations"] is False
+        assert record["word_band"]["exclude_in_text_citations"] is False
+
+
+class TestStrictMaximumWordLimits:
+    @pytest.mark.parametrize(
+        ("text", "expected_min", "expected_max"),
+        [
+            ("Maximum word count: 2000 words", 1800, 2000),
+            ("Maximum word limit: 2,500 words.", 2250, 2500),
+            ("Word count: 2,000 words (strict maximum).", 1800, 2000),
+            ("Word limit: 2,000 words. The +10% leeway does NOT apply.", 1800, 2000),
+            ("Word limit: 2,000 words (no +/- 10%).", 1800, 2000),
+            ("Your essay must not exceed 2,000 words.", 1800, 2000),
+            ("## Maximum word count\n2,000 words\n", 1800, 2000),
+            ("Word count: 2,000 words maximum.", 1800, 2000),
+        ],
+    )
+    def test_strict_maximum_caps_upper_bound_at_stated(
+        self, text: str, expected_min: int, expected_max: int
+    ) -> None:
+        band = word_band_from_brief_text(text)
+        assert band["min"] == expected_min
+        assert band["max"] == expected_max
+        assert band["limit"] == expected_max
+        assert band["tolerance"] == 0.0
+
+    @pytest.mark.parametrize(
+        ("text", "expected_min", "expected_max"),
+        [
+            ("Word count: 2,000 words.", 1800, 2200),
+            ("Word count: 2,000 words (+/- 10%).", 1800, 2200),
+            ("The assignment is 1,800 to 2,200 words.", 1800, 2200),
+            ("The assignment is 4,000 words.\nNo more than 12 sources.\n", 3600, 4400),
+            (
+                "Word count: 2,000 words.\nThe abstract is limited to a maximum of 150 words.\n",
+                1800,
+                2200,
+            ),
+            ("Word count: 2,000 words (maximum of 10 references).", 1800, 2200),
+        ],
+    )
+    def test_standard_word_limits_keep_normal_band(
+        self, text: str, expected_min: int, expected_max: int
+    ) -> None:
+        band = word_band_from_brief_text(text)
+        assert band["min"] == expected_min
+        assert band["max"] == expected_max
+
+
+class TestQuestionExtractionAndFaqGuards:
+    @pytest.mark.parametrize(
+        ("brief", "expected"),
+        [
+            (
+                "Genre: essay\n"
+                "Assessment Task: Critically evaluate UK regional transport devolution.\n",
+                "Critically evaluate UK regional transport devolution.",
+            ),
+            (
+                "Genre: essay\n\n"
+                "## Assessment Task\n"
+                "Critically evaluate UK regional transport devolution.\n\n"
+                "## Word Count\n2,500 words.\n",
+                "Critically evaluate UK regional transport devolution.",
+            ),
+            (
+                "Genre: report\n"
+                "Task Description: Assess grid storage bottlenecks in northern regions.\n",
+                "Assess grid storage bottlenecks in northern regions.",
+            ),
+            (
+                "Genre: essay\nPrompt: Explore the limits of inflation targeting.\n",
+                "Explore the limits of inflation targeting.",
+            ),
+            (
+                "Genre: essay\n"
+                "Essay Title: Critically examine municipal housing finance reforms.\n",
+                "Critically examine municipal housing finance reforms.",
+            ),
+            (
+                "Genre: report\nAssessment Title: Urban Freight Decarbonisation Strategy.\n",
+                "Urban Freight Decarbonisation Strategy.",
+            ),
+        ],
+    )
+    def test_uk_question_labels_extract_question(self, brief: str, expected: str) -> None:
+        assert _question_of(brief) == expected
+
+    def test_task_labels_beat_title_labels(self) -> None:
+        brief = (
+            "Assessment Title: Coursework 1 Essay\n"
+            "## Assessment Task\n"
+            "Critically evaluate how carbon border adjustments affect manufacturing trade.\n"
+        )
+        assert (
+            _question_of(brief)
+            == "Critically evaluate how carbon border adjustments affect manufacturing trade."
+        )
+
+    @pytest.mark.parametrize(
+        "prompt",
+        [
+            "Critically evaluate how metropolitan rail investment affects regional productivity.",
+            "Briefly assess the trade-offs between carbon pricing and clean-tech subsidies.",
+            "Critically examine the governance of municipal housing trusts.",
+            "Explore the role of independent fiscal councils in sovereign debt stability.",
+        ],
+    )
+    def test_leading_adverbs_and_verbs_open_task_cues(self, prompt: str) -> None:
+        brief = f"Genre: essay\nWord count: 2,500 words.\n\n{prompt}\n"
+        assert _question_of(brief) == prompt
+
+    def test_faq_and_rubric_bullets_do_not_hijack_question(self) -> None:
+        faq_before_task = (
+            "Genre: essay\n\n"
+            "Frequently Asked Questions\n"
+            "What if my module has more than one piece of assessment?\n"
+            "Each component is submitted through its own portal.\n\n"
+            "Assessment Task: Critically evaluate how green bonds finance urban infrastructure.\n"
+        )
+        assert (
+            _question_of(faq_before_task)
+            == "Critically evaluate how green bonds finance urban infrastructure."
+        )
+
+        faq_before_unlabelled_prompt = (
+            "Genre: essay\n\n"
+            "## Frequently Asked Questions\n"
+            "What if my module has more than one piece of assessment?\n"
+            "Check the assessment schedule in the module handbook.\n\n"
+            "## Overview\n"
+            "Critically evaluate how urban transit pricing affects commuter equity.\n"
+        )
+        assert (
+            _question_of(faq_before_unlabelled_prompt)
+            == "Critically evaluate how urban transit pricing affects commuter equity."
+        )
+
+        faq_only = (
+            "Genre: essay\n\n"
+            "What if my module has more than one piece of assessment?\n"
+            "Submit each component separately via Moodle.\n"
+        )
+        assert _question_of(faq_only) is None
+
+        unbanded_criteria_before_prompt = (
+            "Genre: essay\n\n"
+            "## Marking Criteria\n"
+            "- Evaluate the strength of your argument and critical synthesis.\n"
+            "- Does the submission cite peer-reviewed literature accurately?\n\n"
+            "## Brief\n"
+            "Critically evaluate coastal flood insurance markets.\n"
+        )
+        assert (
+            _question_of(unbanded_criteria_before_prompt)
+            == "Critically evaluate coastal flood insurance markets."
+        )
+
+        unbanded_criteria_only = (
+            "Genre: essay\n\n"
+            "## Assessment Criteria\n"
+            "- Discuss key concepts clearly.\n"
+            "- Does the essay maintain a coherent structure?\n"
+        )
+        assert _question_of(unbanded_criteria_only) is None
+
+        plain_criteria_with_blank_before_bullets = (
+            "Genre: essay\n\n"
+            "Marking Criteria\n\n"
+            "- Evaluate the depth of literature synthesis.\n"
+            "- Discuss the methodology clearly.\n\n"
+            "Critically evaluate how green roofs reduce urban heat islands.\n"
+        )
+        assert (
+            _question_of(plain_criteria_with_blank_before_bullets)
+            == "Critically evaluate how green roofs reduce urban heat islands."
+        )
+
+
+class TestUkNotchedMarkingCriteria:
+    def test_keele_notched_criteria_heading_and_bands_extract_cleanly(
+        self, workspace: Path
+    ) -> None:
+        brief = (
+            "Module code: KEE3001\n"
+            "Genre: essay\n"
+            "Assessment Task: Critically evaluate devolution in UK transport policy.\n"
+            "Word Limit: 2,500 words (+/- 10%, excluding reference list and bibliography; "
+            "in-text citations are included)\n\n"
+            "Keele University \u2013 Generic Assessment Criteria (Levels 3, 4, 5, and 6)\n\n"
+            "Classification   Upper 95   Middle 85   Lower 80\n"
+            "First            Outstanding original analysis across all learning outcomes.\n"
+            "2:1              Upper 68   Middle 65   Lower 62   Strong critical engagement.\n"
+            "2:2              Upper 58   Middle 55   Lower 52   Sound understanding.\n"
+            "Pass             Upper 48   Middle 45   Lower 42   Meets threshold criteria.\n"
+            "Fail             35   25   15   0   Does not meet learning outcomes.\n"
+        )
+        span = marking_table_span(brief)
+        assert "Keele University" in span
+        assert "Upper 95" in span
+
+        seq = _plant_md("KEE3001", brief)
+        record = read_assignment(seq)
+        assert record["mark_scheme"] is True
+        assert record["highest_band"] == "Upper 95"
+        assert record["question"] == "Critically evaluate devolution in UK transport policy."
+        assert "Upper 95" in mark_scheme_text(seq)
+
+    def test_uk_classification_table_without_numeric_ranges_extracts_scheme(
+        self, workspace: Path
+    ) -> None:
+        brief = (
+            "Module code: UKM2001\n"
+            "Genre: essay\n"
+            "Assessment Task: Critically assess urban air quality regulations.\n\n"
+            "University of Example - Assessment Criteria\n"
+            "| Criterion | First | 2:1 | 2:2 | Pass | Fail |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| Analysis | Original critique | Strong critique | Sound | Basic | Weak |\n"
+        )
+        seq = _plant_md("UKM2001", brief)
+        record = read_assignment(seq)
+        assert record["mark_scheme"] is True
+        assert record["highest_band"] == "First"
+
+    def test_prose_mentioning_first_or_pass_is_not_a_mark_scheme(self, workspace: Path) -> None:
+        brief = (
+            "Module code: UKM2002\n"
+            "Genre: essay\n"
+            "Assessment Task: Critically assess urban air quality regulations.\n\n"
+            "Assessment Criteria\n"
+            "Students must first check their draft and pass the ethics review or they may fail.\n"
+        )
+        assert marking_table_span(brief) == ""
+        seq = _plant_md("UKM2002", brief)
+        record = read_assignment(seq)
+        assert record["mark_scheme"] is False
+        assert record["highest_band"] is None
+
+
+class TestPdfBriefAndMarkSchemeDiscovery:
+    def test_brief_pdf_and_scheme_pdfs_registered_in_paths(self) -> None:
+        assert "brief.pdf" in BRIEF_NAMES
+        assert "mark-scheme.pdf" in SCHEME_NAMES
+        assert "marking-scheme.pdf" in SCHEME_NAMES
+        assert "rubric.pdf" in SCHEME_NAMES
+
+    def test_synthetic_brief_pdf_end_to_end_discovery_and_health(self, workspace: Path) -> None:
+        module = "PDF1001"
+        folder = essay_dir(module)
+        folder.mkdir(parents=True, exist_ok=True)
+        pdf_bytes = make_standard_pdf(
+            [
+                [
+                    "Module code: PDF1001",
+                    "Genre: essay",
+                    "Maximum word count: 2000 words",
+                    "References are excluded; in-text citations are included.",
+                    "Assessment Task: Critically evaluate municipal rail electrification.",
+                ],
+                [
+                    "Keele University - Generic Assessment Criteria (Levels 3, 4, 5, and 6)",
+                    "First   Upper 95   Middle 85   Lower 80",
+                    "2:1     Upper 68   Middle 65   Lower 62",
+                    "2:2     Upper 58   Middle 55   Lower 52",
+                    "Pass    Upper 48   Middle 45   Lower 42",
+                    "Fail    35   25   15   0",
+                ],
+            ]
+        )
+        (folder / "brief.pdf").write_bytes(pdf_bytes)
+        seq = open_sequence(module)
+        write_last_saved(module, 1)
+
+        found_brief = brief_path(seq)
+        assert found_brief is not None
+        assert found_brief.name == "brief.pdf"
+
+        record = read_assignment(seq)
+        assert record["brief"] is True
+        assert record["format"] == "essay"
+        assert record["question"] == "Critically evaluate municipal rail electrification."
+        assert record["exclude_in_text_citations"] is False
+        assert record["word_band"]["min"] == 1800
+        assert record["word_band"]["max"] == 2000
+        assert record["word_band"]["limit"] == 2000
+        assert record["mark_scheme"] is True
+        assert record["highest_band"] == "Upper 95"
+
+        health = vnext_essay_health()
+        pack = next(
+            row for row in health["packs"] if str(row.get("essay_id", "")).startswith(module)
+        )
+        assert pack["brief"] is True
+
+        listed = essay_originals(seq, action="list")
+        assert listed["ok"] is True
+        brief_items = listed["brief"]
+        assert isinstance(brief_items, list)
+        assert any(item["name"] == "brief.pdf" for item in brief_items)
+
+        opened = essay_originals(seq, action="read", kind="brief", name="brief.pdf")
+        assert opened["ok"] is True
+        assert "Critically evaluate municipal rail electrification." in str(opened["text"])
+
+        refused = essay_originals(seq, action="read", kind="brief", name="other.pdf")
+        assert refused["ok"] is False
+        assert refused["refused"] == "files"
+        assert "brief.pdf" in str(refused["reason"])
+
+    @pytest.mark.parametrize(
+        ("module", "scheme_filename"),
+        [
+            ("PDF2001", "mark-scheme.pdf"),
+            ("PDF2002", "marking-scheme.pdf"),
+            ("PDF2003", "rubric.pdf"),
+        ],
+    )
+    def test_separate_pdf_mark_scheme_discovery(
+        self, workspace: Path, module: str, scheme_filename: str
+    ) -> None:
+        folder = essay_dir(module)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "brief.md").write_text(
+            f"Module code: {module}\n"
+            "Genre: essay\n"
+            "Question: Critically evaluate municipal rail electrification.\n",
+            encoding="utf-8",
+        )
+        scheme_pdf = make_standard_pdf(
+            [
+                [
+                    "Keele University - Generic Assessment Criteria (Levels 3, 4, 5, and 6)",
+                    "First   Upper 95   Middle 85   Lower 80",
+                    "2:1     Upper 68   Middle 65   Lower 62",
+                    "Pass    Upper 48   Middle 45   Lower 42",
+                    "Fail    35   25   15   0",
+                ]
+            ]
+        )
+        (folder / scheme_filename).write_bytes(scheme_pdf)
+        seq = open_sequence(module)
+
+        record = read_assignment(seq)
+        assert record["mark_scheme"] is True
+        assert record["highest_band"] == "Upper 95"
