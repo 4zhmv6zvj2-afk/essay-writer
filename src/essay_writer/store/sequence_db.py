@@ -732,6 +732,73 @@ class SequenceStore:
             self._refuse_readonly_target()
             replace_bytes(self._db_path, raw)
 
+    def _sync_latest_manuscript_binding(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        contract_sha256: str | None = None,
+        evidence_sha256: str | None = None,
+        now: str,
+    ) -> ManuscriptIR | None:
+        """Persist a new manuscript revision when contract or evidence digest changes after drafting."""
+        row = conn.execute(
+            """
+            SELECT payload_json FROM manuscript_revisions
+            ORDER BY revision DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        latest = ManuscriptIR.from_dict(json.loads(row[0]))
+        new_contract_sha = (
+            contract_sha256 if contract_sha256 is not None else latest.contract_sha256
+        )
+        new_evidence_sha = (
+            evidence_sha256 if evidence_sha256 is not None else latest.evidence_sha256
+        )
+        if (
+            new_contract_sha == latest.contract_sha256
+            and new_evidence_sha == latest.evidence_sha256
+        ):
+            return None
+        updated = ManuscriptIR(
+            sequence_id=latest.sequence_id,
+            revision=latest.revision + 1,
+            contract_sha256=new_contract_sha,
+            evidence_sha256=new_evidence_sha,
+            title=latest.title,
+            sections=latest.sections,
+            rejected_source_ids=latest.rejected_source_ids,
+            seed_notes=latest.seed_notes,
+            student_revision_log=latest.student_revision_log,
+        )
+        conn.execute(
+            """
+            INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (updated.revision, updated.ir_sha256, updated.canonical_json(), now),
+        )
+        conn.execute(
+            "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
+            (updated.ir_sha256,),
+        )
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND value != ?",
+            (_DRAFT_APPROVED_META_KEY, updated.ir_sha256),
+        )
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND value != ?",
+            (_COMPILED_IR_META_KEY, updated.ir_sha256),
+        )
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND NOT EXISTS "
+            "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
+            (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, updated.ir_sha256),
+        )
+        return updated
+
     # --- AssignmentContract ---
 
     def save_contract(
@@ -759,6 +826,7 @@ class SequenceStore:
             conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFT_APPROVED_META_KEY,))
             conn.execute("DELETE FROM meta WHERE key = ?", (_WORD_COUNT_ACK_META_KEY,))
             conn.execute("DELETE FROM pending_tx WHERE action = 'approve_draft'")
+            self._sync_latest_manuscript_binding(conn, contract_sha256=digest, now=now)
             self._insert_provenance(
                 conn,
                 event_type="contract_saved",
@@ -843,6 +911,7 @@ class SequenceStore:
             )
             conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFT_APPROVED_META_KEY,))
             conn.execute("DELETE FROM pending_tx WHERE action = 'approve_draft'")
+            self._sync_latest_manuscript_binding(conn, evidence_sha256=digest, now=now)
             self._insert_provenance(
                 conn,
                 event_type="evidence_saved",

@@ -253,10 +253,61 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "stage_preview": {"type": "boolean"},
                 "candidate_papers": {"type": "array"},
                 "evidence": {"type": "object"},
-                "records": {"type": "array"},
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "source_id": {"type": "string"},
+                            "title": {"type": "string"},
+                            "authors": {"type": "array", "items": {"type": "string"}},
+                            "year": {"type": ["string", "integer"]},
+                            "locator": {"type": "string"},
+                            "quotes": {"type": "array", "items": {"type": "string"}},
+                            "key_findings": {"type": "array", "items": {"type": "string"}},
+                            "doi": {"type": ["string", "null"]},
+                            "journal": {"type": ["string", "null"]},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
                 "claim_graph": {"type": "object"},
                 "thesis_or_purpose": {"type": "string"},
-                "nodes": {"type": "array"},
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "claim_id": {"type": "string"},
+                            "section_id": {"type": "string"},
+                            "claim_text": {"type": "string"},
+                            "rhetorical_move": {
+                                "type": "string",
+                                "enum": [
+                                    "argument",
+                                    "case_analysis",
+                                    "counter_evidence",
+                                    "method_critique",
+                                    "synthesis",
+                                ],
+                            },
+                            "evidence_refs": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "source_id": {"type": "string"},
+                                        "page": {"type": ["string", "null"]},
+                                        "quote_or_fact": {"type": "string"},
+                                    },
+                                    "additionalProperties": True,
+                                },
+                            },
+                            "student_note": {"type": ["string", "null"]},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
                 "previewFingerprint": {"type": "string"},
             },
             "required": ["action", "essay_id"],

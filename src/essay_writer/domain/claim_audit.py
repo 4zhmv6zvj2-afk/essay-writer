@@ -528,6 +528,8 @@ def find_unanchored_citations(
                 rec = evidence.get(anchor.source_id) if evidence is not None else None
                 short_cite = short_citation_for_record(rec, anchor.source_id)
                 avail_pages = list(rec.printed_pages) if rec is not None else []
+                if rec is not None and not avail_pages:
+                    continue
                 sample_page = avail_pages[0] if avail_pages else "1"
                 page_hint = (
                     f"from pp. {', '.join(avail_pages[:4])} (for example [@{anchor.source_id}, p. {sample_page}])"
