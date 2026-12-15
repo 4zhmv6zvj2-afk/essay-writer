@@ -13,7 +13,11 @@ from essay_writer.domain.claim_audit import (
     format_claim_support_notes_payload,
     format_two_line_verification_note,
 )
-from essay_writer.engine.compiler import compile_deliverables
+from essay_writer.engine.compiler import (
+    CompileError,
+    compile_deliverables,
+    generate_version_track_changes,
+)
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.engine.gates import run_unified_gates
@@ -33,6 +37,7 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.workspace.paths import workspace_root
 
 
 def handle_compile(
@@ -304,11 +309,20 @@ def handle_compile(
             word_count_acknowledged=None,
         )
         declaration = getattr(result, "ai_use_declaration", None)
+        track_changes_path = getattr(result, "track_changes_path", None)
+        track_changes_sha256 = getattr(result, "track_changes_sha256", None)
         copied_docs: list[dict[str, Any]] = []
         if coerce_bool(args.get("copy_to_documents"), default=False):
             mac_dir_raw = optional_str(args, "documents_dir")
             mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
-            for deliverable in (result.docx_path, result.findings_path, result.comments_path):
+            deliverables_to_copy: list[Path] = [
+                result.docx_path,
+                result.findings_path,
+                result.comments_path,
+            ]
+            if isinstance(track_changes_path, Path):
+                deliverables_to_copy.append(track_changes_path)
+            for deliverable in deliverables_to_copy:
                 copied_docs.append(
                     copy_deliverable_to_mac(
                         deliverable,
@@ -327,6 +341,10 @@ def handle_compile(
                     phase=compute_phase(store).value,
                     data={
                         "deliverables": result.to_dict(),
+                        "track_changes_path": (
+                            str(track_changes_path) if track_changes_path is not None else None
+                        ),
+                        "track_changes_sha256": track_changes_sha256,
                         "ai_use_declaration": declaration,
                         "copied_to_documents": copied_docs,
                         "version_archived": store.is_version_archived(),
@@ -338,6 +356,11 @@ def handle_compile(
             f"{result.docx_path.name}, {result.findings_path.name}, "
             f"{result.comments_path.name}, and {result.provenance_path.name}."
         )
+        if isinstance(track_changes_path, Path):
+            summary += (
+                f" Also generated a separate Word Track Changes comparison ({track_changes_path.name}) "
+                f"while keeping {result.docx_path.name} clean for submission."
+            )
         if copied_docs:
             summary += " Also copied the Word deliverables to your Documents folder."
         if isinstance(declaration, Mapping):
@@ -356,10 +379,77 @@ def handle_compile(
             phase=compute_phase(store).value,
             data={
                 "deliverables": result.to_dict(),
+                "track_changes_path": (
+                    str(track_changes_path) if track_changes_path is not None else None
+                ),
+                "track_changes_sha256": track_changes_sha256,
                 "ai_use_declaration": declaration,
                 "copied_to_documents": copied_docs,
                 "version_archived": store.is_version_archived(),
             },
+        )
+
+    if action == "track_changes":
+        output_dir_raw = optional_str(args, "output_dir")
+        output_dir = Path(output_dir_raw) if output_dir_raw is not None else None
+        copy_to_docs = coerce_bool(args.get("copy_to_documents"), default=False)
+        mac_dir_raw = optional_str(args, "documents_dir")
+        mac_dir = Path(mac_dir_raw) if mac_dir_raw is not None else None
+        try:
+            comparison = generate_version_track_changes(
+                workspace_root(),
+                seq_id,
+                args.get("from_version"),  # type: ignore[arg-type]
+                args.get("to_version"),  # type: ignore[arg-type]
+                output_dir=output_dir,
+                copy_to_documents=copy_to_docs,
+                documents_dir=mac_dir,
+            )
+        except CompileError as exc:
+            return make_result(
+                tool="essay_compile",
+                action=action,
+                ok=False,
+                error_code=exc.code,
+                summary=exc.message,
+                next_step="Choose two different saved versions from the available list and try again.",
+                essay_id=seq_id,
+                data=exc.details,
+            )
+
+        copied_docs = list(comparison.get("copied_to_documents") or [])
+        if copied_docs and any(item.get("ok") is not True for item in copied_docs):
+            return make_result(
+                tool="essay_compile",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary="Could not copy the Track Changes comparison file to that Documents folder.",
+                essay_id=seq_id,
+                data=comparison,
+            )
+
+        filename = comparison["filename"]
+        from_v = comparison["from_version"]
+        to_v = comparison["to_version"]
+        ins_count = comparison["insertions"]
+        del_count = comparison["deletions"]
+        mod = comparison["module"]
+        summary = (
+            f"Created Word Track Changes comparison {filename} "
+            f"(Version {from_v} -> Version {to_v}: {ins_count} word insertion(s), "
+            f"{del_count} word deletion(s)). Open it in Microsoft Word with All Markup enabled "
+            f"to review revisions; submit your clean {mod}-final.docx file."
+        )
+        if copied_docs:
+            summary += " Also copied the comparison file to your Documents folder."
+        return make_result(
+            tool="essay_compile",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            data=comparison,
         )
 
     return make_result(
@@ -367,6 +457,6 @@ def handle_compile(
         action=action,
         ok=False,
         error_code="unknown-action",
-        summary="Choose a compile action: preview, approve_draft, or compile.",
+        summary="Choose a compile action: preview, approve_draft, compile, or track_changes.",
         essay_id=seq_id,
     )

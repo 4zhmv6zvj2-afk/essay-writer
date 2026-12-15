@@ -403,14 +403,20 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         name="essay_compile",
         title="Essay Compile",
         description=(
-            "Preview compile readiness or deterministically compile a reviewer-sealed draft into "
-            "final Word deliverables, findings report, revision notes, and provenance record."
+            "Preview compile readiness, deterministically compile a reviewer-sealed draft into "
+            "final Word deliverables (plus automatic Track Changes on Version 2+), or generate "
+            "an on-demand read-only Word Track Changes comparison between any two saved versions."
         ),
         input_schema={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["preview", "approve_draft", "compile"]},
+                "action": {
+                    "type": "string",
+                    "enum": ["preview", "approve_draft", "compile", "track_changes"],
+                },
                 "essay_id": {"type": "string"},
+                "from_version": {"type": ["integer", "string"]},
+                "to_version": {"type": ["integer", "string"]},
                 "output_dir": {"type": "string"},
                 "word_count_acknowledged": {"type": "boolean"},
                 "copy_to_documents": {"type": "boolean"},
