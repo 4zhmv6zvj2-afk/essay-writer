@@ -10,6 +10,7 @@ from camp_cite.model import (
     BibliographyLayout,
     CitationCluster,
     DocumentCitationPlan,
+    ParseCandidate,
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
@@ -53,6 +54,12 @@ from camp_cite.styles.harvard_ctr._format import (
     needs_accessed_date,
     split_chapter_container,
     volume_label,
+)
+from camp_cite.styles.harvard_ctr._parse import (
+    parse_citations as _parse_harvard_citations,
+)
+from camp_cite.styles.harvard_ctr._parse import (
+    parse_references as _parse_harvard_references,
 )
 from camp_cite.styles.harvard_ctr._runs import (
     mark_span,
@@ -202,7 +209,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 space_after_pt=6.0,
             ),
             capabilities=StyleCapabilities(
-                supports_parse=False,
+                supports_parse=True,
                 supports_check=False,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
@@ -463,3 +470,9 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
+        return _parse_harvard_citations(text)
+
+    def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
+        return _parse_harvard_references(text)

@@ -179,6 +179,20 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "    ),\n"
         "    style_id='apa7',\n"
         ")\n"
+        "conv_h2a = camp_cite.convert(\n"
+        "    camp_cite.TextDraftInput(\n"
+        "        body='Evidence shows progress (Smith and Jones, 2023).',\n"
+        "        references=\"Smith, A. and Jones, B. (2023) 'Urban policy', Transport Policy, 12(3), pp. 14-28. Available at: doi:10.1000/alpha.\",\n"
+        "    ),\n"
+        "    target_style='apa7',\n"
+        ")\n"
+        "conv_a2h = camp_cite.convert(\n"
+        "    camp_cite.TextDraftInput(\n"
+        "        body='Evidence shows progress (Smith & Jones, 2023).',\n"
+        "        references='Smith, A., & Jones, B. (2023). Urban policy. Transport Policy, 12(3), 14\\u201328. https://doi.org/10.1000/alpha',\n"
+        "    ),\n"
+        "    target_style='harvard_ctr',\n"
+        ")\n"
         "assert 'essay_writer' not in sys.modules\n"
         "assert 'docx' not in sys.modules\n"
         "assert 'lxml' not in sys.modules\n"
@@ -196,6 +210,10 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "    'gen_a_name': gen_a.style_display_name,\n"
         "    'chk_h_verdict': chk_h.verdict,\n"
         "    'chk_a_verdict': chk_a.verdict,\n"
+        "    'conv_h2a_verdict': conv_h2a.verdict,\n"
+        "    'conv_h2a_text': conv_h2a.converted_text,\n"
+        "    'conv_a2h_verdict': conv_a2h.verdict,\n"
+        "    'conv_a2h_text': conv_a2h.converted_text,\n"
         "}))\n"
     )
 
@@ -241,3 +259,9 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     assert payload["gen_a_name"] == "APA 7th Edition"
     assert payload["chk_h_verdict"] == "ready"
     assert payload["chk_a_verdict"] == "ready"
+    assert payload["conv_h2a_verdict"] == "ready"
+    assert "(Smith & Jones, 2023)" in payload["conv_h2a_text"]
+    assert "https://doi.org/10.1000/alpha" in payload["conv_h2a_text"]
+    assert payload["conv_a2h_verdict"] == "ready"
+    assert "(Smith and Jones, 2023)" in payload["conv_a2h_text"]
+    assert "Available at: doi:10.1000/alpha." in payload["conv_a2h_text"]

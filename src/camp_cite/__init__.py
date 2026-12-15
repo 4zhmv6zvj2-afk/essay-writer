@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from camp_cite.casing import format_title, to_sentence_case, to_title_case
 from camp_cite.docx_io import (
+    DocxConvertedReference,
     DocxDocumentSnapshot,
     DocxFieldMismatch,
     DocxParagraph,
     DocxRefusalError,
+    DocxSpanReplacement,
+    convert_docx_copy,
     read_docx,
     write_references_docx,
 )
@@ -16,6 +19,7 @@ from camp_cite.engine import (
     GenerateResult,
     TextDraftInput,
     check,
+    convert,
     generate,
 )
 from camp_cite.identifiers import (
@@ -67,10 +71,12 @@ __all__ = [
     "Contributor",
     "ConvertReport",
     "DocumentCitationPlan",
+    "DocxConvertedReference",
     "DocxDocumentSnapshot",
     "DocxFieldMismatch",
     "DocxParagraph",
     "DocxRefusalError",
+    "DocxSpanReplacement",
     "FieldProvenance",
     "GenerateResult",
     "GeneratedSourceOutput",
@@ -93,6 +99,8 @@ __all__ = [
     "canonical_doi",
     "canonical_url",
     "check",
+    "convert",
+    "convert_docx_copy",
     "format_locator",
     "format_title",
     "generate",

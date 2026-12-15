@@ -11,6 +11,7 @@ from camp_cite.model import (
     CitationCluster,
     CitationItem,
     DocumentCitationPlan,
+    ParseCandidate,
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
@@ -43,6 +44,12 @@ from camp_cite.styles.apa7._format import (
     merge_runs,
     normalize_source_type,
     title_sort_key,
+)
+from camp_cite.styles.apa7._parse import (
+    parse_citations as _parse_apa7_citations,
+)
+from camp_cite.styles.apa7._parse import (
+    parse_references as _parse_apa7_references,
 )
 from camp_cite.styles.apa7._style import load_style
 from camp_cite.styles.base import BaseStylePlugin
@@ -240,7 +247,7 @@ class Apa7Plugin(BaseStylePlugin):
                 space_after_pt=float(layout.get("space_after_pt", 0.0)),
             ),
             capabilities=StyleCapabilities(
-                supports_parse=False,
+                supports_parse=True,
                 supports_check=False,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
@@ -631,6 +638,12 @@ class Apa7Plugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
+        return _parse_apa7_citations(text)
+
+    def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
+        return _parse_apa7_references(text)
 
 
 def _append_item_core(
