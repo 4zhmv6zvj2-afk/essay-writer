@@ -97,7 +97,37 @@ _STRICT_DOI = re.compile(r"^10\.\d{4,9}/[^\s?#\\]+$")
 _SAFE_DOI = re.compile(r"^10\.\d{1,9}/[^\s?#\\]+$")
 _YEAR_TAIL = r"\d{4}[a-z]?"
 _AUTHOR_PAREN_QUALIFIER = r"(?:\(\s*eds?\.?\s*\)|\(\s*(?-i:[A-Z][A-Z0-9&.\-]{1,15})\s*\))"
-_TRAILING_ED_PAREN = re.compile(r"(?:\s*\(\s*eds?\.?\s*\))+\s*$", re.IGNORECASE)
+_TRAILING_ED_PAREN = re.compile(r"\(\s*+eds?\.?\s*+\)$", re.IGNORECASE)
+
+
+def split_trailing_editor_paren(value: str) -> tuple[str, str]:
+    """Split trailing ``(ed.)`` / ``(eds)`` / ``(eds.)`` qualifiers off an author string.
+
+    Returns ``(head, suffix)`` where ``suffix`` preserves the matched qualifier(s)
+    prefixed by a single space (empty when none are present). Fast-guards on ``')'``
+    so inputs without a closing parenthesis run in O(1).
+    """
+    stripped = value.strip()
+    if not stripped.endswith(")"):
+        return (stripped, "")
+    tail_parts: list[str] = []
+    cur = stripped
+    while cur.endswith(")"):
+        match = _TRAILING_ED_PAREN.search(cur)
+        if match is None:
+            break
+        tail_parts.append(match.group(0))
+        cur = cur[: match.start()].rstrip()
+    if not tail_parts:
+        return (stripped, "")
+    tail_parts.reverse()
+    return (cur, " " + " ".join(tail_parts))
+
+
+def strip_trailing_editor_paren(value: str) -> str:
+    """Strip trailing ``(ed.)`` / ``(eds)`` / ``(eds.)`` qualifiers from an author string."""
+    head, _suffix = split_trailing_editor_paren(value)
+    return head
 
 
 def text(value: object) -> str:
@@ -189,7 +219,10 @@ _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
 _SURNAME_WORD = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
 _ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
 GENERATIONAL_SUFFIXES = _ROMAN_SUFFIXES | frozenset({"Jr", "Jr.", "Sr", "Sr."})
-ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\.?\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
+ET_AL_TAIL = re.compile(
+    r"(?:,\s*+|(?<!\s)\s++)(?:et\.?\s++al\.?|and\s++others)\s*+$",
+    re.IGNORECASE,
+)
 AUTHOR_PARTICLES = frozenset(
     {
         "af",
@@ -1182,7 +1215,7 @@ def stored_for_part(
     return None
 
 
-_JOINED_NAMES = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
+_JOINED_NAMES = re.compile(r"(?<!\s)\s++(?:and|&)\s++", re.IGNORECASE)
 
 
 def _clean(value: object) -> str:
@@ -1708,6 +1741,8 @@ def split_natural_person_parts(value: str) -> tuple[str, str, str] | None:
         return None
     if any(ch.isdigit() or ch in "()[]" for word in family_words for ch in word):
         return None
+    if family_words[-1].endswith("."):
+        return None
     if all(_is_initial(word) for word in family_words) or is_generational_suffix(family_words[-1]):
         return None
     return " ".join(family_words), " ".join(given_words), suffix
@@ -1851,10 +1886,7 @@ def _parse_comma_chunk(chunk: str) -> list[dict[str, str]]:
 
 
 def _from_display(value: str) -> list[dict[str, Any]]:
-    raw = value.strip()
-    if not raw:
-        return []
-    raw = _TRAILING_ED_PAREN.sub("", raw).strip()
+    raw = strip_trailing_editor_paren(value)
     if not raw:
         return []
     has_et_al = ET_AL_TAIL.search(raw) is not None

@@ -16,12 +16,16 @@ from essay_writer.citations.harvard._authors import (
     structured_author_text,
 )
 from essay_writer.citations.writer_markers import marker_ids
-from essay_writer.research.sources import canonical_doi
+from essay_writer.research.sources import canonical_doi, split_trailing_editor_paren
 
-ROMAN_PAGE_PATTERN = (
-    r"(?:(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
-    r"|(?=[IVXLCDM])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))"
+_ROMAN_LOWER = (
+    r"(?:m{1,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:cm|cd|dc{0,3}|c{1,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:xc|xl|lx{0,3}|x{1,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:ix|iv|vi{0,3}|i{1,3}))"
 )
+_ROMAN_UPPER = _ROMAN_LOWER.upper()
+ROMAN_PAGE_PATTERN = rf"(?:{_ROMAN_LOWER}|{_ROMAN_UPPER})"
 _PAGE_RANGE = re.compile(
     rf"^(?:[A-Za-z]?\d+\s*[-–—]\s*[A-Za-z]?\d+|{ROMAN_PAGE_PATTERN}\s*[-–—]\s*{ROMAN_PAGE_PATTERN})$"
 )
@@ -31,11 +35,13 @@ _ORDINAL_EDITION = re.compile(
     re.IGNORECASE,
 )
 _NUMERIC_EDITION = re.compile(
-    r"^(\d+)(?:\s*(?:edn\.?|ed\.?|edition))?$",
+    r"^(\d{1,4})(?:\s*(?:edn\.?|ed\.?|edition))?$",
     re.IGNORECASE,
 )
-_CHAPTER_CONTAINER = re.compile(r"^(in\s+[^()]+\(\s*eds?\.?\s*\)\s+)(.+)$", re.IGNORECASE)
-_TRAILING_ED_LABEL = re.compile(r"\(\s*eds?\.?\s*\)\s*$", re.IGNORECASE)
+_CHAPTER_CONTAINER = re.compile(
+    r"^(in\s++[^\s()][^()]*+\(\s*+eds?\.?\s*+\)\s++)(.+)$",
+    re.IGNORECASE,
+)
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _ET_AL_RUN = re.compile(r"\bet\s+al\.")
 _JOURNAL_TYPES = frozenset({"article-journal", "journal-article", "journal"})
@@ -334,12 +340,10 @@ def _editor_prefix(source: Mapping[str, Any], style: Mapping[str, Any] | None) -
         text = re.sub(r"^in\s+", "", raw.strip(), flags=re.IGNORECASE).strip()
         if not text:
             return ""
-        ed_match = _TRAILING_ED_LABEL.search(text)
-        if ed_match is not None:
-            ed_label = ed_match.group(0).strip()
-            core = text[: ed_match.start()].strip()
+        core, ed_suffix = split_trailing_editor_paren(text)
+        if ed_suffix:
             formatted, _count = format_natural_initials_list(core, style)
-            return f"in {formatted or core} {ed_label} "
+            return f"in {formatted or core}{ed_suffix} "
         formatted, count = format_natural_initials_list(text, style)
         if not formatted:
             return ""

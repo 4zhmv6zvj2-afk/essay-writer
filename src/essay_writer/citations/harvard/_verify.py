@@ -34,11 +34,12 @@ from essay_writer.research.sources import TOKEN_MIN, author_year_present, canoni
 from essay_writer.runtime_data import handbook_text as packaged_handbook_text
 
 _ARABIC_PAGE_ITEM = r"(?:[A-Za-z]\d+\s*[-–—]\s*[A-Za-z]?\d+|\d+(?:\s*[-–—]\s*[A-Za-z]?\d+)?)"
-_ROMAN_PAGE_ITEM = rf"(?:{ROMAN_PAGE_PATTERN}(?:\s*[-–—]\s*{ROMAN_PAGE_PATTERN})?\b)"
+_ROMAN_PAGE_ITEM = rf"(?:{ROMAN_PAGE_PATTERN}(?:\s*[-–—]\s*{ROMAN_PAGE_PATTERN})*(?![\w\-–—]))"
 _PP = re.compile(
     rf"\b(p{{1,2}})\.(?:"
-    rf"\s*({_ARABIC_PAGE_ITEM}(?:\s*,\s*{_ARABIC_PAGE_ITEM})*)"
-    rf"|\s+({_ROMAN_PAGE_ITEM}(?:\s*,\s*{_ROMAN_PAGE_ITEM})*))"
+    rf"\s*+({_ARABIC_PAGE_ITEM}(?:\s*,\s*{_ARABIC_PAGE_ITEM})*)"
+    rf"|\s++({_ROMAN_PAGE_ITEM}(?:\s*,\s*{_ROMAN_PAGE_ITEM})*)"
+    rf"|(?!m\.)({_ROMAN_PAGE_ITEM}(?:\s*,\s*{_ROMAN_PAGE_ITEM})*))"
 )
 _DOI = re.compile(r"(?:\bdoi:\s*|https?://(?:dx\.)?doi\.org/)(\S+)", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
@@ -100,6 +101,10 @@ def _dois_in(text: str) -> list[str]:
 
 def _norm_span(value: str) -> str:
     return re.sub(r"\s+", "", value).replace("–", "-").replace("—", "-")
+
+
+def _pp_span(match: re.Match[str]) -> str:
+    return _norm_span(match.group(2) or match.group(3) or match.group(4) or "")
 
 
 def _norm_url(value: str) -> str:
@@ -242,6 +247,10 @@ def _web_locator_misses(
     vol = volume_label(source.get("volume"))
     iss = issue_label(source.get("issue"))
     art = article_label(source.get("article_number"))
+    if not art:
+        raw_pg = page_label(source.get("pages"))
+        if raw_pg and page_value_kind(raw_pg) == "article":
+            art = raw_pg
     web = needs_accessed_date(
         source,
         container=container or None,
@@ -357,7 +366,7 @@ def _source_misses(
                         )
                     )
     page_hits = list(_PP.finditer(text))
-    printed_pages = [_norm_span(match.group(2) or match.group(3) or "") for match in page_hits]
+    printed_pages = [_pp_span(match) for match in page_hits]
     raw_stored_pages = page_label(source.get("pages")) or ""
     stored_pages = raw_stored_pages
     if stored_pages and page_value_kind(stored_pages) == "article":
@@ -381,11 +390,7 @@ def _source_misses(
                     detail=f"Reference for {label} prints pp. {extra}, which is not a gathered page.",
                 )
             )
-        shown_labels = [
-            match.group(1) + "."
-            for match in page_hits
-            if _norm_span(match.group(2) or match.group(3) or "") == pages
-        ]
+        shown_labels = [match.group(1) + "." for match in page_hits if _pp_span(match) == pages]
         if expected not in shown_labels:
             shown = ", ".join(shown_labels) if shown_labels else "none"
             misses.append(

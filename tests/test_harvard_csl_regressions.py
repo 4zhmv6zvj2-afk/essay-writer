@@ -889,3 +889,142 @@ def test_negative_verification_and_redos_safety() -> None:
         styled = style_reference_line(hostile)
         assert styled.text == hostile
     assert time.monotonic() - t0 < 0.5
+
+
+def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency() -> None:
+    """Huge numeric editions never raise ValueError; Roman page edges, ReDoS bounds,
+    and messy author idempotency all hold cleanly.
+    """
+    import time
+
+    from essay_writer.citations.harvard._authors import normalize_author, parse_authors
+    from essay_writer.citations.harvard._format import (
+        ReferenceParagraph,
+        TextRun,
+        split_chapter_container,
+    )
+    from essay_writer.research.sources import structured_authors
+
+    # 1. >4,300-digit numeric edition must never trigger Python int conversion ValueError
+    huge_edition = "1" * 4301
+    huge_src = {
+        "source_id": "huge-ed",
+        "author": "Smith, A.",
+        "year": "2022",
+        "title": "Public economics",
+        "edition": huge_edition,
+        "place": "London",
+        "publisher": "Penguin",
+    }
+    huge_styled = format_reference_styled(huge_src)
+    assert huge_edition in huge_styled.text
+    huge_doc = ReferenceDocument.from_entries([huge_styled])
+    assert verify_references([huge_src], huge_doc).ok is True
+
+    # 2. Roman page-span edge cases in verify_references:
+    #    - no-space invented Roman (pp.iv-xii) must be rejected
+    #    - chained extension (pp. iv-xii-xx) must be rejected
+    #    - "n. p. London", "p. introduction", and "pp. iv-invalid" must NOT trigger false matches
+    base_journal = {
+        "source_id": "rom-edge-1",
+        "author": "Brown, C.",
+        "year": "2020",
+        "title": "Editorial note",
+        "container": "Constitutional Law",
+    }
+    no_space_line = "Brown, C. (2020) 'Editorial note', Constitutional Law, pp.iv-xii."
+    no_space_doc = ReferenceDocument(
+        reference_paragraphs=(
+            ReferenceParagraph(
+                text=no_space_line,
+                runs=(
+                    TextRun("Brown, C. (2020) 'Editorial note', ", False),
+                    TextRun("Constitutional Law", True),
+                    TextRun(", pp.iv-xii.", False),
+                ),
+            ),
+        )
+    )
+    no_space_report = verify_references([base_journal], no_space_doc)
+    assert no_space_report.ok is False
+    assert "invented-pages" in {miss.code for miss in no_space_report.misses}
+
+    chained_src = {**base_journal, "source_id": "rom-edge-2", "pages": "iv-xii"}
+    chained_line = "Brown, C. (2020) 'Editorial note', Constitutional Law, pp. iv-xii-xx."
+    chained_doc = ReferenceDocument(
+        reference_paragraphs=(
+            ReferenceParagraph(
+                text=chained_line,
+                runs=(
+                    TextRun("Brown, C. (2020) 'Editorial note', ", False),
+                    TextRun("Constitutional Law", True),
+                    TextRun(", pp. iv-xii-xx.", False),
+                ),
+            ),
+        )
+    )
+    chained_report = verify_references([chained_src], chained_doc)
+    assert chained_report.ok is False
+    assert "pages" in {miss.code for miss in chained_report.misses}
+
+    for benign_title in (
+        "Notes on n. p. London archives",
+        "Editorial p. introduction overview",
+        "Discussion of pp. iv-invalid tokens",
+    ):
+        benign_src = {
+            "source_id": "benign-rom",
+            "author": "Brown, C.",
+            "year": "2020",
+            "title": benign_title,
+            "container": "Constitutional Law",
+        }
+        benign_styled = format_reference_styled(benign_src)
+        benign_doc = ReferenceDocument.from_entries([benign_styled])
+        benign_report = verify_references([benign_src], benign_doc)
+        assert benign_report.ok is True, (benign_title, benign_report.misses)
+
+    # Article-ID in pages suppresses (Accessed: ...) consistently in both format and verify
+    eloc_web_src = {
+        "source_id": "eloc-web",
+        "author": "Patel, R.",
+        "year": "2023",
+        "title": "Urban heat mortality",
+        "container": "PLOS ONE",
+        "pages": "e0266123",
+        "url": "https://example.org/plos/e0266123",
+        "accessed": "10 May 2024",
+    }
+    eloc_web_styled = format_reference_styled(eloc_web_src)
+    assert "Accessed:" not in eloc_web_styled.text
+    assert ", article e0266123." in eloc_web_styled.text
+    _verify_rendered([eloc_web_src])
+
+    # 3. ReDoS timing checks (< 0.2s each) on 10,000-space inputs
+    long_in = "in" + " " * 10000 + "x"
+    long_spaces = "a" + " " * 10000 + "b"
+
+    t0 = time.monotonic()
+    assert split_chapter_container(long_in) == ("", long_in)
+    assert time.monotonic() - t0 < 0.2
+
+    t1 = time.monotonic()
+    normalize_author(long_spaces)
+    format_harvard_author(long_spaces)
+    parse_authors(long_spaces)
+    structured_authors(long_spaces)
+    assert time.monotonic() - t1 < 0.2
+
+    t2 = time.monotonic()
+    styled_long = style_reference_line(f"Smith, J. (2020) {long_spaces}.")
+    assert styled_long.text == f"Smith, J. (2020) {long_spaces}."
+    assert time.monotonic() - t2 < 0.2
+
+    # 4. Idempotency on messy multi-conjunction author strings
+    for messy in (
+        "et al. and SMITH and J. and Smith",
+        "Ada Smith and SMITH and J. and Smith",
+        "Smith; Smith; World Bank",
+    ):
+        first = format_harvard_author(messy)
+        assert format_harvard_author(first) == first, (messy, first)

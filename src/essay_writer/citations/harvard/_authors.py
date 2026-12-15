@@ -28,6 +28,8 @@ from essay_writer.research.sources import (
     split_given_suffix,
     split_natural_person,
     split_natural_person_parts,
+    split_trailing_editor_paren,
+    strip_trailing_editor_paren,
     surname,
     surname_start_index,
     title_caps_surname_word,
@@ -66,13 +68,12 @@ _PERIODICAL_TYPES = frozenset(
     }
 )
 
-_CONJUNCTION = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
-_CONJUNCTION_CAPTURE = re.compile(r"(\s+(?:and|&)\s+)", re.IGNORECASE)
+_CONJUNCTION = re.compile(r"(?<!\s)\s++(?:and|&)\s++", re.IGNORECASE)
+_CONJUNCTION_CAPTURE = re.compile(r"((?<!\s)\s++(?:and|&)\s++)", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _INITIAL_SEP = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
-_TOKEN_ET_AL = re.compile(r"\s+(?:et\.?\s+al\.?|and\s+others)\Z", re.IGNORECASE)
-_TRAILING_ED_PAREN = re.compile(r"(?:\s*\(\s*eds?\.?\s*\))+\s*$", re.IGNORECASE)
+_TOKEN_ET_AL = re.compile(r"(?<!\s)\s++(?:et\.?\s++al\.?|and\s++others)\Z", re.IGNORECASE)
 _TRAILING_AUTHOR_PAREN = re.compile(
     r"(?:\s*(?:\(\s*(?:[Ee][Dd][Ss]?\.?)\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
 )
@@ -269,11 +270,8 @@ def normalize_author(
     stripped = text.strip()
     if is_organisation_name(stripped):
         return text
-    ed_suffix = ""
-    ed_match = _TRAILING_ED_PAREN.search(stripped)
-    if ed_match is not None:
-        ed_suffix = ed_match.group(0)
-        stripped = stripped[: ed_match.start()].strip()
+    stripped, ed_suffix = split_trailing_editor_paren(stripped)
+    if ed_suffix:
         if not stripped:
             return text
         if is_organisation_name(stripped):
@@ -363,12 +361,8 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     normalized = normalize_author(cleaned, organisation=False)
     if is_organisation_name(normalized):
         return normalized
-    ed_suffix = ""
-    ed_match = _TRAILING_ED_PAREN.search(normalized)
-    body = normalized
-    if ed_match is not None:
-        ed_suffix = " " + ed_match.group(0).strip()
-        body = normalized[: ed_match.start()].strip()
+    body, ed_suffix = split_trailing_editor_paren(normalized)
+    if ed_suffix:
         if not body:
             return normalized
         if is_organisation_name(body):
@@ -454,6 +448,11 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
             continue
         return f"{head}{tail_suffix}" if tail_suffix else normalized
     if not converted:
+        return f"{head}{tail_suffix}" if tail_suffix else normalized
+    if any(
+        is_all_caps_surname_word(rendered[idx]) and _is_loose_initial_part(rendered[idx + 1])
+        for idx in range(len(rendered) - 1)
+    ):
         return f"{head}{tail_suffix}" if tail_suffix else normalized
     return join_authors(rendered) + tail_suffix
 
@@ -627,7 +626,7 @@ def _comma_only(text: str) -> list[str]:
 def parse_authors(text: str) -> list[str]:
     """Extract ordered family names from a plain author string."""
     stripped = _ET_AL.sub("", text.strip()).strip()
-    stripped = _TRAILING_ED_PAREN.sub("", stripped).strip()
+    stripped = strip_trailing_editor_paren(stripped)
     if not stripped:
         return []
     if ";" in stripped:
@@ -644,7 +643,7 @@ def parse_authors(text: str) -> list[str]:
 def _is_plain_organisation(author: str) -> bool:
     if not author or ";" in author:
         return False
-    cleaned = _TRAILING_ED_PAREN.sub("", author.strip()).strip()
+    cleaned = strip_trailing_editor_paren(author)
     if not cleaned:
         return False
     if is_organisation_name(cleaned):
@@ -779,7 +778,7 @@ def _demote_surname_particles(family: str) -> tuple[str, str]:
 
 
 def _person_sort_tuple(text: str) -> tuple[str, str, str]:
-    cleaned = _TRAILING_ED_PAREN.sub("", text.strip()).strip()
+    cleaned = strip_trailing_editor_paren(text)
     if not cleaned:
         return ("", "", "")
     if is_organisation_name(cleaned):
@@ -856,7 +855,7 @@ def reference_sort_key(
         if is_org or _is_plain_organisation(raw_author):
             return ((fold_sort_text(raw_author), "", ""), 1, ())
         norm = normalize_author(raw_author, organisation=False)
-        norm = _TRAILING_ED_PAREN.sub("", norm).strip()
+        norm = strip_trailing_editor_paren(norm)
         has_et_al = _ET_AL.search(norm) is not None
         head = _ET_AL.sub("", norm).strip() if has_et_al else norm
         if head:
@@ -1068,7 +1067,7 @@ def _identity_author(source: Mapping[str, Any]) -> str:
         return ""
     is_org = source.get("organisation") is True
     author = normalize_author(author, organisation=is_org)
-    author = _TRAILING_ED_PAREN.sub("", author).strip()
+    author = strip_trailing_editor_paren(author)
     has_et_al = _ET_AL.search(author) is not None
     head = _ET_AL.sub("", author).strip() if has_et_al else author
     if not head:
@@ -1105,9 +1104,10 @@ def lead_surname(author: str) -> str:
     if not author:
         return ""
     cleaned = _ET_AL.sub("", author.strip()).strip()
-    stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
-    if stripped:
-        cleaned = stripped
+    if cleaned.endswith(")"):
+        stripped = _TRAILING_AUTHOR_PAREN.sub("", cleaned).strip()
+        if stripped:
+            cleaned = stripped
     if not cleaned:
         return ""
     if "," in cleaned:

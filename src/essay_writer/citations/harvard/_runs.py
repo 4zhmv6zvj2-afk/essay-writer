@@ -26,7 +26,7 @@ _ANON_PERIODICAL_DETAIL = re.compile(
     r"^(?:pp?\.|\d|article\s|available\s+at:|\[preprint\])",
     re.IGNORECASE,
 )
-_PREPRINT_TAG = re.compile(r"\s+\[preprint\]", re.IGNORECASE)
+_PREPRINT_TAG = re.compile(r"\[preprint\]", re.IGNORECASE)
 _TITLE_MARK = re.compile(r"[.!?]")
 _CHAPTER_LEAD = re.compile(r"^in\s+", re.IGNORECASE)
 _EDITOR_END = re.compile(r"\(\s*eds?\.?\s*\)\s*", re.IGNORECASE)
@@ -45,8 +45,14 @@ def _to_styled(text: str, parts: Sequence[tuple[str, bool]]) -> StyledLine:
 
 
 def _title_break_end(rest: str) -> int:
-    preprint = _PREPRINT_TAG.search(rest)
-    preprint_pos = preprint.start() if preprint is not None else -1
+    preprint_pos = -1
+    if "preprint]" in rest.casefold():
+        preprint = _PREPRINT_TAG.search(rest)
+        if preprint is not None and preprint.start() > 0 and rest[preprint.start() - 1].isspace():
+            pos = preprint.start()
+            while pos > 0 and rest[pos - 1].isspace():
+                pos -= 1
+            preprint_pos = pos
     for match in _TITLE_MARK.finditer(rest):
         index = match.start()
         if 0 < preprint_pos < index:
