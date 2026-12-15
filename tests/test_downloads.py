@@ -5,6 +5,7 @@ import inspect
 import json
 import re
 import urllib.error
+import urllib.parse
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -705,7 +706,7 @@ def test_research_download_entrypoints_default_directly_to_open_vnext_behavior(
 
     def fake_json(url: str, headers=None):
         del headers
-        if "api.openalex.org" in url:
+        if urllib.parse.urlsplit(url).hostname == "api.openalex.org":
             return {
                 "results": [
                     {
