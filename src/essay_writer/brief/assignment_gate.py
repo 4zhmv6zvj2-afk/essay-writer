@@ -290,9 +290,10 @@ _STYLE_NEGATION = re.compile(
     r"(?i)\b(?:not|no|avoid|do\s+not\s+use|don['’]t\s+use|never\s+use|rather\s+than|instead\s+of)\s+(?:the\s+)?$"
 )
 _STYLE_TRAILING_NEGATION = re.compile(
-    r"(?i)^\s++(?:(?:referencing|style|citations?)\s++)?(?:is|are)\s++(?:not|never)\s++"
+    r"(?i)\s++(?:(?:referencing|style|citations?)\s++)?(?:is|are)\s++(?:not|never)\s++"
     r"(?:accepted|acceptable|allowed|permitted|used|required)\b"
 )
+_STYLE_PREFIX_WINDOW = 96
 _APA_EDITION_NUM_RE = re.compile(r"(?i)^apa\s*(\d+)(?:st|nd|rd|th)?$")
 _UNAMBIGUOUS_STYLE = re.compile(
     r"(?i)\b(?:"
@@ -1791,16 +1792,18 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
             events: list[tuple[int, str, str]] = []
             cleaned_harvard = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", sentence))
             for h_match in _HARVARD_WORD.finditer(cleaned_harvard):
-                prefix = cleaned_harvard[: h_match.start()]
-                tail = cleaned_harvard[h_match.end() :]
-                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+                start, end = h_match.start(), h_match.end()
+                prefix = cleaned_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
+                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(
+                    cleaned_harvard, end
+                ):
                     continue
-                events.append((h_match.start(), "harvard", "harvard_ctr"))
+                events.append((start, "harvard", "harvard_ctr"))
 
             for match in _UNAMBIGUOUS_STYLE.finditer(sentence):
-                prefix = sentence[: match.start()]
-                tail = sentence[match.end() :]
-                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+                start, end = match.start(), match.end()
+                prefix = sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
+                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(sentence, end):
                     continue
                 raw = (
                     match.group("apa_ed")
@@ -1809,22 +1812,24 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
                     or match.group("named")
                 )
                 if raw:
-                    events.append((match.start(), "other", raw))
+                    events.append((start, "other", raw))
 
             if is_ref_label or _REF_CONTEXT_CUE.search(sentence):
                 for match in _CONTEXT_STYLE.finditer(sentence):
-                    prefix = sentence[: match.start()]
-                    tail = sentence[match.end() :]
-                    if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(tail):
+                    start, end = match.start(), match.end()
+                    prefix = sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
+                    if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(
+                        sentence, end
+                    ):
                         continue
                     style_raw = match.group("style")
                     base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
                     if base in _CONTEXT_VERB_STYLES:
-                        if tail.startswith(("'s", "’s")):
+                        if sentence.startswith(("'s", "’s"), end):
                             continue
                         if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
                             continue
-                    events.append((match.start(), "other", style_raw))
+                    events.append((start, "other", style_raw))
 
             events.sort(key=lambda item: item[0])
             for _pos, kind, payload in events:
