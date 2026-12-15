@@ -9,6 +9,7 @@ from typing import Any
 from mcp import types
 
 from essay_writer.diagnostics.pack_backup import restore_sequence_backup
+from essay_writer.domain.consistency import check_citation_safe_trim
 from essay_writer.domain.ir import StudentSeedNote, VisualBlock
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed, recommended_writing_sheet_points
@@ -525,7 +526,7 @@ def handle_draft(
         archived_refused = version_archived_refusal("essay_draft", action, seq_id, args)
         if archived_refused is not None:
             return archived_refused
-    store = store_for(seq_id, args, read_only=(action == "gates"))
+    store = store_for(seq_id, args, read_only=(action in {"gates", "trim_check"}))
 
     if action == "writing_sheet_create":
         contract = store.load_contract() if store.exists() else None
@@ -894,6 +895,70 @@ def handle_draft(
             data={"gate_report": report.to_dict()},
         )
 
+    if action == "trim_check":
+        section_id = require_str(args, "section_id", "a section ID")
+        raw_candidate = args.get("body_markdown")
+        if not isinstance(raw_candidate, str):
+            raise ValueError(
+                "Please provide the candidate trimmed section text (body_markdown) to check."
+            )
+        if not store.exists():
+            return make_result(
+                tool="essay_draft",
+                action=action,
+                ok=False,
+                error_code="missing-sequence",
+                summary=(
+                    f"No saved essay record exists yet for {seq_id}. "
+                    "Save a section draft before running a trim check."
+                ),
+                essay_id=seq_id,
+                phase="INGEST_CONTRACT",
+            )
+        manuscript = store.load_latest_manuscript()
+        if manuscript is None:
+            return make_result(
+                tool="essay_draft",
+                action=action,
+                ok=False,
+                error_code="missing-manuscript",
+                summary="No draft has been saved yet. Save a section before running a trim check.",
+                essay_id=seq_id,
+                phase=compute_phase(store).value,
+            )
+        section = next((sec for sec in manuscript.sections if sec.section_id == section_id), None)
+        if section is None:
+            return make_result(
+                tool="essay_draft",
+                action=action,
+                ok=False,
+                error_code="not-found",
+                summary=f"Section '{section_id}' does not exist in the saved draft yet.",
+                essay_id=seq_id,
+                phase=compute_phase(store).value,
+                data={"available_section_ids": [sec.section_id for sec in manuscript.sections]},
+            )
+        original_markdown = "\n\n".join(
+            " ".join(unit.text.strip() for unit in para if unit.text.strip())
+            for para in section.paragraphs
+            if para
+        )
+        trim_report = check_citation_safe_trim(original_markdown, raw_candidate)
+        return make_result(
+            tool="essay_draft",
+            action=action,
+            ok=True,
+            summary=str(trim_report["summary"]),
+            essay_id=seq_id,
+            phase=compute_phase(store).value,
+            data={
+                "section_id": section.section_id,
+                "heading": section.heading,
+                "version_archived": store.is_version_archived(),
+                **trim_report,
+            },
+        )
+
     return make_result(
         tool="essay_draft",
         action=action,
@@ -902,7 +967,7 @@ def handle_draft(
         summary=(
             "Choose a drafting action: writing_sheet_create, writing_sheet_import, "
             "writing_sheet_skip, next_section, commit_section, confirm_action, "
-            "discard_action, acknowledge_word_count, or gates."
+            "discard_action, acknowledge_word_count, gates, or trim_check."
         ),
         essay_id=seq_id,
     )

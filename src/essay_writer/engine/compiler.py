@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -77,9 +78,10 @@ class CompileResult:
     comments_path: Path
     provenance_path: Path
     ir_sha256: str
+    ai_use_declaration: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "docx_path": str(self.docx_path),
             "docx_sha256": self.docx_sha256,
             "findings_path": str(self.findings_path),
@@ -87,6 +89,9 @@ class CompileResult:
             "provenance_path": str(self.provenance_path),
             "ir_sha256": self.ir_sha256,
         }
+        if self.ai_use_declaration is not None:
+            payload["ai_use_declaration"] = dict(self.ai_use_declaration)
+        return payload
 
 
 def _pack_to_render_draft(manuscript: ManuscriptIR) -> dict[str, Any]:
@@ -655,6 +660,7 @@ def compile_deliverables(
         ),
     )
 
+    provenance_events = active_store.list_provenance()
     provenance_payload = _build_provenance_payload(
         sequence_id=active_store.essay_id,
         manuscript=manuscript,
@@ -663,11 +669,25 @@ def compile_deliverables(
         evidence=evidence,
         verdict=verdict,
         gate_report=gate_report,
-        provenance_events=active_store.list_provenance(),
+        provenance_events=provenance_events,
         compiled_at=compiled_at,
     )
     provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
     replace_text(provenance_path, provenance_text)
+
+    # Chat-only University AI-Use Declaration (NEVER written into <module>-final.docx).
+    ai_use_declaration = build_ai_use_declaration(
+        essay_id=active_store.essay_id,
+        question=contract.question if contract is not None else manuscript.title,
+        genre=contract.genre if contract is not None else "essay",
+        body_words=gate_report.word_count,
+        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
+        cited_source_count=len(gate_report.cited_ids),
+        student_seed_count=len(manuscript.seed_notes),
+        provenance_events=provenance_events,
+        review_passed=bool(verdict.passed),
+        student_approved=True,
+    )
 
     return CompileResult(
         docx_path=docx_path,
@@ -676,4 +696,5 @@ def compile_deliverables(
         comments_path=comments_path,
         provenance_path=provenance_path,
         ir_sha256=manuscript.ir_sha256,
+        ai_use_declaration=ai_use_declaration,
     )
