@@ -516,11 +516,14 @@ def test_publisher_folio_negative_guards_and_redos_safety() -> None:
     ]
     assert _printed_numbers(false_acm_pages, None) == ()
 
-    # Mid-page 'Published 2023 2/12' and date/ratio-prefixed edge slash lines must NOT match
+    # Edge-line AND mid-page 'Published 2023 2/12', 'Received 2023 3/12', and 'ratio 2/12' must NOT match
     twelve_published_pages = [
-        "Title\nAuthor\nAbstract\nMethods\nPublished 2023 1/12\nResults\nDiscussion\nSummary\nClosing remark.",
-        "Title\nAuthor\nAbstract\nMethods\nPublished 2023 2/12\nResults\nDiscussion\nSummary\nClosing remark.",
-        *[f"Received 3/12\nBody prose on page {i}." for i in range(3, 13)],
+        "Published 2023 1/12\nAbstract\nMethods\nResults\nDiscussion\nPublished 2023 1/12",
+        "Received 2023 2/12\nAbstract\nMethods\nPublished 2023 2/12\nResults\nDiscussion\nratio 2/12",
+        *[
+            f"Received 2023 {i}/12\nBody prose on page {i}.\nPublished 2023 {i}/12"
+            for i in range(3, 13)
+        ],
     ]
     assert _printed_numbers(twelve_published_pages, None) == ()
 
@@ -544,7 +547,7 @@ def test_publisher_folio_negative_guards_and_redos_safety() -> None:
 def test_mixed_structured_page_one_and_plain_folios_keeps_all_pages_and_drops_spurious_body() -> (
     None
 ):
-    """A 12-page PDF with a page-1 DOI '1 / 12' banner and plain edge folios 2..12 keeps all 12 pages."""
+    """A 12-page PDF with page-1 '1 / 12' and plain folios 2..12 drops 3356 and unconnected 1002..1012."""
     pages = [
         (
             "Title of Study\n"
@@ -555,7 +558,7 @@ def test_mixed_structured_page_one_and_plain_folios_keeps_all_pages_and_drops_sp
             "Introductory prose.\n"
             "Closing line."
         ),
-        *[f"Body prose on page {n}.\n3356\n{n}" for n in range(2, 13)],
+        *[f"{1000 + n}\nBody prose on page {n}.\n3356\n{n}" for n in range(2, 13)],
     ]
     assert _printed_numbers(pages, None) == tuple(str(n) for n in range(1, 13))
 

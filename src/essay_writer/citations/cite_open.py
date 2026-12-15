@@ -1327,7 +1327,7 @@ def _valid_acm_folio(
     return str(page_num)
 
 
-_SLASH_NON_FOLIO_BEFORE = _NON_FOLIO_BEFORE | frozenset(
+_SLASH_CONTEXT_BLOCK = frozenset(
     {
         "ratio",
         "scale",
@@ -1341,16 +1341,25 @@ _SLASH_NON_FOLIO_BEFORE = _NON_FOLIO_BEFORE | frozenset(
         "submitted",
     }
 )
+_SLASH_NON_FOLIO_BEFORE = _NON_FOLIO_BEFORE | _SLASH_CONTEXT_BLOCK
+_SLASH_SEGMENT_SEP = re.compile(r"[|—–•·;\t]")
 
 
 def _slash_prefix_allowed(prefix: str) -> bool:
     stripped = prefix.strip()
     if not stripped:
         return True
-    prev = stripped.split()[-1].rstrip(".,:;)").casefold()
+    trailing_segment = _SLASH_SEGMENT_SEP.split(stripped)[-1].strip()
+    if not trailing_segment:
+        return True
+    tokens = trailing_segment.split()
+    prev = tokens[-1].rstrip(".,:;)").casefold()
     if not prev or prev in {"page", "p"}:
         return True
-    return prev not in _SLASH_NON_FOLIO_BEFORE and not prev.endswith(("©", "(c)"))
+    if prev in _SLASH_NON_FOLIO_BEFORE or prev.endswith(("©", "(c)")):
+        return False
+    recent = [tok.rstrip(".,:;)").casefold() for tok in tokens[-3:]]
+    return not any(tok in _SLASH_CONTEXT_BLOCK for tok in recent)
 
 
 def _extract_page_of(
@@ -1596,6 +1605,36 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
     page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
     has_structured_doc_folios = total_pages >= 2 and any(page_is_structured)
 
+    connected_nums: list[set[int]] = [
+        {int(tok) for tok in cands} if is_struct else set()
+        for cands, is_struct in zip(page_candidates, page_is_structured, strict=False)
+    ]
+    if has_structured_doc_folios:
+        for page_idx in range(total_pages):
+            if page_is_structured[page_idx]:
+                continue
+            for val in page_nums[page_idx]:
+                if page_idx > 0 and (val - 1) in connected_nums[page_idx - 1]:
+                    connected_nums[page_idx].add(val)
+                elif (
+                    page_idx > 1
+                    and not connected_nums[page_idx - 1]
+                    and (val - 2) in connected_nums[page_idx - 2]
+                ):
+                    connected_nums[page_idx].add(val)
+        for page_idx in range(total_pages - 1, -1, -1):
+            if page_is_structured[page_idx]:
+                continue
+            for val in page_nums[page_idx]:
+                if page_idx + 1 < total_pages and (val + 1) in connected_nums[page_idx + 1]:
+                    connected_nums[page_idx].add(val)
+                elif (
+                    page_idx + 2 < total_pages
+                    and not connected_nums[page_idx + 1]
+                    and (val + 2) in connected_nums[page_idx + 2]
+                ):
+                    connected_nums[page_idx].add(val)
+
     def _is_sequential_in(nums_by_page: list[set[int]], page_idx: int, value: int) -> bool:
         if page_idx > 0 and (value - 1) in nums_by_page[page_idx - 1]:
             return True
@@ -1621,9 +1660,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         for token in candidates:
             if article_number and token == article_number:
                 continue
-            if unstructured_under_structured_doc and not _is_sequential_in(
-                page_nums, page_idx, int(token)
-            ):
+            if unstructured_under_structured_doc and int(token) not in connected_nums[page_idx]:
                 continue
             if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(
                 page_nums, page_idx, int(token)
