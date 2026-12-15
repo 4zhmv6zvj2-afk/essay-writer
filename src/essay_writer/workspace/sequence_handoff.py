@@ -501,12 +501,13 @@ def _embedded_path_error(raw: str, module: str) -> str | None:
         return "The handoff archive contains a hidden or parent-directory embedded path."
     if parts[-1].casefold() in _EXCLUDED_BASENAMES:
         return "The handoff archive references disallowed setup files."
-    if len(parts) >= 2:
-        root = parts[0]
-        if root not in {"uploads", "Essay-writer", "kb1", "KB1", "output", "tracking"}:
-            return "The handoff archive references a path outside the sequence bundle."
-        if root in {"uploads", "Essay-writer", "kb1", "KB1"} and parts[1] != module:
-            return "The handoff archive references another module's path."
+    if len(parts) < 3:
+        return "The handoff archive references a path outside the sequence bundle."
+    root = parts[0]
+    if root not in {"uploads", "Essay-writer", "kb1", "KB1"}:
+        return "The handoff archive references a path outside the sequence bundle."
+    if parts[1] != module:
+        return "The handoff archive references another module's path."
     return None
 
 

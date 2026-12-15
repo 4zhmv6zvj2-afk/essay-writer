@@ -43,6 +43,7 @@ from essay_writer.workspace import setup_store
 HTTP_SCHEMES = frozenset({"http", "https"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_REDIRECTS = 3
+MAX_RESOLVED_ADDRESSES = 8
 MAX_URL_LENGTH = 4096
 DEFAULT_TIMEOUT = 20.0
 READ_ATTEMPTS = 3
@@ -334,6 +335,21 @@ def _resolve_addresses(host: str, port: int, clock: Clock | None = None) -> list
     return found
 
 
+def _check_allowed_host(url: object, allowed_hosts: frozenset[str] | None) -> None:
+    if allowed_hosts is None:
+        return
+    if not isinstance(url, str) or not url.strip():
+        raise BlockedURL("the address is empty")
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        raise BlockedURL("the address could not be parsed") from None
+    normalized_host = (host or "").casefold().rstrip(".")
+    if not normalized_host or normalized_host not in allowed_hosts:
+        raise BlockedURL(f"the host is not allowed ({normalized_host or 'missing host'})")
+
+
 def _checked_url(url: object, clock: Clock | None = None) -> tuple[str, tuple[str, ...]]:
     """The fragment-free URL and the addresses that passed validation."""
     if not isinstance(url, str) or not url.strip():
@@ -363,12 +379,18 @@ def _checked_url(url: object, clock: Clock | None = None) -> tuple[str, tuple[st
     elif port != default_port:
         raise BlockedURL("only the default port is allowed")
     trusted = _trusted_networks()
-    addresses = tuple(_resolve_addresses(host, port, clock))
-    for address in addresses:
-        if _public_address(address, trusted):
-            continue
-        hint = _fake_ip_hint(address)
-        raise BlockedURL(f"the host resolves to a non-public address ({address}).{hint}")
+    raw_addresses = _resolve_addresses(host, port, clock)
+    unique_addresses: list[str] = []
+    seen_addresses: set[str] = set()
+    for address in raw_addresses:
+        if not _public_address(address, trusted):
+            hint = _fake_ip_hint(address)
+            raise BlockedURL(f"the host resolves to a non-public address ({address}).{hint}")
+        if address not in seen_addresses:
+            seen_addresses.add(address)
+            if len(unique_addresses) < MAX_RESOLVED_ADDRESSES:
+                unique_addresses.append(address)
+    addresses = tuple(unique_addresses)
     clean = urllib.parse.urlunsplit((scheme, parts.netloc, parts.path, parts.query, ""))
     return clean, addresses
 
@@ -412,10 +434,15 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         ):
             raise BlockedURL("a cross-scheme redirect is not allowed")
         clock = getattr(req, "_safe_url_clock", None)
-        clean, addresses = _checked_url(urllib.parse.urlunsplit(target), clock)
+        allowed_hosts = getattr(req, "_safe_url_allowed_hosts", None)
+        target_url = urllib.parse.urlunsplit(target)
+        _check_allowed_host(target_url, allowed_hosts)
+        clean, addresses = _checked_url(target_url, clock)
         new = super().redirect_request(req, fp, code, msg, headers, clean)
         if new is not None:
             new._safe_url_addresses = addresses  # type: ignore[attr-defined]
+            if allowed_hosts is not None:
+                new._safe_url_allowed_hosts = allowed_hosts  # type: ignore[attr-defined]
             if hasattr(req, "_connect_timeout"):
                 new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
             if hasattr(req, "_read_timeout"):
@@ -600,13 +627,26 @@ def _open_pinned_socket(connection: http.client.HTTPConnection) -> None:
     port = connection.port
     if not isinstance(port, int):
         raise OSError("the host has no port")
+    targets = tuple(dict.fromkeys(_pin_targets(connection)))[:MAX_RESOLVED_ADDRESSES]
+    connect_timeout: Any = getattr(connection, "_connect_timeout", connection.timeout)
+    deadline: float | None = (
+        time.monotonic() + float(connect_timeout)
+        if isinstance(connect_timeout, (int, float)) and not isinstance(connect_timeout, bool)
+        else None
+    )
     error: OSError | None = None
-    for target in _pin_targets(connection):
+    for target in targets:
+        attempt_timeout: Any = connect_timeout
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                error = error or TimeoutError("timed out")
+                break
+            attempt_timeout = remaining
         try:
-            connect_timeout = getattr(connection, "_connect_timeout", connection.timeout)
             sock = _tcp_connect(
                 (target, port),
-                connect_timeout,
+                attempt_timeout,
                 getattr(connection, "source_address", None),
             )
         except OSError as exc:
@@ -857,6 +897,7 @@ def open_url(
     read_timeout: float | None = None,
     max_attempts: int | None = None,
     method: str = "GET",
+    allowed_hosts: frozenset[str] | None = None,
 ) -> Response:
     """Read a public http(s) address. The body is whole or TooLarge is raised.
 
@@ -880,6 +921,14 @@ def open_url(
     read = timeout if read_timeout is None else read_timeout
     read_budget = max(60.0, float(read) * 6.0)
     error_budget = max(30.0, float(read) * 2.0)
+    normalized_hosts = (
+        frozenset(
+            h.casefold().rstrip(".") for h in allowed_hosts if isinstance(h, str) and h.strip()
+        )
+        if allowed_hosts is not None
+        else None
+    )
+    _check_allowed_host(url, normalized_hosts)
     clean, addresses = _checked_url(url, timer)
     safe_headers = _validate_headers(headers)
     last_status = 0
@@ -895,6 +944,8 @@ def open_url(
             except ValueError:
                 raise BlockedURL("invalid request header") from None
             request._safe_url_addresses = addresses  # type: ignore[attr-defined]
+            if normalized_hosts is not None:
+                request._safe_url_allowed_hosts = normalized_hosts  # type: ignore[attr-defined]
             request._connect_timeout = connect  # type: ignore[attr-defined]
             request._read_timeout = read  # type: ignore[attr-defined]
             request._safe_url_clock = timer  # type: ignore[attr-defined]

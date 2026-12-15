@@ -49,7 +49,7 @@ from essay_writer.word.docx_primitives import (
     read_docx_bytes_bounded,
     strip_control_and_bidi,
 )
-from essay_writer.word.render import paragraph_segments
+from essay_writer.word.render import paragraph_segments, sanitize_citation_page
 
 _REF_HEADING_EXTRA: Final[frozenset[str]] = frozenset(
     {
@@ -164,7 +164,10 @@ def _normalize_year_key(year: str) -> str:
 
 
 def _format_marker_item(source_id: str, raw_page: str) -> str:
-    page = _PAGE_PREFIX_RE.sub("", raw_page.strip())
+    safe_page = sanitize_citation_page(raw_page)
+    if safe_page is None:
+        raise ValueError(f"Invalid citation page locator: {raw_page!r}")
+    page = _PAGE_PREFIX_RE.sub("", safe_page).strip()
     if not page:
         return f"@{source_id}"
     if _PAGE_RANGE_SEP_RE.search(page):
@@ -356,8 +359,11 @@ def _extract_paragraphs(
                     rebuilt.append(strip_control_and_bidi(str(payload)))
                     continue
                 items, visible = payload
-                if items and all(sid in lookup.active_ids for sid, _pg in items):
-                    vis_clean = str(visible).strip()
+                if items and all(
+                    sid in lookup.active_ids and sanitize_citation_page(pg) is not None
+                    for sid, pg in items
+                ):
+                    vis_clean = strip_control_and_bidi(str(visible)).strip()
                     if (
                         len(items) == 1
                         and not vis_clean.startswith("(")

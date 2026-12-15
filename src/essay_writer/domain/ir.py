@@ -661,9 +661,14 @@ class EvidenceCatalog(_IRModel):
         object.__setattr__(self, "records", recs)
         object.__setattr__(self, "_index", MappingProxyType(index))
         raw_hash = _require_str(self.catalog_sha256, "catalog_sha256", allow_empty=True)
+        computed = content_sha256({"records": [r.to_dict() for r in recs]})
         if not raw_hash:
-            computed = content_sha256({"records": [r.to_dict() for r in recs]})
             object.__setattr__(self, "catalog_sha256", computed)
+        else:
+            if not _SHA256_RE.match(raw_hash):
+                raise ValueError(f"catalog_sha256 must be a 64-char hex sha256, got {raw_hash!r}")
+            if raw_hash != computed:
+                raise ValueError(f"catalog_sha256 mismatch: expected {computed}, got {raw_hash}")
 
     def get(self, source_id: str) -> EvidenceRecord | None:
         return self._index.get(source_id)

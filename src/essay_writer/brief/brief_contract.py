@@ -63,7 +63,7 @@ _REPORT_LIST_HEAD = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
     r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
 )
-_REPORT_LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
+_REPORT_LIST_ITEM = re.compile(r"^\s*+(?:[-*]|\d{1,2}[.)])\s++(\S.*)$")
 
 Mapper = Callable[..., dict[str, Any]]
 _MAPPERS: dict[str, Mapper] = {}
@@ -195,7 +195,7 @@ def report_section_names(text: str) -> list[str]:
             continue
         if not capture:
             continue
-        item = _REPORT_LIST_ITEM.match(line)
+        item = _REPORT_LIST_ITEM.match(stripped)
         if item:
             cleaned = _clean_part_name(item.group(1))
             if cleaned:

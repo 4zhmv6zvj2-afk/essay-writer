@@ -42,7 +42,7 @@ from essay_writer.workspace.durable import (
     replace_text,
 )
 from essay_writer.workspace.fingerprint import file_stat_stamp
-from essay_writer.workspace.known_paths import research_file
+from essay_writer.workspace.known_paths import allow_research_path, research_file
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -52,7 +52,6 @@ from essay_writer.workspace.paths import (
     sequence_number,
     uploads_dir,
     work_dir,
-    workspace_root,
 )
 
 PART_LIMIT = 20_000_000
@@ -165,7 +164,8 @@ _NON_BYLINE_LABELS = frozenset(
     }
 )
 _BYLINE_SPLIT = re.compile(r"\s*(?:,|;|·|•|\band\b|&)\s*", re.IGNORECASE)
-_AFFIL_TAIL = re.compile(r"[\d*†‡§¶]+$")
+_AFFIL_TAIL_CHARS = "0123456789*†‡§¶"
+_AFFIL_TAIL = re.compile(r"[\d*†‡§¶]++$")
 _ARTICLE = re.compile(
     r"\barticle\s*(?:number|no\.?)\s*[:.]?\s*([A-Za-z]?\d{3,8})\b",
     re.IGNORECASE,
@@ -667,7 +667,7 @@ def _byline_keys(text: str) -> set[str]:
         if surname_first is not None:
             keys.add(surname_first.group(1).split()[-1].casefold())
             continue
-        single = _AFFIL_TAIL.sub("", line).strip()
+        single = line.rstrip(_AFFIL_TAIL_CHARS).strip()
         if (
             single
             and single.casefold() not in _NON_BYLINE_LABELS
@@ -677,7 +677,7 @@ def _byline_keys(text: str) -> set[str]:
             continue
         parts = [part.strip() for part in _BYLINE_SPLIT.split(line) if part.strip()]
         if len(parts) >= 2:
-            cleaned = [_AFFIL_TAIL.sub("", part).strip() for part in parts]
+            cleaned = [part.rstrip(_AFFIL_TAIL_CHARS).strip() for part in parts]
             if all(part and _YEAR_BYLINE.match(part) is not None for part in cleaned):
                 for part in cleaned:
                     if part.casefold() not in _NON_BYLINE_LABELS:
@@ -1107,22 +1107,23 @@ def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
     return bytes(masked)
 
 
-_PAGE_OF = re.compile(r"^\s*page\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$", re.IGNORECASE)
-_BARE_PAGE_OF = re.compile(r"^\s*([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$", re.IGNORECASE)
+_MAX_EDGE_LINE_CHARS = 512
+_PAGE_OF = re.compile(r"^\s*+page\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$", re.IGNORECASE)
+_BARE_PAGE_OF = re.compile(r"^\s*+([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$", re.IGNORECASE)
 _EDGE_PAGE_OF = re.compile(
-    r"(?:^|\s{2,}|\t|\s*[|·•—–-]\s*)(?:page\s+)?([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
+    r"(?:^|\s{2,}+|\t|\s*+[|·•—–-]\s*+)(?:page\s++)?([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
 )
 _EDGE_LEADING_PAGE_OF = re.compile(
-    r"^\s*(?:page\s+)?([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})(?:\s{2,}|\t|\s*[|·•—–-]\s*)\S",
+    r"^\s*+(?:page\s++)?([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—–-]\s*+)\S",
     re.IGNORECASE,
 )
 _EDGE_EXPLICIT_PAGE_OF = re.compile(
-    r"\bpage\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
+    r"\bpage\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
 )
 _EDGE_RUNNING_PAGE_OF = re.compile(
-    r"^(?P<prefix>.+?)\s+([1-9]\d{0,3})\s+of\s+([1-9]\d{0,3})\s*$",
+    r"^(?P<prefix>[^\n]{1,480}?)\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
 )
 _MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
@@ -1130,12 +1131,14 @@ _EDGE_PAGE_LABEL = re.compile(
     r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
     re.IGNORECASE,
 )
-_EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}|\t|\s*[|·•—–]\s*)\S")
+_EDGE_LEADING_DELIM = re.compile(r"^([1-9]\d{0,3})(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)\S")
 _EDGE_TRAILING_DELIM = re.compile(
-    r"(?P<before>\S[^\n]{0,200}?)(?:\s{2,}|\t|\s*[|·•—–]\s*)(?P<num>[1-9]\d{0,3})$"
+    r"(?P<before>\S[^\n]{0,200}?)(?:\s{2,}+|\t|\s*+[|·•—–]\s*+)(?P<num>[1-9]\d{0,3})$"
 )
 _EDGE_LEADING_SPACE = re.compile(r"^([1-9]\d{0,3}) ([A-Z][A-Za-z'’\-]+)\b")
-_EDGE_TRAILING_SPACE = re.compile(r"(?P<prev>[A-Za-z][A-Za-z'’.\-]*)\s+(?P<num>[1-9]\d{0,3})$")
+_EDGE_TRAILING_SPACE = re.compile(
+    r"(?<![A-Za-z'’.\-])(?P<prev>[A-Za-z][A-Za-z'’.\-]{0,80})\s++(?P<num>[1-9]\d{0,3})$"
+)
 _MONTH_WORDS = frozenset(
     {
         "january",
@@ -1254,7 +1257,7 @@ def _extract_page_of(line: str, *, is_edge: bool) -> str | None:
     explicit_standalone = _PAGE_OF.match(line)
     if explicit_standalone is not None:
         return _valid_page_of(explicit_standalone.group(1), explicit_standalone.group(2))
-    if not is_edge:
+    if not is_edge or len(line) > _MAX_EDGE_LINE_CHARS:
         return None
     bare = _BARE_PAGE_OF.match(line)
     if bare is not None:
@@ -1287,6 +1290,8 @@ def _extract_page_of(line: str, *, is_edge: bool) -> str | None:
 
 def _edge_folio_tokens(line: str) -> list[str]:
     """Extract folio candidates from a page's top/bottom header or footer edge line."""
+    if len(line) > _MAX_EDGE_LINE_CHARS:
+        return []
     tokens: list[str] = []
     page_of = _extract_page_of(line, is_edge=True)
     if page_of is not None:
@@ -2030,13 +2035,21 @@ def pdf_from_source(source: dict[str, Any], essay_id: str | None = None) -> Path
         raw = source.get(key)
         if not isinstance(raw, str) or not raw.lower().endswith(".pdf"):
             continue
-        candidate = Path(raw)
-        if not candidate.is_file():
-            candidate = workspace_root() / raw.strip().replace("\\", "/")
-        if candidate.is_symlink():
+        cleaned_raw = raw.strip()
+        if not cleaned_raw:
             continue
-        allowed = research_file(essay, str(candidate))
-        if allowed is None or allowed.is_symlink() or not allowed.is_file():
+        decision = allow_research_path(essay, cleaned_raw)
+        if decision.get("allowed") is not True or decision.get("kind") not in {
+            "uploads",
+            "workflow",
+            "kb1",
+        }:
+            continue
+        path_text = decision.get("path")
+        if not isinstance(path_text, str) or not path_text:
+            continue
+        allowed = Path(path_text)
+        if allowed.is_symlink() or not allowed.is_file():
             continue
         return allowed
     return None
@@ -2117,6 +2130,9 @@ def page_printed_for_id(
     return False
 
 
+_MAX_PRINTED_SPAN_PAGES = 500
+
+
 def page_span_printed(claimed: str, printed: tuple[str, ...]) -> bool:
     """True when every claimed page is in the printed list.
 
@@ -2127,21 +2143,31 @@ def page_span_printed(claimed: str, printed: tuple[str, ...]) -> bool:
     if not isinstance(claimed, str) or not claimed.strip() or not printed:
         return False
     pieces = re.findall(r"\d+\s*[-–—]\s*\d+|\d+", claimed)
-    if not pieces:
+    if not pieces or len(pieces) > _MAX_PRINTED_SPAN_PAGES:
         return False
     have = set(printed)
-    needed: list[str] = []
+    checked = 0
     for piece in pieces:
         span = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", piece)
         if span is None:
-            needed.append(piece)
+            checked += 1
+            if checked > _MAX_PRINTED_SPAN_PAGES or piece not in have:
+                return False
             continue
-        start = int(span.group(1))
-        end = int(span.group(2))
-        if end < start or end - start > 2000:
+        start_s, end_s = span.group(1), span.group(2)
+        if len(start_s) > 9 or len(end_s) > 9:
             return False
-        needed.extend(str(number) for number in range(start, end + 1))
-    return all(number in have for number in needed)
+        start = int(start_s)
+        end = int(end_s)
+        if end < start or end - start + 1 > _MAX_PRINTED_SPAN_PAGES:
+            return False
+        if checked + (end - start + 1) > _MAX_PRINTED_SPAN_PAGES:
+            return False
+        for number in range(start, end + 1):
+            checked += 1
+            if str(number) not in have:
+                return False
+    return True
 
 
 def quote_refusal(quote_missing: bool, opened: OpenedPaper | None) -> str | None:
@@ -2205,13 +2231,21 @@ def lookup_page_covers(source: dict[str, Any], claimed: str) -> bool:
     span = re.fullmatch(r"(\d+)[-–—](\d+)", stored_text)
     if span is None:
         return False
-    lo, hi = int(span.group(1)), int(span.group(2))
+    lo_s, hi_s = span.group(1), span.group(2)
+    if len(lo_s) > 9 or len(hi_s) > 9:
+        return False
+    lo, hi = int(lo_s), int(hi_s)
     if claimed_text.isdigit():
+        if len(claimed_text) > 9:
+            return False
         return lo <= int(claimed_text) <= hi
     claimed_span = re.fullmatch(r"(\d+)[-–—](\d+)", claimed_text)
     if claimed_span is None:
         return False
-    c_lo, c_hi = int(claimed_span.group(1)), int(claimed_span.group(2))
+    c_lo_s, c_hi_s = claimed_span.group(1), claimed_span.group(2)
+    if len(c_lo_s) > 9 or len(c_hi_s) > 9:
+        return False
+    c_lo, c_hi = int(c_lo_s), int(c_hi_s)
     return lo <= c_lo <= c_hi <= hi
 
 

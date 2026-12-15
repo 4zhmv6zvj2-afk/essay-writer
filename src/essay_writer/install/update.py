@@ -52,6 +52,7 @@ CERTIFICATE_IDENTITY = f"https://github.com/{REPO}/.github/workflows/release.yml
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 _VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 _PLAIN_VERSION = re.compile(r"^v?(\d+\.\d+\.\d+)$")
+_API_HOSTS = frozenset({"api.github.com", "github.com"})
 _ASSET_HOSTS = frozenset(
     {
         "github.com",
@@ -99,6 +100,7 @@ def _get_json(url: str) -> dict[str, Any]:
                 "Accept": "application/vnd.github+json",
                 "User-Agent": "essay-writer",
             },
+            allowed_hosts=_API_HOSTS,
         ) as response:
             body = response.read()
             status = int(getattr(response, "status", 200) or 200)
@@ -123,6 +125,7 @@ def _get_text(url: str) -> str:
             timeout=API_TIMEOUT,
             max_bytes=FEED_BYTES,
             headers={"User-Agent": "essay-writer"},
+            allowed_hosts=_API_HOSTS,
         ) as response:
             body = response.read()
             status = int(getattr(response, "status", 200) or 200)
@@ -319,6 +322,7 @@ def _download(url: str, path: Path) -> None:
             timeout=API_TIMEOUT,
             max_bytes=ARCHIVE_BYTES,
             headers={"User-Agent": "essay-writer"},
+            allowed_hosts=_ASSET_HOSTS,
         ) as response:
             body = response.read()
             status = int(getattr(response, "status", 200) or 200)
@@ -392,8 +396,7 @@ def _lock_path() -> Path:
     override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
     if override:
         return Path(override)
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    return Path(tempfile.gettempdir()) / f"essay-writer-{uid}" / "update.lock"
+    return Path.home() / ".essay-writer" / "update.lock"
 
 
 def _acquire_update_lock(handle: BinaryIO) -> None:

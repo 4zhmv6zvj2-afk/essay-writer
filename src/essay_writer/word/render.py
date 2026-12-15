@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ from essay_writer.word.docx_primitives import (
     paragraph,
     paragraph_style_name,
     paragraph_text,
+    strip_control_and_bidi,
     style_document,
 )
 
@@ -238,6 +240,10 @@ class _PreparedRender:
             src = self.by_lookup.get(item.source_id)
             if src is None:
                 raise ValueError(f"{item.source_id}: that source is not on the list.")
+            if is_retracted_source(src):
+                raise ValueError(
+                    f"{item.source_id}: that source has been retracted and cannot be cited."
+                )
             canon = _clean_text(src.get("source_id"))
             if not canon:
                 raise ValueError(f"{item.source_id}: missing source id.")
@@ -382,6 +388,18 @@ def _prepare_render_draft(
                     seen_cited.add(canon)
                     cited_ids.append(canon)
 
+    def _scan_item_counts(scan: MarkerScan) -> Counter[tuple[str, str]]:
+        return Counter((item.source_id, item.page) for span in scan.spans for item in span.items)
+
+    def _collect_post_surface_scan(raw_scan: MarkerScan, post_scan: MarkerScan) -> None:
+        nonlocal render_error
+        _collect_scan(post_scan)
+        raw_counts = _scan_item_counts(raw_scan)
+        post_counts = _scan_item_counts(post_scan)
+        if any(count > raw_counts.get(key, 0) for key, count in post_counts.items()):
+            if render_error is None:
+                render_error = "A citation marker appeared only after text sanitization."
+
     staged_sections: list[
         tuple[
             int,
@@ -401,8 +419,8 @@ def _prepare_render_draft(
             heading_surface_scan = (
                 heading_scan if heading_surface == heading else parse_markers(heading_surface)
             )
-            if heading_surface_scan.broken and render_error is None:
-                render_error = f"Unreadable citation marker: {heading_surface_scan.broken[0]}"
+            if heading_surface_scan is not heading_scan:
+                _collect_post_surface_scan(heading_scan, heading_surface_scan)
         else:
             h_level = 1
             heading_surface = ""
@@ -424,26 +442,28 @@ def _prepare_render_draft(
             if HASH_HEADING.match(cleaned_para.strip()):
                 p_level, p_htext = heading_parts(cleaned_para)
                 surf_scan = parse_markers(p_htext)
-                if surf_scan.broken and render_error is None:
-                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                _collect_post_surface_scan(raw_scan, surf_scan)
                 para_specs.append((p_htext, "heading", p_level, surf_scan))
                 continue
             bullet = _bullet_item_text(cleaned_para)
             if bullet is not None:
                 surf_scan = parse_markers(bullet)
-                if surf_scan.broken and render_error is None:
-                    render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+                _collect_post_surface_scan(raw_scan, surf_scan)
                 para_specs.append((bullet, "bullet", 0, surf_scan))
                 continue
             surf_scan = raw_scan if cleaned_para == raw_para else parse_markers(cleaned_para)
-            if surf_scan.broken and render_error is None:
-                render_error = f"Unreadable citation marker: {surf_scan.broken[0]}"
+            if surf_scan is not raw_scan:
+                _collect_post_surface_scan(raw_scan, surf_scan)
             para_specs.append((cleaned_para, "body", 0, surf_scan))
 
         staged_sections.append((h_level, heading_surface, heading_surface_scan, para_specs))
 
     for chunk in _visual_text_chunks(visuals):
-        _collect_scan(parse_markers(chunk))
+        raw_chunk_scan = parse_markers(chunk)
+        _collect_scan(raw_chunk_scan)
+        cleaned_chunk = prose_for_surface(chunk, "word")
+        if cleaned_chunk != chunk:
+            _collect_post_surface_scan(raw_chunk_scan, parse_markers(cleaned_chunk))
 
     catalog = HarvardCatalog.from_sources(prepared_sources, cited_ids=cited_ids)
     frozen_dups = frozenset(dups)
@@ -1032,6 +1052,36 @@ def _index_saved_sources(sources: object) -> dict[str, str]:
     return labels
 
 
+_MAX_CITATION_PAGE_LEN = 64
+_LOCATOR_ATOM = r"(?:\d{1,6}(?:\.\d{1,4}){0,3}|[ivxlcdmIVXLCDM]{1,10})"
+_LOCATOR_UNIT = (
+    rf"(?:(?:pp?|ch|sec|para|fig|tab)\.?\s+)?"
+    rf"{_LOCATOR_ATOM}(?:\s*[-–—]\s*{_LOCATOR_ATOM})?"
+)
+_SAFE_CITATION_PAGE_RE = re.compile(
+    rf"^{_LOCATOR_UNIT}(?:\s*,\s*{_LOCATOR_UNIT}){{0,8}}$",
+    re.IGNORECASE,
+)
+
+
+def sanitize_citation_page(raw_page: str) -> str | None:
+    """Validate and normalize a Word CITATION ``\\p`` locator, returning None if unsafe."""
+    if not isinstance(raw_page, str):
+        return None
+    if len(raw_page) > _MAX_CITATION_PAGE_LEN:
+        return None
+    if strip_control_and_bidi(raw_page) != raw_page:
+        return None
+    if any(ch in "\r\n\t\"'@[]" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_page):
+        return None
+    cleaned = " ".join(raw_page.strip().split())
+    if not cleaned:
+        return ""
+    if _SAFE_CITATION_PAGE_RE.fullmatch(cleaned) is None:
+        return None
+    return cleaned
+
+
 def _parse_citation_instruction(instr: str) -> list[tuple[str, str]]:
     tokens: list[tuple[bool, str]] = []
     for match in _INSTR_TOKEN.finditer(instr):
@@ -1048,15 +1098,17 @@ def _parse_citation_instruction(instr: str) -> list[tuple[str, str]]:
     while idx < len(tokens):
         is_quoted, tok = tokens[idx]
         if is_quoted or not tok.startswith("\\"):
-            idx += 1
-            continue
+            return []
         flag = tok.casefold()
         has_arg = idx + 1 < len(tokens) and (
             tokens[idx + 1][0] or not tokens[idx + 1][1].startswith("\\")
         )
         if flag == "\\p":
             if has_arg:
-                items[-1][1] = tokens[idx + 1][1]
+                safe_page = sanitize_citation_page(tokens[idx + 1][1])
+                if safe_page is None:
+                    return []
+                items[-1][1] = safe_page
                 idx += 2
             else:
                 idx += 1
@@ -1076,7 +1128,10 @@ def _parse_citation_instruction(instr: str) -> list[tuple[str, str]]:
 def _format_citation_marker(items: Sequence[tuple[str, str]]) -> str:
     parts: list[str] = []
     for label, raw_page in items:
-        page = _PAGE_PREFIX.sub("", raw_page.strip())
+        safe_page = sanitize_citation_page(raw_page)
+        if safe_page is None:
+            raise ValueError(f"Invalid citation page locator: {raw_page!r}")
+        page = _PAGE_PREFIX.sub("", safe_page).strip()
         if not page:
             parts.append(f"@{label}")
         elif _PAGE_RANGE_SEP.search(page):
@@ -1213,13 +1268,15 @@ def read_citation_fields(
         rebuilt: list[str] = []
         for kind, payload in paragraph_segments(para):
             if kind == "text":
-                rebuilt.append(payload)
-                for cite_text in _find_plain_citations(payload):
+                clean_payload = strip_control_and_bidi(str(payload))
+                rebuilt.append(clean_payload)
+                for cite_text in _find_plain_citations(clean_payload):
                     plain_citations.append(PlainCitation(cite_text, para_idx))
                 continue
 
             items, visible = payload
-            if all(sid in labels for sid, _pg in items):
+            clean_visible = strip_control_and_bidi(str(visible))
+            if all(sid in labels and sanitize_citation_page(pg) is not None for sid, pg in items):
                 marker = _format_citation_marker([(labels[sid], pg) for sid, pg in items])
                 rebuilt.append(marker)
                 markers.append(marker)
@@ -1228,19 +1285,19 @@ def read_citation_fields(
                         marker=marker,
                         source_ids=tuple(sid for sid, _pg in items),
                         pages=tuple(pg for _sid, pg in items),
-                        visible=visible,
+                        visible=clean_visible,
                         paragraph_index=para_idx,
                     )
                 )
             else:
-                rebuilt.append(visible)
+                rebuilt.append(clean_visible)
                 for sid, pg in items:
                     if sid not in labels:
                         unmatched.append(
                             UnmatchedField(
                                 source_id=sid,
-                                page=pg,
-                                visible=visible,
+                                page=sanitize_citation_page(pg) or "",
+                                visible=clean_visible,
                                 paragraph_index=para_idx,
                             )
                         )

@@ -911,13 +911,20 @@ def _kind_name(raw: str) -> str:
     return name
 
 
+_SENTENCE_SCAN_WINDOW = 500
+
+
 def _sentence_start(text: str, at: int) -> int:
-    """Start of the sentence that contains this position."""
-    start = 0
-    for index in range(at):
-        if text[index] in ".!?\n":
-            start = index + 1
-    return start
+    """Start of the sentence that contains this position (bounded backward scan)."""
+    end = min(at, len(text))
+    floor = max(0, end - _SENTENCE_SCAN_WINDOW)
+    best = max(
+        text.rfind(".", floor, end),
+        text.rfind("!", floor, end),
+        text.rfind("?", floor, end),
+        text.rfind("\n", floor, end),
+    )
+    return best + 1 if best >= floor else floor
 
 
 def _negated(text: str, at: int) -> bool:
@@ -1314,6 +1321,9 @@ def _regular_file(path) -> bool:
     return path.is_file() and not _linked_answer_path(path)
 
 
+_MAX_BRIEF_META_BYTES = 2 * 1024 * 1024
+
+
 def _read_brief_meta(essay_id: str) -> dict[str, Any] | None:
     """The side file when it is a readable object. A bad file is ignored.
 
@@ -1324,10 +1334,35 @@ def _read_brief_meta(essay_id: str) -> dict[str, Any] | None:
     path = _brief_meta_path(essay_id)
     if not _regular_file(path):
         return None
+    flags = os.O_RDONLY
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_BRIEF_META_BYTES:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        limit = _MAX_BRIEF_META_BYTES + 1
+        while total < limit:
+            chunk = os.read(fd, min(65_536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+        if total > _MAX_BRIEF_META_BYTES:
+            return None
+        data = json.loads(b"".join(chunks).decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return None
+    finally:
+        os.close(fd)
     if not isinstance(data, dict):
         return None
     digest = data.get("brief_sha256")

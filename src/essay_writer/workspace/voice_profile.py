@@ -449,7 +449,7 @@ def _clean_ceiling_rules(ceiling: Sequence[str]) -> list[str]:
     for raw in ceiling:
         if not isinstance(raw, str):
             raise ValueError("Each ceiling rule must be a string.")
-        item = _strip_inline_sensitive_tokens(" ".join(raw.split()))
+        item = _neutralize_fence_markers(_strip_inline_sensitive_tokens(" ".join(raw.split())))
         if not item:
             continue
         item = item[:MAX_CEILING_RULE_CHARS].rstrip()
@@ -472,7 +472,7 @@ def _clean_excerpts(excerpts: Sequence[str] | None) -> list[str]:
     for raw in excerpts:
         if not isinstance(raw, str):
             raise ValueError("Each excerpt must be a string.")
-        scrubbed = _scrub_prose(raw)
+        scrubbed = scrub_voice_sample(raw)
         if not scrubbed:
             continue
         trimmed = _trim_excerpt(
@@ -968,6 +968,13 @@ def _neutralize_fence_markers(text: str) -> str:
     """Keep single-line sample text unable to mimic prompt fence delimiters."""
     single_line = " ".join(strip_control_and_bidi(text).split())
     return _FENCE_MARKER_RE.sub("--", single_line)
+
+
+def scrub_voice_sample(text: str) -> str:
+    """Scrub cover headers, local paths, emails, student IDs, BiDi, and prompt fences."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    return _neutralize_fence_markers(_scrub_prose(text))
 
 
 def voice_profile_sample_excerpts(profile: Mapping[str, Any] | None) -> list[str]:

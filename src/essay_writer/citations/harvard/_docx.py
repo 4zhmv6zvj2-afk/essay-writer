@@ -21,6 +21,7 @@ from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.exceptions import XmlchemyError
 from docx.oxml.ns import qn
 from docx.styles import BabelFish
+from docx.table import _Cell
 from lxml import etree
 
 from essay_writer.citations.harvard._format import (
@@ -35,10 +36,16 @@ _MAX_DOCX_FILE_BYTES = 50 * 1024 * 1024
 _MAX_DOCX_ENTRIES = 2_000
 _MAX_DOCX_MEMBER_BYTES = 20 * 1024 * 1024
 _MAX_DOCX_TOTAL_UNCOMPRESSED = 64 * 1024 * 1024
+_MAX_DOCX_MEMBER_NAME_BYTES = 512
+_MAX_DOCX_RELS_BYTES = 1 * 1024 * 1024
+_MAX_DOCX_RELS_ENTRIES = 5_000
+_MAX_DOCX_REL_TARGET_LEN = 2_048
+_MAX_DOCX_TABLE_CELLS = 20_000
 
 _DOCX_OPEN_ERRORS = (
     OSError,
     ValueError,
+    TypeError,
     KeyError,
     AttributeError,
     RecursionError,
@@ -73,16 +80,46 @@ def _read_bounded_bytes(path: Path) -> bytes:
     return b"".join(chunks)
 
 
+def _validate_rels_payload(rels_bytes: bytes, remaining_entries: int) -> int:
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    try:
+        root = etree.fromstring(rels_bytes, parser=parser)
+    except etree.LxmlError as exc:
+        raise ValueError(f"Word document contains invalid relationship XML: {exc}") from exc
+    count = 0
+    for elem in root.iter():
+        tag = elem.tag
+        if isinstance(tag, str) and (tag == "Relationship" or tag.endswith("}Relationship")):
+            count += 1
+            if count > remaining_entries:
+                raise ValueError("Word document has too many relationships.")
+            target_val = elem.get("Target")
+            if target_val is not None and len(target_val) > _MAX_DOCX_REL_TARGET_LEN:
+                raise ValueError("Word document contains an oversized relationship target.")
+    return count
+
+
 def _validate_archive(raw: bytes) -> None:
     with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
         infos = archive.infolist()
         if len(infos) > _MAX_DOCX_ENTRIES:
             raise ValueError("Word document has too many ZIP members.")
         total = 0
+        rels_total_bytes = 0
+        rels_total_entries = 0
         for info in infos:
+            if (
+                len(info.filename.encode("utf-8", errors="surrogatepass"))
+                > _MAX_DOCX_MEMBER_NAME_BYTES
+            ):
+                raise ValueError("Word document contains an oversized ZIP member name.")
             if info.file_size > _MAX_DOCX_MEMBER_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member.")
+            is_rels = info.filename.casefold().endswith(".rels")
+            if is_rels and info.file_size > _MAX_DOCX_RELS_BYTES:
+                raise ValueError("Word document relationships exceed size limit.")
             member_total = 0
+            rels_chunks: list[bytes] = []
             with archive.open(info, "r") as handle:
                 while True:
                     chunk = handle.read(65536)
@@ -95,6 +132,16 @@ def _validate_archive(raw: bytes) -> None:
                         or total > _MAX_DOCX_TOTAL_UNCOMPRESSED
                     ):
                         raise ValueError("Word document uncompressed size exceeds limit.")
+                    if is_rels:
+                        rels_total_bytes += len(chunk)
+                        if rels_total_bytes > _MAX_DOCX_RELS_BYTES:
+                            raise ValueError("Word document relationships exceed size limit.")
+                        rels_chunks.append(chunk)
+            if is_rels:
+                rels_total_entries += _validate_rels_payload(
+                    b"".join(rels_chunks),
+                    _MAX_DOCX_RELS_ENTRIES - rels_total_entries,
+                )
 
 
 def _open_docx_bounded(path: Path) -> Any:
@@ -255,21 +302,35 @@ def _body_citation_keys(body: list[Any]) -> tuple[frozenset[str], frozenset[str]
     return frozenset(field_keys), frozenset(marker_keys)
 
 
-def _table_paragraphs(tables: Any) -> list[Any]:
+def _table_paragraphs(
+    tables: Any,
+    *,
+    seen_cells: set[int] | None = None,
+    cell_budget: list[int] | None = None,
+) -> list[Any]:
     found: list[Any] = []
-    seen_cells: set[int] = set()
+    visited = seen_cells if seen_cells is not None else set()
+    budget = cell_budget if cell_budget is not None else [_MAX_DOCX_TABLE_CELLS]
     for table in tables or ():
-        for row in table.rows:
-            for cell in row.cells:
-                tc = getattr(cell, "_tc", None)
-                cell_key = id(tc) if tc is not None else id(cell)
-                if cell_key in seen_cells:
+        if budget[0] <= 0:
+            break
+        tbl = getattr(table, "_tbl", None)
+        if tbl is None:
+            continue
+        for tr in tbl.tr_lst:
+            for tc in tr.tc_lst:
+                if budget[0] <= 0:
+                    return found
+                cell_key = id(tc)
+                if cell_key in visited:
                     continue
-                seen_cells.add(cell_key)
+                visited.add(cell_key)
+                budget[0] -= 1
+                cell = _Cell(tc, table)
                 found.extend(cell.paragraphs)
                 nested = getattr(cell, "tables", None)
-                if nested:
-                    found.extend(_table_paragraphs(nested))
+                if nested and budget[0] > 0:
+                    found.extend(_table_paragraphs(nested, seen_cells=visited, cell_budget=budget))
     return found
 
 

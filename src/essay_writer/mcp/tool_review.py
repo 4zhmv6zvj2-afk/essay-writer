@@ -33,6 +33,7 @@ from essay_writer.mcp.common import (
     require_str,
     version_archived_refusal,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 
 
 def _parse_review_craft_findings(raw_findings: Any) -> tuple[GateFinding, ...]:
@@ -246,6 +247,8 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 "review_context": ctx.to_dict(),
                 "ir_sha256": ctx.manuscript.ir_sha256,
                 "can_pass": blockers_n == 0,
+                "untrusted": True,
+                "untrusted_notice": UNTRUSTED_FENCE,
             },
         )
 

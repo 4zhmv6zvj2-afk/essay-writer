@@ -28,6 +28,7 @@ from essay_writer.domain.ir import (
     GateFinding,
 )
 from essay_writer.domain.manuscript_codec import quote_appears_in_text
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
@@ -282,6 +283,8 @@ def inspect_downloaded_source(
         "total_chars": total_chars,
         "offset": clamped_offset,
         "truncated": truncated,
+        "untrusted": True,
+        "untrusted_notice": UNTRUSTED_FENCE,
         "text": sliced,
     }
 

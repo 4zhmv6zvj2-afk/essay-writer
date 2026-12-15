@@ -13,6 +13,7 @@ from typing import Any, Final
 from mcp import types
 
 from essay_writer.diagnostics import incident as diagnostics_incident
+from essay_writer.diagnostics import redaction as diagnostics_redaction
 from essay_writer.domain.ir import ManuscriptIR, RubricRow
 from essay_writer.engine.compiler import CompileError
 from essay_writer.engine.evidence_verify import load_verified_source_texts
@@ -84,22 +85,27 @@ DEFAULT_ERROR_NEXT_STEP: Final[str] = (
     "Review the message above and try that step again, or ask to pack a support zip."
 )
 _LEGACY_FINGERPRINT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
-    r"[^.!?\n]*previewFingerprint[^.!?\n]*[.!?]?",
+    r"(?:^|(?<=[.!?\n]))[^.!?\n]*previewFingerprint[^.!?\n]*[.!?]?",
     re.IGNORECASE,
 )
 _MAC_SYSTEM_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+_STUDENT_TEXT_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"notice", "local_notice", "reason", "message", "summary", "next", "error"}
+)
 
 
 def sanitize_student_text(text: str, *, fallback: str = "Done.") -> str:
-    """Guarantee calm, plain-English student prose free of tracebacks, hashes, and jargon."""
+    """Guarantee calm, plain-English student prose free of tracebacks, hashes, secrets, and paths."""
     if not isinstance(text, str) or not text.strip():
         return fallback
     cleaned = _TRACEBACK_RE.sub("", text).strip()
-    cleaned = _LEGACY_FINGERPRINT_SENTENCE_RE.sub("", cleaned).strip()
+    if "previewfingerprint" in cleaned.casefold():
+        cleaned = _LEGACY_FINGERPRINT_SENTENCE_RE.sub("", cleaned).strip()
     cleaned = _SQLITE_ERR_RE.sub("storage issue", cleaned)
     cleaned = _SHA256_HEX_RE.sub("the current draft version", cleaned)
     for pattern, replacement in _JARGON_SUBS:
         cleaned = pattern.sub(replacement, cleaned)
+    cleaned = diagnostics_redaction.scrub(cleaned)
     cleaned = " ".join(cleaned.splitlines()).strip() if "\n\n\n" in cleaned else cleaned.strip()
     return cleaned or fallback
 
@@ -229,7 +235,8 @@ def format_student_error(exc: BaseException) -> tuple[str, str, str]:
         )
     if isinstance(exc, (ValueError, TypeError, KeyError)):
         fallback_msg = "Some required details were missing or formatted unexpectedly. Please check and try again."
-        msg = sanitize_student_text(str(exc), fallback=fallback_msg)
+        raw_err = str(exc)[:4000]
+        msg = sanitize_student_text(raw_err, fallback=fallback_msg)
         if not msg or msg == "Done.":
             msg = fallback_msg
         return "invalid-input", msg, default_next_step_for_code("invalid-input")
@@ -251,6 +258,25 @@ def format_student_error(exc: BaseException) -> tuple[str, str, str]:
         "Something unexpected happened on that step. Please try again, or ask me to pack a support zip.",
         DEFAULT_ERROR_NEXT_STEP,
     )
+
+
+def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
+    """Recursively scrub secrets from MCP data payloads and scrub paths from student text fields."""
+    if isinstance(value, Mapping):
+        return {
+            str(k): _scrub_mcp_data_value(v, key=str(k))
+            for k, v in value.items()
+            if str(k) != "previewFingerprint"
+        }
+    if isinstance(value, list):
+        return [_scrub_mcp_data_value(item, key=key) for item in value]
+    if isinstance(value, tuple):
+        return [_scrub_mcp_data_value(item, key=key) for item in value]
+    if isinstance(value, str):
+        if key in _STUDENT_TEXT_DATA_KEYS:
+            return diagnostics_redaction.scrub(value)
+        return diagnostics_redaction.scrub_preserving_paths(value)
+    return value
 
 
 def strip_legacy_fingerprint_keys(value: Any) -> Any:
@@ -319,7 +345,7 @@ def make_result(
     if extra:
         for key, value in extra.items():
             structured[key] = value
-    sanitized_structured = strip_legacy_fingerprint_keys(structured)
+    sanitized_structured = _scrub_mcp_data_value(structured)
     payload_json = json.dumps(
         sanitized_structured,
         ensure_ascii=False,
@@ -667,6 +693,39 @@ def version_archived_refusal(
                 continue
 
     if matched_seq_id is None:
+        candidate_modules: list[str] = []
+        if check_essay_id and isinstance(essay_id, str) and essay_id.strip():
+            try:
+                candidate_modules.append(module_code(essay_id.strip()))
+            except ValueError:
+                pass
+        if (
+            isinstance(check_module_versions, str)
+            and check_module_versions.strip()
+            and essay_id_error(check_module_versions.strip()) is None
+        ):
+            mod_cand = check_module_versions.strip()
+            if mod_cand not in candidate_modules:
+                candidate_modules.append(mod_cand)
+        for mod_cand in candidate_modules:
+            if is_archived(mod_cand):
+                return make_result(
+                    tool=tool,
+                    action=action,
+                    ok=False,
+                    error_code="module-archived",
+                    essay_id=essay_id or mod_cand,
+                    summary=(
+                        f"Module {mod_cand} is archived so its essays stay protected. "
+                        f"Unarchive {mod_cand} first to make changes."
+                    ),
+                    next_step=(f"Unarchive {mod_cand} first, or reopen it to start a new version."),
+                    data={
+                        "read_only": True,
+                        "module_archived": True,
+                        "module": mod_cand,
+                    },
+                )
         return None
     diagnostics_incident.note(
         "version-archived-readonly",

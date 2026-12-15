@@ -54,7 +54,7 @@ _NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
 )
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
@@ -194,10 +194,13 @@ def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str
         return []
     parts = [p.strip() for p in _PAGE_RANGE_SEP_RE.split(raw) if p.strip()]
     if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        start_num, end_num = int(parts[0]), int(parts[1])
-        if start_num <= end_num and (end_num - start_num) <= 50:
-            missing = [str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages]
-            return missing
+        if len(parts[0]) <= 9 and len(parts[1]) <= 9:
+            start_num, end_num = int(parts[0]), int(parts[1])
+            if start_num <= end_num and (end_num - start_num) <= 50:
+                missing = [
+                    str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages
+                ]
+                return missing
         return [p for p in parts if p not in printed_pages]
     return [p for p in parts if p not in printed_pages]
 
@@ -291,10 +294,10 @@ def _audit_unquoted_exact(
 
     for section in manuscript.sections:
         for para in section.paragraphs:
-            non_quote_units = [u for u in para if u.origin != "quote"]
-            if not non_quote_units:
+            para_units = [u for u in para if u.text.strip()]
+            if not para_units:
                 continue
-            para_text = " ".join(u.text.strip() for u in non_quote_units if u.text.strip())
+            para_text = " ".join(u.text.strip() for u in para_units)
             if not para_text:
                 continue
             spans = _quote_spans(para_text)
@@ -314,8 +317,8 @@ def _audit_unquoted_exact(
                     ):
                         flagged_sentences.add(g_sent)
                         hit_unit = next(
-                            (u for u in non_quote_units if g_sent in u.text),
-                            non_quote_units[0],
+                            (u for u in para_units if g_sent in u.text),
+                            para_units[0],
                         )
                         findings.append(
                             GateFinding(
@@ -576,6 +579,18 @@ def _run_gate1_citations(
                         sentence_id=None,
                     )
                 )
+                for anchor in extract_citation_anchors(section.heading):
+                    _record_cited(anchor.source_id)
+                    findings.extend(
+                        _audit_anchor(
+                            anchor,
+                            evidence=evidence,
+                            rejected_ids=rejected_ids,
+                            section_id=section.section_id,
+                            sentence_id=None,
+                            excerpt=section.heading,
+                        )
+                    )
 
         for para in section.paragraphs:
             for unit in para:
@@ -635,6 +650,27 @@ def _run_gate1_citations(
                     sentence_id=None,
                 )
             )
+            for header in visual.headers:
+                if header.strip():
+                    findings.extend(
+                        _check_writer_marker_text(
+                            header,
+                            marker_sources,
+                            section_id=section.section_id,
+                            sentence_id=None,
+                        )
+                    )
+            for row in visual.rows:
+                for cell in row:
+                    if cell.strip():
+                        findings.extend(
+                            _check_writer_marker_text(
+                                cell,
+                                marker_sources,
+                                section_id=section.section_id,
+                                sentence_id=None,
+                            )
+                        )
             for anchor in _collect_visual_anchors(visual):
                 _record_cited(anchor.source_id)
                 findings.extend(

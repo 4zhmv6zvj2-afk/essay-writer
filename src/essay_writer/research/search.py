@@ -106,6 +106,9 @@ API_TIMEOUT = 20.0
 MAX_SAVED_ABSTRACTS = 20
 MAX_SEARCH_WORKERS = 4
 MAX_UNPAYWALL_WORKERS = 4
+MAX_FLOOR_CARD_HITS = 1_000
+MAX_FLOOR_CARD_BYTES = 10 * 1024 * 1024
+MAX_GATHER_FLOOR = 200
 
 _NETWORK_ERRORS = (
     safe_url.Refused,
@@ -164,13 +167,39 @@ def openalex_status() -> dict[str, Any]:
     return {"key_present": openalex_api_key() is not None}
 
 
-def _redact_remote_detail(text: str) -> str:
-    secrets = [
-        value
+def _active_lookup_secrets() -> list[str]:
+    return [
+        value.strip()
         for value in (openalex_api_key(), setup_store.consensus_api_key(), unpaywall_email())
         if isinstance(value, str) and value.strip()
     ]
-    return debug_log.scrub(text, secrets)
+
+
+def _redact_remote_detail(text: str) -> str:
+    return debug_log.scrub(text)
+
+
+def _url_contains_secret(url: str) -> bool:
+    for secret in _active_lookup_secrets():
+        if len(secret) < 4:
+            continue
+        variants = (
+            secret,
+            urllib.parse.quote(secret, safe=""),
+            urllib.parse.quote_plus(secret),
+        )
+        if any(variant in url or variant.casefold() in url.casefold() for variant in variants):
+            return True
+    return False
+
+
+def _clean_remote_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or _url_contains_secret(cleaned):
+        return None
+    return cleaned
 
 
 _QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
@@ -206,10 +235,10 @@ def _refusal_detail(status: int, body: bytes) -> str:
     if status == 429 and safe_url.is_quota_cap_body(body):
         for candidate in candidates:
             if " " in candidate:
-                return _redact_remote_detail(candidate)[:200]
+                return _redact_remote_detail(candidate[:4096])[:200]
         return _QUOTA_CAP_DETAIL
     if candidates:
-        return _redact_remote_detail(candidates[0])[:200]
+        return _redact_remote_detail(candidates[0][:4096])[:200]
     return f"HTTP {status}" if status else "the look-up did not answer"
 
 
@@ -219,7 +248,7 @@ def _student_lookup_detail(detail: str) -> str:
     match = _NON_PUBLIC_ADDRESS.search(scrubbed)
     if match is None:
         return scrubbed[:200]
-    _OPERATOR.warning("look-up refused: %s", scrubbed)
+    _OPERATOR.warning("look-up refused: non-public address")
     rest = scrubbed[match.end() :].lstrip(" .")
     if rest.endswith(">"):
         rest = rest[:-1].rstrip()
@@ -311,7 +340,7 @@ def _abstract_from_index(index: object) -> str:
 def _clean_author_name(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    return re.sub(r"\s+", " ", html.unescape(value)).strip()
+    return _redact_remote_detail(re.sub(r"\s+", " ", html.unescape(value)).strip())
 
 
 def _biblio_text(value: object) -> str:
@@ -320,7 +349,7 @@ def _biblio_text(value: object) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", html.unescape(value)).strip()
+        return _redact_remote_detail(re.sub(r"\s+", " ", html.unescape(value)).strip())
     return ""
 
 
@@ -329,7 +358,7 @@ def _hit(
 ) -> dict[str, Any] | None:
     if not isinstance(title, str):
         return None
-    cleaned_title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+    cleaned_title = _redact_remote_detail(re.sub(r"\s+", " ", html.unescape(title)).strip())
     if not cleaned_title:
         return None
     item: dict[str, Any] = {"title": cleaned_title, "source": source}
@@ -338,7 +367,7 @@ def _hit(
     elif isinstance(year, str) and year.strip().isdigit():
         item["year"] = year.strip()
     clean_doi = canonical_doi(doi)
-    if clean_doi:
+    if clean_doi and not _url_contains_secret(clean_doi):
         item["doi"] = clean_doi
     names: list[str] = []
     if isinstance(authors, list):
@@ -385,14 +414,14 @@ def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
     """Keep official open-access and PDF URLs. A missing URL stays off the hit."""
     access = work.get("open_access")
     if isinstance(access, dict):
-        oa_url = access.get("oa_url")
-        if isinstance(oa_url, str) and oa_url.strip():
-            hit["oa_url"] = oa_url.strip()
+        oa_url = _clean_remote_url(access.get("oa_url"))
+        if oa_url:
+            hit["oa_url"] = oa_url
     best = work.get("best_oa_location")
     if isinstance(best, dict):
-        pdf_url = best.get("pdf_url")
-        if isinstance(pdf_url, str) and pdf_url.strip():
-            hit["pdf_url"] = pdf_url.strip()
+        pdf_url = _clean_remote_url(best.get("pdf_url"))
+        if pdf_url:
+            hit["pdf_url"] = pdf_url
 
 
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
@@ -440,7 +469,7 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
                 hit["retracted"] = True
             abstract = _abstract_from_index(work.get("abstract_inverted_index"))
             if abstract:
-                hit["abstract"] = abstract
+                hit["abstract"] = _redact_remote_detail(abstract)[:MAX_ABSTRACT_CHARS]
             _copy_openalex_urls(hit, work)
             _copy_openalex_biblio(hit, work)
             hits.append(hit)
@@ -450,7 +479,12 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
     next_cursor = meta.get("next_cursor")
     # A short page, or a missing cursor, has no further official page.
     if isinstance(next_cursor, str) and next_cursor.strip() and row_count >= 5:
-        body["next_cursor"] = next_cursor.strip()
+        cursor_text = next_cursor.strip()
+        if (
+            not _url_contains_secret(cursor_text)
+            and _redact_remote_detail(cursor_text) == cursor_text
+        ):
+            body["next_cursor"] = cursor_text
     return body
 
 
@@ -484,7 +518,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     if not isinstance(tier, str) or not tier.strip():
         tier = "unspecified"
     else:
-        tier = tier.strip().casefold()
+        tier = _redact_remote_detail(tier.strip()).casefold()
     hits: list[dict[str, Any]] = []
     raw_results = payload.get("results")
     for paper in raw_results[:MAX_SEARCH_RESULTS] if isinstance(raw_results, list) else []:
@@ -500,9 +534,11 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         if hit:
             abstract = paper.get("abstract")
             if isinstance(abstract, str):
-                cleaned_abstract = html.unescape(abstract).strip()
+                cleaned_abstract = _redact_remote_detail(
+                    html.unescape(abstract)[:MAX_ABSTRACT_CHARS].strip()
+                )
                 if cleaned_abstract:
-                    hit["abstract"] = cleaned_abstract
+                    hit["abstract"] = cleaned_abstract[:MAX_ABSTRACT_CHARS]
             journal = _biblio_text(paper.get("journal_name"))
             if journal:
                 hit["journal"] = journal
@@ -510,9 +546,9 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
                 cleaned = _biblio_text(paper.get(key))
                 if cleaned:
                     hit[key] = cleaned
-            url_val = paper.get("url")
-            if isinstance(url_val, str) and url_val.strip():
-                hit["url"] = url_val.strip()
+            url_val = _clean_remote_url(paper.get("url"))
+            if url_val:
+                hit["url"] = url_val
             hits.append(hit)
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
@@ -522,7 +558,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {"called": True, "tier": tier, "hits": hits, "row_count": row_count}
     next_page = payload.get("next_page")
     ended = payload.get("is_end") is True
-    has_next = isinstance(next_page, int) and not isinstance(next_page, bool)
+    has_next = isinstance(next_page, int) and not isinstance(next_page, bool) and next_page > 0
     full = row_count >= page_size
     if ended or not has_next:
         return body
@@ -541,7 +577,10 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
         return {"called": False, "skipped": "no-email", "doi": doi}
     if resolver_mode() == "off":
         return {"called": False, "skipped": "resolvers-off", "doi": doi}
-    url = unpaywall_doi_url(doi, email)
+    try:
+        url = unpaywall_doi_url(doi, email)
+    except ValueError:
+        return {"called": False, "skipped": "invalid-doi", "doi": doi}
     try:
         with _UNPAYWALL_GATE:
             payload = _get_json(url, {"User-Agent": "essay-writer"})
@@ -560,17 +599,17 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     if isinstance(location, dict):
         # url_for_pdf, then the official url only when no PDF URL is provided.
         # z_authors is deprecated and is not copied.
-        pdf = location.get("url_for_pdf")
-        if isinstance(pdf, str) and pdf.strip():
-            oa_url = pdf.strip()
+        pdf = _clean_remote_url(location.get("url_for_pdf"))
+        if pdf:
+            oa_url = pdf
         else:
-            landing = location.get("url")
-            if isinstance(landing, str) and landing.strip():
-                oa_url = landing.strip()
+            landing = _clean_remote_url(location.get("url"))
+            if landing:
+                oa_url = landing
     row: dict[str, Any] = {"called": True, "doi": doi, "oa_url": oa_url}
     title = payload.get("title")
     if isinstance(title, str):
-        cleaned_title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+        cleaned_title = _redact_remote_detail(re.sub(r"\s+", " ", html.unescape(title)).strip())
         if cleaned_title:
             row["title"] = cleaned_title
     year = payload.get("year")
@@ -1245,7 +1284,7 @@ def _collect_unpaywall_dois(slot: dict[str, Any], seen: set[str]) -> list[str]:
         slot["unpaywall_skipped"] = "no-email"
     pending: list[str] = []
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
-        if len(pending) >= MAX_UNPAYWALL_LOOKUPS:
+        if len(seen) >= MAX_UNPAYWALL_LOOKUPS:
             break
         doi_key = canonical_doi(hit.get("doi"))
         if doi_key and doi_key not in seen:
@@ -1425,7 +1464,11 @@ def _take_consensus(
     if isinstance(body.get("pagination"), str) and body["pagination"].strip():
         current["pagination"] = body["pagination"].strip()
         current.pop("next_page", None)
-    elif isinstance(body.get("next_page"), int) and not isinstance(body.get("next_page"), bool):
+    elif (
+        isinstance(body.get("next_page"), int)
+        and not isinstance(body.get("next_page"), bool)
+        and body["next_page"] > 0
+    ):
         current["next_page"] = body["next_page"]
         current.pop("pagination", None)
     else:
@@ -1596,11 +1639,30 @@ def _build_floor_card(
         if isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
         else rate_for_words(None)
     )
+    needed = max(1, min(needed, MAX_GATHER_FLOOR))
+
+    def _slots_over_budget() -> bool:
+        total_hits = 0
+        total_bytes = 0
+        for item_slot in slots:
+            for hit in _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"]):
+                total_hits += 1
+                if total_hits >= MAX_FLOOR_CARD_HITS:
+                    return True
+                for val in hit.values():
+                    if isinstance(val, str):
+                        total_bytes += len(val)
+                    elif isinstance(val, list):
+                        total_bytes += sum(len(x) for x in val if isinstance(x, str))
+                if total_bytes >= MAX_FLOOR_CARD_BYTES:
+                    return True
+        return False
+
     pages = 0
-    while count < needed and pages < _PAGE_CAP:
+    while count < needed and pages < _PAGE_CAP and not _slots_over_budget():
         moved = False
         for slot in slots:
-            if count >= needed:
+            if count >= needed or _slots_over_budget():
                 break
             cursor = slot["openalex"].get("next_cursor")
             if isinstance(cursor, str) and cursor in seen_cursors:

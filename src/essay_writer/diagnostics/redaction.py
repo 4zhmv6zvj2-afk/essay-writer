@@ -79,14 +79,22 @@ _ENV_SECRETS = (
     "OPENALEX_API_KEY",
     "XAI_API_KEY",
 )
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
+)
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
 _XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
-_HOME_PATH = re.compile(r"""(?<![A-Za-z0-9._-])(?:/private)?/(?:Users|home)/[^/\s"'`,;}\])<>\\]+""")
-_VOLUME_PATH = re.compile(r"""(?<![A-Za-z0-9._-])(?:/private)?/Volumes/[^/\s"'`,;}\])<>\\]+""")
+_HOME_PATH = re.compile(
+    r"""(?<![A-Za-z0-9._-])(?:/(?:private|System/Volumes/Data))?/(?:Users|home)/[^/\s"'`,;}\])<>\\]+""",
+    re.IGNORECASE,
+)
+_VOLUME_PATH = re.compile(
+    r"""(?<![A-Za-z0-9._-])(?:/private)?/Volumes/(?:[^/\s"'`,;}\])<>\\]+(?: [^/\s"'`,;}\])<>\\.:]+){0,3}(?=/)|[^/\s"'`,;}\])<>\\]+)""",
+    re.IGNORECASE,
+)
 _GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
 _GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
 _AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
@@ -282,10 +290,8 @@ def stored_secret_values() -> list[str]:
     return found
 
 
-def redact_text(text: str) -> str:
-    """Redact absolute home/volume paths, emails, and common secret tokens."""
-    if not isinstance(text, str) or not text:
-        return ""
+def _mask_known_patterns(text: str) -> str:
+    """Redact common secret tokens, credentials, and emails without altering filesystem paths."""
     cleaned = text
     cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_EQUALS.sub(lambda match: match.group(1) + REDACTED, cleaned)
@@ -313,17 +319,22 @@ def redact_text(text: str) -> str:
     cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
     cleaned = _EMAIL.sub(REDACTED, cleaned)
-    cleaned = _HOME_PATH.sub("<home>", cleaned)
-    cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
     return cleaned
 
 
-def scrub(text: str, secrets: list[str] | None = None) -> str:
-    """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
+def redact_text(text: str) -> str:
+    """Redact absolute home/volume paths, emails, and common secret tokens."""
     if not isinstance(text, str) or not text:
         return ""
+    cleaned = _mask_known_patterns(text)
+    cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
+    cleaned = _HOME_PATH.sub("<home>", cleaned)
+    return cleaned
+
+
+def _mask_stored_values(text: str, extra_values: list[str] | None = None) -> str:
     candidates: set[str] = set()
-    for item in [*(secrets or []), *stored_secret_values()]:
+    for item in [*(extra_values or []), *stored_secret_values()]:
         if isinstance(item, str):
             stripped = item.strip()
             if (
@@ -334,10 +345,35 @@ def scrub(text: str, secrets: list[str] | None = None) -> str:
                 candidates.add(stripped)
                 candidates.add(urllib.parse.quote(stripped, safe=""))
                 candidates.add(urllib.parse.quote_plus(stripped))
-    cleaned = text
-    for secret in sorted(candidates, key=len, reverse=True):
-        cleaned = cleaned.replace(secret, REDACTED)
-    return redact_text(cleaned)
+    if not candidates:
+        return text
+    ordered = sorted(candidates, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(needle) for needle in ordered))
+    spans = [(match.start(), match.end()) for match in pattern.finditer(text)]
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(REDACTED)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def scrub_preserving_paths(text: str, extra_values: list[str] | None = None) -> str:
+    """Drop stored/explicit secrets, tokens, and emails while preserving filesystem paths."""
+    if not isinstance(text, str) or not text:
+        return ""
+    return _mask_known_patterns(_mask_stored_values(text, extra_values))
+
+
+def scrub(text: str, secrets: list[str] | None = None) -> str:
+    """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
+    if not isinstance(text, str) or not text:
+        return ""
+    return redact_text(_mask_stored_values(text, secrets))
 
 
 def redact_bytes(payload: bytes) -> bytes:
