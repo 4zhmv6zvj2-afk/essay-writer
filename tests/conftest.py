@@ -39,6 +39,7 @@ def _isolated_home(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("HOME", str(isolated_home))
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
+        mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
         mp.setattr(
             Path,
             "home",
