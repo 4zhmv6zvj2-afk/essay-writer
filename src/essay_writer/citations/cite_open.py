@@ -1126,6 +1126,22 @@ _EDGE_RUNNING_PAGE_OF = re.compile(
     r"^(?P<prefix>[^\n]{1,480}?)\s++([1-9]\d{0,3})\s++of\s++([1-9]\d{0,3})\s*+$",
     re.IGNORECASE,
 )
+_STANDALONE_SLASH_PAGE_OF = re.compile(
+    r"^[ \t]*+(?:page[ \t]++)?([1-9]\d{0,3})[ \t]*+/[ \t]*+([1-9]\d{0,3})[ \t]*+$",
+    re.IGNORECASE,
+)
+_EDGE_SLASH_PAGE_OF = re.compile(r"(?<![\w/])([1-9]\d{0,3})[ \t]*+/[ \t]*+([1-9]\d{0,3})[ \t]*+$")
+_EDGE_LEADING_SLASH_PAGE_OF = re.compile(
+    r"^[ \t]*+(?:page[ \t]++)?([1-9]\d{0,3})[ \t]*+/[ \t]*+([1-9]\d{0,3})"
+    r"(?:[ \t]{2,}+|\t|[ \t]*+[|·•—–-][ \t]*+)\S",
+    re.IGNORECASE,
+)
+_PUBLISHER_BANNER_CUE = re.compile(
+    r"(?:doi\.org|\bdoi\b|\b10\.\d{4,9}/|https?://|\||\bpage\b)",
+    re.IGNORECASE,
+)
+_EDGE_ACM_LEADING = re.compile(r"^([1-9]\d{0,3}):([1-9]\d{0,3})[ \t]++[A-Z]")
+_ACM_FOLIO_TOKEN = re.compile(r"([1-9]\d{0,3}):([1-9]\d{0,3})")
 _MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
 _EDGE_PAGE_LABEL = re.compile(
     r"^(?:page\s+|p\.\s*|[-–—]\s*)([1-9]\d{0,3})(?:\s*[-–—])?$",
@@ -1244,6 +1260,29 @@ _NON_FOLIO_AFTER = _MONTH_WORDS | frozenset(
 )
 
 
+_ACM_NON_FOLIO_BEFORE = _MONTH_WORDS | frozenset(
+    {
+        "at",
+        "time",
+        "utc",
+        "gmt",
+        "am",
+        "pm",
+        "ratio",
+        "scale",
+        "odds",
+        "clock",
+        "chapter",
+        "section",
+        "doi",
+        "issn",
+        "isbn",
+        "copyright",
+        "©",
+    }
+)
+
+
 def _valid_page_of(page_str: str, total_str: str) -> str | None:
     page_num = int(page_str)
     total_num = int(total_str)
@@ -1252,12 +1291,110 @@ def _valid_page_of(page_str: str, total_str: str) -> str | None:
     return None
 
 
-def _extract_page_of(line: str, *, is_edge: bool) -> str | None:
-    """Return N from a valid 'N of M' or 'Page N of M' indicator (1 <= N <= M, M >= 2)."""
+def _valid_slash_page_of(
+    page_str: str,
+    total_str: str,
+    *,
+    total_pages: int | None,
+    expected_page: int | None = None,
+) -> str | None:
+    """Validate 'N / M' or 'N/M' strictly against the PDF's exact page count."""
+    if total_pages is None or total_pages < 2:
+        return None
+    page_num = int(page_str)
+    total_num = int(total_str)
+    if total_num != total_pages or not (1 <= page_num <= total_num):
+        return None
+    if expected_page is not None and page_num != expected_page:
+        return None
+    return str(page_num)
+
+
+def _valid_acm_folio(
+    article_str: str,
+    page_str: str,
+    *,
+    total_pages: int | None,
+) -> str | None:
+    """Validate an ACM '<article>:<page>' folio, rejecting year:page cites and out-of-range pages."""
+    if _YEAR_TOKEN.fullmatch(article_str):
+        return None
+    page_num = int(page_str)
+    if page_num < 1:
+        return None
+    if total_pages is not None and page_num > total_pages:
+        return None
+    return str(page_num)
+
+
+_SLASH_CONTEXT_BLOCK = frozenset(
+    {
+        "ratio",
+        "scale",
+        "odds",
+        "published",
+        "accepted",
+        "received",
+        "revised",
+        "updated",
+        "dated",
+        "submitted",
+    }
+)
+_SLASH_NON_FOLIO_BEFORE = _NON_FOLIO_BEFORE | _SLASH_CONTEXT_BLOCK
+_SLASH_SEGMENT_SEP = re.compile(r"[|—–•·;\t]")
+
+
+def _slash_prefix_allowed(prefix: str) -> bool:
+    stripped = prefix.strip()
+    if not stripped:
+        return True
+    trailing_segment = _SLASH_SEGMENT_SEP.split(stripped)[-1].strip()
+    if not trailing_segment:
+        return True
+    tokens = trailing_segment.split()
+    prev = tokens[-1].rstrip(".,:;)").casefold()
+    if not prev or prev in {"page", "p"}:
+        return True
+    if prev in _SLASH_NON_FOLIO_BEFORE or prev.endswith(("©", "(c)")):
+        return False
+    recent = [tok.rstrip(".,:;)").casefold() for tok in tokens[-3:]]
+    return not any(tok in _SLASH_CONTEXT_BLOCK for tok in recent)
+
+
+def _extract_page_of(
+    line: str,
+    *,
+    is_edge: bool,
+    total_pages: int | None = None,
+    page_idx: int | None = None,
+) -> str | None:
+    """Return N from a valid 'N of M', 'Page N of M', or exact-total 'N / M' folio indicator."""
     explicit_standalone = _PAGE_OF.match(line)
     if explicit_standalone is not None:
         return _valid_page_of(explicit_standalone.group(1), explicit_standalone.group(2))
-    if not is_edge or len(line) > _MAX_EDGE_LINE_CHARS:
+    if len(line) > _MAX_EDGE_LINE_CHARS:
+        return None
+    if not is_edge:
+        if total_pages is not None and total_pages >= 2 and page_idx is not None:
+            expected_page = page_idx + 1
+            standalone_slash = _STANDALONE_SLASH_PAGE_OF.match(line)
+            if standalone_slash is not None:
+                return _valid_slash_page_of(
+                    standalone_slash.group(1),
+                    standalone_slash.group(2),
+                    total_pages=total_pages,
+                    expected_page=expected_page,
+                )
+            if _PUBLISHER_BANNER_CUE.search(line):
+                banner_slash = _EDGE_SLASH_PAGE_OF.search(line)
+                if banner_slash is not None and _slash_prefix_allowed(line[: banner_slash.start()]):
+                    return _valid_slash_page_of(
+                        banner_slash.group(1),
+                        banner_slash.group(2),
+                        total_pages=total_pages,
+                        expected_page=expected_page,
+                    )
         return None
     bare = _BARE_PAGE_OF.match(line)
     if bare is not None:
@@ -1285,17 +1422,72 @@ def _extract_page_of(line: str, *, is_edge: bool) -> str | None:
             ):
                 if prev[-1].isdigit() or prev[0].isupper() or prev_clean == "al":
                     return candidate
+    if total_pages is not None and total_pages >= 2:
+        standalone_slash = _STANDALONE_SLASH_PAGE_OF.match(line)
+        if standalone_slash is not None:
+            return _valid_slash_page_of(
+                standalone_slash.group(1),
+                standalone_slash.group(2),
+                total_pages=total_pages,
+            )
+        lead_slash = _EDGE_LEADING_SLASH_PAGE_OF.match(line)
+        if lead_slash is not None:
+            return _valid_slash_page_of(
+                lead_slash.group(1),
+                lead_slash.group(2),
+                total_pages=total_pages,
+            )
+        tail_slash = _EDGE_SLASH_PAGE_OF.search(line)
+        if tail_slash is not None and _slash_prefix_allowed(line[: tail_slash.start()]):
+            return _valid_slash_page_of(
+                tail_slash.group(1),
+                tail_slash.group(2),
+                total_pages=total_pages,
+            )
     return None
 
 
-def _edge_folio_tokens(line: str) -> list[str]:
+def _extract_acm_edge_folio(line: str, *, total_pages: int | None = None) -> str | None:
+    """Return page N from an ACM edge running head ('1:2 Author' or 'Running Title 111:3')."""
+    if len(line) > _MAX_EDGE_LINE_CHARS:
+        return None
+    lead_acm = _EDGE_ACM_LEADING.match(line)
+    if lead_acm is not None:
+        return _valid_acm_folio(lead_acm.group(1), lead_acm.group(2), total_pages=total_pages)
+    stripped = line.rstrip(" \t")
+    parts = stripped.rsplit(None, 1)
+    if len(parts) == 2:
+        before, tail = parts[0].strip(), parts[1]
+        trail_acm = _ACM_FOLIO_TOKEN.fullmatch(tail)
+        if trail_acm is not None and before and _DOWNLOAD.search(before) is None:
+            prev_tokens = before.split()
+            prev = prev_tokens[-1].rstrip(".,:;)") if prev_tokens else ""
+            prev_clean = prev.casefold()
+            if (
+                prev
+                and prev_clean not in _ACM_NON_FOLIO_BEFORE
+                and not prev_clean.endswith(("©", "(c)"))
+            ):
+                return _valid_acm_folio(
+                    trail_acm.group(1),
+                    trail_acm.group(2),
+                    total_pages=total_pages,
+                )
+    return None
+
+
+def _edge_folio_tokens(line: str, *, total_pages: int | None = None) -> list[str]:
     """Extract folio candidates from a page's top/bottom header or footer edge line."""
     if len(line) > _MAX_EDGE_LINE_CHARS:
         return []
     tokens: list[str] = []
-    page_of = _extract_page_of(line, is_edge=True)
+    page_of = _extract_page_of(line, is_edge=True, total_pages=total_pages)
     if page_of is not None:
         tokens.append(page_of)
+        return tokens
+    acm_page = _extract_acm_edge_folio(line, total_pages=total_pages)
+    if acm_page is not None:
+        tokens.append(acm_page)
         return tokens
     labeled = _EDGE_PAGE_LABEL.fullmatch(line)
     if labeled is not None:
@@ -1326,8 +1518,10 @@ def _edge_folio_tokens(line: str) -> list[str]:
 
 
 def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[str, ...]:
+    total_pages = len(page_texts)
     page_candidates: list[list[str]] = []
-    for text in page_texts:
+    page_is_structured: list[bool] = []
+    for page_idx, text in enumerate(page_texts):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         seen_on_page: set[str] = set()
         candidates: list[str] = []
@@ -1345,18 +1539,40 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                 page_of_edge_indices.update(non_margin[:3])
                 page_of_edge_indices.update(non_margin[-3:])
 
-        # Prefer explicit header/footer 'N of M' / 'Page N of M' page indicators
-        # over spurious body numbers like figure axis ticks or margin line numbers.
+        # Prefer explicit header/footer 'N of M', 'Page N of M', or exact-total 'N / M'
+        # page indicators over spurious body numbers like figure axis ticks or margin line numbers.
         page_of_hits: list[str] = []
         for line_idx, token in enumerate(lines):
             if has_margin_line_numbers and line_idx in margin_indices:
                 continue
-            hit = _extract_page_of(token, is_edge=line_idx in page_of_edge_indices)
+            hit = _extract_page_of(
+                token,
+                is_edge=line_idx in page_of_edge_indices,
+                total_pages=total_pages,
+                page_idx=page_idx,
+            )
             if hit is not None and hit not in seen_on_page:
                 seen_on_page.add(hit)
                 page_of_hits.append(hit)
         if page_of_hits:
             page_candidates.append(page_of_hits)
+            page_is_structured.append(True)
+            continue
+
+        # Prefer explicit ACM '<article>:<page>' running-head folios over bare edge/body numbers.
+        acm_hits: list[str] = []
+        for line_idx, token in enumerate(lines):
+            if has_margin_line_numbers and line_idx in margin_indices:
+                continue
+            if line_idx not in edge_indices:
+                continue
+            acm_hit = _extract_acm_edge_folio(token, total_pages=total_pages)
+            if acm_hit is not None and acm_hit not in seen_on_page:
+                seen_on_page.add(acm_hit)
+                acm_hits.append(acm_hit)
+        if acm_hits:
+            page_candidates.append(acm_hits)
+            page_is_structured.append(True)
             continue
 
         edge_hits: list[str] = []
@@ -1369,7 +1585,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             if re.fullmatch(r"[1-9]\d{0,3}", token):
                 extracted.append(token)
             elif is_edge:
-                extracted.extend(_edge_folio_tokens(token))
+                extracted.extend(_edge_folio_tokens(token, total_pages=total_pages))
             for item in extracted:
                 if item not in seen_on_page:
                     seen_on_page.add(item)
@@ -1384,29 +1600,71 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
             candidates.extend(edge_hits)
             candidates.extend(body_hits)
         page_candidates.append(candidates)
+        page_is_structured.append(False)
 
     page_nums = [{int(tok) for tok in cands} for cands in page_candidates]
-    total_pages = len(page_nums)
+    has_structured_doc_folios = total_pages >= 2 and any(page_is_structured)
 
-    def _is_sequential_year_folio(page_idx: int, value: int) -> bool:
-        if page_idx > 0 and (value - 1) in page_nums[page_idx - 1]:
+    connected_nums: list[set[int]] = [
+        {int(tok) for tok in cands} if is_struct else set()
+        for cands, is_struct in zip(page_candidates, page_is_structured, strict=False)
+    ]
+    if has_structured_doc_folios:
+        for page_idx in range(total_pages):
+            if page_is_structured[page_idx]:
+                continue
+            for val in page_nums[page_idx]:
+                if page_idx > 0 and (val - 1) in connected_nums[page_idx - 1]:
+                    connected_nums[page_idx].add(val)
+                elif (
+                    page_idx > 1
+                    and not connected_nums[page_idx - 1]
+                    and (val - 2) in connected_nums[page_idx - 2]
+                ):
+                    connected_nums[page_idx].add(val)
+        for page_idx in range(total_pages - 1, -1, -1):
+            if page_is_structured[page_idx]:
+                continue
+            for val in page_nums[page_idx]:
+                if page_idx + 1 < total_pages and (val + 1) in connected_nums[page_idx + 1]:
+                    connected_nums[page_idx].add(val)
+                elif (
+                    page_idx + 2 < total_pages
+                    and not connected_nums[page_idx + 1]
+                    and (val + 2) in connected_nums[page_idx + 2]
+                ):
+                    connected_nums[page_idx].add(val)
+
+    def _is_sequential_in(nums_by_page: list[set[int]], page_idx: int, value: int) -> bool:
+        if page_idx > 0 and (value - 1) in nums_by_page[page_idx - 1]:
             return True
-        if page_idx + 1 < total_pages and (value + 1) in page_nums[page_idx + 1]:
+        if page_idx + 1 < total_pages and (value + 1) in nums_by_page[page_idx + 1]:
             return True
-        if page_idx > 1 and not page_nums[page_idx - 1] and (value - 2) in page_nums[page_idx - 2]:
+        if (
+            page_idx > 1
+            and not nums_by_page[page_idx - 1]
+            and (value - 2) in nums_by_page[page_idx - 2]
+        ):
             return True
         return (
             page_idx + 2 < total_pages
-            and not page_nums[page_idx + 1]
-            and (value + 2) in page_nums[page_idx + 2]
+            and not nums_by_page[page_idx + 1]
+            and (value + 2) in nums_by_page[page_idx + 2]
         )
 
     found: list[str] = []
     for page_idx, candidates in enumerate(page_candidates):
+        unstructured_under_structured_doc = (
+            has_structured_doc_folios and not page_is_structured[page_idx]
+        )
         for token in candidates:
             if article_number and token == article_number:
                 continue
-            if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_year_folio(page_idx, int(token)):
+            if unstructured_under_structured_doc and int(token) not in connected_nums[page_idx]:
+                continue
+            if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(
+                page_nums, page_idx, int(token)
+            ):
                 continue
             found.append(token)
     return tuple(found)

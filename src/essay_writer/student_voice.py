@@ -283,20 +283,30 @@ def prose_for_surface(text: str, surface: str) -> str:
     if not isinstance(text, str) or not text:
         return text
 
-    def outside(part: str) -> str:
+    def outside(part: str, *, after_quote: bool, before_quote: bool) -> str:
         if not part:
             return part
         if surface == "word":
-            return for_word(part)
-        return strip_word_labels(part)
+            cleaned = for_word(part)
+            if not cleaned:
+                if after_quote and before_quote and part[0].isspace():
+                    return " "
+                return ""
+            prefix = " " if after_quote and part[0].isspace() and cleaned[0] not in ".,;:" else ""
+            suffix = " " if before_quote and part[-1].isspace() else ""
+            return f"{prefix}{cleaned}{suffix}"
+        cleaned = strip_word_labels(part)
+        if after_quote:
+            cleaned = re.sub(r"^ +([.,;:])", r"\1", cleaned)
+        return cleaned
 
     pieces: list[str] = []
     last = 0
     for match in _QUOTED_SPAN.finditer(text):
-        pieces.append(outside(text[last : match.start()]))
+        pieces.append(outside(text[last : match.start()], after_quote=last > 0, before_quote=True))
         pieces.append(strip_word_labels(match.group(0)))
         last = match.end()
-    pieces.append(outside(text[last:]))
+    pieces.append(outside(text[last:], after_quote=last > 0, before_quote=False))
     return "".join(pieces)
 
 
