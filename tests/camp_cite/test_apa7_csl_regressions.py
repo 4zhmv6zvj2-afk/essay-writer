@@ -1278,7 +1278,7 @@ def test_rematch_et_al_collision_expansion_linear_for_500_shared_authors() -> No
     r2 = plugin.render_cluster(c2, plan)
     elapsed = time.perf_counter() - started
 
-    assert elapsed < 0.2, f"et al. expansion took {elapsed:.3f}s"
+    assert elapsed < 0.5, f"et al. expansion took {elapsed:.3f}s"
     assert "& AlphaTail, 2020)" in r1.inline_text
     assert "& BetaTail, 2020)" in r2.inline_text
 

@@ -237,7 +237,7 @@ def _sample_claim_nodes() -> list[dict[str, Any]]:
 
 @pytest.mark.contract
 def test_vnext_exact_tool_counts_isolation_and_valid_output_schemas() -> None:
-    assert len(WRITER_TOOL_SPECS) == 6
+    assert len(WRITER_TOOL_SPECS) == 7
     assert len(REVIEWER_TOOL_SPECS) == 1
 
     writer_names = [tool.name for tool in WRITER_TOOL_SPECS]

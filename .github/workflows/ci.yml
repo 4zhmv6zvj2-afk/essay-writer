@@ -392,7 +392,7 @@ jobs:
           assert checked["checked"] is True, checked
           assert checked["endnote"] == "Harvard", checked
 
-          # Live stdio smoke check on installed wheel entry points (default 7-tool servers, no --vnext).
+          # Live stdio smoke check on installed wheel entry points (default 8-tool servers, no --vnext).
           entry_bin = pathlib.Path(sys.executable).parent / "essay-writer"
           assert entry_bin.is_file(), f"wheel console script missing: {entry_bin}"
           smoke_home = pathlib.Path(tempfile.mkdtemp(prefix="ew-wheel-home-"))
@@ -423,6 +423,7 @@ jobs:
                           "essay_draft",
                           "essay_compile",
                           "essay_system",
+                          "camp_cite",
                       ], w_tools
                       listed = await writer.call_tool("essay_project", {"action": "list"})
                       assert listed.is_error is False, listed

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-_DOI_URL = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/)", re.IGNORECASE)
+_DOI_HOSTS = frozenset({"doi.org", "dx.doi.org"})
 _DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
 _ISBN_PREFIX = re.compile(r"^isbn(?:[-\s]?(?:10|13))?[:\s]*", re.IGNORECASE)
 _ISSN_PREFIX = re.compile(r"^issn[:\s]*", re.IGNORECASE)
@@ -31,11 +31,54 @@ def _scalar_text(value: object) -> str:
     return ""
 
 
+def _extract_doi_url_path(raw: str) -> str | None:
+    """Return the DOI path when ``raw`` is a ``doi.org`` or ``dx.doi.org`` URL, else ``None``."""
+    text = raw.strip()
+    if not text or "\\" in text or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in text):
+        return None
+    if "://" in text:
+        candidate = text
+    elif "/" in text and not text.startswith(("/", "//")):
+        candidate = f"https://{text}"
+    else:
+        return None
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return None
+    if (parsed.hostname or "").lower() not in _DOI_HOSTS:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and not (
+        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    ):
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    path = parsed.path.lstrip("/")
+    return path if path else None
+
+
+def is_doi_url(value: object) -> bool:
+    """Return True when ``value`` is a ``doi.org`` or ``dx.doi.org`` URL with a non-empty path."""
+    return _extract_doi_url_path(_scalar_text(value)) is not None
+
+
 def canonical_doi(value: object) -> str:
     """DOI with the URL and ``doi:`` label removed, trailing dot dropped, case folded."""
     raw = _scalar_text(value).casefold()
     while raw:
-        updated = _DOI_LABEL.sub("", _DOI_URL.sub("", raw)).strip().rstrip(".")
+        extracted = _extract_doi_url_path(raw)
+        updated = extracted if extracted is not None else raw
+        updated = _DOI_LABEL.sub("", updated).strip().rstrip(".")
         if updated == raw:
             break
         raw = updated
