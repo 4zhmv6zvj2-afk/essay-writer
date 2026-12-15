@@ -22,17 +22,24 @@ _COURSE_CODE = r"[A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?"
 _MINTED_CODE = r"[A-Z]{4,16}"
 ESSAY_ID = re.compile(rf"^(?:{_COURSE_CODE}|{_MINTED_CODE})$")
 SEQUENCE_ID = re.compile(rf"^({_COURSE_CODE}|{_MINTED_CODE})-([1-9][0-9]*)$")
-BRIEF_NAMES = frozenset({"brief.md", "brief.txt", "brief.docx"})
+BRIEF_NAMES = frozenset({"brief.md", "brief.txt", "brief.docx", "brief.pdf"})
 SCHEME_NAMES = (
     "mark-scheme.md",
     "mark-scheme.txt",
     "mark-scheme.docx",
+    "mark-scheme.pdf",
+    "marking-scheme.md",
+    "marking-scheme.txt",
+    "marking-scheme.docx",
+    "marking-scheme.pdf",
     "marking-guideline.md",
     "marking-guideline.txt",
     "marking-guideline.docx",
+    "marking-guideline.pdf",
     "rubric.md",
     "rubric.txt",
     "rubric.docx",
+    "rubric.pdf",
     "marking-table.md",
     "marking-table.txt",
 )

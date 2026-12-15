@@ -24,7 +24,7 @@ from essay_writer.research.saved_sources import UNFINISHED as UNFINISHED
 from essay_writer.research.saved_sources import draft_block_reason
 from essay_writer.research.search_state import load_gather_record
 from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
-from essay_writer.workspace.paths import module_code, uploads_dir
+from essay_writer.workspace.paths import BRIEF_NAMES, module_code, uploads_dir
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
@@ -711,7 +711,7 @@ def _unpaywall_missing(questions: list[dict[str, Any]]) -> bool:
 
 def _is_brief_locator(locator: str) -> bool:
     name = locator.replace("\\", "/").rsplit("/", 1)[-1].casefold()
-    return name in {"brief.md", "brief.txt", "brief.docx"}
+    return name in BRIEF_NAMES
 
 
 def _upload_header(text: str) -> dict[str, str] | None:

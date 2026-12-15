@@ -27,6 +27,7 @@ from essay_writer.workspace import setup_store
 from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
+    BRIEF_NAMES,
     ESSAY_ID,
     essay_dir,
     is_archived,
@@ -197,9 +198,7 @@ def pack_health(
         "word": sorted((state.get("word") or {}).keys()),
         "revisions": len(state.get("revisions") or []),
         "shelf": sorted((state.get("shelf") or {}).keys()),
-        "brief": (essay_dir(essay_id) / "brief.md").is_file()
-        or (essay_dir(essay_id) / "brief.txt").is_file()
-        or (essay_dir(essay_id) / "brief.docx").is_file(),
+        "brief": any((essay_dir(essay_id) / name).is_file() for name in BRIEF_NAMES),
         "upload_dir": uploads_dir(essay_id).is_dir(),
     }
     if sequence:
