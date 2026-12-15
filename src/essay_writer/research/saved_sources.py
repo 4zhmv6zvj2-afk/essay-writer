@@ -1821,7 +1821,9 @@ def writer_sources_lines(essay_id: str) -> list[str]:
     return [
         writer_source_line(essay_id, entry, gathered=gathered)
         for entry in entries
-        if isinstance(entry, dict) and _text(entry.get("short_id"))
+        if isinstance(entry, dict)
+        and _text(entry.get("short_id"))
+        and not is_retracted_source(entry)
     ]
 
 

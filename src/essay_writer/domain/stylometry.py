@@ -978,11 +978,19 @@ def blend_profiles(
     hashes = tuple(
         dict.fromkeys((*past_sample_profile.sample_hashes, *writing_sheet_profile.sample_hashes))
     )
-    excerpts = tuple(
-        dict.fromkeys(
-            (*writing_sheet_profile.scrubbed_excerpts, *past_sample_profile.scrubbed_excerpts)
-        )
-    )[:2]
+    blended_excerpts: list[str] = []
+    if past_sample_profile.scrubbed_excerpts:
+        blended_excerpts.append(past_sample_profile.scrubbed_excerpts[0])
+    if writing_sheet_profile.scrubbed_excerpts:
+        first_sheet = writing_sheet_profile.scrubbed_excerpts[0]
+        if first_sheet not in blended_excerpts:
+            blended_excerpts.append(first_sheet)
+    for ex in (*writing_sheet_profile.scrubbed_excerpts, *past_sample_profile.scrubbed_excerpts):
+        if len(blended_excerpts) >= 2:
+            break
+        if ex not in blended_excerpts:
+            blended_excerpts.append(ex)
+    excerpts = tuple(blended_excerpts[:2])
 
     return StylometricProfile(
         mode="combined",
@@ -1672,10 +1680,15 @@ def audit_student_voice_preservation(
     sec_cids_cache: dict[str, set[str]] = {}
     stopwords = _STOPWORDS
 
+    all_units: list[SentenceUnit] | None = None
+    all_cids: set[str] | None = None
+    all_stems: set[str] | None = None
+
     # 1. Seed-note coverage (citations & content terms) and complete-sentence overwrite checks.
     for seed in manuscript.seed_notes:
+        is_general = seed.section_id.strip().casefold() in {"general", "unassigned"}
         section = sections_by_id.get(seed.section_id)
-        if section is None:
+        if section is None and not is_general:
             findings.append(
                 GateFinding(
                     code="voice-seed-dropped",
@@ -1691,17 +1704,43 @@ def audit_student_voice_preservation(
             )
             continue
 
-        sec_units = _section_sentences(section)
-        sec_cids = sec_cids_cache.get(section.section_id)
-        if sec_cids is None:
-            sec_cids = set()
-            for unit in sec_units:
-                for anchor in unit.locked_citations:
-                    sec_cids.add(anchor.source_id)
-                if "@S" in unit.text:
-                    for anchor in extract_citation_anchors(unit.text):
-                        sec_cids.add(anchor.source_id)
-            sec_cids_cache[section.section_id] = sec_cids
+        if is_general:
+            if all_units is None:
+                all_units = [u for sec in manuscript.sections for u in _section_sentences(sec)]
+                all_cids = set()
+                for unit in all_units:
+                    for anchor in unit.locked_citations:
+                        all_cids.add(anchor.source_id)
+                    if "@S" in unit.text:
+                        for anchor in extract_citation_anchors(unit.text):
+                            all_cids.add(anchor.source_id)
+                all_stems = {
+                    stem
+                    for unit in all_units
+                    for stem in _content_stems(unit.text)
+                    if stem not in stopwords
+                }
+            sec_units = all_units
+            sec_cids = all_cids or set()
+            target_sec_id = seed.section_id
+            sec_stems_override = all_stems
+        else:
+            if section is None:
+                continue
+            sec_units = _section_sentences(section)
+            sec_cids_cached = sec_cids_cache.get(section.section_id)
+            if sec_cids_cached is None:
+                sec_cids_cached = set()
+                for unit in sec_units:
+                    for anchor in unit.locked_citations:
+                        sec_cids_cached.add(anchor.source_id)
+                    if "@S" in unit.text:
+                        for anchor in extract_citation_anchors(unit.text):
+                            sec_cids_cached.add(anchor.source_id)
+                sec_cids_cache[section.section_id] = sec_cids_cached
+            sec_cids = sec_cids_cached
+            target_sec_id = section.section_id
+            sec_stems_override = None
 
         missing_cids = [cid for cid in seed.citation_ids if cid not in sec_cids]
         if missing_cids:
@@ -1710,10 +1749,10 @@ def audit_student_voice_preservation(
                     code="voice-seed-dropped",
                     severity="blocker",
                     gate_group="preservation",
-                    section_id=section.section_id,
+                    section_id=target_sec_id,
                     message=(
                         f"Student seed note {seed.note_id} required citation(s) "
-                        f"{', '.join(missing_cids)} were dropped from section {section.section_id}."
+                        f"{', '.join(missing_cids)} were dropped from section {target_sec_id}."
                     ),
                     excerpt=seed.raw_text[:180],
                     remediation="Restore every student-selected @S# citation in this section.",
@@ -1723,19 +1762,25 @@ def audit_student_voice_preservation(
         linked = [u for u in sec_units if u.source_note_id == seed.note_id]
 
         seed_stems = _content_stems(seed.raw_text)
-        sec_stems = sec_stems_cache.get(section.section_id)
-        if sec_stems is None:
-            sec_clean_parts = [
-                " ".join(unit.text.split())
-                if ('"' not in unit.text and "\u201c" not in unit.text and "@S" not in unit.text)
-                else _clean_prose_for_metrics(unit.text)
-                for unit in sec_units
-            ]
-            sec_blob = "\x00".join(sec_clean_parts).lower()
-            sec_stems = {
-                w[:5] for w in _WORD_RE.findall(sec_blob) if len(w) >= 4 and w not in stopwords
-            }
-            sec_stems_cache[section.section_id] = sec_stems
+        if sec_stems_override is not None:
+            sec_stems = sec_stems_override
+        else:
+            cached_stems = sec_stems_cache.get(target_sec_id)
+            if cached_stems is None:
+                sec_clean_parts = [
+                    " ".join(unit.text.split())
+                    if (
+                        '"' not in unit.text and "\u201c" not in unit.text and "@S" not in unit.text
+                    )
+                    else _clean_prose_for_metrics(unit.text)
+                    for unit in sec_units
+                ]
+                sec_blob = "\x00".join(sec_clean_parts).lower()
+                cached_stems = {
+                    w[:5] for w in _WORD_RE.findall(sec_blob) if len(w) >= 4 and w not in stopwords
+                }
+                sec_stems_cache[target_sec_id] = cached_stems
+            sec_stems = cached_stems
 
         content_dropped = False
         if len(seed_stems) >= 2 and not (seed.kind == "complete_sentence" and linked):
@@ -1747,7 +1792,7 @@ def audit_student_voice_preservation(
                         code="voice-seed-dropped",
                         severity="blocker",
                         gate_group="preservation",
-                        section_id=section.section_id,
+                        section_id=target_sec_id,
                         message=(
                             f"Student seed note {seed.note_id} content was largely dropped "
                             f"(only {retention * 100:.0f}% key term retention)."
@@ -1776,7 +1821,7 @@ def audit_student_voice_preservation(
                         code="voice-complete-overwritten",
                         severity="advisory",
                         gate_group="preservation",
-                        section_id=section.section_id,
+                        section_id=target_sec_id,
                         sentence_id=best_unit.sentence_id,
                         message=(
                             f"Already-complete student sentence {seed.note_id} was heavily "

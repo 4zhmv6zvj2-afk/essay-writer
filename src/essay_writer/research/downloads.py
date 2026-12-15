@@ -57,6 +57,7 @@ from essay_writer.research.download_state import (
 )
 from essay_writer.research.papers_to_download import rows_for_download
 from essay_writer.research.search_state import load_search_card
+from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
     DownloadDeliverables,
@@ -168,14 +169,15 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
     if not raw.strip():
         return "empty"
     pdf_type = kind in _PDF_TYPES or kind == ""
-    # A %PDF- prefix on an HTML or paywall page is not a saved PDF.
-    # A body without the %PDF- magic is not a PDF either.
+    has_pdf_structure = b"%%EOF" in raw or b"endobj" in raw or b"/Type" in raw[:8192]
+    # A %PDF- prefix on an HTML or plain-text paywall stub is not a saved PDF;
+    # a real structured PDF with %PDF- magic is a paper even if its title mentions paywalls.
     if (
         pdf_magic(raw)
         and kind not in _HTML_TYPES
         and pdf_type
         and not _looks_like_html(raw)
-        and not _paywall_text(raw)
+        and (has_pdf_structure or not _paywall_text(raw))
     ):
         return "paper"
     if _paywall_text(raw):
@@ -611,6 +613,8 @@ def _commit_candidate(
         elif "gap_only" in saved:
             attempts[url] = attempts.get(url, 0) + 1
             row = _failure_row(candidate, "read-gap", attempts[url])
+            if isinstance(saved.get("path"), str) and saved["path"]:
+                row["path"] = saved["path"]
             gaps = saved.get("read_gaps")
             if isinstance(gaps, list) and gaps:
                 row["read_gaps"] = gaps
@@ -649,9 +653,14 @@ def _run_work_loop(
     skipped: list[DownloadCandidate],
     moment: datetime,
     now: datetime | None,
+    initial_live_mark: datetime | None = None,
 ) -> None:
     """Fetch across distinct hosts with per-host serialization and deterministic commits."""
-    live_mark = _parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at"))
+    live_mark = (
+        initial_live_mark
+        if initial_live_mark is not None
+        else (_parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at")))
+    )
     run_bytes = 0
     fetchable_hosts = {
         _url_host(item["url"])
@@ -922,6 +931,7 @@ def run_downloads(
             skipped=skipped,
             moment=moment,
             now=now,
+            initial_live_mark=moment,
         )
         state["seen_urls"] = sorted(seen)
         state["attempts"] = attempts
@@ -1085,12 +1095,32 @@ def leftover_addresses(
         seen.add(text)
         found.append(row)
 
+    retracted_dois: set[str] = set()
+    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results", "unpaywall"):
+        bucket = card.get(bucket_name)
+        b_items: Sequence[Any] = ()
+        if isinstance(bucket, Mapping):
+            raw_b = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
+            if isinstance(raw_b, Sequence) and not isinstance(raw_b, (str, bytes)):
+                b_items = raw_b
+        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
+            b_items = bucket
+        for hit in b_items:
+            if isinstance(hit, Mapping) and is_retracted_source(hit):
+                r_doi = canonical_doi(hit.get("doi"))
+                if r_doi:
+                    retracted_dois.add(r_doi)
+
     for item in state.get("failures") or []:
-        if isinstance(item, dict):
-            add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
+        if isinstance(item, dict) and not is_retracted_source(item):
+            item_doi = canonical_doi(item.get("doi"))
+            if not (item_doi and item_doi in retracted_dois):
+                add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
     for item in card.get("unpaywall") or []:
-        if isinstance(item, dict):
-            add(item.get("oa_url"), doi=item.get("doi"))
+        if isinstance(item, dict) and not is_retracted_source(item):
+            item_doi = canonical_doi(item.get("doi"))
+            if not (item_doi and item_doi in retracted_dois):
+                add(item.get("oa_url"), doi=item.get("doi"))
 
     if vnext_sequence:
         for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
@@ -1115,7 +1145,10 @@ def leftover_addresses(
             for hit in items:
                 if not isinstance(hit, Mapping):
                     continue
-                if hit.get("is_retracted") is True or hit.get("retracted") is True:
+                if is_retracted_source(hit):
+                    continue
+                hit_doi = canonical_doi(hit.get("doi"))
+                if hit_doi and hit_doi in retracted_dois:
                     continue
                 for url_key in url_keys:
                     add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
@@ -1124,7 +1157,10 @@ def leftover_addresses(
             for item in extra_candidates:
                 if not isinstance(item, Mapping):
                     continue
-                if item.get("is_retracted") is True or item.get("retracted") is True:
+                if is_retracted_source(item):
+                    continue
+                item_doi = canonical_doi(item.get("doi"))
+                if item_doi and item_doi in retracted_dois:
                     continue
                 for url_key in ("pdf_url", "oa_url", "open_access_url", "url"):
                     add(item.get(url_key), doi=item.get("doi"), title=item.get("title"))
@@ -1136,8 +1172,10 @@ def leftover_addresses(
             if not isinstance(record, dict):
                 continue
             for source in record.get("sources") or []:
-                if isinstance(source, dict):
-                    add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
+                if isinstance(source, dict) and not is_retracted_source(source):
+                    src_doi = canonical_doi(source.get("doi"))
+                    if not (src_doi and src_doi in retracted_dois):
+                        add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
 
     if vnext_sequence:
         return without_keepers(essay_id, found)

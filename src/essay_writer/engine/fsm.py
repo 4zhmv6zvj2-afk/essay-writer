@@ -45,6 +45,7 @@ from essay_writer.domain.stylometry import (
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
+from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
 
 class WorkflowGateError(ValueError):
@@ -86,6 +87,71 @@ STUDENT_NOTE_INSTRUCTIONS: Final[str] = (
 
 _SECTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:sec|section)[-_ ]+", re.IGNORECASE)
 _SLUG_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-_]+")
+_POSITIONAL_SEC_RE: Final[re.Pattern[str]] = re.compile(r"^sec[-_]?(\d+)$", re.IGNORECASE)
+
+
+def _resolve_profile(store: SequenceStore) -> StylometricProfile | None:
+    """Load the sequence profile, falling back to the student's saved global voice profile."""
+    profile = store.load_profile()
+    if profile is not None:
+        return profile
+    return load_saved_stylometric_profile()
+
+
+def _canonicalize_seed_notes(
+    notes: tuple[StudentSeedNote, ...],
+    *,
+    claim_graph: ClaimGraph | None,
+    contract: AssignmentContract | None,
+) -> tuple[StudentSeedNote, ...]:
+    """Map heading/slug/positional seed section_ids onto planned ClaimGraph section_ids."""
+    planned_ids = _planned_section_ids(claim_graph)
+    if not planned_ids:
+        return notes
+    planned_set = set(planned_ids)
+    headings = {
+        sid: _resolve_section_heading(
+            sid,
+            existing_section=None,
+            planned_ids=planned_ids,
+            contract=contract,
+        )[0]
+        for sid in planned_ids
+    }
+    resolved: list[StudentSeedNote] = []
+    for note in notes:
+        raw_sid = note.section_id.strip()
+        if raw_sid in planned_set or raw_sid.casefold() in {"general", "unassigned"}:
+            resolved.append(note)
+            continue
+        matched_sid: str | None = None
+        for sid in planned_ids:
+            heading = headings[sid]
+            if heading and (
+                raw_sid.casefold() == heading.casefold()
+                or _normalize_slug(raw_sid) == _normalize_slug(heading)
+            ):
+                matched_sid = sid
+                break
+        if matched_sid is None:
+            pos_m = _POSITIONAL_SEC_RE.fullmatch(raw_sid)
+            if pos_m is not None:
+                pos = int(pos_m.group(1))
+                if 1 <= pos <= len(planned_ids):
+                    matched_sid = planned_ids[pos - 1]
+        if matched_sid is not None:
+            resolved.append(
+                StudentSeedNote(
+                    note_id=note.note_id,
+                    section_id=matched_sid,
+                    kind=note.kind,
+                    raw_text=note.raw_text,
+                    citation_ids=note.citation_ids,
+                )
+            )
+        else:
+            resolved.append(note)
+    return tuple(resolved)
 
 
 def _utc_now_iso() -> str:
@@ -487,7 +553,7 @@ def compute_phase(
         if word_count_acknowledged is None
         else word_count_acknowledged
     )
-    profile = store.load_profile()
+    profile = _resolve_profile(store)
     loaded_evidence = load_verified_source_texts(
         store.essay_id,
         evidence,
@@ -646,7 +712,7 @@ def resume_status(
     evidence = store.load_evidence()
     claim_graph = store.load_claim_graph()
     manuscript = store.load_latest_manuscript()
-    profile = store.load_profile()
+    profile = _resolve_profile(store)
     pending_actions = tuple(store.list_pending_tx())
     open_tickets = _open_revision_tickets(store)
 
@@ -831,7 +897,7 @@ def next_section_slice(
     evidence_catalog = store.load_evidence()
     claim_graph = store.load_claim_graph()
     manuscript = store.load_latest_manuscript()
-    profile = store.load_profile()
+    profile = _resolve_profile(store)
     open_tickets_all = _open_revision_tickets(store)
 
     require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
@@ -990,24 +1056,66 @@ def apply_micro_writing_sheet(
         if not isinstance(note, StudentSeedNote):
             raise TypeError(f"seed_notes[{idx}] must be StudentSeedNote, got {type(note).__name__}")
 
+    claim_graph = store.load_claim_graph()
+    contract = store.load_contract()
+    notes_tuple = _canonicalize_seed_notes(
+        notes_tuple,
+        claim_graph=claim_graph,
+        contract=contract,
+    )
+
     note_hashes = tuple(content_sha256(note.to_dict())[:16] for note in notes_tuple)
-    sheet_profile = compute_stylometric_profile(
-        [note.raw_text for note in notes_tuple],
+    prose_texts = [note.raw_text for note in notes_tuple if note.kind != "bullet"]
+    bullets_only = not prose_texts
+    raw_sheet_profile = compute_stylometric_profile(
+        prose_texts if prose_texts else [note.raw_text for note in notes_tuple],
         mode="writing_sheet",
         sample_hashes=note_hashes,
     )
+    if bullets_only:
+        std = standard_profile()
+        sheet_profile = StylometricProfile(
+            mode="writing_sheet",
+            sample_hashes=raw_sheet_profile.sample_hashes,
+            sentence_len_mean=max(raw_sheet_profile.sentence_len_mean, std.sentence_len_mean),
+            sentence_len_std=max(raw_sheet_profile.sentence_len_std, std.sentence_len_std),
+            clause_depth_mean=max(raw_sheet_profile.clause_depth_mean, std.clause_depth_mean),
+            nominalization_rate=raw_sheet_profile.nominalization_rate,
+            discourse_marker_rate=raw_sheet_profile.discourse_marker_rate,
+            passive_voice_ratio=raw_sheet_profile.passive_voice_ratio,
+            integral_citation_ratio=raw_sheet_profile.integral_citation_ratio,
+            long_word_rate=raw_sheet_profile.long_word_rate,
+            scrubbed_excerpts=raw_sheet_profile.scrubbed_excerpts,
+        )
+    else:
+        sheet_profile = raw_sheet_profile
 
     existing_profile = store.load_profile()
-    if existing_profile is None:
-        existing_profile = baseline_profile
+    saved_global = load_saved_stylometric_profile()
+    if baseline_profile is not None and (
+        existing_profile is None or existing_profile.mode in {"combined", "writing_sheet"}
+    ):
+        base_for_blend: StylometricProfile | None = baseline_profile
+    elif existing_profile is not None and existing_profile.mode not in {
+        "combined",
+        "writing_sheet",
+    }:
+        base_for_blend = existing_profile
+    elif saved_global is not None and (
+        existing_profile is None or existing_profile.mode in {"combined", "writing_sheet"}
+    ):
+        base_for_blend = saved_global
+    else:
+        base_for_blend = existing_profile
+
+    sheet_weight = 0.15 if bullets_only else 0.5
     final_profile = (
-        blend_profiles(existing_profile, sheet_profile)
-        if existing_profile is not None
+        blend_profiles(base_for_blend, sheet_profile, sheet_weight=sheet_weight)
+        if base_for_blend is not None
         else sheet_profile
     )
 
     latest = store.load_latest_manuscript()
-    contract = store.load_contract()
     evidence = store.load_evidence()
     contract_sha = contract.content_sha256() if contract is not None else ""
     evidence_sha = evidence.catalog_sha256 if evidence is not None else ""
@@ -1061,6 +1169,10 @@ def skip_micro_writing_sheet(
         if isinstance(reason, str) and reason.strip()
         else "Student explicitly skipped the Micro Writing Sheet"
     )
+    if store.load_profile() is None:
+        saved_global = load_saved_stylometric_profile()
+        if saved_global is not None:
+            store.save_profile(saved_global, actor=actor)
     return store.set_writing_sheet_status("skipped", actor=actor, summary=summary)
 
 
@@ -1103,7 +1215,7 @@ def commit_section(
     latest = store.load_latest_manuscript()
     contract = store.load_contract()
     evidence = store.load_evidence()
-    profile = store.load_profile()
+    profile = _resolve_profile(store)
     claim_graph = store.load_claim_graph()
 
     require_drafting_stops(store, contract=contract, claim_graph=claim_graph)

@@ -509,6 +509,13 @@ def _is_valid_pdf_file(path: Path) -> bool:
     return pdf_magic(head)
 
 
+_NON_SOURCE_UPLOAD_PDF_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:^|[\s_-])(?:assignment[\s_-]*brief|module[\s_-]*brief|coursework[\s_-]*brief|"
+    r"essay[\s_-]*brief|brief|marking[\s_-]*rubric|marking[\s_-]*scheme|mark[\s_-]*scheme|"
+    r"rubric|assessment[\s_-]*criteria)(?:[\s_-]*\d+)?\.pdf$"
+)
+
+
 def _scan_pdf_dir_no_symlink(
     folder: Path,
     *,
@@ -516,6 +523,8 @@ def _scan_pdf_dir_no_symlink(
     recursive: bool,
     out: list[str],
     seen_real: set[Path],
+    skip_hashes: frozenset[str] = frozenset(),
+    skip_brief_names: bool = False,
 ) -> None:
     if folder.is_symlink() or not folder.is_dir():
         return
@@ -539,10 +548,20 @@ def _scan_pdf_dir_no_symlink(
                 recursive=True,
                 out=out,
                 seen_real=seen_real,
+                skip_hashes=skip_hashes,
+                skip_brief_names=skip_brief_names,
             )
             continue
         if not _is_valid_pdf_file(entry):
             continue
+        if skip_brief_names and _NON_SOURCE_UPLOAD_PDF_RE.search(name):
+            continue
+        if skip_hashes:
+            try:
+                if file_sha256(entry) in skip_hashes:
+                    continue
+            except OSError:
+                continue
         real = entry.resolve()
         if real in seen_real:
             continue
@@ -628,6 +647,14 @@ def check_downloaded_pdfs(
             include_uploads = root.resolve() == default_work.resolve()
         except OSError:
             include_uploads = False
+    skip_hashes = frozenset(
+        h
+        for h in (
+            contract.brief_sha256 if contract is not None else None,
+            contract.rubric_sha256 if contract is not None else None,
+        )
+        if isinstance(h, str) and h
+    )
     if include_uploads:
         up_dir = uploads_dir(essay_id)
         _scan_pdf_dir_no_symlink(
@@ -636,6 +663,8 @@ def check_downloaded_pdfs(
             recursive=True,
             out=downloaded_files,
             seen_real=seen_real,
+            skip_hashes=skip_hashes,
+            skip_brief_names=True,
         )
 
     missing_papers: list[dict[str, Any]] = []

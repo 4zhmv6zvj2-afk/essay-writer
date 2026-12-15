@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from essay_writer.domain.ir import StylometricProfile
+from essay_writer.domain.manuscript_codec import split_sentences
 from essay_writer.domain.stylometry import (
     compute_stylometric_profile,
     esl_plain_profile,
@@ -227,14 +228,22 @@ _BARE_WORD_COUNT_RE = re.compile(
     re.IGNORECASE,
 )
 _REF_SECTION_RE = re.compile(
-    r"^(?:#{1,6}[ \t]+)?(?:\d+(?:\.\d+){0,4}\.?[ \t]+)?"
-    r"(?:references|reference[ \t]+list|bibliography|works[ \t]+cited|sources[ \t]+cited)"
-    r"[ \t]*(?::[ \t]*)?$",
+    r"^(?:#{1,6}[ \t]+)?(?:\*\*|__|\*)?(?:\d+(?:\.\d+){0,4}\.?[ \t]+)?"
+    r"(?:list[ \t]+of[ \t]+references|references|reference[ \t]+list|bibliography|works[ \t]+cited|sources[ \t]+cited)"
+    r"[ \t]*(?::[ \t]*)?(?:\*\*|__|\*)?$",
     re.IGNORECASE,
 )
 _MARKDOWN_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _NUMBERED_HEADING_RE = re.compile(r"^(?:section\s+\d+|\d+(?:\.\d+){0,3}\.?)\s+\S", re.IGNORECASE)
-_REF_ENTRY_START_RE = re.compile(r"^[A-Z][A-Za-z'\-]+,\s+[A-Z]\.(?:\s*[A-Z]\.)*")
+_REF_ENTRY_START_RE = re.compile(
+    r"^(?:"
+    r"\[\d{1,3}\]\s+\S|"
+    r"\d{1,3}\.\s+[^\W\d_][^\W\d_'\-]+,\s+[^\W\d_]|"
+    r"[^\W\d_][^\W\d_'\-]+(?:\s+[^\W\d_'\-]+){0,2},\s+(?:[^\W\d_]\.?(?:\s*[^\W\d_]\.?)*|[^\W\d_]{2,})|"
+    r"[A-Z][^\n(]{1,80}\(\s*(?:19|20)\d{2}[a-z]?\s*\)"
+    r")",
+    re.UNICODE,
+)
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}[a-z]?\b")
 _REF_MARKERS_RE = re.compile(
     r"(?:\bpp\.\s*\d+|\bvol\.\s*\d+|\bavailable\s+at\s*:|\baccessed\s*:|\bretrieved\s+from\b|"
@@ -328,7 +337,7 @@ def _is_header_line(line: str) -> bool:
         return True
     if _SHORT_HEADER_RE.match(stripped) and len(words) <= 12 and len(stripped) <= 100:
         # Guard against multi-sentence prose that happens to start with a label and colon.
-        if len(_SENTENCE_SPLIT_RE.split(stripped)) == 1:
+        if len(split_sentences(stripped)) <= 1:
             return True
     # Pure email / URL / DOI / local-path line with no analytical text.
     without_tokens = _strip_inline_sensitive_tokens(stripped)
@@ -383,7 +392,7 @@ def _trim_excerpt(
     if len(words) <= max_words and len(cleaned) <= max_chars:
         return cleaned
 
-    sentences = [part.strip() for part in _SENTENCE_SPLIT_RE.split(cleaned) if part.strip()]
+    sentences = [part.strip() for part in split_sentences(cleaned) if part.strip()]
     kept: list[str] = []
     kept_words = 0
     kept_chars = 0
@@ -576,6 +585,8 @@ def _docx_bytes_to_paragraphs(raw_bytes: bytes) -> list[tuple[str, bool]]:
         if total_chars > MAX_DOCX_TEXT_CHARS:
             break
         style_name = paragraph_style_name(para, styles)
+        if style_name.strip().casefold().startswith("toc"):
+            continue
         result.append((text, _is_heading_style(style_name)))
     return result
 
@@ -602,10 +613,21 @@ def _read_sample_file_paragraphs_and_sha(path: Path) -> tuple[list[tuple[str, bo
     if raw_bytes_opt is None:
         raise ValueError("Sample text file is unreadable or exceeds the size limit.")
     digest = hashlib.sha256(raw_bytes_opt).hexdigest()
-    try:
-        raw_text = raw_bytes_opt.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise ValueError("Sample text file is not valid UTF-8.") from exc
+    if raw_bytes_opt.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            raw_text = raw_bytes_opt.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Sample text file is not valid UTF-8.") from exc
+    else:
+        if b"\x00" in raw_bytes_opt:
+            raise ValueError("Sample text file is not valid UTF-8.")
+        try:
+            raw_text = raw_bytes_opt.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                raw_text = raw_bytes_opt.decode("cp1252")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Sample text file is not valid UTF-8.") from exc
     return _split_plain_paragraphs(raw_text), digest
 
 
