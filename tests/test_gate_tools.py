@@ -293,6 +293,23 @@ def test_run_gates_exits_2_outside_a_git_repo(monkeypatch: pytest.MonkeyPatch) -
     assert run_gates.main([]) == 2
 
 
+def test_run_gates_uses_xdist_only_when_installed(
+    git_box: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git_box["fail_unknown"] = False
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
+    assert run_gates.main(["--allow-dirty"]) == 0
+    pytest_cmd = next(args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"])
+    assert pytest_cmd[3:] == ["-q", "-n", "auto"]
+
+    _recorded(git_box).clear()
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: None)
+    assert run_gates.main(["--allow-dirty"]) == 0
+    pytest_cmd_serial = next(args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"])
+    assert pytest_cmd_serial[3:] == ["-q"]
+
+
 def _recorded(git_box: dict[str, object]) -> list[list[str]]:
     recorded = git_box["recorded"]
     assert isinstance(recorded, list)
