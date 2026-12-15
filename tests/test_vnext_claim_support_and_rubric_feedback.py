@@ -243,7 +243,9 @@ class _FakeElicitSession:
 # ---------------------------------------------------------------------------
 
 
-def test_extract_source_disagreements_identifies_tension_and_missing_counter() -> None:
+def test_extract_source_disagreements_identifies_genuine_tension_and_returns_empty_when_sources_agree() -> (
+    None
+):
     evidence = EvidenceCatalog(
         records=(
             EvidenceRecord(
@@ -282,15 +284,42 @@ def test_extract_source_disagreements_identifies_tension_and_missing_counter() -
         ),
     )
     items = extract_source_disagreements(evidence, tension_graph)
-    assert len(items) >= 1
+    assert len(items) == 1
+    assert items[0]["kind"] == "counter_evidence"
     combined = " ".join(item["summary"] for item in items)
     assert "Smith (2023)" in combined
     assert "Jones (2024)" in combined
     assert "sec-2" in combined
 
-    # Plan with 2+ sources and zero counter_evidence / tension nodes flags missing tension.
-    one_sided_graph = ClaimGraph(
-        thesis_or_purpose="Pricing helps everywhere.",
+    # Genuine method_critique and multi-source synthesis tension remain surfaced.
+    critique_and_synthesis_graph = ClaimGraph(
+        thesis_or_purpose="Methodological differences explain diverging estimates.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Small commuter survey sample limits generalisation.",
+                rhetorical_move="method_critique",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+            ClaimNode(
+                claim_id="c2",
+                section_id="sec-2",
+                claim_text="Traffic gains contrast with rural fare burdens across the two studies.",
+                rhetorical_move="synthesis",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="12"),
+                    EvidenceSpanRef(source_id="S2", page="5"),
+                ),
+            ),
+        ),
+    )
+    critique_items = extract_source_disagreements(evidence, critique_and_synthesis_graph)
+    assert {item["kind"] for item in critique_items} == {"counter_evidence", "multi_source_tension"}
+
+    # Plan with 2+ genuinely agreeing sources returns [] instead of fabricating a disagreement.
+    agreeing_graph = ClaimGraph(
+        thesis_or_purpose="Pricing and bus rebates complement each other.",
         nodes=(
             ClaimNode(
                 claim_id="c1",
@@ -308,8 +337,7 @@ def test_extract_source_disagreements_identifies_tension_and_missing_counter() -
             ),
         ),
     )
-    missing_items = extract_source_disagreements(evidence, one_sided_graph)
-    assert any(item["kind"] == "missing_counter_evidence" for item in missing_items)
+    assert extract_source_disagreements(evidence, agreeing_graph) == []
 
 
 def test_extract_claim_audit_items_page_and_keyword_matched_bounded_and_ignores_uncited() -> None:
@@ -534,7 +562,7 @@ def test_format_two_line_check_and_examiner_briefing() -> None:
     assert "Critical evaluation" in briefing
     assert contains_numeric_grade_prediction(briefing) is False
 
-    # Clean passing verdict
+    # Clean passing verdict with no notes -> honest phrasing (never claims proved sentence match)
     clean_verdict = ReviewVerdict(
         ir_sha256="c" * 64,
         passed=True,
@@ -550,10 +578,135 @@ def test_format_two_line_check_and_examiner_briefing() -> None:
     clean_check = format_two_line_verification_note(passing_gate, clean_verdict, evidence)
     assert clean_check["file_check_passed"] is True
     assert clean_check["claim_check_passed"] is True
-    assert "match what those opened papers say" in clean_check["claim_check"].lower()
+    assert clean_check["claim_check"] == (
+        "Claim check: independent review did not flag a mismatch between your sentences "
+        "and the opened papers."
+    )
+    assert "match what those opened papers say" not in clean_check["claim_check"].lower()
     clean_briefing = build_examiner_briefing(contract, clean_verdict)
     assert "Critical evaluation (60%)" in clean_briefing
     assert contains_numeric_grade_prediction(clean_briefing) is False
+
+    # Passing verdict with 1 and 2 advisory notes -> honest phrasing with note/notes pluralisation
+    advisory_note_1 = ClaimSupportNote(
+        section_id="sec-1",
+        sentence_id="sec-1.p1.s2",
+        source_id="S1",
+        essay_claim="bus lane speeds rose across the city",
+        source_says="bus lane speeds improved 14 percent across central corridors",
+        suggested_fix="narrow the wording to central corridors",
+        severity="advisory",
+    )
+    advisory_note_2 = ClaimSupportNote(
+        section_id="sec-2",
+        sentence_id="sec-2.p1.s1",
+        source_id="S1",
+        essay_claim="commuters switched quickly",
+        source_says="mode shift occurred over six months",
+        suggested_fix="specify the six-month timeframe",
+        severity="advisory",
+    )
+    advisory_verdict_one = ReviewVerdict(
+        ir_sha256="c" * 64,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        claim_support_notes=(advisory_note_1,),
+        examiner_summary="",
+    )
+    adv_check_one = format_two_line_verification_note(passing_gate, advisory_verdict_one, evidence)
+    assert adv_check_one["claim_check_passed"] is True
+    assert adv_check_one["claim_check"].startswith(
+        "Claim check: independent review did not flag a contradiction, with 1 small precision note — "
+    )
+    assert "match what those opened papers say" not in adv_check_one["claim_check"].lower()
+
+    advisory_verdict_two = ReviewVerdict(
+        ir_sha256="c" * 64,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        claim_support_notes=(advisory_note_1, advisory_note_2),
+        examiner_summary="",
+    )
+    adv_check_two = format_two_line_verification_note(passing_gate, advisory_verdict_two, evidence)
+    assert adv_check_two["claim_check_passed"] is True
+    assert adv_check_two["claim_check"].startswith(
+        "Claim check: independent review did not flag a contradiction, with 2 small precision notes — "
+    )
+
+    # Failed verdict without blocker claim-support notes stays clear and accurate
+    failed_no_claim_notes = ReviewVerdict(
+        ir_sha256="c" * 64,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        claim_support_notes=(),
+        examiner_summary="",
+    )
+    failed_check = format_two_line_verification_note(passing_gate, failed_no_claim_notes, evidence)
+    assert failed_check["claim_check_passed"] is False
+    assert "requested revisions before approval" in failed_check["claim_check"]
+
+    # build_examiner_briefing with empty examiner_summary:
+    # (a) populated rubric_rows and non-empty criterion_labels
+    verdict_populated_rows = ReviewVerdict(
+        ir_sha256="c" * 64,
+        passed=True,
+        rubric_rows=contract.rubric_criteria,
+        craft_findings=(),
+        revision_tickets=(),
+        examiner_summary="",
+    )
+    briefing_populated = build_examiner_briefing(contract, verdict_populated_rows)
+    assert (
+        "Independent review did not flag a weak area against your saved marking criteria "
+        "(Critical evaluation (60%), Use of evidence (40%))."
+    ) in briefing_populated
+    assert "Your draft addresses the saved marking criteria" not in briefing_populated
+    assert contains_numeric_grade_prediction(briefing_populated) is False
+
+    # (b) empty rubric_rows and non-empty criterion_labels
+    verdict_empty_rows = ReviewVerdict(
+        ir_sha256="c" * 64,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        examiner_summary="",
+    )
+    briefing_empty_rows = build_examiner_briefing(contract, verdict_empty_rows)
+    assert (
+        "Independent review passed without recording criterion-by-criterion notes against your "
+        "saved marking criteria (Critical evaluation (60%), Use of evidence (40%))."
+    ) in briefing_empty_rows
+    assert "Your draft addresses the saved marking criteria" not in briefing_empty_rows
+    assert "No major rubric gaps remain" not in briefing_empty_rows
+    assert contains_numeric_grade_prediction(briefing_empty_rows) is False
+
+    # (c) empty criterion_labels (both no-rubric contract and contract=None) and empty rubric_rows
+    no_rubric_contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Does congestion pricing reduce emissions fairly?",
+        word_band=WordBand(min_words=100, max_words=2000, target_words=1200),
+        cover_spec=CoverSpec(required_fields=("Title",)),
+        required_headings=("Introduction",),
+        rubric_criteria=(),
+        gather_floor=2,
+    )
+    for contract_arg in (no_rubric_contract, None):
+        briefing_no_criteria = build_examiner_briefing(contract_arg, verdict_empty_rows)
+        assert (
+            "Independent review passed without flagging contradictions or revision blockers."
+            in briefing_no_criteria
+        )
+        assert "argument and opened sources aligned" not in briefing_no_criteria
+        assert contains_numeric_grade_prediction(briefing_no_criteria) is False
 
 
 # ---------------------------------------------------------------------------
@@ -616,6 +769,33 @@ def test_stop1_disagreement_spotlight_in_lint_and_approve_plan_preview(
         assert len(res_popup.structured_content["data"]["source_disagreements"]) >= 1
 
     anyio.run(_run_stop1_popup)
+
+    # Agreeing sources (include_counter=False): no synthetic disagreement in lint or Stop 1 preview/popup
+    agree_id, _afolder, _astore, _acontract, _agraph = _seed_project(
+        root, module="URB7211", number=1, include_counter=False
+    )
+    agree_lint = dispatch_writer_tool(
+        "essay_research", {"action": "lint_claim_graph", "essay_id": agree_id}
+    )
+    assert agree_lint.is_error is False
+    assert agree_lint.structured_content is not None
+    assert agree_lint.structured_content["data"]["source_disagreements"] == []
+
+    agree_stage = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": agree_id, "stage_preview": True},
+    )
+    assert agree_stage.is_error is False
+    assert agree_stage.structured_content is not None
+    agree_data = agree_stage.structured_content["data"]
+    assert agree_data["source_disagreements"] == []
+    assert (
+        "Where opened papers disagree:" not in agree_data["confirmation"]["pending"]["diff_preview"]
+    )
+    dispatch_writer_tool(
+        "essay_draft",
+        {"action": "discard_action", "essay_id": agree_id, "tx_id": agree_data["tx_id"]},
+    )
 
 
 def test_phase3_anchored_evidence_and_unanchored_citation_notes(

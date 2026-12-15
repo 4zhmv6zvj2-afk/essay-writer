@@ -416,9 +416,6 @@ def extract_source_disagreements(
         rec = evidence.get(sid) if evidence is not None else None
         return short_citation_for_record(rec, sid)
 
-    all_graph_sids: list[str] = list(
-        dict.fromkeys(ref.source_id for node in claim_graph.nodes for ref in node.evidence_refs)
-    )
     argument_sids_by_section: dict[str, list[str]] = {}
     all_argument_sids: list[str] = []
     for node in claim_graph.nodes:
@@ -500,37 +497,6 @@ def extract_source_disagreements(
             continue
         if node.rhetorical_move == "synthesis" or _TENSION_CUE_RE.search(node.claim_text):
             _add_tension(node=node, sids=node_sids[:3], kind="multi_source_tension")
-
-    # 3. Flag multi-source plans (2+ sources) that contain zero counter-evidence or tension.
-    evidence_count = len(evidence.active_records()) if evidence is not None else 0
-    if not disagreements and (len(all_graph_sids) >= 2 or evidence_count >= 2):
-        sids_to_show = (
-            all_graph_sids[:4]
-            if all_graph_sids
-            else (
-                [r.source_id for r in evidence.active_records()[:4]] if evidence is not None else []
-            )
-        )
-        cites = [_cite(sid) for sid in sids_to_show]
-        cite_list = ", ".join(cites) if cites else "your opened papers"
-        disagreements.append(
-            {
-                "kind": "missing_counter_evidence",
-                "section_id": None,
-                "claim_id": None,
-                "source_ids": list(sids_to_show),
-                "citations": cites,
-                "summary": (
-                    f"Your plan uses {max(len(all_graph_sids), evidence_count)} opened papers "
-                    f"({cite_list}) without any counter-evidence or source disagreement yet — "
-                    "decide which section should weigh opposing findings and take a clear side."
-                ),
-                "prompt": (
-                    "Where do your opened papers disagree or qualify one another, and which "
-                    "section should weigh both sides?"
-                ),
-            }
-        )
 
     return disagreements
 
@@ -802,12 +768,15 @@ def format_two_line_verification_note(
         )
         noun = "note" if len(advisory_notes) == 1 else "notes"
         claim_line = (
-            f"Claim check: your sentences match what those opened papers say, with "
+            f"Claim check: independent review did not flag a contradiction, with "
             f"{len(advisory_notes)} small precision {noun} — {formatted}"
         )
         claim_passed = True
     elif verdict.passed:
-        claim_line = "Claim check: your sentences match what those opened papers say."
+        claim_line = (
+            "Claim check: independent review did not flag a mismatch between "
+            "your sentences and the opened papers."
+        )
         claim_passed = True
     else:
         claim_line = (
@@ -903,9 +872,15 @@ def build_examiner_briefing(
     elif criterion_labels:
         joined = ", ".join(criterion_labels[:4])
         if verdict.passed:
-            sentences.append(
-                f"Your draft addresses the saved marking criteria ({joined}) across its sections."
-            )
+            if verdict.rubric_rows:
+                sentences.append(
+                    f"Independent review did not flag a weak area against your saved marking criteria ({joined})."
+                )
+            else:
+                sentences.append(
+                    "Independent review passed without recording criterion-by-criterion notes "
+                    f"against your saved marking criteria ({joined})."
+                )
         else:
             sentences.append(
                 f"Against your saved marking criteria ({joined}), this draft still needs revision before approval."
@@ -913,7 +888,7 @@ def build_examiner_briefing(
     else:
         if verdict.passed:
             sentences.append(
-                "Your draft passed independent review with its argument and opened sources aligned."
+                "Independent review passed without flagging contradictions or revision blockers."
             )
         else:
             sentences.append(
@@ -934,9 +909,13 @@ def build_examiner_briefing(
                 f"Optional polish before export: tighten precision in Section {first_adv.section_id} "
                 f"({first_adv.suggested_fix.strip().rstrip('.') or 'align wording tightly with the opened paper'})."
             )
+        elif verdict.rubric_rows:
+            sentences.append(
+                "No major rubric gaps were flagged; read the draft once and approve it when you are ready to export to Word."
+            )
         else:
             sentences.append(
-                "No major rubric gaps remain; read the draft once and approve it when you are ready to export to Word."
+                "Read the draft once and approve it when you are ready to export to Word."
             )
 
     return " ".join(sentences[:4])

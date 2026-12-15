@@ -1306,7 +1306,7 @@ def handle_roll_forward_request(
             "edited_docx_path": str(edited_docx_path) if edited_docx_path is not None else None,
             "edited_docx_sha256": edited_docx_sha256,
         }
-        if not reopen_confirmed or stage_preview or wants_elicitation:
+        if not reopen_confirmed or stage_preview:
             preview_lines = [
                 f"Module {mod} is currently archived.",
                 f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
