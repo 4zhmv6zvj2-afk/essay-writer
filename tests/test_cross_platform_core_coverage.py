@@ -59,11 +59,20 @@ def test_vnext_project_delete_staged_discard_and_confirmed_flow(workspace: Path)
     assert discarded["data"]["resolution"]["status"] == "discarded"
     assert work_dir(seq).exists()
 
-    deleted = _writer_ok(
+    restaged = _writer_ok(
         "essay_project",
         {"action": "delete", "module": mod, "essay_id": seq, "version": seq, "confirm": True},
     )
-    assert deleted["data"]["result"]["deleted"] is True
+    assert restaged["data"]["staged"] is True
+    assert work_dir(seq).exists()
+    tx_id2 = str(restaged["data"]["tx_id"])
+
+    confirmed = _writer_ok(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq, "tx_id": tx_id2},
+    )
+    assert confirmed["data"]["resolution"]["status"] == "confirmed"
+    assert confirmed["data"]["resolution"]["result"]["result"]["deleted"] is True
     assert not work_dir(seq).exists()
 
 
