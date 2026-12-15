@@ -44,6 +44,7 @@ from essay_writer.domain.manuscript_codec import (
     normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
     quote_appears_in_normalized,
+    strip_punctuation_footnote_superscripts,
 )
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
@@ -781,7 +782,7 @@ def _secondary_quote_sources(
     norm_margin: str | None,
     edge_stripped_text: str,
 ) -> tuple[str, ...]:
-    """Build deduplicated secondary normalized haystacks (space-after-hyphen wraps + edge-stripped)."""
+    """Build deduplicated secondary normalized haystacks (hyphen wraps, edge-stripped, footnotes)."""
     seen: set[str] = {norm_src}
     if norm_margin is not None:
         seen.add(norm_margin)
@@ -792,17 +793,27 @@ def _secondary_quote_sources(
             seen.add(candidate)
             out.append(candidate)
 
+    def _add_with_footnotes(raw: str) -> None:
+        stripped_fn = strip_punctuation_footnote_superscripts(raw)
+        if stripped_fn != raw:
+            _add(normalize_quote_text(stripped_fn))
+            _add(normalize_quote_text_with_hyphen_wraps(stripped_fn))
+
     _add(normalize_quote_text_with_hyphen_wraps(src_text))
+    _add_with_footnotes(src_text)
     if norm_margin is not None:
         stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
         _add(normalize_quote_text_with_hyphen_wraps(stripped_margin))
+        _add_with_footnotes(stripped_margin)
     if edge_stripped_text:
         _add(normalize_quote_text(edge_stripped_text))
         _add(normalize_quote_text_with_hyphen_wraps(edge_stripped_text))
+        _add_with_footnotes(edge_stripped_text)
         edge_margin = MARGIN_LINE_NUM_RE.sub("", edge_stripped_text)
         if edge_margin != edge_stripped_text:
             _add(normalize_quote_text(edge_margin))
             _add(normalize_quote_text_with_hyphen_wraps(edge_margin))
+            _add_with_footnotes(edge_margin)
     return tuple(out)
 
 
