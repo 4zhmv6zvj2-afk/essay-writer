@@ -585,6 +585,12 @@ def vnext_project_delete(
     error = _module_error(module)
     if error:
         return _decline("essay-id", error, next="Give a valid module code and try again.")
+    if is_archived(module):
+        return _decline(
+            "archived",
+            f"{module} is archived. Unarchive {module} first before deleting.",
+            next=f"Unarchive {module} first, then try deleting again.",
+        )
     chosen_step = (step or PREVIEW).strip().casefold()
     if chosen_step not in {PREVIEW, SAVE}:
         return _decline(

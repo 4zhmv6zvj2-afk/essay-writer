@@ -970,6 +970,13 @@ def _neutralize_fence_markers(text: str) -> str:
     return _FENCE_MARKER_RE.sub("--", single_line)
 
 
+def scrub_voice_sample(text: str) -> str:
+    """Scrub cover headers, local paths, emails, student IDs, BiDi, and prompt fences."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    return _neutralize_fence_markers(_scrub_prose(text))
+
+
 def voice_profile_sample_excerpts(profile: Mapping[str, Any] | None) -> list[str]:
     """Return cleaned, fence-neutralized student style excerpts from a profile."""
     if profile is None or not isinstance(profile, Mapping):

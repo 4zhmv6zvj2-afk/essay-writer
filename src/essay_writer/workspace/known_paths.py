@@ -208,6 +208,8 @@ def _collect_paths(value: object, found: set[Path], essay_id: str) -> None:
                     continue
                 if _is_cross_essay_product_path(essay_id, resolved):
                     continue
+                if rel_root is not None and _product_kind(essay_id, resolved) is None:
+                    continue
                 if _durable.repo_save_refused(resolved):
                     continue
                 found.add(resolved)

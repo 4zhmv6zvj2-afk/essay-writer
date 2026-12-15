@@ -16,7 +16,7 @@ from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.citations.harvard import page_value_kind
 from essay_writer.research import safe_url
-from essay_writer.research.sources import canonical_doi
+from essay_writer.research.sources import canonical_doi, valid_doi
 from essay_writer.workspace import setup_store
 
 MAX_LOOKUP_BYTES = 1024 * 1024
@@ -294,7 +294,7 @@ def crossref_doi_lookup(doi: str) -> LookupRecord | None:
     """Direct Crossref /works/{doi} lookup for metadata and Retraction Watch updates."""
     if resolver_mode() == "fixture":
         return None
-    cleaned = canonical_doi(doi)
+    cleaned = valid_doi(doi)
     if not cleaned:
         return None
     url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned, safe='')}"
@@ -485,7 +485,7 @@ def openalex_lookup(
 
 
 def doi_org_lookup(doi: str) -> LookupRecord | None:
-    cleaned = canonical_doi(doi)
+    cleaned = valid_doi(doi)
     if not cleaned:
         return None
     if resolver_mode() == "fixture":
@@ -509,7 +509,9 @@ def doi_org_lookup(doi: str) -> LookupRecord | None:
 
 def unpaywall_doi_url(doi: str, email: str) -> str:
     """DOI lookup. GET /v2/search is retired and is not used."""
-    cleaned = canonical_doi(doi)
+    cleaned = valid_doi(doi, strict_prefix=False)
+    if not cleaned:
+        raise ValueError("Invalid DOI for Unpaywall lookup.")
     return (
         "https://api.unpaywall.org/v2/"
         + urllib.parse.quote(cleaned, safe="")
@@ -537,7 +539,7 @@ def openalex_oa_url(work: dict[str, Any]) -> str | None:
 
 
 def unpaywall_lookup(doi: str, email: str) -> LookupRecord | None:
-    cleaned = canonical_doi(doi)
+    cleaned = valid_doi(doi, strict_prefix=False)
     if not cleaned:
         return None
     if resolver_mode() == "fixture":
@@ -647,20 +649,24 @@ def _lookup_chain(
 def _gathered_title_or_doi(source: dict[str, Any], text: str) -> tuple[str | None, str | None]:
     title = source.get("title")
     title_text = title.strip() if isinstance(title, str) and title.strip() else None
-    if title_text and title_text.casefold() in text.casefold():
-        return title_text, None
+    matched_title: str | None = None
+    matched_doi: str | None = None
+    folded = text.casefold()
+    if title_text and title_text.casefold() in folded:
+        matched_title = title_text
+    else:
+        for line in text.splitlines():
+            cleaned = line.strip()
+            if cleaned.casefold() in folded and len(cleaned) > 12 and " " in cleaned:
+                if title_text and _normalize_title(cleaned) == _normalize_title(title_text):
+                    matched_title = title_text
+                    break
     for field in ("doi",):
         value = source.get(field)
         if isinstance(value, str) and value.strip() and _doi_in_text(value, text):
-            return None, value.strip()
-    folded = text.casefold()
-    for line in text.splitlines():
-        cleaned = line.strip()
-        if cleaned.casefold() in folded and len(cleaned) > 12 and " " in cleaned:
-            # Allow a title line in the file even when the caller omitted title in the payload.
-            if title_text and _normalize_title(cleaned) == _normalize_title(title_text):
-                return title_text, None
-    return None, None
+            matched_doi = value.strip()
+            break
+    return matched_title, matched_doi
 
 
 def apply_lookup_fields(
@@ -670,7 +676,8 @@ def apply_lookup_fields(
     """Fill blank resolver fields when the gathered text supports a match."""
     title, doi_in_file = _gathered_title_or_doi(source, text)
     needs_fill = any(field not in source for field in RESOLVER_FILLABLE)
-    if not needs_fill or (title is None and doi_in_file is None):
+    needs_retraction_check = "retracted" not in source
+    if (not needs_fill and not needs_retraction_check) or (title is None and doi_in_file is None):
         return source, [], {}
 
     record, calls = _lookup_chain(

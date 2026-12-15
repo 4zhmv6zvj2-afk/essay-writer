@@ -138,6 +138,7 @@ def strip_word_labels(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     text = _drop_assistant_voice(text)
+    text = scrub_paths_in_text(text)
     text = _drop_student_identifiers(text)
     text = _INVENT_TOKEN.sub("do not invent sources", text)
     text = _EQR_WORD.sub("independent review", text)
@@ -184,7 +185,7 @@ _PATH_KEYS = frozenset(
 )
 _BINARY_PATH_KEYS = frozenset({"python_executable"})
 _DOC_LABEL_KEYS = frozenset({"handbook", "csl"})
-_CHAT_TEXT_KEYS = frozenset({"local_notice", "local_discovery", "targets"})
+_CHAT_TEXT_KEYS = frozenset({"local_notice", "local_discovery", "targets", "notice"})
 _SKIP_SCRUB_KEYS = frozenset(
     {
         "docx_base64",
@@ -204,19 +205,29 @@ _SKIP_SCRUB_KEYS = frozenset(
     }
 )
 _SPACE_STOP = r"(?!and\b|or\b|to\b|in\b|on\b|at\b|for\b|from\b|with\b|by\b|of\b|is\b|was\b|are\b|were\b|the\b|a\b|an\b)"
-_SEG = r"[A-Za-z0-9_.+-]+"
+_SEG = r"[^\s/\"'`,;}\])<>\\]+"
+_DIR_SEG = rf"{_SEG}(?: {_SEG}){{0,3}}"
 _SPACE_SEG = rf"{_SEG}(?: {_SPACE_STOP}{_SEG}){{0,3}}"
-_TILDE_PATH = re.compile(rf"(?<![\w.])~(?:/{_SPACE_SEG})+")
-_VOLUME_TEXT_PATH = re.compile(rf"/Volumes/{_SPACE_SEG}(?:/(?:{_SPACE_SEG}/)*{_SEG})?")
-_ABS_TEXT_PATH = re.compile(rf"(?:/Users/|/home/|/private/|/workspace/)(?:{_SPACE_SEG}/)*{_SEG}")
+_TILDE_PATH = re.compile(rf"(?<![\w.])~(?:/{_DIR_SEG})*(?:/{_SPACE_SEG})")
+_VOLUME_TEXT_PATH = re.compile(
+    rf"(?:/private)?/Volumes/(?:{_DIR_SEG}/(?:{_DIR_SEG}/)*{_SEG}|{_SPACE_SEG})",
+    re.IGNORECASE,
+)
+_ABS_TEXT_PATH = re.compile(
+    rf"(?:/(?:private|System/Volumes/Data))?(?:/Users/|/home/|/private/|/workspace/)(?:{_DIR_SEG}/)*{_SEG}",
+    re.IGNORECASE,
+)
 
 
 def scrub_paths_in_text(text: str) -> str:
     """Replace private host, home, and volume paths inside prose with student-safe labels."""
 
     def replace(match: re.Match[str]) -> str:
-        cleaned = student_chat_path(match.group(0))
-        return cleaned if cleaned else match.group(0)
+        raw = match.group(0)
+        trimmed = raw.rstrip(".,;:!?")
+        suffix = raw[len(trimmed) :]
+        cleaned = student_chat_path(trimmed)
+        return (cleaned + suffix) if cleaned else raw
 
     text = _TILDE_PATH.sub(replace, text)
     text = _VOLUME_TEXT_PATH.sub(replace, text)

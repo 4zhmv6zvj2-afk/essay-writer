@@ -526,8 +526,7 @@ def test_update_lock_hardens_dir_permissions_and_rejects_unsafe_lock_dirs(
 ) -> None:
     # Default lock dir created with 0o700 and pre-existing 0o755 tightened to 0o700.
     monkeypatch.delenv("ESSAY_WRITER_UPDATE_LOCK", raising=False)
-    monkeypatch.setattr(update.tempfile, "gettempdir", lambda: str(tmp_path))
-    default_dir = tmp_path / f"essay-writer-{os.getuid()}"
+    default_dir = update._lock_path().parent
     with update._update_lock():
         assert stat.S_IMODE(default_dir.lstat().st_mode) == 0o700
 

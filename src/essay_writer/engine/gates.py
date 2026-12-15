@@ -54,7 +54,7 @@ _NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
 )
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
@@ -576,6 +576,18 @@ def _run_gate1_citations(
                         sentence_id=None,
                     )
                 )
+                for anchor in extract_citation_anchors(section.heading):
+                    _record_cited(anchor.source_id)
+                    findings.extend(
+                        _audit_anchor(
+                            anchor,
+                            evidence=evidence,
+                            rejected_ids=rejected_ids,
+                            section_id=section.section_id,
+                            sentence_id=None,
+                            excerpt=section.heading,
+                        )
+                    )
 
         for para in section.paragraphs:
             for unit in para:
@@ -635,6 +647,27 @@ def _run_gate1_citations(
                     sentence_id=None,
                 )
             )
+            for header in visual.headers:
+                if header.strip():
+                    findings.extend(
+                        _check_writer_marker_text(
+                            header,
+                            marker_sources,
+                            section_id=section.section_id,
+                            sentence_id=None,
+                        )
+                    )
+            for row in visual.rows:
+                for cell in row:
+                    if cell.strip():
+                        findings.extend(
+                            _check_writer_marker_text(
+                                cell,
+                                marker_sources,
+                                section_id=section.section_id,
+                                sentence_id=None,
+                            )
+                        )
             for anchor in _collect_visual_anchors(visual):
                 _record_cited(anchor.source_id)
                 findings.extend(

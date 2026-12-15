@@ -200,7 +200,7 @@ def _webp_status(data: bytes) -> str:
         width = int.from_bytes(data[26:28], "little") & 0x3FFF
         height = int.from_bytes(data[28:30], "little") & 0x3FFF
         return _dimensions_status(width, height)
-    return "ok"
+    return "damaged"
 
 
 def _jpeg_status(data: bytes) -> str:

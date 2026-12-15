@@ -60,14 +60,14 @@ _LIST_HEAD = re.compile(
     r"(?:\s+[A-Za-z][A-Za-z'-]*){0,4}"
     r"\s*:?\s*$"
 )
-_LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+(\S.*?)\s*$")
+_LIST_ITEM = re.compile(r"^\s*+(?:[-*]|\d{1,2}[.)])\s++(\S.*)$")
 _BUDGET_UNIT = (
     r"(?:(?:approx\.?|approximately|about|around|up\s+to|max\.?|min\.?|~)\s*)?"
     r"\d[\d,]{0,10}(?:\s*[-–—]\s*\d[\d,]{0,10})?\s*"
     r"(?:words?|%|percent|marks?|pts?|points?)"
 )
 _PART_BUDGET_PAREN = re.compile(
-    rf"\s*\(\s*{_BUDGET_UNIT}(?:\s*[,;/]\s*{_BUDGET_UNIT})?\s*\)\s*$",
+    rf"(?:\s*\(\s*{_BUDGET_UNIT}(?:\s*[,;/]\s*{_BUDGET_UNIT})?\s*\)[ .;]*)++$",
     re.IGNORECASE,
 )
 
@@ -75,12 +75,7 @@ _PART_BUDGET_PAREN = re.compile(
 def clean_part_name(name: str) -> str:
     """Normalise whitespace and strip trailing word/percentage/mark budget parentheticals."""
     cleaned = re.sub(r"\s+", " ", name).strip(" .;")
-    while True:
-        stripped = _PART_BUDGET_PAREN.sub("", cleaned).strip(" .;")
-        if stripped == cleaned:
-            break
-        cleaned = stripped
-    return cleaned
+    return _PART_BUDGET_PAREN.sub("", cleaned).strip(" .;")
 
 
 def _title_is_diary(labels: str) -> bool:
@@ -190,7 +185,7 @@ def named_entries(text: str) -> list[str]:
             continue
         if not capture:
             continue
-        item = _LIST_ITEM.match(line)
+        item = _LIST_ITEM.match(stripped)
         if item:
             cleaned = clean_part_name(item.group(1))
             if cleaned:

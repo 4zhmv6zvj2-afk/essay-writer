@@ -36,6 +36,7 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -91,6 +92,8 @@ class ReviewContext:
             else None,
             "claim_audit_items": [dict(item) for item in self.claim_audit_items],
             "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
         }
 
 

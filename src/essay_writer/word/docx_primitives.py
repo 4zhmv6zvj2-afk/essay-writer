@@ -45,6 +45,10 @@ MAX_DOCX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES = 2_000
 MAX_DOCX_MEMBER_BYTES = 20 * 1024 * 1024
 MAX_DOCX_TOTAL_UNCOMPRESSED = 64 * 1024 * 1024
+MAX_DOCX_MEMBER_NAME_BYTES = 512
+MAX_DOCX_RELS_BYTES = 1 * 1024 * 1024
+MAX_DOCX_RELS_ENTRIES = 5_000
+MAX_DOCX_REL_TARGET_LEN = 2_048
 MAX_DOCX_TABLE_CELLS = 20_000
 MAX_DOCX_TEXT_CHARS = 2_000_000
 MAX_FOOTER_XML_BYTES = 2 * 1024 * 1024
@@ -52,6 +56,7 @@ MAX_FOOTER_XML_BYTES = 2 * 1024 * 1024
 DOCX_OPEN_ERRORS = (
     OSError,
     ValueError,
+    TypeError,
     KeyError,
     AttributeError,
     RecursionError,
@@ -83,8 +88,28 @@ def read_zip_member_bounded(
     return b"".join(chunks)
 
 
+def _validate_rels_payload(rels_bytes: bytes, remaining_entries: int) -> int:
+    """Validate one OOXML .rels XML part and return the number of Relationship elements."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    try:
+        root = etree.fromstring(rels_bytes, parser=parser)
+    except etree.LxmlError as exc:
+        raise ValueError(f"Word document contains invalid relationship XML: {exc}") from exc
+    count = 0
+    for elem in root.iter():
+        tag = elem.tag
+        if isinstance(tag, str) and (tag == "Relationship" or tag.endswith("}Relationship")):
+            count += 1
+            if count > remaining_entries:
+                raise ValueError("Word document has too many relationships.")
+            target_val = elem.get("Target")
+            if target_val is not None and len(target_val) > MAX_DOCX_REL_TARGET_LEN:
+                raise ValueError("Word document contains an oversized relationship target.")
+    return count
+
+
 def validate_docx_archive(source: Path | bytes | bytearray) -> None:
-    """Enforce compressed size, member count, and streamed uncompressed size bounds."""
+    """Enforce compressed size, member count, relationship, and uncompressed size bounds."""
     if isinstance(source, (bytes, bytearray)):
         if len(source) > MAX_DOCX_FILE_BYTES:
             raise ValueError("Word document exceeds size limit.")
@@ -96,10 +121,21 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
         if len(infos) > MAX_DOCX_ENTRIES:
             raise ValueError("Word document has too many ZIP members.")
         total = 0
+        rels_total_bytes = 0
+        rels_total_entries = 0
         for info in infos:
+            if (
+                len(info.filename.encode("utf-8", errors="surrogatepass"))
+                > MAX_DOCX_MEMBER_NAME_BYTES
+            ):
+                raise ValueError("Word document contains an oversized ZIP member name.")
             if info.file_size > MAX_DOCX_MEMBER_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member.")
+            is_rels = info.filename.casefold().endswith(".rels")
+            if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
+                raise ValueError("Word document relationships exceed size limit.")
             member_total = 0
+            rels_chunks: list[bytes] = []
             with archive.open(info, "r") as handle:
                 while True:
                     chunk = handle.read(65536)
@@ -109,6 +145,16 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
                     total += len(chunk)
                     if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
                         raise ValueError("Word document uncompressed size exceeds limit.")
+                    if is_rels:
+                        rels_total_bytes += len(chunk)
+                        if rels_total_bytes > MAX_DOCX_RELS_BYTES:
+                            raise ValueError("Word document relationships exceed size limit.")
+                        rels_chunks.append(chunk)
+            if is_rels:
+                rels_total_entries += _validate_rels_payload(
+                    b"".join(rels_chunks),
+                    MAX_DOCX_RELS_ENTRIES - rels_total_entries,
+                )
 
 
 def strip_control_and_bidi(text: str) -> str:

@@ -20,7 +20,7 @@ from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 from essay_writer.research.search_state import verified_doi_lookup_field
-from essay_writer.research.sources import canonical_doi
+from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.workspace.confirm import (
@@ -742,6 +742,19 @@ def _prepare(
         issues.extend(review_issues)
         return None, _batch_refuse(issues)
     kept, resolvers_called, _resolver_values = enrich_sources(kept, texts)
+    retracted_issues = [
+        {
+            "code": "retracted-source",
+            "reason": (
+                f"{source.get('id') or source.get('title') or 'A source'} has been retracted "
+                "and cannot be used in this essay. Remove it from the sources and draft."
+            ),
+        }
+        for source in kept
+        if is_retracted_source(source)
+    ]
+    if retracted_issues:
+        return None, _batch_refuse(retracted_issues)
     kept, dropped_ids = collapse_same_work(kept, texts)
     claims = _without_dropped(claims, dropped_ids, "source_id")
     notes, note_issues = annotation_notes(kept, sources, texts, essay_id=essay_id)

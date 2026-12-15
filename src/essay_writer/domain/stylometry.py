@@ -38,7 +38,7 @@ _INTEGRAL_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b[A-Z][A-Za-z'\-]{1,30}(?:\s+et\s+al\.)?\s+\((?:19|20)\d{2}[a-z]?\)"
 )
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
 )
 _BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[-*•–—]\s+|\d{1,2}[.)]\s+)")
 _SHORTHAND_ARROW_RE: Final[re.Pattern[str]] = re.compile(r"(?:->|=>|\s/\s)")
@@ -584,7 +584,8 @@ def classify_student_seed(text: str) -> SeedKind:
 
 
 def _scrub_excerpt(text: str, *, max_chars: int = 240) -> str:
-    cleaned = _EMAIL_RE.sub("[redacted-email]", " ".join(text.split()))
+    normalized = " ".join(text.split())
+    cleaned = _EMAIL_RE.sub("[redacted-email]", normalized) if "@" in normalized else normalized
     if len(cleaned) <= max_chars:
         return cleaned
     return cleaned[: max_chars - 3].rstrip() + "..."

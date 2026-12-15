@@ -747,14 +747,17 @@ def student_chat_path(raw: object) -> str:
         return "a folder you named on this computer"
     for candidate in (Path(text).expanduser(), resolved):
         parts = candidate.parts
-        if parts[:2] == ("/", "Volumes") or parts[:3] == ("/", "private", "Volumes"):
+        folded = tuple(part.casefold() for part in parts)
+        if folded[:2] == ("/", "volumes") or folded[:3] == ("/", "private", "volumes"):
             return "a folder you named on this computer"
-        if parts[:2] == ("/", "private"):
+        if folded[:2] == ("/", "private"):
             parts = ("/",) + parts[2:]
-        elif parts[:4] == ("/", "System", "Volumes", "Data"):
+            folded = ("/",) + folded[2:]
+        elif folded[:4] == ("/", "system", "volumes", "data"):
             parts = ("/",) + parts[4:]
-        if parts[:2] in {("/", "Users"), ("/", "home")} and len(parts) >= 3:
-            if len(parts) >= 4 and parts[3].casefold() == "documents":
+            folded = ("/",) + folded[4:]
+        if folded[:2] in {("/", "users"), ("/", "home")} and len(parts) >= 3:
+            if len(parts) >= 4 and folded[3] == "documents":
                 documents_tail = "/".join(parts[4:])
                 return f"Documents/{documents_tail}" if documents_tail else "Documents"
             return "a folder you named on this computer"

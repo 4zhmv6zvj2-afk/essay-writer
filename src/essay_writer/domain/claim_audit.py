@@ -124,11 +124,33 @@ _WOULD_SCORE_RE: Final[re.Pattern[str]] = re.compile(
     r"upper\s+second|lower\s+second|distinction|merit|[A-F][+-]?)\b",
     re.IGNORECASE,
 )
-_STANDALONE_DEGREE_CLASS_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:2:1|2:2)\b(?=.*\b(?:grade|class|mark|score|essay|draft|level|band)\b)"
-    r"|\b(?:grade|class|mark|score)\b.*\b(?:2:1|2:2)\b",
+_DEGREE_CLASS_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:2:1|2:2)\b", re.IGNORECASE)
+_DEGREE_AFTER_CONTEXT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:grade|class|mark|score|essay|draft|level|band)\b",
     re.IGNORECASE,
 )
+_DEGREE_BEFORE_CONTEXT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:grade|class|mark|score)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_standalone_degree_class(text: str) -> bool:
+    """Linear-time per-line check matching standalone UK degree class predictions."""
+    for line in text.splitlines():
+        first_deg = _DEGREE_CLASS_TOKEN_RE.search(line)
+        if first_deg is None:
+            continue
+        if _DEGREE_AFTER_CONTEXT_RE.search(line, first_deg.end()) is not None:
+            return True
+        first_ctx = _DEGREE_BEFORE_CONTEXT_RE.search(line)
+        if first_ctx is not None:
+            last_deg = first_deg
+            for match in _DEGREE_CLASS_TOKEN_RE.finditer(line, first_deg.end()):
+                last_deg = match
+            if first_ctx.end() <= last_deg.start():
+                return True
+    return False
 
 
 def _surname(author: str) -> str:
@@ -189,9 +211,9 @@ def _extract_page_block(source_text: str, page: str) -> str | None:
         return None
 
     marker_re = re.compile(
-        rf"(?:^\s*{re.escape(target_page)}\s*$"
-        rf"|\[?\s*pages?\s+{re.escape(target_page)}\b"
-        rf"|\bp\.\s*{re.escape(target_page)}\b)",
+        rf"(?:^\s*+{re.escape(target_page)}\s*+$"
+        rf"|\bpages?\s++{re.escape(target_page)}\b"
+        rf"|\bp\.\s*+{re.escape(target_page)}\b)",
         re.IGNORECASE,
     )
     start_idx: int | None = None
@@ -465,6 +487,7 @@ def extract_claim_audit_items(
                             "verified_quotes": list(rec.quotes) if rec is not None else [],
                             "opened_excerpt": excerpt,
                             "excerpt_match_mode": match_mode,
+                            "untrusted": True,
                         }
                     )
 
@@ -475,6 +498,7 @@ def extract_claim_audit_items(
                         "sentence_id": unit.sentence_id,
                         "sentence_text": unit.text,
                         "has_direct_quote": has_quote,
+                        "untrusted": True,
                         "citations": citations_payload,
                     }
                 )
@@ -542,7 +566,7 @@ def contains_numeric_grade_prediction(text: str) -> bool:
         or _NUMERIC_SCORE_OR_MARK_LABEL_RE.search(text)
         or _GRADE_LABEL_RE.search(text)
         or _WOULD_SCORE_RE.search(text)
-        or _STANDALONE_DEGREE_CLASS_RE.search(text)
+        or _has_standalone_degree_class(text)
     )
 
 

@@ -198,7 +198,10 @@ def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
 
 def http_url(url: str) -> bool:
     """True when a URL uses HTTP or HTTPS with a non-empty host."""
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 

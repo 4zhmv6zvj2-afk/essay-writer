@@ -74,7 +74,7 @@ _REF_INITIALS_AUTHOR = re.compile(
 _REF_YEAR_PAREN = re.compile(rf"\(\s*{_YEAR_OR_ND}\s*\)", re.IGNORECASE)
 _REF_AVAILABLE_AT = re.compile(r"\bAvailable\s+at:\s*(?:doi:|https?://)", re.IGNORECASE)
 _REF_RETRIEVED_FROM = re.compile(r"\bRetrieved\s+from\s+https?://", re.IGNORECASE)
-_REF_ACCESSED = re.compile(r"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)", re.IGNORECASE)
+_REF_ACCESSED = re.compile(r"\(\s*+(?:Accessed|Viewed):?\s*+[^)\s\n][^)\n]{0,120}\)", re.IGNORECASE)
 _REF_URL_OR_DOI = re.compile(r"\b(?:doi:|https?://)", re.IGNORECASE)
 
 
@@ -127,7 +127,7 @@ _REF_TRAILING_LOCATOR_OR_URL = re.compile(
     re.IGNORECASE,
 )
 _REF_TAIL_STRONG_MARKERS = (
-    re.compile(r",\s*\d+\s*\(\s*\d+[^)\n]*\)"),
+    re.compile(r",\s*+\d++\s*+\(\s*+\d++[^)\n]{0,40}\)"),
     re.compile(r",\s*pp?\.\s*\d+", re.IGNORECASE),
     re.compile(r"\(\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?\s*\)", re.IGNORECASE),
     re.compile(r",\s*\d+\s*,\s*\d+\s*[-–—]\s*\d+\.?\s*$"),
@@ -137,7 +137,7 @@ _REF_TAIL_STRONG_MARKERS = (
     re.compile(r"\bRetrieved\s+from\s+\S+", re.IGNORECASE),
     re.compile(r"\bdoi:\s*\S+", re.IGNORECASE),
     re.compile(r"\bhttps?://\S+", re.IGNORECASE),
-    re.compile(r"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)", re.IGNORECASE),
+    re.compile(r"\(\s*+(?:Accessed|Viewed):?\s*+[^)\s\n][^)\n]{0,120}\)", re.IGNORECASE),
     re.compile(r"\[\s*(?:Online|e-?book|PDF)\s*\]", re.IGNORECASE),
     re.compile(r"\b(?:\d+(?:st|nd|rd|th)|rev\.?|revised)\s+edn?\.?\b", re.IGNORECASE),
     re.compile(
@@ -572,12 +572,20 @@ def _tail_window_start(text: str, floor: int, end: int, max_tokens: int) -> int:
 _PLACE_SEP = re.compile(r"(?:[.,?]|\]\.?)\s+")
 
 
+_MAX_PLACE_PUBLISHER_TAIL_CHARS = 250
+_MAX_PLACE_PUBLISHER_COLONS = 20
+
+
 def _has_place_publisher_tail(rest: str) -> bool:
     trimmed = _REF_TRAILING_LOCATOR_OR_URL.sub("", rest).strip().rstrip(".")
     if not trimmed or ":" not in trimmed:
         return False
     colon_pos = trimmed.rfind(":")
-    while colon_pos >= 0:
+    seen_colons = 0
+    while colon_pos >= 0 and seen_colons < _MAX_PLACE_PUBLISHER_COLONS:
+        if len(trimmed) - colon_pos > _MAX_PLACE_PUBLISHER_TAIL_CHARS:
+            break
+        seen_colons += 1
         publisher = trimmed[colon_pos + 1 :]
         pub_tokens = publisher.strip().rstrip(".,").split()
         if len(pub_tokens) > 10:

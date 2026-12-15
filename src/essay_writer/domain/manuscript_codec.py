@@ -17,7 +17,7 @@ from essay_writer.domain.ir import (
     VisualKind,
 )
 
-_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[(@S[1-9]\d*(?:[^\]\n]{0,160}))\]")
+_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[\s*+(@S[1-9]\d*+[^\]]*+)\]")
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
     r"@S([1-9]\d*)(?:,\s*pp?\.\s*(\d+(?:\s*[-–—]\s*\d+)?))?"
 )
@@ -26,7 +26,12 @@ _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
 _ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:\[\.\.\.\]|\.\.\.|…)\s*")
-_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*\d{1,4}\t+")
+_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
+_MAX_ELLIPSIS_GAP_CHARS: Final[int] = 400
+_MAX_ELLIPSIS_SPAN_CHARS: Final[int] = 1200
+_MAX_ELLIPSIS_STARTS: Final[int] = 64
+_MIN_ELLIPSIS_SEG_WORDS: Final[int] = 2
+_MIN_ELLIPSIS_SEG_CHARS: Final[int] = 6
 
 
 def normalize_quote_text(text: str) -> str:
@@ -41,6 +46,30 @@ def normalize_quote_text(text: str) -> str:
     return " ".join(cleaned.split()).strip().casefold()
 
 
+def _is_word_boundary_match(haystack: str, pos: int, length: int) -> bool:
+    if pos < 0 or pos + length > len(haystack) or length <= 0:
+        return False
+    if haystack[pos].isalnum() and pos > 0 and haystack[pos - 1].isalnum():
+        return False
+    end = pos + length
+    if haystack[end - 1].isalnum() and end < len(haystack) and haystack[end].isalnum():
+        return False
+    return True
+
+
+def _find_boundary(haystack: str, needle: str, start: int, end: int | None = None) -> int:
+    cursor = start
+    limit = len(haystack) if end is None else min(len(haystack), end)
+    while cursor < limit:
+        pos = haystack.find(needle, cursor, limit)
+        if pos < 0:
+            return -1
+        if _is_word_boundary_match(haystack, pos, len(needle)):
+            return pos
+        cursor = pos + 1
+    return -1
+
+
 def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
     if not norm_source or not norm_quote:
         return False
@@ -49,13 +78,32 @@ def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
     segments = [seg.strip() for seg in _ELLIPSIS_SPLIT_RE.split(norm_quote) if seg.strip()]
     if len(segments) <= 1:
         return False
-    cursor = 0
     for seg in segments:
-        pos = norm_source.find(seg, cursor)
-        if pos < 0:
+        if (
+            len(seg) < _MIN_ELLIPSIS_SEG_CHARS
+            or len(_WORD_RE.findall(seg)) < _MIN_ELLIPSIS_SEG_WORDS
+        ):
             return False
-        cursor = pos + len(seg)
-    return True
+    first = segments[0]
+    search_start = 0
+    for _ in range(_MAX_ELLIPSIS_STARTS):
+        first_pos = _find_boundary(norm_source, first, search_start)
+        if first_pos < 0:
+            return False
+        cursor = first_pos + len(first)
+        span_limit = min(len(norm_source), first_pos + _MAX_ELLIPSIS_SPAN_CHARS)
+        matched_all = True
+        for seg in segments[1:]:
+            seg_end_limit = min(span_limit, cursor + _MAX_ELLIPSIS_GAP_CHARS + len(seg))
+            pos = _find_boundary(norm_source, seg, cursor, seg_end_limit)
+            if pos < 0:
+                matched_all = False
+                break
+            cursor = pos + len(seg)
+        if matched_all:
+            return True
+        search_start = first_pos + 1
+    return False
 
 
 def quote_appears_in_text(quote: str, source_text: str) -> bool:
@@ -220,10 +268,17 @@ def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
         if text[dot_idx - 1].isdigit() and text[dot_idx + 1].isdigit():
             return True
 
-    # Scan backwards to find the token immediately before dot_idx.
+    # Scan backwards with a tight bound to find the token immediately before dot_idx.
+    min_start = max(0, dot_idx - 32)
     start = dot_idx - 1
-    while start >= 0 and (text[start].isalpha() or text[start] == "."):
+    while start >= min_start and (text[start].isalpha() or text[start] == "."):
         start -= 1
+    if (
+        start < min_start
+        and min_start > 0
+        and (text[min_start - 1].isalpha() or text[min_start - 1] == ".")
+    ):
+        return False
     token = text[start + 1 : dot_idx]
     if not token:
         return False
@@ -356,17 +411,63 @@ def _content_stems(text: str) -> set[str]:
     return stems
 
 
+def _is_single_enclosing_quote(stripped: str, open_q: str, close_q: str) -> bool:
+    if not stripped.startswith(open_q):
+        return False
+    end_idx: int | None = None
+    if stripped.endswith(close_q):
+        end_idx = len(stripped) - 1
+    elif len(stripped) >= 3 and stripped[-1] in ".?!" and stripped[-2] == close_q:
+        end_idx = len(stripped) - 2
+    if end_idx is None or end_idx <= 1:
+        return False
+    return close_q not in stripped[1:end_idx]
+
+
+def _paired_quote_spans(text: str) -> list[tuple[int, int]]:
+    """Linear-time scan pairing opening and closing double quotes without cross-pairing."""
+    spans: list[tuple[int, int]] = []
+    open_pos: int | None = None
+    expected_close: str | None = None
+    for idx, ch in enumerate(text):
+        if open_pos is None:
+            if ch == '"':
+                open_pos = idx
+                expected_close = '"'
+            elif ch == "“":
+                open_pos = idx
+                expected_close = "”"
+        elif ch == expected_close:
+            spans.append((open_pos, idx + 1))
+            open_pos = None
+            expected_close = None
+    return spans
+
+
 def _is_direct_quote_sentence(text: str) -> bool:
     stripped = strip_citation_markers(text).strip()
     if not stripped:
         return False
-    # Entire sentence wrapped in quotes.
-    if (stripped.startswith('"') and stripped.endswith(('"', '".', '?"', '!"'))) or (
-        stripped.startswith("“") and stripped.endswith(("”", "”.", "?”", "!”"))
+    # Entire sentence wrapped in a single uninterrupted quotation span.
+    if _is_single_enclosing_quote(stripped, '"', '"') or _is_single_enclosing_quote(
+        stripped, "“", "”"
     ):
         return True
-    quoted_chars = sum(len(m.group(0)) for m in _QUOTE_SPAN_RE.finditer(stripped))
-    return quoted_chars > 0 and (quoted_chars / len(stripped)) >= 0.7
+    spans = _paired_quote_spans(stripped)
+    if not spans:
+        return False
+    quoted_chars = sum(end - start for start, end in spans)
+    if quoted_chars <= 0 or (quoted_chars / len(stripped)) < 0.7:
+        return False
+    unquoted_parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start > cursor:
+            unquoted_parts.append(stripped[cursor:start])
+        cursor = end
+    if cursor < len(stripped):
+        unquoted_parts.append(stripped[cursor:])
+    return len(_WORD_RE.findall(" ".join(unquoted_parts))) < 6
 
 
 def _match_seed_note(

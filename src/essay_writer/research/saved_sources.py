@@ -811,7 +811,7 @@ def _match(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, A
 def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
     author = _text(source.get("author"))
     year = _text(source.get("year"))
-    entry = {
+    entry: dict[str, Any] = {
         "source_id": _text(source.get("id")),
         "locator": _text(source.get("locator")),
         "author": author,
@@ -824,6 +824,11 @@ def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
     }
     for key in _PRINT_FIELDS:
         entry[key] = _text(source.get(key))
+    if is_retracted_source(source):
+        entry["retracted"] = True
+        retraction_doi = _text(source.get("retraction_doi"))
+        if retraction_doi:
+            entry["retraction_doi"] = retraction_doi
     return entry
 
 

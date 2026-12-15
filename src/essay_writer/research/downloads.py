@@ -248,17 +248,18 @@ def _http_url(url: str) -> bool:
 
 def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
     stem = pdf_stem(doi, url)
+    taken_folded = {item.casefold() for item in taken}
     name = f"{stem}.pdf"
-    if name not in taken:
+    if name.casefold() not in taken_folded:
         return name
     number = 2
-    while f"{stem}-{number}.pdf" in taken:
+    while f"{stem}-{number}.pdf".casefold() in taken_folded:
         number += 1
     return f"{stem}-{number}.pdf"
 
 
 def _sibling_pdfs(folder: Path, stem: str) -> list[Path]:
-    pattern = re.compile(rf"^{re.escape(stem)}(?:-(\d+))?\.pdf$")
+    pattern = re.compile(rf"^{re.escape(stem)}(?:-(\d+))?\.pdf$", re.IGNORECASE)
     matches: list[tuple[int, Path]] = []
     if not folder.is_dir():
         return []
@@ -1008,11 +1009,15 @@ def _save_pdf(
     if existing is not None:
         path = existing
     else:
-        taken = {item_path.name for item_path in folder.glob("*.pdf")}
+        taken = {
+            item_path.name.casefold()
+            for item_path in folder.iterdir()
+            if item_path.is_file() and item_path.suffix.casefold() == ".pdf"
+        }
         for item in papers:
             raw = item.get("path")
             if isinstance(raw, str) and raw:
-                taken.add(raw.rsplit("/", 1)[-1])
+                taken.add(raw.rsplit("/", 1)[-1].casefold())
         name = _pdf_name(candidate.get("doi"), candidate["url"], taken)
         path = folder / name
 

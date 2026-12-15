@@ -57,6 +57,7 @@ from essay_writer.workspace.voice_profile import (
     essay_voice_profile,
     load_stylometric_profile,
     save_voice_profile,
+    scrub_voice_sample,
 )
 
 
@@ -489,9 +490,22 @@ def handle_intake(
 
         profile: StylometricProfile
         if isinstance(raw_profile, Mapping):
-            profile = StylometricProfile.from_dict(raw_profile)
+            raw_dict = dict(raw_profile)
+            if isinstance(raw_dict.get("scrubbed_excerpts"), Sequence) and not isinstance(
+                raw_dict.get("scrubbed_excerpts"), (str, bytes)
+            ):
+                raw_dict["scrubbed_excerpts"] = [
+                    scrub_voice_sample(str(item))
+                    for item in raw_dict["scrubbed_excerpts"]
+                    if scrub_voice_sample(str(item))
+                ]
+            profile = StylometricProfile.from_dict(raw_dict)
         elif sample_text:
-            profile = compute_stylometric_profile([sample_text], mode="student_samples")
+            scrubbed_sample = scrub_voice_sample(sample_text)
+            if scrubbed_sample:
+                profile = compute_stylometric_profile([scrubbed_sample], mode="student_samples")
+            else:
+                profile = standard_profile()
         elif preset == "esl_plain" or mode == "esl_plain":
             profile = esl_plain_profile()
         else:

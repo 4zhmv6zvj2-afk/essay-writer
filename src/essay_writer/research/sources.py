@@ -91,6 +91,8 @@ _SUPPLIED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 _SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _DOI_URL = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/)", re.IGNORECASE)
 _DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
+_STRICT_DOI = re.compile(r"^10\.\d{4,9}/[^\s?#\\]+$")
+_SAFE_DOI = re.compile(r"^10\.\d{1,9}/[^\s?#\\]+$")
 _YEAR_TAIL = r"\d{4}[a-z]?"
 _AUTHOR_PAREN_QUALIFIER = r"(?:\(\s*eds?\.?\s*\)|\(\s*(?-i:[A-Z][A-Z0-9&.\-]{1,15})\s*\))"
 
@@ -126,7 +128,33 @@ def canonical_doi(value: object) -> str:
         if updated == raw:
             break
         raw = updated
+    if not raw:
+        return ""
+    if (
+        "://" in raw
+        or "?" in raw
+        or "#" in raw
+        or "\\" in raw
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw)
+    ):
+        return ""
+    segments = raw.split("/")
+    if any(seg in {"..", "."} for seg in segments):
+        return ""
     return raw
+
+
+def valid_doi(value: object, *, strict_prefix: bool = True) -> str:
+    """Return a canonical DOI only when it satisfies safe ``10.<digits>/<suffix>`` syntax."""
+    cleaned = canonical_doi(value)
+    if not cleaned:
+        return ""
+    pattern = _STRICT_DOI if strict_prefix else _SAFE_DOI
+    if pattern.fullmatch(cleaned) is None:
+        return ""
+    if any(seg in {"", ".", ".."} for seg in cleaned.split("/")):
+        return ""
+    return cleaned
 
 
 def doi_key(value: object) -> str:
