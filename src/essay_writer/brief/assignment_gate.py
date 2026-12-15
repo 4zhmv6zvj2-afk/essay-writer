@@ -238,15 +238,20 @@ _STYLE_NEGATION = re.compile(
 )
 _UNAMBIGUOUS_STYLE = re.compile(
     r"(?i)\b(?:"
-    r"(?P<apa_ed>APA\s*(?:[67](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
-    r"|(?P<mla_ed>MLA\s*(?:[89](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
-    r"|(?P<oscola>OSCOLA(?:\s*\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?)"
-    r"|(?P<named>APA|Chicago|MLA|IEEE|Vancouver)\s+"
-    r"(?:referencing|references?|citations?|style|author-date|notes\s+and\s+bibliography|system|format(?:ting)?)"
+    r"(?P<apa_ed>APA\s*(?:[5-8](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
+    r"|(?P<mla_ed>MLA\s*(?:[7-9](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
+    r"|(?P<oscola>(?:OSCOLA|MHRA|Turabian)(?:\s*\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?)"
+    r"|(?P<named>APA|Chicago|MLA|IEEE|Vancouver|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)"
+    r"(?:\s+\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?(?:\s+|-)"
+    r"(?:footnote\s+style|endnote\s+style|numeric(?:al)?\s+(?:style|system)|"
+    r"referencing(?:\s+(?:style|guidelines?))?|references?|citations?(?:\s+style)?|"
+    r"author-date|notes\s+and\s+bibliography)"
     r")\b"
 )
 _CONTEXT_STYLE = re.compile(
-    r"(?i)\b(?P<style>APA(?:\s*[67](?:th)?)?|Chicago|MLA(?:\s*[89](?:th)?)?|IEEE(?!\s*\d{3,4}\b)|Vancouver|OSCOLA)\b"
+    r"(?i)\b(?P<style>APA(?:\s*[5-8](?:th)?)?|Chicago|MLA(?:\s*[7-9](?:th)?)?|IEEE(?!\s*\d{3,4}\b)|"
+    r"Vancouver|OSCOLA(?:\s*\d+(?:st|nd|rd|th))?|MHRA(?:\s*\d+(?:st|nd|rd|th))?|"
+    r"Turabian(?:\s*\d+(?:st|nd|rd|th))?|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)\b"
 )
 _CITY_STYLE_VERB = re.compile(
     r"(?i)\b(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|"
@@ -254,6 +259,9 @@ _CITY_STYLE_VERB = re.compile(
     r"format(?:ted|ting)?|styled?|written)\s+(?:in|with))\s+(?:the\s+)?$"
 )
 _CITY_STYLES = frozenset({"chicago", "vancouver"})
+_CONTEXT_VERB_STYLES = _CITY_STYLES | frozenset(
+    {"mla", "ama", "acs", "asa", "cse", "aglc", "rsc", "nlm"}
+)
 _CANONICAL_STYLE = {
     "apa": "APA",
     "chicago": "Chicago",
@@ -261,6 +269,16 @@ _CANONICAL_STYLE = {
     "ieee": "IEEE",
     "vancouver": "Vancouver",
     "oscola": "OSCOLA",
+    "mhra": "MHRA",
+    "turabian": "Turabian",
+    "ama": "AMA",
+    "bluebook": "Bluebook",
+    "acs": "ACS",
+    "asa": "ASA",
+    "cse": "CSE",
+    "aglc": "AGLC",
+    "rsc": "RSC",
+    "nlm": "NLM",
 }
 # A plain weight row, a column header such as "Section Weight", and a pipe row
 # open a weights block. A labelled field or ordinary prose does not, whatever
@@ -1554,10 +1572,11 @@ def store_brief_answer(
 
 def _canonical_style_label(raw: str) -> str:
     cleaned = re.sub(r"\s+", " ", raw).strip()
-    base = cleaned.split(" ", 1)[0].casefold()
-    canon = _CANONICAL_STYLE.get(base, cleaned)
-    ed = re.search(r"\b([6789](?:th)?)\b", cleaned, re.IGNORECASE)
-    if ed and base in {"apa", "mla"}:
+    base = re.split(r"[\s-]+", cleaned, maxsplit=1)[0].casefold()
+    base_alpha = re.sub(r"\d+$", "", base)
+    canon = _CANONICAL_STYLE.get(base_alpha, cleaned)
+    ed = re.search(r"\b(\d+(?:st|nd|rd|th)|[5-9])\b", cleaned, re.IGNORECASE)
+    if ed and base_alpha in {"apa", "mla", "mhra", "turabian", "oscola"}:
         return f"{canon} {ed.group(1).lower()}"
     return canon
 
@@ -1610,8 +1629,8 @@ def referencing_style_notice(text: str) -> str | None:
                 if _STYLE_NEGATION.search(prefix):
                     continue
                 style_raw = match.group("style")
-                base = style_raw.split(" ", 1)[0].casefold()
-                if base in _CITY_STYLES:
+                base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
+                if base in _CONTEXT_VERB_STYLES:
                     tail = sentence[match.end() :]
                     if tail.startswith(("'s", "’s")):
                         continue
