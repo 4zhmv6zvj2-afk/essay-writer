@@ -275,7 +275,7 @@ def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
     if isinstance(value, str):
         if key in _STUDENT_TEXT_DATA_KEYS:
             return diagnostics_redaction.scrub(value)
-        return diagnostics_redaction.scrub_secrets(value)
+        return diagnostics_redaction.scrub_preserving_paths(value)
     return value
 
 

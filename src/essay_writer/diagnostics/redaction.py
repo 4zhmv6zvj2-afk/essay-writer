@@ -290,7 +290,7 @@ def stored_secret_values() -> list[str]:
     return found
 
 
-def _redact_secret_patterns(text: str) -> str:
+def _mask_known_patterns(text: str) -> str:
     """Redact common secret tokens, credentials, and emails without altering filesystem paths."""
     cleaned = text
     cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
@@ -326,15 +326,15 @@ def redact_text(text: str) -> str:
     """Redact absolute home/volume paths, emails, and common secret tokens."""
     if not isinstance(text, str) or not text:
         return ""
-    cleaned = _redact_secret_patterns(text)
+    cleaned = _mask_known_patterns(text)
     cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
     cleaned = _HOME_PATH.sub("<home>", cleaned)
     return cleaned
 
 
-def _replace_stored_secrets(text: str, secrets: list[str] | None = None) -> str:
+def _mask_stored_values(text: str, extra_values: list[str] | None = None) -> str:
     candidates: set[str] = set()
-    for item in [*(secrets or []), *stored_secret_values()]:
+    for item in [*(extra_values or []), *stored_secret_values()]:
         if isinstance(item, str):
             stripped = item.strip()
             if (
@@ -362,18 +362,18 @@ def _replace_stored_secrets(text: str, secrets: list[str] | None = None) -> str:
     return "".join(parts)
 
 
-def scrub_secrets(text: str, secrets: list[str] | None = None) -> str:
+def scrub_preserving_paths(text: str, extra_values: list[str] | None = None) -> str:
     """Drop stored/explicit secrets, tokens, and emails while preserving filesystem paths."""
     if not isinstance(text, str) or not text:
         return ""
-    return _redact_secret_patterns(_replace_stored_secrets(text, secrets))
+    return _mask_known_patterns(_mask_stored_values(text, extra_values))
 
 
 def scrub(text: str, secrets: list[str] | None = None) -> str:
     """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
     if not isinstance(text, str) or not text:
         return ""
-    return redact_text(_replace_stored_secrets(text, secrets))
+    return redact_text(_mask_stored_values(text, secrets))
 
 
 def redact_bytes(payload: bytes) -> bytes:
