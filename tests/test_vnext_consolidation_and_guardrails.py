@@ -423,6 +423,12 @@ def test_health_reports_sequence_db_status_when_present(workspace: Path) -> None
         "manuscript_revision": 1,
         "pending_tx_count": 1,
         "review_passed": True,
+        "gate_blocker_summary": {
+            "blocked_commits": 0,
+            "total_blockers": 0,
+            "by_code": {},
+            "latest_revision_codes": [],
+        },
     }
 
 
