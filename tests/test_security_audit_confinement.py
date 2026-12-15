@@ -1136,7 +1136,7 @@ def test_load_verified_source_texts_and_reviewer_inspect_write_no_cache_files(
     assert _snapshot(uploads_dir("SEC3070")) == before_up
 
 
-def test_run_legacy_action_blocks_single_call_auto_save_on_setup_and_handoff(
+def test_run_two_step_action_blocks_single_call_auto_save_on_setup_and_handoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws, home, _mac = _setup_ws(tmp_path, monkeypatch)

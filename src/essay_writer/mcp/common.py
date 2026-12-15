@@ -536,14 +536,14 @@ def legacy_next_step(result: Mapping[str, Any], fallback_err_next: str) -> str |
     return fallback_err_next
 
 
-def run_legacy_action(
+def run_two_step_action(
     call_fn: Callable[[str, str | None], Mapping[str, Any]],
     *,
     requested_step: str | None = None,
     preview_fingerprint: str | None = None,
     auto_save: bool = False,
 ) -> dict[str, Any]:
-    """Execute a wrapped legacy 2-step helper; never auto-chain preview->save unless opted in."""
+    """Execute a wrapped 2-step preview/save helper; never auto-chain preview->save unless opted in."""
     if requested_step == "preview":
         return dict(call_fn("preview", None))
     if requested_step == "save":
