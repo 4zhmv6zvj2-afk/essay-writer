@@ -31,25 +31,31 @@ from camp_cite.names import (
     AUTHOR_PARTICLES,
     ET_AL_TAIL,
     GENERATIONAL_SUFFIXES,
+    KNOWN_ORGANISATIONS,
     fold_sort_text,
     is_organisation_name,
     split_natural_person_parts,
 )
-from camp_cite.pages import parse_locator
+from camp_cite.pages import ROMAN_PAGE_PATTERN, parse_locator
 
 # ---------------------------------------------------------------------------
 # Strictly linear-time regexes (bounded windows & possessive quantifiers)
 # ---------------------------------------------------------------------------
 
+PAGE_SPAN_PATTERN: Final[str] = (
+    rf"(?:[A-Za-z]?\d{{1,5}}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z]?\d{{1,5}})?"
+    rf"|{ROMAN_PAGE_PATTERN}(?:\s*+[-\u2013\u2014]\s*+{ROMAN_PAGE_PATTERN})?)"
+)
+
 _PAREN_WINDOW_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()]{3,240})\)")
 _YEAR_CORE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)((?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
-    r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)(?![A-Za-z0-9])",
+    r"(?<!\d)((?:(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
+    r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _NARRATIVE_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
-    r"(?P<year>(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s*+[a-z])?|forthcoming))"
+    r"(?P<year>(?:(?:(?i:ca\.)\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s*+[a-z])?|forthcoming(?:\s++[a-z])?))"
     r"(?![A-Za-z0-9])",
 )
 _SECONDARY_CONNECTOR_RE: Final[re.Pattern[str]] = re.compile(
@@ -61,8 +67,9 @@ _CITATION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
+_TRAILING_ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet[ \t\u00a0]++al\.$", re.IGNORECASE)
 _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:pp?\.\s*+[A-Za-z]?\d{1,5}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z]?\d{1,5})?"
+    rf"^(?:pp?\.\s*+{PAGE_SPAN_PATTERN}"
     r"|paras?\.?\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|chs?\.?\s*+\d{1,4}(?:\s*+[-\u2013\u2014]\s*+\d{1,4})?"
     r"|secs?\.?\s*+[\d.]{1,12}"
@@ -72,12 +79,18 @@ _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
 )
 _WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'\u2019-]{2,40}")
 _INITIALS_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[A-Z]\.?\s*+){1,4}$")
+_LEADING_INITIALS_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+)
 _REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)"
+    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)"
     r"(?:,\s*+([^()]{1,40}))?\s*+\)",
     re.IGNORECASE,
 )
 _YEAR_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})([a-z]?)$")
+_ORIG_YEAR_PAIR_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/((?:1[5-9]\d{2}|20\d{2}))([a-z]?)$"
+)
 _STATUS_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"[-\s]([a-z])$")
 _MONTH_DAY_US_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Za-z]{3,10})\.?\s++(\d{1,2})(?:,\s*+(\d{4}))?$",
@@ -96,7 +109,9 @@ _TRAILING_ED_ROLE_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*+\(\s*+eds?\.?\s*+\)\s*+\.?$",
     re.IGNORECASE,
 )
-_ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r",?\s*+(?:\.\.\.|\u2026)\s*+(?:&\s*+)?")
+_ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
+    r",?\s*+(?:\.\.\.|\.\s++\.\s++\.|\u2026)\s*+(?:&\s*+)?"
+)
 _AUTHOR_JOIN_RE: Final[re.Pattern[str]] = re.compile(r",?\s++(?:&|and)\s++")
 _PLACEHOLDER_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
     r"\[missing[^\]]{0,60}\]", re.IGNORECASE
@@ -280,6 +295,131 @@ _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+_NARRATIVE_LEADIN_STOPWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "however",
+        "moreover",
+        "furthermore",
+        "therefore",
+        "additionally",
+        "finally",
+        "similarly",
+        "indeed",
+        "instead",
+        "nevertheless",
+        "nonetheless",
+        "consequently",
+        "specifically",
+        "notably",
+        "importantly",
+        "interestingly",
+        "alternatively",
+        "meanwhile",
+        "overall",
+        "first",
+        "second",
+        "third",
+        "both",
+        "although",
+        "while",
+        "whereas",
+        "because",
+        "since",
+        "when",
+        "where",
+        "after",
+        "before",
+        "unlike",
+        "like",
+        "according",
+        "as",
+        "in",
+        "on",
+        "for",
+        "see",
+        "also",
+        "even",
+        "only",
+        "still",
+        "thus",
+        "hence",
+        "yet",
+        "but",
+        "and",
+        "or",
+    }
+)
+
+_ORG_CONNECTOR_WORDS: Final[frozenset[str]] = frozenset(
+    {"of", "for", "the", "on", "in", "at", "to", "by", "from", "and", "&"}
+)
+
+_STRONG_ORG_EXT_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "academy",
+        "administration",
+        "agency",
+        "assembly",
+        "association",
+        "authority",
+        "bank",
+        "board",
+        "bureau",
+        "cabinet",
+        "campaign",
+        "center",
+        "centers",
+        "centre",
+        "centres",
+        "chamber",
+        "church",
+        "college",
+        "commission",
+        "committee",
+        "confederation",
+        "congress",
+        "council",
+        "court",
+        "department",
+        "directorate",
+        "executive",
+        "faculty",
+        "federation",
+        "foundation",
+        "fund",
+        "government",
+        "health",
+        "house",
+        "institute",
+        "institution",
+        "league",
+        "library",
+        "ministry",
+        "museum",
+        "office",
+        "organisation",
+        "organization",
+        "panel",
+        "parliament",
+        "program",
+        "programme",
+        "royal",
+        "school",
+        "secretary",
+        "senate",
+        "service",
+        "society",
+        "state",
+        "states",
+        "statistics",
+        "survey",
+        "treasury",
+        "trust",
+        "union",
+        "university",
+    }
+)
+
 _PROSE_CLAUSE_MARKERS: Final[tuple[str, ...]] = (
     " was ",
     " were ",
@@ -416,6 +556,10 @@ def normalize_year_token(raw: str) -> tuple[str, str, int | None, str]:
         m_suf = _STATUS_SUFFIX_RE.search(low)
         suf = m_suf.group(1) if m_suf else ""
         return (f"forthcoming{suf}", "forthcoming", None, suf)
+    m_orig = _ORIG_YEAR_PAIR_RE.fullmatch(low)
+    if m_orig is not None:
+        yr_str, suf = m_orig.group(1), m_orig.group(2)
+        return (f"{yr_str}{suf}", "dated", int(yr_str), suf)
     m_yr = _YEAR_SUFFIX_RE.fullmatch(low)
     if m_yr is not None:
         yr_str, suf = m_yr.group(1), m_yr.group(2)
@@ -685,15 +829,28 @@ def _strip_particles_for_key(folded: str) -> str:
     return " ".join(parts[idx:]) if parts else folded
 
 
+def strip_possessive_suffix(text: str) -> tuple[str, str]:
+    """Split a trailing English possessive suffix (``'s``, ``’s``, ``s'``, ``s’``) from ``text``."""
+    if len(text) >= 3 and text[-2:] in {"'s", "\u2019s", "'S", "\u2019S"} and text[-3].isalpha():
+        return (text[:-2], text[-2:])
+    if len(text) >= 2 and text[-1] in {"'", "\u2019"} and text[-2].lower() == "s":
+        return (text[:-1], text[-1:])
+    return (text, "")
+
+
 def lead_author_key(author_text: str) -> str:
     """Compute a folded surname or organisation key for citation-to-reference matching."""
     cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
     if not cleaned:
         return ""
     cleaned = _TRAILING_ORG_ABBR_RE.sub("", cleaned).strip(" ,.;:")
+    cleaned, _poss = strip_possessive_suffix(cleaned)
     first = _AUTHOR_JOIN_RE.split(cleaned, maxsplit=1)[0].strip(" ,.;:")
+    first, _poss2 = strip_possessive_suffix(first)
     if "," in first:
         first = first.split(",", 1)[0].strip()
+    if not is_organisation_name(first):
+        first = _LEADING_INITIALS_RE.sub("", first).strip()
     return _strip_particles_for_key(fold_sort_text(first))
 
 
@@ -736,8 +893,8 @@ def parse_reference_author_slot(
 
     role = "editor" if is_editors else "author"
 
-    # APA 21+ author ellipsis ("A, B., ..., & Z, Y.")
-    if "..." in raw or "\u2026" in raw:
+    # APA 21+ author ellipsis ("A, B., ..., & Z, Y." or "A, B., . . . Z, Y.")
+    if "..." in raw or "\u2026" in raw or ". . ." in raw:
         has_et_al = True
         warnings.append("elided-author-list")
         pieces = [p.strip(" ,") for p in _ELLIPSIS_SPLIT_RE.split(raw) if p.strip(" ,")]
@@ -872,7 +1029,7 @@ def is_plausible_author_phrase(author_text: str) -> bool:
         return False
     if not any(w[0].isupper() for w in words):
         return False
-    if any(ch.isdigit() for ch in cleaned):
+    if re.search(r"(?<![A-Za-z0-9])\d", cleaned):
         return False
     return True
 
@@ -890,46 +1047,56 @@ def count_listed_authors(author_text: str) -> int:
     return max(1, len(real_authors))
 
 
-def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, str] | None:
-    """Find ``(author_start, author_text)`` immediately preceding ``(`` at ``paren_start``."""
+def _is_strong_narrative_org(candidate: str, expected_abbr: str = "") -> bool:
+    """True when a connector-extended narrative phrase genuinely names an organisation."""
+    if expected_abbr and org_acronym(candidate) == expected_abbr.casefold():
+        return True
+    if not is_organisation_name(candidate):
+        return False
+    folded = fold_sort_text(candidate)
+    if folded in KNOWN_ORGANISATIONS:
+        return True
+    words = [w.strip(".,;:'\"()[]{}").casefold() for w in candidate.split() if w.strip(".,;:'\"")]
+    if len(words) >= 4:
+        return True
+    return any(w in _STRONG_ORG_EXT_WORDS for w in words)
+
+
+def extract_narrative_author_span(
+    text: str,
+    paren_start: int,
+    *,
+    expected_abbr: str = "",
+) -> tuple[int, str, str] | None:
+    """Find ``(author_start, base_author_text, possessive_suffix)`` preceding ``(`` at ``paren_start``."""
     ws_start = paren_start
-    while ws_start > 0 and text[ws_start - 1] in " \t":
+    while ws_start > 0 and text[ws_start - 1] in " \t\u00a0":
         ws_start -= 1
     if ws_start == 0:
         return None
 
-    win_start = max(0, ws_start - 90)
+    win_start = max(0, ws_start - 110)
     preceding = text[win_start:ws_start]
 
-    # Cut at the most recent sentence boundary, keeping 'et al.' intact
-    if preceding.endswith("et al."):
-        before_et = preceding[: -len("et al.")]
-        cut_rel = max(
-            before_et.rfind("."),
-            before_et.rfind("?"),
-            before_et.rfind("!"),
-            before_et.rfind(";"),
-            before_et.rfind(":"),
-            before_et.rfind("\n"),
-            before_et.rfind("("),
-        )
-    else:
-        cut_rel = max(
-            preceding.rfind("."),
-            preceding.rfind("?"),
-            preceding.rfind("!"),
-            preceding.rfind(";"),
-            preceding.rfind(":"),
-            preceding.rfind("\n"),
-            preceding.rfind("("),
-        )
+    # Cut at the most recent sentence boundary, keeping 'et al.' (including NBSP) intact
+    et_m = _TRAILING_ET_AL_RE.search(preceding)
+    scan_prefix = preceding[: et_m.start()] if et_m is not None else preceding
+    cut_rel = max(
+        scan_prefix.rfind("."),
+        scan_prefix.rfind("?"),
+        scan_prefix.rfind("!"),
+        scan_prefix.rfind(";"),
+        scan_prefix.rfind(":"),
+        scan_prefix.rfind("\n"),
+        scan_prefix.rfind("("),
+    )
 
     seg_start = win_start + cut_rel + 1 if cut_rel >= 0 else win_start
     seg = text[seg_start:ws_start]
     if not seg.strip():
         return None
 
-    # Tokenize with exact offsets in `text`
+    # Tokenize with exact offsets in `text` (\S+ splits on ASCII space, tab, and \u00a0)
     tok_spans: list[tuple[int, int, str]] = [
         (seg_start + m.start(), seg_start + m.end(), m.group(0)) for m in re.finditer(r"\S+", seg)
     ]
@@ -937,7 +1104,7 @@ def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, st
         return None
 
     last_tok = tok_spans[-1][2]
-    if last_tok.isdigit():
+    if last_tok.isdigit() or last_tok.endswith((",", ";", ":")):
         return None
     if (
         len(tok_spans) >= 2
@@ -946,49 +1113,121 @@ def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, st
     ):
         return None
 
-    # Walk backwards collecting valid author tokens
+    # Walk backwards collecting valid author tokens (strictly bounded O(1) per paren)
     collected_indices: list[int] = []
+    seen_conj_or_et_al = False
     idx = len(tok_spans) - 1
-    while idx >= 0 and len(collected_indices) < 9:
+    max_tokens = 12
+    while idx >= 0 and len(collected_indices) < max_tokens:
         tok = tok_spans[idx][2]
+        has_trailing_comma = tok.endswith((",", ";", ":"))
         bare = tok.strip(",;:")
-        low = bare.casefold()
+        if idx == len(tok_spans) - 1:
+            bare_check, _ = strip_possessive_suffix(bare)
+        else:
+            bare_check = bare
+        low = bare_check.casefold()
+
         if low in {"al.", "al"} and idx > 0 and tok_spans[idx - 1][2].casefold() == "et":
             collected_indices.append(idx)
             collected_indices.append(idx - 1)
+            seen_conj_or_et_al = True
             idx -= 2
             continue
-        if low in {"&", "and"} and collected_indices:
+        if low in {"&", "and"} and not has_trailing_comma and collected_indices:
+            collected_indices.append(idx)
+            seen_conj_or_et_al = True
+            idx -= 1
+            continue
+        if low in AUTHOR_PARTICLES and not has_trailing_comma and collected_indices:
             collected_indices.append(idx)
             idx -= 1
             continue
-        if low in AUTHOR_PARTICLES and collected_indices:
+        if bare_check and bare_check[0].isupper():
+            if has_trailing_comma:
+                # Two narrative authors are never comma-separated without 'and'/'&' or 'et al.'
+                if (
+                    not seen_conj_or_et_al
+                    or low in _NARRATIVE_LEADIN_STOPWORDS
+                    or low in _NON_AUTHOR_FIRST_WORDS
+                ):
+                    break
+                collected_indices.append(idx)
+                idx -= 1
+                continue
+            if low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS:
+                break
             collected_indices.append(idx)
             idx -= 1
             continue
-        if bare and bare[0].isupper() and low not in _NON_AUTHOR_FIRST_WORDS:
-            collected_indices.append(idx)
-            idx -= 1
-            continue
+
+        # Bounded lookback for lowercase connector words inside multi-word organisations
+        # (e.g. "Office for National Statistics", "Bank of England", "Department of Health and Social Care")
+        if (
+            low in _ORG_CONNECTOR_WORDS
+            and tok == tok.lower()
+            and not has_trailing_comma
+            and collected_indices
+        ):
+            tentative: list[int] = list(collected_indices)
+            t_idx = idx
+            while t_idx >= 0 and len(tentative) < max_tokens:
+                t_tok = tok_spans[t_idx][2]
+                t_comma = t_tok.endswith((",", ";", ":"))
+                t_bare = t_tok.strip(",;:")
+                t_low = t_bare.casefold()
+                if t_low in _ORG_CONNECTOR_WORDS and t_tok == t_tok.lower() and not t_comma:
+                    tentative.append(t_idx)
+                    t_idx -= 1
+                    continue
+                if t_bare and t_bare[0].isupper() and not t_comma:
+                    if t_low in _NARRATIVE_LEADIN_STOPWORDS or t_low in _NON_AUTHOR_FIRST_WORDS:
+                        break
+                    tentative.append(t_idx)
+                    t_idx -= 1
+                    continue
+                break
+            tentative_asc = list(reversed(tentative))
+            while (
+                tentative_asc
+                and tok_spans[tentative_asc[0]][2].strip(",;:").casefold() in _ORG_CONNECTOR_WORDS
+            ):
+                tentative_asc.pop(0)
+            if len(tentative_asc) > len(collected_indices):
+                t_start = tok_spans[tentative_asc[0]][0]
+                t_end = tok_spans[tentative_asc[-1]][1]
+                t_cand, _ = strip_possessive_suffix(text[t_start:t_end].strip(" ,;:"))
+                if _is_strong_narrative_org(t_cand, expected_abbr=expected_abbr):
+                    collected_indices = list(reversed(tentative_asc))
+                    idx = tentative_asc[0] - 1
+                    continue
         break
 
     if not collected_indices:
         return None
     collected_indices.reverse()
-    while collected_indices and tok_spans[collected_indices[0]][2].strip(",;:").casefold() in {
-        "&",
-        "and",
-    }:
+    while collected_indices and tok_spans[collected_indices[0]][2].strip(",;:").casefold() in (
+        {"&", "and"} | _NARRATIVE_LEADIN_STOPWORDS
+    ):
         collected_indices.pop(0)
     if not collected_indices:
         return None
 
     first_start = tok_spans[collected_indices[0]][0]
     last_end = tok_spans[collected_indices[-1]][1]
-    author_str = text[first_start:last_end].strip(" ,;:")
-    if not author_str or not is_plausible_author_phrase(author_str):
+    raw_author = text[first_start:last_end].strip(" ,;:")
+    base_author, poss_suffix = strip_possessive_suffix(raw_author)
+    if not base_author or not is_plausible_author_phrase(base_author):
         return None
-    return (first_start, author_str)
+    return (first_start, base_author, poss_suffix)
+
+
+def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, str] | None:
+    """Backward-compatible wrapper returning ``(author_start, base_author_text)``."""
+    found = extract_narrative_author_span(text, paren_start)
+    if found is None:
+        return None
+    return (found[0], found[1])
 
 
 def _parse_single_parenthetical_segment(
@@ -1080,7 +1319,7 @@ def _parse_single_parenthetical_segment(
     has_and = re.search(r"\band\b", author_text) is not None
     listed = count_listed_authors(author_text)
 
-    if style_id == "harvard_ctr" and has_amp:
+    if style_id == "harvard_ctr" and has_amp and not is_organisation_name(author_text):
         warnings.append("ampersand-in-harvard")
     if style_id == "apa7" and has_and and not is_organisation_name(author_text):
         warnings.append("and-in-apa-parenthetical")
@@ -1145,9 +1384,9 @@ def parse_author_date_citations(
             before_sec = inner[: sec_m.start()].strip(" ,")
             # Narrative secondary when before_sec is empty or just a year (the primary author is before '(')
             if not before_sec or _YEAR_CORE_RE.fullmatch(before_sec):
-                narr_author = _extract_narrative_author_span(text, p_start)
+                narr_author = extract_narrative_author_span(text, p_start)
                 if narr_author is not None:
-                    a_start, a_text = narr_author
+                    a_start, a_text, poss_suffix = narr_author
                     if not is_strictly_inside_quotes(a_start, p_end, quote_spans):
                         after_sec = inner[sec_m.end() :].strip(" ,")
                         sec_conn = " ".join(sec_m.group(0).split()).casefold()
@@ -1162,6 +1401,7 @@ def parse_author_date_citations(
                                 secondary_of=SecondaryRef(author=a_text, year=before_sec),
                             )
                             sec_meta["secondary_connector"] = sec_conn
+                            sec_meta["possessive_suffix"] = poss_suffix
                             cluster = CitationCluster(
                                 occurrence_id=f"cit-{occ_idx}",
                                 form="narrative",
@@ -1185,6 +1425,7 @@ def parse_author_date_citations(
                                         "parsed_items": (sec_meta,),
                                         "partial_cluster": False,
                                         "total_segments": 1,
+                                        "possessive_suffix": poss_suffix,
                                     },
                                 )
                             )
@@ -1193,10 +1434,10 @@ def parse_author_date_citations(
         # 2. Narrative citation: Author (2020) / Author (2020, p. 12) / WHO (WHO, 2020)
         narr_m = _NARRATIVE_TAIL_RE.match(inner)
         if narr_m is not None and sec_m is None and ";" not in inner:
-            narr_author = _extract_narrative_author_span(text, p_start)
+            abbr = (narr_m.group("abbr") or "").strip()
+            narr_author = extract_narrative_author_span(text, p_start, expected_abbr=abbr)
             if narr_author is not None:
-                a_start, a_text = narr_author
-                abbr = (narr_m.group("abbr") or "").strip()
+                a_start, a_text, poss_suffix = narr_author
                 # An org abbreviation inside parens (e.g. "World Health Organization (WHO, 2020)")
                 # is only a narrative first-mention if the preceding phrase is an organisation;
                 # otherwise "(WHO, 2020)" is an ordinary parenthetical citation.
@@ -1205,11 +1446,10 @@ def parse_author_date_citations(
                 ):
                     narr_author = None
             if narr_author is not None:
-                a_start, a_text = narr_author
+                a_start, a_text, poss_suffix = narr_author
                 if is_strictly_inside_quotes(a_start, p_end, quote_spans):
                     continue
                 year_raw = narr_m.group("year").strip()
-                abbr = (narr_m.group("abbr") or "").strip()
                 rest = inner[narr_m.end() :].strip()
                 locator: Locator | None = None
                 locator_raw = ""
@@ -1238,7 +1478,7 @@ def parse_author_date_citations(
                 has_amp = "&" in a_text
                 has_and = re.search(r"\band\b", a_text) is not None
                 warns: list[str] = []
-                if has_amp:
+                if has_amp and not is_organisation_name(a_text):
                     warns.append("ampersand-in-narrative")
                 item = CitationItem(
                     source_id="item-0",
@@ -1259,6 +1499,7 @@ def parse_author_date_citations(
                     "secondary_connector": "",
                     "locator_raw": locator_raw,
                     "org_abbreviation": abbr,
+                    "possessive_suffix": poss_suffix,
                 }
                 cluster = CitationCluster(
                     occurrence_id=f"cit-{occ_idx}",
@@ -1281,6 +1522,7 @@ def parse_author_date_citations(
                             "parsed_items": (meta,),
                             "partial_cluster": False,
                             "total_segments": 1,
+                            "possessive_suffix": poss_suffix,
                         },
                     )
                 )

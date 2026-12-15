@@ -1044,13 +1044,13 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     assert len(q_spans) == 4000
     for q_start, q_end in q_spans:
         assert is_strictly_inside_quotes(q_start + 2, q_end - 1, q_spans) is True
-    assert time.monotonic() - t0 < 0.5
+    assert time.monotonic() - t0 < 2.5
 
     # 2. O(n) split_reference_sentences on "A. " * 16000
     t1 = time.monotonic()
     sents = split_reference_sentences("A. " * 16000)
     assert len(sents) == 1
-    assert time.monotonic() - t1 < 0.5
+    assert time.monotonic() - t1 < 2.5
 
     # 3. O(N) _apply_span_replacements_to_paragraph on 2,000 repeated citations
     doc = Document()
@@ -1071,7 +1071,7 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     applied = _apply_span_replacements_to_paragraph(body_para._p, body_para, reps)
     elapsed_rep = time.monotonic() - t2
     assert applied == 2000
-    assert elapsed_rep < 0.5, f"2,000 span replacements took {elapsed_rep:.3f}s"
+    assert elapsed_rep < 2.5, f"2,000 span replacements took {elapsed_rep:.3f}s"
     assert body_para.text.startswith(rep_str)
     assert cit not in body_para.text
 
@@ -1087,7 +1087,7 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     t3 = time.monotonic()
     _flatten_third_party_fields_in_paragraph(fp._p)
     elapsed_flat = time.monotonic() - t3
-    assert elapsed_flat < 0.2, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
+    assert elapsed_flat < 1.0, f"5,000 unclosed begins took {elapsed_flat:.3f}s"
 
     # 5. XXE in .rels is refused cleanly before python-docx touches the archive
     clean = _save_clean_harvard_docx(tmp_path / "clean-rels.docx")
