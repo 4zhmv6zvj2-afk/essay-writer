@@ -148,13 +148,17 @@ _FOOTNOTE_ABBREV_BEFORE_DOT: Final[frozenset[str]] = frozenset(
         "vs",
         "cf",
         "al",
+        "pg",
+        "nr",
+        "chap",
+        "fn",
     }
 )
 _PUNCT_FOOTNOTE_SUP_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:"
     r"(?P<prev>[^\W\d_]|[\u201d\u2019)\]]|(?<=[^\W\d_])['\"])(?P<punct>[.,;:?!'\"\u201d\u2019])"
-    r"|(?P<qprev>(?<=\S)[.,;:?!])(?P<qpunct>['\"\u201d\u2019])"
-    r")\d{1,3}(?=\s|\Z)"
+    r"|(?P<qprev>(?<=\S)[.,?!])(?P<qpunct>['\"\u201d\u2019])"
+    r")[1-9]\d{0,2}(?=\s|\Z)"
 )
 _EDITORIAL_CAP_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
@@ -206,14 +210,18 @@ def strip_punctuation_footnote_superscripts(text: str) -> str:
         punct = match.group("punct")
         if punct is not None:
             prev = match.group("prev")
-            if punct == "." and prev.isalpha():
+            if punct == ":" and prev in (")", "]"):
+                return match.group(0)
+            if punct in (".", ":") and prev.isalpha():
                 punct_pos = match.start("punct")
                 scan = punct_pos - 1
                 min_scan = max(0, punct_pos - 16)
                 while scan >= min_scan and text[scan].isalpha():
                     scan -= 1
                 word = text[scan + 1 : punct_pos]
-                if len(word) <= 1 or word.casefold() in _FOOTNOTE_ABBREV_BEFORE_DOT:
+                if len(word) <= 1 or (
+                    punct == "." and word.casefold() in _FOOTNOTE_ABBREV_BEFORE_DOT
+                ):
                     return match.group(0)
             return prev + punct
         return match.group("qprev") + match.group("qpunct")

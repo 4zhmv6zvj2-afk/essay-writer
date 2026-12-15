@@ -479,7 +479,8 @@ def test_punctuation_attached_footnote_superscript_positive_and_adversarial_nega
         "1,000 households at 10:30 local time, as documented on p.12 and pp.14 of vol.3 in "
         '2018. Retention reached 12% among 45 patients, and examiners said "12 students '
         'passed" while reviewers did not endorse the claim.19 They also described an '
-        "under- standing of legal custom.11"
+        'under- standing of legal custom.11 Further notes reported:"50 patients" under '
+        "Smith (2020):45 with sample N:50 at threshold alpha.05 across cohorts."
     )
 
     positive_quotes = [
@@ -511,6 +512,11 @@ def test_punctuation_attached_footnote_superscript_positive_and_adversarial_nega
         "pp.14 of vol. in 2018",
         # Opening quote before digits must NEVER be stripped
         'examiners said " students passed"',
+        'Further notes reported:" patients" under Smith',
+        # Colon citations, single-letter ratios, and zero-leading values must NEVER be stripped
+        "under Smith (2020): with sample N:50",
+        "with sample N: at threshold alpha.05",
+        "at threshold alpha. across cohorts",
         # Altered statistics must NEVER pass
         "Retention reached 15% among 45 patients",
         "Retention reached 12% among 40 patients",

@@ -2586,6 +2586,7 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
         if (
             k >= 2
             and not _page_range_starts_with(page_texts[0], k)
+            and not _page_range_starts_with(page_texts[1], k)
             and (article_number is None or str(k - 1) != article_number)
         ):
             sequence_confirmed = (
