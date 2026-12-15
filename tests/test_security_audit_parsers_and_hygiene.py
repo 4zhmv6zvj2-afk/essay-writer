@@ -881,22 +881,22 @@ def test_untrusted_framing_redaction_voice_profile_and_module_archive_lock(
         action="health",
         ok=False,
         summary=(
-            "Failed reading /Users/alice/Private/file.pdf and /Volumes/SSD storage/Ron/doc.pdf "
+            "Failed reading /Users/alice/Private/file.pdf and /Volumes/Data storage/student/doc.pdf "
             "with Bearer tok_secret123456 and cs-live-supersecret-42 (alice@example.com)."
         ),
         data={
-            "notice": "Looked in /Volumes/SSD storage/Ron/doc.pdf",
+            "notice": "Looked in /Volumes/Data storage/student/doc.pdf",
             "echo": "key=cs-live-supersecret-42",
             "docx_path": "/Users/alice/Library/Application Support/EssayWriter/final.docx",
         },
     )
     sc = res_scrub.structured_content
     assert "alice" not in sc["summary"]
-    assert "SSD storage" not in sc["summary"]
+    assert "Data storage" not in sc["summary"]
     assert "tok_secret123456" not in sc["summary"]
     assert "cs-live-supersecret-42" not in sc["summary"]
     assert "alice@example.com" not in sc["summary"]
-    assert "SSD storage" not in sc["data"]["notice"]
+    assert "Data storage" not in sc["data"]["notice"]
     assert "cs-live-supersecret-42" not in sc["data"]["echo"]
     # Functional path keys stay intact for downstream callers/tests.
     assert sc["data"]["docx_path"].endswith("final.docx")
@@ -910,8 +910,8 @@ def test_untrusted_framing_redaction_voice_profile_and_module_archive_lock(
     # strip_word_labels scrubs local paths; scrub_paths_in_text & redaction handle multi-word volumes & lowercase/unicode.
     assert "alice" not in strip_word_labels('See "/Users/alice/Private/notes.pdf" for context.')
     for raw_path, forbidden in (
-        ("/Volumes/SSD storage/Ron/doc.pdf", "SSD storage"),
-        ("/Volumes/Work and Study/doc.pdf", "Work and Study"),
+        ("/Volumes/Data storage/student/doc.pdf", "Data storage"),
+        ("/Volumes/example and study/doc.pdf", "example and study"),
         ("/users/alice/brief.pdf", "alice"),
         ("/Users/üser/brief.pdf", "üser"),
         ("/System/Volumes/Data/Users/alice/brief.pdf", "alice"),
