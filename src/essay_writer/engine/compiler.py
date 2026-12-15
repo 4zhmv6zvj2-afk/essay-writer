@@ -595,12 +595,14 @@ def compile_deliverables(
         gate_report=gate_report,
         contract=contract,
     )
+    findings_sha256 = hashlib.sha256(findings_bytes).hexdigest()
     comments_bytes = _render_comments_docx(
         prefix=prefix,
         sequence_id=active_store.essay_id,
         revision_log=manuscript.student_revision_log,
         revision_tickets=verdict.revision_tickets,
     )
+    comments_sha256 = hashlib.sha256(comments_bytes).hexdigest()
 
     compiled_at = _utc_now_iso()
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -629,6 +631,11 @@ def compile_deliverables(
             "comments_path": _portable_deliverable_ref(comments_path),
             "provenance_path": _portable_deliverable_ref(provenance_path),
         },
+        deliverable_hashes={
+            docx_path.name: docx_sha256,
+            findings_path.name: findings_sha256,
+            comments_path.name: comments_sha256,
+        },
     )
     active_store.mark_version_archived(
         manuscript.ir_sha256,
@@ -638,6 +645,8 @@ def compile_deliverables(
             {
                 "ir_sha256": manuscript.ir_sha256,
                 "docx_sha256": docx_sha256,
+                "findings_sha256": findings_sha256,
+                "comments_sha256": comments_sha256,
                 "docx_file": docx_path.name,
                 "findings_file": findings_path.name,
                 "comments_file": comments_path.name,

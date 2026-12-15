@@ -415,24 +415,29 @@ def handle_system(
                 raise ValueError(
                     "Support bundles must be saved as a .zip file inside your workspace."
                 )
-            if is_legacy_readonly_folder(dest_resolved.parent):
-                raise ValueError(
-                    "Cannot write a support bundle into a read-only previous-version folder."
-                )
-            parent_db = dest_resolved.parent / SEQUENCE_DB_NAME
-            if parent_db.is_file() and not parent_db.is_symlink():
-                try:
-                    ro_parent = SequenceStore.open_readonly(
-                        dest_resolved.parent.name or "check", db_path=parent_db
+            cur_ancestor = dest_resolved.parent
+            while True:
+                if is_legacy_readonly_folder(cur_ancestor):
+                    raise ValueError(
+                        "Cannot write a support bundle into a read-only previous-version folder."
                     )
-                    if ro_parent.is_version_archived():
-                        raise ValueError(
-                            "Cannot write a support bundle into an archived essay version folder."
+                ancestor_db = cur_ancestor / SEQUENCE_DB_NAME
+                if ancestor_db.is_file() and not ancestor_db.is_symlink():
+                    try:
+                        ro_parent = SequenceStore.open_readonly(
+                            cur_ancestor.name or "check", db_path=ancestor_db
                         )
-                except ValueError:
-                    raise
-                except OSError:
-                    pass
+                        if ro_parent.is_version_archived():
+                            raise ValueError(
+                                "Cannot write a support bundle into an archived essay version folder."
+                            )
+                    except ValueError:
+                        raise
+                    except OSError:
+                        pass
+                if cur_ancestor == ws_resolved or cur_ancestor.parent == cur_ancestor:
+                    break
+                cur_ancestor = cur_ancestor.parent
         else:
             dest = ws_root / diagnostics_incident.BUNDLE_NAME
             refuse_absolute_symlink_chain(dest)

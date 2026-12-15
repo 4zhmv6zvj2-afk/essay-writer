@@ -127,6 +127,8 @@ def _upload_file_to_vnext_folder(
         for part in target_parts
     ):
         raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
+    if target_parts[0].strip().casefold() == "output":
+        raise ValueError("Cannot upload directly into the reserved compiled output folder.")
     dest_root.mkdir(parents=True, exist_ok=True)
     target = confine(dest_root, target_rel.strip())
     refuse_symlink_chain(target, dest_root)

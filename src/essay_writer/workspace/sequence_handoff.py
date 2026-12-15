@@ -958,7 +958,7 @@ def _import_sequence(
     step: str | None,
     archive_path: str | None,
     *,
-    reject_legacy_versions: bool = False,
+    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
@@ -1197,7 +1197,7 @@ def essay_handoff(
     essay_id: str | None = None,
     archive_path: str | None = None,
     *,
-    reject_legacy_versions: bool = False,
+    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     """Confirm-gated export or import of one portable sequence handoff zip."""
     if action == "export":

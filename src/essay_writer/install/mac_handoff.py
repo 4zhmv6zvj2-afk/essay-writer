@@ -801,7 +801,7 @@ def sequence_mac_candidates(
 
 
 def _app_generated_deliverable(path: Path) -> bool:
-    """True ONLY when Essay Writer itself compiled/generated this deliverable (never uploaded/imported files)."""
+    """True ONLY when ``sequence.db`` cryptographically verifies this compiled deliverable (never uploaded/imported files)."""
     try:
         essay_id = essay_id_from_deliverable_path(path)
         if essay_id is None:
@@ -810,15 +810,6 @@ def _app_generated_deliverable(path: Path) -> bool:
         resolved = path.expanduser().resolve()
         rel = resolved.relative_to(seq_folder).parts
         mod = module_code(essay_id)
-        if len(rel) == 2 and rel[0] == "output":
-            allowed_output = {
-                *STAGE_DELIVERABLES,
-                f"{mod}-final.docx",
-                f"{mod}-findings.docx",
-                f"{mod}-comments.docx",
-                f"{essay_id}.docx",
-            }
-            return rel[1] in allowed_output
         if len(rel) == 1:
             compiled_names = {
                 f"{mod}-final.docx",
@@ -834,15 +825,6 @@ def _app_generated_deliverable(path: Path) -> bool:
 
 def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
     """Clear quarantine and provenance on an app-generated Documents copy."""
-    if not generated:
-        return {
-            "ok": True,
-            "cleared": [],
-            "absent": [],
-            "noop": True,
-            "skipped": True,
-            "reason": "not-an-app-deliverable",
-        }
     if Path(path).suffix.lower() == ".zip":
         return {
             "ok": True,
@@ -851,6 +833,15 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
             "noop": True,
             "skipped": True,
             "reason": "archive-keeps-quarantine",
+        }
+    if not generated:
+        return {
+            "ok": True,
+            "cleared": [],
+            "absent": [],
+            "noop": True,
+            "skipped": True,
+            "reason": "not-an-app-deliverable",
         }
     result = dict(_quarantine.clear_mac_quarantine(path))
     result["skipped"] = False
@@ -889,6 +880,7 @@ def copy_deliverable_to_mac(
     open_fn: Callable[..., int] | None = None,
     confine_to_handoff_root: bool = False,
     confine_source_to_workspace: bool = False,
+    trusted_generated: bool = False,
 ) -> dict[str, Any]:
     """Copy an existing .docx or .zip onto the Mac. Other files stay where they are."""
     raw_source = str(source)
@@ -958,6 +950,7 @@ def copy_deliverable_to_mac(
                 open_fn=open_fn,
                 confine_to_handoff_root=confine_to_handoff_root,
                 confine_source_to_workspace=confine_source_to_workspace,
+                trusted_generated=trusted_generated,
             )
             for child in files
         ]
@@ -998,7 +991,7 @@ def copy_deliverable_to_mac(
                 "source": str(path),
                 "reason": "That deliverable path is not valid.",
             }
-    generated = _app_generated_deliverable(path)
+    generated = bool(trusted_generated) or _app_generated_deliverable(path)
     folder = _mac_copy_folder(path, mac_dir, mac_dir_fn=mac_dir_fn, seq_dir_fn=seq_dir_fn)
     if folder is None:
         return {

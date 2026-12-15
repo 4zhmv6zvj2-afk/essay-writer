@@ -1290,3 +1290,149 @@ def test_antigravity_1click_stops_preserved_on_chat_only_host(
     assert res_s4.is_error is False
     assert res_s4.structured_content is not None
     assert res_s4.structured_content["data"]["draft_approved_for_compile"] is True
+
+
+def test_review_followups_quarantine_nested_bundle_and_direct_handoff_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression coverage for Check 2 review catches: output/ quarantine, tampered deliverables,
+    nested support_bundle ancestors, and unconditional legacy refusal on direct essay_handoff."""
+    _ws, _home, mac_dir = _setup_ws(tmp_path, monkeypatch)
+    from essay_writer.install import quarantine
+    from essay_writer.store.sequence_db import is_recorded_compiled_deliverable
+
+    cleared_calls: list[Path] = []
+    monkeypatch.setattr(
+        quarantine,
+        "clear_mac_quarantine",
+        lambda p: (
+            cleared_calls.append(Path(p))
+            or {"ok": True, "cleared": ["com.apple.quarantine"], "absent": [], "noop": False}
+        ),
+    )
+
+    # 1a. upload_file refuses targeting reserved output/ folder
+    up_id = "SEC4001-1"
+    sequence_dir("SEC4001", 1).mkdir(parents=True, exist_ok=True)
+    SequenceStore(up_id).initialize()
+    loose_doc = unassigned_dir() / "untrusted.docx"
+    loose_doc.parent.mkdir(parents=True, exist_ok=True)
+    loose_doc.write_bytes(b"PK\x03\x04untrusted")
+    res_up_out = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": up_id,
+            "source_path": "untrusted.docx",
+            "name": "output/annotation.docx",
+        },
+    )
+    assert res_up_out.is_error is True
+
+    # 1b. Even if placed directly or imported via handoff zip into versions/1/output/annotation.docx,
+    # copy_deliverable_to_mac and essay_system(copy_to_documents) MUST NOT clear quarantine!
+    handoff_out_zip = _make_handoff_zip(
+        tmp_path / "output-annotation.zip",
+        module="SEC4002",
+        seq_num=1,
+        members={"sequence/output/annotation.docx": b"PK\x03\x04imported-evil"},
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(handoff_out_zip))["ok"] is True
+    assert essay_handoff("import", step="save", archive_path=str(handoff_out_zip))["ok"] is True
+    imported_out = sequence_dir("SEC4002", 1) / "output" / "annotation.docx"
+    assert imported_out.is_file()
+
+    direct_copy = copy_deliverable_to_mac(imported_out, mac_dir=mac_dir / "SEC4002-1")
+    assert direct_copy["ok"] is True
+    assert direct_copy["quarantine"]["skipped"] is True
+    assert cleared_calls == []
+
+    mcp_copy = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "copy_to_documents",
+            "essay_id": "SEC4002-1",
+            "source_path": str(imported_out),
+            "documents_dir": str(mac_dir / "SEC4002-1"),
+        },
+    )
+    assert mcp_copy.is_error is False
+    assert mcp_copy.structured_content is not None
+    assert mcp_copy.structured_content["data"]["copies"][0]["quarantine"]["skipped"] is True
+    assert cleared_calls == []
+
+    # 1c. Compiled deliverables clear quarantine ONLY while their SHA-256 matches sequence.db;
+    # tampering with *-findings.docx or *-comments.docx after compile disqualifies them!
+    comp_id, comp_folder, comp_store = _seed_reviewable_essay("SEC4003", 1, approve_draft=True)
+    compiled = compile_deliverables(comp_id, store=comp_store)
+    assert (
+        is_recorded_compiled_deliverable(
+            comp_folder, compiled.findings_path.name, compiled.findings_path
+        )
+        is True
+    )
+    assert (
+        is_recorded_compiled_deliverable(
+            comp_folder, compiled.comments_path.name, compiled.comments_path
+        )
+        is True
+    )
+
+    # Untampered findings.docx clears quarantine
+    ok_findings = copy_deliverable_to_mac(compiled.findings_path, mac_dir=mac_dir / "SEC4003-1")
+    assert ok_findings["ok"] is True
+    assert ok_findings["quarantine"]["skipped"] is False
+    assert len(cleared_calls) == 1
+
+    # Tamper findings.docx and comments.docx -> both fail hash verification & keep quarantine
+    cleared_calls.clear()
+    compiled.findings_path.write_bytes(b"PK\x03\x04tampered-findings")
+    compiled.comments_path.write_bytes(b"PK\x03\x04tampered-comments")
+    assert (
+        is_recorded_compiled_deliverable(
+            comp_folder, compiled.findings_path.name, compiled.findings_path
+        )
+        is False
+    )
+    assert (
+        is_recorded_compiled_deliverable(
+            comp_folder, compiled.comments_path.name, compiled.comments_path
+        )
+        is False
+    )
+    tampered_f = copy_deliverable_to_mac(compiled.findings_path, mac_dir=mac_dir / "SEC4003-1")
+    tampered_c = copy_deliverable_to_mac(compiled.comments_path, mac_dir=mac_dir / "SEC4003-1")
+    assert tampered_f["quarantine"]["skipped"] is True
+    assert tampered_c["quarantine"]["skipped"] is True
+    assert cleared_calls == []
+
+    # 2. support_bundle refuses nested output_path inside BOTH archived and legacy version folders
+    nested_arch = comp_folder / "nested" / "deep" / "support.zip"
+    res_nested_arch = dispatch_writer_tool(
+        "essay_system",
+        {"action": "support_bundle", "essay_id": comp_id, "output_path": str(nested_arch)},
+    )
+    assert res_nested_arch.is_error is True
+    assert not nested_arch.exists()
+
+    legacy_v1 = sequence_dir("SEC4004", 1)
+    legacy_v1.mkdir(parents=True, exist_ok=True)
+    (legacy_v1 / "state.json").write_text('{"stage": "1"}\n', encoding="utf-8")
+    nested_leg = legacy_v1 / "nested" / "support.zip"
+    res_nested_leg = dispatch_writer_tool(
+        "essay_system",
+        {"action": "support_bundle", "output_path": str(nested_leg)},
+    )
+    assert res_nested_leg.is_error is True
+    assert not nested_leg.exists()
+
+    # 3. Direct essay_handoff("import", ...) refuses importing into a legacy versions/1/state.json-only module!
+    direct_leg_zip = _make_handoff_zip(
+        tmp_path / "direct-legacy-version.zip",
+        module="SEC4004",
+        seq_num=1,
+        members={"sequence/notes.txt": b"should-refuse"},
+    )
+    res_direct_leg = essay_handoff("import", step="preview", archive_path=str(direct_leg_zip))
+    assert res_direct_leg["ok"] is False
+    assert not sequence_dir("SEC4004", 2).exists()

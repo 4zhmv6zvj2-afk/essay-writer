@@ -351,7 +351,7 @@ _FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
 
 
 def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path: Path) -> bool:
-    """Return True iff ``sequence.db`` records ``filename`` as a compiled deliverable (matching SHA-256 for final .docx)."""
+    """Return True iff ``sequence.db`` records ``filename`` with an exact matching SHA-256 digest."""
     db_file = seq_folder / SEQUENCE_DB_NAME
     if db_file.is_symlink() or not db_file.is_file():
         return False
@@ -375,23 +375,62 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
         if not isinstance(parsed, dict):
             return False
         recorded_names = {
-            Path(str(v)).name for v in parsed.values() if isinstance(v, str) and v.strip()
+            Path(str(v)).name
+            for k, v in parsed.items()
+            if isinstance(k, str)
+            and k != "sha256"
+            and not k.endswith("_sha256")
+            and isinstance(v, str)
+            and v.strip()
         }
         if filename not in recorded_names:
             return False
-        if filename.endswith("-final.docx"):
+        expected_sha: str | None = None
+        raw_hashes = parsed.get("sha256")
+        if isinstance(raw_hashes, dict):
+            cand = raw_hashes.get(filename)
+            if isinstance(cand, str) and cand.strip():
+                expected_sha = cand.strip()
+        if expected_sha is None:
+            for path_key, sha_key in (
+                ("docx_path", "docx_sha256"),
+                ("findings_path", "findings_sha256"),
+                ("comments_path", "comments_sha256"),
+                ("provenance_path", "provenance_sha256"),
+            ):
+                if (
+                    isinstance(parsed.get(path_key), str)
+                    and Path(str(parsed[path_key])).name == filename
+                    and isinstance(parsed.get(sha_key), str)
+                    and str(parsed[sha_key]).strip()
+                ):
+                    expected_sha = str(parsed[sha_key]).strip()
+                    break
+        if expected_sha is None:
             ev_row = conn.execute(
                 "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
                 "ORDER BY id DESC LIMIT 1"
             ).fetchone()
             if ev_row is not None and isinstance(ev_row[0], str):
                 details = json.loads(ev_row[0])
-                expected_sha = details.get("docx_sha256") if isinstance(details, dict) else None
-                if isinstance(expected_sha, str) and expected_sha.strip():
-                    actual_sha = hashlib.sha256(file_path.read_bytes()).hexdigest()
-                    if actual_sha != expected_sha.strip():
-                        return False
-        return True
+                if isinstance(details, dict):
+                    for file_key, sha_key in (
+                        ("docx_file", "docx_sha256"),
+                        ("findings_file", "findings_sha256"),
+                        ("comments_file", "comments_sha256"),
+                        ("provenance_file", "provenance_sha256"),
+                    ):
+                        if (
+                            details.get(file_key) == filename
+                            and isinstance(details.get(sha_key), str)
+                            and str(details[sha_key]).strip()
+                        ):
+                            expected_sha = str(details[sha_key]).strip()
+                            break
+        if not expected_sha:
+            return False
+        actual_sha = hashlib.sha256(file_path.read_bytes()).hexdigest()
+        return actual_sha == expected_sha
     except (OSError, sqlite3.Error, json.JSONDecodeError, ValueError):
         return False
     finally:
@@ -1542,12 +1581,13 @@ class SequenceStore:
         ir_sha256: str,
         *,
         deliverables: Mapping[str, str] | None = None,
+        deliverable_hashes: Mapping[str, str] | None = None,
     ) -> str:
         """Persist compiled state bound to ``ir_sha256`` (auto-invalidated on later edits)."""
         if not isinstance(ir_sha256, str) or not ir_sha256.strip():
             raise ValueError("ir_sha256 must be a non-empty string.")
         target_sha = ir_sha256.strip()
-        deliverables_clean = (
+        deliverables_clean: dict[str, Any] = (
             {
                 str(k): str(v)
                 for k, v in deliverables.items()
@@ -1556,6 +1596,14 @@ class SequenceStore:
             if deliverables is not None
             else {}
         )
+        if deliverable_hashes:
+            hashes_clean = {
+                str(k).strip(): str(v).strip()
+                for k, v in deliverable_hashes.items()
+                if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+            }
+            if hashes_clean:
+                deliverables_clean["sha256"] = hashes_clean
         with self._write_tx() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
@@ -1596,7 +1644,13 @@ class SequenceStore:
             return {}
         resolved: dict[str, str] = {}
         for k, v in parsed.items():
-            if not isinstance(k, str) or not isinstance(v, str) or not v.strip():
+            if (
+                not isinstance(k, str)
+                or k == "sha256"
+                or k.endswith("_sha256")
+                or not isinstance(v, str)
+                or not v.strip()
+            ):
                 continue
             ref = v.strip()
             candidate = Path(ref)
