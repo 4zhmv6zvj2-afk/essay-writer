@@ -89,7 +89,16 @@ class CitationSpan(Protocol):
 
 
 class _CiteItem:
-    __slots__ = ("form", "index", "name", "page_bit", "sort_name", "year")
+    __slots__ = (
+        "form",
+        "index",
+        "name",
+        "page_bit",
+        "primary_author",
+        "primary_year",
+        "sort_name",
+        "year",
+    )
 
     def __init__(
         self,
@@ -99,6 +108,8 @@ class _CiteItem:
         sort_name_val: str,
         year: str,
         page_bit: str,
+        primary_author: str | None = None,
+        primary_year: str | None = None,
     ) -> None:
         self.index = index
         self.form = form
@@ -106,6 +117,8 @@ class _CiteItem:
         self.sort_name = sort_name_val
         self.year = year
         self.page_bit = page_bit
+        self.primary_author = primary_author
+        self.primary_year = primary_year
 
 
 def _canonical_id(record: Mapping[str, Any]) -> str:
@@ -187,16 +200,39 @@ def _form(raw: object) -> Form:
     raise ValueError("The citation form is not parenthetical or narrative.")
 
 
-def _inside(name: str, year: str, page_bit: str) -> str:
+def _inside(
+    name: str,
+    year: str,
+    page_bit: str,
+    *,
+    primary_author: str | None = None,
+    primary_year: str | None = None,
+) -> str:
     text = f"{name}, {year}" if name else year
     if page_bit:
-        return f"{text}, {page_bit}"
+        text = f"{text}, {page_bit}"
+    if primary_author and primary_year:
+        return f"{primary_author}, {primary_year}, cited in {text}"
     return text
 
 
-def _render_single(form: Form, name: str, year: str, page_bit: str) -> str:
-    inside = _inside(name, year, page_bit)
-    if form == "parenthetical" or not name:
+def _render_single(
+    form: Form,
+    name: str,
+    year: str,
+    page_bit: str,
+    *,
+    primary_author: str | None = None,
+    primary_year: str | None = None,
+) -> str:
+    inside = _inside(
+        name,
+        year,
+        page_bit,
+        primary_author=primary_author,
+        primary_year=primary_year,
+    )
+    if (primary_author and primary_year) or form == "parenthetical" or not name:
         return f"({inside})"
     if form == "narrative":
         if page_bit:
@@ -314,7 +350,13 @@ class HarvardCatalog:
         if hasattr(markers, "form") and hasattr(markers, "items"):
             span_form = markers.form
             return [
-                {"source_id": item.source_id, "form": span_form, "page": item.page}
+                {
+                    "source_id": item.source_id,
+                    "form": span_form,
+                    "page": item.page,
+                    "primary_author": getattr(item, "primary_author", None),
+                    "primary_year": getattr(item, "primary_year", None),
+                }
                 for item in markers.items
             ]
         raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
@@ -338,6 +380,8 @@ class HarvardCatalog:
                 _base_year(source, self._style),
                 self._letters.get(canon, ""),
             )
+            primary_author = clean_text(marker.get("primary_author")) or None
+            primary_year = clean_text(marker.get("primary_year")) or None
             items.append(
                 _CiteItem(
                     index,
@@ -346,13 +390,37 @@ class HarvardCatalog:
                     sort_name(source),
                     year,
                     _page_bit(marker.get("page"), self._style),
+                    primary_author=primary_author,
+                    primary_year=primary_year,
                 )
             )
-        items.sort(key=lambda item: (_year_key(item.year), item.sort_name.casefold(), item.index))
+        items.sort(
+            key=lambda item: (
+                _year_key(item.primary_year or item.year),
+                (item.primary_author or item.sort_name).casefold(),
+                item.index,
+            )
+        )
         if len(items) == 1:
             item = items[0]
-            return _render_single(item.form, item.name, item.year, item.page_bit)
-        insides = [_inside(item.name, item.year, item.page_bit) for item in items]
+            return _render_single(
+                item.form,
+                item.name,
+                item.year,
+                item.page_bit,
+                primary_author=item.primary_author,
+                primary_year=item.primary_year,
+            )
+        insides = [
+            _inside(
+                item.name,
+                item.year,
+                item.page_bit,
+                primary_author=item.primary_author,
+                primary_year=item.primary_year,
+            )
+            for item in items
+        ]
         return "(" + str(self._style["citation_separator"]).join(insides) + ")"
 
     def reference_entries(
