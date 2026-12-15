@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 SCHEMA_VERSION: Final[int] = 2
 
 Genre = Literal["essay", "report", "reflective_diary"]
+ReferencingStyle = Literal["harvard_ctr", "apa7"]
 VoiceMode = Literal["student_samples", "writing_sheet", "combined", "esl_plain", "standard"]
 RhetoricalMove = Literal[
     "argument",
@@ -41,6 +42,26 @@ GateGroup = Literal["citation", "contract", "preservation", "stylometry", "claim
 TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
 
 _VALID_GENRES: Final[frozenset[str]] = frozenset({"essay", "report", "reflective_diary"})
+_VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
+DEFAULT_REFERENCING_STYLE: Final[ReferencingStyle] = "harvard_ctr"
+_STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),.]+")
+_REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
+    "harvard": "harvard_ctr",
+    "harvard_ctr": "harvard_ctr",
+    "cite_them_right": "harvard_ctr",
+    "cite_them_right_harvard": "harvard_ctr",
+    "harvard_cite_them_right": "harvard_ctr",
+    "harvard_cite_them_right_uk": "harvard_ctr",
+    "uk_harvard": "harvard_ctr",
+    "apa": "apa7",
+    "apa7": "apa7",
+    "apa_7": "apa7",
+    "apa_7th": "apa7",
+    "apa7th": "apa7",
+    "apa_7th_ed": "apa7",
+    "apa_7th_edition": "apa7",
+    "apa7_edition": "apa7",
+}
 _VALID_VOICE_MODES: Final[frozenset[str]] = frozenset(
     {"student_samples", "writing_sheet", "combined", "esl_plain", "standard"}
 )
@@ -83,6 +104,18 @@ def content_sha256(data: Any) -> str:
 def is_valid_source_id(value: str) -> bool:
     """Return True if value matches strict 1-based source ID syntax (S1, S2, ...)."""
     return isinstance(value, str) and bool(SOURCE_ID_RE.match(value))
+
+
+def normalize_referencing_style(value: object) -> ReferencingStyle:
+    """Validate and normalize a referencing style ID or alias to ``harvard_ctr`` or ``apa7``."""
+    text = _require_str(value, "referencing_style")
+    key = _STYLE_SEP_RE.sub("_", text.strip().casefold()).strip("_")
+    resolved = _REFERENCING_STYLE_ALIASES.get(key)
+    if resolved is None:
+        raise ValueError(
+            f"referencing_style must be one of {sorted(_VALID_REFERENCING_STYLES)}, got {text!r}"
+        )
+    return resolved
 
 
 def _unwrap_json(value: Any) -> Any:
@@ -387,6 +420,7 @@ class AssignmentContract(_IRModel):
     rubric_criteria: tuple[RubricRow, ...]
     gather_floor: int
     schema_version: int = SCHEMA_VERSION
+    referencing_style: ReferencingStyle = DEFAULT_REFERENCING_STYLE
 
     def __post_init__(self) -> None:
         _require_str(self.brief_sha256, "brief_sha256")
@@ -403,11 +437,13 @@ class AssignmentContract(_IRModel):
         version = _require_int(self.schema_version, "schema_version")
         if version != SCHEMA_VERSION:
             raise ValueError(f"schema_version must be {SCHEMA_VERSION}, got {version}")
+        style = normalize_referencing_style(self.referencing_style)
         object.__setattr__(self, "required_headings", headings)
         object.__setattr__(self, "rubric_criteria", criteria)
+        object.__setattr__(self, "referencing_style", style)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "brief_sha256": self.brief_sha256,
             "rubric_sha256": self.rubric_sha256,
@@ -419,6 +455,9 @@ class AssignmentContract(_IRModel):
             "rubric_criteria": [row.to_dict() for row in self.rubric_criteria],
             "gather_floor": self.gather_floor,
         }
+        if self.referencing_style != DEFAULT_REFERENCING_STYLE:
+            payload["referencing_style"] = self.referencing_style
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AssignmentContract:
@@ -426,6 +465,12 @@ class AssignmentContract(_IRModel):
         raw_criteria = _require_key(m, "rubric_criteria", "AssignmentContract")
         if not isinstance(raw_criteria, Sequence) or isinstance(raw_criteria, (str, bytes)):
             raise TypeError("rubric_criteria must be a sequence")
+        raw_style = m.get("referencing_style")
+        ref_style: ReferencingStyle = (
+            DEFAULT_REFERENCING_STYLE
+            if raw_style is None
+            else normalize_referencing_style(raw_style)
+        )
         return cls(
             brief_sha256=_require_key(m, "brief_sha256", "AssignmentContract"),
             rubric_sha256=m.get("rubric_sha256"),
@@ -437,6 +482,7 @@ class AssignmentContract(_IRModel):
             rubric_criteria=tuple(RubricRow.from_dict(row) for row in raw_criteria),
             gather_floor=_require_key(m, "gather_floor", "AssignmentContract"),
             schema_version=m.get("schema_version", SCHEMA_VERSION),
+            referencing_style=ref_style,
         )
 
 
@@ -569,6 +615,23 @@ class EvidenceRecord(_IRModel):
     url: str | None = None
     accessed: str | None = None
     source_type: str | None = None
+    editors: tuple[str, ...] = ()
+    translators: tuple[str, ...] = ()
+    published_date: str = ""
+    article_number: str = ""
+    subtitle: str = ""
+    container_title_short: str = ""
+    institution: str = ""
+    genre: str = ""
+    report_number: str = ""
+    organisation_abbreviation: str = ""
+    is_dynamic_web: bool = False
+    isbn: str = ""
+    issn: str = ""
+    pmid: str = ""
+    arxiv_id: str = ""
+    version: str = ""
+    archive: str = ""
 
     def __post_init__(self) -> None:
         _require_source_id(self.source_id, "source_id")
@@ -594,13 +657,32 @@ class EvidenceRecord(_IRModel):
         _require_optional_str(self.url, "url", allow_empty=True)
         _require_optional_str(self.accessed, "accessed", allow_empty=True)
         _require_optional_str(self.source_type, "source_type", allow_empty=True)
+        editors = _require_str_tuple(self.editors, "editors")
+        translators = _require_str_tuple(self.translators, "translators")
+        _require_str(self.published_date, "published_date", allow_empty=True)
+        _require_str(self.article_number, "article_number", allow_empty=True)
+        _require_str(self.subtitle, "subtitle", allow_empty=True)
+        _require_str(self.container_title_short, "container_title_short", allow_empty=True)
+        _require_str(self.institution, "institution", allow_empty=True)
+        _require_str(self.genre, "genre", allow_empty=True)
+        _require_str(self.report_number, "report_number", allow_empty=True)
+        _require_str(self.organisation_abbreviation, "organisation_abbreviation", allow_empty=True)
+        _require_bool(self.is_dynamic_web, "is_dynamic_web")
+        _require_str(self.isbn, "isbn", allow_empty=True)
+        _require_str(self.issn, "issn", allow_empty=True)
+        _require_str(self.pmid, "pmid", allow_empty=True)
+        _require_str(self.arxiv_id, "arxiv_id", allow_empty=True)
+        _require_str(self.version, "version", allow_empty=True)
+        _require_str(self.archive, "archive", allow_empty=True)
         object.__setattr__(self, "authors", authors)
         object.__setattr__(self, "printed_pages", pages)
         object.__setattr__(self, "quotes", quotes)
         object.__setattr__(self, "key_findings", findings)
+        object.__setattr__(self, "editors", editors)
+        object.__setattr__(self, "translators", translators)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "source_id": self.source_id,
             "title": self.title,
             "authors": list(self.authors),
@@ -623,10 +705,50 @@ class EvidenceRecord(_IRModel):
             "accessed": self.accessed,
             "source_type": self.source_type,
         }
+        if self.editors:
+            payload["editors"] = list(self.editors)
+        if self.translators:
+            payload["translators"] = list(self.translators)
+        if self.published_date:
+            payload["published_date"] = self.published_date
+        if self.article_number:
+            payload["article_number"] = self.article_number
+        if self.subtitle:
+            payload["subtitle"] = self.subtitle
+        if self.container_title_short:
+            payload["container_title_short"] = self.container_title_short
+        if self.institution:
+            payload["institution"] = self.institution
+        if self.genre:
+            payload["genre"] = self.genre
+        if self.report_number:
+            payload["report_number"] = self.report_number
+        if self.organisation_abbreviation:
+            payload["organisation_abbreviation"] = self.organisation_abbreviation
+        if self.is_dynamic_web:
+            payload["is_dynamic_web"] = True
+        if self.isbn:
+            payload["isbn"] = self.isbn
+        if self.issn:
+            payload["issn"] = self.issn
+        if self.pmid:
+            payload["pmid"] = self.pmid
+        if self.arxiv_id:
+            payload["arxiv_id"] = self.arxiv_id
+        if self.version:
+            payload["version"] = self.version
+        if self.archive:
+            payload["archive"] = self.archive
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> EvidenceRecord:
         m = _require_mapping(data, "EvidenceRecord")
+
+        def _opt_str(key: str) -> str:
+            val = m.get(key)
+            return "" if val is None else val
+
         return cls(
             source_id=_require_key(m, "source_id", "EvidenceRecord"),
             title=_require_key(m, "title", "EvidenceRecord"),
@@ -649,6 +771,23 @@ class EvidenceRecord(_IRModel):
             url=m.get("url"),
             accessed=m.get("accessed"),
             source_type=m.get("source_type"),
+            editors=tuple(m.get("editors") or ()),
+            translators=tuple(m.get("translators") or ()),
+            published_date=_opt_str("published_date"),
+            article_number=_opt_str("article_number"),
+            subtitle=_opt_str("subtitle"),
+            container_title_short=_opt_str("container_title_short"),
+            institution=_opt_str("institution"),
+            genre=_opt_str("genre"),
+            report_number=_opt_str("report_number"),
+            organisation_abbreviation=_opt_str("organisation_abbreviation"),
+            is_dynamic_web=m.get("is_dynamic_web", False),
+            isbn=_opt_str("isbn"),
+            issn=_opt_str("issn"),
+            pmid=_opt_str("pmid"),
+            arxiv_id=_opt_str("arxiv_id"),
+            version=_opt_str("version"),
+            archive=_opt_str("archive"),
         )
 
 

@@ -143,8 +143,9 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         name="essay_intake",
         title="Essay Intake",
         description=(
-            "Read briefs and mark schemes, save the assignment contract, manage student voice "
-            "profiles, and upload assignment files."
+            "Read briefs and mark schemes (including referencing style detection for "
+            "Harvard (Cite Them Right, UK) and APA 7th Edition), save the assignment contract, "
+            "manage student voice profiles, and upload assignment files."
         ),
         input_schema={
             "type": "object",
@@ -164,6 +165,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "contract": {"type": "object"},
                 "question": {"type": "string"},
                 "genre": {"type": "string", "enum": ["essay", "report", "reflective_diary"]},
+                "referencing_style": {
+                    "type": "string",
+                    "description": (
+                        "Referencing style for this essay: 'harvard_ctr' for "
+                        "Harvard (Cite Them Right, UK) (default) or 'apa7' for APA 7th Edition."
+                    ),
+                },
                 "min_words": {"type": "integer"},
                 "max_words": {"type": "integer"},
                 "target_words": {"type": "integer"},

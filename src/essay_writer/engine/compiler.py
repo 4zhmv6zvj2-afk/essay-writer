@@ -46,7 +46,7 @@ from essay_writer.word.docx_primitives import (
     paragraph,
     style_document,
 )
-from essay_writer.word.render import render_word
+from essay_writer.word.render import count_rendered_words, render_word
 from essay_writer.word.track_changes import TrackChangesSection, write_track_changes_docx
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
 from essay_writer.workspace.paths import (
@@ -114,8 +114,12 @@ class CompileResult:
         return payload
 
 
-def _pack_to_render_draft(manuscript: ManuscriptIR) -> dict[str, Any]:
-    pack = manuscript_to_pack(manuscript)
+def _pack_to_render_draft(
+    manuscript: ManuscriptIR,
+    *,
+    referencing_style: str | None = None,
+) -> dict[str, Any]:
+    pack = manuscript_to_pack(manuscript, referencing_style=referencing_style)
     sections_out: list[dict[str, Any]] = []
     for sec in pack["sections"]:
         body = str(sec.get("body") or "")
@@ -131,6 +135,8 @@ def _pack_to_render_draft(manuscript: ManuscriptIR) -> dict[str, Any]:
         "title": str(pack.get("title") or manuscript.sequence_id),
         "sections": sections_out,
     }
+    if pack.get("referencing_style"):
+        draft["referencing_style"] = pack["referencing_style"]
     if pack.get("tables"):
         draft["tables"] = pack["tables"]
     if pack.get("figures"):
@@ -150,31 +156,68 @@ def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str
             "source_id": rec.source_id,
             "title": rec.title,
             "author": author_text,
+            "authors": list(rec.authors),
             "year": rec.year,
         }
+        if rec.editors:
+            entry["editors"] = list(rec.editors)
+        if rec.translators:
+            entry["translators"] = list(rec.translators)
+        if rec.published_date:
+            entry["published_date"] = rec.published_date
         if rec.journal:
             entry["journal"] = rec.journal
             entry["container"] = rec.journal
+        if rec.container_title_short:
+            entry["container_title_short"] = rec.container_title_short
+        if rec.subtitle:
+            entry["subtitle"] = rec.subtitle
         if rec.volume:
             entry["volume"] = rec.volume
         if rec.issue:
             entry["issue"] = rec.issue
         if rec.pages:
             entry["pages"] = rec.pages
+        if rec.article_number:
+            entry["article_number"] = rec.article_number
         if rec.publisher:
             entry["publisher"] = rec.publisher
         if rec.place:
             entry["place"] = rec.place
+        if rec.institution:
+            entry["institution"] = rec.institution
         if rec.edition:
             entry["edition"] = rec.edition
+        if rec.genre:
+            entry["genre"] = rec.genre
+        if rec.report_number:
+            entry["report_number"] = rec.report_number
+            entry["number"] = rec.report_number
+        if rec.organisation_abbreviation:
+            entry["organisation_abbreviation"] = rec.organisation_abbreviation
+        if rec.is_dynamic_web:
+            entry["is_dynamic_web"] = True
         if rec.url:
             entry["url"] = rec.url
         if rec.accessed:
             entry["accessed"] = rec.accessed
         if rec.source_type:
             entry["source_type"] = rec.source_type
+            entry["type"] = rec.source_type
         if rec.doi:
             entry["doi"] = rec.doi
+        if rec.isbn:
+            entry["isbn"] = rec.isbn
+        if rec.issn:
+            entry["issn"] = rec.issn
+        if rec.pmid:
+            entry["pmid"] = rec.pmid
+        if rec.arxiv_id:
+            entry["arxiv_id"] = rec.arxiv_id
+        if rec.version:
+            entry["version"] = rec.version
+        if rec.archive:
+            entry["archive"] = rec.archive
         if rec.locator:
             entry["locator"] = rec.locator
         if rec.printed_pages:
@@ -183,6 +226,26 @@ def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str
             entry["retracted"] = True
         rows.append(entry)
     return rows
+
+
+def estimate_rendered_word_count(
+    manuscript: ManuscriptIR,
+    evidence: EvidenceCatalog | None,
+    *,
+    referencing_style: str = "harvard_ctr",
+    exclude_in_text_citations: bool = False,
+) -> int:
+    """Compute the deterministic rendered body word count for ``manuscript`` under ``referencing_style``."""
+    draft_record = _pack_to_render_draft(manuscript, referencing_style=referencing_style)
+    word_sources = _evidence_to_word_sources(evidence)
+    return count_rendered_words(
+        draft_record,
+        word_sources,
+        {
+            "referencing_style": referencing_style,
+            "exclude_in_text_citations": exclude_in_text_citations,
+        },
+    )
 
 
 def _build_word_requirements(
@@ -195,6 +258,7 @@ def _build_word_requirements(
         "module_code": prefix,
         "title": manuscript.title or prefix,
         "document_title": manuscript.title or prefix,
+        "referencing_style": contract.referencing_style if contract is not None else "harvard_ctr",
     }
     if contract is not None:
         requirements["question"] = contract.question
@@ -602,7 +666,8 @@ def compile_deliverables(
     for path in (docx_path, findings_path, comments_path, provenance_path):
         refuse_repo_write(path)
 
-    draft_record = _pack_to_render_draft(manuscript)
+    active_style = contract.referencing_style if contract is not None else "harvard_ctr"
+    draft_record = _pack_to_render_draft(manuscript, referencing_style=active_style)
     word_sources = _evidence_to_word_sources(evidence)
     requirements = _build_word_requirements(essay_id, manuscript, contract)
 

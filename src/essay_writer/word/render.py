@@ -12,7 +12,7 @@ import io
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
@@ -20,8 +20,22 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Inches, Pt
 
+from camp_cite import (
+    CitationCluster,
+    DocumentCitationPlan,
+    SourceCard,
+    StylePlugin,
+    TextRun,
+)
 from essay_writer.brief.cover_spec import cover_stored_title
+from essay_writer.citations.camp_cite_adapter import (
+    get_essay_style,
+    marker_span_to_cluster,
+    normalize_essay_style,
+    source_mapping_to_card,
+)
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import (
@@ -57,16 +71,35 @@ if TYPE_CHECKING:
 
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
-_NARRATIVE_YEAR_START = re.compile(r"^(?:\d{4}[a-z]?|no\s+date|n\.d\.)(?:\b|$)", re.IGNORECASE)
+_NARRATIVE_YEAR_START = re.compile(
+    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-[a-z])?|in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?)(?:\b|$)",
+    re.IGNORECASE,
+)
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
+_BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
+
+
+def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
+    if not candidate or len(prefix) < len(candidate):
+        return False
+    if prefix[-len(candidate) :].casefold() != candidate.casefold():
+        return False
+    boundary_pos = len(prefix) - len(candidate)
+    return boundary_pos == 0 or not prefix[boundary_pos - 1].isalnum()
 
 
 def _strip_redundant_narrative_author(
     span: MarkerSpan,
     visible: str,
     preceding_text: str,
+    *,
+    full_org_name: str = "",
 ) -> str:
-    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``."""
+    """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``.
+
+    Preserves APA 7th first-mention group abbreviation when converting
+    ``World Health Organization [@S11, p. 5]`` -> ``World Health Organization (WHO, 2023, p. 5)``.
+    """
     if (
         span.form != "parenthetical"
         or not preceding_text
@@ -92,14 +125,17 @@ def _strip_redundant_narrative_author(
             return visible
         rests.append(rest)
     prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
-    if len(prefix) < len(lead_author):
-        return visible
-    if prefix[-len(lead_author) :].casefold() != lead_author.casefold():
-        return visible
-    boundary_pos = len(prefix) - len(lead_author)
-    if boundary_pos > 0 and prefix[boundary_pos - 1].isalnum():
-        return visible
-    return "(" + "; ".join(rests) + ")"
+    if _ends_with_author_boundary(prefix, lead_author):
+        return "(" + "; ".join(rests) + ")"
+    abbr_match = _BRACKET_ORG_ABBR_TAIL.search(lead_author)
+    if abbr_match is not None:
+        base_author = lead_author[: abbr_match.start()].strip()
+        abbr = abbr_match.group(1)
+        if _ends_with_author_boundary(prefix, base_author):
+            return "(" + "; ".join(f"{abbr}, {r}" for r in rests) + ")"
+    if full_org_name and _ends_with_author_boundary(prefix, full_org_name):
+        return "(" + "; ".join(rests) + ")"
+    return visible
 
 
 def _clean_text(value: object) -> str:
@@ -245,6 +281,7 @@ def cover_without_opening(lines: list[str], sections: object) -> list[str]:
 @dataclass(frozen=True)
 class _RenderedCitation:
     visible: str
+    inline_runs: tuple[TextRun, ...]
     field_items: tuple[tuple[str, str], ...]
 
 
@@ -269,7 +306,11 @@ class _PreparedRender:
     sources: tuple[dict[str, Any], ...]
     sections: tuple[_RenderSection, ...]
     cited_ids: tuple[str, ...]
-    catalog: HarvardCatalog
+    referencing_style: str
+    plugin: StylePlugin
+    plan: DocumentCitationPlan
+    id_map: Mapping[str, str]
+    span_occurrence_ids: Mapping[tuple[int, int], str]
     word_count: int
     by_lookup: Mapping[str, dict[str, Any]]
     duplicate_keys: frozenset[str]
@@ -280,7 +321,13 @@ class _PreparedRender:
             raise ValueError(self.render_error)
         return self
 
-    def render_span(self, span: MarkerSpan, *, preceding_text: str = "") -> _RenderedCitation:
+    def render_span(
+        self,
+        span: MarkerSpan,
+        *,
+        preceding_text: str = "",
+        occurrence_id: str | None = None,
+    ) -> _RenderedCitation:
         items: list[tuple[str, str]] = []
         for item in span.items:
             if item.source_id in self.duplicate_keys:
@@ -296,8 +343,24 @@ class _PreparedRender:
             if not canon:
                 raise ValueError(f"{item.source_id}: missing source id.")
             items.append((canon, item.page))
-        visible = _strip_redundant_narrative_author(span, self.catalog.cite(span), preceding_text)
-        return _RenderedCitation(visible=visible, field_items=tuple(items))
+        occ = occurrence_id or self.span_occurrence_ids.get((id(span), span.start), "occ-ad-hoc")
+        cluster = marker_span_to_cluster(
+            span,
+            occurrence_id=occ,
+            position_index=0,
+            id_map=self.id_map,
+        )
+        rendered = self.plugin.render_cluster(cluster, self.plan)
+        raw_visible = rendered.inline_text
+        full_org_name = _sole_org_name_for_cluster(cluster, self.plan)
+        visible = _strip_redundant_narrative_author(
+            span, raw_visible, preceding_text, full_org_name=full_org_name
+        )
+        if visible != raw_visible:
+            inline_runs: tuple[TextRun, ...] = (TextRun(visible),)
+        else:
+            inline_runs = rendered.inline_runs or (TextRun(visible),)
+        return _RenderedCitation(visible=visible, inline_runs=inline_runs, field_items=tuple(items))
 
     def listed_reference_ids(self) -> tuple[str, ...]:
         omitted = {
@@ -306,6 +369,23 @@ class _PreparedRender:
             if row.get("omit_reference") is True
         }
         return tuple(cid for cid in self.cited_ids if cid not in omitted)
+
+    def render_bibliography_rows(self) -> list[tuple[TextRun, ...]]:
+        omitted = {
+            _clean_text(row.get("source_id"))
+            for row in self.sources
+            if row.get("omit_reference") is True
+        }
+        filtered_order = tuple(sid for sid in self.plan.bibliography_order if sid not in omitted)
+        if not filtered_order:
+            return []
+        bib_plan = replace(self.plan, bibliography_order=filtered_order)
+        entries = self.plugin.render_bibliography(bib_plan)
+        rows: list[tuple[TextRun, ...]] = []
+        for entry in entries:
+            if strip_word_labels(entry.text).strip():
+                rows.append(entry.runs)
+        return rows
 
 
 def _index_render_sources(
@@ -367,11 +447,23 @@ def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
     return chunks
 
 
+def _sole_org_name_for_cluster(cluster: CitationCluster, plan: DocumentCitationPlan) -> str:
+    if len(cluster.items) != 1:
+        return ""
+    card = plan.cards.get(cluster.items[0].source_id)
+    if card is None or len(card.authors) != 1 or not card.authors[0].is_organisation:
+        return ""
+    return (card.authors[0].literal or card.authors[0].family).strip()
+
+
 def _render_surface_text(
     text: str,
     scan: MarkerScan,
     *,
-    catalog: HarvardCatalog,
+    plugin: StylePlugin,
+    plan: DocumentCitationPlan,
+    id_map: Mapping[str, str],
+    span_occurrence_ids: Mapping[tuple[int, int], str],
     by_lookup: Mapping[str, dict[str, Any]],
     duplicate_keys: frozenset[str],
     exclude_citations: bool,
@@ -388,8 +480,17 @@ def _render_surface_text(
                 for item in span.items
             ):
                 continue
+            occ = span_occurrence_ids.get((id(span), span.start), "occ-wc")
+            cluster = marker_span_to_cluster(
+                span,
+                occurrence_id=occ,
+                position_index=0,
+                id_map=id_map,
+            )
+            rendered = plugin.render_cluster(cluster, plan)
+            full_org_name = _sole_org_name_for_cluster(cluster, plan)
             replacement = _strip_redundant_narrative_author(
-                span, catalog.cite(span), text[: span.start]
+                span, rendered.inline_text, text[: span.start], full_org_name=full_org_name
             )
         out = out[: span.start] + replacement + out[span.end :]
     return out
@@ -401,9 +502,17 @@ def _prepare_render_draft(
     sources: Sequence[Mapping[str, Any]],
     visuals: Sequence[Mapping[str, Any]],
     exclude_citations: bool,
+    referencing_style: str = "harvard_ctr",
 ) -> _PreparedRender:
+    canon_style = normalize_essay_style(referencing_style)
+    plugin = get_essay_style(canon_style)
     prepared_sources, by_lookup, dups, source_error = _index_render_sources(sources)
     render_error: str | None = source_error
+    id_map: dict[str, str] = {
+        key: _clean_text(src.get("source_id"))
+        for key, src in by_lookup.items()
+        if _clean_text(src.get("source_id"))
+    }
 
     cited_ids: list[str] = []
     seen_cited: set[str] = set()
@@ -512,14 +621,63 @@ def _prepare_render_draft(
 
         staged_sections.append((h_level, heading_surface, heading_surface_scan, para_specs))
 
+    visual_scans: list[MarkerScan] = []
     for chunk in _visual_text_chunks(visuals):
         raw_chunk_scan = parse_markers(chunk)
         _collect_scan(raw_chunk_scan)
         cleaned_chunk = prose_for_surface(chunk, "word")
         if cleaned_chunk != chunk:
-            _collect_post_surface_scan(raw_chunk_scan, parse_markers(cleaned_chunk))
+            surf_chunk_scan = parse_markers(cleaned_chunk)
+            _collect_post_surface_scan(raw_chunk_scan, surf_chunk_scan)
+            visual_scans.append(surf_chunk_scan)
+        else:
+            visual_scans.append(raw_chunk_scan)
 
-    catalog = HarvardCatalog.from_sources(prepared_sources, cited_ids=cited_ids)
+    # Pass 1: Build universal SourceCards and ordered CitationClusters for two-pass planning.
+    cards: list[SourceCard] = []
+    seen_card_ids: set[str] = set()
+    for row in prepared_sources:
+        sid = _clean_text(row.get("source_id"))
+        if not sid or sid in seen_card_ids:
+            continue
+        seen_card_ids.add(sid)
+        cards.append(source_mapping_to_card(row, source_id=sid))
+
+    clusters: list[CitationCluster] = []
+    span_occurrence_ids: dict[tuple[int, int], str] = {}
+    occ_counter = 0
+
+    def _register_scan_clusters(scan: MarkerScan) -> None:
+        nonlocal occ_counter
+        for span in scan.spans:
+            if any(
+                item.source_id in dups
+                or item.source_id not in by_lookup
+                or _clean_text(by_lookup[item.source_id].get("source_id")) not in seen_card_ids
+                for item in span.items
+            ):
+                continue
+            occ_id = f"occ-{occ_counter}"
+            span_occurrence_ids[(id(span), span.start)] = occ_id
+            clusters.append(
+                marker_span_to_cluster(
+                    span,
+                    occurrence_id=occ_id,
+                    position_index=occ_counter,
+                    id_map=id_map,
+                )
+            )
+            occ_counter += 1
+
+    for _h_level, _h_surf, h_scan, para_specs in staged_sections:
+        _register_scan_clusters(h_scan)
+        for _surf_text, kind, _p_level, surf_scan in para_specs:
+            if kind != "empty":
+                _register_scan_clusters(surf_scan)
+    for v_scan in visual_scans:
+        _register_scan_clusters(v_scan)
+
+    plan = plugin.plan_document(cards, clusters)
     frozen_dups = frozenset(dups)
 
     evaluated_sections: list[_RenderSection] = []
@@ -540,7 +698,10 @@ def _prepare_render_draft(
             rendered = _render_surface_text(
                 surface_text,
                 surf_scan,
-                catalog=catalog,
+                plugin=plugin,
+                plan=plan,
+                id_map=id_map,
+                span_occurrence_ids=span_occurrence_ids,
                 by_lookup=by_lookup,
                 duplicate_keys=frozen_dups,
                 exclude_citations=exclude_citations,
@@ -568,7 +729,11 @@ def _prepare_render_draft(
         sources=prepared_sources,
         sections=tuple(evaluated_sections),
         cited_ids=tuple(cited_ids),
-        catalog=catalog,
+        referencing_style=canon_style,
+        plugin=plugin,
+        plan=plan,
+        id_map=id_map,
+        span_occurrence_ids=span_occurrence_ids,
         word_count=total_words,
         by_lookup=by_lookup,
         duplicate_keys=frozen_dups,
@@ -652,7 +817,15 @@ def _render_span_text(
             if node is not None:
                 el.text = node
             para.add_run()._r.append(el)
-        font(para.add_run(citation.visible), size, bold=bold)
+        for run_spec in citation.inline_runs:
+            if not run_spec.text:
+                continue
+            w_run = para.add_run(run_spec.text)
+            font(w_run, size, bold=bold or run_spec.bold, italic=run_spec.italic)
+            if run_spec.superscript:
+                w_run.font.superscript = True
+            if run_spec.small_caps:
+                w_run.font.small_caps = True
         end_el = OxmlElement("w:fldChar")
         end_el.set(qn("w:fldCharType"), "end")
         para.add_run()._r.append(end_el)
@@ -826,41 +999,136 @@ def _render_references_section(
     head_pt: int,
     body_pt: int,
 ) -> None:
-    """Emit References from explicit markdown, cited markers, or marker-less fallback references."""
+    """Emit References from explicit markdown, cited markers, or marker-less fallback references.
+
+    Respects the Layout Boundary: explicit brief overrides in ``references_layout`` or
+    ``page_layout`` always win over the style plugin's ``BibliographyLayout`` defaults.
+    """
     explicit_markdown = _extract_reference_lines(
         draft.get("references_markdown")
     ) or _extract_reference_lines(requirements.get("references_markdown"))
     listed_ids = prepared.listed_reference_ids()
-    run_rows: list[tuple[tuple[str, bool], ...]] = []
+    run_rows: list[tuple[TextRun, ...]] = []
     if explicit_markdown:
+        harvard_cat = HarvardCatalog.from_sources(prepared.sources, cited_ids=prepared.cited_ids)
         for raw_line in explicit_markdown:
             cleaned = strip_word_labels(raw_line)
             if not cleaned.strip():
                 continue
-            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+            run_rows.append(
+                tuple(TextRun(t, italic=it) for t, it in harvard_cat.style_saved_line(cleaned).runs)
+            )
     elif listed_ids:
-        for entry in prepared.catalog.reference_entries(listed_ids):
-            if strip_word_labels(entry.text).strip():
-                run_rows.append(tuple(entry.runs))
+        run_rows.extend(prepared.render_bibliography_rows())
     elif not prepared.cited_ids:
         fallback_lines = _extract_reference_lines(requirements.get("fallback_references"))
-        for raw_line in fallback_lines:
-            cleaned = strip_word_labels(raw_line)
-            if not cleaned.strip():
-                continue
-            run_rows.append(tuple(prepared.catalog.style_saved_line(cleaned).runs))
+        if fallback_lines:
+            harvard_cat = HarvardCatalog.from_sources(
+                prepared.sources, cited_ids=prepared.cited_ids
+            )
+            for raw_line in fallback_lines:
+                cleaned = strip_word_labels(raw_line)
+                if not cleaned.strip():
+                    continue
+                run_rows.append(
+                    tuple(
+                        TextRun(t, italic=it)
+                        for t, it in harvard_cat.style_saved_line(cleaned).runs
+                    )
+                )
     if not run_rows and requirements.get("include_empty_references_heading") is not True:
         return
-    ref_h = document.add_heading("References", level=1)
-    ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+
+    bib_layout = prepared.plugin.metadata.bibliography_layout
+    raw_page_layout = requirements.get("page_layout")
+    page_layout = raw_page_layout if isinstance(raw_page_layout, Mapping) else {}
+    raw_ref_layout = requirements.get("references_layout")
+    ref_layout = raw_ref_layout if isinstance(raw_ref_layout, Mapping) else {}
+
+    if ref_layout.get("line_spacing") is not None:
+        line_spacing = float(ref_layout["line_spacing"])
+    elif page_layout.get("line_spacing") is not None:
+        line_spacing = float(page_layout["line_spacing"])
+    else:
+        line_spacing = float(bib_layout.line_spacing)
+
+    heading_align_raw = str(
+        ref_layout.get("heading_alignment") or bib_layout.heading_alignment or "left"
+    ).casefold()
+    if heading_align_raw == "center":
+        heading_align = WD_ALIGN_PARAGRAPH.CENTER
+    elif heading_align_raw == "right":
+        heading_align = WD_ALIGN_PARAGRAPH.RIGHT
+    else:
+        heading_align = WD_ALIGN_PARAGRAPH.LEFT
+
+    heading_bold = (
+        bool(ref_layout["heading_bold"])
+        if "heading_bold" in ref_layout
+        else bool(bib_layout.heading_bold)
+    )
+    page_break_before = (
+        bool(ref_layout["page_break_before"])
+        if "page_break_before" in ref_layout
+        else bool(bib_layout.page_break_before)
+    )
+    hanging_indent_in = (
+        float(ref_layout["hanging_indent_inches"])
+        if ref_layout.get("hanging_indent_inches") is not None
+        else float(bib_layout.hanging_indent_inches)
+    )
+    explicit_space_after = (
+        float(ref_layout["space_after_pt"])
+        if ref_layout.get("space_after_pt") is not None
+        else (0.0 if bib_layout.space_after_pt == 0.0 else None)
+    )
+
+    ref_h = document.add_heading(prepared.plugin.metadata.default_heading or "References", level=1)
+    ref_h.alignment = heading_align
+    ref_h.paragraph_format.line_spacing = line_spacing
+    if page_break_before:
+        ref_h.paragraph_format.page_break_before = True
     for run in ref_h.runs:
-        font(run, head_pt, bold=True)
+        font(run, head_pt, bold=heading_bold)
     for runs in run_rows:
         para = hanging_paragraph(document)
-        for piece_text, italic in runs:
-            piece = strip_word_labels(piece_text)
+        para.paragraph_format.line_spacing = line_spacing
+        para.paragraph_format.left_indent = Inches(hanging_indent_in)
+        para.paragraph_format.first_line_indent = Inches(-hanging_indent_in)
+        if explicit_space_after is not None:
+            para.paragraph_format.space_after = Pt(explicit_space_after)
+        for run_spec in runs:
+            piece = strip_word_labels(run_spec.text)
             if piece:
-                font(para.add_run(piece), body_pt, italic=italic)
+                w_run = para.add_run(piece)
+                font(w_run, body_pt, bold=run_spec.bold, italic=run_spec.italic)
+                if run_spec.superscript:
+                    w_run.font.superscript = True
+                if run_spec.small_caps:
+                    w_run.font.small_caps = True
+
+
+def count_rendered_words(
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any] | None = None,
+) -> int:
+    """Compute the exact rendered body word count for ``draft`` under ``referencing_style``."""
+    req = requirements if isinstance(requirements, Mapping) else {}
+    _title, sections, visuals = _validate_draft(draft)
+    excl = req.get("exclude_in_text_citations")
+    if not isinstance(excl, bool):
+        band = req.get("word_band")
+        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
+    raw_style = req.get("referencing_style") or draft.get("referencing_style") or "harvard_ctr"
+    prepared = _prepare_render_draft(
+        sections,
+        sources=sources,
+        visuals=visuals,
+        exclude_citations=excl is True,
+        referencing_style=str(raw_style),
+    )
+    return prepared.word_count
 
 
 def render_word_document(
@@ -881,11 +1149,15 @@ def render_word_document(
         band = requirements.get("word_band")
         excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
 
+    raw_style = (
+        requirements.get("referencing_style") or draft.get("referencing_style") or "harvard_ctr"
+    )
     prepared = _prepare_render_draft(
         sections,
         sources=sources,
         visuals=visuals,
         exclude_citations=excl is True,
+        referencing_style=str(raw_style),
     )
     if strict_body_markers:
         prepared = prepared.require_renderable()

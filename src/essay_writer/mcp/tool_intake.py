@@ -9,13 +9,17 @@ from typing import Any, Final
 
 from mcp import types
 
+from essay_writer.brief.assignment_gate import detect_brief_referencing_styles
+from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.domain.ir import (
+    DEFAULT_REFERENCING_STYLE,
     AssignmentContract,
     CoverSpec,
     RubricRow,
     StylometricProfile,
     WordBand,
     content_sha256,
+    normalize_referencing_style,
 )
 from essay_writer.domain.stylometry import (
     compute_stylometric_profile,
@@ -23,6 +27,7 @@ from essay_writer.domain.stylometry import (
     recommended_writing_sheet_points,
     standard_profile,
 )
+from essay_writer.engine.compiler import estimate_rendered_word_count
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.mcp.common import (
     coerce_bool,
@@ -259,6 +264,10 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         raw_nested_cover = normalized_contract.get("cover_spec")
         if isinstance(raw_nested_cover, Mapping):
             normalized_contract["cover_spec"] = _normalize_cover_spec_dict(raw_nested_cover)
+        if "referencing_style" not in normalized_contract:
+            top_style = optional_str(args, "referencing_style")
+            if top_style is not None:
+                normalized_contract["referencing_style"] = top_style
         return AssignmentContract.from_dict(normalized_contract)
 
     question = require_str(args, "question", "the assignment question or prompt")
@@ -343,6 +352,12 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         and raw_gather_floor >= 1
         else rate_for_words(target_words)
     )
+    raw_ref_style = optional_str(args, "referencing_style")
+    ref_style = (
+        normalize_referencing_style(raw_ref_style)
+        if raw_ref_style is not None
+        else DEFAULT_REFERENCING_STYLE
+    )
 
     return AssignmentContract(
         brief_sha256=brief_sha,
@@ -359,6 +374,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         required_headings=required_headings,
         rubric_criteria=tuple(rubric_rows),
         gather_floor=gather_floor,
+        referencing_style=ref_style,
     )
 
 
@@ -429,17 +445,38 @@ def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
     folder_files = _list_ordinary_folder_files(work_dir(seq_id))
     saved_contract = store.load_contract() if store.exists() else None
     phase = compute_phase(store).value if store.exists() else "INGEST_CONTRACT"
+    style_detection = detect_brief_referencing_styles(
+        seq_id,
+        extra_text=optional_str(ctx.args, "brief_text") or "",
+    )
     if saved_contract is not None:
+        active_style_name = style_display_name(saved_contract.referencing_style)
         summary = (
             f"Found your saved assignment summary for {seq_id} "
-            f"({saved_contract.word_band.target_words} target words)."
+            f"({saved_contract.word_band.target_words} target words, {active_style_name})."
         )
     else:
         raw_files = files_res.get("files") if isinstance(files_res, Mapping) else None
         legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
         file_count = legacy_count + len(folder_files)
+        if style_detection.get("choice_required"):
+            style_note = (
+                " The brief allows choosing between Harvard (Cite Them Right, UK) "
+                "and APA 7th Edition."
+            )
+        elif style_detection.get("edition_mismatch"):
+            style_note = (
+                f" Note: the brief mentions {style_detection['edition_mismatch']}; "
+                "Essay Writer formats APA in APA 7th Edition."
+            )
+        elif style_detection.get("supported_styles"):
+            style_note = (
+                f" Detected referencing style: {style_detection['recommended_display_name']}."
+            )
+        else:
+            style_note = ""
         summary = (
-            f"Checked uploaded materials for {seq_id} ({file_count} file(s) found). "
+            f"Checked uploaded materials for {seq_id} ({file_count} file(s) found).{style_note} "
             "Save your assignment details when ready."
         )
     return make_result(
@@ -453,6 +490,7 @@ def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
             "files": files_res,
             "folder_files": folder_files,
             "contract": saved_contract.to_dict() if saved_contract is not None else None,
+            "referencing_style_detection": style_detection,
         },
     )
 
@@ -461,6 +499,38 @@ def _action_save_contract(ctx: _IntakeContext) -> types.CallToolResult:
     seq_id = require_str(ctx.args, "essay_id", "an essay ID")
     contract = _build_contract_from_args(ctx.args)
     store = store_for(seq_id, ctx.args)
+    previous_contract = store.load_contract() if store.exists() else None
+    existing_manuscript = store.load_latest_manuscript() if store.exists() else None
+    existing_evidence = store.load_evidence() if store.exists() else None
+
+    style_switch_wc: dict[str, Any] | None = None
+    if (
+        previous_contract is not None
+        and existing_manuscript is not None
+        and previous_contract.referencing_style != contract.referencing_style
+    ):
+        before_words = estimate_rendered_word_count(
+            existing_manuscript,
+            existing_evidence,
+            referencing_style=previous_contract.referencing_style,
+            exclude_in_text_citations=previous_contract.word_band.exclude_in_text_citations,
+        )
+        after_words = estimate_rendered_word_count(
+            existing_manuscript,
+            existing_evidence,
+            referencing_style=contract.referencing_style,
+            exclude_in_text_citations=contract.word_band.exclude_in_text_citations,
+        )
+        style_switch_wc = {
+            "previous_style": previous_contract.referencing_style,
+            "previous_display_name": style_display_name(previous_contract.referencing_style),
+            "new_style": contract.referencing_style,
+            "new_display_name": style_display_name(contract.referencing_style),
+            "before_words": before_words,
+            "after_words": after_words,
+            "delta_words": after_words - before_words,
+        }
+
     digest = store.save_contract(
         contract,
         actor="student",
@@ -468,22 +538,38 @@ def _action_save_contract(ctx: _IntakeContext) -> types.CallToolResult:
     )
     phase = compute_phase(store).value
     points = recommended_writing_sheet_points(contract.word_band.target_words)
+    style_name = style_display_name(contract.referencing_style)
+    shift_note = ""
+    if style_switch_wc is not None:
+        delta = int(style_switch_wc["delta_words"])
+        sign = "+" if delta > 0 else ""
+        shift_note = (
+            f" Switched referencing style from {style_switch_wc['previous_display_name']} "
+            f"to {style_name} (rendered body word count: {style_switch_wc['before_words']} -> "
+            f"{style_switch_wc['after_words']}, {sign}{delta} words)."
+        )
+    data: dict[str, Any] = {
+        "contract": contract.to_dict(),
+        "contract_sha256": digest,
+        "recommended_sheet_points": points,
+        "referencing_style": contract.referencing_style,
+        "referencing_style_display_name": style_name,
+    }
+    if style_switch_wc is not None:
+        data["style_switch_word_count"] = style_switch_wc
     return make_result(
         tool="essay_intake",
         action=ctx.action,
         ok=True,
         summary=(
             f"Saved your {contract.genre} assignment details for {seq_id} "
-            f"({contract.word_band.min_words}-{contract.word_band.max_words} words). "
+            f"({contract.word_band.min_words}-{contract.word_band.max_words} words, {style_name})."
+            f"{shift_note} "
             f"When we reach drafting, a quick {points}-point writing sheet will anchor your voice."
         ),
         essay_id=seq_id,
         phase=phase,
-        data={
-            "contract": contract.to_dict(),
-            "contract_sha256": digest,
-            "recommended_sheet_points": points,
-        },
+        data=data,
     )
 
 

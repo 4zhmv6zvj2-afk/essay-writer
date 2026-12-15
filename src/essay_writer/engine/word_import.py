@@ -29,10 +29,16 @@ from typing import Any, Final
 
 from lxml import etree
 
+from camp_cite import CitationCluster, CitationItem
 from essay_writer.brief.cover_spec import cover_residue_line
-from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.camp_cite_adapter import (
+    evidence_record_to_source_card,
+    get_essay_style,
+    normalize_essay_style,
+)
 from essay_writer.citations.textutil import fold_name, is_reference_heading
 from essay_writer.citations.writer_markers import (
+    is_reference_line,
     parse_markers,
     parse_secondary_citation_clause,
 )
@@ -128,7 +134,10 @@ _TRANSLIT_TRANS: Final[dict[int, str]] = str.maketrans(
 )
 _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:pp?\.?\s*)", re.IGNORECASE)
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
-_YEAR_CORE_PAT: Final[str] = r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.|no\s+date"
+_YEAR_CORE_PAT: Final[str] = (
+    r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-[a-z])?|no\s+date(?:\s+[a-z])?|"
+    r"in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?"
+)
 _PAGE_TAIL_PAT: Final[str] = (
     r"(?:(?:,\s*(?P<page_label>pp?\.?)\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))"
 )
@@ -171,6 +180,17 @@ _TRAILING_ED_QUAL_RE: Final[re.Pattern[str]] = re.compile(
 )
 _TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*\(([A-Z][A-Z0-9&.\-]{1,15})\)\s*$"
+)
+_TRAILING_ORG_BRACKET_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*\[([A-Z][A-Z0-9&.\-]{1,15})\]\s*$"
+)
+_ND_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:n\.d\.|n\.d|no\s+date)(?:(?:-|\s+)([a-z]))?$",
+    re.IGNORECASE,
+)
+_STATUS_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(in\s+press|forthcoming)(?:(?:-|\s+)([a-z]))?$",
+    re.IGNORECASE,
 )
 _DOTTED_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:[A-Z]\.){2,}")
 _GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)\s*$")
@@ -447,6 +467,7 @@ def _normalize_author_key(text: str) -> str:
     folded = folded.replace("\u2018", "'").replace("\u2019", "'")
     folded = _TRAILING_ED_QUAL_RE.sub("", folded)
     folded = _TRAILING_ORG_ACRONYM_RE.sub("", folded)
+    folded = _TRAILING_ORG_BRACKET_ACRONYM_RE.sub("", folded)
     if not _is_corporate_author(folded):
         folded = _INLINE_GEN_SUFFIX_RE.sub("", folded)
     folded = _DOTTED_ACRONYM_RE.sub(lambda m: m.group(0).replace(".", ""), folded)
@@ -460,8 +481,15 @@ def _normalize_author_key(text: str) -> str:
 
 def _normalize_year_key(year: str) -> str:
     cleaned = " ".join(year.strip().split()).casefold()
-    if cleaned in {"n.d.", "n.d", "no date"}:
-        return "n.d."
+    nd_match = _ND_YEAR_NORM_RE.fullmatch(cleaned)
+    if nd_match is not None:
+        suffix = nd_match.group(1)
+        return f"n.d.-{suffix}" if suffix else "n.d."
+    st_match = _STATUS_YEAR_NORM_RE.fullmatch(cleaned)
+    if st_match is not None:
+        base = " ".join(st_match.group(1).split())
+        suffix = st_match.group(2)
+        return f"{base}-{suffix}" if suffix else base
     return cleaned
 
 
@@ -725,6 +753,12 @@ def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> se
         variants.add(full_and)
         variants.add(full_amp)
 
+    org_abbr = rec.organisation_abbreviation.strip()
+    if org_abbr:
+        variants.add(org_abbr)
+        if len(per_author_forms) == 1 and per_author_forms[0][0]:
+            variants.add(f"{per_author_forms[0][0]} [{org_abbr}]")
+
     return {v for v in variants if v.strip()}
 
 
@@ -734,6 +768,8 @@ class _CitationLookup:
     known_norm_authors: tuple[str, ...]
     active_ids: frozenset[str]
     marker_sources: tuple[dict[str, Any], ...]
+    referencing_style: str = "harvard_ctr"
+    years_by_id: Mapping[str, frozenset[str]] = ()  # type: ignore[assignment]
 
     def resolve(self, author_text: str, year_text: str) -> str | None:
         norm_a = _normalize_author_key(author_text)
@@ -746,13 +782,21 @@ class _CitationLookup:
         return matches[0]
 
 
-def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
+def _build_citation_lookup(
+    evidence: EvidenceCatalog,
+    *,
+    referencing_style: str = "harvard_ctr",
+) -> _CitationLookup:
+    canon_style = normalize_essay_style(referencing_style)
+    plugin = get_essay_style(canon_style)
     active = evidence.active_records()
     source_rows = _evidence_to_harvard_sources(active)
-    catalog = HarvardCatalog.from_sources(source_rows) if source_rows else None
+    cards = [evidence_record_to_source_card(rec) for rec in active]
+    plan = plugin.plan_document(cards) if cards else None
 
     buckets: dict[tuple[str, str], list[str]] = {}
     all_authors: set[str] = set()
+    years_by_id_mut: dict[str, set[str]] = {}
 
     def _register(author_surface: str, year_val: str, sid: str) -> None:
         if _BARE_GEN_SUFFIX_RE.fullmatch(author_surface.strip()):
@@ -762,33 +806,51 @@ def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
         if not norm_a or not norm_y:
             return
         all_authors.add(norm_a)
+        years_by_id_mut.setdefault(sid, set()).add(norm_y)
         bucket = buckets.setdefault((norm_a, norm_y), [])
         if sid not in bucket:
             bucket.append(sid)
 
     for rec in active:
-        rendered_author = ""
-        rendered_year = rec.year
-        if catalog is not None:
-            try:
-                rendered = catalog.cite({"source_id": rec.source_id, "form": "parenthetical"})
-            except ValueError:
-                rendered = ""
-            if rendered.startswith("(") and rendered.endswith(")"):
-                inner = rendered[1:-1].strip()
-                tail = _CITE_ITEM_TAIL_RE.search(inner)
-                if tail is not None:
-                    cand_rendered = inner[: tail.start()].strip()
-                    if not _BARE_GEN_SUFFIX_RE.fullmatch(cand_rendered):
-                        rendered_author = cand_rendered
-                    rendered_year = tail.group("year").strip()
+        rendered_authors: list[str] = []
+        rendered_year = rec.year.strip()
+        if plan is not None:
+            for form_name in ("parenthetical", "narrative"):
+                for occ_id in ("first", "subsequent"):
+                    cluster = CitationCluster(
+                        occurrence_id=occ_id,
+                        form=form_name,  # type: ignore[arg-type]
+                        items=(CitationItem(source_id=rec.source_id),),
+                        position_index=0 if occ_id == "first" else 1,
+                    )
+                    try:
+                        rendered = plugin.render_cluster(cluster, plan).inline_text.strip()
+                    except ValueError:
+                        continue
+                    if rendered.startswith("(") and rendered.endswith(")"):
+                        inner = rendered[1:-1].strip()
+                        tail = _CITE_ITEM_TAIL_RE.search(inner)
+                        if tail is not None:
+                            cand_rendered = inner[: tail.start()].strip()
+                            if cand_rendered and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_rendered):
+                                rendered_authors.append(cand_rendered)
+                            rendered_year = tail.group("year").strip()
+                    elif "(" in rendered and rendered.endswith(")"):
+                        paren_pos = rendered.rfind("(")
+                        cand_narr = rendered[:paren_pos].strip()
+                        if cand_narr and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_narr):
+                            rendered_authors.append(cand_narr)
 
-        variants = _author_variants_for_record(rec, rendered_author)
-        base_year = rec.year.strip()
+        primary_rendered = rendered_authors[0] if rendered_authors else ""
+        variants = _author_variants_for_record(rec, primary_rendered)
+        variants.update(rendered_authors)
+        base_year = rec.year.strip() or ("n.d." if canon_style == "apa7" else "no date")
         for variant in variants:
             if base_year:
                 _register(variant, base_year, rec.source_id)
-            if rendered_year and rendered_year != base_year:
+            if rendered_year and _normalize_year_key(rendered_year) != _normalize_year_key(
+                base_year
+            ):
                 _register(variant, rendered_year, rec.source_id)
 
     sorted_authors = tuple(sorted(all_authors, key=len, reverse=True))
@@ -797,6 +859,8 @@ def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
         known_norm_authors=sorted_authors,
         active_ids=frozenset(rec.source_id for rec in active),
         marker_sources=tuple(source_rows),
+        referencing_style=canon_style,
+        years_by_id={sid: frozenset(yrs) for sid, yrs in years_by_id_mut.items()},
     )
 
 
@@ -822,29 +886,37 @@ def _citation_field_visible_edited(
         and "cited" not in vis_clean.casefold()
     ):
         parts = [p.strip() for p in vis_clean[1:-1].split(";") if p.strip()]
-        if len(parts) != len(items):
-            return True
         expected_ids = {sid for sid, _ in items}
-        expected_years = {
-            _normalize_year_key(str(row.get("year") or ""))
-            for row in lookup.marker_sources
-            if str(row.get("id") or "") in expected_ids
-        }
+        expected_years: set[str] = set()
+        for sid in expected_ids:
+            expected_years.update(lookup.years_by_id.get(sid, ()))
+        for row in lookup.marker_sources:
+            if str(row.get("id") or "") in expected_ids:
+                yr_raw = str(row.get("year") or "").strip()
+                if yr_raw:
+                    expected_years.add(_normalize_year_key(yr_raw))
+        visible_item_count = 0
         for part in parts:
-            tail = _CITE_ITEM_TAIL_RE.search(part)
-            if tail is None:
-                bare = _BARE_YEAR_PAGE_RE.fullmatch(part)
-                if bare is not None and expected_years:
-                    if _normalize_year_key(bare.group("year")) not in expected_years:
+            parsed = _parse_author_years_part(part)
+            if parsed is not None:
+                author_part, year_pages = parsed
+                visible_item_count += len(year_pages)
+                for year_part, _pg in year_pages:
+                    if expected_years and _normalize_year_key(year_part) not in expected_years:
+                        return True
+                    resolved = lookup.resolve(author_part, year_part)
+                    if resolved is not None and resolved not in expected_ids:
                         return True
                 continue
-            author_part = part[: tail.start()].strip()
-            year_part = tail.group("year").strip()
-            if expected_years and _normalize_year_key(year_part) not in expected_years:
-                return True
-            resolved = lookup.resolve(author_part, year_part)
-            if resolved is not None and resolved not in expected_ids:
-                return True
+            bare = _BARE_YEAR_PAGE_RE.fullmatch(part)
+            if bare is not None:
+                visible_item_count += 1
+                if expected_years and _normalize_year_key(bare.group("year")) not in expected_years:
+                    return True
+                continue
+            visible_item_count += 1
+        if visible_item_count != len(items):
+            return True
     return False
 
 
@@ -1142,6 +1214,19 @@ def _strip_cover_and_references(
             continue
 
         body_paragraphs.append(item)
+
+    # If the student deleted the References heading, strip trailing compiled reference entries
+    # (APA or Harvard) so reference lines never leak into body prose.
+    if not in_references:
+        while len(body_paragraphs) > 1:
+            tail = body_paragraphs[-1]
+            if tail.is_heading_style:
+                break
+            if is_reference_line(tail.text):
+                body_paragraphs.pop()
+                stripped_refs += 1
+                continue
+            break
 
     return body_paragraphs, cover_title_candidate, stripped_cover, stripped_refs
 
@@ -1703,7 +1788,15 @@ def _relink_narrative_citations(
             formatted = [
                 _format_marker_item(sid, pg) for sid, (_, pg) in zip(sids, year_pages, strict=True)
             ]
-            replacements.append((p_start, p_end, "[" + "; ".join(formatted) + "]"))
+            # Drop trailing "[ABBR]" from prose before replacing "(2023, p. 5)" -> "[@S11, p. 5]"
+            author_slice = text[abs_author_start:p_start]
+            bracket_abbr = _TRAILING_ORG_BRACKET_ACRONYM_RE.search(author_slice.rstrip())
+            replace_start = (
+                abs_author_start + bracket_abbr.start() + 1
+                if bracket_abbr is not None and not is_possessive
+                else p_start
+            )
+            replacements.append((replace_start, p_end, "[" + "; ".join(formatted) + "]"))
         relinked_count += len(sids)
 
     if not replacements:
@@ -1728,12 +1821,75 @@ def _relink_narrative_citations(
     return out, relinked_count
 
 
+def _relink_narrative_group_first_mentions(
+    text: str,
+    lookup: _CitationLookup,
+) -> tuple[str, int]:
+    """Re-link APA 7th first-mention narrative group citations like ``World Health Organization (WHO, 2023)``."""
+    quote_spans = _quote_spans(text)
+    marker_spans = _bracket_marker_spans(text)
+    replacements: list[tuple[int, int, str]] = []
+
+    for p_start, p_end, raw_inner in _iter_paren_spans(text, max_inner=120):
+        if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
+            marker_spans, p_start, p_end
+        ):
+            continue
+        inner = raw_inner.strip()
+        if ";" in inner or "cited" in inner.casefold():
+            continue
+        parsed = _parse_author_years_part(inner)
+        if parsed is None:
+            continue
+        abbr_part, year_pages = parsed
+        if len(year_pages) != 1 or not abbr_part:
+            continue
+        yr, pg = year_pages[0]
+        abbr_sid = _resolve_author_maybe_the(lookup, abbr_part, yr)
+        if abbr_sid is None:
+            continue
+
+        clause_floor = _clause_floor_before(text, p_start)
+        clause_before = text[clause_floor:p_start]
+        matched = _match_preceding_author(clause_before, [yr], lookup)
+        if matched is None:
+            continue
+        rel_start, sids, is_possessive = matched
+        if len(sids) != 1 or sids[0] != abbr_sid:
+            continue
+        abs_start = clause_floor + rel_start
+        if _overlaps_any(quote_spans, abs_start, p_end) or _overlaps_any(
+            marker_spans, abs_start, p_end
+        ):
+            continue
+        if not pg and not is_possessive:
+            replacements.append((abs_start, p_end, f"@{abbr_sid}"))
+        else:
+            replacements.append((p_start, p_end, f"[{_format_marker_item(abbr_sid, pg)}]"))
+
+    if not replacements:
+        return text, 0
+    replacements.sort(key=lambda item: item[0])
+    filtered: list[tuple[int, int, str]] = []
+    last_end = -1
+    for start, end, repl in replacements:
+        if start < last_end:
+            continue
+        filtered.append((start, end, repl))
+        last_end = end
+    out = text
+    for start, end, repl in reversed(filtered):
+        out = out[:start] + repl + out[end:]
+    return out, len(filtered)
+
+
 def _relink_paragraph_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
     step0, relinked_narr_sec, unrec_sec = _relink_narrative_secondary_citations(text, lookup)
-    step1, relinked_paren, unrecognized = _relink_parenthetical_citations(step0, lookup)
+    step0b, relinked_group_first = _relink_narrative_group_first_mentions(step0, lookup)
+    step1, relinked_paren, unrecognized = _relink_parenthetical_citations(step0b, lookup)
     step2, relinked_narr = _relink_narrative_citations(step1, lookup)
 
     for hit in unrec_sec:
@@ -1751,7 +1907,11 @@ def _relink_paragraph_citations(
         if hit not in unrecognized and _has_plausible_unrecognized_citation(hit, lookup):
             unrecognized.append(hit)
 
-    return step2, relinked_narr_sec + relinked_paren + relinked_narr, unrecognized
+    return (
+        step2,
+        relinked_narr_sec + relinked_group_first + relinked_paren + relinked_narr,
+        unrecognized,
+    )
 
 
 def _parse_xml_safe(raw: bytes) -> Any | None:
@@ -2154,6 +2314,7 @@ def import_edited_word_manuscript(
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog,
     parent_manuscript: ManuscriptIR | None,
+    referencing_style: str | None = None,
 ) -> WordImportResult:
     """Import a student-edited ``.docx`` file into a clean, re-linked ``ManuscriptIR``."""
     if not isinstance(sequence_id, str) or not sequence_id.strip():
@@ -2169,7 +2330,12 @@ def import_edited_word_manuscript(
     docx_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     document = open_docx_safe(raw_bytes)
 
-    lookup = _build_citation_lookup(evidence)
+    active_style = normalize_essay_style(
+        referencing_style
+        if referencing_style is not None
+        else (contract.referencing_style if contract is not None else None)
+    )
+    lookup = _build_citation_lookup(evidence, referencing_style=active_style)
     extracted, field_relinked = _extract_paragraphs(document, lookup)
     body_paragraphs, cover_title, stripped_cover, stripped_refs = _strip_cover_and_references(
         extracted,

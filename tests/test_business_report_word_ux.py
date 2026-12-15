@@ -249,10 +249,9 @@ def test_render_word_bullet_lists_and_non_bullet_preservation() -> None:
     ("brief_text", "expected_style"),
     [
         (
-            "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing: APA 7th edition.\n",
-            "APA",
+            "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing: APA 6th edition.\n",
+            "APA 6th",
         ),
-        ("Genre: report\nQuestion: Evaluate firm strategy.\nUse APA 7 for all citations.\n", "APA"),
         (
             "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing style: Chicago.\n",
             "Chicago",
@@ -279,8 +278,8 @@ def test_render_word_bullet_lists_and_non_bullet_preservation() -> None:
         ),
         (
             "Genre: report\nQuestion: Analyse the Harvard Business Review case on Zara.\n"
-            "Referencing: APA 7th.\n",
-            "APA",
+            "Referencing: APA 6th.\n",
+            "APA 6th",
         ),
     ],
 )
@@ -296,7 +295,7 @@ def test_non_harvard_referencing_style_notice_positive(
     notice = record.get("referencing_style_notice")
     assert isinstance(notice, str) and notice.strip()
     assert expected_style.casefold() in notice.casefold()
-    assert "harvard" in notice.casefold()
+    assert "apa 7th edition" in notice.casefold()
 
     view = before_word(
         module,
@@ -310,13 +309,19 @@ def test_non_harvard_referencing_style_notice_positive(
     style_notes = [n for n in view["notes"] if n.get("code") == "referencing-style-notice"]
     assert len(style_notes) == 1
     assert expected_style.casefold() in str(style_notes[0]["reason"]).casefold()
-    assert "harvard" in str(style_notes[0]["reason"]).casefold()
+    assert "apa 7th edition" in str(style_notes[0]["reason"]).casefold()
 
 
 @pytest.mark.parametrize(
     "brief_text",
     [
         "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing: Harvard.\n",
+        "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing: APA 7th edition.\n",
+        "Genre: report\nQuestion: Evaluate firm strategy.\nUse APA 7 for all citations.\n",
+        (
+            "Genre: report\nQuestion: Analyse the Harvard Business Review case on Zara.\n"
+            "Referencing: APA 7th.\n"
+        ),
         "Genre: report\nQuestion: Evaluate firm strategy.\nWord count: 2,000 words.\n",
         "Genre: report\nQuestion: Evaluate firm strategy.\nReferencing: Harvard or APA 7th.\n",
         "Genre: report\nQuestion: Evaluate firm strategy.\nUse Harvard/APA referencing.\n",

@@ -36,17 +36,26 @@ USER_AGENT = f"essay-writer/{__version__} (+https://github.com/4zhmv6zvj2-afk/es
 RESOLVER_FILLABLE = (
     "doi",
     "container",
+    "container_title_short",
+    "subtitle",
     "volume",
     "issue",
     "pages",
     "article_number",
     "publisher",
     "place",
+    "institution",
     "url",
     "accessed",
+    "published_date",
+    "source_type",
+    "isbn",
+    "issn",
+    "editors",
+    "translators",
 )
 
-LookupRecord = dict[str, str]
+LookupRecord = dict[str, Any]
 ResolverCall = dict[str, str]
 EnrichResult = tuple[list[dict[str, Any]], list[ResolverCall], dict[str, Any]]
 
@@ -173,6 +182,65 @@ def crossref_retraction_info(message: Mapping[str, Any]) -> tuple[bool, str]:
     return False, ""
 
 
+def _crossref_people_list(raw: object) -> list[str]:
+    """Extract verified Crossref contributor entries as 'Family, Given' (or literal/name)."""
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        family = str(item.get("family") or "").strip()
+        given = str(item.get("given") or "").strip()
+        if family and given:
+            out.append(f"{family}, {given}")
+        elif family:
+            out.append(family)
+        else:
+            name = str(item.get("name") or item.get("literal") or "").strip()
+            if name:
+                out.append(name)
+    return out
+
+
+def _crossref_published_date(message: Mapping[str, Any]) -> str:
+    """Extract verified ISO date (YYYY-MM-DD, YYYY-MM, or YYYY) from Crossref date-parts."""
+    for key in ("issued", "published-print", "published-online", "published"):
+        value = message.get(key)
+        if not isinstance(value, Mapping):
+            continue
+        parts = value.get("date-parts")
+        if not (isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]):
+            continue
+        row = parts[0]
+        year = _year_int(row[0])
+        if year is None or not (1000 <= year <= 2100):
+            continue
+        month = _year_int(row[1]) if len(row) >= 2 else None
+        day = _year_int(row[2]) if len(row) >= 3 else None
+        if month is not None and 1 <= month <= 12:
+            if day is not None and 1 <= day <= 31:
+                return f"{year:04d}-{month:02d}-{day:02d}"
+            return f"{year:04d}-{month:02d}"
+        return f"{year:04d}"
+    return ""
+
+
+def _crossref_institution_name(raw: object) -> str:
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    if isinstance(raw, Mapping):
+        name = raw.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    if isinstance(raw, list):
+        for item in raw:
+            found = _crossref_institution_name(item)
+            if found:
+                return found
+    return ""
+
+
 def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
     doi = message.get("DOI")
@@ -180,17 +248,34 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
         record["doi"] = doi.strip()
     for key, field in (
         ("container-title", "container"),
+        ("short-container-title", "container_title_short"),
+        ("subtitle", "subtitle"),
         ("volume", "volume"),
         ("issue", "issue"),
         ("page", "pages"),
         ("publisher", "publisher"),
         ("publisher-location", "place"),
+        ("ISBN", "isbn"),
+        ("ISSN", "issn"),
+        ("type", "source_type"),
     ):
         value = message.get(key)
-        if isinstance(value, list) and value and isinstance(value[0], str):
+        if isinstance(value, list) and value and isinstance(value[0], str) and value[0].strip():
             record[field] = value[0].strip()
         elif isinstance(value, str) and value.strip():
             record[field] = value.strip()
+    inst = _crossref_institution_name(message.get("institution"))
+    if inst:
+        record["institution"] = inst
+    pub_date = _crossref_published_date(message)
+    if pub_date:
+        record["published_date"] = pub_date
+    editors = _crossref_people_list(message.get("editor"))
+    if editors:
+        record["editors"] = editors
+    translators = _crossref_people_list(message.get("translator"))
+    if translators:
+        record["translators"] = translators
     page = record.pop("pages", None)
     article = message.get("article-number")
     if isinstance(article, str) and article.strip():
@@ -280,8 +365,9 @@ def _crossref_has_author(item: dict[str, Any], wanted: str) -> bool:
 
 
 _CROSSREF_SELECT = (
-    "DOI,title,container-title,volume,issue,page,article-number,"
-    "publisher,publisher-location,issued,author,updated-by"
+    "DOI,type,title,subtitle,container-title,short-container-title,volume,issue,page,"
+    "article-number,publisher,publisher-location,institution,ISBN,ISSN,issued,"
+    "published-print,published-online,published,author,editor,translator,updated-by"
 )
 _CROSSREF_BOOK_REPORT_FILTER = (
     "type:book,type:book-chapter,type:report,type:proceedings-article,"
@@ -450,6 +536,33 @@ def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     doi = canonical_doi(work.get("doi"))
     if doi:
         record["doi"] = doi
+    raw_type = work.get("type_crossref") or work.get("type")
+    if isinstance(raw_type, str) and raw_type.strip():
+        record["source_type"] = raw_type.strip()
+    pub_date = work.get("publication_date")
+    if isinstance(pub_date, str) and pub_date.strip():
+        record["published_date"] = pub_date.strip()
+    biblio = work.get("biblio")
+    if isinstance(biblio, dict):
+        vol = biblio.get("volume")
+        if isinstance(vol, str) and vol.strip():
+            record["volume"] = vol.strip()
+        iss = biblio.get("issue")
+        if isinstance(iss, str) and iss.strip():
+            record["issue"] = iss.strip()
+        first_p = biblio.get("first_page")
+        last_p = biblio.get("last_page")
+        first_s = first_p.strip() if isinstance(first_p, str) and first_p.strip() else ""
+        last_s = last_p.strip() if isinstance(last_p, str) and last_p.strip() else ""
+        if first_s and last_s and first_s != last_s:
+            page_val = f"{first_s}-{last_s}"
+        else:
+            page_val = first_s or last_s
+        if page_val:
+            if page_value_kind(page_val) == "article":
+                record["article_number"] = page_val
+            else:
+                record["pages"] = page_val
     primary = work.get("primary_location") or {}
     if isinstance(primary, dict):
         source = primary.get("source") or {}
@@ -457,6 +570,19 @@ def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
             name = source.get("display_name")
             if isinstance(name, str) and name.strip():
                 record["container"] = name.strip()
+            short_name = source.get("abbreviated_title")
+            if isinstance(short_name, str) and short_name.strip():
+                record["container_title_short"] = short_name.strip()
+            issn_val = source.get("issn_l")
+            if not (isinstance(issn_val, str) and issn_val.strip()):
+                issn_list = source.get("issn")
+                if isinstance(issn_list, list) and issn_list and isinstance(issn_list[0], str):
+                    issn_val = issn_list[0]
+            if isinstance(issn_val, str) and issn_val.strip():
+                record["issn"] = issn_val.strip()
+            host_org = source.get("host_organization_name")
+            if isinstance(host_org, str) and host_org.strip():
+                record["publisher"] = host_org.strip()
     oa_url = openalex_oa_url(work)
     if oa_url:
         record["url"] = oa_url
@@ -583,9 +709,16 @@ def unpaywall_lookup(doi: str, email: str) -> LookupRecord | None:
 
 def _merge_record(target: LookupRecord, incoming: LookupRecord) -> None:
     for key, value in incoming.items():
-        if key in RESOLVER_FILLABLE and isinstance(value, str) and value.strip():
-            if key not in target:
-                target[key] = value.strip()
+        if key not in RESOLVER_FILLABLE or key in target:
+            continue
+        if isinstance(value, str) and value.strip():
+            target[key] = value.strip()
+        elif isinstance(value, list):
+            cleaned_list = [
+                item.strip() for item in value if isinstance(item, str) and item.strip()
+            ]
+            if cleaned_list:
+                target[key] = cleaned_list
     if incoming.get("retracted") == "true":
         target["retracted"] = "true"
     notice = incoming.get("retraction_doi")
@@ -723,6 +856,13 @@ def apply_lookup_fields(
         if isinstance(value, str) and value.strip():
             updated[field] = value.strip()
             provenance[field] = "lookup"
+        elif isinstance(value, list):
+            cleaned_list = [
+                item.strip() for item in value if isinstance(item, str) and item.strip()
+            ]
+            if cleaned_list:
+                updated[field] = cleaned_list
+                provenance[field] = "lookup"
     if record.get("retracted") == "true":
         updated["retracted"] = True
         provenance["retracted"] = "lookup"
