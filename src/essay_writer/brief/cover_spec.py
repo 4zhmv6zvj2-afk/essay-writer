@@ -116,9 +116,10 @@ _MINT_STOP = frozenset({"the", "a", "an", "of", "and", "for", "module", "assignm
 _NAME_OFF = re.compile(
     r"(?i)(?:"
     r"\bname (?:does not|must not|should not)\b|"
-    r"\b(?:do not|don['\u2019]t|must not|should not)\s+"
-    r"(?:include|print|show|put|write|add)\s+"
+    r"\b(?:do not|don['\u2019]t|must not|should not|never)\s+"
+    r"(?:include|print|show|put|write|add|state|list|provide|give)\s+"
     r"(?:(?:the|a|your)\s+)?(?:student\s+)?name\b|"
+    r"\b(?:omit|exclude|remove|avoid)\s+(?:(?:the|a|your)\s+)?(?:student\s+)?name\b|"
     r"\bno (?:student )?name\b|"
     r"\bnot your name\b|"
     r"\bleave (?:(?:the|your)\s+)?name off\b|"
@@ -132,8 +133,16 @@ _ANONYMOUS_MARKING = re.compile(
     r"\banonymous\s+(?:cover\s+(?:page|sheet)|title\s+(?:page|sheet)|marking|submission|assessment)\b|"
     r"\b(?:title|cover)\s+(?:page|sheet)\s*(?:\(\s*anonymous\s*\)|:\s*anonymous\b)|"
     r"\bmarked\s+anonymously\b|"
+    r"\banonymously\s+marked\b|"
     r"\bsubmit(?:ted)?\s+anonymously\b"
     r")"
+)
+_NON_STUDENT_NAME_ASK = re.compile(
+    r"(?i)\b(?:module|course|unit|tutor|lecturer|instructor|supervisor|marker|examiner|"
+    r"university|institution|college|school|faculty|department|company|organisation|organization|"
+    r"client)(?:['\u2019]s)?\s+name\b|"
+    r"\bname\s+of\s+(?:the\s+)?(?:module|course|unit|tutor|lecturer|supervisor|university|"
+    r"institution|company|organisation|organization)\b"
 )
 _NAME_ON = re.compile(
     r"(?i)(?:include|show|print|carries|with) (?:the |a |your )?student name|"
@@ -645,7 +654,7 @@ def _is_stated_value(phrase: str, values: list[str]) -> bool:
 
 def _mentions_known_field(phrase: str) -> bool:
     """True when the phrase is about a field the known keys already record."""
-    folded = phrase.casefold()
+    folded = _NON_STUDENT_NAME_ASK.sub(" ", phrase.casefold())
     return any(_has_label(folded, label) for label, _key in _TITLE_LABELS)
 
 
@@ -747,12 +756,12 @@ def stored_cover_title(pack: dict[str, Any], report: dict[str, Any]) -> str:
 
 
 def _without_programme_name(text: str) -> str:
-    """Drop a programme-name ask so the leftover word name is not a student name.
+    """Drop non-student name asks so the leftover word name is not a student name.
 
-    ``programme name``, ``name of the programme``, and ``programme's name`` are
-    the same ask. A student-name ask in the same sentence is left in place.
+    ``programme name``, ``module name``, ``tutor name``, etc. are not student
+    name asks. A student-name ask in the same sentence is left in place.
     """
-    return _PROGRAMME_NAME_ASK.sub(" ", text)
+    return _NON_STUDENT_NAME_ASK.sub(" ", _PROGRAMME_NAME_ASK.sub(" ", text))
 
 
 def _positive_name_ask(ask: str) -> bool:

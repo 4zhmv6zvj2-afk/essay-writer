@@ -17,7 +17,10 @@ from essay_writer.research.sources import canonical_doi
 
 _PAGE_RANGE = re.compile(r"^[A-Za-z]?\d+\s*[-–—]\s*[A-Za-z]?\d+$")
 _ARTICLE_ID = re.compile(r"^(?:[A-Za-z]\d{2,8}|\d{5,8})$")
-_ORDINAL_EDITION = re.compile(r"^(\d+)(st|nd|rd|th)$", re.IGNORECASE)
+_ORDINAL_EDITION = re.compile(
+    r"^(\d+)(st|nd|rd|th)(?:\s*(?:edn\.?|ed\.?|edition))?$",
+    re.IGNORECASE,
+)
 
 
 class TextRun(NamedTuple):
@@ -282,6 +285,16 @@ def format_reference_styled(
                 parts.append((f"'{title}',", False))
         gap()
         parts.append((container, True))
+        book_extras: list[str] = []
+        if not (volume or issue):
+            if edition:
+                book_extras.append(edition)
+            if place and publisher:
+                book_extras.append(f"{place}: {publisher}")
+            elif place:
+                book_extras.append(place)
+            elif publisher:
+                book_extras.append(publisher)
         detail = ""
         if volume and issue:
             detail += f", {volume}({issue})"
@@ -289,6 +302,8 @@ def format_reference_styled(
             detail += f", {volume}"
         elif issue:
             detail += f", ({issue})"
+        if book_extras:
+            detail += ". " + ". ".join(book_extras)
         if article_number:
             detail += f", article {article_number}"
         if pages:

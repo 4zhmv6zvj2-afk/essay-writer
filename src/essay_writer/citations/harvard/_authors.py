@@ -471,10 +471,12 @@ def parse_authors(text: str) -> list[str]:
 
 
 def _is_plain_organisation(author: str) -> bool:
-    if not author or "," in author or ";" in author:
+    if not author or ";" in author:
         return False
     if is_organisation_name(author):
         return True
+    if "," in author:
+        return False
     if _CONJUNCTION.search(author) or _ET_AL.search(author):
         return False
     words = author.split()
