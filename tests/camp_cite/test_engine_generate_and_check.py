@@ -627,14 +627,20 @@ def test_check_negative_context_prose_and_adversarial_linear_regex(tmp_path: Pat
             "The Budget (2020) and Survey (2021) confirmed that GDP rose 15% (in 2020 alone). "
             "Results (2021) show a rise in transit use. "
             "The Conclusion (2020) summarises the argument. "
-            "Discussion (2022) and Methodology (2020) outline key limits. "
+            "Introduction (2019), Abstract (2020), Findings (2021), and Summary (2022) frame the paper. "
+            "Background (2018), Framework (2020), Evidence (2021), Discussion (2022), and Methodology (2020) outline key limits. "
             "References to public parks increased in Section 3 (2022) and Appendix A (2023). "
+            "Case (2020) argues that public rail lowers emissions. "
             "As Smith (2023) notes, targeted funding helps."
         ),
-        references="Smith, A. (2023) Targeted funding. London: Policy Press.",
+        references=(
+            "Case, A. (2020) Public rail policy. London: Policy Press.\n"
+            "Smith, A. (2023) Targeted funding. London: Policy Press."
+        ),
     )
     rep = check(ordinary_prose, style_id="harvard_ctr")
     assert rep.verdict == "ready", rep.issues
+    assert "uncited-reference" not in {i.code for i in rep.issues}
 
     # Plain str looking like a .docx path is NEVER opened from disk (only Path reads files)
     corrupt_on_disk = tmp_path / "secret.docx"

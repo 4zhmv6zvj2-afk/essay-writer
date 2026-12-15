@@ -20,6 +20,7 @@ from essay_writer.mcp.common import (
     make_result,
     optional_str,
     refuse_absolute_symlink_chain,
+    refuse_symlink_chain,
     require_str,
     validate_upload_source_path,
 )
@@ -61,6 +62,8 @@ class _EssayWriterMetadataResolver:
         record = resolvers.crossref_doi_lookup(cleaned)
         source_tag = FieldProvenance.CROSSREF
         if record is None:
+            if not self._consume_budget():
+                return None
             record = resolvers.doi_org_lookup(cleaned)
         if not isinstance(record, Mapping) or not record:
             return None
@@ -85,6 +88,8 @@ class _EssayWriterMetadataResolver:
         )
         source_tag = FieldProvenance.CROSSREF
         if record is None:
+            if not self._consume_budget():
+                return ()
             record = resolvers.openalex_lookup(
                 clean_title,
                 year=year,
@@ -155,6 +160,13 @@ def _validate_camp_cite_output_path(raw: str) -> Path:
         normalized.startswith("/") or normalized.startswith("~") or Path(cleaned).is_absolute()
     )
     if is_relative:
+        parts = [part for part in normalized.split("/") if part not in ("", ".")]
+        if not parts:
+            raise ValueError("That output path is not valid.")
+        if any(part.startswith(".") for part in parts):
+            raise ValueError("Hidden dot-files or dot-directories cannot be used as output paths.")
+        raw_rel_target = allowed_root.joinpath(*parts)
+        refuse_symlink_chain(raw_rel_target, allowed_root)
         target = confine(allowed_root, normalized)
         if target.suffix.casefold() != ".docx":
             raise ValueError("The output file path must end with .docx.")

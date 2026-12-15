@@ -155,7 +155,6 @@ _NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
         "theory",
         "hypothesis",
         "example",
-        "case",
         "data",
         "evidence",
         "study",

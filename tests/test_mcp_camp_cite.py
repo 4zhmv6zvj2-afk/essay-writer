@@ -290,6 +290,50 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
     assert sc_cap["data"]["untrusted"] is True
     assert sc_cap["data"]["untrusted_notice"] == UNTRUSTED_FENCE
 
+    # On Crossref misses, TOTAL individual provider calls across Crossref + doi.org + OpenAlex <= MAX_ONLINE_LOOKUPS
+    provider_calls = {"crossref_doi": 0, "doi_org": 0, "crossref_query": 0, "openalex": 0}
+
+    def _miss_crossref_doi(_doi: str) -> None:
+        provider_calls["crossref_doi"] += 1
+        return None
+
+    def _miss_doi_org(_doi: str) -> None:
+        provider_calls["doi_org"] += 1
+        return None
+
+    def _miss_crossref_query(_q: str, **_kw: Any) -> None:
+        provider_calls["crossref_query"] += 1
+        return None
+
+    def _miss_openalex(_q: str, **_kw: Any) -> None:
+        provider_calls["openalex"] += 1
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _miss_crossref_doi)
+    monkeypatch.setattr(resolvers_mod, "doi_org_lookup", _miss_doi_org)
+    monkeypatch.setattr(resolvers_mod, "crossref_lookup", _miss_crossref_query)
+    monkeypatch.setattr(resolvers_mod, "openalex_lookup", _miss_openalex)
+
+    mixed_batch = [
+        *(f"10.1000/miss-{i}" for i in range(15)),
+        *({"title": f"Missing Paper {i}"} for i in range(15)),
+    ]
+    res_miss = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "allow_online_lookup": True,
+            "sources": mixed_batch,
+        },
+    )
+    sc_miss = _assert_conforms(res_miss)
+    assert sc_miss["ok"] is True
+    total_provider_calls = sum(provider_calls.values())
+    assert total_provider_calls == MAX_ONLINE_LOOKUPS
+    assert provider_calls["crossref_doi"] > 0 and provider_calls["doi_org"] > 0
+    assert any("limit reached" in w.casefold() for w in sc_miss["data"]["warnings"])
+
 
 def test_camp_cite_check_docx_text_untrusted_fence_and_no_text_path_bypass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -402,6 +446,45 @@ def test_camp_cite_refuses_symlinks_traversal_secrets_repo_and_out_of_root_write
     assert res_sym_out.is_error is True
     assert res_sym_out.structured_content is not None
     assert res_sym_out.structured_content["error_code"] == "symlink-refused"
+
+    # 3b. Relative directory symlink INSIDE camp-cite/ refused (target not created)
+    inside_real = camp_root / "inside_real"
+    inside_real.mkdir()
+    rel_dir_link = camp_root / "link_in"
+    os.symlink(inside_real, rel_dir_link)
+    res_rel_dir_sym = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "sources": [{"title": "Test Book", "authors": ["Smith, A."], "year": "2023"}],
+            "output_docx": "link_in/out.docx",
+        },
+    )
+    assert res_rel_dir_sym.is_error is True
+    assert res_rel_dir_sym.structured_content is not None
+    assert res_rel_dir_sym.structured_content["error_code"] == "symlink-refused"
+    assert not (inside_real / "out.docx").exists()
+
+    # 3c. Relative file symlink INSIDE camp-cite/ refused (target not overwritten)
+    inside_target = inside_real / "protected.docx"
+    inside_target.write_bytes(b"PROTECTED_ORIGINAL")
+    rel_file_link = camp_root / "link-file.docx"
+    os.symlink(inside_target, rel_file_link)
+    res_rel_file_sym = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "generate",
+            "style_id": "apa7",
+            "sources": [{"title": "Test Book", "authors": ["Smith, A."], "year": "2023"}],
+            "output_docx": "link-file.docx",
+            "overwrite": True,
+        },
+    )
+    assert res_rel_file_sym.is_error is True
+    assert res_rel_file_sym.structured_content is not None
+    assert res_rel_file_sym.structured_content["error_code"] == "symlink-refused"
+    assert inside_target.read_bytes() == b"PROTECTED_ORIGINAL"
 
     # 4. Repo-write refusal on output_docx
     repo_root = Path(__file__).resolve().parents[1]
