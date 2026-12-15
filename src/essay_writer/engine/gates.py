@@ -35,6 +35,9 @@ from essay_writer.domain.ir import (
     VisualBlock,
 )
 from essay_writer.domain.manuscript_codec import (
+    LINEBREAK_HYPHEN_RE,
+    MARGIN_LINE_NUM_RE,
+    ZERO_WIDTH_TRANS,
     extract_citation_anchors,
     normalize_quote_text,
     quote_appears_in_normalized,
@@ -110,17 +113,16 @@ _SECONDARY_AUTHOR_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*(?:,\s*(?:and|&)\s+|,|\band\b|&)\s*", re.IGNORECASE
 )
 _SECONDARY_PARTICLE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:van\s+der|van\s+den|von\s+der|de\s+la|van|von|de|del|della|da|di|du|la|le|wa|bin)\s+",
+    r"^(?:van\s+der|van\s+den|van\s+['\u2019]t|von\s+der|de\s+la|de\s+los|de\s+las|"
+    r"van|von|de|del|della|da|di|du|dos|das|la|le|wa|bin)\s+",
     re.IGNORECASE,
 )
-_LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<=[^\W\d_])-[ \t]*\r?\n[ \t]*(?=[^\W\d_])"
-)
 _SURNAME_PUNCT_TRANS: Final[dict[int, int | None]] = str.maketrans(
-    "\u2018\u2019\u2010\u2011\u00a0",
-    "''-- ",
+    "\u2018\u2019\u201a\u201b\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u00a0\u202f",
+    "''''-------  ",
     "\u00ad",
 )
+_LATIN_SINGLE_FOLD_TRANS: Final[dict[int, int]] = str.maketrans("øłđðı", "olddi")
 
 
 @dataclass(frozen=True)
@@ -547,15 +549,20 @@ def _check_writer_marker_text(
 def _strip_combining_marks(text: str) -> str:
     if text.isascii():
         return text
-    return "".join(
+    decomposed = "".join(
         ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
     )
+    folded = decomposed.translate(_LATIN_SINGLE_FOLD_TRANS)
+    if "æ" in folded or "œ" in folded or "þ" in folded:
+        folded = folded.replace("æ", "ae").replace("œ", "oe").replace("þ", "th")
+    return folded
 
 
 def _normalize_surname_haystack(text: str) -> tuple[str, str, str, str]:
-    base = unicodedata.normalize("NFC", text).translate(_SURNAME_PUNCT_TRANS)
-    joined = " ".join(_LINEBREAK_HYPHEN_RE.sub("", base).split()).casefold()
-    kept = " ".join(_LINEBREAK_HYPHEN_RE.sub("-", base).split()).casefold()
+    demargined = MARGIN_LINE_NUM_RE.sub("", text).translate(ZERO_WIDTH_TRANS)
+    base = unicodedata.normalize("NFC", demargined).translate(_SURNAME_PUNCT_TRANS)
+    joined = " ".join(LINEBREAK_HYPHEN_RE.sub("", base).split()).casefold()
+    kept = " ".join(LINEBREAK_HYPHEN_RE.sub("-", base).split()).casefold()
     return joined, kept, _strip_combining_marks(joined), _strip_combining_marks(kept)
 
 
@@ -593,7 +600,10 @@ def _primary_author_in_source_text(
         matched = False
         for variant in variants:
             norm = " ".join(
-                unicodedata.normalize("NFC", variant).translate(_SURNAME_PUNCT_TRANS).split()
+                unicodedata.normalize("NFC", variant)
+                .translate(ZERO_WIDTH_TRANS)
+                .translate(_SURNAME_PUNCT_TRANS)
+                .split()
             ).casefold()
             if not norm:
                 continue
@@ -602,7 +612,7 @@ def _primary_author_in_source_text(
                 matched = True
                 break
             ascii_norm = _strip_combining_marks(norm)
-            if ascii_norm and ascii_norm != norm:
+            if ascii_norm:
                 ascii_pat = re.compile(rf"(?<!\w){re.escape(ascii_norm)}(?!\w)")
                 if (
                     ascii_pat.search(ascii_joined) is not None
@@ -753,9 +763,6 @@ def _audit_anchor(
     return findings
 
 
-_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
-
-
 def _audit_unit_quotes(
     text: str,
     anchors: Sequence[CitationAnchor],
@@ -793,7 +800,7 @@ def _audit_unit_quotes(
             if cached is None:
                 src_text = source_texts_by_id[sid]
                 norm_src = normalize_quote_text(src_text)
-                stripped_margin = _MARGIN_LINE_NUM_RE.sub("", src_text)
+                stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
                 norm_margin = (
                     normalize_quote_text(stripped_margin) if stripped_margin != src_text else None
                 )
