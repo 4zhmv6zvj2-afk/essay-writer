@@ -962,3 +962,49 @@ def test_linear_time_adversarial_inputs_no_redos() -> None:
     check(long_prose, style_id="apa7")
     elapsed = time.monotonic() - t0
     assert elapsed < 0.5, f"Adversarial parse took {elapsed:.3f}s"
+
+
+def test_docx_write_strips_xml_illegal_control_and_bidi_chars(tmp_path: Path) -> None:
+    out = tmp_path / "sanitized_refs.docx"
+    card = SourceCard(
+        source_id="s1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith\x00", given="Ada\u202e"),),
+        published_date=PartialDate(year=2023),
+        title="Safe\x0bTitle\x1fCheck\u200f",
+        publisher="Routledge\u2066",
+        publisher_place="London",
+    )
+    res = generate((card,), style_id="apa7", output_docx=out)
+    assert res.output_docx == str(out)
+    _validate_openxml(out)
+    snap = read_docx(out)
+    ref_text = snap.reference_paragraphs[0].text
+    assert "Smith, A." in ref_text
+    assert "Safetitlecheck" in ref_text
+    with zipfile.ZipFile(out, "r") as zf:
+        raw_xml = zf.read("word/document.xml").decode("utf-8")
+    for bad in ("\x00", "\x0b", "\x1f", "\u202e", "\u200f", "\u2066"):
+        assert bad not in ref_text
+        assert bad not in raw_xml
+
+
+def test_generate_retracted_string_true_matches_boolean_true() -> None:
+    base = {
+        "type": "journal_article",
+        "author": "Smith, A.",
+        "year": "2023",
+        "title": "Sample study",
+        "container": "Nature",
+        "volume": "10",
+        "pages": "1-5",
+    }
+    for truthy in (True, "true", "TRUE", " True "):
+        res = generate([{**base, "retracted": truthy}], style_id="apa7")
+        assert any("retracted" in w.casefold() for w in res.warnings)
+        assert any("retracted" in item.casefold() for item in res.before_you_submit)
+
+    for falsy in (False, "false", "FALSE", "", None):
+        res = generate([{**base, "retracted": falsy}], style_id="apa7")
+        assert not any("retracted" in w.casefold() for w in res.warnings)
+        assert not any("retracted" in item.casefold() for item in res.before_you_submit)

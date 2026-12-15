@@ -497,11 +497,11 @@ def structured_author_text(
             continue
         if piece:
             parts.append(piece)
-    if has_et_al and parts:
-        comma = str(style["author_comma"]) if style is not None else ", "
+    joined = join_authors(parts, style)
+    if has_et_al and joined:
         label = str(style["et_al_label"]) if style is not None else "et al."
-        return f"{comma.join(parts)} {label}"
-    return join_authors(parts, style)
+        return f"{joined} {label}"
+    return joined
 
 
 def _standalone_editor_source(source: Mapping[str, Any]) -> dict[str, Any] | None:

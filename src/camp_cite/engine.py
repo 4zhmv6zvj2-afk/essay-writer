@@ -382,6 +382,14 @@ def _clean_str(value: object) -> str:
     return ""
 
 
+def _is_truthy_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().casefold() == "true"
+    return False
+
+
 def _resolve_source_type(raw_type: str) -> SourceType:
     key = raw_type.strip().casefold().replace(" ", "_")
     if key in _SOURCE_TYPE_MAP:
@@ -571,7 +579,7 @@ def _card_from_input(
         issn=_clean_str(normalized.get("issn")) or base.issn,
         pmid=_clean_str(normalized.get("pmid")) or base.pmid,
         arxiv_id=_clean_str(normalized.get("arxiv_id")) or base.arxiv_id,
-        retracted=normalized.get("retracted") is True,
+        retracted=_is_truthy_flag(normalized.get("retracted")),
         retraction_doi=_clean_str(normalized.get("retraction_doi")) or None,
         field_provenance=prov_map,
     )

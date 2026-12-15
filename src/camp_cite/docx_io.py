@@ -1123,7 +1123,7 @@ def write_references_docx(
     heading_para = doc.add_paragraph()
     heading_para.alignment = align_map.get(layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
     heading_para.paragraph_format.line_spacing = layout.line_spacing
-    h_run = heading_para.add_run(heading.strip() or "References")
+    h_run = heading_para.add_run(_strip_control_and_bidi(heading).strip() or "References")
     h_run.bold = layout.heading_bold
     h_run.font.name = "Arial"
     h_run.font.size = Pt(12)
@@ -1148,7 +1148,9 @@ def write_references_docx(
 
     doc.core_properties.author = ""
     doc.core_properties.last_modified_by = ""
-    doc.core_properties.comments = f"Generated with Camp Cite ({style_display_name})"
+    doc.core_properties.comments = (
+        f"Generated with Camp Cite ({_strip_control_and_bidi(style_display_name)})"
+    )
 
     _drop_stale_styles_with_effects(doc)
     buf = io.BytesIO()
@@ -1329,12 +1331,13 @@ def _make_styled_run_element(
     from docx.oxml import OxmlElement
     from docx.text.run import Run
 
+    clean_text = _strip_control_and_bidi(text)
     r_el = OxmlElement("w:r")
     if base_rpr is not None:
         r_el.append(deepcopy(base_rpr))
     t_el = OxmlElement("w:t")
-    t_el.text = text
-    if text and (text[0].isspace() or text[-1].isspace()):
+    t_el.text = clean_text
+    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
         t_el.set(_XML_SPACE_ATTR, "preserve")
     r_el.append(t_el)
 
@@ -1360,13 +1363,14 @@ def _clone_run_with_text(orig_r: Any, text: str) -> Any:
 
     from docx.oxml import OxmlElement
 
+    clean_text = _strip_control_and_bidi(text)
     new_r = OxmlElement("w:r")
     orig_rpr = orig_r.find(_W_RPR)
     if orig_rpr is not None:
         new_r.append(deepcopy(orig_rpr))
     t_el = OxmlElement("w:t")
-    t_el.text = text
-    if text and (text[0].isspace() or text[-1].isspace()):
+    t_el.text = clean_text
+    if clean_text and (clean_text[0].isspace() or clean_text[-1].isspace()):
         t_el.set(_XML_SPACE_ATTR, "preserve")
     new_r.append(t_el)
     return new_r
@@ -1385,11 +1389,12 @@ def _append_styled_runs_to_paragraph(
     from docx.shared import Pt, RGBColor
 
     for tr in runs:
-        if not tr.text:
+        clean_text = _strip_control_and_bidi(tr.text)
+        if not clean_text:
             continue
         if base_rpr is not None:
             r_el = _make_styled_run_element(
-                tr.text,
+                clean_text,
                 base_rpr=base_rpr,
                 italic=tr.italic,
                 bold=tr.bold,
@@ -1399,7 +1404,7 @@ def _append_styled_runs_to_paragraph(
             )
             para_obj._p.append(r_el)
         else:
-            r = para_obj.add_run(tr.text)
+            r = para_obj.add_run(clean_text)
             r.italic = tr.italic
             r.bold = tr.bold
             r.font.superscript = tr.superscript
@@ -1871,7 +1876,7 @@ def convert_docx_copy(
             h_p.alignment = align_map.get(target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
             h_p.paragraph_format.line_spacing = target_layout.line_spacing
             h_p.paragraph_format.page_break_before = bool(target_layout.page_break_before)
-            h_r = h_p.add_run(target_heading.strip() or "References")
+            h_r = h_p.add_run(_strip_control_and_bidi(target_heading).strip() or "References")
             h_r.bold = target_layout.heading_bold
             ref_para_els[0].addprevious(h_p._p)
             ref_heading_el = h_p._p
