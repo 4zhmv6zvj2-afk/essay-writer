@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -244,13 +245,16 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
     hygiene_args = ["tools/check_repo_hygiene.py"]
     if allow_dirty:
         hygiene_args.append("--include-untracked")
+    pytest_args = ["-m", "pytest", "-q"]
+    if importlib.util.find_spec("xdist") is not None:
+        pytest_args.extend(["-n", "auto"])
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
         "mypy": ["-m", "mypy", "src"],
         "hygiene": hygiene_args,
         "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
-        "pytest": ["-m", "pytest", "-q"],
+        "pytest": pytest_args,
     }
     return command([sys.executable, *flags[name]], cwd=root, env=_child_env())
 
