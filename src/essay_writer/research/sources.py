@@ -97,6 +97,7 @@ _STRICT_DOI = re.compile(r"^10\.\d{4,9}/[^\s?#\\]+$")
 _SAFE_DOI = re.compile(r"^10\.\d{1,9}/[^\s?#\\]+$")
 _YEAR_TAIL = r"\d{4}[a-z]?"
 _AUTHOR_PAREN_QUALIFIER = r"(?:\(\s*eds?\.?\s*\)|\(\s*(?-i:[A-Z][A-Z0-9&.\-]{1,15})\s*\))"
+_TRAILING_ED_PAREN = re.compile(r"(?:\s*\(\s*eds?\.?\s*\))+\s*$", re.IGNORECASE)
 
 
 def text(value: object) -> str:
@@ -245,6 +246,39 @@ def is_surname_particle(word: str) -> bool:
     """True when ``word`` is a lowercase surname particle (e.g. ``van``, ``de``)."""
     bare = word.rstrip(".")
     return bare == bare.casefold() and bare.casefold() in AUTHOR_PARTICLES
+
+
+def is_capitalized_surname_particle(word: str) -> bool:
+    """True when ``word`` is a Title-Case surname particle (e.g. ``Van``, ``De``, ``Von``)."""
+    bare = word.rstrip(".")
+    return (
+        len(bare) >= 2
+        and bare[0].isupper()
+        and bare[1:].islower()
+        and bare.casefold() in AUTHOR_PARTICLES
+    )
+
+
+def surname_start_index(words: Sequence[str], *, has_leading_given: bool = False) -> int:
+    """Start index of the family name (including lowercase or interior capitalized particles)."""
+    if not words:
+        return 0
+    start = len(words) - 1
+    while start > 0:
+        prev = words[start - 1]
+        if is_surname_particle(prev):
+            start -= 1
+            continue
+        if is_capitalized_surname_particle(prev) and (
+            start > 1
+            or has_leading_given
+            or is_surname_particle(words[start])
+            or is_capitalized_surname_particle(words[start])
+        ):
+            start -= 1
+            continue
+        break
+    return start
 
 
 _is_particle = is_surname_particle
@@ -733,6 +767,12 @@ _CHAR_TRANSLIT = str.maketrans(
         "Ł": "L",
         "đ": "d",
         "Đ": "D",
+        "ı": "i",
+        "İ": "I",
+        "ð": "d",
+        "Ð": "D",
+        "þ": "th",
+        "Þ": "TH",
         "ß": "ss",
         "æ": "ae",
         "Æ": "AE",
@@ -751,6 +791,11 @@ _LEADING_ARTICLE = re.compile(r"^(?:the|a|an)\s+(?=\S+\s+\S+)")
 def _strip_accents(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value.translate(_CHAR_TRANSLIT))
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def fold_sort_text(value: str) -> str:
+    """Fold diacritics, transliterate non-decomposing Latin letters, and casefold for A-Z sorting."""
+    return _strip_accents(value).casefold()
 
 
 def _norm_title_for_match(value: str) -> str:
@@ -939,15 +984,15 @@ def token_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
 def display_surname(words: list[str]) -> str:
     """Family-name word with leading/trailing initials and generational suffixes removed."""
     kept = list(words)
+    had_leading_initials = False
     while kept and _is_initial(kept[0]):
         kept = kept[1:]
+        had_leading_initials = True
     while kept and (_is_initial(kept[-1]) or (len(kept) > 1 and is_generational_suffix(kept[-1]))):
         kept = kept[:-1]
     if not kept:
         return ""
-    start = len(kept) - 1
-    while start > 0 and _is_particle(kept[start - 1]):
-        start -= 1
+    start = surname_start_index(kept, has_leading_given=had_leading_initials)
     return " ".join(kept[start:]).rstrip(".")
 
 
@@ -1164,6 +1209,8 @@ def issued_count(value: object) -> int:
 
 _ORG_EXACT = frozenset(
     {
+        "amnesty international",
+        "chatham house",
         "world bank",
         "the world bank",
         "world bank group",
@@ -1171,6 +1218,10 @@ _ORG_EXACT = frozenset(
         "european union",
         "european commission",
         "european parliament",
+        "king's fund",
+        "the king's fund",
+        "nuffield trust",
+        "save the children",
         "world health organization",
         "world health organisation",
         "international monetary fund",
@@ -1473,6 +1524,7 @@ _TRUST_QUALIFIERS = frozenset(
         "housing",
         "national",
         "nhs",
+        "nuffield",
         "wellcome",
         "wildlife",
         "woodland",
@@ -1597,7 +1649,7 @@ def is_organisation_name(value: str) -> bool:
     cleaned = re.sub(r"\s+", " ", value).strip()
     if not cleaned or ";" in cleaned:
         return False
-    folded = cleaned.casefold()
+    folded = _fold_name(cleaned).casefold()
     if folded in _ORG_EXACT:
         return True
     if "," in cleaned:
@@ -1647,9 +1699,7 @@ def split_natural_person_parts(value: str) -> tuple[str, str, str] | None:
         core_words = words[:-1]
     if len(core_words) < 2 or all(_is_initial(word) for word in core_words):
         return None
-    start = len(core_words) - 1
-    while start > 0 and _is_particle(core_words[start - 1]):
-        start -= 1
+    start = surname_start_index(core_words)
     if start <= 0:
         return None
     given_words = core_words[:start]
@@ -1804,6 +1854,9 @@ def _from_display(value: str) -> list[dict[str, Any]]:
     raw = value.strip()
     if not raw:
         return []
+    raw = _TRAILING_ED_PAREN.sub("", raw).strip()
+    if not raw:
+        return []
     has_et_al = ET_AL_TAIL.search(raw) is not None
     if has_et_al:
         raw = ET_AL_TAIL.sub("", raw).strip()
@@ -1813,7 +1866,7 @@ def _from_display(value: str) -> list[dict[str, Any]]:
     if ";" in raw:
         for piece in raw.split(";"):
             found.extend(_from_display(piece))
-    elif "," not in raw and raw.casefold() in _ORG_EXACT:
+    elif "," not in raw and _fold_name(raw).casefold() in _ORG_EXACT:
         found = [{"organisation": raw}]
     else:
         for part in _JOINED_NAMES.split(raw):

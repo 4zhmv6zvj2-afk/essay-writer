@@ -433,7 +433,7 @@ def test_inverted_authors_in_a_comma_list_stay_authors() -> None:
     assert _cite([{"source_id": "two"}], [two]) == "(Smith et al., 2018)"
     assert _cite([{"source_id": "three"}], [three]) == "(Smith et al., 2018)"
     assert _cite([{"source_id": "particles"}], [particles]) == "(van der Berg et al., 2018)"
-    assert _cite([{"source_id": "capital"}], [capital]) == "(der Berg et al., 2018)"
+    assert _cite([{"source_id": "capital"}], [capital]) == "(Van der Berg et al., 2018)"
 
 
 def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:

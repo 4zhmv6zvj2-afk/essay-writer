@@ -512,9 +512,10 @@ def test_printer_keeps_an_article_id_out_of_the_page_slot():
         "issue": "3",
         "pages": "e12345",
     }
-    unclear = reference_line(journal)
-    assert "pp." not in unclear
-    assert "e12345" not in unclear
+    promoted = reference_line(journal)
+    assert "pp." not in promoted
+    assert "p. e12345" not in promoted
+    assert ", article e12345." in promoted
     known = {key: value for key, value in journal.items() if key != "pages"}
     known["article_number"] = "104567"
     assert ", article 104567." in reference_line(known)

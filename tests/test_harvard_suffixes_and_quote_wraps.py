@@ -148,7 +148,7 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
             "Smith, J., Jr.; Doe, J.",
             "Smith and Doe",
             "(Smith and Doe, 2024)",
-            "Smith, J., Jr.; Doe, J.",
+            "Smith, J., Jr. and Doe, J.",
             "Smith",
         ),
         (
