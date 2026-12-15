@@ -12,6 +12,7 @@ import re
 import unicodedata
 from typing import Any
 
+from camp_cite.names import fold_name as fold_name
 from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.research.sources import family_name
 
@@ -453,14 +454,6 @@ def content_words(
             seen.add(word)
         found.append(word)
     return found
-
-
-def fold_name(text: str) -> str:
-    """Match a name when the only difference is an apostrophe or hyphen U+2010.
-
-    The reference-list check uses this same folding. Printed text is unchanged.
-    """
-    return text.replace("’", "'").replace("‘", "'").replace("\u2010", "-")
 
 
 _GATHERED_PUNCT_TABLE = str.maketrans(

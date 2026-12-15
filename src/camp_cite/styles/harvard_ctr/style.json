@@ -1,0 +1,12 @@
+{
+  "edition": "Cite Them Right author-date",
+  "source": "Cardiff University Library Service tutorial, CC BY 4.0, recorded in docs/referencing-harvard.md",
+  "et_al_from": 4,
+  "et_al_label": "et al.",
+  "author_and": "and",
+  "author_comma": ", ",
+  "citation_separator": "; ",
+  "page_single": "p.",
+  "page_range": "pp.",
+  "missing_year": "no date"
+}

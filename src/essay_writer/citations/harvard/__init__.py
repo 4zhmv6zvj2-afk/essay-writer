@@ -16,8 +16,17 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Never, Protocol
 
+from camp_cite.pages import format_locator
+from camp_cite.styles.harvard_ctr import (
+    compute_year_letters as _compute_letters,
+)
+from camp_cite.styles.harvard_ctr import (
+    with_year_letter as _with_letter,
+)
+from camp_cite.styles.harvard_ctr import (
+    year_sort_key as _year_key,
+)
 from essay_writer.citations.harvard._authors import (
-    author_identity_key,
     cite_name,
     clean_str,
     clean_text,
@@ -69,15 +78,6 @@ __all__ = [
 ]
 
 Form = Literal["parenthetical", "narrative"]
-_PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
-_NON_PAGE_LOCATOR = re.compile(
-    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|figs?\.|figures?|secs?\.|sections?|"
-    r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|vols?\.|volumes?|"
-    r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
-    r"fns?\.|n\.)\s+\S",
-    re.IGNORECASE,
-)
-_YEAR_NUMBER = re.compile(r"(\d{4})")
 
 
 class CitationItem(Protocol):
@@ -141,51 +141,6 @@ def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     return clean_text(source.get("year")) or str(style["missing_year"])
 
 
-def _with_letter(year: str, letter: str) -> str:
-    if not letter:
-        return year
-    if re.fullmatch(r"\d{4}", year):
-        return f"{year}{letter}"
-    return f"{year} {letter}"
-
-
-def _year_key(year: str) -> tuple[int, str]:
-    match = _YEAR_NUMBER.match(year)
-    if match:
-        return (int(match.group(1)), year)
-    return (10**9, year.casefold())
-
-
-def _letter(index: int) -> str:
-    if 0 <= index < 26:
-        return chr(ord("a") + index)
-    raise ValueError("Too many works share this author and year.")
-
-
-def _compute_letters(
-    sources: Sequence[tuple[str, Mapping[str, Any]]],
-    style: Mapping[str, Any],
-) -> dict[str, str]:
-    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for ident, source in sources:
-        if not ident:
-            continue
-        title = fold_sort_text(clean_text(source.get("title")) or "")
-        key = (author_identity_key(source), _base_year(source, style))
-        groups.setdefault(key, []).append((title, ident))
-    letters: dict[str, str] = {}
-    for rows in groups.values():
-        seen: list[str] = []
-        for _title, ident in sorted(rows):
-            if ident not in seen:
-                seen.append(ident)
-        if len(seen) < 2:
-            continue
-        for index, ident in enumerate(seen):
-            letters[ident] = _letter(index)
-    return letters
-
-
 def _form(raw: object) -> Form:
     value = raw or "parenthetical"
     if value == "parenthetical":
@@ -243,13 +198,11 @@ def _page_bit(raw_page: object, style: Mapping[str, Any]) -> str:
     text = clean_text(raw_page) or ""
     if not text:
         return ""
-    if _NON_PAGE_LOCATOR.match(text):
-        return text
-    page = _PAGE_LABEL.sub("", text)
-    if not page:
-        return ""
-    label = style["page_range"] if re.search(r"[-–—,]", page) else style["page_single"]
-    return f"{label} {page}"
+    return format_locator(
+        text,
+        page_single=str(style["page_single"]),
+        page_range=str(style["page_range"]),
+    )
 
 
 def _entry_cite_token(entry: Mapping[str, Any]) -> str:

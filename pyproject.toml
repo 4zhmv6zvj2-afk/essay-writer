@@ -71,6 +71,10 @@ essay_writer = [
   "prompts/install/*.md",
   "prompts/vnext/*.md",
 ]
+camp_cite = [
+  "py.typed",
+  "styles/*/*.json",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -112,11 +116,11 @@ exclude = ["src/essay_writer/_vendor/**"]
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["essay_writer"]
+packages = ["essay_writer", "camp_cite"]
 ignore_missing_imports = true
 
 [tool.coverage.run]
-source = ["essay_writer"]
+source = ["essay_writer", "camp_cite"]
 omit = ["tests/*"]
 
 [tool.coverage.report]
