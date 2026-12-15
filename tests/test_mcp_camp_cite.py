@@ -554,3 +554,247 @@ def test_camp_cite_refuses_symlinks_traversal_secrets_repo_and_out_of_root_write
     assert res_hidden.is_error is True
     assert res_hidden.structured_content is not None
     assert res_hidden.structured_content["error_code"] == "invalid-input"
+
+
+def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _setup_workspace(tmp_path, monkeypatch)
+
+    def _forbid_network(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("Network must not be called when allow_online_lookup is False")
+
+    monkeypatch.setattr(safe_url_mod, "open_url", _forbid_network)
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _forbid_network)
+    monkeypatch.setattr(resolvers_mod, "crossref_lookup", _forbid_network)
+    monkeypatch.setattr(resolvers_mod, "openalex_lookup", _forbid_network)
+
+    # 1. Clean .docx convert (verdict == "ready") auto-names <stem>-apa7.docx inside camp-cite/
+    src_doc = _make_clean_harvard_docx(ws / "my-essay.docx")
+    orig_bytes = src_doc.read_bytes()
+    res_ready = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "apa7",
+            "file_path": str(src_doc),
+        },
+    )
+    sc_ready = _assert_conforms(res_ready)
+    assert sc_ready["ok"] is True
+    assert sc_ready["essay_id"] is None
+    assert sc_ready["data"]["verdict"] == "ready"
+    assert sc_ready["data"]["prose_words_changed"] == 0
+    assert sc_ready["data"]["untrusted"] is True
+    assert sc_ready["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+    out1 = Path(sc_ready["data"]["output_docx"])
+    assert out1.name == "my-essay-apa7.docx"
+    assert out1.parent.resolve() == (ws / "camp-cite").resolve()
+    assert out1.is_file()
+    assert src_doc.read_bytes() == orig_bytes
+
+    # Repeat auto-named call produces non-colliding -2.docx without overwriting first output
+    res_ready2 = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "apa7",
+            "file_path": str(src_doc),
+        },
+    )
+    sc_ready2 = _assert_conforms(res_ready2)
+    assert sc_ready2["ok"] is True
+    assert Path(sc_ready2["data"]["output_docx"]).name == "my-essay-apa7-2.docx"
+
+    # 2. Needs-input .docx convert auto-names <stem>-harvard_ctr-review-copy.docx!
+    apa_book_doc = ws / "book-draft.docx"
+    d = Document()
+    d.add_paragraph("Urban theory is established (Clark, 2020).")
+    d.add_heading("References", level=1)
+    p = d.add_paragraph()
+    p.add_run("Clark, E. (2020). ")
+    r = p.add_run("Urban economics")
+    r.italic = True
+    p.add_run(". Routledge.")
+    d.save(str(apa_book_doc))
+
+    res_review = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "harvard_ctr",
+            "file_path": str(apa_book_doc),
+        },
+    )
+    sc_review = _assert_conforms(res_review)
+    assert sc_review["ok"] is True
+    assert sc_review["data"]["verdict"] == "needs_input"
+    assert sc_review["data"]["untrusted"] is True
+    assert sc_review["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+    out_rev = Path(sc_review["data"]["output_docx"])
+    assert out_rev.name == "book-draft-harvard_ctr-review-copy.docx"
+    assert out_rev.parent.resolve() == (ws / "camp-cite").resolve()
+    assert out_rev.is_file()
+
+    # 3. Inline text convert + regression: text= NEVER opens a filesystem path!
+    corrupt_doc = ws / "secret.docx"
+    corrupt_doc.write_bytes(b"not a zip archive")
+    res_txt_path = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "convert", "target_style": "apa7", "text": str(corrupt_doc)},
+    )
+    sc_tp = _assert_conforms(res_txt_path)
+    assert sc_tp["ok"] is False
+    assert sc_tp["error_code"] == "empty-input"  # NOT corrupt-docx!
+    assert sc_tp["data"]["verdict"] == "refused"
+    assert sc_tp["data"]["untrusted"] is True
+    assert sc_tp["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+    # 4. Refused .docx conversion writes ZERO files to camp-cite/
+    legacy = ws / "legacy.doc"
+    legacy.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+    before_files = set((ws / "camp-cite").iterdir())
+    res_ref = dispatch_writer_tool(
+        "camp_cite",
+        {"action": "convert", "target_style": "apa7", "file_path": str(legacy)},
+    )
+    sc_ref = _assert_conforms(res_ref)
+    assert sc_ref["ok"] is False
+    assert sc_ref["error_code"] == "legacy-doc"
+    assert sc_ref["data"]["verdict"] == "refused"
+    assert sc_ref["data"]["untrusted"] is True
+    assert sc_ref["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+    assert set((ws / "camp-cite").iterdir()) == before_files
+
+
+def test_camp_cite_convert_confinement_symlinks_and_online_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _setup_workspace(tmp_path, monkeypatch)
+    src_doc = _make_clean_harvard_docx(ws / "clean.docx")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    # Relative symlink inside camp-cite/ refused BEFORE confine()
+    camp_dir = ws / "camp-cite"
+    camp_dir.mkdir(parents=True, exist_ok=True)
+    rel_sym = camp_dir / "linkdir"
+    os.symlink(outside, rel_sym)
+    res_rel_sym = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "apa7",
+            "file_path": str(src_doc),
+            "output_docx": "linkdir/escape.docx",
+        },
+    )
+    assert res_rel_sym.is_error is True
+    assert res_rel_sym.structured_content is not None
+    assert res_rel_sym.structured_content["error_code"] == "symlink-refused"
+    assert not (outside / "escape.docx").exists()
+
+    # Absolute symlink & outside-workspace & Essay-writer/ confinement refused
+    abs_sym = tmp_path / "abs-sym.docx"
+    os.symlink(outside / "escape2.docx", abs_sym)
+    for bad_out, expected_code in (
+        (str(abs_sym), "symlink-refused"),
+        (str(outside / "direct.docx"), "invalid-input"),
+        (str(ws / "Essay-writer" / "MOD1" / "out.docx"), "invalid-input"),
+        (".hidden.docx", "invalid-input"),
+        ("../escape.docx", "invalid-input"),
+    ):
+        res_bad = dispatch_writer_tool(
+            "camp_cite",
+            {
+                "action": "convert",
+                "target_style": "apa7",
+                "file_path": str(src_doc),
+                "output_docx": bad_out,
+            },
+        )
+        assert res_bad.is_error is True, bad_out
+        assert res_bad.structured_content is not None
+        assert res_bad.structured_content["error_code"] == expected_code
+
+    # Opt-in online lookup during convert enforces strict MAX_ONLINE_LOOKUPS provider-call cap
+    calls = {"crossref_query": 0, "openalex": 0}
+
+    def _miss_cr(_q: str, **_kw: Any) -> None:
+        calls["crossref_query"] += 1
+        return None
+
+    def _miss_oa(_q: str, **_kw: Any) -> None:
+        calls["openalex"] += 1
+        return None
+
+    monkeypatch.setattr(resolvers_mod, "crossref_lookup", _miss_cr)
+    monkeypatch.setattr(resolvers_mod, "openalex_lookup", _miss_oa)
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", lambda _d: None)
+    monkeypatch.setattr(resolvers_mod, "doi_org_lookup", lambda _d: None)
+
+    many_books = "\n".join(
+        f"Author{i}, A. (2020). Book number {i}. Publisher {i}." for i in range(25)
+    )
+    res_budget = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "harvard_ctr",
+            "source_style": "apa7",
+            "body": "Reference test (Author0, 2020).",
+            "references": many_books,
+            "allow_online_lookup": True,
+        },
+    )
+    sc_budget = _assert_conforms(res_budget)
+    assert sc_budget["ok"] is True
+    assert sum(calls.values()) == MAX_ONLINE_LOOKUPS
+    assert any(
+        "limit reached" in item.casefold() for item in sc_budget["data"]["before_you_submit"]
+    )
+    assert sc_budget["data"]["untrusted"] is True
+    assert sc_budget["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+
+
+def test_camp_cite_convert_refuses_malicious_rels_target_without_cwe209_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import zipfile
+
+    ws = _setup_workspace(tmp_path, monkeypatch)
+    clean_doc = _make_clean_harvard_docx(ws / "clean-source.docx")
+    crafted = ws / "malicious-rels.docx"
+    attacker_sentinel = "ATTACKER_SECRET_TARGET_987654"
+    poisoned_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+        f'Target="../{attacker_sentinel}.xml"/>'
+        "</Relationships>"
+    ).encode()
+
+    with zipfile.ZipFile(clean_doc, "r") as zin, zipfile.ZipFile(crafted, "w") as zout:
+        for info in zin.infolist():
+            if info.filename != "word/_rels/document.xml.rels":
+                zout.writestr(info, zin.read(info.filename))
+        zout.writestr("word/_rels/document.xml.rels", poisoned_rels)
+
+    res = dispatch_writer_tool(
+        "camp_cite",
+        {
+            "action": "convert",
+            "target_style": "apa7",
+            "file_path": str(crafted),
+        },
+    )
+    sc = _assert_conforms(res)
+    assert sc["ok"] is False
+    assert sc["error_code"] == "corrupt-docx"
+    assert sc["data"]["verdict"] == "refused"
+    assert sc["data"]["untrusted"] is True
+    assert sc["data"]["untrusted_notice"] == UNTRUSTED_FENCE
+    dumped = json.dumps(res.model_dump(by_alias=True, exclude_none=False))
+    assert attacker_sentinel not in dumped

@@ -13,9 +13,10 @@ import re
 import stat
 import tempfile
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, TextRun
@@ -73,7 +74,32 @@ _W_NAME: Final[str] = f"{{{_W_NS}}}name"
 _W_INS: Final[str] = f"{{{_W_NS}}}ins"
 _W_DEL: Final[str] = f"{{{_W_NS}}}del"
 _W_MOVE_FROM: Final[str] = f"{{{_W_NS}}}moveFrom"
+_W_MOVE_TO: Final[str] = f"{{{_W_NS}}}moveTo"
+_W_R_PR_CHANGE: Final[str] = f"{{{_W_NS}}}rPrChange"
+_W_P_PR_CHANGE: Final[str] = f"{{{_W_NS}}}pPrChange"
+_W_SECT_PR_CHANGE: Final[str] = f"{{{_W_NS}}}sectPrChange"
+_W_TBL_PR_CHANGE: Final[str] = f"{{{_W_NS}}}tblPrChange"
+_W_TBL_GRID_CHANGE: Final[str] = f"{{{_W_NS}}}tblGridChange"
+_W_TR_PR_CHANGE: Final[str] = f"{{{_W_NS}}}trPrChange"
+_W_TC_PR_CHANGE: Final[str] = f"{{{_W_NS}}}tcPrChange"
+_W_NUMBERING_CHANGE: Final[str] = f"{{{_W_NS}}}numberingChange"
 _W_DEL_TEXT: Final[str] = f"{{{_W_NS}}}delText"
+_TRACKED_CHANGE_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        _W_INS,
+        _W_DEL,
+        _W_MOVE_FROM,
+        _W_MOVE_TO,
+        _W_R_PR_CHANGE,
+        _W_P_PR_CHANGE,
+        _W_SECT_PR_CHANGE,
+        _W_TBL_PR_CHANGE,
+        _W_TBL_GRID_CHANGE,
+        _W_TR_PR_CHANGE,
+        _W_TC_PR_CHANGE,
+        _W_NUMBERING_CHANGE,
+    }
+)
 _W_FLD_CHAR: Final[str] = f"{{{_W_NS}}}fldChar"
 _W_FLD_CHAR_TYPE: Final[str] = f"{{{_W_NS}}}fldCharType"
 _W_FLD_SIMPLE: Final[str] = f"{{{_W_NS}}}fldSimple"
@@ -146,6 +172,7 @@ class DocxParagraph:
     style_name: str = "Normal"
     in_table: bool = False
     is_heading: bool = False
+    in_post_references: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +182,24 @@ class DocxFieldMismatch:
     location: str
     instruction: str
     visible_text: str
+
+
+@dataclass(frozen=True)
+class DocxSpanReplacement:
+    """One verified character-span citation replacement inside a Word paragraph."""
+
+    start: int
+    end: int
+    expected_text: str
+    replacement_runs: tuple[TextRun, ...]
+
+
+@dataclass(frozen=True)
+class DocxConvertedReference:
+    """One converted or verbatim-preserved reference paragraph for a Word References section."""
+
+    text: str
+    runs: tuple[TextRun, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -386,7 +431,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                             "word/footnotes.xml",
                             "word/endnotes.xml",
                             "word/comments.xml",
-                        } or info.filename.casefold().endswith(".xml"):
+                        } or info.filename.casefold().endswith((".xml", ".rels")):
                             member_chunks.append(chunk)
             except (zipfile.BadZipFile, RuntimeError) as exc:
                 msg = str(exc).casefold()
@@ -597,7 +642,7 @@ def _extract_paragraph(
     def _walk(node: Any) -> None:
         nonlocal has_tracked, txbx_count, native_fields, field_depth, in_result
         tag = getattr(node, "tag", None)
-        if tag in {_W_INS, _W_DEL}:
+        if tag in _TRACKED_CHANGE_TAGS:
             has_tracked = True
         if tag == _W_TXBX_CONTENT:
             txbx_count += 1
@@ -720,11 +765,33 @@ def _count_nonempty_notes(xml_bytes: bytes | None, item_tag: str) -> int:
     return count
 
 
+def _has_tracked_changes_in_xml(root: Any) -> bool:
+    """Return True when an OOXML part contains any Word Track Changes revision element."""
+    w_prefix = f"{{{_W_NS}}}"
+    for el in root.iter():
+        tag = getattr(el, "tag", None)
+        if tag in _TRACKED_CHANGE_TAGS:
+            return True
+        if isinstance(tag, str) and tag.startswith(w_prefix) and tag.endswith("Change"):
+            return True
+    return False
+
+
+def _is_header_or_footer_member(filename: str) -> bool:
+    folded = filename.casefold()
+    return folded.startswith(("word/header", "word/footer")) and folded.endswith(".xml")
+
+
 def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     """Safely inspect and extract paragraphs, tables, references, and features from a ``.docx`` file."""
     source = Path(path)
     raw = _read_file_bytes_bounded(source)
     members = _validate_and_read_zip_members(raw)
+
+    # Validate package relationship XML parts upfront so XXE/DOCTYPE in .rels is always refused
+    for member_name, member_bytes in members.items():
+        if member_name.casefold().endswith(".rels"):
+            _parse_xml_safe(member_bytes)
 
     style_names = _style_name_map(members.get("word/styles.xml"))
     doc_root = _parse_xml_safe(members["word/document.xml"])
@@ -736,17 +803,31 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
             "Open the file in Word and re-save it as .docx, then try checking again.",
         )
 
-    all_body_paras: list[DocxParagraph] = []
+    body_out: list[DocxParagraph] = []
     table_paras: list[DocxParagraph] = []
+    ref_out: list[DocxParagraph] = []
+    ref_heading = ""
+    appendix_stop_label = ""
+    appendix_skipped = 0
     table_count = 0
-    has_tracked_changes = False
+    has_tracked_changes = _has_tracked_changes_in_xml(doc_root)
     text_box_count = 0
     third_party_set: set[str] = set()
     native_fields_total = 0
     mismatches: list[DocxFieldMismatch] = []
 
+    # Also scan word/header*.xml and word/footer*.xml for Track Changes
+    for member_name, member_bytes in members.items():
+        if _is_header_or_footer_member(member_name):
+            hf_root = _parse_xml_safe(member_bytes)
+            if _has_tracked_changes_in_xml(hf_root):
+                has_tracked_changes = True
+
     p_idx = 0
+    body_table_para_idx = 0
     tbl_cells_seen = 0
+    state = "body"  # "body" -> "references" -> "post_references"
+
     for child in body_el:
         if child.tag == _W_P:
             para, tracked, txbx, native = _extract_paragraph(
@@ -762,9 +843,28 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
             has_tracked_changes = has_tracked_changes or tracked
             text_box_count += txbx
             native_fields_total += native
-            if para.text.strip():
-                all_body_paras.append(para)
+            visible = para.text.strip()
+            if not visible:
+                continue
+            if state == "body":
+                if is_reference_heading_line(visible):
+                    ref_heading = visible
+                    state = "references"
+                else:
+                    body_out.append(para)
+            elif state == "references":
+                if is_appendix_stop_line(visible, is_heading=para.is_heading):
+                    appendix_stop_label = visible
+                    state = "post_references"
+                    appendix_skipped += 1
+                else:
+                    ref_out.append(para)
+            else:
+                appendix_skipped += 1
         elif child.tag == _W_TBL:
+            is_post_ref_tbl = state != "body"
+            if state == "references":
+                state = "post_references"
             table_count += 1
             for tr in child.findall(_W_TR):
                 for tc in tr.findall(_W_TC):
@@ -772,9 +872,10 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                         break
                     tbl_cells_seen += 1
                     for p_el in tc.findall(_W_P):
+                        para_idx = len(table_paras) if is_post_ref_tbl else body_table_para_idx
                         para, tracked, txbx, native = _extract_paragraph(
                             p_el,
-                            index=len(table_paras),
+                            index=para_idx,
                             style_names=style_names,
                             in_table=True,
                             location_prefix=f"Table {table_count} cell",
@@ -785,37 +886,25 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                         text_box_count += txbx
                         native_fields_total += native
                         if para.text.strip():
-                            table_paras.append(para)
+                            if is_post_ref_tbl:
+                                table_paras.append(
+                                    DocxParagraph(
+                                        index=para.index,
+                                        text=para.text,
+                                        runs=para.runs,
+                                        style_name=para.style_name,
+                                        in_table=True,
+                                        is_heading=para.is_heading,
+                                        in_post_references=True,
+                                    )
+                                )
+                            else:
+                                body_table_para_idx += 1
+                                table_paras.append(para)
 
     footnote_count = _count_nonempty_notes(members.get("word/footnotes.xml"), _W_FOOTNOTE)
     endnote_count = _count_nonempty_notes(members.get("word/endnotes.xml"), _W_ENDNOTE)
     comment_count = _count_nonempty_notes(members.get("word/comments.xml"), _W_COMMENT)
-
-    # Split body paragraphs vs References section with unstyled Appendix stop guard
-    body_out: list[DocxParagraph] = []
-    ref_out: list[DocxParagraph] = []
-    ref_heading = ""
-    appendix_stop_label = ""
-    appendix_skipped = 0
-    state = "body"  # "body" -> "references" -> "post_references"
-
-    for para in all_body_paras:
-        visible = para.text.strip()
-        if state == "body":
-            if is_reference_heading_line(visible):
-                ref_heading = visible
-                state = "references"
-            else:
-                body_out.append(para)
-        elif state == "references":
-            if is_appendix_stop_line(visible, is_heading=para.is_heading):
-                appendix_stop_label = visible
-                state = "post_references"
-                appendix_skipped += 1
-            else:
-                ref_out.append(para)
-        else:
-            appendix_skipped += 1
 
     third_party_sorted = tuple(sorted(third_party_set))
     notes: list[str] = []
@@ -932,22 +1021,19 @@ def write_references_docx(
             p.paragraph_format.first_line_indent = Inches(-layout.hanging_indent_inches)
         p.paragraph_format.space_after = Pt(max(0.0, layout.space_after_pt))
         runs = entry.runs if entry.runs else (TextRun(entry.text),)
-        for tr in runs:
-            if not tr.text:
-                continue
-            r = p.add_run(tr.text)
-            r.italic = tr.italic
-            r.bold = tr.bold
-            r.font.superscript = tr.superscript
-            r.font.small_caps = tr.small_caps
-            r.font.name = "Arial"
-            r.font.size = Pt(12)
-            r.font.color.rgb = RGBColor(0, 0, 0)
+        _append_styled_runs_to_paragraph(
+            p,
+            runs,
+            default_font_name="Arial",
+            default_font_size_pt=12.0,
+            default_rgb=(0, 0, 0),
+        )
 
     doc.core_properties.author = ""
     doc.core_properties.last_modified_by = ""
     doc.core_properties.comments = f"Generated with Camp Cite ({style_display_name})"
 
+    _drop_stale_styles_with_effects(doc)
     buf = io.BytesIO()
     doc.save(buf)
     payload = buf.getvalue()
@@ -988,4 +1074,653 @@ def write_references_docx(
             os.write(fd, payload)
         finally:
             os.close(fd)
+    return dest
+
+
+_XML_SPACE_ATTR: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
+_STALE_STYLES_WITH_EFFECTS_REL: Final[str] = (
+    "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
+)
+_THIRD_PARTY_FIELD_MARKERS: Final[tuple[str, ...]] = (
+    "ZOTERO",
+    "CSL_CITATION",
+    "EN.CITE",
+    "ENDNOTE",
+    "MENDELEY",
+    "REFWORKS",
+)
+
+
+def _is_third_party_field_instr(instr: str) -> bool:
+    upper = instr.upper()
+    return any(marker in upper for marker in _THIRD_PARTY_FIELD_MARKERS)
+
+
+def _flatten_third_party_fields_in_paragraph(p_el: Any) -> None:
+    """Replace live third-party citation-manager fields in ``p_el`` with their visible result runs."""
+    # 1. Unwrap <w:fldSimple w:instr="..."> when it is a third-party citation field
+    for child in list(p_el):
+        if getattr(child, "tag", None) == _W_FLD_SIMPLE:
+            instr = str(child.get(_W_INSTR_ATTR) or "")
+            if _is_third_party_field_instr(instr):
+                idx = list(p_el).index(child)
+                for sub in list(child):
+                    p_el.insert(idx, sub)
+                    idx += 1
+                p_el.remove(child)
+
+    # 2. Single-pass O(N) stack flatten of complex fields (<w:fldChar begin> ... <w:fldChar end>)
+    children = list(p_el)
+    stack: list[dict[str, Any]] = []
+    remove_indices: set[int] = set()
+
+    for idx, el in enumerate(children):
+        if getattr(el, "tag", None) != _W_R:
+            continue
+        for sub in el:
+            stag = getattr(sub, "tag", None)
+            if stag == _W_FLD_CHAR:
+                kind = str(sub.get(_W_FLD_CHAR_TYPE) or "")
+                if kind == "begin":
+                    stack.append({"begin_idx": idx, "sep_idx": None, "instr_parts": []})
+                elif kind == "separate" and stack and stack[-1]["sep_idx"] is None:
+                    stack[-1]["sep_idx"] = idx
+                elif kind == "end" and stack:
+                    frame = stack.pop()
+                    if not stack and _is_third_party_field_instr("".join(frame["instr_parts"])):
+                        b_idx = int(frame["begin_idx"])
+                        s_idx = frame["sep_idx"]
+                        if s_idx is not None:
+                            remove_indices.update(range(b_idx, int(s_idx) + 1))
+                            remove_indices.add(idx)
+                        else:
+                            remove_indices.update(range(b_idx, idx + 1))
+            elif stag == _W_INSTR_TEXT and stack and stack[-1]["sep_idx"] is None and sub.text:
+                stack[-1]["instr_parts"].append(sub.text)
+
+    for r_idx in sorted(remove_indices, reverse=True):
+        p_el.remove(children[r_idx])
+
+
+def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, Any]]:
+    """Return ``(start, end, text, r_el, t_or_ctrl_el)`` matching ``_extract_paragraph`` visible text."""
+    segments: list[tuple[int, int, str, Any, Any]] = []
+    pos = 0
+    field_depth = 0
+    in_result = False
+
+    def _walk(node: Any) -> None:
+        nonlocal pos, field_depth, in_result
+        tag = getattr(node, "tag", None)
+        if tag in _SKIP_VISIBLE_TAGS:
+            return
+        if tag == _W_P and node is not p_el:
+            return
+        if tag == _W_R:
+            for child in node:
+                ctag = getattr(child, "tag", None)
+                if ctag == _W_FLD_CHAR:
+                    kind = str(child.get(_W_FLD_CHAR_TYPE) or "")
+                    if kind == "begin":
+                        if field_depth == 0:
+                            in_result = False
+                        field_depth += 1
+                    elif kind == "separate" and field_depth == 1:
+                        in_result = True
+                    elif kind == "end" and field_depth > 0:
+                        field_depth -= 1
+                        if field_depth == 0:
+                            in_result = False
+                elif ctag == _W_T and child.text:
+                    cleaned = _strip_control_and_bidi(child.text)
+                    if cleaned and not (field_depth > 0 and not in_result):
+                        end = pos + len(cleaned)
+                        segments.append((pos, end, cleaned, node, child))
+                        pos = end
+                elif ctag in {_W_TAB, _W_BR, _W_CR}:
+                    piece = "\t" if ctag == _W_TAB else "\n"
+                    if not (field_depth > 0 and not in_result):
+                        end = pos + len(piece)
+                        segments.append((pos, end, piece, node, child))
+                        pos = end
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(p_el)
+    return segments
+
+
+def _make_styled_run_element(
+    text: str,
+    *,
+    base_rpr: Any | None,
+    italic: bool,
+    bold: bool,
+    superscript: bool,
+    small_caps: bool,
+    parent_para: Any,
+) -> Any:
+    """Create a schema-valid ``<w:r>`` element inheriting font properties from ``base_rpr``."""
+    from copy import deepcopy
+
+    from docx.oxml import OxmlElement
+    from docx.text.run import Run
+
+    r_el = OxmlElement("w:r")
+    if base_rpr is not None:
+        r_el.append(deepcopy(base_rpr))
+    t_el = OxmlElement("w:t")
+    t_el.text = text
+    if text and (text[0].isspace() or text[-1].isspace()):
+        t_el.set(_XML_SPACE_ATTR, "preserve")
+    r_el.append(t_el)
+
+    run_obj = Run(r_el, parent_para)
+    run_obj.italic = italic
+    if bold:
+        run_obj.bold = True
+    elif base_rpr is not None and _bool_prop(base_rpr, _W_B):
+        run_obj.bold = False
+    if superscript:
+        run_obj.font.superscript = True
+    elif base_rpr is not None and _is_superscript(base_rpr):
+        run_obj.font.superscript = False
+    if small_caps:
+        run_obj.font.small_caps = True
+    elif base_rpr is not None and _bool_prop(base_rpr, _W_SMALL_CAPS):
+        run_obj.font.small_caps = False
+    return r_el
+
+
+def _clone_run_with_text(orig_r: Any, text: str) -> Any:
+    from copy import deepcopy
+
+    from docx.oxml import OxmlElement
+
+    new_r = OxmlElement("w:r")
+    orig_rpr = orig_r.find(_W_RPR)
+    if orig_rpr is not None:
+        new_r.append(deepcopy(orig_rpr))
+    t_el = OxmlElement("w:t")
+    t_el.text = text
+    if text and (text[0].isspace() or text[-1].isspace()):
+        t_el.set(_XML_SPACE_ATTR, "preserve")
+    new_r.append(t_el)
+    return new_r
+
+
+def _append_styled_runs_to_paragraph(
+    para_obj: Any,
+    runs: Sequence[TextRun],
+    *,
+    base_rpr: Any | None = None,
+    default_font_name: str | None = None,
+    default_font_size_pt: float | None = None,
+    default_rgb: tuple[int, int, int] | None = None,
+) -> None:
+    """Append styled ``TextRun`` elements to ``para_obj`` (shared by write & convert writers)."""
+    from docx.shared import Pt, RGBColor
+
+    for tr in runs:
+        if not tr.text:
+            continue
+        if base_rpr is not None:
+            r_el = _make_styled_run_element(
+                tr.text,
+                base_rpr=base_rpr,
+                italic=tr.italic,
+                bold=tr.bold,
+                superscript=tr.superscript,
+                small_caps=tr.small_caps,
+                parent_para=para_obj,
+            )
+            para_obj._p.append(r_el)
+        else:
+            r = para_obj.add_run(tr.text)
+            r.italic = tr.italic
+            r.bold = tr.bold
+            r.font.superscript = tr.superscript
+            r.font.small_caps = tr.small_caps
+            if default_font_name:
+                r.font.name = default_font_name
+            if default_font_size_pt is not None:
+                r.font.size = Pt(default_font_size_pt)
+            if default_rgb is not None:
+                r.font.color.rgb = RGBColor(*default_rgb)
+
+
+def _apply_span_replacements_to_paragraph(
+    p_el: Any,
+    para_obj: Any,
+    replacements: Sequence[DocxSpanReplacement],
+) -> int:
+    """Apply verified non-overlapping span replacements surgically to ``p_el`` in O(N) time."""
+    if not replacements:
+        return 0
+    segments = _collect_visible_run_segments(p_el)
+    if not segments:
+        return 0
+    full_text = "".join(seg[2] for seg in segments)
+    n_text = len(full_text)
+    n_segs = len(segments)
+
+    # Filter to valid, strictly non-overlapping replacements sorted ascending by start
+    valid_reps: list[DocxSpanReplacement] = []
+    last_end = 0
+    for rep in sorted(replacements, key=lambda r: r.start):
+        if rep.start < last_end or rep.start < 0 or rep.end > n_text or rep.start >= rep.end:
+            continue
+        if full_text[rep.start : rep.end] != rep.expected_text:
+            continue
+        valid_reps.append(rep)
+        last_end = rep.end
+    if not valid_reps:
+        return 0
+
+    # Pre-index each <w:r> element's full text span and simple-children validity in O(S)
+    run_spans: dict[int, tuple[int, int, str, Any]] = {}
+    for seg_start, seg_end, seg_text, r_el, _t_el in segments:
+        rid = id(r_el)
+        prev = run_spans.get(rid)
+        if prev is None:
+            run_spans[rid] = (seg_start, seg_end, seg_text, r_el)
+        else:
+            run_spans[rid] = (prev[0], seg_end, prev[2] + seg_text, r_el)
+
+    def _run_is_simple(r_el: Any) -> bool:
+        return all(getattr(child, "tag", None) in {_W_RPR, _W_T} for child in r_el)
+
+    # Single advancing cursor over segments to resolve each replacement's touched runs in O(S + M)
+    resolved: list[tuple[DocxSpanReplacement, list[Any], Any]] = []
+    seg_cursor = 0
+    for rep in valid_reps:
+        while seg_cursor < n_segs and segments[seg_cursor][1] <= rep.start:
+            seg_cursor += 1
+        scan = seg_cursor
+        overlapping: list[tuple[int, int, str, Any, Any]] = []
+        while scan < n_segs and segments[scan][0] < rep.end:
+            overlapping.append(segments[scan])
+            scan += 1
+        if not overlapping:
+            continue
+        first_seg = overlapping[0]
+        parent = first_seg[3].getparent()
+        if parent is None or any(seg[3].getparent() is not parent for seg in overlapping):
+            continue
+        if any(getattr(seg[4], "tag", None) != _W_T for seg in overlapping):
+            continue
+        touched_runs: list[Any] = []
+        for seg in overlapping:
+            if not touched_runs or touched_runs[-1] is not seg[3]:
+                touched_runs.append(seg[3])
+        if not all(_run_is_simple(r_el) for r_el in touched_runs):
+            continue
+        resolved.append((rep, touched_runs, parent))
+        # Keep seg_cursor at the last overlapping segment so a next replacement in the same run sees it
+        seg_cursor = max(seg_cursor, scan - 1)
+
+    if not resolved:
+        return 0
+
+    # Merge adjacent replacements that share a boundary <w:r> into contiguous run-groups
+    groups: list[tuple[list[Any], list[tuple[DocxSpanReplacement, Any]], Any]] = []
+    for rep, touched_runs, parent in resolved:
+        base_rpr = touched_runs[0].find(_W_RPR)
+        if groups and groups[-1][2] is parent and groups[-1][0][-1] is touched_runs[0]:
+            grp_runs, grp_reps, _grp_parent = groups[-1]
+            for r_el in touched_runs[1:]:
+                grp_runs.append(r_el)
+            grp_reps.append((rep, base_rpr))
+        else:
+            groups.append((list(touched_runs), [(rep, base_rpr)], parent))
+
+    applied = 0
+    for grp_runs, grp_reps, parent in groups:
+        first_r = grp_runs[0]
+        last_r = grp_runs[-1]
+        grp_start = run_spans[id(first_r)][0]
+        grp_end = run_spans[id(last_r)][1]
+        grp_text = full_text[grp_start:grp_end]
+
+        new_nodes: list[Any] = []
+        rel_cursor = 0
+        # Walk replacement slices left-to-right across grp_text; O(group_len)
+        run_cursor_idx = 0
+        for rep, base_rpr in grp_reps:
+            rep_rel_start = rep.start - grp_start
+            rep_rel_end = rep.end - grp_start
+            if rep_rel_start > rel_cursor:
+                # Preserve untouched text between previous replacement and this one using its owning run
+                slice_abs_start = grp_start + rel_cursor
+                while (
+                    run_cursor_idx + 1 < len(grp_runs)
+                    and run_spans[id(grp_runs[run_cursor_idx])][1] <= slice_abs_start
+                ):
+                    run_cursor_idx += 1
+                new_nodes.append(
+                    _clone_run_with_text(
+                        grp_runs[run_cursor_idx], grp_text[rel_cursor:rep_rel_start]
+                    )
+                )
+            for tr in rep.replacement_runs:
+                if not tr.text:
+                    continue
+                new_nodes.append(
+                    _make_styled_run_element(
+                        tr.text,
+                        base_rpr=base_rpr,
+                        italic=tr.italic,
+                        bold=tr.bold,
+                        superscript=tr.superscript,
+                        small_caps=tr.small_caps,
+                        parent_para=para_obj,
+                    )
+                )
+            rel_cursor = rep_rel_end
+            applied += 1
+
+        if rel_cursor < len(grp_text):
+            new_nodes.append(_clone_run_with_text(last_r, grp_text[rel_cursor:]))
+
+        # O(1) linked-list sibling insertions via addprevious + O(1) removals
+        for node in new_nodes:
+            first_r.addprevious(node)
+        for old_r in grp_runs:
+            parent.remove(old_r)
+
+    return applied
+
+
+def _drop_stale_styles_with_effects(document: Any) -> None:
+    """Drop python-docx's out-of-sync default stylesWithEffects.xml part before saving."""
+    part = getattr(document, "part", None)
+    rels = getattr(part, "rels", None)
+    if rels is None:
+        return
+    stale_rids = [
+        rid
+        for rid, rel in list(rels.items())
+        if getattr(rel, "reltype", None) == _STALE_STYLES_WITH_EFFECTS_REL
+    ]
+    for rid in stale_rids:
+        del rels[rid]
+
+
+def _extract_template_rpr(para_els: Sequence[Any]) -> Any | None:
+    """Find a representative non-italic ``<w:rPr>`` element from existing paragraphs."""
+    fallback: Any | None = None
+    for p_el in para_els:
+        for r_el in p_el.findall(_W_R):
+            rpr = r_el.find(_W_RPR)
+            if rpr is None:
+                continue
+            if fallback is None:
+                fallback = rpr
+            if not _bool_prop(rpr, _W_I):
+                return rpr
+    return fallback
+
+
+def _write_bytes_atomic(dest: Path, payload: bytes, *, overwrite: bool) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    reject_symlink_chain(dest)
+    fd, tmp_name = tempfile.mkstemp(prefix=".camp_cite_", suffix=".tmp", dir=str(dest.parent))
+    closed = False
+    try:
+        os.write(fd, payload)
+        os.close(fd)
+        closed = True
+        if overwrite:
+            os.replace(tmp_name, dest)
+        else:
+            try:
+                os.link(tmp_name, dest)
+            except FileExistsError as exc:
+                raise DocxRefusalError(
+                    "file-exists",
+                    f"Refused to overwrite existing file '{dest.name}'.",
+                    "Choose a new output filename or pass overwrite=True to replace it.",
+                ) from exc
+            finally:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+    except Exception:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def convert_docx_copy(
+    input_path: Path | str,
+    output_path: Path | str,
+    *,
+    body_replacements: Mapping[int, Sequence[DocxSpanReplacement]] = MappingProxyType({}),
+    table_replacements: Mapping[int, Sequence[DocxSpanReplacement]] = MappingProxyType({}),
+    converted_references: Sequence[DocxConvertedReference] = (),
+    target_layout: BibliographyLayout,
+    target_heading: str = "References",
+    flatten_fields: bool = False,
+    overwrite: bool = False,
+) -> Path:
+    """Surgically convert citations and References on a clean copy of ``input_path``.
+
+    Leaves the original file 100% byte-for-byte untouched, preserves document styles,
+    margins, fonts, headers/footers, tables, images, and any unstyled Appendix section
+    after References, and writes atomically via temp file + ``os.replace`` / ``os.link``.
+    """
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.opc.exceptions import PackageNotFoundError
+    from docx.shared import Inches, Pt
+    from docx.text.paragraph import Paragraph
+    from lxml import etree
+
+    src = Path(input_path)
+    dest = Path(output_path)
+    reject_symlink_chain(src)
+    reject_symlink_chain(dest)
+    if src.resolve() == dest.resolve():
+        raise DocxRefusalError(
+            "same-file-overwrite",
+            "Refused to overwrite the original Word file in place.",
+            "Choose a different output filename for the converted copy.",
+        )
+    if dest.exists() and not overwrite:
+        raise DocxRefusalError(
+            "file-exists",
+            f"Refused to overwrite existing file '{dest.name}'.",
+            "Choose a new output filename or pass overwrite=True to replace it.",
+        )
+
+    raw_bytes = _read_file_bytes_bounded(src)
+    members = _validate_and_read_zip_members(raw_bytes)
+    for xml_bytes in members.values():
+        _parse_xml_safe(xml_bytes)
+
+    style_names = _style_name_map(members.get("word/styles.xml"))
+    try:
+        doc = Document(io.BytesIO(raw_bytes))
+    except (
+        KeyError,
+        ValueError,
+        zipfile.BadZipFile,
+        PackageNotFoundError,
+        etree.LxmlError,
+        OSError,
+    ) as exc:
+        raise DocxRefusalError(
+            "corrupt-docx",
+            "This Word archive is damaged or contains unsupported package relationships and cannot be converted safely.",
+            "Open the file in Word and re-save a clean .docx copy, then try converting again.",
+        ) from exc
+    body_el = doc.element.body
+
+    align_map = {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+    }
+
+    p_idx = 0
+    table_para_idx = 0
+    tbl_cells_seen = 0
+    state = "body"  # "body" -> "references" -> "post_references"
+    ref_heading_el: Any | None = None
+    ref_para_els: list[Any] = []
+    first_post_ref_el: Any | None = None
+    body_p_els: list[Any] = []
+    dummy_tp: set[str] = set()
+    dummy_mm: list[DocxFieldMismatch] = []
+
+    for child in list(body_el):
+        if child.tag == _W_P:
+            current_p_idx = p_idx
+            p_idx += 1
+            para_snap, _tr, _tb, _nf = _extract_paragraph(
+                child,
+                index=current_p_idx,
+                style_names=style_names,
+                in_table=False,
+                location_prefix="Paragraph",
+                third_party_out=dummy_tp,
+                mismatches_out=dummy_mm,
+            )
+            visible = para_snap.text.strip()
+            if not visible:
+                continue
+
+            if state == "body":
+                if is_reference_heading_line(visible):
+                    ref_heading_el = child
+                    state = "references"
+                else:
+                    body_p_els.append(child)
+                    if flatten_fields:
+                        _flatten_third_party_fields_in_paragraph(child)
+                    reps = body_replacements.get(current_p_idx)
+                    if reps:
+                        _apply_span_replacements_to_paragraph(child, Paragraph(child, doc), reps)
+            elif state == "references":
+                if is_appendix_stop_line(visible, is_heading=para_snap.is_heading):
+                    first_post_ref_el = child
+                    state = "post_references"
+                else:
+                    ref_para_els.append(child)
+            else:
+                # Post-references (Appendix, etc.) — NEVER touch!
+                continue
+
+        elif child.tag == _W_TBL:
+            if state == "references" and first_post_ref_el is None:
+                first_post_ref_el = child
+                state = "post_references"
+            if state != "body":
+                # Post-references / Appendix tables — NEVER touch or flatten!
+                continue
+            for tr in child.findall(_W_TR):
+                for tc in tr.findall(_W_TC):
+                    if tbl_cells_seen >= MAX_TABLE_CELLS:
+                        break
+                    tbl_cells_seen += 1
+                    for p_el in tc.findall(_W_P):
+                        para_snap, _tr, _tb, _nf = _extract_paragraph(
+                            p_el,
+                            index=table_para_idx,
+                            style_names=style_names,
+                            in_table=True,
+                            location_prefix="Table cell",
+                            third_party_out=dummy_tp,
+                            mismatches_out=dummy_mm,
+                        )
+                        if not para_snap.text.strip():
+                            continue
+                        cur_t_idx = table_para_idx
+                        table_para_idx += 1
+                        if flatten_fields:
+                            _flatten_third_party_fields_in_paragraph(p_el)
+                        reps = table_replacements.get(cur_t_idx)
+                        if reps:
+                            _apply_span_replacements_to_paragraph(p_el, Paragraph(p_el, doc), reps)
+
+    # Update References section entries in target order while keeping Appendix untouched
+    if converted_references and (ref_heading_el is not None or ref_para_els):
+        template_rpr = _extract_template_rpr(ref_para_els)
+        if template_rpr is None:
+            template_rpr = _extract_template_rpr(body_p_els)
+
+        if ref_heading_el is not None:
+            heading_p = Paragraph(ref_heading_el, doc)
+            heading_p.alignment = align_map.get(
+                target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT
+            )
+            heading_p.paragraph_format.line_spacing = target_layout.line_spacing
+            if target_layout.page_break_before:
+                heading_p.paragraph_format.page_break_before = True
+            for run in heading_p.runs:
+                run.bold = target_layout.heading_bold
+        else:
+            # Create heading if references existed without a heading element
+            h_p = doc.add_paragraph()
+            h_p.alignment = align_map.get(target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
+            h_p.paragraph_format.line_spacing = target_layout.line_spacing
+            h_r = h_p.add_run(target_heading.strip() or "References")
+            h_r.bold = target_layout.heading_bold
+            ref_para_els[0].addprevious(h_p._p)
+            ref_heading_el = h_p._p
+
+        anchor_el: Any | None = ref_para_els[0] if ref_para_els else first_post_ref_el
+
+        for entry in converted_references:
+            new_p = doc.add_paragraph()
+            new_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            new_p.paragraph_format.line_spacing = target_layout.line_spacing
+            if target_layout.hanging_indent_inches > 0:
+                new_p.paragraph_format.left_indent = Inches(target_layout.hanging_indent_inches)
+                new_p.paragraph_format.first_line_indent = Inches(
+                    -target_layout.hanging_indent_inches
+                )
+            new_p.paragraph_format.space_after = Pt(max(0.0, target_layout.space_after_pt))
+            runs = entry.runs if entry.runs else (TextRun(entry.text),)
+            _append_styled_runs_to_paragraph(new_p, runs, base_rpr=template_rpr)
+
+            if anchor_el is not None:
+                anchor_el.addprevious(new_p._p)
+            else:
+                ref_heading_el.addnext(new_p._p)
+                ref_heading_el = new_p._p
+
+        for old_ref_el in ref_para_els:
+            parent = old_ref_el.getparent()
+            if parent is not None:
+                parent.remove(old_ref_el)
+
+    _drop_stale_styles_with_effects(doc)
+    buf = io.BytesIO()
+    try:
+        doc.save(buf)
+    except (
+        KeyError,
+        ValueError,
+        zipfile.BadZipFile,
+        PackageNotFoundError,
+        etree.LxmlError,
+        OSError,
+    ) as exc:
+        raise DocxRefusalError(
+            "corrupt-docx",
+            "This Word archive could not be re-saved cleanly after conversion.",
+            "Open the file in Word and re-save a clean .docx copy, then try converting again.",
+        ) from exc
+    _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
     return dest

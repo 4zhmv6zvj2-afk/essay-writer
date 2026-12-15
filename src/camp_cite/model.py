@@ -29,6 +29,7 @@ LocatorKind = Literal[
 StyleFamily = Literal["author_date", "numeric", "note"]
 TitleCasing = Literal["raw", "sentence", "title"]
 Verdict = Literal["ready", "needs_input", "refused"]
+ParseConfidence = Literal["high", "medium", "low"] | float
 
 
 class SourceType(StrEnum):
@@ -347,12 +348,16 @@ class ParseCandidate:
 
     raw_text: str
     kind: Literal["citation", "reference"]
-    confidence: float
+    confidence: ParseConfidence
     start: int = 0
     end: int = 0
     card: SourceCard | None = None
     cluster: CitationCluster | None = None
     warnings: tuple[str, ...] = ()
+    extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "extra", _freeze_mapping(self.extra))
 
 
 @dataclass(frozen=True)
@@ -400,13 +405,22 @@ class ConvertReport:
     target_style_id: str
     verdict: Verdict
     prose_words_changed: int = 0
-    citations_updated: int = 0
+    citations_converted: int = 0
+    citations_unchanged_for_review: int = 0
     references_converted: int = 0
+    references_unchanged_for_review: int = 0
+    fields_enriched_online: int = 0
+    citations_updated: int = 0
     items_left_unchanged: int = 0
     issues: tuple[CheckIssue, ...] = ()
     coverage: CheckCoverage = field(default_factory=CheckCoverage)
+    before_you_submit: tuple[str, ...] = ()
     checklist: tuple[str, ...] = ()
+    preview_examples: tuple[tuple[str, str], ...] = ()
+    converted_text: str = ""
+    output_docx: str = ""
     output_path: str = ""
+    used_online_lookup: bool = False
     summary: str = ""
 
 
