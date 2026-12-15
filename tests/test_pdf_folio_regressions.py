@@ -382,6 +382,13 @@ def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -
     )
     assert "citation-unprinted-page" in partial_blockers
 
+    # Wide Roman range (>50 span) still verifies interior pages instead of endpoints only
+    wide_roman_blockers = _run_citation_gates(
+        "Unprinted interior Roman folios must fail [@S1, pp. i-lii].",
+        ("i", "lii"),
+    )
+    assert "citation-unprinted-page" in wide_roman_blockers
+
     # Malformed markers -> citation-broken-marker
     for bad_marker in (
         "[@S1, p. abc]",

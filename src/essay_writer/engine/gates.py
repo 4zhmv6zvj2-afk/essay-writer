@@ -273,12 +273,7 @@ def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str
     if len(parts) == 2:
         start_roman = parse_roman_page(parts[0])
         end_roman = parse_roman_page(parts[1])
-        if (
-            start_roman is not None
-            and end_roman is not None
-            and start_roman <= end_roman
-            and (end_roman - start_roman) <= 50
-        ):
+        if start_roman is not None and end_roman is not None and start_roman <= end_roman:
             return [
                 tok
                 for n in range(start_roman, end_roman + 1)
