@@ -53,6 +53,7 @@ __all__ = [
     "structured_author_text",
 ]
 
+_CHAPTER_TYPES = frozenset({"chapter", "book-chapter", "incollection"})
 _PERIODICAL_TYPES = frozenset(
     {
         "article-journal",
@@ -496,11 +497,58 @@ def structured_author_text(
             continue
         if piece:
             parts.append(piece)
-    joined = join_authors(parts, style)
-    if has_et_al and joined:
+    if has_et_al and parts:
+        comma = str(style["author_comma"]) if style is not None else ", "
         label = str(style["et_al_label"]) if style is not None else "et al."
-        return f"{joined} {label}"
-    return joined
+        return f"{comma.join(parts)} {label}"
+    return join_authors(parts, style)
+
+
+def _standalone_editor_source(source: Mapping[str, Any]) -> dict[str, Any] | None:
+    """When a standalone work has editors and no authors, return an author-view mapping."""
+    if _structured_families(source) or clean_text(source.get("author")):
+        return None
+    if clean_text(source.get("container")):
+        return None
+    if clean_str(source.get("type")).casefold() in _CHAPTER_TYPES:
+        return None
+    raw_editors = source.get("editors")
+    if isinstance(raw_editors, (list, tuple)) and raw_editors:
+        return {**source, "authors": raw_editors}
+    raw_editor = clean_text(source.get("editor"))
+    if raw_editor:
+        return {**source, "author": raw_editor}
+    return None
+
+
+def standalone_editor_author_text(
+    source: Mapping[str, Any],
+    style: Mapping[str, Any] | None = None,
+) -> str:
+    """Format standalone edited-book editors as ``King, L. and Scott, M. (eds)`` or ``King, L. (ed.)``."""
+    ed_view = _standalone_editor_source(source)
+    if ed_view is None:
+        return ""
+    records = ed_view.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        text = structured_author_text(ed_view, style)
+        if not text:
+            return ""
+        head, existing_ed = split_trailing_editor_paren(text)
+        if existing_ed:
+            return text
+        label = "(eds)" if len(records) > 1 else "(ed.)"
+        return f"{head} {label}"
+    raw_ed = clean_text(ed_view.get("author")) or ""
+    if not raw_ed:
+        return ""
+    formatted = format_harvard_author(raw_ed, organisation=source.get("organisation") is True)
+    head, existing_ed = split_trailing_editor_paren(formatted)
+    if existing_ed:
+        return formatted
+    count = len(parse_authors(head)) or 1
+    label = "(eds)" if count > 1 else "(ed.)"
+    return f"{head} {label}"
 
 
 def _dotted_initial_token(token: str) -> bool:
@@ -706,6 +754,9 @@ def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
 
 def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     """In-text author label for one source."""
+    ed_view = _standalone_editor_source(source)
+    if ed_view is not None:
+        source = ed_view
     if is_anonymous_periodical(source):
         return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
@@ -738,6 +789,9 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 
 def sort_name(source: Mapping[str, Any]) -> str:
     """Lead author or title sort key for alphabetical ordering."""
+    ed_view = _standalone_editor_source(source)
+    if ed_view is not None:
+        source = ed_view
     if is_anonymous_periodical(source):
         return clean_text(source.get("container")) or ""
     structured = _structured_families(source)
@@ -806,6 +860,9 @@ def reference_sort_key(
 ) -> tuple[tuple[str, str, str], int, tuple[tuple[str, str, str], ...]]:
     """Structured A-Z sort key: folded diacritics, demoted particles, and full author-group order."""
     del style
+    ed_view = _standalone_editor_source(source)
+    if ed_view is not None:
+        source = ed_view
     if is_anonymous_periodical(source):
         container = clean_text(source.get("container")) or ""
         return ((fold_sort_text(container), "", ""), 1, ())
@@ -1084,6 +1141,9 @@ def _identity_author(source: Mapping[str, Any]) -> str:
 
 def author_identity_key(source: Mapping[str, Any]) -> str:
     """Identity key grouping works by the same author for year-letter disambiguation."""
+    ed_view = _standalone_editor_source(source)
+    if ed_view is not None:
+        source = ed_view
     if is_anonymous_periodical(source):
         return "periodical:" + (clean_text(source.get("container")) or "").casefold()
     organisation = _organisation_name(source)

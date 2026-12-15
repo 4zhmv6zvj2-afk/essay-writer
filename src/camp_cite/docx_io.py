@@ -62,6 +62,11 @@ _W_T: Final[str] = f"{{{_W_NS}}}t"
 _W_TAB: Final[str] = f"{{{_W_NS}}}tab"
 _W_BR: Final[str] = f"{{{_W_NS}}}br"
 _W_CR: Final[str] = f"{{{_W_NS}}}cr"
+_W_NO_BREAK_HYPHEN: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
+_W_LAST_RENDERED_PAGE_BREAK: Final[str] = f"{{{_W_NS}}}lastRenderedPageBreak"
+_W_SECT_PR: Final[str] = f"{{{_W_NS}}}sectPr"
+_W_DRAWING: Final[str] = f"{{{_W_NS}}}drawing"
+_W_PICT: Final[str] = f"{{{_W_NS}}}pict"
 _W_I: Final[str] = f"{{{_W_NS}}}i"
 _W_B: Final[str] = f"{{{_W_NS}}}b"
 _W_VERT_ALIGN: Final[str] = f"{{{_W_NS}}}vertAlign"
@@ -142,6 +147,10 @@ _APPENDIX_STOP_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _YEAR_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(?:1[6-9]|20)\d{2}(?!\d)")
+_REF_ENTRY_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)(?:,\s*+[^()]{1,40})?\s*+\)",
+    re.IGNORECASE,
+)
 _WORD_FIELD_ERROR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:error!\s++reference\s++source\s++not\s++found|invalid\s++source\s++specified)",
     re.IGNORECASE,
@@ -713,6 +722,20 @@ def _extract_paragraph(
                                 small_caps=small_caps,
                             )
                         )
+                elif ctag == _W_NO_BREAK_HYPHEN:
+                    if field_depth > 0 and not in_result:
+                        continue
+                    if field_depth > 0 and in_result:
+                        result_parts.append("-")
+                    runs.append(
+                        TextRun(
+                            text="-",
+                            italic=italic,
+                            bold=bold,
+                            superscript=superscript,
+                            small_caps=small_caps,
+                        )
+                    )
                 elif ctag in {_W_TAB, _W_BR, _W_CR}:
                     piece = "\t" if ctag == _W_TAB else "\n"
                     if field_depth > 0 and not in_result:
@@ -780,6 +803,93 @@ def _has_tracked_changes_in_xml(root: Any) -> bool:
 def _is_header_or_footer_member(filename: str) -> bool:
     folded = filename.casefold()
     return folded.startswith(("word/header", "word/footer")) and folded.endswith(".xml")
+
+
+def _split_runs_by_newline(runs: tuple[TextRun, ...]) -> list[tuple[TextRun, ...]]:
+    """Split a paragraph's styled runs on newline characters while preserving run styles."""
+    lines: list[list[TextRun]] = [[]]
+    for run in runs:
+        if "\n" not in run.text:
+            if run.text:
+                lines[-1].append(run)
+            continue
+        pieces = run.text.split("\n")
+        for idx, piece in enumerate(pieces):
+            if idx > 0:
+                lines.append([])
+            if piece:
+                lines[-1].append(
+                    TextRun(
+                        text=piece,
+                        italic=run.italic,
+                        bold=run.bold,
+                        superscript=run.superscript,
+                        small_caps=run.small_caps,
+                    )
+                )
+    return [_merge_runs(line_runs) for line_runs in lines]
+
+
+def _expand_multiline_reference_paragraph(
+    para: DocxParagraph,
+) -> tuple[list[DocxParagraph], str, int]:
+    """Split a References paragraph containing Shift+Enter ``<w:br/>`` separated entries.
+
+    Returns ``(expanded_ref_paragraphs, appendix_stop_label, appendix_lines_skipped)``.
+    Continuation lines without a reference date stay attached to the preceding entry.
+    """
+    if "\n" not in para.text:
+        return ([para], "", 0)
+
+    raw_line_runs = _split_runs_by_newline(para.runs)
+    non_empty: list[tuple[str, tuple[TextRun, ...]]] = []
+    for lr in raw_line_runs:
+        line_text = "".join(r.text for r in lr).strip()
+        if line_text:
+            non_empty.append((line_text, lr))
+
+    if len(non_empty) <= 1:
+        return ([para], "", 0)
+
+    dated_lines = sum(1 for line_text, _lr in non_empty if _REF_ENTRY_DATE_RE.search(line_text))
+    has_appendix_line = any(is_appendix_stop_line(line_text) for line_text, _lr in non_empty)
+    if dated_lines < 2 and not has_appendix_line:
+        return ([para], "", 0)
+
+    grouped: list[list[TextRun]] = []
+    appendix_label = ""
+    appendix_skipped = 0
+    for line_text, lr in non_empty:
+        if is_appendix_stop_line(line_text):
+            if not appendix_label:
+                appendix_label = line_text
+            appendix_skipped += 1
+            continue
+        if appendix_label:
+            appendix_skipped += 1
+            continue
+        if not grouped or _REF_ENTRY_DATE_RE.search(line_text):
+            grouped.append(list(lr))
+        else:
+            grouped[-1].append(TextRun(text=" "))
+            grouped[-1].extend(lr)
+
+    expanded: list[DocxParagraph] = []
+    for sub_runs in grouped:
+        merged = _merge_runs(sub_runs)
+        sub_text = "".join(r.text for r in merged).strip()
+        if sub_text:
+            expanded.append(
+                DocxParagraph(
+                    index=para.index,
+                    text=sub_text,
+                    runs=merged,
+                    style_name=para.style_name,
+                    in_table=para.in_table,
+                    is_heading=para.is_heading,
+                )
+            )
+    return (expanded, appendix_label, appendix_skipped)
 
 
 def read_docx(path: Path | str) -> DocxDocumentSnapshot:
@@ -858,7 +968,14 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
                     state = "post_references"
                     appendix_skipped += 1
                 else:
-                    ref_out.append(para)
+                    expanded_refs, br_app_label, br_app_skipped = (
+                        _expand_multiline_reference_paragraph(para)
+                    )
+                    ref_out.extend(expanded_refs)
+                    if br_app_label:
+                        appendix_stop_label = br_app_label
+                        appendix_skipped += br_app_skipped
+                        state = "post_references"
             else:
                 appendix_skipped += 1
         elif child.tag == _W_TBL:
@@ -1177,6 +1294,11 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
                         end = pos + len(cleaned)
                         segments.append((pos, end, cleaned, node, child))
                         pos = end
+                elif ctag == _W_NO_BREAK_HYPHEN:
+                    if not (field_depth > 0 and not in_result):
+                        end = pos + 1
+                        segments.append((pos, end, "-", node, child))
+                        pos = end
                 elif ctag in {_W_TAB, _W_BR, _W_CR}:
                     piece = "\t" if ctag == _W_TAB else "\n"
                     if not (field_depth > 0 and not in_result):
@@ -1294,24 +1416,34 @@ def _apply_span_replacements_to_paragraph(
     p_el: Any,
     para_obj: Any,
     replacements: Sequence[DocxSpanReplacement],
+    *,
+    skipped_out: list[DocxSpanReplacement] | None = None,
 ) -> int:
     """Apply verified non-overlapping span replacements surgically to ``p_el`` in O(N) time."""
     if not replacements:
         return 0
     segments = _collect_visible_run_segments(p_el)
     if not segments:
+        if skipped_out is not None:
+            skipped_out.extend(replacements)
         return 0
     full_text = "".join(seg[2] for seg in segments)
     n_text = len(full_text)
     n_segs = len(segments)
+
+    def _record_skip(rep: DocxSpanReplacement) -> None:
+        if skipped_out is not None:
+            skipped_out.append(rep)
 
     # Filter to valid, strictly non-overlapping replacements sorted ascending by start
     valid_reps: list[DocxSpanReplacement] = []
     last_end = 0
     for rep in sorted(replacements, key=lambda r: r.start):
         if rep.start < last_end or rep.start < 0 or rep.end > n_text or rep.start >= rep.end:
+            _record_skip(rep)
             continue
         if full_text[rep.start : rep.end] != rep.expected_text:
+            _record_skip(rep)
             continue
         valid_reps.append(rep)
         last_end = rep.end
@@ -1328,8 +1460,10 @@ def _apply_span_replacements_to_paragraph(
         else:
             run_spans[rid] = (prev[0], seg_end, prev[2] + seg_text, r_el)
 
+    _simple_run_tags = frozenset({_W_RPR, _W_T, _W_LAST_RENDERED_PAGE_BREAK, _W_NO_BREAK_HYPHEN})
+
     def _run_is_simple(r_el: Any) -> bool:
-        return all(getattr(child, "tag", None) in {_W_RPR, _W_T} for child in r_el)
+        return all(getattr(child, "tag", None) in _simple_run_tags for child in r_el)
 
     # Single advancing cursor over segments to resolve each replacement's touched runs in O(S + M)
     resolved: list[tuple[DocxSpanReplacement, list[Any], Any]] = []
@@ -1343,18 +1477,24 @@ def _apply_span_replacements_to_paragraph(
             overlapping.append(segments[scan])
             scan += 1
         if not overlapping:
+            _record_skip(rep)
             continue
         first_seg = overlapping[0]
         parent = first_seg[3].getparent()
         if parent is None or any(seg[3].getparent() is not parent for seg in overlapping):
+            _record_skip(rep)
             continue
-        if any(getattr(seg[4], "tag", None) != _W_T for seg in overlapping):
+        if any(
+            getattr(seg[4], "tag", None) not in {_W_T, _W_NO_BREAK_HYPHEN} for seg in overlapping
+        ):
+            _record_skip(rep)
             continue
         touched_runs: list[Any] = []
         for seg in overlapping:
             if not touched_runs or touched_runs[-1] is not seg[3]:
                 touched_runs.append(seg[3])
         if not all(_run_is_simple(r_el) for r_el in touched_runs):
+            _record_skip(rep)
             continue
         resolved.append((rep, touched_runs, parent))
         # Keep seg_cursor at the last overlapping segment so a next replacement in the same run sees it
@@ -1375,6 +1515,8 @@ def _apply_span_replacements_to_paragraph(
         else:
             groups.append((list(touched_runs), [(rep, base_rpr)], parent))
 
+    from docx.oxml import OxmlElement
+
     applied = 0
     for grp_runs, grp_reps, parent in groups:
         first_r = grp_runs[0]
@@ -1382,6 +1524,9 @@ def _apply_span_replacements_to_paragraph(
         grp_start = run_spans[id(first_r)][0]
         grp_end = run_spans[id(last_r)][1]
         grp_text = full_text[grp_start:grp_end]
+        had_page_break_hint = any(
+            r_el.find(_W_LAST_RENDERED_PAGE_BREAK) is not None for r_el in grp_runs
+        )
 
         new_nodes: list[Any] = []
         rel_cursor = 0
@@ -1422,6 +1567,11 @@ def _apply_span_replacements_to_paragraph(
 
         if rel_cursor < len(grp_text):
             new_nodes.append(_clone_run_with_text(last_r, grp_text[rel_cursor:]))
+
+        if had_page_break_hint and new_nodes:
+            first_new = new_nodes[0]
+            insert_pos = 1 if first_new.find(_W_RPR) is not None else 0
+            first_new.insert(insert_pos, OxmlElement("w:lastRenderedPageBreak"))
 
         # O(1) linked-list sibling insertions via addprevious + O(1) removals
         for node in new_nodes:
@@ -1501,6 +1651,17 @@ def _write_bytes_atomic(dest: Path, payload: bytes, *, overwrite: bool) -> None:
         raise
 
 
+def _is_removable_blank_spacer(p_el: Any) -> bool:
+    """True when a blank paragraph holds only whitespace/empty runs (no section break or drawing)."""
+    ppr = p_el.find(_W_PPR)
+    if ppr is not None and ppr.find(_W_SECT_PR) is not None:
+        return False
+    for el in p_el.iter():
+        if getattr(el, "tag", None) in {_W_SECT_PR, _W_DRAWING, _W_PICT}:
+            return False
+    return True
+
+
 def convert_docx_copy(
     input_path: Path | str,
     output_path: Path | str,
@@ -1512,6 +1673,7 @@ def convert_docx_copy(
     target_heading: str = "References",
     flatten_fields: bool = False,
     overwrite: bool = False,
+    skipped_out: list[tuple[str, DocxSpanReplacement]] | None = None,
 ) -> Path:
     """Surgically convert citations and References on a clean copy of ``input_path``.
 
@@ -1578,8 +1740,11 @@ def convert_docx_copy(
     state = "body"  # "body" -> "references" -> "post_references"
     ref_heading_el: Any | None = None
     ref_para_els: list[Any] = []
+    ref_blank_spacer_els: list[Any] = []
     first_post_ref_el: Any | None = None
     body_p_els: list[Any] = []
+    visited_body_indices: set[int] = set()
+    visited_table_indices: set[int] = set()
     dummy_tp: set[str] = set()
     dummy_mm: list[DocxFieldMismatch] = []
 
@@ -1598,6 +1763,8 @@ def convert_docx_copy(
             )
             visible = para_snap.text.strip()
             if not visible:
+                if state == "references" and _is_removable_blank_spacer(child):
+                    ref_blank_spacer_els.append(child)
                 continue
 
             if state == "body":
@@ -1606,11 +1773,21 @@ def convert_docx_copy(
                     state = "references"
                 else:
                     body_p_els.append(child)
+                    visited_body_indices.add(current_p_idx)
                     if flatten_fields:
                         _flatten_third_party_fields_in_paragraph(child)
                     reps = body_replacements.get(current_p_idx)
                     if reps:
-                        _apply_span_replacements_to_paragraph(child, Paragraph(child, doc), reps)
+                        para_skipped: list[DocxSpanReplacement] = []
+                        _apply_span_replacements_to_paragraph(
+                            child,
+                            Paragraph(child, doc),
+                            reps,
+                            skipped_out=para_skipped,
+                        )
+                        if skipped_out is not None and para_skipped:
+                            loc = f"Body paragraph {current_p_idx + 1}"
+                            skipped_out.extend((loc, r) for r in para_skipped)
             elif state == "references":
                 if is_appendix_stop_line(visible, is_heading=para_snap.is_heading):
                     first_post_ref_el = child
@@ -1647,11 +1824,31 @@ def convert_docx_copy(
                             continue
                         cur_t_idx = table_para_idx
                         table_para_idx += 1
+                        visited_table_indices.add(cur_t_idx)
                         if flatten_fields:
                             _flatten_third_party_fields_in_paragraph(p_el)
                         reps = table_replacements.get(cur_t_idx)
                         if reps:
-                            _apply_span_replacements_to_paragraph(p_el, Paragraph(p_el, doc), reps)
+                            tbl_skipped: list[DocxSpanReplacement] = []
+                            _apply_span_replacements_to_paragraph(
+                                p_el,
+                                Paragraph(p_el, doc),
+                                reps,
+                                skipped_out=tbl_skipped,
+                            )
+                            if skipped_out is not None and tbl_skipped:
+                                loc = f"Table cell {cur_t_idx + 1}"
+                                skipped_out.extend((loc, r) for r in tbl_skipped)
+
+    if skipped_out is not None:
+        for b_idx, reps in body_replacements.items():
+            if b_idx not in visited_body_indices:
+                loc = f"Body paragraph {b_idx + 1}"
+                skipped_out.extend((loc, r) for r in reps)
+        for t_idx, reps in table_replacements.items():
+            if t_idx not in visited_table_indices:
+                loc = f"Table cell {t_idx + 1}"
+                skipped_out.extend((loc, r) for r in reps)
 
     # Update References section entries in target order while keeping Appendix untouched
     if converted_references and (ref_heading_el is not None or ref_para_els):
@@ -1665,8 +1862,7 @@ def convert_docx_copy(
                 target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT
             )
             heading_p.paragraph_format.line_spacing = target_layout.line_spacing
-            if target_layout.page_break_before:
-                heading_p.paragraph_format.page_break_before = True
+            heading_p.paragraph_format.page_break_before = bool(target_layout.page_break_before)
             for run in heading_p.runs:
                 run.bold = target_layout.heading_bold
         else:
@@ -1674,6 +1870,7 @@ def convert_docx_copy(
             h_p = doc.add_paragraph()
             h_p.alignment = align_map.get(target_layout.heading_alignment, WD_ALIGN_PARAGRAPH.LEFT)
             h_p.paragraph_format.line_spacing = target_layout.line_spacing
+            h_p.paragraph_format.page_break_before = bool(target_layout.page_break_before)
             h_r = h_p.add_run(target_heading.strip() or "References")
             h_r.bold = target_layout.heading_bold
             ref_para_els[0].addprevious(h_p._p)
@@ -1700,7 +1897,7 @@ def convert_docx_copy(
                 ref_heading_el.addnext(new_p._p)
                 ref_heading_el = new_p._p
 
-        for old_ref_el in ref_para_els:
+        for old_ref_el in (*ref_para_els, *ref_blank_spacer_els):
             parent = old_ref_el.getparent()
             if parent is not None:
                 parent.remove(old_ref_el)

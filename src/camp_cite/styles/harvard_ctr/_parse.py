@@ -18,10 +18,12 @@ from camp_cite.model import (
     SourceCard,
     SourceType,
 )
+from camp_cite.names import KNOWN_ORGANISATIONS, is_organisation_name
 from camp_cite.styles._parse_common import (
     _DAY_MONTH_UK_RE,
     _MONTH_MAP,
     _REF_DATE_PAREN_RE,
+    PAGE_SPAN_PATTERN,
     extract_doi_or_url,
     has_placeholder_brackets,
     is_preprint_url_or_repo,
@@ -50,15 +52,12 @@ _AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _PREPRINT_TAG_RE: Final[re.Pattern[str]] = re.compile(r"\s*+\[\s*+Preprint\s*+\]", re.IGNORECASE)
-_SINGLE_QUOTED_TITLE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^['\u2018]([^'\u2018\u2019]{1,300}(?:['\u2019][a-z]{1,4}[^'\u2018\u2019]{0,120}){0,3})['\u2019]\s*+(?:([,.])\s*+|$)",
-)
 _CHAPTER_IN_RE: Final[re.Pattern[str]] = re.compile(
     r"^in\s++([^()]{2,140})\(\s*+eds?\.?\s*+\)\s++(.+)$",
     re.IGNORECASE,
 )
 _TRAILING_PAGES_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s++pp?\.\s*+([A-Za-z]?\d{1,5}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z]?\d{1,5})?)\s*+\.?$",
+    rf",?\s++pp?\.\s*+({PAGE_SPAN_PATTERN})\s*+\.?$",
     re.IGNORECASE,
 )
 _TRAILING_ARTICLE_RE: Final[re.Pattern[str]] = re.compile(
@@ -100,6 +99,32 @@ _PLACE_PUBLISHER_RE: Final[re.Pattern[str]] = re.compile(
 def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     """Parse UK Cite Them Right Harvard parenthetical and narrative in-text citations."""
     return parse_author_date_citations(text, style_id="harvard_ctr")
+
+
+def _extract_single_quoted_title(text: str) -> tuple[str, str] | None:
+    """Linear-time parser for Harvard single-quoted titles (allowing plural possessives like ``Teachers' ``)."""
+    if not text or text[0] not in {"'", "\u2018"}:
+        return None
+    n = len(text)
+    limit = min(n, 500)
+    for i in range(1, limit):
+        if text[i] not in {"'", "\u2019"}:
+            continue
+        j = i + 1
+        while j < n and text[j] == " ":
+            j += 1
+        if j == n:
+            title_val = text[1:i].strip()
+            return (title_val, "") if title_val else None
+        if text[j] in ",.":
+            title_val = text[1:i].strip()
+            if title_val:
+                return (title_val, text[j + 1 :].strip())
+        if text[i - 1] in "?!" and text[j].isupper():
+            title_val = text[1:i].strip()
+            if title_val:
+                return (title_val, text[j:].strip())
+    return None
 
 
 def _split_place_publisher(segment: str) -> tuple[str, str]:
@@ -160,6 +185,7 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
     # Parse author slot
     authors: tuple[Contributor, ...] = ()
     editors: tuple[Contributor, ...] = ()
+    is_ed = False
     has_et_al = False
     if author_slot:
         contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
@@ -186,10 +212,10 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
     translators: tuple[Contributor, ...] = ()
 
     # Case A: Single-quoted title -> article, chapter, news, or preprint in repo
-    q_m = _SINGLE_QUOTED_TITLE_RE.match(after_date)
-    if q_m is not None:
-        title = q_m.group(1).strip()
-        rest = after_date[q_m.end() :].strip(" .,")
+    quoted_title = _extract_single_quoted_title(after_date)
+    if quoted_title is not None:
+        title = quoted_title[0]
+        rest = quoted_title[1].strip(" .,")
 
         chap_m = _CHAPTER_IN_RE.match(rest) if rest else None
         if chap_m is not None:
@@ -320,8 +346,37 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
         sents = split_reference_sentences(after_date)
         if not sents:
             return make_unparsed_reference(raw_line)
-        title = sents[0].strip()
-        for seg in sents[1:]:
+
+        # Detect anonymous title-first standalone books, e.g.
+        # "Essays on ethics (2021). Cambridge: Cambridge University Press."
+        first_seg = sents[0].strip()
+        first_is_pub_meta = (
+            _EDITION_RE.fullmatch(first_seg) is not None
+            or _TRANSLATED_BY_RE.fullmatch(first_seg) is not None
+            or (len(sents) == 1 and bool(_split_place_publisher(first_seg)[0]))
+        )
+        is_anon_title_first = (
+            bool(author_slot)
+            and not is_ed
+            and not has_et_al
+            and "," not in author_slot
+            and author_slot.casefold() not in KNOWN_ORGANISATIONS
+            and (
+                not is_organisation_name(author_slot)
+                or author_slot.casefold().startswith(("the ", "a ", "an "))
+            )
+            and first_is_pub_meta
+        )
+        if is_anon_title_first:
+            authors = ()
+            editors = ()
+            title = author_slot
+            meta_sents = sents
+        else:
+            title = first_seg
+            meta_sents = sents[1:]
+
+        for seg in meta_sents:
             seg_clean = seg.strip()
             if not seg_clean:
                 continue
@@ -374,7 +429,9 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
             else:
                 source_type = SourceType.BOOK
 
-    if not title or (not authors and not editors and not container_title):
+    if not title or (
+        not authors and not editors and not container_title and not (publisher or publisher_place)
+    ):
         return make_unparsed_reference(raw_line)
 
     card = SourceCard(
