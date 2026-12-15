@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -130,3 +132,30 @@ def test_max_pins_exits_one_above_limit(tmp_path: Path) -> None:
     assert over_limit.returncode == 1
     assert "exceeds --max-pins 0" in over_limit.stderr
     assert "pins: 1 (" in over_limit.stdout
+
+
+def test_gate_and_ci_pin_ceiling_ratchet_match_checkout() -> None:
+    """run_gates.MAX_PINS and CI --max-pins stay ratcheted at <= 53 and pass on the checkout."""
+    spec = importlib.util.spec_from_file_location(
+        "_pin_audit_test_run_gates", ROOT / "tools" / "run_gates.py"
+    )
+    assert spec is not None and spec.loader is not None
+    run_gates = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = run_gates
+    spec.loader.exec_module(run_gates)
+
+    max_pins = run_gates.MAX_PINS
+    assert isinstance(max_pins, int)
+    assert max_pins <= 53
+
+    ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    matches = re.findall(r"tools/pin_audit\.py\s+--max-pins\s+(\d+)", ci_text)
+    assert len(matches) == 1
+    assert int(matches[0]) == max_pins
+
+    result = _run("--max-pins", str(max_pins))
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    summary = result.stdout.splitlines()[-1]
+    assert summary.startswith("pins: ")
+    assert int(summary.split()[1]) <= max_pins

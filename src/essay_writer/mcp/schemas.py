@@ -23,9 +23,10 @@ REVIEWER_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_review",)
 VNEXT_INSTRUCTIONS_PATH: Final[str] = "vnext/instructions.md"
 
 _REVIEWER_INSTRUCTIONS: Final[str] = (
-    "# Essay Reviewer — Independent Read-Only Seat\n\n"
-    "You are the physically isolated independent reviewer for Essay Writer. "
-    "You have read-only access to the essay record and one tool: `essay_review`.\n\n"
+    "# Essay Reviewer — Isolated Independent Seat\n\n"
+    "You are the isolated independent reviewer for Essay Writer. "
+    "You inspect the essay record read-only and write only sealed verdicts through one tool: "
+    "`essay_review`.\n\n"
     "1. Call `essay_review(action='inspect', essay_id=...)` to read the saved draft, "
     "assignment contract, opened evidence excerpts (`claim_audit_items`), rubric checklist "
     "(`rubric_audit_checklist`), voice profile, and automated gate report.\n"
@@ -50,7 +51,7 @@ def vnext_instructions() -> str:
 
 
 def vnext_reviewer_instructions() -> str:
-    """Return concise instructions for the physically isolated reviewer seat."""
+    """Return concise instructions for the isolated reviewer seat."""
     return _REVIEWER_INSTRUCTIONS
 
 
@@ -479,7 +480,7 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         name="essay_review",
         title="Essay Review (Isolated Reviewer)",
         description=(
-            "Physically isolated independent review tool. Inspect a saved draft read-only and "
+            "Isolated independent review tool. Inspect a saved draft read-only and "
             "record a cryptographically sealed review verdict."
         ),
         input_schema={

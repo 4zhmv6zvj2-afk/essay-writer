@@ -1,8 +1,9 @@
-"""Independent read-only reviewer engine for essay-writer vNext.
+"""Independent reviewer engine for essay-writer vNext.
 
-Inspection opens ``sequence.db`` strictly via ``SequenceStore.open_readonly``
-(SQLite ``?mode=ro`` + ``PRAGMA query_only = ON``), making manuscript mutation
-physically impossible during review. Verdicts are cryptographically sealed to
+Inspection opens ``sequence.db`` via ``SequenceStore.open_readonly``
+(SQLite ``?mode=ro`` + ``PRAGMA query_only = ON``), blocking manuscript
+mutation during inspection, while ``record_review_verdict`` writes only sealed
+verdicts and provenance events. Verdicts are cryptographically sealed to
 ``manuscript.ir_sha256`` and hard gate blockers can never be rubber-stamped.
 
 Zero MCP transport or server imports.
