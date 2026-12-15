@@ -43,233 +43,569 @@ _HORIZONTAL_SPACES_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]+$")
 # Acronym tokens: uppercase 2-6 letters with optional plural/possessive suffix, outside alphanumeric/marker runs.
 _HAS_TWO_UPPER_RE: Final[re.Pattern[str]] = re.compile(r"[A-Z]{2}")
 _ACRONYM_DEF_GATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*(?:(?:hereafter|or|also|abbreviated)\s+)?[A-Z]{2}|[A-Z]{2,6}s?\s*\(\s*[A-Za-z]"
+    r"[(:—–]| - |\b(?:hereafter|abbreviated|known\s+as|referred\s+to\s+as|shortened\s+to|"
+    r"short\s+for|stands\s+for|standing\s+for|termed|denoted|meaning)\b",
+    re.IGNORECASE,
 )
 _ACRONYM_USE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9@])([A-Z]{2,6})(?:'s|’s|s)?(?![A-Za-z0-9])"
 )
-# Pattern A: "Full Name (ACRONYM)" or "Full Name (hereafter ACRONYM)" or "Full Name (ACRONYM, ...)".
+# Pattern A: "Full Name (ACRONYM)" or "Full Name (hereafter/abbreviated as ACRONYM, ...)".
 # Disjoint character classes and bounded repetition keep matching strictly linear.
 _ACRONYM_DEF_AFTER_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z'’]{1,29}(?:[\s-]+[A-Za-z][A-Za-z'’]{0,29}){1,7}"
-    r"\s+\(\s*(?:(?:hereafter|or|also|abbreviated)\s+)?([A-Z]{2,6})s?(?:\s*[,;][^)\n]{0,80})?\s*\)"
+    r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z'’]{0,29}(?:[\s\-/&]+[A-Za-z0-9][A-Za-z0-9'’]{0,29}){1,11}"
+    r"\s+\(\s*(?:(?:hereafter(?:\s+referred\s+to\s+as)?|or|also(?:\s+known\s+as)?|known\s+as|abbreviated(?:\s+as)?|shortened\s+to|referred\s+to\s+as)\s+)?(?:the\s+)?['‘]?([A-Z]{2,6})['’]?s?(?:\s*[,;][^)\n]{0,80})?\s*\)"
 )
 # Pattern B: "ACRONYM (Full Name)".
 _ACRONYM_DEF_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*\(\s*([A-Za-z][A-Za-z'’]{1,29}(?:[\s-]+[A-Za-z][A-Za-z'’]{0,29}){1,7})\s*\)"
+    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*\(\s*(?:(?:short\s+for|standing\s+for|meaning)\s+)?([A-Za-z][A-Za-z'’]{0,29}(?:[\s\-/&]+[A-Za-z0-9][A-Za-z0-9'’]{0,29}){1,11})(?:\s*[,;][^)\n]{0,80})?\s*\)"
+)
+# Pattern C: "ACRONYM: Full Name" or "Full Name: ACRONYM" (verified against expansion letters).
+_ACRONYM_COLON_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*:\s*([A-Za-z][^\n.;!?()]{3,140})"
+)
+_ACRONYM_COLON_AFTER_RE: Final[re.Pattern[str]] = re.compile(
+    r"([A-Za-z][A-Za-z'’\s\-/&]{3,120})\s*:\s*['‘]?([A-Z]{2,6})['’]?s?(?=$|[\s.,;!?])"
+)
+# Pattern D: Dash/em-dash/en-dash appositives "Full Name — ACRONYM —" / "ACRONYM — Full Name".
+_ACRONYM_DASH_AFTER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9@])(?:—|–|(?<=\s)-)\s*['‘]?([A-Z]{2,6})['’]?s?(?![A-Za-z0-9])(?:\s*(?:—|–|-(?=\s|$)|[,.;:]))?"
+)
+_ACRONYM_DASH_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*(?:—|–|-(?=\s))\s*(?:(?i:the|a|an)\s+)?([A-Za-z][^\n.;!?()]{3,140})"
+)
+# Pattern E: Explicit verbal acronym cues vs. appositives verified by expansion letters.
+_ACRONYM_EXPLICIT_VERBAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)(?i:(?:hereafter(?:\s+referred\s+to\s+as)?|abbreviated(?:\s+as)?|shortened\s+to)\s+(?:the\s+)?)['‘]?([A-Z]{2,6})['’]?s?(?![A-Za-z0-9])"
+)
+_ACRONYM_APPOSITIVE_VERBAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)(?i:(?:(?:also\s+)?known\s+as|referred\s+to\s+as|termed|denoted)\s+(?:the\s+)?)['‘]?([A-Z]{2,6})['’]?s?(?![A-Za-z0-9])"
+)
+_ACRONYM_VERBAL_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?,?\s+(?i:(?:short\s+for|(?:which\s+)?stands\s+for|standing\s+for|meaning)\s+(?:the\s+)?)([A-Za-z][^\n.;!?()]{3,140})"
 )
 _NON_DEF_PARENS_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:see|cf|eg|ie|compare|adapted|cited|quoted|source)\b",
+    r"^(?:see|cf|eg|ie|compare|adapted|cited|quoted|source|for\s+example|for\s+instance|"
+    r"such\s+as|including|namely|as|discussed|noted|described|shown|used|founded|"
+    r"established|created|introduced|table|figure|fig|section|sec|chapter|part|page|pp)\b",
     re.IGNORECASE,
 )
 # Valid 2-6 character uppercase Roman numerals (e.g., II, III, IV, VI, VIII, XII, XIV, XX).
 _ROMAN_NUMERAL_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?=[IVXLCDM]{2,6}$)M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$"
 )
+_NUMBER_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"(?:\d|[£$€¥₹])\s*$")
+_NUMBER_AFTER_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:\d|[£$€¥₹])")
+_NUMERIC_AMOUNT_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"\d(?:[.,]\d+)?[kKmMbBtT]?\s*$")
+_YEAR_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|[\s(,;:])(?:1[6-9]\d{2}|20\d{2})\s+$")
+_EXPANSION_CONNECTORS: Final[frozenset[str]] = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "as",
+        "at",
+        "by",
+        "de",
+        "del",
+        "der",
+        "des",
+        "du",
+        "for",
+        "from",
+        "in",
+        "la",
+        "le",
+        "les",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "van",
+        "von",
+        "with",
+    }
+)
+# Codes valid as currency or measurement/data units when adjacent to a numeric quantity.
+_NUMERIC_UNIT_OR_CURRENCY_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "AED",
+        "ALL",
+        "ARS",
+        "AUD",
+        "BDT",
+        "BGN",
+        "BHD",
+        "BPM",
+        "BRL",
+        "CAD",
+        "CHF",
+        "CLP",
+        "CM",
+        "COP",
+        "CUP",
+        "CZK",
+        "DB",
+        "DKK",
+        "EGP",
+        "GB",
+        "GHZ",
+        "GW",
+        "GWH",
+        "HKD",
+        "HUF",
+        "HZ",
+        "IDR",
+        "ILS",
+        "INR",
+        "ISK",
+        "JOD",
+        "KB",
+        "KES",
+        "KG",
+        "KHZ",
+        "KM",
+        "KPH",
+        "KRW",
+        "KW",
+        "KWD",
+        "KWH",
+        "LKR",
+        "MB",
+        "MG",
+        "MHZ",
+        "ML",
+        "MM",
+        "MPH",
+        "MW",
+        "MWH",
+        "MXN",
+        "MYR",
+        "NGN",
+        "NOK",
+        "NZD",
+        "OMR",
+        "PB",
+        "PEN",
+        "PHP",
+        "PKR",
+        "PLN",
+        "PPB",
+        "PPM",
+        "PSI",
+        "QAR",
+        "RON",
+        "RPM",
+        "RUB",
+        "SAR",
+        "SEK",
+        "SGD",
+        "TB",
+        "THB",
+        "TOP",
+        "TRY",
+        "TWD",
+        "UAH",
+        "VND",
+        "ZAR",
+    }
+)
+
+
+def _build_ise_ize_pairs(
+    stems_with_isation: tuple[str, ...],
+    stems_verb_only: tuple[str, ...],
+) -> tuple[tuple[str, str], ...]:
+    pairs: list[tuple[str, str]] = []
+    for stem in stems_with_isation:
+        for uk_suf, us_suf in (
+            ("ise", "ize"),
+            ("ises", "izes"),
+            ("ised", "ized"),
+            ("ising", "izing"),
+            ("iser", "izer"),
+            ("isers", "izers"),
+            ("isable", "izable"),
+            ("isation", "ization"),
+            ("isations", "izations"),
+        ):
+            pairs.append((stem + uk_suf, stem + us_suf))
+    for stem in stems_verb_only:
+        for uk_suf, us_suf in (
+            ("ise", "ize"),
+            ("ises", "izes"),
+            ("ised", "ized"),
+            ("ising", "izing"),
+        ):
+            pairs.append((stem + uk_suf, stem + us_suf))
+    return tuple(pairs)
+
+
+def _build_double_l_pairs(
+    stems: tuple[str, ...],
+    agent_or_stems: tuple[str, ...] = (),
+) -> tuple[tuple[str, str], ...]:
+    pairs: list[tuple[str, str]] = []
+    for stem in stems:
+        for uk_suf, us_suf in (
+            ("led", "ed"),
+            ("ling", "ing"),
+            ("ler", "er"),
+            ("lers", "ers"),
+        ):
+            pairs.append((stem + uk_suf, stem + us_suf))
+    for stem in agent_or_stems:
+        pairs.append((stem + "lor", stem + "or"))
+        pairs.append((stem + "lors", stem + "ors"))
+    return tuple(pairs)
+
+
+_ISE_IZE_STEMS_WITH_ISATION: Final[tuple[str, ...]] = (
+    "author",
+    "bureaucrat",
+    "capital",
+    "categor",
+    "central",
+    "character",
+    "colon",
+    "commercial",
+    "conceptual",
+    "contextual",
+    "decentral",
+    "decolon",
+    "democrat",
+    "destabil",
+    "digit",
+    "digital",
+    "econom",
+    "equal",
+    "familiar",
+    "final",
+    "formal",
+    "general",
+    "global",
+    "harmon",
+    "hospital",
+    "human",
+    "ideal",
+    "immun",
+    "industrial",
+    "initial",
+    "institutional",
+    "internal",
+    "item",
+    "legal",
+    "legitim",
+    "local",
+    "marginal",
+    "material",
+    "maxim",
+    "mechan",
+    "memor",
+    "minim",
+    "mischaracter",
+    "mobil",
+    "modern",
+    "monet",
+    "monopol",
+    "national",
+    "neutral",
+    "normal",
+    "operational",
+    "optim",
+    "organ",
+    "penal",
+    "personal",
+    "polar",
+    "politic",
+    "popular",
+    "priorit",
+    "privat",
+    "rational",
+    "real",
+    "reorgan",
+    "revital",
+    "sanit",
+    "social",
+    "special",
+    "stabil",
+    "standard",
+    "subsid",
+    "summar",
+    "symbol",
+    "synchron",
+    "systemat",
+    "theor",
+    "underutil",
+    "urban",
+    "util",
+    "verbal",
+    "victim",
+    "visual",
+)
+
+_ISE_IZE_STEMS_VERB_ONLY: Final[tuple[str, ...]] = (
+    "apolog",
+    "critic",
+    "emphas",
+    "hypothes",
+    "incentiv",
+    "overemphas",
+    "public",
+    "recogn",
+    "regular",
+    "revolution",
+    "scrutin",
+    "sympath",
+    "synthes",
+)
+
+_DOUBLE_L_STEMS: Final[tuple[str, ...]] = (
+    "cancel",
+    "channel",
+    "dial",
+    "duel",
+    "enamel",
+    "equal",
+    "fuel",
+    "funnel",
+    "imperil",
+    "initial",
+    "jewel",
+    "label",
+    "level",
+    "marshal",
+    "marvel",
+    "model",
+    "panel",
+    "parcel",
+    "pedal",
+    "pencil",
+    "pummel",
+    "quarrel",
+    "revel",
+    "rival",
+    "shovel",
+    "signal",
+    "snorkel",
+    "spiral",
+    "total",
+    "towel",
+    "travel",
+    "tunnel",
+    "unravel",
+)
 
 # Curated unambiguous academic UK / US spelling pairs (excludes UK noun/verb homophones like
 # licence/license and shared plural nouns like analyses).
 _UK_US_PAIRS: Final[tuple[tuple[str, str], ...]] = (
-    # analyse / analyze (note: "analyses" is standard US plural of "analysis", so not UK-only)
+    *_build_ise_ize_pairs(_ISE_IZE_STEMS_WITH_ISATION, _ISE_IZE_STEMS_VERB_ONLY),
+    *_build_double_l_pairs(_DOUBLE_L_STEMS),
+    ("counselled", "counseled"),
+    ("counselling", "counseling"),
+    ("counsellor", "counselor"),
+    ("counsellors", "counselors"),
+    # -yse / -yze (note: "-yses" is standard US plural of "-ysis", so excluded from UK-only)
     ("analyse", "analyze"),
     ("analysed", "analyzed"),
     ("analysing", "analyzing"),
     ("analyser", "analyzer"),
     ("analysers", "analyzers"),
-    # organisation / organization
-    ("organisation", "organization"),
-    ("organisations", "organizations"),
+    ("paralyse", "paralyze"),
+    ("paralysed", "paralyzed"),
+    ("paralysing", "paralyzing"),
+    ("catalyse", "catalyze"),
+    ("catalysed", "catalyzed"),
+    ("catalysing", "catalyzing"),
+    ("hydrolyse", "hydrolyze"),
+    ("hydrolysed", "hydrolyzed"),
+    ("hydrolysing", "hydrolyzing"),
+    # -our / -or
     ("organisational", "organizational"),
-    ("organise", "organize"),
-    ("organises", "organizes"),
-    ("organised", "organized"),
-    ("organising", "organizing"),
-    ("organiser", "organizer"),
-    ("organisers", "organizers"),
-    # behaviour / behavior
+    ("recognisable", "recognizable"),
     ("behaviour", "behavior"),
     ("behaviours", "behaviors"),
     ("behavioural", "behavioral"),
-    # colour / color
+    ("behaviourally", "behaviorally"),
     ("colour", "color"),
     ("colours", "colors"),
     ("coloured", "colored"),
     ("colouring", "coloring"),
-    # favour / favor
     ("favour", "favor"),
     ("favours", "favors"),
     ("favoured", "favored"),
     ("favouring", "favoring"),
     ("favourable", "favorable"),
+    ("favourably", "favorably"),
     ("unfavourable", "unfavorable"),
-    # labour / labor
+    ("unfavourably", "unfavorably"),
+    ("favourite", "favorite"),
+    ("favourites", "favorites"),
     ("labour", "labor"),
     ("labours", "labors"),
     ("laboured", "labored"),
     ("labouring", "laboring"),
-    # centre / center
-    ("centre", "center"),
-    ("centres", "centers"),
-    ("centred", "centered"),
-    ("centring", "centering"),
-    # defence / defense
-    ("defence", "defense"),
-    ("defences", "defenses"),
-    # programme / program
-    ("programme", "program"),
-    ("programmes", "programs"),
-    # modelling / modeling
-    ("modelling", "modeling"),
-    ("modelled", "modeled"),
-    ("modeller", "modeler"),
-    ("modellers", "modelers"),
-    # labelling / labeling
-    ("labelling", "labeling"),
-    ("labelled", "labeled"),
-    # focussed / focused
-    ("focussed", "focused"),
-    ("focussing", "focusing"),
-    # recognise / recognize
-    ("recognise", "recognize"),
-    ("recognises", "recognizes"),
-    ("recognised", "recognized"),
-    ("recognising", "recognizing"),
-    ("recognisable", "recognizable"),
-    # emphasise / emphasize
-    ("emphasise", "emphasize"),
-    ("emphasises", "emphasizes"),
-    ("emphasised", "emphasized"),
-    ("emphasising", "emphasizing"),
-    # prioritise / prioritize
-    ("prioritise", "prioritize"),
-    ("prioritises", "prioritizes"),
-    ("prioritised", "prioritized"),
-    ("prioritising", "prioritizing"),
-    ("prioritisation", "prioritization"),
-    # criticise / criticize
-    ("criticise", "criticize"),
-    ("criticises", "criticizes"),
-    ("criticised", "criticized"),
-    ("criticising", "criticizing"),
-    # optimise / optimize
-    ("optimise", "optimize"),
-    ("optimises", "optimizes"),
-    ("optimised", "optimized"),
-    ("optimising", "optimizing"),
-    ("optimisation", "optimization"),
-    # summarise / summarize
-    ("summarise", "summarize"),
-    ("summarises", "summarizes"),
-    ("summarised", "summarized"),
-    ("summarising", "summarizing"),
-    # characterise / characterize
-    ("characterise", "characterize"),
-    ("characterises", "characterizes"),
-    ("characterised", "characterized"),
-    ("characterising", "characterizing"),
-    ("characterisation", "characterization"),
-    # utilise / utilize
-    ("utilise", "utilize"),
-    ("utilises", "utilizes"),
-    ("utilised", "utilized"),
-    ("utilising", "utilizing"),
-    ("utilisation", "utilization"),
-    # additional common academic pairs
-    ("realise", "realize"),
-    ("realises", "realizes"),
-    ("realised", "realized"),
-    ("realising", "realizing"),
-    ("categorise", "categorize"),
-    ("categorises", "categorizes"),
-    ("categorised", "categorized"),
-    ("categorising", "categorizing"),
-    ("standardise", "standardize"),
-    ("standardises", "standardizes"),
-    ("standardised", "standardized"),
-    ("standardising", "standardizing"),
-    ("standardisation", "standardization"),
-    ("minimise", "minimize"),
-    ("minimises", "minimizes"),
-    ("minimised", "minimized"),
-    ("minimising", "minimizing"),
-    ("maximise", "maximize"),
-    ("maximises", "maximizes"),
-    ("maximised", "maximized"),
-    ("maximising", "maximizing"),
-    ("generalise", "generalize"),
-    ("generalises", "generalizes"),
-    ("generalised", "generalized"),
-    ("generalising", "generalizing"),
-    ("generalisation", "generalization"),
-    ("conceptualise", "conceptualize"),
-    ("conceptualises", "conceptualizes"),
-    ("conceptualised", "conceptualized"),
-    ("conceptualising", "conceptualizing"),
-    ("operationalise", "operationalize"),
-    ("operationalised", "operationalized"),
-    ("operationalising", "operationalizing"),
-    ("specialise", "specialize"),
-    ("specialises", "specializes"),
-    ("specialised", "specialized"),
-    ("specialising", "specializing"),
-    ("specialisation", "specialization"),
-    ("modernise", "modernize"),
-    ("modernised", "modernized"),
-    ("modernisation", "modernization"),
     ("neighbour", "neighbor"),
     ("neighbours", "neighbors"),
+    ("neighbouring", "neighboring"),
     ("neighbourhood", "neighborhood"),
     ("neighbourhoods", "neighborhoods"),
     ("honour", "honor"),
     ("honours", "honors"),
     ("honoured", "honored"),
+    ("honouring", "honoring"),
+    ("honourable", "honorable"),
     ("rigour", "rigor"),
     ("vigour", "vigor"),
+    ("humour", "humor"),
+    ("rumour", "rumor"),
+    ("rumours", "rumors"),
+    ("flavour", "flavor"),
+    ("flavours", "flavors"),
+    ("harbour", "harbor"),
+    ("harbours", "harbors"),
+    ("odour", "odor"),
+    ("tumour", "tumor"),
+    ("tumours", "tumors"),
+    ("vapour", "vapor"),
+    ("endeavour", "endeavor"),
+    ("endeavours", "endeavors"),
+    ("endeavoured", "endeavored"),
+    ("endeavouring", "endeavoring"),
+    ("clamour", "clamor"),
+    ("savour", "savor"),
+    ("splendour", "splendor"),
+    ("valour", "valor"),
+    ("candour", "candor"),
+    ("demeanour", "demeanor"),
+    # -re / -er (excludes bare metre/meter because "meter" is UK for measuring device)
+    ("centre", "center"),
+    ("centres", "centers"),
+    ("centred", "centered"),
+    ("centring", "centering"),
     ("theatre", "theater"),
     ("theatres", "theaters"),
     ("fibre", "fiber"),
     ("fibres", "fibers"),
+    ("litre", "liter"),
+    ("litres", "liters"),
+    ("centimetre", "centimeter"),
+    ("centimetres", "centimeters"),
+    ("kilometre", "kilometer"),
+    ("kilometres", "kilometers"),
+    ("millimetre", "millimeter"),
+    ("millimetres", "millimeters"),
+    ("calibre", "caliber"),
+    ("spectre", "specter"),
+    ("sombre", "somber"),
+    ("meagre", "meager"),
+    ("lustre", "luster"),
+    ("manoeuvre", "maneuver"),
+    ("manoeuvres", "maneuvers"),
+    ("manoeuvred", "maneuvered"),
+    ("manoeuvring", "maneuvering"),
+    # -ce / -se nouns
+    ("defence", "defense"),
+    ("defences", "defenses"),
+    ("offence", "offense"),
+    ("offences", "offenses"),
+    ("pretence", "pretense"),
+    # -ogue / -og and programme
+    ("programme", "program"),
+    ("programmes", "programs"),
     ("catalogue", "catalog"),
     ("catalogues", "catalogs"),
+    ("catalogued", "cataloged"),
+    ("cataloguing", "cataloging"),
     ("dialogue", "dialog"),
     ("dialogues", "dialogs"),
-    ("travelling", "traveling"),
-    ("travelled", "traveled"),
-    ("traveller", "traveler"),
-    ("travellers", "travelers"),
-    ("cancelling", "canceling"),
-    ("cancelled", "canceled"),
-    ("counselling", "counseling"),
-    ("counselled", "counseled"),
-    ("counsellor", "counselor"),
+    ("monologue", "monolog"),
+    ("prologue", "prolog"),
+    ("epilogue", "epilog"),
+    # single-l / double-l base forms
     ("fulfil", "fulfill"),
     ("fulfils", "fulfills"),
     ("fulfilment", "fulfillment"),
     ("enrol", "enroll"),
     ("enrols", "enrolls"),
     ("enrolment", "enrollment"),
+    ("instil", "instill"),
+    ("instils", "instills"),
+    ("distil", "distill"),
+    ("distils", "distills"),
+    ("instalment", "installment"),
+    ("instalments", "installments"),
     ("skilful", "skillful"),
-    ("offence", "offense"),
-    ("offences", "offenses"),
+    ("wilful", "willful"),
+    ("woollen", "woolen"),
+    ("jewellery", "jewelry"),
+    ("marvellous", "marvelous"),
+    # ae / oe -> e and miscellaneous unambiguous pairs
     ("grey", "gray"),
+    ("greys", "grays"),
     ("ageing", "aging"),
+    ("cosy", "cozy"),
     ("paediatric", "pediatric"),
     ("paediatrics", "pediatrics"),
+    ("paediatrician", "pediatrician"),
     ("anaemia", "anemia"),
+    ("anaemic", "anemic"),
     ("anaesthesia", "anesthesia"),
+    ("anaesthetic", "anesthetic"),
+    ("anaesthetics", "anesthetics"),
     ("haemorrhage", "hemorrhage"),
+    ("haemoglobin", "hemoglobin"),
     ("oestrogen", "estrogen"),
-    ("manoeuvre", "maneuver"),
-    ("manoeuvres", "maneuvers"),
+    ("archaeology", "archeology"),
+    ("archaeological", "archeological"),
+    ("encyclopaedia", "encyclopedia"),
+    ("orthopaedic", "orthopedic"),
+    ("diarrhoea", "diarrhea"),
+    ("leukaemia", "leukemia"),
+    ("oedema", "edema"),
+    ("oesophagus", "esophagus"),
+    ("foetus", "fetus"),
     ("sceptic", "skeptic"),
+    ("sceptics", "skeptics"),
     ("sceptical", "skeptical"),
+    ("sceptically", "skeptically"),
     ("scepticism", "skepticism"),
     ("artefact", "artifact"),
     ("artefacts", "artifacts"),
+    ("aluminium", "aluminum"),
+    ("plough", "plow"),
+    ("ploughed", "plowed"),
+    ("ploughing", "plowing"),
+    ("mould", "mold"),
+    ("moulds", "molds"),
+    ("moulded", "molded"),
+    ("moulding", "molding"),
+    ("smoulder", "smolder"),
+    ("smouldered", "smoldered"),
+    ("smouldering", "smoldering"),
+    ("crystallise", "crystallize"),
+    ("crystallised", "crystallized"),
+    ("crystallising", "crystallizing"),
 )
 
-_UK_WORDS: Final[frozenset[str]] = frozenset(uk for uk, _ in _UK_US_PAIRS)
-_US_WORDS: Final[frozenset[str]] = frozenset(us for _, us in _UK_US_PAIRS) | frozenset({"analyzes"})
+# Unambiguously UK forms whose counterpart ("practice", "license", "focused") is valid in both UK and US.
+_UK_ONLY_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "practise",
+        "practised",
+        "practising",
+        "practises",
+        "licence",
+        "licences",
+        "focussed",
+        "focussing",
+    }
+)
+_UK_WORDS: Final[frozenset[str]] = frozenset(uk for uk, _ in _UK_US_PAIRS) | _UK_ONLY_WORDS
+_US_WORDS: Final[frozenset[str]] = frozenset(us for _, us in _UK_US_PAIRS) | frozenset(
+    {"analyzes", "paralyzes", "catalyzes", "hydrolyzes"}
+)
 _SPELLING_KIND: Final[dict[str, bool]] = {
     **{w: True for w in _UK_WORDS},
     **{w: False for w in _US_WORDS},
@@ -316,6 +652,9 @@ UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
         "MSC",
         "BSc",
         "BSC",
+        "MBA",
+        "MD",
+        "JD",
         "PDF",
         "URL",
         "DOI",
@@ -334,6 +673,10 @@ UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
         "PM",
         "AD",
         "BC",
+        "BCE",
+        "CE",
+        "UTC",
+        "GMT",
         "IQ",
         "EQ",
         "ID",
@@ -344,6 +687,31 @@ UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
         "Q2",
         "Q3",
         "Q4",
+        "FAQ",
+        "CV",
+        "AKA",
+        "VS",
+        "CPU",
+        "GPU",
+        "RAM",
+        "SSD",
+        "HDD",
+        "USB",
+        "GPS",
+        "SQL",
+        "XML",
+        "JSON",
+        "CSV",
+        "HTTP",
+        "HTTPS",
+        "VPN",
+        # Unconditional major ISO 4217 currency codes (ambiguous codes move to numeric-context set).
+        "USD",
+        "GBP",
+        "EUR",
+        "JPY",
+        "CNY",
+        "RMB",
     }
 )
 
@@ -605,18 +973,176 @@ def _audit_mixed_hyphenation(
     ]
 
 
+def _expansion_tokens(phrase: str) -> list[tuple[str, int, int]]:
+    """Return ``(alpha_lower, start, end)`` word tokens from an expansion phrase."""
+    tokens: list[tuple[str, int, int]] = []
+    for match in re.finditer(r"[A-Za-z][A-Za-z'’]*", phrase):
+        cleaned = match.group(0).replace("'", "").replace("’", "").lower()
+        if cleaned:
+            tokens.append((cleaned, match.start(), match.end()))
+    return tokens
+
+
+def _expansion_matches_acronym(words: Sequence[str], acronym: str) -> bool:
+    """Return True if ``words`` plausibly expands ``acronym`` in order."""
+    n_words = len(words)
+    target = acronym.lower()
+    n_target = len(target)
+    if n_words < 2 or n_words > 14 or n_target < 2:
+        return False
+
+    memo: dict[tuple[int, int, int, int], bool] = {}
+
+    def _dp(ai: int, wi: int, matched_words: int, skipped_content: int) -> bool:
+        if ai == n_target:
+            return matched_words >= 2 and wi == n_words
+        if wi == n_words:
+            return False
+        key = (ai, wi, matched_words, skipped_content)
+        cached = memo.get(key)
+        if cached is not None:
+            return cached
+
+        word = words[wi]
+        ok = False
+        if word[0] == target[ai]:
+            # Consume 1 char (word initial) or up to 3 chars if later letters appear inside word.
+            if _dp(ai + 1, wi + 1, matched_words + 1, skipped_content):
+                ok = True
+            elif ai + 1 < n_target:
+                pos1 = word.find(target[ai + 1], 1)
+                if pos1 > 0:
+                    if _dp(ai + 2, wi + 1, matched_words + 1, skipped_content):
+                        ok = True
+                    elif ai + 2 < n_target:
+                        pos2 = word.find(target[ai + 2], pos1 + 1)
+                        if pos2 > 0 and _dp(ai + 3, wi + 1, matched_words + 1, skipped_content):
+                            ok = True
+
+        if not ok:
+            if word in _EXPANSION_CONNECTORS:
+                ok = _dp(ai, wi + 1, matched_words, skipped_content)
+            elif matched_words > 0 and skipped_content < 1:
+                ok = _dp(ai, wi + 1, matched_words, skipped_content + 1)
+
+        memo[key] = ok
+        return ok
+
+    return _dp(0, 0, 0, 0)
+
+
+def _match_prefix_expansion(tail: str, acronym: str) -> int | None:
+    """Return character end offset of the shortest prefix of ``tail`` expanding ``acronym``."""
+    tokens = _expansion_tokens(tail[:140])
+    if len(tokens) < 2:
+        return None
+    words = [tok[0] for tok in tokens]
+    limit = min(len(words), len(acronym) + 6, 14)
+    for end_idx in range(2, limit + 1):
+        if _expansion_matches_acronym(words[:end_idx], acronym):
+            return tokens[end_idx - 1][2]
+    return None
+
+
+def _match_suffix_expansion(head: str, acronym: str) -> int | None:
+    """Return character start offset in ``head`` of a suffix expanding ``acronym``."""
+    # Restrict search to the current clause after sentence/clause delimiters.
+    clause_start = 0
+    for sep in (".", ";", "!", "?", "(", ")", "\n", ":"):
+        pos = head.rfind(sep)
+        if pos >= clause_start:
+            clause_start = pos + 1
+    segment = head[clause_start:]
+    tokens = _expansion_tokens(segment)
+    if len(tokens) < 2:
+        return None
+    start_floor = max(0, len(tokens) - 14)
+    words = [tok[0] for tok in tokens]
+    for start_idx in range(len(tokens) - 2, start_floor - 1, -1):
+        if _expansion_matches_acronym(words[start_idx:], acronym):
+            return clause_start + tokens[start_idx][1]
+    return None
+
+
+def _has_preceding_noun_phrase(head: str) -> bool:
+    """Return True if the clause immediately preceding a verbal definition cue has >=2 words."""
+    clause_start = 0
+    for sep in (".", ";", "!", "?", "(", ")", "\n"):
+        pos = head.rfind(sep)
+        if pos >= clause_start:
+            clause_start = pos + 1
+    tokens = _expansion_tokens(head[clause_start:])
+    return len(tokens) >= 2
+
+
+def _is_numeric_unit_or_currency(text: str, start: int, end: int, acro: str) -> bool:
+    """Return True if ``acro`` is a currency/SI/data code adjacent to a numeric quantity."""
+    if acro not in _NUMERIC_UNIT_OR_CURRENCY_CODES:
+        return False
+    before = text[max(0, start - 20) : start]
+    after = text[end : min(len(text), end + 16)]
+    if _NUMBER_AFTER_RE.search(after):
+        return True
+    if _YEAR_BEFORE_RE.search(before):
+        return False
+    return bool(_NUMERIC_AMOUNT_BEFORE_RE.search(before) or _NUMBER_BEFORE_RE.search(before))
+
+
 def _extract_acronym_definitions(text: str) -> list[tuple[int, int, str]]:
     """Return ordered (start, end, acronym) spans where an acronym is defined in ``text``."""
-    if "(" not in text or _ACRONYM_DEF_GATE_RE.search(text) is None:
+    if _ACRONYM_DEF_GATE_RE.search(text) is None:
         return []
     defs: list[tuple[int, int, str]] = []
-    for match in _ACRONYM_DEF_AFTER_RE.finditer(text):
-        defs.append((match.start(), match.end(), match.group(1)))
-    for match in _ACRONYM_DEF_BEFORE_RE.finditer(text):
-        expansion = match.group(2).strip()
-        if _NON_DEF_PARENS_PREFIX_RE.match(expansion):
-            continue
-        defs.append((match.start(), match.end(), match.group(1)))
+
+    if "(" in text:
+        for match in _ACRONYM_DEF_AFTER_RE.finditer(text):
+            defs.append((match.start(), match.end(), match.group(1)))
+        for match in _ACRONYM_DEF_BEFORE_RE.finditer(text):
+            expansion = match.group(2).strip()
+            if _NON_DEF_PARENS_PREFIX_RE.match(expansion):
+                continue
+            defs.append((match.start(), match.end(), match.group(1)))
+
+    if ":" in text:
+        for match in _ACRONYM_COLON_BEFORE_RE.finditer(text):
+            acro = match.group(1)
+            rel_end = _match_prefix_expansion(match.group(2), acro)
+            if rel_end is not None:
+                defs.append((match.start(), match.start(2) + rel_end, acro))
+        for match in _ACRONYM_COLON_AFTER_RE.finditer(text):
+            acro = match.group(2)
+            abs_start = _match_suffix_expansion(text[: match.end(1)], acro)
+            if abs_start is not None:
+                defs.append((abs_start, match.end(), acro))
+
+    if "—" in text or "–" in text or " - " in text:
+        for match in _ACRONYM_DASH_AFTER_RE.finditer(text):
+            acro = match.group(1)
+            abs_start = _match_suffix_expansion(text[: match.start()], acro)
+            if abs_start is not None:
+                defs.append((abs_start, match.end(), acro))
+        for match in _ACRONYM_DASH_BEFORE_RE.finditer(text):
+            acro = match.group(1)
+            rel_end = _match_prefix_expansion(match.group(2), acro)
+            if rel_end is not None:
+                defs.append((match.start(), match.start(2) + rel_end, acro))
+
+    for match in _ACRONYM_EXPLICIT_VERBAL_RE.finditer(text):
+        if _has_preceding_noun_phrase(text[: match.start()]):
+            defs.append((match.start(), match.end(), match.group(1)))
+
+    for match in _ACRONYM_APPOSITIVE_VERBAL_RE.finditer(text):
+        acro = match.group(1)
+        abs_start = _match_suffix_expansion(text[: match.start()], acro)
+        if abs_start is not None:
+            defs.append((abs_start, match.end(), acro))
+
+    for match in _ACRONYM_VERBAL_BEFORE_RE.finditer(text):
+        acro = match.group(1)
+        rel_end = _match_prefix_expansion(match.group(2), acro)
+        if rel_end is not None:
+            defs.append((match.start(), match.start(2) + rel_end, acro))
+
     defs.sort(key=lambda item: (item[0], item[1]))
     return defs
 
@@ -662,7 +1188,7 @@ def _audit_undefined_acronyms(
         for sentence_id, cleaned in sec_units:
             if _HAS_TWO_UPPER_RE.search(cleaned) is None:
                 continue
-            defs = _extract_acronym_definitions(cleaned) if "(" in cleaned else []
+            defs = _extract_acronym_definitions(cleaned)
             uses = [
                 (match.start(), match.end(), match.group(1))
                 for match in _ACRONYM_USE_RE.finditer(cleaned)
@@ -683,13 +1209,17 @@ def _audit_undefined_acronyms(
                 if kind == 0:
                     defined.add(acro)
                     continue
-                # Skip uses that sit inside a definition span (e.g. "(CBT)" or "CBT (...)").
-                if defs and any(d_start <= start and end <= d_end for d_start, d_end, _ in defs):
+                # Skip uses that sit inside their own definition span (e.g. "(CBT)" or "CBT (...)").
+                if defs and any(
+                    d_start <= start and end <= d_end and d_acro == acro
+                    for d_start, d_end, d_acro in defs
+                ):
                     continue
                 if (
                     acro in UNIVERSAL_ACRONYM_WHITELIST
                     or acro in defined
                     or _ROMAN_NUMERAL_RE.match(acro)
+                    or _is_numeric_unit_or_currency(cleaned, start, end, acro)
                 ):
                     continue
                 if acro not in undefined_locs:

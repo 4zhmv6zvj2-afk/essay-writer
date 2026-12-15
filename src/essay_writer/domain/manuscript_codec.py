@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
@@ -32,28 +33,43 @@ _SECONDARY_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:(?:1[6-9]|20)\d{2}[a-z]?|no\s+date|n\.d\.)\Z", re.IGNORECASE
 )
 _SECONDARY_NAME_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A(?:(?:al|el)-)?[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*"
+    r"\A(?:(?:al|el)-|[dl]['\u2019])?[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u024F\u1E00-\u1EFF][^\W\d_]*"
     r"(?:[-'\u2010\u2011\u2019][^\W\d_]+)*\.?\Z",
     re.UNICODE,
 )
 _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
-    "van von de del della da di du la le wa bin".split()
+    "van von de del della da di du dos das la le wa bin".split()
 )
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
-    "and & of for the in on to at by with de del della da di du la le les des van von der den wa bin".split()
+    "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
 _NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
-_ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:\[\.\.\.\]|\.\.\.|…)\s*")
-_MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
+_ELLIPSIS_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?:\[\s*(?:\.\.\.|…|\.\s+\.\s+\.)\s*\]|\.\.\.|…|(?<!\w)\.\s+\.\s+\.(?!\w))\s*"
+)
+MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+")
+LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<=[^\W\d_])[-\u2010\u2011\u00ad][ \t]*+\r?\n[ \t]*+(?=[^\W\d_])"
+)
+_LETTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])")
+_EDITORIAL_CAP_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\W\d_])\]")
+_SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
+ZERO_WIDTH_TRANS: Final[dict[int, int | None]] = str.maketrans(
+    "", "", "\u200b\u200c\u200d\u2060\ufeff"
+)
 _SENTENCE_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"[\[\].?!]")
 _TRAILING_PUNCT_SPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+([.?!,;:])")
 _PAREN_OR_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
-_QUOTE_NORM_TRANS: Final[dict[int, int]] = str.maketrans(
-    "\u201c\u201d\u2018\u2019\u00a0", "\"\"'' "
+_QUOTE_NORM_TRANS: Final[dict[int, int | None]] = str.maketrans(
+    "\u201c\u201d\u201e\u201f\u2018\u2019\u201a\u201b"
+    "\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+    "\u2010\u2011\u2012\u2013\u2014\u2015\u2212",
+    "\"\"\"\"''''               -------",
+    "\u00ad",
 )
 _MAX_ELLIPSIS_GAP_CHARS: Final[int] = 400
 _MAX_ELLIPSIS_SPAN_CHARS: Final[int] = 1200
@@ -63,8 +79,17 @@ _MIN_ELLIPSIS_SEG_CHARS: Final[int] = 6
 
 
 def normalize_quote_text(text: str) -> str:
-    """Normalize whitespace and straight/curly quotes for deterministic quote verification."""
-    return " ".join(text.translate(_QUOTE_NORM_TRANS).split()).strip().casefold()
+    """Normalize PDF line-break hyphens, dashes, brackets, whitespace, and quotes."""
+    cleaned = unicodedata.normalize("NFC", text).translate(ZERO_WIDTH_TRANS)
+    if "\n" in cleaned or "\r" in cleaned:
+        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
+    if "\u2014" in cleaned or "\u2015" in cleaned:
+        cleaned = cleaned.replace("\u2014", " - ").replace("\u2015", " - ")
+    cleaned = cleaned.translate(_QUOTE_NORM_TRANS).replace("\u2026", "...")
+    if "[" in cleaned:
+        cleaned = _EDITORIAL_CAP_BRACKET_RE.sub(r"\1", cleaned)
+        cleaned = _SIC_BRACKET_RE.sub("", cleaned)
+    return " ".join(cleaned.split()).strip().casefold()
 
 
 def _is_word_boundary_match(haystack: str, pos: int, length: int) -> bool:
@@ -91,13 +116,15 @@ def _find_boundary(haystack: str, needle: str, start: int, end: int | None = Non
     return -1
 
 
-def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
+def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
     if not norm_source or not norm_quote:
         return False
     if norm_quote in norm_source:
         return True
+    if _ELLIPSIS_SPLIT_RE.search(norm_quote) is None:
+        return False
     segments = [seg.strip() for seg in _ELLIPSIS_SPLIT_RE.split(norm_quote) if seg.strip()]
-    if len(segments) <= 1:
+    if not segments:
         return False
     for seg in segments:
         if (
@@ -105,6 +132,8 @@ def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
             or len(_WORD_RE.findall(seg)) < _MIN_ELLIPSIS_SEG_WORDS
         ):
             return False
+    if len(segments) == 1:
+        return _find_boundary(norm_source, segments[0], 0) >= 0
     first = segments[0]
     search_start = 0
     for _ in range(_MAX_ELLIPSIS_STARTS):
@@ -124,6 +153,34 @@ def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
         if matched_all:
             return True
         search_start = first_pos + 1
+    return False
+
+
+def _match_quote_or_trimmed(norm_quote: str, norm_source: str) -> bool:
+    if _match_normalized_segments(norm_quote, norm_source):
+        return True
+    trimmed_quote = norm_quote.rstrip(" .,:;?!").strip()
+    if trimmed_quote and trimmed_quote != norm_quote and len(trimmed_quote) >= 4:
+        if _ELLIPSIS_SPLIT_RE.search(trimmed_quote) is not None:
+            return _match_normalized_segments(trimmed_quote, norm_source)
+        return _find_boundary(norm_source, trimmed_quote, 0) >= 0
+    return False
+
+
+def _quote_matches_normalized(norm_quote: str, norm_source: str) -> bool:
+    if _match_quote_or_trimmed(norm_quote, norm_source):
+        return True
+    if ("-" in norm_quote or "-" in norm_source) and (
+        _LETTER_HYPHEN_RE.search(norm_quote) is not None
+        or _LETTER_HYPHEN_RE.search(norm_source) is not None
+    ):
+        collapsed_src = _LETTER_HYPHEN_RE.sub("", norm_source)
+        collapsed_quote = _LETTER_HYPHEN_RE.sub("", norm_quote)
+        if _match_quote_or_trimmed(collapsed_quote, collapsed_src):
+            return True
+        spaced_src = " ".join(_LETTER_HYPHEN_RE.sub(" - ", norm_source).split())
+        spaced_quote = " ".join(_LETTER_HYPHEN_RE.sub(" - ", norm_quote).split())
+        return _match_quote_or_trimmed(spaced_quote, spaced_src)
     return False
 
 
@@ -149,7 +206,7 @@ def quote_appears_in_text(quote: str, source_text: str) -> bool:
         return False
     if _quote_matches_normalized(norm_quote, normalize_quote_text(source_text)):
         return True
-    stripped_margin = _MARGIN_LINE_NUM_RE.sub("", source_text)
+    stripped_margin = MARGIN_LINE_NUM_RE.sub("", source_text)
     if stripped_margin != source_text:
         return _quote_matches_normalized(norm_quote, normalize_quote_text(stripped_margin))
     return False

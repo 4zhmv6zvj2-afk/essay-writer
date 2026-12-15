@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import unicodedata
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -45,7 +46,13 @@ from essay_writer.domain.ir import (
     StudentSeedNote,
 )
 from essay_writer.domain.manuscript_codec import parse_section_markdown
-from essay_writer.research.sources import is_organisation_name, surname
+from essay_writer.research.sources import (
+    ET_AL_TAIL,
+    is_organisation_name,
+    is_surname_particle,
+    split_natural_person,
+    surname,
+)
 from essay_writer.word.docx_primitives import (
     COVER_WORD_COUNT_RE,
     MAX_DOCX_MEMBER_BYTES,
@@ -83,31 +90,242 @@ _OPENING_BODY_HEADINGS: Final[frozenset[str]] = frozenset(
 _LEADING_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}[.)]?\s+)?"
 )
-_HYPHEN_TRANS: Final[dict[int, str]] = str.maketrans(
-    {"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-"}
+_HYPHEN_TRANS: Final[dict[int, str | None]] = str.maketrans(
+    {
+        "\u00a0": " ",
+        "\u00ad": None,
+        "\u200b": None,
+        "\u200c": None,
+        "\u200d": None,
+        "\ufeff": None,
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+    }
+)
+_TRANSLIT_TRANS: Final[dict[int, str]] = str.maketrans(
+    {
+        "ß": "ss",
+        "ø": "o",
+        "Ø": "O",
+        "ł": "l",
+        "Ł": "L",
+        "đ": "d",
+        "Đ": "D",
+        "æ": "ae",
+        "Æ": "AE",
+        "œ": "oe",
+        "Œ": "OE",
+        "þ": "th",
+        "Þ": "TH",
+        "ð": "d",
+        "Ð": "D",
+    }
 )
 _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:pp?\.?\s*)", re.IGNORECASE)
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
-_PAREN_SPAN_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()\n]{2,400})\)")
+_YEAR_CORE_PAT: Final[str] = r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.|no\s+date"
+_PAGE_TAIL_PAT: Final[str] = (
+    r"(?:(?:,\s*(?P<page_label>pp?\.?)\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))"
+)
 _CITE_ITEM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:,\s*|\s+)"
-    r"(?P<year>(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.|no\s+date)"
-    r"(?:,\s*(?P<page_label>pp?\.?)\s*(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?"
-    r"\s*$",
+    rf"(?:,\s*|\s+)(?P<year>{_YEAR_CORE_PAT}){_PAGE_TAIL_PAT}?\s*$",
     re.IGNORECASE,
 )
-_NARRATIVE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*(?P<year>(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.|no\s+date)"
-    r"(?:,\s*(?P<page_label>pp?\.?)\s*(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?\s*\)",
+_TAIL_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?:,\s*|\s+and\s+|\s*&\s*|\s+)"
+    rf"(?P<year>{_YEAR_CORE_PAT})"
+    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?"
+    rf"\s*$",
     re.IGNORECASE,
+)
+_BARE_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"^(?P<year>{_YEAR_CORE_PAT})"
+    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?\s*$",
+    re.IGNORECASE,
+)
+_NARRATIVE_SECONDARY_INNER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"^(?P<primary_year>{_YEAR_CORE_PAT})\s*[,;]\s*(?:as\s+)?(?:cited|quoted)\s+in\s+(?P<sec_tail>.+)$",
+    re.IGNORECASE,
+)
+_SINGLE_CITE_PREFIX: Final[str] = (
+    r"(?:see(?:\s+also|\s+especially|\s+notably)?|but\s+see|compare|cf\.?|e\.g\.?|i\.e\.?|"
+    r"for\s+example|for\s+instance|such\s+as|including|notably|especially|citing|"
+    r"quoted\s+in|cited\s+in|adapted\s+from|based\s+on|following|"
+    r"as\s+(?:noted|argued|discussed|shown|reported)\s+in|as\s+in)"
 )
 _CITE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<prefix>(?:see|e\.g\.|cf\.|citing|quoted\s+in|cited\s+in),?\s+)",
+    rf"^(?P<prefix>(?:{_SINGLE_CITE_PREFIX}(?:,\s*|\s+))+)",
     re.IGNORECASE,
 )
-_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(r"\s+et\.?\s+al\.?$", re.IGNORECASE)
+_ET_AL_NORM_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)\b(?:et\.?\s+al\.?|and\s+others)\b\.?", re.IGNORECASE
+)
+_TRAILING_ED_QUAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?>(?:\s*\(\s*(?:eds?|comp|trans)\.?\s*\)|\s*,?\s*\b(?:eds?|comp|trans)\.?\s*)+)$",
+    re.IGNORECASE,
+)
+_TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*\(([A-Z][A-Z0-9&.\-]{1,15})\)\s*$"
+)
+_DOTTED_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:[A-Z]\.){2,}")
+_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)\s*$")
+_INLINE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)(?=\s*(?:&|\band\b)|$)"
+)
+_BARE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
 _AND_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:&|\band\b)\s*", re.IGNORECASE)
 _OXFORD_COMMA_AND_RE: Final[re.Pattern[str]] = re.compile(r",\s+and\s+")
+_ORG_CONNECTORS: Final[frozenset[str]] = frozenset(
+    {
+        "of",
+        "the",
+        "for",
+        "and",
+        "&",
+        "in",
+        "on",
+        "to",
+        "at",
+        "by",
+        "with",
+        "de",
+        "del",
+        "la",
+        "le",
+        "les",
+        "des",
+        "du",
+    }
+)
+_INSTITUTION_CONNECTORS: Final[frozenset[str]] = frozenset(
+    {"of", "the", "for", "and", "&", "in", "on", "to", "at", "by", "with"}
+)
+_OUTSIDE_CITED_IN_RE: Final[re.Pattern[str]] = re.compile(
+    rf"\(\s*(?P<primary_year>{_YEAR_CORE_PAT})\s*\)\s*,?\s*(?:as\s+)?(?:cited|quoted)\s+in\s+"
+    rf"(?P<sec_author>[^()\n]{{2,140}}?)\s*\(\s*(?P<sec_year>{_YEAR_CORE_PAT})"
+    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<sec_page>\d+(?:\s*[-–—]\s*\d+)?))?\s*\)",
+    re.IGNORECASE,
+)
+_ORG_SPELLING_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("organisation", "organization"),
+    ("centre", "center"),
+    ("programme", "program"),
+    ("labour", "labor"),
+    ("defence", "defense"),
+    ("co-operation", "cooperation"),
+)
+_NON_CLAUSE_BREAK_ABBRS: Final[frozenset[str]] = frozenset(
+    {
+        "dr",
+        "prof",
+        "mr",
+        "mrs",
+        "ms",
+        "rev",
+        "st",
+        "jr",
+        "sr",
+        "ed",
+        "eds",
+        "al",
+        "eg",
+        "ie",
+        "cf",
+        "vs",
+        "co",
+        "corp",
+        "inc",
+        "ltd",
+        "llc",
+        "llp",
+        "plc",
+        "gmbh",
+        "dept",
+        "univ",
+        "assoc",
+        "inst",
+    }
+)
+_NARRATIVE_PARTICIPLE_ADVERB_EXCLUSIONS: Final[frozenset[str]] = frozenset(
+    (
+        "building drawing citing quoting relying extending adapting expanding applying "
+        "evaluating critiquing reviewing summarizing summarising echoing challenging "
+        "supporting refuting confirming contrasting comparing revisiting "
+        "importantly crucially significantly historically empirically theoretically "
+        "interestingly surprisingly remarkably specifically particularly essentially "
+        "fundamentally originally initially previously meanwhile overall alternatively "
+        "generally typically traditionally famously seminally"
+    ).split()
+)
+_NARRATIVE_PREP_AFTER_PARTICIPLE: Final[frozenset[str]] = frozenset(
+    {
+        "on",
+        "upon",
+        "from",
+        "off",
+        "into",
+        "onto",
+        "with",
+        "without",
+        "through",
+        "across",
+        "against",
+        "toward",
+        "towards",
+        "around",
+        "about",
+        "over",
+        "under",
+        "between",
+        "beyond",
+    }
+)
+_PROSE_LEAD_STOPWORDS: Final[frozenset[str]] = frozenset(
+    (
+        "a an the and or nor but yet so as at by for from in into of on onto per through "
+        "to until upon with within without since during after before while when where "
+        "although though because despite whereas however moreover furthermore indeed notably "
+        "especially similarly likewise conversely earlier later recently following according "
+        "see cf e.g. i.e. both each every many most some such this that these those"
+    ).split()
+)
+_STRUCTURAL_LABEL_WORDS: Final[frozenset[str]] = frozenset(
+    (
+        "table figure fig figs chart graph diagram map box panel plate scheme exhibit "
+        "appendix annex section sec chapter ch part clause article schedule item row column "
+        "col line page pp slide phase stage step tier level model case trial cohort wave "
+        "group series dataset version edition scenario corridor zone site ward route "
+        "quarter q1 q2 q3 q4 fy h1 h2 year month week day budget census forecast baseline "
+        "target round cycle term survey index report study note example"
+    ).split()
+)
+_DATE_MODIFIER_WORDS: Final[frozenset[str]] = frozenset(
+    (
+        "jan january feb february mar march apr april may jun june jul july aug august "
+        "sep sept september oct october nov november dec december spring summer autumn "
+        "fall winter early mid late pre post since from until before after during around "
+        "circa c in on at by to of the a an and or for as no"
+    ).split()
+)
+_LEGAL_INSTRUMENT_NOUNS: Final[frozenset[str]] = frozenset(
+    {
+        "act",
+        "bill",
+        "statute",
+        "regulation",
+        "directive",
+        "treaty",
+        "agreement",
+        "protocol",
+        "convention",
+        "charter",
+    }
+)
 _COVER_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:module(?:\s+code|\s+title|\s+name)?|programme|program|course|tutor|lecturer|"
     r"instructor|student(?:\s+name|\s+number|\s+id|\s+no)?|registration(?:\s+number|\s+no)?|"
@@ -217,10 +435,22 @@ def _is_references_heading(text: str) -> bool:
     return is_reference_heading(cleaned) or cleaned in _REF_HEADING_EXTRA
 
 
+def _fold_diacritics(text: str) -> str:
+    cleaned = strip_control_and_bidi(text)
+    cleaned = fold_name(cleaned).translate(_HYPHEN_TRANS).translate(_TRANSLIT_TRANS)
+    decomposed = unicodedata.normalize("NFKD", cleaned)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def _normalize_author_key(text: str) -> str:
-    folded = fold_name(text).translate(_HYPHEN_TRANS)
+    folded = _fold_diacritics(text)
     folded = folded.replace("\u2018", "'").replace("\u2019", "'")
-    folded = re.sub(r"\bet\.?\s+al\.?", "et al", folded, flags=re.IGNORECASE)
+    folded = _TRAILING_ED_QUAL_RE.sub("", folded)
+    folded = _TRAILING_ORG_ACRONYM_RE.sub("", folded)
+    if not _is_corporate_author(folded):
+        folded = _INLINE_GEN_SUFFIX_RE.sub("", folded)
+    folded = _DOTTED_ACRONYM_RE.sub(lambda m: m.group(0).replace(".", ""), folded)
+    folded = _ET_AL_NORM_RE.sub(" et al", folded)
     folded = _AND_SEP_RE.sub(" and ", folded)
     folded = _OXFORD_COMMA_AND_RE.sub(" and ", folded)
     folded = re.sub(r"\s*,\s*", ", ", folded)
@@ -292,16 +522,174 @@ def _evidence_to_harvard_sources(records: Sequence[EvidenceRecord]) -> list[dict
     return rows
 
 
-def _author_surname_from_entry(raw_author: str) -> str:
-    cleaned = _ET_AL_TAIL_RE.sub("", raw_author.strip()).strip()
+def _is_corporate_author(raw_author: str) -> bool:
+    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
     if not cleaned:
-        return ""
+        return False
     if is_organisation_name(cleaned):
-        return cleaned
+        return True
     if "," in cleaned:
-        return cleaned.split(",", 1)[0].strip()
+        return False
+    if _TRAILING_ORG_ACRONYM_RE.search(cleaned):
+        return True
+    words = cleaned.split()
+    if len(words) == 1:
+        letters = [ch for ch in words[0] if ch.isalpha()]
+        return len(letters) >= 2 and all(ch.isupper() for ch in letters)
+    if words[0].casefold() == "the":
+        return True
+    if any(w.casefold() in _INSTITUTION_CONNECTORS for w in words[1:-1]):
+        return True
+    return split_natural_person(cleaned) is None
+
+
+def _org_acronyms(org_name: str) -> set[str]:
+    out: set[str] = set()
+    explicit = _TRAILING_ORG_ACRONYM_RE.search(org_name)
+    if explicit is not None:
+        out.add(explicit.group(1))
+    base = _TRAILING_ORG_ACRONYM_RE.sub("", org_name).strip()
+    words = [w.strip(".,()[]'\"") for w in base.split() if w.strip(".,()[]'\"")]
+    if not words:
+        return out
+    content = [w for w in words if w.casefold() not in _ORG_CONNECTORS]
+    if len(content) >= 2:
+        whole_parts = [
+            w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
+            for w in content
+            if w[0].isalpha()
+        ]
+        if len("".join(whole_parts)) >= 2:
+            out.add("".join(whole_parts))
+        split_parts: list[str] = []
+        for w in content:
+            subs = [s for s in re.split(r"[-/]", w) if s and s[0].isalpha()]
+            if len(subs) > 1 and all(s[0].isupper() for s in subs):
+                split_parts.extend(s[0].upper() for s in subs)
+            elif w[0].isalpha():
+                split_parts.append(
+                    w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
+                )
+        if len("".join(split_parts)) >= 2:
+            out.add("".join(split_parts))
+    if (
+        len(words) == 3
+        and words[1].casefold() in {"of", "for"}
+        and all(w[0].isalpha() for w in words)
+    ):
+        out.add(f"{words[0][0].upper()}{words[1][0].lower()}{words[2][0].upper()}")
+    return out
+
+
+def _org_spelling_variants(org_name: str) -> set[str]:
+    variants = {org_name}
+    if org_name.casefold().startswith("the "):
+        variants.add(org_name[4:].strip())
+    for uk, us in _ORG_SPELLING_PAIRS:
+        current = list(variants)
+        for item in current:
+            low = item.casefold()
+            if uk in low:
+                variants.add(re.sub(re.escape(uk), us, item, flags=re.IGNORECASE))
+            if us in low:
+                variants.add(re.sub(re.escape(us), uk, item, flags=re.IGNORECASE))
+    return variants
+
+
+def _split_person_entry(raw_author: str) -> tuple[str, str]:
+    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
+    cleaned = _GEN_SUFFIX_RE.sub("", cleaned).strip()
+    if not cleaned:
+        return "", ""
+    if "," in cleaned:
+        family, given = cleaned.split(",", 1)
+        family = _GEN_SUFFIX_RE.sub("", family.strip()).strip()
+        given = _GEN_SUFFIX_RE.sub("", given.strip()).strip()
+        if ";" in given or _AND_SEP_RE.search(given):
+            return family, ""
+        return family, given
+    person = split_natural_person(cleaned)
+    if person is not None:
+        return person
     extracted = surname(cleaned)
-    return extracted or cleaned
+    return (extracted or cleaned), ""
+
+
+def _given_initial_forms(given: str) -> tuple[list[str], list[str]]:
+    """Return (dotted_forms, bare_forms) for given names/initials."""
+    if not given:
+        return [], []
+    tokens = [t for t in _fold_diacritics(given).split() if t]
+    if not tokens:
+        return [], []
+    dotted_all: list[str] = []
+    bare_all: list[str] = []
+    hyph_dotted: list[str] = []
+    for tok in tokens:
+        if "-" in tok:
+            subs = [s for s in tok.split("-") if s and any(c.isalpha() for c in s)]
+            if len(subs) > 1:
+                sub_dots = [f"{next(c for c in s if c.isalpha()).upper()}." for s in subs]
+                sub_bare = [next(c for c in s if c.isalpha()).upper() for s in subs]
+                hyph_dotted.append("-".join(sub_dots))
+                dotted_all.extend(sub_dots)
+                bare_all.extend(sub_bare)
+                continue
+        for piece in tok.split("."):
+            ch = next((c for c in piece if c.isalpha()), "")
+            if ch:
+                dotted_all.append(f"{ch.upper()}.")
+                bare_all.append(ch.upper())
+                hyph_dotted.append(f"{ch.upper()}.")
+    if not dotted_all:
+        return [], []
+    dot_forms = [" ".join(dotted_all), "".join(dotted_all)]
+    if hyph_dotted:
+        dot_forms.append(" ".join(hyph_dotted))
+    if len(dotted_all) > 1:
+        dot_forms.append(dotted_all[0])
+    bare_forms = ["".join(bare_all), " ".join(bare_all)]
+    if len(bare_all) > 1:
+        bare_forms.append(bare_all[0])
+    return list(dict.fromkeys(dot_forms)), list(dict.fromkeys(bare_forms))
+
+
+def _single_author_forms(raw_author: str) -> tuple[str, list[str]]:
+    """Return (primary_surface, all_surface_forms) for one author entry."""
+    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
+    if not cleaned:
+        return "", []
+    if _is_corporate_author(cleaned):
+        forms: list[str] = []
+        base = _TRAILING_ORG_ACRONYM_RE.sub("", cleaned).strip()
+        for cand in (cleaned, base):
+            if cand:
+                for sp in _org_spelling_variants(cand):
+                    forms.append(sp)
+                    for acr in _org_acronyms(sp):
+                        forms.append(acr)
+        return base or cleaned, list(dict.fromkeys(forms))
+
+    family, given = _split_person_entry(cleaned)
+    if not family:
+        return "", []
+    forms = [family]
+    if given:
+        dot_inits, bare_inits = _given_initial_forms(given)
+        forms.append(f"{given} {family}")
+        forms.append(f"{family}, {given}")
+        for init in dot_inits:
+            forms.append(f"{init} {family}")
+            forms.append(f"{family}, {init}")
+        for init in bare_inits:
+            forms.append(f"{init} {family}")
+            forms.append(f"{family}, {init}")
+    return family, list(dict.fromkeys(forms))
+
+
+def _author_surname_from_entry(raw_author: str) -> str:
+    primary, _ = _single_author_forms(raw_author)
+    return primary
 
 
 def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> set[str]:
@@ -309,20 +697,29 @@ def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> se
     if rendered_author.strip():
         variants.add(rendered_author.strip())
 
-    surnames: list[str] = []
+    per_author_forms: list[tuple[str, list[str]]] = []
     for raw in rec.authors:
-        sn = _author_surname_from_entry(raw)
-        if sn:
-            surnames.append(sn)
+        primary, forms = _single_author_forms(raw)
+        if primary:
+            per_author_forms.append((primary, forms))
 
-    if len(surnames) == 1:
-        variants.add(surnames[0])
-    elif len(surnames) == 2:
-        variants.add(f"{surnames[0]} and {surnames[1]}")
-        variants.add(f"{surnames[0]} & {surnames[1]}")
-    elif len(surnames) >= 3:
-        variants.add(f"{surnames[0]} et al.")
-        variants.add(f"{surnames[0]} et al")
+    surnames = [p for p, _ in per_author_forms]
+    if len(per_author_forms) == 1:
+        variants.update(per_author_forms[0][1])
+        if ET_AL_TAIL.search(rec.authors[0]):
+            for form in per_author_forms[0][1]:
+                variants.add(f"{form} et al.")
+    elif len(per_author_forms) == 2:
+        f1_list = per_author_forms[0][1]
+        f2_list = per_author_forms[1][1]
+        for f1 in f1_list:
+            for f2 in f2_list:
+                variants.add(f"{f1} and {f2}")
+                variants.add(f"{f1} & {f2}")
+    elif len(per_author_forms) >= 3:
+        for lead_form in per_author_forms[0][1]:
+            variants.add(f"{lead_form} et al.")
+            variants.add(f"{lead_form} et al")
         full_and = ", ".join(surnames[:-1]) + f" and {surnames[-1]}"
         full_amp = ", ".join(surnames[:-1]) + f" & {surnames[-1]}"
         variants.add(full_and)
@@ -358,6 +755,8 @@ def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
     all_authors: set[str] = set()
 
     def _register(author_surface: str, year_val: str, sid: str) -> None:
+        if _BARE_GEN_SUFFIX_RE.fullmatch(author_surface.strip()):
+            return
         norm_a = _normalize_author_key(author_surface)
         norm_y = _normalize_year_key(year_val)
         if not norm_a or not norm_y:
@@ -379,7 +778,9 @@ def _build_citation_lookup(evidence: EvidenceCatalog) -> _CitationLookup:
                 inner = rendered[1:-1].strip()
                 tail = _CITE_ITEM_TAIL_RE.search(inner)
                 if tail is not None:
-                    rendered_author = inner[: tail.start()].strip()
+                    cand_rendered = inner[: tail.start()].strip()
+                    if not _BARE_GEN_SUFFIX_RE.fullmatch(cand_rendered):
+                        rendered_author = cand_rendered
                     rendered_year = tail.group("year").strip()
 
         variants = _author_variants_for_record(rec, rendered_author)
@@ -678,194 +1079,328 @@ def _strip_cover_and_references(
     return body_paragraphs, cover_title_candidate, stripped_cover, stripped_refs
 
 
-def _relink_parenthetical_citations(
+def _iter_paren_spans(text: str, *, max_inner: int = 400) -> list[tuple[int, int, str]]:
+    """Linear-time scan of top-level parenthetical spans (supports 1-level nested parens)."""
+    spans: list[tuple[int, int, str]] = []
+    n = len(text)
+    idx = 0
+    while idx < n:
+        if text[idx] != "(":
+            idx += 1
+            continue
+        depth = 1
+        pos = idx + 1
+        valid = True
+        while pos < n and depth > 0:
+            ch = text[pos]
+            if ch == "\n" or (pos - idx) > max_inner + 2:
+                valid = False
+                break
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            pos += 1
+        if valid and depth == 0:
+            inner = text[idx + 1 : pos - 1]
+            if len(inner) >= 2:
+                spans.append((idx, pos, inner))
+            idx = pos
+        else:
+            idx += 1
+    return spans
+
+
+def _clause_floor_before(text: str, p_start: int) -> int:
+    """Find start of the current clause before ``p_start`` without breaking on abbreviations/initials."""
+    clause_floor = 0
+    for sep in _SENTENCE_SPLIT_CHAR_RE.finditer(text, 0, p_start):
+        dot_idx = sep.start()
+        if text[dot_idx] == ".":
+            before = text[max(0, dot_idx - 16) : dot_idx]
+            low_before = before.casefold()
+            if low_before.endswith(("et al", "et. al")):
+                continue
+            word_match = re.search(r"([A-Za-z]+)$", before)
+            if word_match is not None:
+                tok = word_match.group(1)
+                if tok.casefold() in _NON_CLAUSE_BREAK_ABBRS:
+                    continue
+                if len(tok) == 1 and tok.isupper():
+                    continue
+        clause_floor = sep.end()
+    return clause_floor
+
+
+def _strip_possessive_suffix(phrase: str) -> tuple[str, bool]:
+    stripped = phrase.strip()
+    if stripped.endswith(("'s", "\u2019s")):
+        return stripped[:-2].rstrip(), True
+    if len(stripped) >= 2 and stripped.endswith(("'", "\u2019")) and stripped[-2].lower() == "s":
+        return stripped[:-1].rstrip(), True
+    return stripped, False
+
+
+def _is_non_citation_author_label(author_part: str, lookup: _CitationLookup) -> bool:
+    """True when ``author_part`` is a structural/date/legal label rather than an author."""
+    cleaned = _CITE_PREFIX_RE.sub("", author_part.strip()).strip()
+    norm = _normalize_author_key(cleaned)
+    if not norm:
+        return True
+    if any(norm == known for known in lookup.known_norm_authors):
+        return False
+    tokens = [t.strip(".,;:()'\"\u2018\u2019") for t in _fold_diacritics(cleaned).split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return True
+    folded = [t.casefold() for t in tokens]
+    if all(t in _DATE_MODIFIER_WORDS or t in _STRUCTURAL_LABEL_WORDS for t in folded):
+        return True
+    has_num_or_code = any(
+        t.isdigit()
+        or re.fullmatch(r"[a-z]?\d+[a-z]?(?:\.\d+)*", t, re.IGNORECASE) is not None
+        or re.fullmatch(r"\d+(?:st|nd|rd|th)", t, re.IGNORECASE) is not None
+        or re.fullmatch(r"(?:q[1-4]|h[12]|fy)\d*", t, re.IGNORECASE) is not None
+        for t in folded
+    )
+    if has_num_or_code and any(
+        t in _STRUCTURAL_LABEL_WORDS or t in _DATE_MODIFIER_WORDS for t in folded
+    ):
+        return True
+    if has_num_or_code and all(
+        t.isdigit() or t in _STRUCTURAL_LABEL_WORDS or t in _DATE_MODIFIER_WORDS or len(t) == 1
+        for t in folded
+    ):
+        return True
+    if (
+        len(folded) >= 2
+        and folded[0] in _STRUCTURAL_LABEL_WORDS
+        and (len(folded[1]) == 1 or folded[1] in {"i", "ii", "iii", "iv", "v", "vi"})
+    ):
+        return True
+    if folded[-1] in _LEGAL_INSTRUMENT_NOUNS:
+        return True
+    return False
+
+
+def _has_plausible_unrecognized_citation(surface: str, lookup: _CitationLookup) -> bool:
+    hits = parse_markers(surface).author_year_hits(lookup.marker_sources)
+    if not hits:
+        return False
+    for hit in hits:
+        s = hit.strip()
+        if s.startswith("(") and s.endswith(")"):
+            parts = [p.strip() for p in s[1:-1].split(";") if p.strip()]
+            for part in parts:
+                if "cited in" in part.casefold() or "quoted in" in part.casefold():
+                    return True
+                tail = _CITE_ITEM_TAIL_RE.search(part)
+                if tail is None:
+                    continue
+                author_part = part[: tail.start()].strip()
+                if not _is_non_citation_author_label(author_part, lookup):
+                    return True
+        else:
+            paren_idx = s.rfind("(")
+            author_part = s[:paren_idx].strip() if paren_idx > 0 else s
+            author_clean, _ = _strip_possessive_suffix(author_part)
+            if not _is_non_citation_author_label(author_clean, lookup):
+                return True
+    return False
+
+
+def _parse_author_years_part(candidate: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """Peel one or more ``year[, p. N]`` items from the tail of a citation part."""
+    working = candidate.strip()
+    items_rev: list[tuple[str, str]] = []
+    while working:
+        m = _TAIL_YEAR_PAGE_RE.search(working)
+        if m is None:
+            break
+        prefix_rem = working[: m.start()].strip()
+        if not prefix_rem:
+            break
+        items_rev.append((m.group("year").strip(), (m.group("page") or "").strip()))
+        working = prefix_rem
+    if not items_rev:
+        return None
+    items_rev.reverse()
+    return working, items_rev
+
+
+def _parse_narrative_year_body(inner: str) -> list[tuple[str, str]] | None:
+    """Parse ``2022``, ``2022, p. 14``, ``2020, 2022``, ``2020; 2022`` inside narrative parens."""
+    cleaned = inner.strip()
+    if not cleaned:
+        return None
+    segments = [seg.strip() for seg in cleaned.split(";") if seg.strip()]
+    if not segments:
+        return None
+    results: list[tuple[str, str]] = []
+    for seg in segments:
+        bare = _BARE_YEAR_PAGE_RE.fullmatch(seg)
+        if bare is not None:
+            results.append((bare.group("year").strip(), (bare.group("page") or "").strip()))
+            continue
+        peeled = _parse_author_years_part(seg)
+        if peeled is None:
+            return None
+        first_part, tail_items = peeled
+        first_bare = _BARE_YEAR_PAGE_RE.fullmatch(first_part)
+        if first_bare is None:
+            return None
+        results.append((first_bare.group("year").strip(), (first_bare.group("page") or "").strip()))
+        results.extend(tail_items)
+    return results if results else None
+
+
+def _resolve_author_maybe_the(lookup: _CitationLookup, author: str, year: str) -> str | None:
+    sid = lookup.resolve(author, year)
+    if sid is None and author.casefold().startswith("the "):
+        sid = lookup.resolve(author[4:].strip(), year)
+    return sid
+
+
+def _is_initial_like_token(tok: str) -> bool:
+    cleaned = tok.strip(".,;:")
+    return bool(cleaned) and len(cleaned) <= 3 and all(ch.isupper() or ch == "." for ch in cleaned)
+
+
+def _match_narrative_primary_author(
+    clause_before: str, primary_year: str
+) -> tuple[int, str] | None:
+    """Find the primary author phrase immediately before ``(Year, cited in ...)``."""
+    stripped_right = clause_before.rstrip()
+    if not stripped_right:
+        return None
+    token_starts = [m.start() for m in re.finditer(r"\S+", stripped_right)]
+    if not token_starts:
+        return None
+    for pos in token_starts[-8:]:
+        raw_phrase = stripped_right[pos:].strip()
+        if not raw_phrase:
+            continue
+        words = raw_phrase.split()
+        first_clean = words[0].strip(".,;:'\"\u2018\u2019").casefold()
+        if first_clean in _NARRATIVE_PARTICIPLE_ADVERB_EXCLUSIONS:
+            continue
+        if (
+            len(words) >= 2
+            and first_clean.endswith("ing")
+            and words[1].strip(".,;:").casefold() in _NARRATIVE_PREP_AFTER_PARTICIPLE
+        ):
+            continue
+        if words[0].endswith(",") and len(words) >= 2:
+            phrase_low = raw_phrase.casefold()
+            has_conj = " and " in phrase_low or " & " in phrase_low or "et al" in phrase_low
+            second_clean = words[1].strip(".,;:")
+            if (
+                not has_conj
+                and not _is_initial_like_token(words[1])
+                and _BARE_GEN_SUFFIX_RE.fullmatch(second_clean) is None
+            ):
+                continue
+        if first_clean in _PROSE_LEAD_STOPWORDS and not _is_corporate_author(raw_phrase):
+            continue
+        if not raw_phrase[0].isupper() and not is_surname_particle(words[0]):
+            continue
+        cand, _ = _strip_possessive_suffix(raw_phrase)
+        if not cand:
+            continue
+        if parse_secondary_citation_clause(f"{cand}, {primary_year}, cited in @S1") is not None:
+            return pos, cand
+    return None
+
+
+def _relink_narrative_secondary_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
     quote_spans = _quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
-    relinked = 0
+    replacements: list[tuple[int, int, str]] = []
     unrecognized: list[str] = []
 
-    replacements: list[tuple[int, int, str]] = []
-    for match in _PAREN_SPAN_RE.finditer(text):
-        start, end = match.span()
-        if _overlaps_any(quote_spans, start, end) or _overlaps_any(marker_spans, start, end):
-            continue
-        inner = match.group(1).strip()
-        if not inner:
-            continue
-        raw_parts = [part.strip() for part in inner.split(";") if part.strip()]
-        if not raw_parts:
-            continue
-
-        resolved_markers: list[str] = []
-        unresolved_parts: list[str] = []
-        saw_any_citation = False
-
-        for part in raw_parts:
-            pref_match = _CITE_PREFIX_RE.match(part)
-            prefix_text = pref_match.group("prefix") if pref_match is not None else ""
-            candidate = part[len(prefix_text) :].strip() if prefix_text else part
-            secondary = parse_secondary_citation_clause(candidate)
-            if secondary is not None:
-                primary_author, primary_year, sec_tail = secondary
-                sec_match = _CITE_ITEM_TAIL_RE.search(sec_tail)
-                if sec_match is not None:
-                    sec_author = sec_tail[: sec_match.start()].strip()
-                    sec_year = sec_match.group("year").strip()
-                    sec_page = (sec_match.group("page") or "").strip()
-                    if sec_author and any(ch.isupper() for ch in sec_author):
-                        saw_any_citation = True
-                        sid = lookup.resolve(sec_author, sec_year)
-                        if sid is not None:
-                            resolved_markers.append(
-                                f"{primary_author}, {primary_year}, cited in "
-                                f"{_format_marker_item(sid, sec_page)}"
-                            )
-                            continue
-                        unresolved_parts.append(part)
-                        continue
-            tail = _CITE_ITEM_TAIL_RE.search(candidate)
-            if tail is None:
-                unresolved_parts.append(part)
-                continue
-            author_part = candidate[: tail.start()].strip()
-            year_part = tail.group("year").strip()
-            page_part = (tail.group("page") or "").strip()
-            if not author_part or not any(ch.isupper() for ch in author_part):
-                unresolved_parts.append(part)
-                continue
-            saw_any_citation = True
-            sid = lookup.resolve(author_part, year_part) if not prefix_text else None
-            if sid is not None:
-                resolved_markers.append(_format_marker_item(sid, page_part))
-            else:
-                # If a prefix like "see " was present, try resolving without prefix; if it resolves,
-                # still convert cleanly unless ambiguous, keeping no prose loss.
-                if prefix_text:
-                    sid_no_pref = lookup.resolve(author_part, year_part)
-                    if sid_no_pref is not None:
-                        resolved_markers.append(_format_marker_item(sid_no_pref, page_part))
-                        continue
-                unresolved_parts.append(part)
-
-        if not saw_any_citation:
-            continue
-
-        if resolved_markers and not unresolved_parts:
-            replacements.append((start, end, "[" + "; ".join(resolved_markers) + "]"))
-            relinked += len(resolved_markers)
-        elif resolved_markers and unresolved_parts:
-            kept = "(" + "; ".join(unresolved_parts) + ")"
-            replacements.append((start, end, "[" + "; ".join(resolved_markers) + "] " + kept))
-            relinked += len(resolved_markers)
-            unrecognized.append(kept)
-        else:
-            # Verify it is an author-year hit (not a date like "(in 2020)") before recording.
-            if parse_markers(match.group(0)).author_year_hits(lookup.marker_sources):
-                unrecognized.append(match.group(0))
-
-    if not replacements:
-        return text, relinked, unrecognized
-
-    out = text
-    for start, end, repl in reversed(replacements):
-        out = out[:start] + repl + out[end:]
-    return out, relinked, unrecognized
-
-
-def _match_preceding_author(
-    clause_before: str,
-    year_text: str,
-    lookup: _CitationLookup,
-) -> tuple[int, str] | None:
-    """Find the longest trailing author phrase in ``clause_before`` that uniquely resolves with ``year_text``."""
-    stripped_right = clause_before.rstrip()
-    if not stripped_right:
-        return None
-
-    # Candidate token start offsets from right to left (bounded to last 10 whitespace-delimited tokens).
-    token_starts = [m.start() for m in re.finditer(r"\S+", stripped_right)]
-    if not token_starts:
-        return None
-    candidate_starts = token_starts[-10:]
-
-    best: tuple[int, str] | None = None
-    for pos in candidate_starts:
-        phrase = stripped_right[pos:].strip()
-        if not phrase or not phrase[0].isupper():
-            continue
-        # Ensure we don't match across possessive suffix like "Smith's" as bare "Smith".
-        if phrase.endswith(("'s", "\u2019s", "'", "\u2019")):
-            continue
-        sid = lookup.resolve(phrase, year_text)
-        if sid is not None:
-            # Earliest `pos` = longest matching author string (e.g. "Smith and Jones" over "Jones").
-            best = (pos, sid)
-            break
-    return best
-
-
-def _relink_narrative_citations(
-    text: str,
-    lookup: _CitationLookup,
-) -> tuple[str, int]:
-    quote_spans = _quote_spans(text)
-    marker_spans = _bracket_marker_spans(text)
-    relinked = 0
-    replacements: list[tuple[int, int, str]] = []
-
-    for match in _NARRATIVE_PAREN_RE.finditer(text):
-        p_start, p_end = match.span()
+    for p_start, p_end, raw_inner in _iter_paren_spans(text):
         if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
             marker_spans, p_start, p_end
         ):
             continue
-
-        # Scan backward within the current clause (stop at sentence/clause punctuation).
-        clause_floor = 0
-        for sep in _SENTENCE_SPLIT_CHAR_RE.finditer(text, 0, p_start):
-            dot_idx = sep.start()
-            # Don't split on "et al." or single initial "."
-            if text[dot_idx] == ".":
-                before_dot = text[max(0, dot_idx - 6) : dot_idx].casefold()
-                if before_dot.endswith("et al") or (
-                    dot_idx >= 1
-                    and text[dot_idx - 1].isupper()
-                    and (dot_idx == 1 or not text[dot_idx - 2].isalpha())
-                ):
-                    continue
-            clause_floor = sep.end()
-
-        clause_before = text[clause_floor:p_start]
-        year_part = match.group("year").strip()
-        page_part = (match.group("page") or "").strip()
-
-        matched = _match_preceding_author(clause_before, year_part, lookup)
-        if matched is None:
+        inner = raw_inner.strip()
+        sec_match = _NARRATIVE_SECONDARY_INNER_RE.match(inner)
+        if sec_match is None:
             continue
 
-        rel_author_start, sid = matched
-        abs_author_start = clause_floor + rel_author_start
-        if _overlaps_any(quote_spans, abs_author_start, p_end) or _overlaps_any(
-            marker_spans, abs_author_start, p_end
+        clause_floor = _clause_floor_before(text, p_start)
+        clause_before = text[clause_floor:p_start]
+        primary_year = sec_match.group("primary_year").strip()
+        matched_primary = _match_narrative_primary_author(clause_before, primary_year)
+        if matched_primary is None:
+            continue
+
+        rel_start, primary_author = matched_primary
+        abs_start = clause_floor + rel_start
+        if _overlaps_any(quote_spans, abs_start, p_end) or _overlaps_any(
+            marker_spans, abs_start, p_end
         ):
             continue
 
-        if page_part:
-            # Preserve the student's narrative author subject and attach a verified [@S#, p. N] marker.
-            marker = "[" + _format_marker_item(sid, page_part) + "]"
-            replacements.append((p_start, p_end, marker))
-        else:
-            # Bare @S# renders back to exact Harvard narrative "Author (Year)".
-            replacements.append((abs_author_start, p_end, f"@{sid}"))
-        relinked += 1
+        sec_tail = sec_match.group("sec_tail").strip()
+        tail_match = _CITE_ITEM_TAIL_RE.search(sec_tail)
+        if tail_match is None:
+            unrecognized.append(f"{primary_author} ({inner})")
+            continue
+        sec_author = sec_tail[: tail_match.start()].strip()
+        sec_year = tail_match.group("year").strip()
+        sec_page = (tail_match.group("page") or "").strip()
+        if not sec_author or not any(ch.isupper() for ch in sec_author):
+            unrecognized.append(f"{primary_author} ({inner})")
+            continue
+
+        sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
+        if sid is None:
+            unrecognized.append(f"{primary_author} ({inner})")
+            continue
+
+        marker = (
+            f"[{primary_author}, {primary_year}, cited in {_format_marker_item(sid, sec_page)}]"
+        )
+        replacements.append((abs_start, p_end, marker))
+
+    # Also handle "PrimaryAuthor (PrimaryYear), cited in SecondaryAuthor (SecondaryYear[, p. N])".
+    for out_m in _OUTSIDE_CITED_IN_RE.finditer(text):
+        m_start, m_end = out_m.span()
+        if _overlaps_any(quote_spans, m_start, m_end) or _overlaps_any(
+            marker_spans, m_start, m_end
+        ):
+            continue
+        clause_floor = _clause_floor_before(text, m_start)
+        clause_before = text[clause_floor:m_start]
+        primary_year = out_m.group("primary_year").strip()
+        matched_primary = _match_narrative_primary_author(clause_before, primary_year)
+        if matched_primary is None:
+            continue
+        rel_start, primary_author = matched_primary
+        abs_start = clause_floor + rel_start
+        if _overlaps_any(quote_spans, abs_start, m_end) or _overlaps_any(
+            marker_spans, abs_start, m_end
+        ):
+            continue
+        sec_author = out_m.group("sec_author").strip()
+        sec_year = out_m.group("sec_year").strip()
+        sec_page = (out_m.group("sec_page") or "").strip()
+        sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
+        if sid is None:
+            unrecognized.append(text[abs_start:m_end])
+            continue
+        marker = (
+            f"[{primary_author}, {primary_year}, cited in {_format_marker_item(sid, sec_page)}]"
+        )
+        replacements.append((abs_start, m_end, marker))
 
     if not replacements:
-        return text, 0
+        return text, 0, unrecognized
 
-    # Guard against overlapping replacements if any occurred.
     replacements.sort(key=lambda item: item[0])
     filtered: list[tuple[int, int, str]] = []
     last_end = -1
@@ -878,15 +1413,265 @@ def _relink_narrative_citations(
     out = text
     for start, end, repl in reversed(filtered):
         out = out[:start] + repl + out[end:]
-    return out, len(filtered)
+    return out, len(filtered), unrecognized
+
+
+def _merge_semicolon_secondary_parts(raw_parts: list[str]) -> list[str]:
+    merged: list[str] = []
+    for part in raw_parts:
+        if (
+            merged
+            and re.match(r"^(?:as\s+)?(?:cited|quoted)\s+in\s+", part, re.IGNORECASE) is not None
+        ):
+            merged[-1] = f"{merged[-1]}, {part}"
+        else:
+            merged.append(part)
+    return merged
+
+
+def _relink_parenthetical_citations(
+    text: str,
+    lookup: _CitationLookup,
+) -> tuple[str, int, list[str]]:
+    quote_spans = _quote_spans(text)
+    marker_spans = _bracket_marker_spans(text)
+    relinked = 0
+    unrecognized: list[str] = []
+
+    replacements: list[tuple[int, int, str]] = []
+    for start, end, raw_inner in _iter_paren_spans(text):
+        if _overlaps_any(quote_spans, start, end) or _overlaps_any(marker_spans, start, end):
+            continue
+        inner = raw_inner.strip()
+        if not inner:
+            continue
+        raw_parts = _merge_semicolon_secondary_parts(
+            [part.strip() for part in inner.split(";") if part.strip()]
+        )
+        if not raw_parts:
+            continue
+
+        resolved_markers: list[str] = []
+        unresolved_parts: list[str] = []
+        saw_any_citation = False
+        last_author_part: str | None = None
+
+        for part in raw_parts:
+            pref_match = _CITE_PREFIX_RE.match(part)
+            prefix_text = pref_match.group("prefix") if pref_match is not None else ""
+            candidate = part[len(prefix_text) :].strip() if prefix_text else part
+            sec_candidate = re.sub(
+                r",\s*(?:as\s+cited|as\s+quoted|quoted)\s+in\s+",
+                ", cited in ",
+                candidate,
+                flags=re.IGNORECASE,
+            )
+            secondary = parse_secondary_citation_clause(sec_candidate)
+            if secondary is not None:
+                primary_author, primary_year, sec_tail = secondary
+                sec_match = _CITE_ITEM_TAIL_RE.search(sec_tail)
+                if sec_match is not None:
+                    sec_author = sec_tail[: sec_match.start()].strip()
+                    sec_year = sec_match.group("year").strip()
+                    sec_page = (sec_match.group("page") or "").strip()
+                    if sec_author and any(ch.isupper() for ch in sec_author):
+                        saw_any_citation = True
+                        last_author_part = None
+                        sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
+                        if sid is not None:
+                            resolved_markers.append(
+                                f"{primary_author}, {primary_year}, cited in "
+                                f"{_format_marker_item(sid, sec_page)}"
+                            )
+                            continue
+                        unresolved_parts.append(part)
+                        continue
+
+            bare_year = _BARE_YEAR_PAGE_RE.fullmatch(candidate)
+            if bare_year is not None and last_author_part is not None and not prefix_text:
+                saw_any_citation = True
+                yr = bare_year.group("year").strip()
+                pg = (bare_year.group("page") or "").strip()
+                sid = _resolve_author_maybe_the(lookup, last_author_part, yr)
+                if sid is not None:
+                    resolved_markers.append(_format_marker_item(sid, pg))
+                else:
+                    unresolved_parts.append(f"{last_author_part}, {candidate}")
+                continue
+
+            parsed = _parse_author_years_part(candidate)
+            if parsed is None:
+                last_author_part = None
+                unresolved_parts.append(part)
+                continue
+            author_part, year_pages = parsed
+            if not author_part or not any(ch.isupper() for ch in author_part):
+                last_author_part = None
+                unresolved_parts.append(part)
+                continue
+
+            part_resolved: list[str] = []
+            part_unresolved: list[str] = []
+            for yr, pg in year_pages:
+                sid = _resolve_author_maybe_the(lookup, author_part, yr)
+                if sid is not None:
+                    part_resolved.append(_format_marker_item(sid, pg))
+                else:
+                    page_sfx = (
+                        f", p. {pg}"
+                        if pg and _PAGE_RANGE_SEP_RE.search(pg) is None
+                        else (f", pp. {pg}" if pg else "")
+                    )
+                    part_unresolved.append(f"{yr}{page_sfx}")
+
+            if part_resolved:
+                saw_any_citation = True
+                last_author_part = author_part
+                resolved_markers.extend(part_resolved)
+                if part_unresolved:
+                    unresolved_parts.append(f"{author_part}, {', '.join(part_unresolved)}")
+            else:
+                last_author_part = None
+                if not _is_non_citation_author_label(author_part, lookup):
+                    saw_any_citation = True
+                unresolved_parts.append(part)
+
+        if not saw_any_citation:
+            continue
+
+        if resolved_markers and not unresolved_parts:
+            replacements.append((start, end, "[" + "; ".join(resolved_markers) + "]"))
+            relinked += len(resolved_markers)
+        elif resolved_markers and unresolved_parts:
+            kept = "(" + "; ".join(unresolved_parts) + ")"
+            replacements.append((start, end, "[" + "; ".join(resolved_markers) + "] " + kept))
+            relinked += len(resolved_markers)
+            if _has_plausible_unrecognized_citation(kept, lookup):
+                unrecognized.append(kept)
+        else:
+            full_surface = text[start:end]
+            if _has_plausible_unrecognized_citation(full_surface, lookup):
+                unrecognized.append(full_surface)
+
+    if not replacements:
+        return text, relinked, unrecognized
+
+    out = text
+    for start, end, repl in reversed(replacements):
+        out = out[:start] + repl + out[end:]
+    return out, relinked, unrecognized
+
+
+def _match_preceding_author(
+    clause_before: str,
+    years: Sequence[str],
+    lookup: _CitationLookup,
+) -> tuple[int, tuple[str, ...], bool] | None:
+    """Find the longest trailing author phrase in ``clause_before`` resolving all ``years``."""
+    stripped_right = clause_before.rstrip()
+    if not stripped_right or not years:
+        return None
+
+    token_starts = [m.start() for m in re.finditer(r"\S+", stripped_right)]
+    if not token_starts:
+        return None
+    candidate_starts = token_starts[-14:]
+
+    for pos in candidate_starts:
+        phrase = stripped_right[pos:].strip()
+        if not phrase:
+            continue
+        first_tok = phrase.split()[0]
+        if not phrase[0].isupper() and not is_surname_particle(first_tok):
+            continue
+        clean_phrase, is_possessive = _strip_possessive_suffix(phrase)
+        if not clean_phrase:
+            continue
+        resolved_ids: list[str] = []
+        for yr in years:
+            sid = lookup.resolve(clean_phrase, yr)
+            if sid is None:
+                resolved_ids = []
+                break
+            resolved_ids.append(sid)
+        if resolved_ids:
+            return pos, tuple(resolved_ids), is_possessive
+    return None
+
+
+def _relink_narrative_citations(
+    text: str,
+    lookup: _CitationLookup,
+) -> tuple[str, int]:
+    quote_spans = _quote_spans(text)
+    marker_spans = _bracket_marker_spans(text)
+    replacements: list[tuple[int, int, str]] = []
+    relinked_count = 0
+
+    for p_start, p_end, inner in _iter_paren_spans(text, max_inner=120):
+        if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
+            marker_spans, p_start, p_end
+        ):
+            continue
+        year_pages = _parse_narrative_year_body(inner)
+        if year_pages is None:
+            continue
+
+        clause_floor = _clause_floor_before(text, p_start)
+        clause_before = text[clause_floor:p_start]
+        matched = _match_preceding_author(clause_before, [yr for yr, _ in year_pages], lookup)
+        if matched is None:
+            continue
+
+        rel_author_start, sids, is_possessive = matched
+        abs_author_start = clause_floor + rel_author_start
+        if _overlaps_any(quote_spans, abs_author_start, p_end) or _overlaps_any(
+            marker_spans, abs_author_start, p_end
+        ):
+            continue
+
+        if len(year_pages) == 1 and not year_pages[0][1] and not is_possessive:
+            replacements.append((abs_author_start, p_end, f"@{sids[0]}"))
+        else:
+            formatted = [
+                _format_marker_item(sid, pg) for sid, (_, pg) in zip(sids, year_pages, strict=True)
+            ]
+            replacements.append((p_start, p_end, "[" + "; ".join(formatted) + "]"))
+        relinked_count += len(sids)
+
+    if not replacements:
+        return text, 0
+
+    replacements.sort(key=lambda item: item[0])
+    filtered: list[tuple[int, int, str]] = []
+    last_end = -1
+    for start, end, repl in replacements:
+        if start < last_end:
+            continue
+        filtered.append((start, end, repl))
+        last_end = end
+
+    if len(filtered) != len(replacements):
+        # Recompute relinked count if any overlap was dropped.
+        relinked_count = sum(max(1, repl.count("@S")) for _, _, repl in filtered)
+
+    out = text
+    for start, end, repl in reversed(filtered):
+        out = out[:start] + repl + out[end:]
+    return out, relinked_count
 
 
 def _relink_paragraph_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
-    step1, relinked_paren, unrecognized = _relink_parenthetical_citations(text, lookup)
+    step0, relinked_narr_sec, unrec_sec = _relink_narrative_secondary_citations(text, lookup)
+    step1, relinked_paren, unrecognized = _relink_parenthetical_citations(step0, lookup)
     step2, relinked_narr = _relink_narrative_citations(step1, lookup)
+
+    for hit in unrec_sec:
+        if hit not in unrecognized:
+            unrecognized.append(hit)
 
     # Record any remaining author-year citations outside direct quotes so Gate 1 matches our report.
     quote_spans = _quote_spans(step2)
@@ -896,10 +1681,10 @@ def _relink_paragraph_citations(
             masked_quotes[idx] = " "
     remaining_hits = parse_markers("".join(masked_quotes)).author_year_hits(lookup.marker_sources)
     for hit in remaining_hits:
-        if hit not in unrecognized:
+        if hit not in unrecognized and _has_plausible_unrecognized_citation(hit, lookup):
             unrecognized.append(hit)
 
-    return step2, relinked_paren + relinked_narr, unrecognized
+    return step2, relinked_narr_sec + relinked_paren + relinked_narr, unrecognized
 
 
 def _parse_xml_safe(raw: bytes) -> Any | None:

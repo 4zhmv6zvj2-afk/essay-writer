@@ -28,7 +28,7 @@ from essay_writer.domain.manuscript_codec import (
     strip_citation_markers,
 )
 
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'\u2019][A-Za-z]+)*")
 _INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
 _BRACKET_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"\[@S[1-9]\d*(?:[^\]\n]{0,160})\]")
 _NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9]\d*")
@@ -325,6 +325,40 @@ _NOMINALIZATION_ALLOWLIST: Final[frozenset[str]] = frozenset(
         "treatment",
         "management",
         "development",
+        "population",
+        "populations",
+        "condition",
+        "conditions",
+        "position",
+        "positions",
+        "situation",
+        "situations",
+        "information",
+        "education",
+        "attention",
+        "decision",
+        "decisions",
+        "distance",
+        "distances",
+        "instance",
+        "instances",
+        "presence",
+        "absence",
+        "audience",
+        "audiences",
+        "balance",
+        "balances",
+        "insurance",
+        "facility",
+        "facilities",
+        "activity",
+        "activities",
+        "priority",
+        "priorities",
+        "severity",
+        "equipment",
+        "emission",
+        "emissions",
     }
 )
 
@@ -354,19 +388,165 @@ _DISCOURSE_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\bhence\b", re.IGNORECASE),
 )
 
-_RLHF_CRUTCH_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    ("Furthermore", re.compile(r"\bfurthermore\b", re.IGNORECASE)),
-    ("Moreover", re.compile(r"\bmoreover\b", re.IGNORECASE)),
-    ("In conclusion", re.compile(r"\bin conclusion\b", re.IGNORECASE)),
-    ("It is important to note", re.compile(r"\bit is important to note\b", re.IGNORECASE)),
-    ("It is worth noting", re.compile(r"\bit is worth noting\b", re.IGNORECASE)),
-    ("pivotal", re.compile(r"\bpivotal\b", re.IGNORECASE)),
-    ("delve", re.compile(r"\bdelv(?:e|es|ed|ing)\b", re.IGNORECASE)),
-    ("tapestry", re.compile(r"\btapestry\b", re.IGNORECASE)),
-    ("testament", re.compile(r"\btestament\b", re.IGNORECASE)),
-    ("underscores", re.compile(r"\bunderscor(?:e|es|ed|ing)\b", re.IGNORECASE)),
-    ("serves as", re.compile(r"\bserves as\b", re.IGNORECASE)),
-    ("multifaceted", re.compile(r"\bmultifaceted\b", re.IGNORECASE)),
+# Weighted AI-template & stock-crutch rules:
+# weight=2: unmistakable multi-word AI formulas / stacked hedges;
+# weight=1: common academic transitions/idioms that signal AI templates when clustered (>= 2).
+_RLHF_CRUTCH_RULES: Final[tuple[tuple[str, re.Pattern[str], int], ...]] = (
+    ("Furthermore", re.compile(r"\bfurthermore\b", re.IGNORECASE), 1),
+    ("Moreover", re.compile(r"\bmoreover\b", re.IGNORECASE), 1),
+    ("In conclusion", re.compile(r"\bin conclusion\b", re.IGNORECASE), 1),
+    (
+        "It is important to note",
+        re.compile(
+            r"\bit is important to (?:note|recognize|recognise|understand|acknowledge)\b",
+            re.IGNORECASE,
+        ),
+        1,
+    ),
+    ("It is worth noting", re.compile(r"\bit is worth noting\b", re.IGNORECASE), 1),
+    (
+        "It is essential to recognize",
+        re.compile(
+            r"\bit is (?:essential|crucial|vital|imperative) to "
+            r"(?:note|recognize|recognise|understand|acknowledge)\b",
+            re.IGNORECASE,
+        ),
+        1,
+    ),
+    ("pivotal", re.compile(r"\bpivotal\b", re.IGNORECASE), 1),
+    ("delve into", re.compile(r"\bdelv(?:e|es|ed|ing)\s+into\b", re.IGNORECASE), 2),
+    ("delve", re.compile(r"\bdelv(?:e|es|ed|ing)\b", re.IGNORECASE), 1),
+    (
+        "rich tapestry",
+        re.compile(
+            r"\b(?:rich|intricate|multifaceted|complex|broader)\s+tapestry\b", re.IGNORECASE
+        ),
+        2,
+    ),
+    ("tapestry", re.compile(r"\btapestry\b", re.IGNORECASE), 1),
+    ("testament", re.compile(r"\btestament\b", re.IGNORECASE), 1),
+    ("underscores", re.compile(r"\bunderscor(?:e|es|ed|ing)\b", re.IGNORECASE), 1),
+    (
+        "serves as",
+        re.compile(
+            r"\bserv(?:e|es|ed|ing)\s+as\s+(?:a|an)\s+"
+            r"(?:broader\s+|powerful\s+|vital\s+|crucial\s+|pivotal\s+)?"
+            r"(?:testament|catalyst|cornerstone|beacon|reminder|microcosm|linchpin|safeguard)\b",
+            re.IGNORECASE,
+        ),
+        1,
+    ),
+    ("multifaceted", re.compile(r"\bmultifaceted\b", re.IGNORECASE), 1),
+    (
+        "rapidly evolving landscape",
+        re.compile(
+            r"\b(?:in\s+today['\u2019]?s\s+)?(?:rapidly|ever[- ]?)evolving\s+"
+            r"(?:landscape|world|era|environment)\b",
+            re.IGNORECASE,
+        ),
+        2,
+    ),
+    (
+        "ever-changing landscape",
+        re.compile(
+            r"\b(?:in\s+today['\u2019]?s\s+)?(?:ever[- ]changing|fast[- ]paced)\s+"
+            r"(?:landscape|world|era|environment)\b",
+            re.IGNORECASE,
+        ),
+        2,
+    ),
+    (
+        "in an increasingly interconnected world",
+        re.compile(
+            r"\bin\s+an\s+increasingly\s+(?:interconnected|complex|globalized|digital)\s+world\b",
+            re.IGNORECASE,
+        ),
+        2,
+    ),
+    (
+        "navigating the complexities",
+        re.compile(r"\bnavigat(?:e|es|ed|ing)\s+the\s+complexit(?:y|ies)\b", re.IGNORECASE),
+        2,
+    ),
+    ("intricate interplay", re.compile(r"\bintricate\s+interplay\b", re.IGNORECASE), 2),
+    (
+        "fostering a nuanced understanding",
+        re.compile(
+            r"\bfoster(?:s|ed|ing)?\s+a\s+"
+            r"(?:nuanced|deeper|broader|holistic|comprehensive)\s+understanding\b",
+            re.IGNORECASE,
+        ),
+        2,
+    ),
+    (
+        "nuanced understanding",
+        re.compile(r"\bnuanced\s+(?:understanding|perspective)\b", re.IGNORECASE),
+        1,
+    ),
+    (
+        "plays a crucial role",
+        re.compile(
+            r"\bplay(?:s|ed|ing)?\s+a\s+(?:crucial|vital|pivotal|key|central)\s+role\b",
+            re.IGNORECASE,
+        ),
+        1,
+    ),
+    ("sheds light on", re.compile(r"\bshed(?:s|ding)?\s+light\s+on\b", re.IGNORECASE), 1),
+    (
+        "pave the way",
+        re.compile(r"\bpav(?:e|es|ed|ing)\s+the\s+way\s+(?:for|to)\b", re.IGNORECASE),
+        1,
+    ),
+    (
+        "shaping the future",
+        re.compile(
+            r"\bshap(?:e|es|ed|ing)\s+(?:sustainable\s+|the\s+|a\s+)?futures?\b", re.IGNORECASE
+        ),
+        1,
+    ),
+    (
+        "holistic approach",
+        re.compile(
+            r"\bholistic\s+(?:approach|perspective|understanding|framework)\b", re.IGNORECASE
+        ),
+        1,
+    ),
+    ("robust framework", re.compile(r"\brobust\s+framework\b", re.IGNORECASE), 1),
+    (
+        "in an era of",
+        re.compile(r"\bin\s+an\s+era\s+(?:of\s+rapid|marked\s+by)\b", re.IGNORECASE),
+        1,
+    ),
+    ("cannot be overstated", re.compile(r"\bcannot\s+be\s+overstated\b", re.IGNORECASE), 1),
+    ("paradigm shift", re.compile(r"\bparadigm\s+shift\b", re.IGNORECASE), 1),
+    ("double-edged sword", re.compile(r"\bdouble[- ]edged\s+sword\b", re.IGNORECASE), 1),
+    ("myriad/plethora", re.compile(r"\b(?:a\s+)?(?:myriad|plethora)\s+of\b", re.IGNORECASE), 1),
+    (
+        "cornerstone/beacon",
+        re.compile(r"\b(?:a\s+)?(?:cornerstone|beacon)\s+of\b", re.IGNORECASE),
+        1,
+    ),
+    ("stark reminder", re.compile(r"\b(?:stark|poignant)\s+reminder\b", re.IGNORECASE), 1),
+    ("at the forefront of", re.compile(r"\bat\s+the\s+forefront\s+of\b", re.IGNORECASE), 1),
+    (
+        "inextricably linked",
+        re.compile(r"\b(?:inextricably\s+linked|deeply\s+intertwined)\b", re.IGNORECASE),
+        1,
+    ),
+    (
+        "harness/unlock potential",
+        re.compile(
+            r"\b(?:harness(?:es|ed|ing)?\s+the\s+(?:power|potential)|"
+            r"unlock(?:s|ed|ing)?\s+(?:the\s+|new\s+)?(?:potential|possibilities))\b",
+            re.IGNORECASE,
+        ),
+        1,
+    ),
+    (
+        "bridge the gap",
+        re.compile(r"\bbridg(?:e|es|ed|ing)\s+the\s+(?:gap|divide)\b", re.IGNORECASE),
+        1,
+    ),
     (
         "stacked hedge",
         re.compile(
@@ -375,7 +555,16 @@ _RLHF_CRUTCH_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"might possibly indicate|it may perhaps be noted)\b",
             re.IGNORECASE,
         ),
+        2,
     ),
+)
+
+_RLHF_CRUTCH_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
+    (label, pat) for label, pat, _ in _RLHF_CRUTCH_RULES
+)
+
+_MILD_DISCOURSE_TRANSITIONS: Final[frozenset[str]] = frozenset(
+    {"Furthermore", "Moreover", "In conclusion"}
 )
 
 _RLHF_CRUTCH_ANY_RE: Final[re.Pattern[str]] = re.compile(
@@ -392,11 +581,22 @@ _EM_DASH_RE: Final[re.Pattern[str]] = re.compile(r"—|--")
 _FORMULAIC_OPENERS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
         "enumerative",
-        re.compile(r"^(?:firstly|secondly|thirdly|fourthly|finally|lastly)\b", re.IGNORECASE),
+        re.compile(
+            r"^(?:(?:firstly|secondly|thirdly|fourthly|finally|lastly)\b|"
+            r"(?:first|second|third|fourth),)",
+            re.IGNORECASE,
+        ),
     ),
     (
         "additive",
         re.compile(r"^(?:furthermore|moreover|additionally|in addition|besides)\b", re.IGNORECASE),
+    ),
+    (
+        "conclusive",
+        re.compile(
+            r"^(?:in conclusion|in summary|to conclude|to summarize|to summarise)\b",
+            re.IGNORECASE,
+        ),
     ),
     (
         "key-point",
@@ -936,6 +1136,29 @@ def _mean_pstdev(vals: Sequence[int]) -> tuple[float, float]:
     return mean, math.sqrt(var)
 
 
+def _match_rlhf_rules(text: str) -> tuple[tuple[str, int, bool], ...]:
+    """Return non-overlapping (label, weight, is_mild_transition) matches in text order."""
+    if _RLHF_CRUTCH_ANY_RE.search(text) is None:
+        return ()
+    raw: list[tuple[int, int, str, int]] = []
+    for label, pat, weight in _RLHF_CRUTCH_RULES:
+        for m in pat.finditer(text):
+            raw.append((m.start(), m.end(), label, weight))
+    if not raw:
+        return ()
+    # Keep higher-weight / longer spans first to avoid double-counting nested idioms.
+    raw.sort(key=lambda item: (-item[3], -(item[1] - item[0]), item[0]))
+    chosen: list[tuple[int, int, str, int]] = []
+    for start, end, label, weight in raw:
+        if any(not (end <= cs or start >= ce) for cs, ce, _, _ in chosen):
+            continue
+        chosen.append((start, end, label, weight))
+    chosen.sort(key=lambda item: item[0])
+    return tuple(
+        (label, weight, label in _MILD_DISCOURSE_TRANSITIONS) for _, _, label, weight in chosen
+    )
+
+
 def _audit_uniform_cadence(
     section: SectionIR,
     sentences: Sequence[SentenceUnit],
@@ -947,30 +1170,62 @@ def _audit_uniform_cadence(
     findings: list[GateFinding] = []
     if word_counts is None:
         word_counts = [len(w) for w in words_per_sent]
+
+    para_index_by_id: dict[int, int] = {}
+    for p_idx, para in enumerate(section.paragraphs):
+        for unit in para:
+            para_index_by_id[id(unit)] = p_idx
+
     eligible = [
-        (idx, word_counts[idx])
+        (idx, para_index_by_id.get(id(unit), 0), word_counts[idx])
         for idx, unit in enumerate(sentences)
         if unit.origin != "quote" and word_counts[idx] >= 8
     ]
     if len(eligible) < 5:
         return findings
 
-    std_floor = min(max(profile.sentence_len_std * 0.4, 1.8), 2.6)
+    in_para_std_floor = min(max(profile.sentence_len_std * 0.24, 1.2), 1.55)
+    cross_para_std_floor = min(max(profile.sentence_len_std * 0.19, 1.0), 1.25)
     i = 0
     while i <= len(eligible) - 5:
         # Ensure the 5 sentences are contiguous in the section.
         if eligible[i + 4][0] - eligible[i][0] != 4:
             i += 1
             continue
-        run_lengths = [eligible[k][1] for k in range(i, i + 5)]
+        same_para_5 = eligible[i][1] == eligible[i + 4][1]
+        if same_para_5:
+            min_run = 5
+            std_floor = in_para_std_floor
+            max_cv = 0.085
+            max_range = 4
+        else:
+            if i + 5 >= len(eligible) or eligible[i + 5][0] - eligible[i][0] != 5:
+                i += 1
+                continue
+            min_run = 6
+            std_floor = cross_para_std_floor
+            max_cv = 0.075
+            max_range = 3
+
+        run_lengths = [eligible[k][2] for k in range(i, i + min_run)]
         run_mean, run_std = _mean_pstdev(run_lengths)
-        if run_mean >= 12.0 and run_std <= std_floor:
-            end_pos = i + 5
+        if (
+            run_mean >= 12.0
+            and run_std <= std_floor
+            and (run_std / run_mean) <= max_cv
+            and (max(run_lengths) - min(run_lengths)) <= max_range
+        ):
+            end_pos = i + min_run
             while end_pos < len(eligible) and eligible[end_pos][0] - eligible[end_pos - 1][0] == 1:
-                run_lengths.append(eligible[end_pos][1])
-                _, next_std = _mean_pstdev(run_lengths)
-                if next_std > std_floor:
+                cand_lengths = [*run_lengths, eligible[end_pos][2]]
+                next_mean, next_std = _mean_pstdev(cand_lengths)
+                if (
+                    next_std > std_floor
+                    or (next_std / next_mean) > max_cv
+                    or (max(cand_lengths) - min(cand_lengths)) > max_range
+                ):
                     break
+                run_lengths = cand_lengths
                 end_pos += 1
             first_idx = eligible[i][0]
             run_count = end_pos - i
@@ -1019,16 +1274,12 @@ def _audit_rlhf_crutches(
         return findings
 
     # Precompute per-sentence hits once so overlapping windows avoid rescanning regexes.
-    sent_hits: list[tuple[tuple[str, ...], int, int] | None] = []
+    sent_hits: list[tuple[tuple[tuple[str, int, bool], ...], int, int] | None] = []
     for unit, non_quoted in zip(sentences, clean_texts, strict=True):
         if unit.origin == "quote" or not non_quoted:
             sent_hits.append(None)
             continue
-        labels = (
-            tuple(label for label, pat in _RLHF_CRUTCH_PATTERNS if pat.search(non_quoted))
-            if has_crutch and _RLHF_CRUTCH_ANY_RE.search(non_quoted) is not None
-            else ()
-        )
+        deduped_hits = _match_rlhf_rules(non_quoted) if has_crutch else ()
         nx = (
             len(_NOT_X_BUT_Y_RE.findall(non_quoted))
             if has_not and ("not" in non_quoted or "Not" in non_quoted or "NOT" in non_quoted)
@@ -1039,7 +1290,7 @@ def _audit_rlhf_crutches(
             if has_dash and ("—" in non_quoted or "--" in non_quoted)
             else 0
         )
-        sent_hits.append((labels, nx, dashes) if (labels or nx or dashes) else None)
+        sent_hits.append((deduped_hits, nx, dashes) if (deduped_hits or nx or dashes) else None)
 
     last_flagged_end = -1
     for start, end in windows:
@@ -1047,17 +1298,25 @@ def _audit_rlhf_crutches(
             continue
         matched_labels: list[str] = []
         first_hit_sentence: SentenceUnit | None = None
+        lexical_score = 0
+        mild_count = 0
         not_x_hits = 0
         em_dash_hits = 0
+        paired_em_dash = False
 
         for idx in range(start, end):
             hit = sent_hits[idx]
             if hit is None:
                 continue
-            labels, nx, dashes = hit
+            hits, nx, dashes = hit
             unit = sentences[idx]
-            if labels:
-                matched_labels.extend(labels)
+            if hits:
+                for lbl, weight, is_mild in hits:
+                    matched_labels.append(lbl)
+                    if is_mild:
+                        mild_count += weight
+                    else:
+                        lexical_score += weight
                 if first_hit_sentence is None:
                     first_hit_sentence = unit
             if nx:
@@ -1067,16 +1326,29 @@ def _audit_rlhf_crutches(
             if dashes:
                 em_dash_hits += dashes
                 if dashes >= 2:
-                    matched_labels.append("em-dash clause chain")
+                    paired_em_dash = True
                     if first_hit_sentence is None:
                         first_hit_sentence = unit
 
-        if not_x_hits >= 2 or (not_x_hits >= 1 and matched_labels):
+        total_score = lexical_score + mild_count + not_x_hits
+        if not_x_hits >= 2 or (not_x_hits >= 1 and lexical_score >= 1):
             matched_labels.append("not-X-but-Y contrast")
-        if em_dash_hits >= 3 and "em-dash clause chain" not in matched_labels:
+        if em_dash_hits >= 3 or (paired_em_dash and lexical_score >= 1):
+            total_score += 1
             matched_labels.append("em-dash clause chain")
 
-        if matched_labels and first_hit_sentence is not None:
+        # Require either: >=2 lexical/cluster points, or >=2 mild transitions,
+        # or >=1 lexical cliché paired with structural crutches (>=2 total),
+        # or >=2 structural crutches (not-X-but-Y / heavy em-dash chains).
+        has_enough_evidence = (
+            lexical_score >= 2
+            or mild_count >= 2
+            or (lexical_score >= 1 and total_score >= 2)
+            or not_x_hits >= 2
+            or em_dash_hits >= 4
+            or (not_x_hits >= 1 and em_dash_hits >= 3)
+        )
+        if has_enough_evidence and matched_labels and first_hit_sentence is not None:
             last_flagged_end = end
             unique_labels = list(dict.fromkeys(matched_labels))
             findings.append(
@@ -1112,7 +1384,23 @@ def _paragraph_opener_key(
             words = _tokenize_words(cleaned)
         if not words:
             continue
-        two_word = " ".join(w.lower() for w in words[:2]) if len(words) >= 2 else words[0].lower()
+        if len(words) >= 3 and words[1].lower() in {
+            "the",
+            "a",
+            "an",
+            "this",
+            "these",
+            "that",
+            "those",
+            "such",
+            "our",
+            "their",
+        }:
+            two_word = " ".join(w.lower() for w in words[:3])
+        elif len(words) >= 2:
+            two_word = " ".join(w.lower() for w in words[:2])
+        else:
+            two_word = words[0].lower()
         formula_class: str | None = None
         for cls_name, pat in _FORMULAIC_OPENERS:
             if pat.search(cleaned):
@@ -1133,14 +1421,19 @@ def _audit_opener_symmetry(
     by_opener: dict[str, list[SentenceUnit]] = {}
     by_class: dict[str, list[SentenceUnit]] = {}
 
+    formula_units: list[SentenceUnit] = []
+    para_count = 0
+
     for para in section.paragraphs:
         two_word, formula_class, unit = _paragraph_opener_key(para, cleaned_words_by_id)
         if unit is None:
             continue
+        para_count += 1
         if two_word is not None:
             by_opener.setdefault(two_word, []).append(unit)
         if formula_class is not None:
             by_class.setdefault(formula_class, []).append(unit)
+            formula_units.append(unit)
 
     flagged = False
     for opener, units in by_opener.items():
@@ -1165,6 +1458,7 @@ def _audit_opener_symmetry(
     if not flagged:
         for cls_name, units in by_class.items():
             if len(units) >= 3:
+                flagged = True
                 findings.append(
                     GateFinding(
                         code="stylometry-opener-symmetry",
@@ -1180,6 +1474,28 @@ def _audit_opener_symmetry(
                         remediation="Drop formulaic paragraph transitions and open directly with evidence or tension.",
                     )
                 )
+
+    if (
+        not flagged
+        and len(formula_units) >= 3
+        and para_count > 0
+        and (len(formula_units) / para_count) >= 0.6
+    ):
+        findings.append(
+            GateFinding(
+                code="stylometry-opener-symmetry",
+                severity="advisory",
+                gate_group="stylometry",
+                section_id=section.section_id,
+                sentence_id=formula_units[0].sentence_id,
+                message=(
+                    f"{len(formula_units)} of {para_count} paragraphs in section {section.section_id} "
+                    f"rely on formulaic transition openers."
+                ),
+                excerpt=formula_units[0].text[:180],
+                remediation="Drop formulaic paragraph transitions and open directly with evidence or tension.",
+            )
+        )
 
     return findings
 
@@ -1212,7 +1528,7 @@ def _audit_unsourced_filler(
         joined = " ".join(clean_texts[i] for i in run_indices)
         filler_hits = sum(len(pat.findall(joined)) for pat in _GENERIC_FILLER_PATTERNS)
         filler_rate = 100.0 * filler_hits / total_words
-        if filler_hits >= 3 and filler_rate >= 1.5:
+        if filler_hits >= 5 and filler_rate >= 2.5:
             first_unit = sentences[run_indices[0]]
             findings.append(
                 GateFinding(
@@ -1337,11 +1653,7 @@ def _normalized_words(text: str) -> set[str]:
 
 
 def _count_rlhf_hits(text: str) -> int:
-    hits = (
-        sum(1 for _, pat in _RLHF_CRUTCH_PATTERNS if pat.search(text))
-        if _RLHF_CRUTCH_ANY_RE.search(text) is not None
-        else 0
-    )
+    hits = len(_match_rlhf_rules(text))
     if ("not" in text or "Not" in text or "NOT" in text) and _NOT_X_BUT_Y_RE.search(text):
         hits += 1
     if ("—" in text or "--" in text) and len(_EM_DASH_RE.findall(text)) >= 2:
