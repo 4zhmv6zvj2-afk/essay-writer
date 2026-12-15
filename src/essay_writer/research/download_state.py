@@ -58,6 +58,7 @@ class DownloadFailureRow(TypedDict, total=False):
     attempts: Required[int]
     doi: str
     title: str
+    path: str
     read_gaps: list[dict[str, object]]
 
 
@@ -262,25 +263,53 @@ def _base_pdf_stem(filename: str) -> str:
     return _COLLISION_SUFFIX.sub("", stem)
 
 
+_GENERIC_PDF_FILENAMES = frozenset(
+    {
+        "article.pdf",
+        "download.pdf",
+        "document.pdf",
+        "file.pdf",
+        "fulltext.pdf",
+        "index.pdf",
+        "main.pdf",
+        "manuscript.pdf",
+        "paper.pdf",
+        "pdf.pdf",
+        "report.pdf",
+        "viewcontent.pdf",
+    }
+)
+
+
 def _url_pdf_filename(url: str) -> str:
     try:
         raw_path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
     except ValueError:
         return ""
-    name = raw_path.rsplit("/", 1)[-1].strip()
-    if name.casefold().endswith(".pdf"):
-        return name.casefold()
+    name = raw_path.rsplit("/", 1)[-1].strip().casefold()
+    if name.endswith(".pdf") and name not in _GENERIC_PDF_FILENAMES:
+        return name
     return ""
 
 
 def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     """True when a PDF filename stem matches a source's doi, title, url, or id slug."""
+    if pdf.name.casefold() in _GENERIC_PDF_FILENAMES:
+        return False
     stem = slug(pdf.stem)
     if len(stem) < TOKEN_MIN:
         return False
-    for key in ("doi", "title", "url", "id"):
+    for key in ("doi", "id"):
         token = slug(row.get(key))
         if len(token) >= TOKEN_MIN and (token in stem or stem in token):
+            return True
+    for key in ("title", "url"):
+        token = slug(row.get(key))
+        if len(token) < TOKEN_MIN:
+            continue
+        if stem == token or token in stem:
+            return True
+        if stem in token and len(stem) >= 12 and (len(stem) / len(token)) >= 0.45:
             return True
     return False
 
@@ -300,6 +329,7 @@ class SavedPdfIndex:
         urls: set[str] = set()
         dois: set[str] = set()
         filenames: set[str] = {path.name.casefold() for path in saved_pdfs if path.name}
+        pdf_known_dois: dict[str, str] = {}
 
         for item in self._papers:
             for key in ("url", "oa_url", "pdf_url"):
@@ -315,9 +345,13 @@ class SavedPdfIndex:
                     pdf_path = Path(raw_path.strip().replace("\\", "/"))
                     pdfs.append(pdf_path)
                     if pdf_path.name:
-                        filenames.add(pdf_path.name.casefold())
+                        folded_name = pdf_path.name.casefold()
+                        filenames.add(folded_name)
+                        if doi_key:
+                            pdf_known_dois[folded_name] = doi_key
 
         self._pdfs: tuple[Path, ...] = tuple(pdfs)
+        self._pdf_known_dois: dict[str, str] = pdf_known_dois
         self._urls: frozenset[str] = frozenset(urls)
         self._dois: frozenset[str] = frozenset(dois)
         self._filenames: frozenset[str] = frozenset(filenames)
@@ -351,10 +385,41 @@ class SavedPdfIndex:
             if isinstance(pdf_files, list):
                 paper_rows.extend(item for item in pdf_files if isinstance(item, Mapping))
 
+        good_paper_names: set[str] = set()
+        for item in paper_rows:
+            for key in ("path", "locator"):
+                raw_path = item.get(key)
+                if isinstance(raw_path, str) and raw_path.strip():
+                    good_paper_names.add(Path(raw_path.strip().replace("\\", "/")).name.casefold())
+
+        gap_failed_names: set[str] = set()
+        gap_failed_stems: set[str] = set()
+        raw_failures = loaded_state.get("failures")
+        if isinstance(raw_failures, list):
+            for fail in raw_failures:
+                if not isinstance(fail, Mapping) or fail.get("bucket") != "read-gap":
+                    continue
+                fail_path = fail.get("path")
+                if isinstance(fail_path, str) and fail_path.strip():
+                    gap_failed_names.add(Path(fail_path.strip().replace("\\", "/")).name.casefold())
+                f_doi = canonical_doi(fail.get("doi"))
+                f_url = web_address(fail.get("url"))
+                if f_doi or f_url:
+                    gap_failed_stems.add(pdf_stem(f_doi or None, f_url).casefold())
+
         saved_pdfs: list[Path] = []
         folder = uploads_dir(essay_id)
         if folder.is_dir():
-            saved_pdfs.extend(pdf_path for pdf_path in folder.glob("*.pdf") if pdf_path.is_file())
+            for pdf_path in folder.glob("*.pdf"):
+                if not pdf_path.is_file():
+                    continue
+                folded_name = pdf_path.name.casefold()
+                if folded_name not in good_paper_names and (
+                    folded_name in gap_failed_names
+                    or _base_pdf_stem(folded_name) in gap_failed_stems
+                ):
+                    continue
+                saved_pdfs.append(pdf_path)
         return cls(saved_pdfs, paper_rows)
 
     def matches(self, record: Mapping[str, object]) -> bool:
@@ -391,9 +456,19 @@ class SavedPdfIndex:
             ):
                 return True
 
-        if any(pdf_matches_row(path, record) for path in self._pdfs):
-            return True
-        return any(token_overlap(record, paper) for paper in self._papers)
+        for path in self._pdfs:
+            known_doi = self._pdf_known_dois.get(path.name.casefold())
+            if doi_key and known_doi and known_doi != doi_key:
+                continue
+            if pdf_matches_row(path, record):
+                return True
+        for paper in self._papers:
+            paper_doi = canonical_doi(paper.get("doi"))
+            if doi_key and paper_doi and paper_doi != doi_key:
+                continue
+            if token_overlap(record, paper):
+                return True
+        return False
 
 
 def record_is_opened(

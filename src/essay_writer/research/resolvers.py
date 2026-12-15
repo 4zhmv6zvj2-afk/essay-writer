@@ -20,7 +20,13 @@ from essay_writer.citations.harvard import page_value_kind
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
-from essay_writer.research.sources import canonical_doi, valid_doi
+from essay_writer.research.sources import (
+    ET_AL_TAIL,
+    canonical_doi,
+    structured_authors,
+    surname,
+    valid_doi,
+)
 from essay_writer.workspace import setup_store
 
 MAX_LOOKUP_BYTES = 1024 * 1024
@@ -134,7 +140,10 @@ def _normalize_title(title: str) -> str:
 
 
 def _title_matches(gathered_title: str, record_title: str) -> bool:
-    return _normalize_title(gathered_title) == _normalize_title(record_title)
+    if _normalize_title(gathered_title) == _normalize_title(record_title):
+        return True
+    norm_gathered = _normalize_registry_title(gathered_title)
+    return bool(norm_gathered) and norm_gathered == _normalize_registry_title(record_title)
 
 
 def _doi_in_text(doi: str, text: str) -> bool:
@@ -223,11 +232,18 @@ def _surname(author: object) -> str | None:
                 return found
         return None
     if isinstance(author, str) and author.strip():
-        value = author.strip()
-        if "," in value:
-            return value.split(",", 1)[0].strip() or None
-        parts = value.split()
-        return parts[-1] if parts else None
+        cleaned = ET_AL_TAIL.sub("", author.strip()).strip()
+        if not cleaned:
+            return None
+        parsed = structured_authors(cleaned)
+        if parsed:
+            first = parsed[0]
+            for key in ("family", "organisation"):
+                val = first.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        lead = surname(cleaned)
+        return lead or None
     return None
 
 
@@ -267,7 +283,10 @@ _CROSSREF_SELECT = (
     "DOI,title,container-title,volume,issue,page,article-number,"
     "publisher,publisher-location,issued,author,updated-by"
 )
-_CROSSREF_BOOK_REPORT_FILTER = "type:book,type:book-chapter,type:report"
+_CROSSREF_BOOK_REPORT_FILTER = (
+    "type:book,type:book-chapter,type:report,type:proceedings-article,"
+    "type:monograph,type:edited-book,type:posted-content"
+)
 
 
 def _match_crossref_items(
@@ -656,13 +675,18 @@ def _gathered_title_or_doi(source: dict[str, Any], text: str) -> tuple[str | Non
     matched_title: str | None = None
     matched_doi: str | None = None
     folded = text.casefold()
-    if title_text and title_text.casefold() in folded:
+    collapsed = re.sub(r"\s+", " ", folded)
+    if title_text and (
+        title_text.casefold() in folded
+        or _normalize_title(title_text) in collapsed
+        or _normalize_registry_title(title_text) in _normalize_registry_title(collapsed)
+    ):
         matched_title = title_text
     else:
         for line in text.splitlines():
             cleaned = line.strip()
             if cleaned.casefold() in folded and len(cleaned) > 12 and " " in cleaned:
-                if title_text and _normalize_title(cleaned) == _normalize_title(title_text):
+                if title_text and _title_matches(cleaned, title_text):
                     matched_title = title_text
                     break
     for field in ("doi",):

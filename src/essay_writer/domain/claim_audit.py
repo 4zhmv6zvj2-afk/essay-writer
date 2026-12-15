@@ -97,7 +97,10 @@ _STOPWORDS: Final[frozenset[str]] = frozenset(
 # Legitimate rubric criterion weights (e.g. "Critical evaluation (30%)", "weight 40%",
 # "Band: Distinction (75%)") and empirical percentages ("fell 18%") remain cleanly allowed.
 _MARK_OUT_OF_100_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)(?:100|\d{1,2})\s*(?:/|out\s+of)\s*100\b",
+    r"(?<!\d)(?:100|\d{1,2})\s*(?:/|out\s+of)\s*100\b"
+    r"(?!\s+(?:participants?|patients?|respondents?|subjects?|cases?|people|individuals?|"
+    r"schools?|firms?|households?|studies|papers?|trials?|doctors?|nurses?|workers?|"
+    r"voters?|drivers?|residents?)\b)",
     re.IGNORECASE,
 )
 _PREDICTED_GRADE_OR_MARK_RE: Final[re.Pattern[str]] = re.compile(
@@ -106,22 +109,29 @@ _PREDICTED_GRADE_OR_MARK_RE: Final[re.Pattern[str]] = re.compile(
     r"|\b(?:grade|mark|score)\s+prediction\b",
     re.IGNORECASE,
 )
+_EMPIRICAL_SCORE_MODIFIER_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:depression|anxiety|apgar|likert|credit|test|iq|z|t|f1|brier|propensity|"
+    r"risk|pain|symptom|quality|readability|severity|composite|mean|median|average|"
+    r"baseline|clinical|cognitive|wellbeing|satisfaction|mood|sleep|stress|mobility|"
+    r"tumou?r|cancer|histologic(?:al)?|pathologic(?:al)?)\s*[- ]?\s*$",
+    re.IGNORECASE,
+)
 _NUMERIC_SCORE_OR_MARK_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:overall|final|total|essay|draft|estimated|predicted)\s+)?(?:score|mark)\s*"
-    r"(?::|is|of|=|at|around|about)\s*(?:\d{1,3}(?:\.\d+)?\s*(?:/\s*\d{1,3}|%|out\s+of\s+\d{1,3})?)\b"
-    r"|\b(?:score|mark)\s*:\s*\d{1,3}(?:\.\d+)?\b",
+    r"(?::|is|of|=|at|around|about)\s*(?:\d{1,3}(?:\.\d+)?\s*(?:/\s*\d{1,3}|%|out\s+of\s+\d{1,3})?)(?!\w)"
+    r"|\b(?:score|mark)\s*:\s*\d{1,3}(?:\.\d+)?(?!\w)",
     re.IGNORECASE,
 )
 _GRADE_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:overall\s+|final\s+|estimated\s+|predicted\s+)?grade\s*(?::|is|of|=)\s*"
     r"(?:first(?:\s*-?\s*class)?|2:1|2:2|upper\s+second|lower\s+second|third(?:\s*-?\s*class)?|"
-    r"distinction|merit|pass|fail|[A-F][+-]?|\d{1,3}\s*(?:%|/\s*100)?)\b",
+    r"distinction|merit|pass|fail|(?-i:[A-F][+-]?)|\d{1,3}\s*(?:%|/\s*100)?)(?!\w)",
     re.IGNORECASE,
 )
 _WOULD_SCORE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:would\s+(?:score|earn|receive|get)|earns?\s+a|scores?\s+a?|deserves?\s+a?)\s+"
+    r"\b(?:would\s+(?:score|earn|receive|get)|earns?|scores?|deserves?)(?:\s+an?)?\s+"
     r"(?:\d{1,3}\s*(?:%|/\s*\d{1,3}|out\s+of\s+\d{1,3})|first(?:\s*-?\s*class)?|2:1|2:2|"
-    r"upper\s+second|lower\s+second|distinction|merit|[A-F][+-]?)\b",
+    r"upper\s+second|lower\s+second|distinction|merit|(?-i:[A-F][+-]?))(?!\w)",
     re.IGNORECASE,
 )
 _DEGREE_CLASS_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:2:1|2:2)\b", re.IGNORECASE)
@@ -200,42 +210,132 @@ def _content_tokens(text: str) -> set[str]:
     return tokens
 
 
+_EXPLICIT_PAGE_BOUNDARY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:---\s*)?\[?\s*pages?\s+(\d{1,5})\b",
+    re.IGNORECASE,
+)
+_LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z])-\r?\n([a-z])")
+
+
 def _extract_page_block(source_text: str, page: str) -> str | None:
     """Locate the opened text segment for a cited printed page number."""
     match = _PAGE_NUMBER_START_RE.search(page)
     if match is None:
         return None
     target_page = match.group(0)
+    target_int = int(target_page)
     lines = source_text.splitlines()
     if not lines:
         return None
 
-    marker_re = re.compile(
-        rf"(?:^\s*+{re.escape(target_page)}\s*+$"
-        rf"|\bpages?\s++{re.escape(target_page)}\b"
-        rf"|\bp\.\s*+{re.escape(target_page)}\b)",
+    def _is_nearby_page(num_str: str) -> bool:
+        try:
+            diff = abs(int(num_str) - target_int)
+        except ValueError:
+            return False
+        return 1 <= diff <= 5
+
+    # 1. Explicit page boundary headers (e.g. "--- Page 12 ---", "[Page 12]", "Page 12").
+    explicit_idx: int | None = None
+    for idx, line in enumerate(lines):
+        m = _EXPLICIT_PAGE_BOUNDARY_RE.match(line.strip())
+        if m is not None and m.group(1) == target_page:
+            explicit_idx = idx
+            break
+    if explicit_idx is not None:
+        collected: list[str] = []
+        for idx in range(explicit_idx + 1, len(lines)):
+            stripped = lines[idx].strip()
+            if not stripped:
+                continue
+            if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
+                break
+            m_num = _STANDALONE_PAGE_RE.match(stripped)
+            if m_num is not None and _is_nearby_page(m_num.group(1)):
+                break
+            collected.append(stripped)
+            if sum(len(part) for part in collected) >= 1200:
+                break
+        joined = " ".join(collected).strip()
+        if joined:
+            return joined
+
+    # 2. Standalone numeric page lines, detecting footer vs header orientation.
+    standalone_idx: int | None = None
+    for idx, line in enumerate(lines):
+        m_num = _STANDALONE_PAGE_RE.match(line)
+        if m_num is not None and m_num.group(1) == target_page:
+            standalone_idx = idx
+            break
+
+    if standalone_idx is not None:
+        non_empty = [(idx, line.strip()) for idx, line in enumerate(lines) if line.strip()]
+        last_is_standalone = bool(non_empty and _STANDALONE_PAGE_RE.match(non_empty[-1][1]))
+        first_is_standalone = bool(non_empty and _STANDALONE_PAGE_RE.match(non_empty[0][1]))
+        is_footer = last_is_standalone and (not first_is_standalone or len(non_empty) >= 2)
+        # If there is no prose before standalone_idx at all, it must be a header.
+        has_prose_before = any(
+            not _STANDALONE_PAGE_RE.match(text) for idx, text in non_empty if idx < standalone_idx
+        )
+        has_prose_after = any(
+            not _STANDALONE_PAGE_RE.match(text) for idx, text in non_empty if idx > standalone_idx
+        )
+        if is_footer and has_prose_before:
+            collected_rev: list[str] = []
+            for idx in range(standalone_idx - 1, -1, -1):
+                stripped = lines[idx].strip()
+                if not stripped:
+                    continue
+                m_num = _STANDALONE_PAGE_RE.match(stripped)
+                if m_num is not None and _is_nearby_page(m_num.group(1)):
+                    break
+                if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
+                    break
+                collected_rev.append(stripped)
+                if sum(len(part) for part in collected_rev) >= 1200:
+                    break
+            joined = " ".join(reversed(collected_rev)).strip()
+            if joined:
+                return joined
+        elif has_prose_after:
+            collected = []
+            for idx in range(standalone_idx + 1, len(lines)):
+                stripped = lines[idx].strip()
+                if not stripped:
+                    continue
+                m_num = _STANDALONE_PAGE_RE.match(stripped)
+                if m_num is not None and _is_nearby_page(m_num.group(1)):
+                    break
+                if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
+                    break
+                collected.append(stripped)
+                if sum(len(part) for part in collected) >= 1200:
+                    break
+            joined = " ".join(collected).strip()
+            if joined:
+                return joined
+
+    # 3. Fallback: inline "Page N" or "p. N" marker only when no standalone page markers exist.
+    has_any_standalone = any(_STANDALONE_PAGE_RE.match(line) for line in lines)
+    if has_any_standalone:
+        return None
+    fallback_re = re.compile(
+        rf"(?:\bpages?\s++{re.escape(target_page)}\b|\bp\.\s*+{re.escape(target_page)}\b)",
         re.IGNORECASE,
     )
     start_idx: int | None = None
     for idx, line in enumerate(lines):
-        if marker_re.search(line):
+        if fallback_re.search(line):
             start_idx = idx
             break
     if start_idx is None:
         return None
-
-    collected: list[str] = []
-    # Include the matched line if it carries prose beyond the bare page number.
-    first_line = lines[start_idx].strip()
-    if not _STANDALONE_PAGE_RE.match(first_line):
-        collected.append(first_line)
+    collected = [lines[start_idx].strip()]
     for idx in range(start_idx + 1, len(lines)):
         stripped = lines[idx].strip()
         if not stripped:
             continue
-        if _STANDALONE_PAGE_RE.match(stripped) and stripped != target_page:
-            break
-        if re.match(r"^(?:---\s*)?\[?\s*page\s+\d+\b", stripped, re.IGNORECASE):
+        if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
             break
         collected.append(stripped)
         if sum(len(part) for part in collected) >= 1200:
@@ -250,7 +350,8 @@ def _extract_keyword_block(source_text: str, sentence_text: str) -> str | None:
     if not sent_tokens:
         return None
 
-    lines = [line.strip() for line in source_text.splitlines() if line.strip()]
+    dehyphenated = _LINEBREAK_HYPHEN_RE.sub(r"\1\2", source_text)
+    lines = [line.strip() for line in dehyphenated.splitlines() if line.strip()]
     if not lines:
         return None
 
@@ -269,6 +370,16 @@ def _extract_keyword_block(source_text: str, sentence_text: str) -> str | None:
 
     window_start = max(0, best_idx - 1)
     window_end = min(len(lines), best_idx + 2)
+    while sum(len(lines[i]) for i in range(window_start, window_end)) < 240 and window_end < len(
+        lines
+    ):
+        window_end += 1
+    while (
+        sum(len(lines[i]) for i in range(window_start, window_end)) < 160
+        and window_start > 0
+        and (sent_tokens & _content_tokens(lines[window_start - 1]))
+    ):
+        window_start -= 1
     window = [
         lines[i] for i in range(window_start, window_end) if not _STANDALONE_PAGE_RE.match(lines[i])
     ]
@@ -553,20 +664,29 @@ def find_unanchored_citations(
     return notes
 
 
+def _has_non_empirical_match(pattern: re.Pattern[str], text: str) -> bool:
+    for m in pattern.finditer(text):
+        prefix = text[max(0, m.start() - 32) : m.start()]
+        if _EMPIRICAL_SCORE_MODIFIER_RE.search(prefix) is not None:
+            continue
+        return True
+    return False
+
+
 def contains_numeric_grade_prediction(text: str) -> bool:
     """Return True if ``text`` contains marks out of 100, predicted grades, or numeric score labels.
 
     Cleanly allows legitimate rubric criterion weight labels (such as
     ``Critical evaluation (30%)``, ``weight 40%``, or ``Band: Distinction (75%)``)
-    and empirical percentages in academic prose.
+    and empirical percentages or clinical/survey scores in academic prose.
     """
     if not isinstance(text, str) or not text.strip():
         return False
     return bool(
         _MARK_OUT_OF_100_RE.search(text)
         or _PREDICTED_GRADE_OR_MARK_RE.search(text)
-        or _NUMERIC_SCORE_OR_MARK_LABEL_RE.search(text)
-        or _GRADE_LABEL_RE.search(text)
+        or _has_non_empirical_match(_NUMERIC_SCORE_OR_MARK_LABEL_RE, text)
+        or _has_non_empirical_match(_GRADE_LABEL_RE, text)
         or _WOULD_SCORE_RE.search(text)
         or _has_standalone_degree_class(text)
     )
