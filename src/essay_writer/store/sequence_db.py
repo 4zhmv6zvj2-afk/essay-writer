@@ -185,6 +185,106 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
+def _empty_gate_blocker_summary() -> dict[str, Any]:
+    """Return a fresh zeroed code-only gate blocker summary."""
+    return {
+        "blocked_commits": 0,
+        "total_blockers": 0,
+        "by_code": {},
+        "latest_revision_codes": [],
+    }
+
+
+def _safe_json_loads(raw: Any) -> Any:
+    """Parse JSON text safely, returning ``{}`` if malformed or non-string."""
+    if not isinstance(raw, str):
+        return {}
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return {}
+
+
+def _summarize_gate_blocker_rows(
+    raw_details_rows: Sequence[Any],
+    *,
+    latest_revision: int | None,
+) -> dict[str, Any]:
+    """Aggregate code-only counts from ``gate_blockers`` provenance ``details_json`` rows.
+
+    ``by_code`` keys are sorted alphabetically for deterministic output across
+    direct calls, health reports, and ``sort_keys=True`` support bundles.
+    """
+    blocked_commits = 0
+    total_blockers = 0
+    by_code: dict[str, int] = {}
+    latest_revision_codes: list[str] = []
+
+    for raw_details in raw_details_rows:
+        blocked_commits += 1
+        details: Any
+        if isinstance(raw_details, Mapping):
+            details = raw_details
+        elif isinstance(raw_details, str):
+            try:
+                details = json.loads(raw_details)
+            except (json.JSONDecodeError, ValueError):
+                continue
+        else:
+            continue
+        if not isinstance(details, Mapping):
+            continue
+
+        valid_counts: dict[str, int] = {}
+        raw_code_counts = details.get("blocker_code_counts")
+        if isinstance(raw_code_counts, Mapping):
+            for raw_code, raw_cnt in raw_code_counts.items():
+                if (
+                    isinstance(raw_code, str)
+                    and raw_code.strip()
+                    and isinstance(raw_cnt, int)
+                    and not isinstance(raw_cnt, bool)
+                    and raw_cnt > 0
+                ):
+                    code = raw_code.strip()
+                    valid_counts[code] = valid_counts.get(code, 0) + raw_cnt
+
+        if valid_counts:
+            for code, cnt in valid_counts.items():
+                by_code[code] = by_code.get(code, 0) + cnt
+            total_blockers += sum(valid_counts.values())
+        else:
+            raw_count = details.get("blocker_count")
+            if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count > 0:
+                total_blockers += raw_count
+
+        row_rev = details.get("revision")
+        if (
+            latest_revision is not None
+            and isinstance(row_rev, int)
+            and not isinstance(row_rev, bool)
+            and row_rev == latest_revision
+        ):
+            codes: list[str] = []
+            raw_codes = details.get("blocker_codes")
+            if isinstance(raw_codes, list):
+                codes = list(
+                    dict.fromkeys(
+                        item.strip() for item in raw_codes if isinstance(item, str) and item.strip()
+                    )
+                )
+            if not codes and valid_counts:
+                codes = list(valid_counts.keys())
+            latest_revision_codes = codes
+
+    return {
+        "blocked_commits": blocked_commits,
+        "total_blockers": total_blockers,
+        "by_code": dict(sorted(by_code.items())),
+        "latest_revision_codes": latest_revision_codes,
+    }
+
+
 def _normalize_tutor_comments(
     comments: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -1486,6 +1586,41 @@ class SequenceStore:
                 for ev_id, ev_type, actor, summary, details_json, created_at in rows
             ]
 
+    def summarize_gate_blockers(self) -> dict[str, Any]:
+        """Return a read-only, code-only summary of recorded ``gate_blockers`` provenance events.
+
+        ``by_code`` is sorted alphabetically by blocker code for deterministic ordering.
+        Safe on missing/empty databases and malformed ``details_json`` payloads.
+        """
+        with self._read_conn() as conn:
+            if conn is None:
+                return _empty_gate_blocker_summary()
+            tables = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            if "provenance_events" not in tables:
+                return _empty_gate_blocker_summary()
+            latest_revision: int | None = None
+            if "manuscript_revisions" in tables:
+                rev_row = conn.execute("SELECT MAX(revision) FROM manuscript_revisions").fetchone()
+                if rev_row is not None and rev_row[0] is not None:
+                    latest_revision = int(rev_row[0])
+            rows = conn.execute(
+                """
+                SELECT details_json
+                FROM provenance_events
+                WHERE event_type = 'gate_blockers'
+                ORDER BY id ASC
+                """
+            ).fetchall()
+            return _summarize_gate_blocker_rows(
+                [row[0] for row in rows],
+                latest_revision=latest_revision,
+            )
+
     # --- Meta helpers & debug snapshot ---
 
     def get_meta(self, key: str) -> str | None:
@@ -2098,6 +2233,7 @@ class SequenceStore:
                     "review_verdicts": [],
                     "pending_tx": [],
                     "provenance_events": [],
+                    "gate_blocker_summary": _empty_gate_blocker_summary(),
                 }
 
             meta_rows = conn.execute("SELECT key, value FROM meta ORDER BY key ASC").fetchall()
@@ -2219,11 +2355,20 @@ class SequenceStore:
                     "event_type": str(ev_type),
                     "actor": str(actor),
                     "summary": str(summary),
-                    "details": json.loads(details_json),
+                    "details": _safe_json_loads(details_json),
                     "created_at": str(ts),
                 }
                 for pid, ev_type, actor, summary, details_json, ts in prov_rows
             ]
+            latest_revision = int(rev_rows[-1][0]) if rev_rows else None
+            gate_blocker_summary = _summarize_gate_blocker_rows(
+                [
+                    details_json
+                    for _pid, ev_type, _actor, _summary, details_json, _ts in prov_rows
+                    if str(ev_type) == "gate_blockers"
+                ],
+                latest_revision=latest_revision,
+            )
 
             return {
                 "schema_version": SCHEMA_VERSION,
@@ -2238,4 +2383,5 @@ class SequenceStore:
                 "review_verdicts": review_verdicts,
                 "pending_tx": pending_tx,
                 "provenance_events": provenance_events,
+                "gate_blocker_summary": gate_blocker_summary,
             }

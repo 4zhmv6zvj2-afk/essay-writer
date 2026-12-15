@@ -167,6 +167,7 @@ def sequence_db_state(sequence: str) -> dict[str, Any] | None:
             "manuscript_revision": latest.revision if latest is not None else 0,
             "pending_tx_count": len(pending),
             "review_passed": review_passed,
+            "gate_blocker_summary": store.summarize_gate_blockers(),
         }
     except Exception:
         return {"present": True, "readable": False}
