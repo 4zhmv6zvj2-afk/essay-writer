@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -291,6 +292,25 @@ def candidate_secret_files() -> list[Path]:
     return secret_files
 
 
+def _has_private_user_ancestor(resolved: Path, shared_root: Path) -> bool:
+    """True when an existing non-symlink directory strictly under shared_root is owner-only (0700)."""
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:
+        return False
+    uid = geteuid()
+    candidate = resolved
+    while candidate != shared_root and candidate.is_relative_to(shared_root):
+        try:
+            st = os.lstat(candidate)
+        except OSError:
+            candidate = candidate.parent
+            continue
+        if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and (st.st_mode & 0o077) == 0:
+            return True
+        candidate = candidate.parent
+    return False
+
+
 def safe_beside_mirror_dir(app_parent: Path) -> bool:
     """True only when mirroring setup files into app_parent stays off shared, home, or workspace trees."""
     if (
@@ -310,19 +330,33 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
     ):
         return False
     tempdir = Path(tempfile.gettempdir()).resolve()
-    if resolved == tempdir:
+    shared_temp_roots: list[Path] = []
+    for raw_root in (
+        Path("/", "tmp"),
+        Path("/", "private", "tmp"),
+        Path("/", "var", "tmp"),
+        Path("/", "private", "var", "tmp"),
+    ):
+        try:
+            resolved_root = raw_root.resolve()
+        except OSError:
+            resolved_root = raw_root
+        if resolved_root not in shared_temp_roots:
+            shared_temp_roots.append(resolved_root)
+    if resolved == tempdir or resolved in shared_temp_roots:
         return False
-    shared_temp_roots: list[Path] = [
-        Path("/", "tmp").resolve(),
-        Path("/", "var", "tmp").resolve(),
-    ]
     try:
-        if tempdir.is_dir() and (tempdir.stat().st_mode & 0o002) != 0:
+        if (
+            tempdir not in shared_temp_roots
+            and tempdir.is_dir()
+            and (tempdir.stat().st_mode & 0o002) != 0
+        ):
             shared_temp_roots.append(tempdir)
     except OSError:
         pass
-    if any(resolved == root or resolved.is_relative_to(root) for root in shared_temp_roots):
-        return False
+    for root in shared_temp_roots:
+        if resolved.is_relative_to(root) and not _has_private_user_ancestor(resolved, root):
+            return False
     try:
         docs_root = (Path.home() / "Documents").resolve()
         if resolved == docs_root or resolved.is_relative_to(docs_root):

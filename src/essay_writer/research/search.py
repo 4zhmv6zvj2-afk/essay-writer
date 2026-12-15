@@ -248,7 +248,7 @@ def _student_lookup_detail(detail: str) -> str:
     match = _NON_PUBLIC_ADDRESS.search(scrubbed)
     if match is None:
         return scrubbed[:200]
-    _OPERATOR.warning("look-up refused: %s", scrubbed)
+    _OPERATOR.warning("look-up refused: non-public address")
     rest = scrubbed[match.end() :].lstrip(" .")
     if rest.endswith(">"):
         rest = rest[:-1].rstrip()

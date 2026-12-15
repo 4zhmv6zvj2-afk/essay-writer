@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import socket
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from email.message import Message
@@ -483,7 +485,7 @@ def test_research_integrity_retractions_downloads_dois_dns_search_and_url(
                     ],
                 }
             }
-            if "api.crossref.org" in url
+            if urllib.parse.urlparse(url).hostname == "api.crossref.org"
             else None
         ),
     )
@@ -783,9 +785,28 @@ def test_webp_fail_closed_updater_pinning_setup_tmp_brief_meta_and_page_span(
     assert new_req is not None
     assert new_req._safe_url_allowed_hosts == update._ASSET_HOSTS  # type: ignore[attr-defined]
 
-    # 3. setup_store.safe_beside_mirror_dir rejects /tmp/<sub_dir> and /var/tmp/<sub_dir> via is_relative_to.
+    # 3. setup_store.safe_beside_mirror_dir rejects shared /tmp and /var/tmp subdirs unless isolated under an owner-only 0700 ancestor.
+    assert setup_store.safe_beside_mirror_dir(Path("/tmp")) is False
+    assert setup_store.safe_beside_mirror_dir(Path("/var/tmp")) is False
     assert setup_store.safe_beside_mirror_dir(Path("/tmp/essay-writer-sub-test")) is False
     assert setup_store.safe_beside_mirror_dir(Path("/var/tmp/essay-writer-sub-test")) is False
+    shared_tmp = Path(tempfile.mkdtemp(prefix="ew-shared-tmp-", dir="/tmp"))
+    private_tmp = Path(tempfile.mkdtemp(prefix="ew-private-tmp-", dir="/tmp"))
+    try:
+        shared_tmp.chmod(0o755)
+        shared_nested = shared_tmp / "app"
+        shared_nested.mkdir(mode=0o755)
+        assert setup_store.safe_beside_mirror_dir(shared_tmp) is False
+        assert setup_store.safe_beside_mirror_dir(shared_nested) is False
+
+        private_tmp.chmod(0o700)
+        private_nested = private_tmp / "app"
+        private_nested.mkdir(mode=0o700)
+        assert setup_store.safe_beside_mirror_dir(private_tmp) is True
+        assert setup_store.safe_beside_mirror_dir(private_nested) is True
+    finally:
+        shutil.rmtree(shared_tmp, ignore_errors=True)
+        shutil.rmtree(private_tmp, ignore_errors=True)
 
     # 4. brief/assignment_gate._read_brief_meta caps read size at 2 MiB.
     ws = tmp_path / "ws"
