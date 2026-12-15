@@ -114,6 +114,9 @@ MARGIN_LINE_NUM_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^[ \t]*\d{1,4}\t+"
 LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<=[^\W\d_])[-\u2010\u2011\u00ad][ \t]*+\r?\n[ \t]*+(?=[^\W\d_])"
 )
+_SPACE_AFTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<=[^\W\d_])[-\u2010\u2011][ \t\u00a0]++([^\W\d_])"
+)
 _LETTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])")
 _EDITORIAL_CAP_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
@@ -149,6 +152,24 @@ def normalize_quote_text(text: str) -> str:
         cleaned = _EDITORIAL_CAP_BRACKET_RE.sub(r"\1", cleaned)
         cleaned = _SIC_BRACKET_RE.sub("", cleaned)
     return " ".join(cleaned.split()).strip().casefold()
+
+
+def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
+    """Normalize quote text after collapsing strictly ``<letter>- <lowercase_letter>`` PDF wraps.
+
+    Checked before casefolding so uppercase words (``post- War``, ``foo- Bar``), digits
+    (``10- 20``, ``non- 12``), en/em dashes, and punctuation are never collapsed.
+    """
+    if "-" not in text and "\u2010" not in text and "\u2011" not in text:
+        return normalize_quote_text(text)
+    cleaned = unicodedata.normalize("NFC", text).translate(ZERO_WIDTH_TRANS)
+    if "\n" in cleaned or "\r" in cleaned:
+        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
+    cleaned = _SPACE_AFTER_HYPHEN_RE.sub(
+        lambda m: m.group(1) if m.group(1).islower() else m.group(0),
+        cleaned,
+    )
+    return normalize_quote_text(cleaned)
 
 
 def _is_word_boundary_match(haystack: str, pos: int, length: int) -> bool:
@@ -247,15 +268,19 @@ def quote_appears_in_normalized(
     norm_quote: str,
     norm_source: str,
     norm_stripped_margin: str | None = None,
+    *,
+    extra_norm_sources: Sequence[str] = (),
 ) -> bool:
     """Return True if ``norm_quote`` appears inside pre-normalized ``norm_source``."""
     if not norm_quote:
         return False
     if _quote_matches_normalized(norm_quote, norm_source):
         return True
-    if norm_stripped_margin is not None:
-        return _quote_matches_normalized(norm_quote, norm_stripped_margin)
-    return False
+    if norm_stripped_margin is not None and _quote_matches_normalized(
+        norm_quote, norm_stripped_margin
+    ):
+        return True
+    return any(alt and _quote_matches_normalized(norm_quote, alt) for alt in extra_norm_sources)
 
 
 def quote_appears_in_text(quote: str, source_text: str) -> bool:
@@ -263,11 +288,22 @@ def quote_appears_in_text(quote: str, source_text: str) -> bool:
     norm_quote = normalize_quote_text(quote)
     if not norm_quote:
         return False
-    if _quote_matches_normalized(norm_quote, normalize_quote_text(source_text)):
+    norm_source = normalize_quote_text(source_text)
+    if _quote_matches_normalized(norm_quote, norm_source):
+        return True
+    norm_wrapped = normalize_quote_text_with_hyphen_wraps(source_text)
+    if norm_wrapped != norm_source and _quote_matches_normalized(norm_quote, norm_wrapped):
         return True
     stripped_margin = MARGIN_LINE_NUM_RE.sub("", source_text)
     if stripped_margin != source_text:
-        return _quote_matches_normalized(norm_quote, normalize_quote_text(stripped_margin))
+        norm_margin = normalize_quote_text(stripped_margin)
+        if _quote_matches_normalized(norm_quote, norm_margin):
+            return True
+        norm_margin_wrapped = normalize_quote_text_with_hyphen_wraps(stripped_margin)
+        if norm_margin_wrapped != norm_margin and _quote_matches_normalized(
+            norm_quote, norm_margin_wrapped
+        ):
+            return True
     return False
 
 

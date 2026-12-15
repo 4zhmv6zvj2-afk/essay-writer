@@ -187,6 +187,7 @@ _INITIAL_SPLIT = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
 _SURNAME_WORD = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
 _ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
+GENERATIONAL_SUFFIXES = _ROMAN_SUFFIXES | frozenset({"Jr", "Jr.", "Sr", "Sr."})
 ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\.?\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
 AUTHOR_PARTICLES = frozenset(
     {
@@ -247,6 +248,19 @@ def is_surname_particle(word: str) -> bool:
 
 
 _is_particle = is_surname_particle
+
+
+def is_generational_suffix(token: str) -> bool:
+    """True when ``token`` is a personal generational suffix (e.g. ``Jr.``, ``Sr.``, ``III``)."""
+    return token.strip() in GENERATIONAL_SUFFIXES
+
+
+def split_given_suffix(value: str) -> tuple[str, str]:
+    """Split a trailing generational suffix off a given-name/initials segment."""
+    words = value.strip().split()
+    if len(words) >= 2 and is_generational_suffix(words[-1]):
+        return " ".join(words[:-1]), words[-1]
+    return value.strip(), ""
 
 
 def _is_personal_given_token(token: str) -> bool:
@@ -320,7 +334,10 @@ def surname(author: str) -> str:
     family = family_name(cleaned)
     if not family:
         return ""
-    return family.split()[-1]
+    words = family.split()
+    while len(words) > 1 and is_generational_suffix(words[-1]):
+        words.pop()
+    return words[-1]
 
 
 _AUTHOR_HEADER_CONNECTORS = AUTHOR_PARTICLES | frozenset(
@@ -920,11 +937,11 @@ def token_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
 
 
 def display_surname(words: list[str]) -> str:
-    """Family-name word with leading and trailing initials removed."""
+    """Family-name word with leading/trailing initials and generational suffixes removed."""
     kept = list(words)
     while kept and _is_initial(kept[0]):
         kept = kept[1:]
-    while kept and _is_initial(kept[-1]):
+    while kept and (_is_initial(kept[-1]) or (len(kept) > 1 and is_generational_suffix(kept[-1]))):
         kept = kept[:-1]
     if not kept:
         return ""
@@ -948,7 +965,10 @@ def author_groups(author: str) -> list[list[str]]:
         current: list[str] = []
         for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
             words = [word for word in part.split() if word]
-            if words and all(_is_initial(word) for word in words):
+            if words and (
+                all(_is_initial(word) for word in words)
+                or (current and len(words) == 1 and is_generational_suffix(words[0]))
+            ):
                 current.extend(words)
                 continue
             if current:
@@ -1582,9 +1602,12 @@ def is_organisation_name(value: str) -> bool:
         return True
     if "," in cleaned:
         parts = [part.strip() for part in cleaned.split(",") if part.strip()]
+        if len(parts) == 3 and is_generational_suffix(parts[2]):
+            parts = parts[:2]
         if len(parts) == 2:
-            after_tokens = parts[1].split()
-            if _is_initials_only(parts[1]) or (
+            given_core, _suffix = split_given_suffix(parts[1])
+            after_tokens = given_core.split()
+            if _is_initials_only(given_core) or (
                 after_tokens
                 and all(_is_personal_given_token(tok) for tok in after_tokens)
                 and not is_organisation_name(parts[0])
@@ -1605,8 +1628,8 @@ def is_organisation_name(value: str) -> bool:
     return _has_multiword_org_cue(raw_tokens, words)
 
 
-def split_natural_person(value: str) -> tuple[str, str] | None:
-    """Split a given-name-first personal name into ``(family, given)``, or ``None``.
+def split_natural_person_parts(value: str) -> tuple[str, str, str] | None:
+    """Split a given-name-first personal name into ``(family, given, suffix)``, or ``None``.
 
     Returns ``None`` for single-word names, initials-only labels, organisations,
     and all-caps acronyms (such as ``UK DEFRA`` or ``IPCC WGI``).
@@ -1617,21 +1640,40 @@ def split_natural_person(value: str) -> tuple[str, str] | None:
     words = cleaned.split()
     if len(words) < 2 or all(_is_initial(word) for word in words):
         return None
-    end = len(words)
-    start = end - 2 if end >= 3 and words[-1] in _ROMAN_SUFFIXES else end - 1
-    while start > 0 and _is_particle(words[start - 1]):
+    suffix = ""
+    core_words = words
+    if len(words) >= 3 and is_generational_suffix(words[-1]):
+        suffix = words[-1]
+        core_words = words[:-1]
+    if len(core_words) < 2 or all(_is_initial(word) for word in core_words):
+        return None
+    start = len(core_words) - 1
+    while start > 0 and _is_particle(core_words[start - 1]):
         start -= 1
     if start <= 0:
         return None
-    given_words = words[:start]
-    family_words = words[start:]
+    given_words = core_words[:start]
+    family_words = core_words[start:]
     if not all(_is_personal_given_token(word) for word in given_words):
         return None
     if any(ch.isdigit() or ch in "()[]" for word in family_words for ch in word):
         return None
-    if all(_is_initial(word) for word in family_words):
+    if all(_is_initial(word) for word in family_words) or is_generational_suffix(family_words[-1]):
         return None
-    return " ".join(family_words), " ".join(given_words)
+    return " ".join(family_words), " ".join(given_words), suffix
+
+
+def split_natural_person(value: str) -> tuple[str, str] | None:
+    """Split a given-name-first personal name into ``(family, given)``, or ``None``.
+
+    Returns ``None`` for single-word names, initials-only labels, organisations,
+    and all-caps acronyms (such as ``UK DEFRA`` or ``IPCC WGI``).
+    """
+    parts = split_natural_person_parts(value)
+    if parts is None:
+        return None
+    family, given, _suffix = parts
+    return family, given
 
 
 def _parse_single_author(value: str) -> dict[str, str] | None:
@@ -1641,16 +1683,41 @@ def _parse_single_author(value: str) -> dict[str, str] | None:
         return None
     if is_organisation_name(raw):
         return {"organisation": raw}
-    split = split_natural_person(raw)
+    split = split_natural_person_parts(raw)
     if split is not None:
-        family, given = split
-        return {"family": family, "given": given}
+        family, given, suffix = split
+        person = {"family": family, "given": given}
+        if suffix:
+            person["suffix"] = suffix
+        return person
     words = raw.split()
     if len(words) == 1:
         return {"family": words[0]}
     if all(not _is_personal_given_token(word) for word in words):
         return {"organisation": raw}
     return {"family": raw}
+
+
+def _make_inverted_author(family: str, raw_given: str, suffix: str = "") -> dict[str, str]:
+    cleaned_given = raw_given.strip()
+    if not suffix and is_generational_suffix(cleaned_given):
+        return {"family": family, "suffix": cleaned_given}
+    given_core, inline_suffix = split_given_suffix(cleaned_given)
+    effective_suffix = suffix or inline_suffix
+    person: dict[str, str] = {"family": family, "given": given_core}
+    if effective_suffix:
+        person["suffix"] = effective_suffix
+    return person
+
+
+def _is_personal_given_segment(segment: str) -> bool:
+    core, _suffix = split_given_suffix(segment)
+    if not core or is_generational_suffix(core):
+        return False
+    tokens = core.split()
+    return bool(tokens) and (
+        _is_initials_only(core) or all(_is_personal_given_token(tok) for tok in tokens)
+    )
 
 
 def _parse_person(value: str) -> dict[str, str] | None:
@@ -1664,7 +1731,11 @@ def _parse_person(value: str) -> dict[str, str] | None:
         if family.strip():
             person["family"] = family.strip()
         if given.strip():
-            person["given"] = given.strip()
+            given_core, inline_suffix = split_given_suffix(given.strip())
+            if given_core:
+                person["given"] = given_core
+            if inline_suffix:
+                person["suffix"] = inline_suffix
         return person or None
     return _parse_single_author(raw)
 
@@ -1684,27 +1755,44 @@ def _parse_comma_chunk(chunk: str) -> list[dict[str, str]]:
         person = _parse_single_author(parts[0])
         return [person] if person else []
     if len(parts) == 2:
+        given_core, inline_suffix = split_given_suffix(parts[1])
         if (
-            not _is_initials_only(parts[1])
+            not inline_suffix
+            and not _is_initials_only(given_core)
             and split_natural_person(parts[0]) is not None
             and split_natural_person(parts[1]) is not None
         ):
             first = _parse_single_author(parts[0])
             second = _parse_single_author(parts[1])
             return [person for person in (first, second) if person]
-        return [{"family": parts[0], "given": parts[1]}]
+        return [_make_inverted_author(parts[0], parts[1])]
+    if (
+        len(parts) == 3
+        and is_generational_suffix(parts[2])
+        and not is_organisation_name(parts[0])
+        and not is_organisation_name(parts[1])
+        and split_natural_person(parts[0]) is None
+        and _is_personal_given_segment(parts[1])
+    ):
+        return [_make_inverted_author(parts[0], parts[1], parts[2])]
     found: list[dict[str, str]] = []
     index = 0
     while index < len(parts):
         current = parts[index]
-        if (
-            index + 1 < len(parts)
-            and not _is_initials_only(current)
-            and _is_initials_only(parts[index + 1])
-        ):
-            found.append({"family": current, "given": parts[index + 1]})
-            index += 2
-            continue
+        if index + 1 < len(parts) and not _is_initials_only(current):
+            next_core, next_inline = split_given_suffix(parts[index + 1])
+            if _is_initials_only(next_core):
+                if (
+                    not next_inline
+                    and index + 2 < len(parts)
+                    and is_generational_suffix(parts[index + 2])
+                ):
+                    found.append(_make_inverted_author(current, next_core, parts[index + 2]))
+                    index += 3
+                    continue
+                found.append(_make_inverted_author(current, parts[index + 1]))
+                index += 2
+                continue
         single = _parse_single_author(current)
         if single:
             found.append(single)
@@ -1740,12 +1828,15 @@ def _structured_name(item: Mapping[str, Any]) -> dict[str, Any] | None:
     et_al = item.get("et_al") is True
     family = _clean(item.get("family"))
     given = _clean(item.get("given"))
+    suffix = _clean(item.get("suffix"))
     if family or given:
         person: dict[str, Any] = {}
         if family:
             person["family"] = family
         if given:
             person["given"] = given
+        if suffix:
+            person["suffix"] = suffix
         if et_al:
             person["et_al"] = True
         return person

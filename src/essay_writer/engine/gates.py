@@ -41,6 +41,7 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     format_roman_page,
     normalize_quote_text,
+    normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
     quote_appears_in_normalized,
 )
@@ -774,6 +775,37 @@ def _audit_anchor(
     return findings
 
 
+def _secondary_quote_sources(
+    src_text: str,
+    norm_src: str,
+    norm_margin: str | None,
+    edge_stripped_text: str,
+) -> tuple[str, ...]:
+    """Build deduplicated secondary normalized haystacks (space-after-hyphen wraps + edge-stripped)."""
+    seen: set[str] = {norm_src}
+    if norm_margin is not None:
+        seen.add(norm_margin)
+    out: list[str] = []
+
+    def _add(candidate: str) -> None:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            out.append(candidate)
+
+    _add(normalize_quote_text_with_hyphen_wraps(src_text))
+    if norm_margin is not None:
+        stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
+        _add(normalize_quote_text_with_hyphen_wraps(stripped_margin))
+    if edge_stripped_text:
+        _add(normalize_quote_text(edge_stripped_text))
+        _add(normalize_quote_text_with_hyphen_wraps(edge_stripped_text))
+        edge_margin = MARGIN_LINE_NUM_RE.sub("", edge_stripped_text)
+        if edge_margin != edge_stripped_text:
+            _add(normalize_quote_text(edge_margin))
+            _add(normalize_quote_text_with_hyphen_wraps(edge_margin))
+    return tuple(out)
+
+
 def _audit_unit_quotes(
     text: str,
     anchors: Sequence[CitationAnchor],
@@ -782,6 +814,8 @@ def _audit_unit_quotes(
     section_id: str,
     sentence_id: str,
     norm_quote_source_cache: dict[str, tuple[str, str | None]] | None = None,
+    edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+    secondary_quote_source_cache: dict[str, tuple[str, ...]] | None = None,
 ) -> list[GateFinding]:
     if not anchors or not source_texts_by_id:
         return []
@@ -821,6 +855,30 @@ def _audit_unit_quotes(
             if quote_appears_in_normalized(norm_quote, cached[0], cached[1]):
                 found_match = True
                 break
+            secondary = (
+                secondary_quote_source_cache.get(sid)
+                if secondary_quote_source_cache is not None
+                else None
+            )
+            if secondary is None:
+                edge_text = (
+                    edge_stripped_source_texts_by_id.get(sid, "")
+                    if edge_stripped_source_texts_by_id is not None
+                    else ""
+                )
+                secondary = _secondary_quote_sources(
+                    source_texts_by_id[sid],
+                    cached[0],
+                    cached[1],
+                    edge_text,
+                )
+                if secondary_quote_source_cache is not None:
+                    secondary_quote_source_cache[sid] = secondary
+            if secondary and quote_appears_in_normalized(
+                norm_quote, "", extra_norm_sources=secondary
+            ):
+                found_match = True
+                break
         if not found_match:
             cited_labels = ", ".join(dict.fromkeys(f"@{a.source_id}" for a in anchors))
             findings.append(
@@ -849,6 +907,7 @@ def _run_gate1_citations(
     evidence: EvidenceCatalog | None,
     gathered_texts: Sequence[str] | None,
     source_texts_by_id: Mapping[str, str] | None = None,
+    edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
     para_entries: Sequence[tuple[str, Sequence[Any], str]] | None = None,
 ) -> tuple[list[GateFinding], tuple[str, ...]]:
@@ -868,6 +927,7 @@ def _run_gate1_citations(
     printed_sets_cache: dict[str, frozenset[str]] = {}
     surname_haystack_cache: dict[str, tuple[str, str, str, str]] = {}
     norm_quote_source_cache: dict[str, tuple[str, str | None]] = {}
+    secondary_quote_source_cache: dict[str, tuple[str, ...]] = {}
 
     for section in manuscript.sections:
         if section.heading.strip():
@@ -951,6 +1011,8 @@ def _run_gate1_citations(
                         section_id=section.section_id,
                         sentence_id=unit.sentence_id,
                         norm_quote_source_cache=norm_quote_source_cache,
+                        edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+                        secondary_quote_source_cache=secondary_quote_source_cache,
                     )
                 )
                 if unit_has_markers:
@@ -1425,6 +1487,7 @@ def run_unified_gates(
     profile: StylometricProfile | None = None,
     gathered_texts: Sequence[str] | None = None,
     source_texts_by_id: Mapping[str, str] | None = None,
+    edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
     disk_blockers: Sequence[GateFinding] = (),
     word_count_acknowledged: bool = False,
     use_default_stylometry_profile: bool = True,
@@ -1440,6 +1503,7 @@ def run_unified_gates(
         evidence=evidence,
         gathered_texts=gathered_texts,
         source_texts_by_id=source_texts_by_id,
+        edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
         disk_blockers=disk_blockers,
         para_entries=para_entries,
     )

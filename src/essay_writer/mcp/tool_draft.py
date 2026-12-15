@@ -884,6 +884,7 @@ def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
         profile=loaded_profile,
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,
+        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
         disk_blockers=loaded_evidence.disk_blockers,
         word_count_acknowledged=effective_wc_ack,
     )

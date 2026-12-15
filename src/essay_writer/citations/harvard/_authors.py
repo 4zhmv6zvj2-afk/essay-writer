@@ -20,10 +20,13 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     author_year_present,
     is_all_caps_surname_word,
+    is_generational_suffix,
     is_organisation_name,
     is_surname_particle,
     normalize_surname_case,
+    split_given_suffix,
     split_natural_person,
+    split_natural_person_parts,
     surname,
     title_caps_surname_word,
 )
@@ -104,6 +107,58 @@ def _multi_word_natural(part: str) -> bool:
     return len(part.split()) >= 2 and not _is_loose_initial_part(part)
 
 
+def _format_person_entry(family: str, given: str, suffix: str = "") -> str:
+    family_norm = normalize_surname_case(family)
+    initials = given_initials(given)
+    base = f"{family_norm}, {initials}" if initials else family_norm
+    return f"{base}, {suffix}" if suffix else base
+
+
+def _parse_inverted_sequence(
+    parts: Sequence[str],
+    *,
+    allow_given_words: bool = False,
+) -> list[tuple[str, str, str]] | None:
+    """Parse comma-separated inverted author parts into ``(family, given, suffix)`` tuples."""
+    if len(parts) < 2:
+        return None
+    out: list[tuple[str, str, str]] = []
+    idx = 0
+    n = len(parts)
+    while idx < n:
+        if idx + 1 >= n:
+            return None
+        fam = parts[idx]
+        raw_given = parts[idx + 1]
+        if (
+            is_generational_suffix(fam)
+            or is_organisation_name(fam)
+            or is_organisation_name(raw_given)
+        ):
+            return None
+        given_core, inline_suffix = split_given_suffix(raw_given)
+        if not given_core or is_generational_suffix(given_core):
+            return None
+        valid_given = _is_loose_initial_part(given_core) or (
+            allow_given_words
+            and all(_is_personal_given_token(tok) for tok in given_core.split())
+            and split_natural_person(fam) is None
+        )
+        if not valid_given:
+            return None
+        if inline_suffix:
+            out.append((fam, given_core, inline_suffix))
+            idx += 2
+            continue
+        if idx + 2 < n and is_generational_suffix(parts[idx + 2]):
+            out.append((fam, given_core, parts[idx + 2]))
+            idx += 3
+            continue
+        out.append((fam, given_core, ""))
+        idx += 2
+    return out or None
+
+
 def _normalize_natural_person(chunk: str) -> str:
     stripped = chunk.strip()
     if not stripped or is_organisation_name(stripped):
@@ -111,6 +166,10 @@ def _normalize_natural_person(chunk: str) -> str:
     words = stripped.split()
     if len(words) < 2:
         return chunk
+    suffix = ""
+    if len(words) >= 3 and is_generational_suffix(words[-1]):
+        suffix = words[-1]
+        words = words[:-1]
     start = len(words)
     while start > 0 and is_all_caps_surname_word(words[start - 1]):
         start -= 1
@@ -119,6 +178,8 @@ def _normalize_natural_person(chunk: str) -> str:
     if not all(_is_personal_given_token(word) for word in words[:start]):
         return chunk
     normalized = words[:start] + [title_caps_surname_word(word) for word in words[start:]]
+    if suffix:
+        normalized.append(suffix)
     return " ".join(normalized)
 
 
@@ -134,29 +195,40 @@ def _normalize_inverted_chunk(chunk: str) -> str:
     if len(parts) == 1:
         result = _normalize_natural_person(parts[0])
     elif len(parts) == 2:
-        if _multi_word_natural(parts[0]) and _multi_word_natural(parts[1]):
+        given_core, _inline_suffix = split_given_suffix(parts[1])
+        if not _inline_suffix and _multi_word_natural(parts[0]) and _multi_word_natural(parts[1]):
             result = ", ".join(_normalize_natural_person(part) for part in parts)
         elif (
             not is_organisation_name(parts[0])
             and not is_organisation_name(parts[1])
+            and given_core
+            and not is_generational_suffix(given_core)
             and (
-                _is_loose_initial_part(parts[1])
-                or all(_is_personal_given_token(tok) for tok in parts[1].split())
+                _is_loose_initial_part(given_core)
+                or all(_is_personal_given_token(tok) for tok in given_core.split())
             )
         ):
             result = f"{normalize_surname_case(parts[0])}, {parts[1]}"
         else:
             return chunk
     elif (
-        len(parts) >= 4
-        and len(parts) % 2 == 0
-        and all(_is_loose_initial_part(parts[index]) for index in range(1, len(parts), 2))
+        len(parts) == 3
+        and is_generational_suffix(parts[2])
+        and _parse_inverted_sequence(parts, allow_given_words=True) is not None
     ):
-        updated = list(parts)
-        for index in range(0, len(updated), 2):
-            if not is_organisation_name(updated[index]):
-                updated[index] = normalize_surname_case(updated[index])
-        result = ", ".join(updated)
+        result = f"{normalize_surname_case(parts[0])}, {parts[1]}, {parts[2]}"
+    elif (inv_multi := _parse_inverted_sequence(parts, allow_given_words=False)) is not None:
+        rebuilt: list[str] = []
+        idx = 0
+        for fam, _given, _suf in inv_multi:
+            rebuilt.append(normalize_surname_case(fam))
+            rebuilt.append(parts[idx + 1])
+            if idx + 2 < len(parts) and is_generational_suffix(parts[idx + 2]):
+                rebuilt.append(parts[idx + 2])
+                idx += 3
+            else:
+                idx += 2
+        result = ", ".join(rebuilt)
     else:
         result = ", ".join(_normalize_natural_person(part) for part in parts)
     return f"{result}," if trailing_comma else result
@@ -270,27 +342,57 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     if not head or is_organisation_name(head):
         return normalized
     if "," in head:
-        pieces: list[str] = []
+        rendered_items: list[str] = []
+        converted = False
         for raw_chunk in _CONJUNCTION.split(head):
             chunk_clean = raw_chunk.strip().rstrip(",").strip()
             if not chunk_clean:
                 continue
             if "," not in chunk_clean:
-                pieces.append(chunk_clean)
-                continue
+                if is_organisation_name(chunk_clean):
+                    rendered_items.append(chunk_clean)
+                    continue
+                split = split_natural_person_parts(chunk_clean)
+                if split is not None:
+                    family, given, gen_suffix = split
+                    rendered_items.append(_format_person_entry(family, given, gen_suffix))
+                    converted = True
+                    continue
+                if len(chunk_clean.split()) == 1:
+                    rendered_items.append(chunk_clean)
+                    continue
+                return f"{head}{suffix}" if suffix else normalized
             subparts = [part.strip() for part in chunk_clean.split(",") if part.strip()]
-            if len(subparts) == 2 and (
-                _is_loose_initial_part(subparts[1])
-                or split_natural_person(subparts[0]) is None
-                or split_natural_person(subparts[1]) is None
-            ):
+            inv = _parse_inverted_sequence(subparts, allow_given_words=(len(subparts) <= 3))
+            if inv is not None:
+                if any(gen_suffix for _fam, _giv, gen_suffix in inv):
+                    for fam, giv, gen_suffix in inv:
+                        rendered_items.append(_format_person_entry(fam, giv, gen_suffix))
+                    converted = True
+                    continue
+                if all(_is_loose_initial_part(giv) for _fam, giv, _suf in inv):
+                    for fam, giv, gen_suffix in inv:
+                        rendered_items.append(
+                            f"{normalize_surname_case(fam)}, {giv}"
+                            if not gen_suffix
+                            else _format_person_entry(fam, giv, gen_suffix)
+                        )
+                    continue
                 return f"{head}{suffix}" if suffix else normalized
-            if len(subparts) < 2 or any(split_natural_person(part) is None for part in subparts):
-                return f"{head}{suffix}" if suffix else normalized
-            pieces.extend(subparts)
-        chunks = pieces
-    else:
-        chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
+            natural_splits = [split_natural_person_parts(part) for part in subparts]
+            if len(subparts) >= 2 and all(item is not None for item in natural_splits):
+                for item in natural_splits:
+                    if item is not None:
+                        family, given, gen_suffix = item
+                        rendered_items.append(_format_person_entry(family, given, gen_suffix))
+                converted = True
+                continue
+            return f"{head}{suffix}" if suffix else normalized
+        if not rendered_items or not converted:
+            return f"{head}{suffix}" if suffix else normalized
+        return join_authors(rendered_items) + suffix
+
+    chunks = [chunk.strip() for chunk in _CONJUNCTION.split(head) if chunk.strip()]
     if not chunks:
         return normalized
     rendered: list[str] = []
@@ -299,12 +401,10 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
         if is_organisation_name(chunk):
             rendered.append(chunk)
             continue
-        split = split_natural_person(chunk)
+        split = split_natural_person_parts(chunk)
         if split is not None:
-            family, given = split
-            family = normalize_surname_case(family)
-            initials = given_initials(given)
-            rendered.append(f"{family}, {initials}" if initials else family)
+            family, given, gen_suffix = split
+            rendered.append(_format_person_entry(family, given, gen_suffix))
             converted = True
             continue
         if len(chunk.split()) == 1:
@@ -322,10 +422,15 @@ def _record_text(record: Mapping[str, Any]) -> str:
         return organisation.strip()
     family = clean_text(record.get("family"))
     given = clean_text(record.get("given"))
+    suffix = clean_text(record.get("suffix")) or ""
     if given and family:
-        family = normalize_surname_case(family)
-        initials = given_initials(given)
-        return f"{family}, {initials}" if initials else family
+        given_core, inline_suffix = split_given_suffix(given)
+        if not suffix and inline_suffix:
+            given = given_core
+            suffix = inline_suffix
+        return _format_person_entry(family, given, suffix)
+    if family and suffix:
+        return f"{family}, {suffix}"
     return family or ""
 
 
@@ -375,6 +480,10 @@ def _initials_only(part: str) -> bool:
 
 def _natural_family(part: str) -> str:
     kept = [word for word in part.split() if not _dotted_initial_token(word)]
+    while len(kept) > 1 and is_generational_suffix(kept[-1]):
+        kept.pop()
+    if not kept:
+        return ""
     start = len(kept) - 1
     while start > 0 and is_surname_particle(kept[start - 1]):
         start -= 1
@@ -411,7 +520,11 @@ def _authors_before_plain_final(left: str) -> list[str]:
         return []
     if _final_conjunction(left) is not None:
         return parse_authors(left)
-    return [_one_author(part) for part in _comma_parts(left)]
+    parts = _comma_parts(left)
+    inv = _parse_inverted_sequence(parts, allow_given_words=(len(parts) <= 3))
+    if inv is not None:
+        return [fam for fam, _given, _suf in inv]
+    return [_one_author(part) for part in parts]
 
 
 def _inverted_pairs(text: str) -> list[str]:
@@ -420,10 +533,23 @@ def _inverted_pairs(text: str) -> list[str]:
         return []
     if len(parts) == 1:
         return [_one_author(parts[0])]
-    paired = len(parts) - (len(parts) % 2)
-    names = [parts[index] for index in range(0, paired, 2)]
-    if len(parts) % 2 == 1:
-        names.append(_one_author(parts[-1]))
+    inv = _parse_inverted_sequence(parts, allow_given_words=(len(parts) <= 3))
+    if inv is not None:
+        return [fam for fam, _given, _suf in inv]
+    names: list[str] = []
+    idx = 0
+    while idx < len(parts):
+        if idx + 1 < len(parts):
+            names.append(parts[idx])
+            if idx + 2 < len(parts) and is_generational_suffix(parts[idx + 2]):
+                idx += 3
+            else:
+                idx += 2
+            continue
+        if names and is_generational_suffix(parts[idx]):
+            break
+        names.append(_one_author(parts[idx]))
+        idx += 1
     return names
 
 
@@ -440,6 +566,9 @@ def _comma_only(text: str) -> list[str]:
         return []
     if len(parts) == 1:
         return [_one_author(parts[0])]
+    inv = _parse_inverted_sequence(parts, allow_given_words=(len(parts) <= 3))
+    if inv is not None:
+        return [fam for fam, _given, _suf in inv]
     if len(parts) == 2:
         if _multi_word(parts[0]) and _multi_word(parts[1]):
             return [_natural_family(parts[0]), _natural_family(parts[1])]
@@ -608,24 +737,26 @@ def _organisation_name(source: Mapping[str, Any]) -> str:
 
 
 def _canonical_person_identity(text: str) -> str:
-    """Normalize a personal author to ``family, initials`` so ``Smith, J.`` matches ``John Smith``."""
+    """Normalize a personal author to ``family, initials[, suffix]``."""
     cleaned = text.strip()
     if not cleaned:
         return ""
     if is_organisation_name(cleaned):
         return cleaned
     if "," in cleaned:
+        subparts = _comma_parts(cleaned)
+        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
+        if inv is not None and len(inv) == 1:
+            fam, giv, gen_suffix = inv[0]
+            return _format_person_entry(fam, giv, gen_suffix)
         family, given = (part.strip() for part in cleaned.split(",", 1))
         if family and given:
-            family_norm = normalize_surname_case(family)
-            initials = given_initials(given)
-            return f"{family_norm}, {initials}" if initials else family_norm
-    split = split_natural_person(cleaned)
+            given_core, inline_suffix = split_given_suffix(given)
+            return _format_person_entry(family, given_core, inline_suffix)
+    split = split_natural_person_parts(cleaned)
     if split is not None:
-        family, given = split
-        family_norm = normalize_surname_case(family)
-        initials = given_initials(given)
-        return f"{family_norm}, {initials}" if initials else family_norm
+        family, given, gen_suffix = split
+        return _format_person_entry(family, given, gen_suffix)
     return _normalize_person_string(cleaned)
 
 
@@ -642,12 +773,11 @@ def _split_identity_authors(text: str) -> list[str]:
             chunks.append(piece)
             continue
         subparts = [p.strip() for p in piece.split(",") if p.strip()]
-        if (
-            len(subparts) >= 4
-            and len(subparts) % 2 == 0
-            and all(_is_loose_initial_part(subparts[i]) for i in range(1, len(subparts), 2))
-        ):
-            chunks.extend(f"{subparts[i]}, {subparts[i + 1]}" for i in range(0, len(subparts), 2))
+        inv = _parse_inverted_sequence(subparts, allow_given_words=(len(subparts) <= 3))
+        if inv is not None:
+            chunks.extend(
+                f"{fam}, {giv}, {suf}" if suf else f"{fam}, {giv}" for fam, giv, suf in inv
+            )
         elif len(subparts) >= 2 and all(
             not _is_loose_initial_part(p) and split_natural_person(p) is not None for p in subparts
         ):
@@ -678,12 +808,17 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                 else:
                     family = clean_text(record.get("family"))
                     given = clean_text(record.get("given"))
+                    gen_suffix = clean_text(record.get("suffix")) or ""
                     if given and family:
-                        family_norm = normalize_surname_case(family)
-                        initials = given_initials(given)
-                        piece = f"{family_norm}, {initials}" if initials else family_norm
+                        given_core, inline_suffix = split_given_suffix(given)
+                        if not gen_suffix and inline_suffix:
+                            given = given_core
+                            gen_suffix = inline_suffix
+                        piece = _format_person_entry(family, given, gen_suffix)
                     else:
-                        piece = family or ""
+                        piece = (
+                            f"{family}, {gen_suffix}" if family and gen_suffix else (family or "")
+                        )
             else:
                 continue
             if piece:
@@ -762,13 +897,15 @@ def _flat_harvard_author_fallback(author: str) -> str:
         return ""
     parts: list[str] = []
     for chunk in chunks:
-        split = split_natural_person(chunk)
+        split = split_natural_person_parts(chunk)
         if split is not None:
-            family, given = split
+            family, given, gen_suffix = split
             initials = given_initials(given)
             if not initials:
                 return ""
-            parts.append(f"{family}, {initials}")
+            parts.append(
+                f"{family}, {initials}, {gen_suffix}" if gen_suffix else f"{family}, {initials}"
+            )
             continue
         words = chunk.split()
         if len(words) < 2:
