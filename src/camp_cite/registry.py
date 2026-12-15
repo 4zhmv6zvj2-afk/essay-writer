@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from camp_cite.model import StyleMetadata
+from camp_cite.styles.apa7 import Apa7Plugin
 from camp_cite.styles.base import StylePlugin
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 
@@ -66,3 +67,4 @@ def list_styles() -> tuple[StyleMetadata, ...]:
 
 # Register built-in styles.
 register_style(HarvardCtrPlugin())
+register_style(Apa7Plugin())

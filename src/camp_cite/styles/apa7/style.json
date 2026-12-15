@@ -1,0 +1,28 @@
+{
+  "style_id": "apa7",
+  "display_name": "APA 7th Edition",
+  "edition": "APA 7th Edition",
+  "source": "Publication Manual of the American Psychological Association (7th ed., 2020), recorded in docs/referencing-apa.md",
+  "et_al_from": 3,
+  "et_al_label": "et al.",
+  "et_al_italic": false,
+  "max_reference_authors": 20,
+  "reference_ellipsis_use_first": 19,
+  "reference_ellipsis": ", ... ",
+  "parenthetical_and": "&",
+  "narrative_and": "and",
+  "citation_separator": "; ",
+  "page_single": "p.",
+  "page_range": "pp.",
+  "missing_year": "n.d.",
+  "secondary_connector": "as cited in",
+  "bibliography_layout": {
+    "heading": "References",
+    "heading_centered": true,
+    "heading_bold": true,
+    "page_break_before": true,
+    "line_spacing": 2.0,
+    "hanging_indent_inches": 0.5,
+    "space_after_pt": 0.0
+  }
+}
