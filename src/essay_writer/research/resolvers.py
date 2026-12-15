@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import http.client
 import json
 import os
@@ -9,12 +10,14 @@ import re
 import unicodedata
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Final
 
 from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.citations.harvard import page_value_kind
+from essay_writer.diagnostics import redaction
+from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
 from essay_writer.research.sources import canonical_doi, valid_doi
 from essay_writer.workspace import setup_store
@@ -764,3 +767,531 @@ def field_provenance(source: dict[str, Any]) -> dict[str, str]:
 
 def allowed_free_resolver(name: str) -> bool:
     return name.strip().casefold() in FREE_RESOLVERS
+
+
+_OPENALEX_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.openalex.org"})
+_SNOWBALL_MAX_SEEDS: Final[int] = 3
+_SNOWBALL_MAX_REQUESTS: Final[int] = 6
+_SNOWBALL_MAX_REFS_PER_SEED: Final[int] = 20
+_SNOWBALL_MAX_BATCH_REFS: Final[int] = 25
+_SNOWBALL_MAX_RESULTS: Final[int] = 20
+_SNOWBALL_MAX_AUTHORS: Final[int] = 12
+_SNOWBALL_MAX_ABSTRACT_WORDS: Final[int] = 500
+_SNOWBALL_MAX_ABSTRACT_WORD_LEN: Final[int] = 120
+_SNOWBALL_MAX_ABSTRACT_CHARS: Final[int] = 4_000
+_SNOWBALL_SEED_SELECT: Final[str] = (
+    "id,doi,title,publication_year,cited_by_count,referenced_works,"
+    "cited_by_api_url,authorships,primary_location,open_access,best_oa_location,is_retracted"
+)
+_SNOWBALL_WORK_SELECT: Final[str] = (
+    "id,doi,title,publication_year,cited_by_count,authorships,"
+    "primary_location,open_access,best_oa_location,is_retracted,abstract_inverted_index"
+)
+_OPENALEX_WORK_ID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:https?://openalex\.org/)?(W\d{1,15})$",
+    re.IGNORECASE,
+)
+
+
+def _openalex_work_id(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    match = _OPENALEX_WORK_ID_RE.fullmatch(raw.strip())
+    if match is None:
+        return None
+    return match.group(1).upper()
+
+
+def _scrub_snowball_text(text: str, *, extra_secrets: Sequence[str] = ()) -> str:
+    if not isinstance(text, str) or not text:
+        return ""
+    return redaction.scrub(text, [item for item in extra_secrets if item])
+
+
+def _is_pinned_openalex_url(url: str) -> bool:
+    if not isinstance(url, str) or not url.strip() or len(url) > safe_url.MAX_URL_LENGTH:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.casefold() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    host = (parsed.hostname or "").casefold().rstrip(".")
+    if host not in _OPENALEX_ALLOWED_HOSTS:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
+    path = parsed.path or ""
+    if not path.startswith("/works"):
+        return False
+    if "\\" in path or ".." in path or "%2e" in path.casefold():
+        return False
+    return True
+
+
+def _validated_openalex_cited_by_url(
+    raw_url: object,
+    *,
+    per_page: int,
+    api_key: str | None,
+) -> str | None:
+    """Validate and rebuild an OpenAlex ``cited_by_api_url`` pinned strictly to ``api.openalex.org``."""
+    if not isinstance(raw_url, str) or not _is_pinned_openalex_url(raw_url):
+        return None
+    parsed = urllib.parse.urlsplit(raw_url.strip())
+    query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+    cites_filter = ""
+    for key, value in query_pairs:
+        if key == "filter" and value.strip():
+            cites_filter = value.strip()
+            break
+    if not cites_filter:
+        return None
+    params: dict[str, Any] = {
+        "filter": cites_filter,
+        "sort": "cited_by_count:desc",
+        "per-page": per_page,
+        "select": _SNOWBALL_WORK_SELECT,
+    }
+    if api_key:
+        params["api_key"] = api_key
+    rebuilt = f"https://api.openalex.org{parsed.path}?" + urllib.parse.urlencode(params)
+    if len(rebuilt) > safe_url.MAX_URL_LENGTH:
+        return None
+    return rebuilt
+
+
+def _snowball_fetch_json(
+    url: str,
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> tuple[dict[str, Any] | None, str | None]:
+    """GET one OpenAlex snowball URL through ``safe_url`` with strict ``api.openalex.org`` host pinning."""
+    if not _is_pinned_openalex_url(url):
+        return None, "Refused non-OpenAlex URL."
+    try:
+        with safe_url.open_url(
+            url,
+            timeout=LOOKUP_TIMEOUT,
+            max_bytes=MAX_LOOKUP_BYTES,
+            headers={"User-Agent": USER_AGENT},
+            allowed_hosts=_OPENALEX_ALLOWED_HOSTS,
+        ) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            if status < 200 or status >= 300:
+                return None, f"OpenAlex returned HTTP {status}."
+            payload = json.loads(response.read().decode("utf-8"))
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as exc:
+        detail = _scrub_snowball_text(str(exc), extra_secrets=extra_secrets).strip()
+        return None, (detail[:220] or "OpenAlex lookup failed.")
+    if not isinstance(payload, dict):
+        return None, "OpenAlex returned an unexpected payload."
+    return payload, None
+
+
+def _snowball_abstract_from_index(
+    index: object,
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> str:
+    if not isinstance(index, Mapping) or not index:
+        return ""
+    placed: list[tuple[int, str]] = []
+    for word, positions in index.items():
+        if not isinstance(word, str) or not word.strip() or not isinstance(positions, list):
+            continue
+        clean_word = html.unescape(word.strip())[:_SNOWBALL_MAX_ABSTRACT_WORD_LEN].strip()
+        if not clean_word:
+            continue
+        for pos in positions:
+            if isinstance(pos, bool) or not isinstance(pos, int) or pos < 0:
+                continue
+            placed.append((pos, clean_word))
+            if len(placed) >= _SNOWBALL_MAX_ABSTRACT_WORDS:
+                break
+        if len(placed) >= _SNOWBALL_MAX_ABSTRACT_WORDS:
+            break
+    if not placed:
+        return ""
+    placed.sort(key=lambda item: item[0])
+    rebuilt = re.sub(r"\s+", " ", " ".join(word for _pos, word in placed))[
+        :_SNOWBALL_MAX_ABSTRACT_CHARS
+    ].strip()
+    return _scrub_snowball_text(rebuilt, extra_secrets=extra_secrets)
+
+
+def _snowball_oa_pdf_url(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> str | None:
+    candidates: list[object] = []
+    best = work.get("best_oa_location")
+    if isinstance(best, Mapping):
+        candidates.append(best.get("pdf_url"))
+    open_access = work.get("open_access")
+    if isinstance(open_access, Mapping) and open_access.get("is_oa"):
+        candidates.append(open_access.get("oa_url"))
+    for raw in candidates:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned or len(cleaned) > safe_url.MAX_URL_LENGTH:
+            continue
+        try:
+            parsed = urllib.parse.urlsplit(cleaned)
+        except ValueError:
+            continue
+        if parsed.scheme.casefold() not in {"http", "https"}:
+            continue
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            continue
+        if any(secret and secret in cleaned for secret in extra_secrets):
+            continue
+        return cleaned
+    return None
+
+
+def _snowball_authors(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> list[str]:
+    authorships = work.get("authorships")
+    if not isinstance(authorships, list):
+        return []
+    names: list[str] = []
+    for item in authorships:
+        if not isinstance(item, Mapping):
+            continue
+        author = item.get("author")
+        raw_name = author.get("display_name") if isinstance(author, Mapping) else author
+        if not isinstance(raw_name, str):
+            continue
+        cleaned = _scrub_snowball_text(
+            re.sub(r"\s+", " ", html.unescape(raw_name)).strip(),
+            extra_secrets=extra_secrets,
+        )
+        if cleaned:
+            names.append(cleaned)
+        if len(names) >= _SNOWBALL_MAX_AUTHORS:
+            break
+    return names
+
+
+def _snowball_journal(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> str | None:
+    primary = work.get("primary_location")
+    if not isinstance(primary, Mapping):
+        return None
+    source_info = primary.get("source")
+    if not isinstance(source_info, Mapping):
+        return None
+    name = source_info.get("display_name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    cleaned = _scrub_snowball_text(
+        re.sub(r"\s+", " ", html.unescape(name)).strip(),
+        extra_secrets=extra_secrets,
+    )
+    return cleaned or None
+
+
+def _snowball_cited_by_count(work: Mapping[str, Any]) -> int:
+    raw = work.get("cited_by_count")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return raw
+    return 0
+
+
+def _snowball_work_record(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+) -> dict[str, Any] | None:
+    if work.get("is_retracted") is True:
+        return None
+    raw_title = work.get("title")
+    if not isinstance(raw_title, str) or not raw_title.strip():
+        return None
+    title = _scrub_snowball_text(
+        re.sub(r"\s+", " ", html.unescape(raw_title)).strip(),
+        extra_secrets=extra_secrets,
+    )
+    if not title:
+        return None
+    year = _year_int(work.get("publication_year"))
+    doi = canonical_doi(work.get("doi")) or None
+    cited_by_count = _snowball_cited_by_count(work)
+    abstract_text = _snowball_abstract_from_index(
+        work.get("abstract_inverted_index"),
+        extra_secrets=extra_secrets,
+    )
+    return {
+        "title": title,
+        "authors": _snowball_authors(work, extra_secrets=extra_secrets),
+        "year": year,
+        "doi": doi,
+        "journal": _snowball_journal(work, extra_secrets=extra_secrets),
+        "cited_by_count": cited_by_count,
+        "oa_pdf_url": _snowball_oa_pdf_url(work, extra_secrets=extra_secrets),
+        "study_quality": assess_study_quality(
+            title=title,
+            text=abstract_text,
+            year=year,
+            cited_by_count=cited_by_count,
+        ),
+    }
+
+
+def _snowball_dedupe_key(work: Mapping[str, Any], record: Mapping[str, Any]) -> str:
+    doi = record.get("doi")
+    if isinstance(doi, str) and doi:
+        return f"doi:{doi.casefold()}"
+    work_id = _openalex_work_id(work.get("id"))
+    if work_id:
+        return f"oa:{work_id}"
+    return f"title:{_normalize_title(str(record.get('title') or ''))}"
+
+
+def _clamp_snowball_limit(value: int, default: int = 8) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(0, min(value, _SNOWBALL_MAX_RESULTS))
+
+
+def openalex_snowball(
+    seed_dois: Sequence[str],
+    *,
+    max_prior: int = 8,
+    max_later: int = 8,
+) -> dict[str, Any]:
+    """Free OpenAlex backward + forward citation snowballing from up to 3 seed DOIs.
+
+    Uses only OpenAlex's free public API via ``safe_url`` with strict
+    ``api.openalex.org`` host pinning, excludes retracted works and seed papers,
+    deduplicates across seeds, and caps total outbound HTTP requests at 6.
+    """
+    prior_limit = _clamp_snowball_limit(max_prior, default=8)
+    later_limit = _clamp_snowball_limit(max_later, default=8)
+
+    cleaned_seeds: list[str] = []
+    seen_seed_dois: set[str] = set()
+    for raw_doi in seed_dois:
+        cleaned = valid_doi(raw_doi)
+        if not cleaned or cleaned in seen_seed_dois:
+            continue
+        seen_seed_dois.add(cleaned)
+        cleaned_seeds.append(cleaned)
+        if len(cleaned_seeds) >= _SNOWBALL_MAX_SEEDS:
+            break
+
+    mode = resolver_mode()
+    if mode in {"fixture", "off"} or not cleaned_seeds:
+        return {
+            "mode": mode,
+            "seed_dois": cleaned_seeds,
+            "seeds": [],
+            "prior_classics": [],
+            "later_responses": [],
+            "requests_made": 0,
+            "errors": [],
+        }
+
+    api_key = openalex_api_key()
+    email = unpaywall_email()
+    extra_secrets = [value for value in (api_key, email) if value]
+
+    requests_made = 0
+    errors: list[str] = []
+    resolved_seeds: list[dict[str, Any]] = []
+    seed_work_ids: set[str] = set()
+    seed_doi_keys: set[str] = set(cleaned_seeds)
+    referenced_ids: list[str] = []
+    seen_ref_ids: set[str] = set()
+    forward_targets: list[tuple[int, str]] = []
+
+    for seed_doi in cleaned_seeds:
+        if requests_made >= _SNOWBALL_MAX_REQUESTS:
+            break
+        seed_params: dict[str, Any] = {"select": _SNOWBALL_SEED_SELECT}
+        if api_key:
+            seed_params["api_key"] = api_key
+        seed_url = (
+            "https://api.openalex.org/works/https://doi.org/"
+            + urllib.parse.quote(seed_doi, safe="/")
+            + "?"
+            + urllib.parse.urlencode(seed_params)
+        )
+        requests_made += 1
+        payload, err = _snowball_fetch_json(seed_url, extra_secrets=extra_secrets)
+        if payload is None:
+            if err:
+                errors.append(f"Seed {seed_doi}: {err}")
+            continue
+
+        work_id = _openalex_work_id(payload.get("id"))
+        if work_id:
+            seed_work_ids.add(work_id)
+        returned_doi = canonical_doi(payload.get("doi"))
+        if returned_doi:
+            seed_doi_keys.add(returned_doi)
+
+        raw_title = payload.get("title")
+        seed_title = (
+            _scrub_snowball_text(
+                re.sub(r"\s+", " ", html.unescape(raw_title)).strip(),
+                extra_secrets=extra_secrets,
+            )
+            if isinstance(raw_title, str) and raw_title.strip()
+            else seed_doi
+        )
+        seed_cited = _snowball_cited_by_count(payload)
+        resolved_seeds.append(
+            {
+                "openalex_id": work_id,
+                "doi": returned_doi or seed_doi,
+                "title": seed_title,
+                "year": _year_int(payload.get("publication_year")),
+                "cited_by_count": seed_cited,
+                "is_retracted": payload.get("is_retracted") is True,
+            }
+        )
+
+        raw_refs = payload.get("referenced_works")
+        if isinstance(raw_refs, list):
+            for raw_ref in raw_refs[:_SNOWBALL_MAX_REFS_PER_SEED]:
+                ref_id = _openalex_work_id(raw_ref)
+                if not ref_id or ref_id in seen_ref_ids:
+                    continue
+                seen_ref_ids.add(ref_id)
+                referenced_ids.append(ref_id)
+
+        raw_cited_by_url = payload.get("cited_by_api_url")
+        if isinstance(raw_cited_by_url, str) and raw_cited_by_url.strip():
+            forward_targets.append((seed_cited, raw_cited_by_url.strip()))
+
+    def _is_seed_work(work: Mapping[str, Any]) -> bool:
+        wid = _openalex_work_id(work.get("id"))
+        if wid and wid in seed_work_ids:
+            return True
+        wdoi = canonical_doi(work.get("doi"))
+        return bool(wdoi and wdoi in seed_doi_keys)
+
+    prior_classics: list[dict[str, Any]] = []
+    seen_candidate_keys: set[str] = set()
+
+    batch_ref_ids = [rid for rid in referenced_ids if rid not in seed_work_ids][
+        :_SNOWBALL_MAX_BATCH_REFS
+    ]
+    if prior_limit > 0 and batch_ref_ids and requests_made < _SNOWBALL_MAX_REQUESTS:
+        batch_per_page = min(max(prior_limit * 2, 10), _SNOWBALL_MAX_BATCH_REFS)
+        batch_params: dict[str, Any] = {
+            "filter": "openalex:" + "|".join(batch_ref_ids),
+            "sort": "cited_by_count:desc",
+            "per-page": batch_per_page,
+            "select": _SNOWBALL_WORK_SELECT,
+        }
+        if api_key:
+            batch_params["api_key"] = api_key
+        batch_url = "https://api.openalex.org/works?" + urllib.parse.urlencode(batch_params)
+        requests_made += 1
+        batch_payload, batch_err = _snowball_fetch_json(batch_url, extra_secrets=extra_secrets)
+        if batch_payload is None:
+            if batch_err:
+                errors.append(f"Earlier classics batch: {batch_err}")
+        else:
+            raw_results = batch_payload.get("results")
+            if isinstance(raw_results, list):
+                for work in raw_results:
+                    if not isinstance(work, Mapping) or _is_seed_work(work):
+                        continue
+                    record = _snowball_work_record(work, extra_secrets=extra_secrets)
+                    if record is None:
+                        continue
+                    dedupe_key = _snowball_dedupe_key(work, record)
+                    if dedupe_key in seen_candidate_keys:
+                        continue
+                    seen_candidate_keys.add(dedupe_key)
+                    prior_classics.append(record)
+
+    prior_classics.sort(
+        key=lambda item: (
+            -int(item["cited_by_count"]),
+            int(item["year"]) if isinstance(item["year"], int) else 9999,
+            str(item["title"]).casefold(),
+        )
+    )
+    prior_classics = prior_classics[:prior_limit]
+
+    later_responses: list[dict[str, Any]] = []
+    if later_limit > 0 and forward_targets and requests_made < _SNOWBALL_MAX_REQUESTS:
+        forward_targets.sort(key=lambda item: -item[0])
+        forward_per_page = min(max(later_limit * 2, 10), _SNOWBALL_MAX_BATCH_REFS)
+        for _seed_cited, raw_cited_url in forward_targets:
+            if requests_made >= _SNOWBALL_MAX_REQUESTS:
+                break
+            validated_url = _validated_openalex_cited_by_url(
+                raw_cited_url,
+                per_page=forward_per_page,
+                api_key=api_key,
+            )
+            if validated_url is None:
+                errors.append("Skipped cited_by_api_url outside api.openalex.org.")
+                continue
+            requests_made += 1
+            fwd_payload, fwd_err = _snowball_fetch_json(validated_url, extra_secrets=extra_secrets)
+            if fwd_payload is None:
+                if fwd_err:
+                    errors.append(f"Newer responses lookup: {fwd_err}")
+                continue
+            raw_results = fwd_payload.get("results")
+            if isinstance(raw_results, list):
+                for work in raw_results:
+                    if not isinstance(work, Mapping) or _is_seed_work(work):
+                        continue
+                    record = _snowball_work_record(work, extra_secrets=extra_secrets)
+                    if record is None:
+                        continue
+                    dedupe_key = _snowball_dedupe_key(work, record)
+                    if dedupe_key in seen_candidate_keys:
+                        continue
+                    seen_candidate_keys.add(dedupe_key)
+                    later_responses.append(record)
+
+    later_responses.sort(
+        key=lambda item: (
+            -int(item["cited_by_count"]),
+            -(int(item["year"]) if isinstance(item["year"], int) else 0),
+            str(item["title"]).casefold(),
+        )
+    )
+    later_responses = later_responses[:later_limit]
+
+    return {
+        "mode": mode,
+        "seed_dois": cleaned_seeds,
+        "seeds": resolved_seeds,
+        "prior_classics": prior_classics,
+        "later_responses": later_responses,
+        "requests_made": requests_made,
+        "errors": errors,
+    }

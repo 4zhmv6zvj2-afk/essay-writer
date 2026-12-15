@@ -16,6 +16,7 @@ from essay_writer.domain.ir import (
     EvidenceSpanRef,
     lint_claim_graph,
 )
+from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.evidence_verify import (
     check_downloaded_pdfs,
@@ -42,7 +43,9 @@ from essay_writer.mcp.confirm_mw import (
 )
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.resolvers import openalex_snowball
 from essay_writer.research.search import essay_dig
+from essay_writer.research.sources import valid_doi
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -138,6 +141,70 @@ def _optional_positive_int(args: Mapping[str, Any], key: str) -> int | None:
     return val
 
 
+def _optional_non_negative_int(
+    args: Mapping[str, Any],
+    key: str,
+    *,
+    default: int,
+    maximum: int,
+) -> int:
+    if key not in args or args.get(key) is None:
+        return default
+    val = args.get(key)
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        raise ValueError(f"{key} must be a non-negative integer.")
+    return min(val, maximum)
+
+
+def _resolve_snowball_dois(
+    args: Mapping[str, Any],
+    ro_store: SequenceStore,
+) -> list[str]:
+    raw_seed_dois = args.get("seed_dois")
+    if isinstance(raw_seed_dois, Sequence) and not isinstance(raw_seed_dois, (str, bytes)):
+        cleaned_direct: list[str] = []
+        seen_direct: set[str] = set()
+        for item in raw_seed_dois:
+            cleaned = valid_doi(item)
+            if not cleaned or cleaned in seen_direct:
+                continue
+            seen_direct.add(cleaned)
+            cleaned_direct.append(cleaned)
+            if len(cleaned_direct) >= 3:
+                break
+        if cleaned_direct or len(raw_seed_dois) > 0:
+            return cleaned_direct
+
+    evidence = ro_store.load_evidence() if ro_store.exists() else None
+    if evidence is None or not evidence.records:
+        return []
+
+    raw_source_ids = args.get("source_ids")
+    wanted_ids: set[str] | None = None
+    if isinstance(raw_source_ids, Sequence) and not isinstance(raw_source_ids, (str, bytes)):
+        normalized_ids = {
+            item.strip().lstrip("@").casefold()
+            for item in raw_source_ids
+            if isinstance(item, str) and item.strip().lstrip("@")
+        }
+        if normalized_ids:
+            wanted_ids = normalized_ids
+
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for rec in evidence.records:
+        if wanted_ids is not None and rec.source_id.strip().casefold() not in wanted_ids:
+            continue
+        cleaned = valid_doi(rec.doi)
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        resolved.append(cleaned)
+        if len(resolved) >= 3:
+            break
+    return resolved
+
+
 def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
     ro_store = store_for(seq_id, args, read_only=True)
     contract = ro_store.load_contract() if ro_store.exists() else None
@@ -154,6 +221,7 @@ def handle_research(
     essay_download_leftovers_fn: Callable[..., Mapping[str, Any]] = essay_download_leftovers,
     essay_research_summary_fn: Callable[..., Mapping[str, Any]] = essay_research_summary,
     essay_research_full_fn: Callable[..., Mapping[str, Any]] = essay_research_full,
+    openalex_snowball_fn: Callable[..., Mapping[str, Any]] | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_research`` actions."""
     action = require_str(args, "action")
@@ -379,6 +447,24 @@ def handle_research(
         )
         ro_store = SequenceStore.open_readonly(seq_id)
         phase = compute_phase(ro_store).value if ro_store.exists() else None
+        matched_title = ""
+        matched_year: str | None = None
+        if ro_store.exists():
+            saved_evidence = ro_store.load_evidence()
+            if saved_evidence is not None:
+                opened_loc = str(opened["locator"]).strip().replace("\\", "/")
+                for rec in saved_evidence.records:
+                    if rec.locator.strip().replace("\\", "/") == opened_loc:
+                        matched_title = rec.title
+                        matched_year = rec.year
+                        break
+        study_quality = assess_study_quality(
+            title=matched_title,
+            text=str(opened.get("text") or ""),
+            year=matched_year,
+        )
+        opened_data = dict(opened)
+        opened_data["study_quality"] = study_quality
         pages = opened["printed_pages"]
         page_info = (
             f" ({len(pages)} printed page(s): {', '.join(pages[:6])}"
@@ -403,7 +489,69 @@ def handle_research(
             summary=summary,
             essay_id=seq_id,
             phase=phase,
-            data=opened,
+            data=opened_data,
+        )
+
+    if action == "snowball":
+        ro_store = store_for(seq_id, args, read_only=True)
+        phase = compute_phase(ro_store).value if ro_store.exists() else None
+        max_prior = _optional_non_negative_int(args, "max_prior", default=8, maximum=20)
+        max_later = _optional_non_negative_int(args, "max_later", default=8, maximum=20)
+        resolved_dois = _resolve_snowball_dois(args, ro_store)
+        if not resolved_dois:
+            return make_result(
+                tool="essay_research",
+                action=action,
+                ok=True,
+                summary=(
+                    "No valid DOIs were available to snowball from yet. "
+                    "Pass one to three seed DOIs directly, or save verified sources with DOIs first."
+                ),
+                next_step=(
+                    "Pass seed_dois (for example, ['10.1000/example']) or save verified sources "
+                    "that include DOIs, then run snowball again."
+                ),
+                essay_id=seq_id,
+                phase=phase,
+                data={
+                    "mode": "idle",
+                    "seed_dois": [],
+                    "seeds": [],
+                    "prior_classics": [],
+                    "later_responses": [],
+                    "requests_made": 0,
+                    "errors": [],
+                },
+            )
+        snowball_caller = openalex_snowball_fn or openalex_snowball
+        snowball_res = dict(
+            snowball_caller(
+                resolved_dois,
+                max_prior=max_prior,
+                max_later=max_later,
+            )
+        )
+        prior_count = len(snowball_res.get("prior_classics") or [])
+        later_count = len(snowball_res.get("later_responses") or [])
+        mode = str(snowball_res.get("mode") or "live")
+        if mode in {"fixture", "off"}:
+            summary = (
+                "Citation snowballing is offline in fixture/off mode "
+                "(0 earlier classics, 0 newer responses)."
+            )
+        else:
+            summary = (
+                f"Citation snowballing from {len(resolved_dois)} seed DOI(s) found "
+                f"{prior_count} earlier classic(s) and {later_count} newer response(s)."
+            )
+        return make_result(
+            tool="essay_research",
+            action=action,
+            ok=True,
+            summary=summary,
+            essay_id=seq_id,
+            phase=phase,
+            data=snowball_res,
         )
 
     if action == "save_evidence":
@@ -415,6 +563,16 @@ def handle_research(
             base_dir=None,
         )
         digest = store.save_evidence(verified.catalog, actor="assistant")
+        study_quality_by_id: dict[str, dict[str, Any]] = {}
+        for rec in verified.catalog.records:
+            notes_text = "\n".join([*rec.key_findings, *rec.quotes]).strip()
+            opened_text = str(verified.texts_by_source_id.get(rec.source_id) or "")
+            combined_text = f"{notes_text}\n{opened_text}".strip() if notes_text else opened_text
+            study_quality_by_id[rec.source_id] = assess_study_quality(
+                title=rec.title,
+                text=combined_text,
+                year=rec.year,
+            )
         phase = compute_phase(store).value
         return make_result(
             tool="essay_research",
@@ -427,6 +585,7 @@ def handle_research(
                 "source_count": len(verified.catalog.records),
                 "catalog_sha256": digest,
                 "evidence": verified.catalog.to_dict(),
+                "study_quality_by_id": study_quality_by_id,
             },
         )
 
@@ -594,7 +753,8 @@ def handle_research(
         error_code="unknown-action",
         summary=(
             "Choose a research action: search, download_remaining, check_pdfs, open_source, "
-            "summarize, critical_review, save_evidence, save_claim_graph, approve_plan, or lint_claim_graph."
+            "snowball, summarize, critical_review, save_evidence, save_claim_graph, approve_plan, "
+            "or lint_claim_graph."
         ),
         essay_id=seq_id,
     )
