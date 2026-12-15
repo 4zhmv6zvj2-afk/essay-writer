@@ -1,9 +1,11 @@
 """PDF sniff, bad-download classification, and stuck download stops."""
 
 import http.client
+import inspect
 import json
 import re
 import urllib.error
+import urllib.parse
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -677,3 +679,92 @@ def test_downloads_early_stop_appends_remaining_to_skipped_and_budget_does_not_p
         "https://same-host.example/a.pdf",
         "https://same-host.example/b.pdf",
     ]
+
+
+def test_research_download_entrypoints_default_directly_to_open_vnext_behavior(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.research.downloads import (
+        download_leftovers,
+        essay_download_leftovers,
+        leftover_addresses,
+    )
+    from essay_writer.workspace.paths import work_dir
+
+    for fn in (essay_dig, leftover_addresses, download_leftovers, essay_download_leftovers):
+        assert "vnext_sequence" not in inspect.signature(fn).parameters
+
+    seq = open_sequence("MOD1007AA")
+    assert not (work_dir(seq) / "tracking" / "3.md").exists()
+    assert not (work_dir(seq) / "output" / "annotation.docx").exists()
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
+    oa_url = "https://publisher.example/vnext-direct.pdf"
+    extra_url = "https://publisher.example/vnext-extra.pdf"
+    dig_fetches: list[str] = []
+
+    def fake_json(url: str, headers=None):
+        del headers
+        if urllib.parse.urlsplit(url).hostname == "api.openalex.org":
+            return {
+                "results": [
+                    {
+                        "title": "Urban Bus Reliability Under Pricing",
+                        "publication_year": 2024,
+                        "doi": "https://doi.org/10.1000/vnext-direct",
+                        "authorships": [{"author": {"display_name": "Elena Garcia"}}],
+                        "best_oa_location": {"pdf_url": oa_url},
+                    }
+                ]
+            }
+        return {"results": []}
+
+    def dig_fetch(url: str):
+        dig_fetches.append(url)
+        return 404, "text/html", b"<html>temporarily missing</html>"
+
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", dig_fetch)
+
+    preview = essay_dig(
+        seq,
+        "urban bus reliability",
+        "preview",
+        question="How does congestion pricing affect urban bus reliability?",
+    )
+    assert preview["ok"] is True
+    saved = essay_dig(
+        seq,
+        "urban bus reliability",
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay_search"),
+        question="How does congestion pricing affect urban bus reliability?",
+    )
+    assert saved["ok"] is True
+    assert saved.get("download_ready") is not False
+    assert dig_fetches == [oa_url]
+
+    # Without any legacy annotation.docx, leftover_addresses harvests OpenAlex + extra_candidates
+    # and download_leftovers previews and saves cleanly.
+    assert not (work_dir(seq) / "output" / "annotation.docx").exists()
+    extra = [{"doi": "10.1000/vnext-extra", "title": "Extra OA Study", "pdf_url": extra_url}]
+    rows = leftover_addresses(seq, extra_candidates=extra)
+    assert {row["url"] for row in rows} == {oa_url, extra_url}
+
+    leftover_preview = download_leftovers(seq, "preview", extra_candidates=extra)
+    assert leftover_preview["ok"] is True
+    assert leftover_preview["wrote"] is False
+    assert {item["url"] for item in leftover_preview["leftovers"]} == {oa_url, extra_url}
+
+    retry_calls: list[str] = []
+
+    def retry_fetch(url: str) -> tuple[int, str | None, bytes]:
+        retry_calls.append(url)
+        return 200, "application/pdf", PDF
+
+    leftover_saved = download_leftovers(seq, "save", fetch=retry_fetch, extra_candidates=extra)
+    assert leftover_saved["ok"] is True
+    assert leftover_saved["wrote"] is True
+    assert set(retry_calls) == {oa_url, extra_url}
+    assert workspace is not None

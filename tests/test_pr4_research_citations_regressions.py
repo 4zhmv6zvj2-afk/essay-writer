@@ -499,10 +499,6 @@ def test_search_confirm_is_idempotent_and_preserves_prior_abstract_files(workspa
         }
 
     monkeypatch.setattr(search, "run_downloads", fake_run_downloads)
-    monkeypatch.setattr("essay_writer.research.papers_to_download.download_hold", lambda e, c: None)
-    monkeypatch.setattr(
-        "essay_writer.research.papers_to_download.rows_for_download", lambda e, c, w: c
-    )
 
     preview = search.essay_dig(seq, "grid resilience", step="preview")
     assert preview["ok"] is True

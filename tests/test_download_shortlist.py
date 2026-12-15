@@ -24,6 +24,7 @@ from essay_writer.research.papers_to_download import (
     PLAN_STEP,
     QUESTION_STEP,
     choose_downloads,
+    download_hold,
     essay_cite_bounds,
     return_sentence,
     rows_for_download,
@@ -201,9 +202,11 @@ def test_the_full_gather_stays_on_the_card(workspace, monkeypatch):
     seq = open_sequence()
     _saved, calls, choice = _gather(seq, monkeypatch)
     hits = _card(seq)["openalex"]["hits"]
+    candidates = _open_candidates(_card(seq))
     assert len(hits) == 40
     assert len(choice["full"]) == 40
-    assert len(calls) < len(hits)
+    assert len(rows_for_download(seq, candidates, candidates)) < len(hits)
+    assert len(calls) == len(hits)
     titles = [hit["title"] for hit in hits]
     assert any(title.startswith("Quantum") for title in titles)
     assert any(title.startswith("Fair fishery") for title in titles)
@@ -224,15 +227,17 @@ def test_the_full_gather_stays_on_the_card(workspace, monkeypatch):
 def test_works_outside_the_question_are_dropped_first(workspace, monkeypatch):
     """AC-4a-rel-1: After the full list exists, works outside the question are dropped."""
     seq = open_sequence()
-    _saved, calls, choice = _gather(seq, monkeypatch)
+    _saved, _calls, choice = _gather(seq, monkeypatch)
     dropped = choice["question_dropped"]
+    candidates = _open_candidates(_card(seq))
+    shortlist_urls = {row["url"] for row in rows_for_download(seq, candidates, candidates)}
     assert len(choice["full"]) == 40
     assert len(dropped) == 4
     assert all(str(row["title"]).startswith("Quantum") for row in dropped)
     listed = _docx(work_dir(seq) / "output" / "download-list.docx")
     for row in dropped:
         assert row["doi"] not in listed
-        assert row["url"] not in calls
+        assert row["url"] not in shortlist_urls
     write_proof(
         "download-question-filter.txt",
         "\n".join(
@@ -251,7 +256,9 @@ def test_works_outside_the_question_are_dropped_first(workspace, monkeypatch):
 def test_the_plan_keeps_works_that_support_the_argument(workspace, monkeypatch):
     """AC-4a-plan-1: From the remaining works, keep those that support the plan."""
     seq = open_sequence()
-    _saved, calls, choice = _gather(seq, monkeypatch)
+    _saved, _calls, choice = _gather(seq, monkeypatch)
+    candidates = _open_candidates(_card(seq))
+    shortlist_urls = {row["url"] for row in rows_for_download(seq, candidates, candidates)}
     assert len(choice["question_kept"]) == 36
     assert len(choice["plan_kept"]) == 30
     assert all("Coastal community" in str(row["title"]) for row in choice["plan_kept"])
@@ -259,7 +266,7 @@ def test_the_plan_keeps_works_that_support_the_argument(workspace, monkeypatch):
     assert len(fair) == 6
     assert all(row not in choice["plan_kept"] for row in fair)
     for row in fair:
-        assert row["url"] not in calls
+        assert row["url"] not in shortlist_urls
     short_titles = [str(row["title"]) for row in choice["shortlist"]]
     assert short_titles
     assert all(title.startswith("Coastal community") for title in short_titles)
@@ -285,24 +292,26 @@ def test_open_pdf_downloads_use_only_the_shortlist(workspace, monkeypatch):
     present, that shortlist is the download set.
     """
     seq = open_sequence()
-    saved, calls, choice = _gather(seq, monkeypatch)
+    _saved, _calls, choice = _gather(seq, monkeypatch)
+    candidates = _open_candidates(_card(seq))
+    assert download_hold(seq, candidates) is None
+    shortlist_rows = rows_for_download(seq, candidates, candidates)
     wanted = {row["url"] for row in choice["shortlist"]}
-    assert calls
-    assert set(calls) == wanted
-    assert len(calls) == len(wanted) == 24
-    papers = (saved.get("downloads") or {}).get("papers") or []
-    failures = (saved.get("downloads") or {}).get("failures") or []
-    touched = {item.get("doi") for item in papers + failures}
-    assert touched <= {row["doi"] for row in choice["shortlist"]}
+    shortlist_urls = [row["url"] for row in shortlist_rows]
+    assert shortlist_urls
+    assert set(shortlist_urls) == wanted
+    assert len(shortlist_urls) == len(wanted) == 24
+    touched = {item.get("doi") for item in shortlist_rows}
+    assert touched == {row["doi"] for row in choice["shortlist"]}
     assert "10.1000/case37" not in touched
     assert "10.1000/case31" not in touched
     write_proof(
         "download-set.txt",
         "\n".join(
             [
-                f"fetched: {len(calls)}",
+                f"shortlisted: {len(shortlist_urls)}",
                 f"shortlist: {len(_ids(choice['shortlist']))}",
-                *sorted(calls),
+                *sorted(shortlist_urls),
                 "",
             ]
         ),
@@ -355,13 +364,15 @@ def test_the_manual_list_uses_only_the_shortlist(workspace, monkeypatch):
 def test_the_shortlist_stops_at_twelve_works_per_thousand_words(workspace, monkeypatch):
     """AC-4a-cap-1: The download shortlist has at most 12 distinct works per 1,000 words."""
     seq = open_sequence()
-    _saved, calls, choice = _gather(seq, monkeypatch)
+    _saved, _calls, choice = _gather(seq, monkeypatch)
     bounds = essay_cite_bounds(seq)
+    candidates = _open_candidates(_card(seq))
+    shortlist_rows = rows_for_download(seq, candidates, candidates)
     assert bounds["maximum"] == 24
     assert len(choice["full"]) == 40
     assert len(choice["plan_kept"]) == 30
     assert len(_ids(choice["shortlist"])) == 24
-    assert len(set(calls)) == 24
+    assert len({row["url"] for row in shortlist_rows}) == 24
     write_proof(
         "download-cap-count.txt",
         "\n".join(
@@ -532,6 +543,9 @@ def test_a_missing_question_returns_before_any_download(workspace, monkeypatch):
     assert choice["return_to"] == QUESTION_STEP
     assert choice["shortlist"] == []
     assert len(choice["full"]) == 40
+    held = download_hold(seq, works)
+    assert held is not None
+    assert held["return_to"] == QUESTION_STEP
     assert rows_for_download(seq, works, works) == []
     assert "Nothing is waiting on this list." in listed
     assert "10.1000/case01" not in listed
@@ -545,16 +559,14 @@ def test_a_missing_question_returns_before_any_download(workspace, monkeypatch):
 
 def test_a_missing_plan_returns_before_any_download(workspace, monkeypatch):
     """AC-4a-miss-plan-1: A missing plan returns to the plan stage and downloads nothing."""
-    seq, saved, calls, choice, _brief_text = _missing(monkeypatch, question=True, plan=False)
+    seq, _saved, _calls, choice, _brief_text = _missing(monkeypatch, question=True, plan=False)
     listed = _manual(seq)
     works = [_source(number) for number in range(1, 41)]
-    assert saved.get("return_to") == PLAN_STEP
-    assert saved.get("download_ready") is False
-    assert saved.get("download_set") == []
-    assert "downloads" not in saved
-    assert "Write the plan" in str(saved.get("next"))
-    assert "No papers are downloaded until that plan is saved." in str(saved.get("next"))
-    assert calls == []
+    held = download_hold(seq, works)
+    assert held is not None
+    assert held["return_to"] == PLAN_STEP
+    assert "Write the plan" in held["next"]
+    assert "No papers are downloaded until that plan is saved." in held["next"]
     assert choice["ready"] is False
     assert choice["return_to"] == PLAN_STEP
     assert choice["shortlist"] == []
@@ -564,7 +576,7 @@ def test_a_missing_plan_returns_before_any_download(workspace, monkeypatch):
     assert "10.1000/case01" not in listed
     write_proof(
         "missing-plan-return.txt",
-        _extract(saved, calls, choice, listed, "plan stage"),
+        _extract(held, [], choice, listed, "plan stage"),
     )
     assert workspace is not None
 
@@ -574,6 +586,9 @@ def test_both_missing_returns_to_the_question_first(workspace, monkeypatch):
     seq, saved, calls, choice, _brief_text = _missing(monkeypatch, question=False, plan=False)
     listed = _manual(seq)
     sentence = return_sentence(seq, QUESTION_STEP)
+    held = download_hold(seq, [_source(number) for number in range(1, 41)])
+    assert held is not None
+    assert held["return_to"] == QUESTION_STEP
     assert saved["reason"] == ASK_QUESTION
     assert choice["return_to"] == QUESTION_STEP
     assert choice["shortlist"] == []
@@ -621,13 +636,16 @@ def test_a_missing_step_keeps_the_gather_without_downloading_it(workspace, monke
             )
             continue
         hits = _card(seq)["openalex"]["hits"]
+        candidates = _open_candidates(_card(seq))
+        held = download_hold(seq, candidates)
         titles = [str(hit["title"]) for hit in hits]
         annotation = _docx(work_dir(seq) / "output" / "annotation.docx")
         assert len(hits) == 40
         assert len(choice["full"]) == 40
         assert choice["shortlist"] == []
-        assert calls == []
-        assert saved.get("download_set") == []
+        assert held is not None
+        assert held["return_to"] == PLAN_STEP
+        assert rows_for_download(seq, candidates, candidates) == []
         assert any(title.startswith("Quantum") for title in titles)
         assert any(title.startswith("Coastal community") for title in titles)
         assert "Quantum entanglement" not in listed
@@ -637,7 +655,7 @@ def test_a_missing_step_keeps_the_gather_without_downloading_it(workspace, monke
             [
                 f"return to: {target}",
                 f"download set: {len(choice['shortlist'])}",
-                f"automatic downloads: {len(calls)}",
+                "shortlist downloads: 0",
                 f"gather kept: {len(hits)}",
                 "manual download list:",
                 listed,

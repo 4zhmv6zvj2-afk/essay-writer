@@ -208,7 +208,7 @@ def _parse_claim_support_notes(
 
 
 def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
-    """Handle all ``essay_review`` actions on the isolated read-only reviewer seat."""
+    """Handle all ``essay_review`` actions on the isolated reviewer seat (read-only manuscript inspection; verdict-only writes)."""
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
     refused = legacy_readonly_refusal("essay_review", action, seq_id, args)

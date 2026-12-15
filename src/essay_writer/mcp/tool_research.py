@@ -280,7 +280,6 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
             previewFingerprint=fp,
             smallerQuestions=smaller_arg,
             question=effective_question,
-            vnext_sequence=True,
             target_words=effective_target_words,
             gather_floor=effective_gather_floor,
         ),
@@ -315,7 +314,6 @@ def _action_download_remaining(ctx: _ResearchContext) -> types.CallToolResult:
         lambda step, _fp: ctx.essay_download_leftovers_fn(
             essay_id=ctx.seq_id,
             step=step,
-            vnext_sequence=True,
             extra_candidates=extra_candidates,
         ),
         requested_step=optional_str(ctx.args, "step"),

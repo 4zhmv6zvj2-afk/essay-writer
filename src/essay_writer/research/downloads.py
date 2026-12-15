@@ -55,14 +55,11 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
-from essay_writer.research.papers_to_download import rows_for_download
 from essay_writer.research.search_state import load_search_card
 from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
     DownloadDeliverables,
-    bibliography_sources,
-    real_4a_bibliography,
     write_download_deliverables,
 )
 from essay_writer.workspace.confirm import (
@@ -1070,7 +1067,6 @@ def _save_pdf(
 def leftover_addresses(
     essay_id: str,
     *,
-    vnext_sequence: bool = False,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
@@ -1122,48 +1118,47 @@ def leftover_addresses(
             if not (item_doi and item_doi in retracted_dois):
                 add(item.get("oa_url"), doi=item.get("doi"))
 
-    if vnext_sequence:
-        for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
-            bucket = card.get(bucket_name)
-            items: Sequence[Any]
-            if isinstance(bucket, Mapping):
-                raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-                items = (
-                    raw_items
-                    if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
-                    else ()
-                )
-            elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-                items = bucket
-            else:
-                items = ()
-            url_keys = (
-                ("pdf_url", "oa_url", "open_access_url")
-                if bucket_name in {"openalex", "consensus"}
-                else ("pdf_url", "oa_url", "open_access_url", "url")
+    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
+        bucket = card.get(bucket_name)
+        items: Sequence[Any]
+        if isinstance(bucket, Mapping):
+            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
+            items = (
+                raw_items
+                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
+                else ()
             )
-            for hit in items:
-                if not isinstance(hit, Mapping):
-                    continue
-                if is_retracted_source(hit):
-                    continue
-                hit_doi = canonical_doi(hit.get("doi"))
-                if hit_doi and hit_doi in retracted_dois:
-                    continue
-                for url_key in url_keys:
-                    add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
+        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
+            items = bucket
+        else:
+            items = ()
+        url_keys = (
+            ("pdf_url", "oa_url", "open_access_url")
+            if bucket_name in {"openalex", "consensus"}
+            else ("pdf_url", "oa_url", "open_access_url", "url")
+        )
+        for hit in items:
+            if not isinstance(hit, Mapping):
+                continue
+            if is_retracted_source(hit):
+                continue
+            hit_doi = canonical_doi(hit.get("doi"))
+            if hit_doi and hit_doi in retracted_dois:
+                continue
+            for url_key in url_keys:
+                add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
 
-        if extra_candidates:
-            for item in extra_candidates:
-                if not isinstance(item, Mapping):
-                    continue
-                if is_retracted_source(item):
-                    continue
-                item_doi = canonical_doi(item.get("doi"))
-                if item_doi and item_doi in retracted_dois:
-                    continue
-                for url_key in ("pdf_url", "oa_url", "open_access_url", "url"):
-                    add(item.get(url_key), doi=item.get("doi"), title=item.get("title"))
+    if extra_candidates:
+        for item in extra_candidates:
+            if not isinstance(item, Mapping):
+                continue
+            if is_retracted_source(item):
+                continue
+            item_doi = canonical_doi(item.get("doi"))
+            if item_doi and item_doi in retracted_dois:
+                continue
+            for url_key in ("pdf_url", "oa_url", "open_access_url", "url"):
+                add(item.get(url_key), doi=item.get("doi"), title=item.get("title"))
 
     research = load_state(essay_id).get("research") or {}
     if isinstance(research, dict):
@@ -1177,10 +1172,7 @@ def leftover_addresses(
                     if not (src_doi and src_doi in retracted_dois):
                         add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
 
-    if vnext_sequence:
-        return without_keepers(essay_id, found)
-    works = bibliography_sources(essay_id) or found
-    return without_keepers(essay_id, rows_for_download(essay_id, found, works))
+    return without_keepers(essay_id, found)
 
 
 @guard_damaged_records
@@ -1189,7 +1181,6 @@ def download_leftovers(
     step: str | None = None,
     *,
     fetch: Fetch | None = None,
-    vnext_sequence: bool = False,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses through ``fetch``."""
@@ -1206,16 +1197,8 @@ def download_leftovers(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    if not vnext_sequence and not real_4a_bibliography(essay_id):
-        return refuse(
-            "annotated-bibliography",
-            "Confirm the annotated bibliography before fetching leftovers.",
-            next="Confirm your annotated bibliography first, then ask to download remaining sources.",
-            wrote=False,
-        )
     rows = leftover_addresses(
         essay_id,
-        vnext_sequence=vnext_sequence,
         extra_candidates=extra_candidates,
     )
     payload = {"essay_id": essay_id, "urls": [item["url"] for item in rows]}
@@ -1270,13 +1253,11 @@ def essay_download_leftovers(
     essay_id: str,
     step: str | None = None,
     *,
-    vnext_sequence: bool = False,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses only."""
     return download_leftovers(
         essay_id,
         step,
-        vnext_sequence=vnext_sequence,
         extra_candidates=extra_candidates,
     )

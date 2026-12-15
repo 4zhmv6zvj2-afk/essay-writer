@@ -33,7 +33,6 @@ from essay_writer.model_contract import (
     parse_smaller_questions,
 )
 from essay_writer.research import min_sources as _min_sources
-from essay_writer.research import papers_to_download as _papers_to_download
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
@@ -1917,7 +1916,6 @@ def essay_dig(
     smallerQuestions: list[str] | None = None,
     *,
     question: str | None = None,
-    vnext_sequence: bool = False,
     target_words: int | None = None,
     gather_floor: int | None = None,
 ) -> dict[str, Any]:
@@ -2031,19 +2029,6 @@ def essay_dig(
         body["markdown"] = f"{essay_id}/search-results.md"
         return body
     candidates = _open_candidates(card)
-
-    if not vnext_sequence:
-        # The card keeps every hit. A missing question or plan sends the student
-        # back and leaves the download set empty. Otherwise downloads use the shortlist.
-        held = _papers_to_download.download_hold(essay_id, candidates)
-        if held is not None:
-            body["download_ready"] = False
-            body["return_to"] = held["return_to"]
-            body["download_set"] = []
-            body["next"] = held["next"]
-            candidates = []
-        else:
-            candidates = _papers_to_download.rows_for_download(essay_id, candidates, candidates)
     if candidates:
         downloads = run_downloads(essay_id, candidates)
         reply_downloads = dict(downloads)
