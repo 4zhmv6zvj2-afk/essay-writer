@@ -138,6 +138,7 @@ KNOWN_ORGANISATIONS = frozenset(
         "international labour organisation",
         "organisation for economic co-operation and development",
         "organization for economic cooperation and development",
+        "procter & gamble",
     }
 )
 _ORG_WORDS = frozenset(
@@ -151,7 +152,9 @@ _ORG_WORDS = frozenset(
         "bureau",
         "cabinet",
         "center",
+        "centers",
         "centre",
+        "centres",
         "chancellor",
         "chancery",
         "commission",

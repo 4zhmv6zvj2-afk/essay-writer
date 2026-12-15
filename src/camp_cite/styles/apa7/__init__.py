@@ -488,7 +488,8 @@ class Apa7Plugin(BaseStylePlugin):
                 )
 
             if suffix:
-                out.append(TextRun(f" {suffix}"))
+                sep_s = "" if suffix[0] in ",;:" else ", "
+                out.append(TextRun(f"{sep_s}{suffix}"))
             return (out, collapse_key, date_str)
 
         # Single-item narrative citation (or same-author multi-item narrative)
@@ -522,6 +523,9 @@ class Apa7Plugin(BaseStylePlugin):
                     _append_item_core(
                         runs, sec_author_runs, sec_quoted, date_str, loc_str, suppress=False
                     )
+                    if suffix:
+                        sep_s = "" if suffix[0] in ",;:" else ", "
+                        runs.append(TextRun(f"{sep_s}{suffix}"))
                     runs.append(TextRun(")"))
                     return RenderedCitation(inline_runs=merge_runs(runs))
 
@@ -544,9 +548,10 @@ class Apa7Plugin(BaseStylePlugin):
                 date_piece = f"{narr_paren_prefix}{date_str}" if narr_paren_prefix else date_str
                 if loc_str:
                     date_piece = f"{date_piece}, {loc_str}"
-                inner_parts.append(date_piece)
                 if suffix:
-                    inner_parts.append(suffix)
+                    sep_s = "" if suffix[0] in ",;:" else ", "
+                    date_piece = f"{date_piece}{sep_s}{suffix}"
+                inner_parts.append(date_piece)
                 runs.append(TextRun(f" ({' '.join(inner_parts)})"))
                 return RenderedCitation(inline_runs=merge_runs(runs))
 
