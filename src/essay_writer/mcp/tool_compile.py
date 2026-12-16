@@ -68,6 +68,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
     manuscript = ro_store.load_latest_manuscript()
     contract = ro_store.load_contract()
     evidence = ro_store.load_evidence()
+    claim_graph = ro_store.load_claim_graph()
     profile = ro_store.load_profile()
     effective_wc_ack = (
         ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
@@ -100,6 +101,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         manuscript,
         contract=contract,
         evidence=evidence,
+        claim_graph=claim_graph,
         profile=profile,
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,

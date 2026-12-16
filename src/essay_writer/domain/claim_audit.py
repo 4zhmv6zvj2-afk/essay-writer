@@ -25,11 +25,14 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     strip_citation_markers,
 )
+from essay_writer.domain.source_relevance import (
+    assess_claim_grounding,
+    extract_best_passage,
+    extract_full_page_text,
+    tokenize_academic_terms,
+)
 
 _QUOTE_SPAN_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{2,600}"|“[^”\n]{2,600}”')
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
-_PAGE_NUMBER_START_RE: Final[re.Pattern[str]] = re.compile(r"\d+")
-_STANDALONE_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
 _METHOD_CUE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:method\w*|sample|survey|interview\w*|regression|panel|dataset|trial|longitudinal|"
     r"qualitative|quantitative|limitation\w*|cohort|model\w*)\b",
@@ -40,57 +43,8 @@ _TENSION_CUE_RE: Final[re.Pattern[str]] = re.compile(
     r"despite|although|mixed|debate\w*|counter|caveat|limit\w*|oppos\w*|unlike)\b",
     re.IGNORECASE,
 )
-
-_STOPWORDS: Final[frozenset[str]] = frozenset(
-    {
-        "about",
-        "after",
-        "again",
-        "against",
-        "also",
-        "been",
-        "before",
-        "being",
-        "between",
-        "both",
-        "could",
-        "does",
-        "during",
-        "from",
-        "have",
-        "into",
-        "more",
-        "most",
-        "much",
-        "only",
-        "other",
-        "over",
-        "same",
-        "should",
-        "some",
-        "such",
-        "than",
-        "that",
-        "their",
-        "them",
-        "then",
-        "there",
-        "these",
-        "they",
-        "this",
-        "those",
-        "through",
-        "under",
-        "very",
-        "were",
-        "what",
-        "when",
-        "where",
-        "which",
-        "while",
-        "with",
-        "would",
-    }
+_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
+    {"number_mismatch", "no_overlap", "weak_overlap", "excerpt_unlocated"}
 )
 
 # Deterministic anti-score / anti-grade-prediction patterns.
@@ -191,200 +145,28 @@ def short_citation_for_record(record: EvidenceRecord | None, source_id: str) -> 
     return f"{who} ({year})"
 
 
-def _clamp_excerpt(text: str, max_chars: int) -> str:
-    normalized = " ".join(text.split()).strip()
-    if len(normalized) <= max_chars:
-        return normalized
-    if max_chars <= 3:
-        return normalized[:max_chars]
-    return normalized[: max_chars - 3].rstrip() + "..."
-
-
 def _content_tokens(text: str) -> set[str]:
-    cleaned = strip_citation_markers(text).casefold()
-    tokens: set[str] = set()
-    for word in _WORD_RE.findall(cleaned):
-        if len(word) < 3 or word in _STOPWORDS:
-            continue
-        tokens.add(word[:6] if len(word) >= 6 else word)
-    return tokens
-
-
-_EXPLICIT_PAGE_BOUNDARY_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:---\s*)?\[?\s*pages?\s+(\d{1,5})\b",
-    re.IGNORECASE,
-)
-_LINEBREAK_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z])-\r?\n([a-z])")
+    return set(tokenize_academic_terms(strip_citation_markers(text)))
 
 
 def _extract_page_block(source_text: str, page: str) -> str | None:
-    """Locate the opened text segment for a cited printed page number."""
-    match = _PAGE_NUMBER_START_RE.search(page)
-    if match is None:
+    """Locate the opened text segment for a cited printed page number (up to 12,000 chars)."""
+    raw = extract_full_page_text(source_text, page, max_page_chars=12_000)
+    if raw is None:
         return None
-    target_page = match.group(0)
-    target_int = int(target_page)
-    lines = source_text.splitlines()
-    if not lines:
-        return None
-
-    def _is_nearby_page(num_str: str) -> bool:
-        try:
-            diff = abs(int(num_str) - target_int)
-        except ValueError:
-            return False
-        return 1 <= diff <= 5
-
-    # 1. Explicit page boundary headers (e.g. "--- Page 12 ---", "[Page 12]", "Page 12").
-    explicit_idx: int | None = None
-    for idx, line in enumerate(lines):
-        m = _EXPLICIT_PAGE_BOUNDARY_RE.match(line.strip())
-        if m is not None and m.group(1) == target_page:
-            explicit_idx = idx
-            break
-    if explicit_idx is not None:
-        collected: list[str] = []
-        for idx in range(explicit_idx + 1, len(lines)):
-            stripped = lines[idx].strip()
-            if not stripped:
-                continue
-            if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
-                break
-            m_num = _STANDALONE_PAGE_RE.match(stripped)
-            if m_num is not None and _is_nearby_page(m_num.group(1)):
-                break
-            collected.append(stripped)
-            if sum(len(part) for part in collected) >= 1200:
-                break
-        joined = " ".join(collected).strip()
-        if joined:
-            return joined
-
-    # 2. Standalone numeric page lines, detecting footer vs header orientation.
-    standalone_idx: int | None = None
-    for idx, line in enumerate(lines):
-        m_num = _STANDALONE_PAGE_RE.match(line)
-        if m_num is not None and m_num.group(1) == target_page:
-            standalone_idx = idx
-            break
-
-    if standalone_idx is not None:
-        non_empty = [(idx, line.strip()) for idx, line in enumerate(lines) if line.strip()]
-        last_is_standalone = bool(non_empty and _STANDALONE_PAGE_RE.match(non_empty[-1][1]))
-        first_is_standalone = bool(non_empty and _STANDALONE_PAGE_RE.match(non_empty[0][1]))
-        is_footer = last_is_standalone and (not first_is_standalone or len(non_empty) >= 2)
-        # If there is no prose before standalone_idx at all, it must be a header.
-        has_prose_before = any(
-            not _STANDALONE_PAGE_RE.match(text) for idx, text in non_empty if idx < standalone_idx
-        )
-        has_prose_after = any(
-            not _STANDALONE_PAGE_RE.match(text) for idx, text in non_empty if idx > standalone_idx
-        )
-        if is_footer and has_prose_before:
-            collected_rev: list[str] = []
-            for idx in range(standalone_idx - 1, -1, -1):
-                stripped = lines[idx].strip()
-                if not stripped:
-                    continue
-                m_num = _STANDALONE_PAGE_RE.match(stripped)
-                if m_num is not None and _is_nearby_page(m_num.group(1)):
-                    break
-                if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
-                    break
-                collected_rev.append(stripped)
-                if sum(len(part) for part in collected_rev) >= 1200:
-                    break
-            joined = " ".join(reversed(collected_rev)).strip()
-            if joined:
-                return joined
-        elif has_prose_after:
-            collected = []
-            for idx in range(standalone_idx + 1, len(lines)):
-                stripped = lines[idx].strip()
-                if not stripped:
-                    continue
-                m_num = _STANDALONE_PAGE_RE.match(stripped)
-                if m_num is not None and _is_nearby_page(m_num.group(1)):
-                    break
-                if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
-                    break
-                collected.append(stripped)
-                if sum(len(part) for part in collected) >= 1200:
-                    break
-            joined = " ".join(collected).strip()
-            if joined:
-                return joined
-
-    # 3. Fallback: inline "Page N" or "p. N" marker only when no standalone page markers exist.
-    has_any_standalone = any(_STANDALONE_PAGE_RE.match(line) for line in lines)
-    if has_any_standalone:
-        return None
-    fallback_re = re.compile(
-        rf"(?:\bpages?\s++{re.escape(target_page)}\b|\bp\.\s*+{re.escape(target_page)}\b)",
-        re.IGNORECASE,
-    )
-    start_idx: int | None = None
-    for idx, line in enumerate(lines):
-        if fallback_re.search(line):
-            start_idx = idx
-            break
-    if start_idx is None:
-        return None
-    collected = [lines[start_idx].strip()]
-    for idx in range(start_idx + 1, len(lines)):
-        stripped = lines[idx].strip()
-        if not stripped:
-            continue
-        if _EXPLICIT_PAGE_BOUNDARY_RE.match(stripped):
-            break
-        collected.append(stripped)
-        if sum(len(part) for part in collected) >= 1200:
-            break
-    joined = " ".join(collected).strip()
+    joined = " ".join(raw.split()).strip()
     return joined or None
 
 
 def _extract_keyword_block(source_text: str, sentence_text: str) -> str | None:
     """Pick the highest keyword-overlapping window from ``source_text`` for ``sentence_text``."""
-    sent_tokens = _content_tokens(sentence_text)
-    if not sent_tokens:
+    cleaned = strip_citation_markers(sentence_text)
+    if not tokenize_academic_terms(cleaned):
         return None
-
-    dehyphenated = _LINEBREAK_HYPHEN_RE.sub(r"\1\2", source_text)
-    lines = [line.strip() for line in dehyphenated.splitlines() if line.strip()]
-    if not lines:
+    passage = extract_best_passage(source_text, cleaned, page=None, max_chars=600)
+    if not passage.matched_terms or not passage.text:
         return None
-
-    best_score = 0
-    best_idx = -1
-    for idx, line in enumerate(lines):
-        if _STANDALONE_PAGE_RE.match(line):
-            continue
-        line_tokens = _content_tokens(line)
-        overlap = len(sent_tokens & line_tokens)
-        if overlap > best_score:
-            best_score = overlap
-            best_idx = idx
-    if best_idx < 0 or best_score == 0:
-        return None
-
-    window_start = max(0, best_idx - 1)
-    window_end = min(len(lines), best_idx + 2)
-    while sum(len(lines[i]) for i in range(window_start, window_end)) < 240 and window_end < len(
-        lines
-    ):
-        window_end += 1
-    while (
-        sum(len(lines[i]) for i in range(window_start, window_end)) < 160
-        and window_start > 0
-        and (sent_tokens & _content_tokens(lines[window_start - 1]))
-    ):
-        window_start -= 1
-    window = [
-        lines[i] for i in range(window_start, window_end) if not _STANDALONE_PAGE_RE.match(lines[i])
-    ]
-    joined = " ".join(window).strip()
-    return joined or None
+    return passage.text
 
 
 def _has_direct_quote(sentence_text: str, origin: str) -> bool:
@@ -523,34 +305,34 @@ def extract_claim_audit_items(
 
                 has_quote = _has_direct_quote(unit.text, unit.origin)
                 citations_payload: list[dict[str, Any]] = []
+                unique_anchors = []
                 seen_pairs: set[tuple[str, str | None]] = set()
-
                 for anchor in anchors:
                     pair = (anchor.source_id, anchor.page)
                     if pair in seen_pairs:
                         continue
                     seen_pairs.add(pair)
+                    unique_anchors.append(anchor)
 
+                for anchor in unique_anchors:
                     rec = evidence.get(anchor.source_id) if evidence is not None else None
-                    source_text = str(texts_map.get(anchor.source_id) or "")
-
-                    excerpt = ""
-                    match_mode = "none"
-                    if source_text.strip():
-                        page_hit = (
-                            _extract_page_block(source_text, anchor.page) if anchor.page else None
+                    source_text = texts_map.get(anchor.source_id)
+                    peer_source_texts = tuple(
+                        (other_sid, texts_map.get(other_sid))
+                        for other_sid in dict.fromkeys(
+                            other.source_id
+                            for other in unique_anchors
+                            if other.source_id != anchor.source_id
                         )
-                        if page_hit:
-                            excerpt = _clamp_excerpt(page_hit, max_excerpt_chars)
-                            match_mode = "page"
-                        else:
-                            kw_hit = _extract_keyword_block(source_text, unit.text)
-                            if kw_hit:
-                                excerpt = _clamp_excerpt(kw_hit, max_excerpt_chars)
-                                match_mode = "keyword"
-                            else:
-                                excerpt = _clamp_excerpt(source_text, max_excerpt_chars)
-                                match_mode = "leading"
+                    )
+                    grounding = assess_claim_grounding(
+                        unit.text,
+                        source_text,
+                        page=anchor.page,
+                        secondary_primary_author=anchor.primary_author,
+                        peer_source_texts=peer_source_texts,
+                        max_excerpt_chars=max_excerpt_chars,
+                    )
 
                     citations_payload.append(
                         {
@@ -562,8 +344,10 @@ def extract_claim_audit_items(
                             "key_findings": list(rec.key_findings) if rec is not None else [],
                             "methodology_notes": _methodology_notes_for(rec),
                             "verified_quotes": list(rec.quotes) if rec is not None else [],
-                            "opened_excerpt": excerpt,
-                            "excerpt_match_mode": match_mode,
+                            "opened_excerpt": grounding.excerpt,
+                            "excerpt_match_mode": grounding.match_mode,
+                            "support_signal": grounding.support_signal,
+                            "numeric_mismatches": list(grounding.numeric_mismatches),
                             "untrusted": True,
                         }
                     )
@@ -581,6 +365,26 @@ def extract_claim_audit_items(
                 )
 
     return items
+
+
+def priority_audit_sentence_ids(audit_items: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Return distinct ``sentence_id``s (in manuscript order) with non-grounded support signals."""
+    flagged: list[str] = []
+    seen: set[str] = set()
+    for item in audit_items:
+        sid = item.get("sentence_id")
+        if not isinstance(sid, str) or not sid or sid in seen:
+            continue
+        citations = item.get("citations")
+        if not isinstance(citations, Sequence) or isinstance(citations, (str, bytes)):
+            continue
+        if any(
+            isinstance(c, Mapping) and c.get("support_signal") in _PRIORITY_SUPPORT_SIGNALS
+            for c in citations
+        ):
+            seen.add(sid)
+            flagged.append(sid)
+    return flagged
 
 
 def find_unanchored_citations(
