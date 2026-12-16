@@ -352,21 +352,22 @@ def join_authors(parts: Sequence[str], style: Mapping[str, Any] | None = None) -
 
 def _strip_trailing_conjunctions(text: str) -> str:
     """Strip dangling trailing ``and`` / ``&`` conjunctions (and preceding commas) in O(N) time."""
-    cur = text.rstrip()
-    while cur:
-        low = cur.casefold()
-        if low.endswith("&"):
-            prefix = cur[:-1]
-            if prefix and (prefix[-1].isspace() or prefix[-1] == ","):
-                cur = prefix.rstrip(" \t\r\n,")
-                continue
-        elif low.endswith("and"):
-            prefix = cur[:-3]
-            if prefix and (prefix[-1].isspace() or prefix[-1] == ","):
-                cur = prefix.rstrip(" \t\r\n,")
-                continue
-        break
-    return cur
+    end = len(text)
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    while end > 0:
+        if text[end - 1] == "&":
+            conj_start = end - 1
+        elif end >= 3 and text[end - 1] in "dD" and text[end - 2] in "nN" and text[end - 3] in "aA":
+            conj_start = end - 3
+        else:
+            break
+        if conj_start == 0 or not (text[conj_start - 1].isspace() or text[conj_start - 1] == ","):
+            break
+        end = conj_start
+        while end > 0 and (text[end - 1].isspace() or text[end - 1] == ","):
+            end -= 1
+    return text[:end]
 
 
 def format_harvard_author(author: str, *, organisation: bool = False) -> str:

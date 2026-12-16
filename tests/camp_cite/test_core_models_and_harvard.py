@@ -896,18 +896,25 @@ def test_collective_group_nouns_stay_organisations_without_personal_false_positi
 def test_format_harvard_author_linear_time_trailing_conjunctions() -> None:
     from camp_cite.styles.harvard_ctr import format_harvard_author
 
-    long_and = "Smith" + " and" * 4000 + " X et al."
-    long_comma_and = "A" + ", and" * 4000 + " X et al."
-    for text in (long_and, long_comma_and):
+    long_and_x = "Smith" + " and" * 4000 + " X et al."
+    long_comma_and_x = "A" + ", and" * 4000 + " X et al."
+    for text in (long_and_x, long_comma_and_x):
         formatted = format_harvard_author(text)
         assert formatted.endswith("et al.")
         assert format_harvard_author(formatted) == formatted
+
+    # Repeated trailing conjunctions actually stripped in strictly O(N) time
+    assert format_harvard_author("Smith" + " and" * 8000 + " et al.") == "Smith et al."
+    assert format_harvard_author("A" + ", and" * 8000 + " et al.") == "A et al."
 
     assert format_harvard_author("Smith and Smith and Smith and et al.") == (
         "Smith and Smith and Smith et al."
     )
     assert format_harvard_author("Ada Smith and et al.") == "Smith, A. et al."
+    assert format_harvard_author("Ada Smith & et al.") == "Smith, A. et al."
     assert format_harvard_author("Smith, J., and et al.") == "Smith, J. et al."
+    assert format_harvard_author("Band et al.") == "Band et al."
+    assert format_harvard_author("A&B et al.") == "A&B et al."
 
 
 def test_harvard_preserves_balanced_parenthesis_url_end_to_end() -> None:
