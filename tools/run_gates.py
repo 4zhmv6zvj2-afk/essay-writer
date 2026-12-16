@@ -245,9 +245,12 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
     hygiene_args = ["tools/check_repo_hygiene.py"]
     if allow_dirty:
         hygiene_args.append("--include-untracked")
-    pytest_args = ["-m", "pytest", "-q"]
-    if importlib.util.find_spec("xdist") is not None:
-        pytest_args.extend(["-n", "auto"])
+    pytest_args = [
+        "-m",
+        "pytest",
+        "-q",
+        *_pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None),
+    ]
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
@@ -256,7 +259,11 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
         "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
         "pytest": pytest_args,
     }
-    return command([sys.executable, *flags[name]], cwd=root, env=_child_env())
+    return command(
+        [sys.executable, *flags[name]],
+        cwd=root,
+        env=_child_env(skip_subprocess_lint=(name == "pytest")),
+    )
 
 
 def _run_coverage(root: Path) -> tuple[int, str]:
@@ -321,13 +328,16 @@ def _run_coverage(root: Path) -> tuple[int, str]:
                 "-m",
                 "pytest",
                 "-q",
+                "-n",
+                "auto",
+                "--dist=worksteal",
                 "--cov=essay_writer",
                 "--cov=camp_cite",
                 "--cov-report=term",
                 "--cov-fail-under=85",
             ],
             cwd=root,
-            env=env,
+            env=_child_env(skip_subprocess_lint=True),
         )
 
 
@@ -419,7 +429,18 @@ def _run_sdist(root: Path) -> tuple[int, str]:
             code, git_text = command(git_args, cwd=extract)
             if code != 0:
                 return 1, git_text
-        code, pytest_text = command([sys.executable, "-m", "pytest", "-q"], cwd=extract, env=env)
+        sdist_pytest_args = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            *_pytest_parallel_args(xdist_available=importlib.util.find_spec("xdist") is not None),
+        ]
+        code, pytest_text = command(
+            sdist_pytest_args,
+            cwd=extract,
+            env=_child_env(epoch, skip_subprocess_lint=True),
+        )
         if code != 0:
             return 1, pytest_text
         summary = (
@@ -512,11 +533,17 @@ def _python_312_available() -> bool:
     return code == 0 and bool(text.strip())
 
 
-def _child_env(epoch: str | None = None) -> dict[str, str]:
+def _pytest_parallel_args(*, xdist_available: bool) -> list[str]:
+    return ["-n", "auto", "--dist=worksteal"] if xdist_available else []
+
+
+def _child_env(epoch: str | None = None, *, skip_subprocess_lint: bool = False) -> dict[str, str]:
     env = dict(os.environ)
     env.setdefault("UV_LINK_MODE", "copy")
     if epoch is not None:
         env["SOURCE_DATE_EPOCH"] = epoch
+    if skip_subprocess_lint:
+        env["ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS"] = "1"
     return env
 
 

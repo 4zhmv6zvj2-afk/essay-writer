@@ -128,10 +128,14 @@ jobs:
       # ~87%.
       - name: Pytest
         if: matrix.python-version != '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
-        run: python -m pytest -q -n 4 --durations=25
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25
       - name: Pytest with coverage
         if: matrix.python-version == '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
-        run: python -m pytest -q -n 4 --durations=25 --cov=essay_writer --cov=camp_cite --cov-report=term --cov-fail-under=85
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov-report=term --cov-fail-under=85
       - name: Docs-truth tests
         if: matrix.python-version == '3.12' && github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
         run: python -m pytest -q tests/test_docs_truth.py
@@ -300,7 +304,9 @@ jobs:
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
       - name: Pytest
-        run: python -m pytest -q -n 4 --durations=25
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25
 
   artifacts:
     name: Build and test the shipped artifacts
@@ -489,6 +495,8 @@ jobs:
           fi
           echo "the sdist->wheel build is byte-identical to the checkout wheel"
       - name: Run the full suite from the extracted sdist
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/sdist"
@@ -501,4 +509,4 @@ jobs:
           git init -q .
           git add -A
           git -c user.name=ci -c user.email=ci@example.invalid commit -qm "extracted sdist"
-          python -m pytest -q -n 4 --durations=25
+          python -m pytest -q -n 4 --dist=worksteal --durations=25

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import importlib
 import json
 import pkgutil
@@ -39,6 +40,11 @@ _ADVERSARIAL_REGEX_PAYLOADS = (
 )
 
 
+@functools.cache
+def _parse_python_file(path: Path) -> ast.Module:
+    return ast.parse(path.read_bytes(), filename=str(path))
+
+
 def _iter_python_files(root: Path, *, skip_vendor: bool = True) -> list[Path]:
     files: list[Path] = []
     for path in sorted(root.rglob("*.py")):
@@ -53,7 +59,7 @@ def test_no_weak_md5_or_sha1_hashes_in_src_or_tests() -> None:
     violations: list[str] = []
     for root in (ALL_SRC_ROOT, TESTS_ROOT):
         for path in _iter_python_files(root):
-            tree = ast.parse(path.read_bytes(), filename=str(path))
+            tree = _parse_python_file(path)
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue
@@ -111,7 +117,7 @@ def test_author_particles_table_has_one_owner() -> None:
 
     definers: list[str] = []
     for path in _iter_python_files(ALL_SRC_ROOT):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = _parse_python_file(path)
         for node in tree.body:
             targets: list[ast.AST] = []
             if isinstance(node, ast.Assign):
@@ -132,7 +138,7 @@ def test_state_json_writes_stay_in_workspace_state() -> None:
     """Only workspace/state.py may persist sequence state.json."""
     writers: set[str] = set()
     for path in _iter_python_files(SRC_ROOT):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = _parse_python_file(path)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue

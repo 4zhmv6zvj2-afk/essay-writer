@@ -13,6 +13,7 @@ deny list hunts for are not stored here; the deny lists themselves stay opaque.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import tomllib
 from pathlib import Path
@@ -36,8 +37,13 @@ ALREADY_READING = (
 )
 
 
+@functools.cache
+def _parse_path(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
 def _tree(name: str) -> ast.Module:
-    return ast.parse((TESTS / name).read_text(encoding="utf-8"))
+    return _parse_path(TESTS / name)
 
 
 def _asserted_strings(tree: ast.Module) -> list[str]:
@@ -64,7 +70,7 @@ def test_no_test_pins_the_version_as_a_literal():
     """AC-ver-1: A test that checks the version asserts the package value, never a literal number."""
     pinned: list[str] = []
     for path in sorted(TESTS.glob("test_*.py")):
-        for text in _asserted_strings(ast.parse(path.read_text(encoding="utf-8"))):
+        for text in _asserted_strings(_parse_path(path)):
             if PINNED_VERSION.search(text):
                 pinned.append(f"{path.name}: {text}")
     assert pinned == []
