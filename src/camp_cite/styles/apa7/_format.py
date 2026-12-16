@@ -430,7 +430,7 @@ def format_in_text_date(
 
 
 def _format_season_apa(raw: str) -> str:
-    cleaned = clean_str(raw)
+    cleaned = " ".join(clean_str(raw).split())
     if not cleaned:
         return ""
     titled = _SEASON_WORDS_RE.sub(lambda m: m.group(1).capitalize(), cleaned)

@@ -2617,3 +2617,31 @@ def test_apa7_security_hardening_and_review_followup_regressions() -> None:
                     assert item.locator is None, (
                         f"False locator parsed from {prose!r}: {item.locator!r}"
                     )
+
+    # 7. Season formatting collapses excessive internal whitespace cleanly via public bibliography API
+    season_ws_cards = (
+        SourceCard(
+            "sea_space",
+            "article-magazine",
+            authors=(Contributor("Lee", "S."),),
+            published_date=PartialDate(year=2024, season="Spring" + " " * 25_000 + "Fall"),
+            title="Seasonal storm report",
+            container_title="Coastal Monthly",
+        ),
+        SourceCard(
+            "sea_dash",
+            "article-magazine",
+            authors=(Contributor("Kim", "M."),),
+            published_date=PartialDate(
+                year=2024, season="spring" + " " * 25_000 + "-" + " " * 25_000 + "fall"
+            ),
+            title="Seasonal wave report",
+            container_title="Coastal Monthly",
+        ),
+    )
+    bib_sea_ws = {
+        e.source_id: e.text
+        for e in plugin.render_bibliography(plugin.plan_document(season_ws_cards))
+    }
+    assert "(2024, Spring Fall)." in bib_sea_ws["sea_space"]
+    assert "(2024, Spring\u2013Fall)." in bib_sea_ws["sea_dash"]

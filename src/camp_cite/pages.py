@@ -26,7 +26,7 @@ _RANGE_SEP = re.compile(r"\s*+[-–—]\s*+")
 _TIMESTAMP = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?))?$")
 _NON_PAGE_LOCATOR = re.compile(
     r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶+|figs?\.|figures?|secs?\.|sections?|§+|"
-    r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|vols?\.|volumes?|"
+    r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|slides?|vols?\.|volumes?|"
     r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
     r"fns?\.|n\.)\s+\S",
     re.IGNORECASE,
@@ -55,10 +55,13 @@ _DEFAULT_LABELS: dict[LocatorKind, tuple[str, str]] = {
     "chapter": ("ch.", "chs."),
     "section": ("sec.", "secs."),
     "figure": ("fig.", "figs."),
-    "table": ("table", "tables"),
+    "table": ("tab.", "tabs."),
     "line": ("l.", "ll."),
     "statute_section": ("s.", "ss."),
 }
+_STATUTE_ALT_PREFIX = re.compile(
+    r"^(?:arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+", re.IGNORECASE
+)
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
@@ -208,7 +211,11 @@ def format_locator(
     if locator.kind == "other":
         return locator.raw.strip() or locator.value.strip()
 
-    if locator.raw and _NON_PAGE_LOCATOR.match(locator.raw.strip()):
+    if (
+        locator.kind == "statute_section"
+        and locator.raw
+        and _STATUTE_ALT_PREFIX.match(locator.raw.strip())
+    ):
         return locator.raw.strip()
 
     single_lbl, plural_lbl = _DEFAULT_LABELS.get(locator.kind, ("", ""))

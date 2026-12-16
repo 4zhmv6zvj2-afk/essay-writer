@@ -326,6 +326,73 @@ class TestCampCiteAdapter:
             assert raw_non_org.authors[0].is_organisation is False
             assert raw_non_org.authors[0].organisation_abbreviation is None
 
+        # Rich date ranges, original_date/original_title, and structured contributors
+        rich_rec = EvidenceRecord(
+            source_id="S7",
+            title="The interpretation of dreams",
+            authors=("Freud, Sigmund",),
+            year="2021",
+            published_date="2021-05-14/2021-05-16",
+            original_date="1908",
+            original_title="Die Traumdeutung",
+            publisher="Academic Press",
+            source_type="book",
+        )
+        rich_card = evidence_record_to_source_card(rich_rec)
+        assert rich_card.published_date is not None
+        assert (
+            rich_card.published_date.year,
+            rich_card.published_date.month,
+            rich_card.published_date.day,
+            rich_card.published_date.end_day,
+        ) == (2021, 5, 14, 16)
+        assert rich_card.original_date is not None and rich_card.original_date.year == 1908
+        assert rich_card.original_title == "Die Traumdeutung"
+
+        mapped_rich = source_mapping_to_card(
+            {
+                "source_id": "S8",
+                "title": "Mental health brief",
+                "authors": [
+                    {
+                        "organisation": "National Institute of Mental Health",
+                        "organisation_abbreviation": "NIMH",
+                        "parent_organisation": "U.S. Department of Health and Human Services",
+                    }
+                ],
+                "published_date": "2024-05\u201306",
+                "original_date": "1999",
+                "original_title": "Original brief",
+                "source_type": "report",
+            }
+        )
+        assert mapped_rich.authors[0].is_organisation is True
+        assert mapped_rich.authors[0].organisation_abbreviation == "NIMH"
+        assert (
+            mapped_rich.authors[0].parent_organisation
+            == "U.S. Department of Health and Human Services"
+        )
+        assert mapped_rich.published_date is not None
+        assert (mapped_rich.published_date.month, mapped_rich.published_date.end_month) == (5, 6)
+        assert mapped_rich.original_date is not None and mapped_rich.original_date.year == 1999
+        assert mapped_rich.original_title == "Original brief"
+
+        # Invalid ISO month "2024-13" must not be misparsed as end_year=13
+        bad_month_card = evidence_record_to_source_card(
+            EvidenceRecord(
+                source_id="S9",
+                title="Invalid month check",
+                authors=("Lee, Sam",),
+                year="2024",
+                published_date="2024-13",
+                source_type="magazine",
+            )
+        )
+        assert bad_month_card.published_date is not None
+        assert bad_month_card.published_date.year == 2024
+        assert bad_month_card.published_date.month is None
+        assert bad_month_card.published_date.end_year is None
+
 
 class TestResolverMetadataFunnel:
     def test_crossref_extracts_rich_fields_without_invention(self) -> None:
@@ -1584,3 +1651,296 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
         )
         elapsed = time.monotonic() - t0
         assert elapsed < 1.0, f"import_edited_word_manuscript took {elapsed:.2f}s"
+
+    def test_word_import_relinks_apa_and_harvard_non_page_and_roman_locators(
+        self, tmp_path: Path
+    ) -> None:
+        from docx import Document
+
+        from essay_writer.citations.writer_markers import check_writer_text, parse_markers
+        from essay_writer.domain.manuscript_codec import extract_citation_anchors
+        from essay_writer.engine.word_import import import_edited_word_manuscript
+        from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
+        from essay_writer.word.render import render_word_document, sanitize_citation_page
+
+        contract = AssignmentContract(
+            brief_sha256="f" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Evaluate coastal resilience.",
+            word_band=WordBand(min_words=100, max_words=2000, target_words=1000),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(),
+            gather_floor=2,
+            referencing_style="apa7",
+        )
+        evidence = EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Coastal engineering manual",
+                    authors=("Smith, Alice", "Jones, Brian"),
+                    year="2020",
+                    publisher="Marine Press",
+                    source_type="book",
+                ),
+                EvidenceRecord(
+                    source_id="S8",
+                    title="Oceanic Climate Assessment",
+                    authors=("Oceanic Climate Agency",),
+                    organisation_abbreviation="OCA",
+                    year="2022",
+                    publisher="Oceanic Climate Agency",
+                    source_type="report",
+                ),
+            )
+        )
+
+        doc = Document()
+        doc.add_heading("Introduction", level=1)
+        doc.add_paragraph(
+            "Chapter evidence (OCA, 2022, Chapter 4) and section evidence (Smith & Jones, 2020, Section 2.1). "
+            "Paragraph (Smith & Jones, 2020, para. 3), table (Smith & Jones, 2020, Table 1), "
+            "figure (Smith & Jones, 2020, Figure 2), part (Smith & Jones, 2020, Part 2), "
+            "slide (Smith & Jones, 2020, Slide 5), line (Smith & Jones, 2020, line 12), "
+            "and timestamp (Smith & Jones, 2020, 1:23:45). "
+            "Harvard forms (OCA, 2022, ch. 4; Smith and Jones, 2020, sec. 2.1). "
+            "Roman folios (Smith & Jones, 2020, p. vii) and (Smith & Jones, 2020, pp. xi\u2013xiv). "
+            "Narrative Smith and Jones (2020, Chapter 4) and OCA (2022, p. vii) concur. "
+            "Unmatched non-page (Ghost, 2022, Chapter 9) stays reported."
+        )
+        docx_path = tmp_path / "non-page-locators.docx"
+        doc.save(docx_path)
+
+        imported = import_edited_word_manuscript(
+            docx_path,
+            sequence_id="PSY3005-2",
+            contract=contract,
+            evidence=evidence,
+            parent_manuscript=None,
+        )
+        body = "\n".join(
+            unit.text
+            for sec in imported.manuscript.sections
+            for para in sec.paragraphs
+            for unit in para
+        )
+        assert "[@S8, Chapter 4]" in body
+        assert "[@S1, Section 2.1]" in body
+        assert "[@S1, para. 3]" in body
+        assert "[@S1, Table 1]" in body
+        assert "[@S1, Figure 2]" in body
+        assert "[@S1, Part 2]" in body
+        assert "[@S1, Slide 5]" in body
+        assert "[@S1, line 12]" in body
+        assert "[@S1, 1:23:45]" in body
+        assert "[@S8, ch. 4; @S1, sec. 2.1]" in body
+        assert "[@S1, p. vii]" in body
+        assert "[@S1, pp. xi-xiv]" in body
+        assert "Smith and Jones [@S1, Chapter 4]" in body
+        assert "OCA [@S8, p. vii]" in body
+        # Unrecognized non-page citation stays in prose AND is reported honestly
+        assert "(Ghost, 2022, Chapter 9)" in body
+        assert any("Ghost" in u and "Chapter 9" in u for u in imported.unrecognized_citations)
+
+        # Sibling checks: parse_markers, check_writer_text, extract_citation_anchors, and re-compile
+        clean_prose = body.replace("(Ghost, 2022, Chapter 9)", "other work")
+        scan = parse_markers(clean_prose)
+        assert scan.broken == ()
+        assert (
+            check_writer_text(
+                clean_prose,
+                [
+                    {"short_id": "S1", "author": "Smith, Alice; Jones, Brian", "year": "2020"},
+                    {"short_id": "S8", "author": "Oceanic Climate Agency", "year": "2022"},
+                ],
+            )
+            is None
+        )
+        anchors = extract_citation_anchors(clean_prose)
+        assert any(a.source_id == "S8" and a.page == "Chapter 4" for a in anchors)
+        assert any(a.source_id == "S1" and a.page == "vii" for a in anchors)
+
+        recompiled_bytes, _ = render_word_document(
+            {
+                "title": "Locator Roundtrip",
+                "sections": [{"heading": "Introduction", "paragraphs": [clean_prose]}],
+            },
+            [
+                {**rec.to_dict(), "short_id": rec.source_id, "id": rec.source_id}
+                for rec in evidence.records
+            ],
+            {"module_code": "PSY3005", "referencing_style": "apa7"},
+        )
+        recompiled_doc = open_docx_safe(recompiled_bytes)
+        recompiled_body = "\n".join(paragraph_text(p) for p in recompiled_doc.paragraphs)
+        assert "Chapter 4" in recompiled_body
+        assert "Section 2.1" in recompiled_body
+        assert "1:23:45" in recompiled_body
+        assert "p. vii" in recompiled_body
+
+        # Security: hostile non-page locators remain rejected
+        for bad in ("Chapter 4] [@S1", "Chapter 4\u202e", "Chapter 4\n5", "Chapter 4 extra words"):
+            assert sanitize_citation_page(bad) is None
+
+        # Negative-context prose guard (CODING_STANDARDS §2):
+        # ordinary prose containing locator keywords outside citation syntax is never treated as citations
+        prose_doc = Document()
+        prose_doc.add_heading("Introduction", level=1)
+        prose_sentence = (
+            "In Chapter 4 and Section 2.1, Table 1 and Figure 2 discuss para. 3, Part 2, "
+            "Slide 5, line 12, p. vii, and the 1:23:45 video recording (2022). "
+            "Summary metrics in (Table 1, 2022) and (Section 2.1, 2022) stayed stable."
+        )
+        prose_doc.add_paragraph(prose_sentence)
+        prose_path = tmp_path / "prose-neg-locators.docx"
+        prose_doc.save(prose_path)
+        prose_imp = import_edited_word_manuscript(
+            prose_path,
+            sequence_id="PSY3007-2",
+            contract=contract,
+            evidence=evidence,
+            parent_manuscript=None,
+        )
+        prose_body = "\n".join(
+            unit.text
+            for sec in prose_imp.manuscript.sections
+            for para in sec.paragraphs
+            for unit in para
+        )
+        assert prose_imp.relinked_citations == 0
+        assert prose_imp.unrecognized_citations == ()
+        assert extract_citation_anchors(prose_body) == ()
+        assert "Chapter 4" in prose_body
+        assert "1:23:45" in prose_body
+
+        # Adversarial locator tail completes cleanly without false relinks
+        adv_doc = Document()
+        adv_doc.add_heading("Introduction", level=1)
+        adv_doc.add_paragraph("(OCA, 2022, Chapter " + "1." * 100 + " " * 200 + ") " * 10)
+        adv_path = tmp_path / "adv-loc.docx"
+        adv_doc.save(adv_path)
+        adv_imp = import_edited_word_manuscript(
+            adv_path,
+            sequence_id="PSY3006-2",
+            contract=contract,
+            evidence=evidence,
+            parent_manuscript=None,
+        )
+        assert adv_imp.relinked_citations == 0
+
+    def test_compile_deliverables_preserves_original_date_and_title_end_to_end(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from helpers import make_standard_pdf
+
+        from essay_writer.domain.ir import (
+            ClaimGraph,
+            ClaimNode,
+            EvidenceSpanRef,
+            ManuscriptIR,
+        )
+        from essay_writer.domain.manuscript_codec import parse_section_markdown
+        from essay_writer.engine.compiler import compile_deliverables
+        from essay_writer.engine.reviewer import (
+            build_review_verdict,
+            inspect_for_review,
+            record_review_verdict,
+        )
+        from essay_writer.store.sequence_db import SequenceStore
+        from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
+        from essay_writer.workspace.fingerprint import file_sha256
+        from essay_writer.workspace.paths import work_dir
+
+        ws = tmp_path / "ws_orig"
+        ws.mkdir()
+        monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+        seq_id = "PSY3008-1"
+        folder = work_dir(seq_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        pdf_path = folder / "freud2021.pdf"
+        pdf_path.write_bytes(
+            make_standard_pdf([["Classical dream theory frames unconscious conflict."]])
+        )
+
+        contract = AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Evaluate classical theory.",
+            word_band=WordBand(min_words=5, max_words=500, target_words=50),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(RubricRow("Analysis", 100.0, "Strong"),),
+            gather_floor=1,
+            referencing_style="apa7",
+        )
+        evidence = EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="The interpretation of dreams",
+                    authors=("Freud, Sigmund",),
+                    year="2021",
+                    original_date="1908",
+                    original_title="Die Traumdeutung",
+                    publisher="Academic Press",
+                    locator="freud2021.pdf",
+                    printed_pages=("1",),
+                    key_findings=("Classical dream theory frames unconscious conflict.",),
+                    file_sha256=file_sha256(pdf_path),
+                    source_type="book",
+                ),
+            )
+        )
+        claim_graph = ClaimGraph(
+            thesis_or_purpose="Classical theory underpins modern models.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Dream theory frames unconscious conflict.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S1", "1", "unconscious conflict"),),
+                ),
+            ),
+        )
+        sec = parse_section_markdown(
+            "sec-1",
+            "Introduction",
+            "Classical dream theory frames unconscious conflict in early psychology [@S1].",
+        )
+        manuscript = ManuscriptIR(
+            sequence_id=seq_id,
+            revision=1,
+            contract_sha256=contract.content_sha256(),
+            evidence_sha256=evidence.catalog_sha256,
+            title="Classical Theory",
+            sections=(sec,),
+        )
+        store = SequenceStore(seq_id)
+        store.save_contract(contract)
+        store.save_evidence(evidence)
+        store.save_claim_graph(claim_graph)
+        store.approve_plan()
+        store.save_manuscript(manuscript)
+        review_ctx = inspect_for_review(seq_id)
+        record_review_verdict(
+            seq_id,
+            build_review_verdict(
+                review_ctx,
+                passed=True,
+                rubric_rows=contract.rubric_criteria,
+                examiner_summary="Clear synthesis.",
+            ),
+        )
+        store.approve_draft_for_compile(manuscript.ir_sha256)
+
+        result = compile_deliverables(seq_id, store=store)
+        doc = open_docx_safe(result.docx_path.read_bytes())
+        full_text = "\n".join(paragraph_text(p) for p in doc.paragraphs)
+        assert "(Freud, 1908/2021)" in full_text
+        assert "1908" in full_text
+        assert "Die Traumdeutung" in full_text

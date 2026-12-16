@@ -159,8 +159,116 @@ _ROMAN_LEAD_WORDS = _ROMAN_PROPER_NAMES | frozenset(
         "world",
     }
 )
+_TITLE_CASE_MINOR = _MINOR_WORDS | frozenset(
+    {
+        "about",
+        "across",
+        "after",
+        "against",
+        "around",
+        "before",
+        "behind",
+        "between",
+        "beyond",
+        "during",
+        "from",
+        "into",
+        "onto",
+        "over",
+        "than",
+        "that",
+        "this",
+        "through",
+        "under",
+        "until",
+        "where",
+        "while",
+        "with",
+        "within",
+        "without",
+    }
+)
+_OPENING_QUOTES = frozenset({'"', "\u201c", "'", "\u2018"})
+_RANGE_DASHES = frozenset({"-", "\u2010", "\u2011", "\u2013", "\u2014"})
 _LEAD_PUNCT = "([{\"'‘“"
 _TRAIL_PUNCT = ")]}\"'’”,.;:!?"
+
+
+def _is_single_upper_letter(core: str) -> bool:
+    return len(core) == 1 and core.isalpha() and core.isupper()
+
+
+def _single_letter_range_word_indices(chunks: list[str]) -> set[int]:
+    """Identify word chunk indices of single-letter ranges like ``A to Z``."""
+    word_pos = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
+    protected: set[int] = set()
+    for pos_i in range(len(word_pos) - 2):
+        idx1, idx2, idx3 = word_pos[pos_i], word_pos[pos_i + 1], word_pos[pos_i + 2]
+        _l1, c1, t1 = _split_affixes(chunks[idx1])
+        _l2, c2, t2 = _split_affixes(chunks[idx2])
+        _l3, c3, _t3 = _split_affixes(chunks[idx3])
+        if (
+            not t1
+            and not t2
+            and _is_single_upper_letter(c1)
+            and c2.casefold() == "to"
+            and _is_single_upper_letter(c3)
+        ):
+            protected.add(idx1)
+            protected.add(idx3)
+    return protected
+
+
+def _dash_letter_range_sub_indices(subparts: list[str]) -> set[int]:
+    """Identify hyphen/dash-split subpart indices of single-letter ranges like ``A-Z`` or ``A–Z``."""
+    protected: set[int] = set()
+    for si in range(len(subparts) - 2):
+        if subparts[si + 1] not in _RANGE_DASHES:
+            continue
+        _l1, c1, _t1 = _split_affixes(subparts[si])
+        _l2, c2, _t2 = _split_affixes(subparts[si + 2])
+        if _is_single_upper_letter(c1) and _is_single_upper_letter(c2):
+            protected.add(si)
+            protected.add(si + 2)
+    return protected
+
+
+def _is_already_sentence_case(
+    chunks: list[str],
+    *,
+    all_caps: bool,
+    protected_indices: set[int],
+) -> bool:
+    """True when ``chunks`` is already written in sentence case (has lowercase non-minor content words)."""
+    if all_caps:
+        return False
+    lower_content = 0
+    cap_next = True
+    prev_core = ""
+    for idx, chunk in enumerate(chunks):
+        if not chunk or chunk.isspace():
+            continue
+        lead, word_core, trail = _split_affixes(chunk)
+        is_quote_start = any(ch in _OPENING_QUOTES for ch in lead)
+        if not cap_next and not is_quote_start and idx not in protected_indices:
+            subparts = _HYPHEN_SPLIT.split(chunk)
+            dash_protected = _dash_letter_range_sub_indices(subparts)
+            first_sub = subparts[0] if subparts else chunk
+            if 0 not in dash_protected:
+                _sl, sub_core, _st = _split_affixes(first_sub)
+                if (
+                    len(sub_core) >= 2
+                    and sub_core.casefold() not in _TITLE_CASE_MINOR
+                    and not _is_protected_segment(
+                        sub_core, prev_core=prev_core, all_caps_input=False
+                    )
+                ):
+                    if sub_core[0].islower():
+                        lower_content += 1
+        if word_core:
+            prev_core = word_core
+        cap_next = _ends_sentence_clause(chunk, word_core, trail)
+    return lower_content >= 1
 
 
 def _is_roman_token(token: str) -> bool:
@@ -287,6 +395,7 @@ def _transform_segment_sentence(
     capitalize: bool,
     prev_core: str,
     all_caps_input: bool,
+    preserve_internal_caps: bool = False,
 ) -> str:
     lead, core, trail = _split_affixes(seg)
     if not core:
@@ -294,7 +403,12 @@ def _transform_segment_sentence(
     if _is_protected_segment(core, prev_core=prev_core, all_caps_input=all_caps_input):
         return f"{lead}{core}{trail}"
     if capitalize:
+        if preserve_internal_caps:
+            updated = core if core[0].isupper() else (core[0].upper() + core[1:])
+            return f"{lead}{updated}{trail}"
         return f"{lead}{_capitalize_segment(core)}{trail}"
+    if preserve_internal_caps:
+        return f"{lead}{core}{trail}"
     return f"{lead}{core.lower()}{trail}"
 
 
@@ -351,7 +465,13 @@ def to_sentence_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
-    phrase_protected = set() if all_caps else _protected_phrase_word_indices(chunks)
+    range_protected = _single_letter_range_word_indices(chunks)
+    phrase_protected = (
+        range_protected if all_caps else (_protected_phrase_word_indices(chunks) | range_protected)
+    )
+    already_sentence = _is_already_sentence_case(
+        chunks, all_caps=all_caps, protected_indices=phrase_protected
+    )
     out: list[str] = []
     cap_next = True
     prev_core = ""
@@ -368,23 +488,33 @@ def to_sentence_case(
             cap_next = _ends_sentence_clause(chunk, word_core, trail)
             continue
         subparts = _HYPHEN_SPLIT.split(chunk)
+        dash_protected = _dash_letter_range_sub_indices(subparts)
         rebuilt: list[str] = []
         seg_cap = cap_next
         local_prev = prev_core
-        for sub in subparts:
+        for si, sub in enumerate(subparts):
             if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
                 rebuilt.append(sub)
                 if sub == "\u2014":
                     seg_cap = True
                 continue
+            lead_s, core_now, _t = _split_affixes(sub)
+            if si in dash_protected:
+                rebuilt.append(sub)
+                if core_now:
+                    local_prev = core_now
+                    seg_cap = False
+                continue
+            if si == 0 and any(ch in _OPENING_QUOTES for ch in lead_s):
+                seg_cap = True
             transformed = _transform_segment_sentence(
                 sub,
                 capitalize=seg_cap,
                 prev_core=local_prev,
                 all_caps_input=all_caps,
+                preserve_internal_caps=already_sentence,
             )
             rebuilt.append(transformed)
-            _l, core_now, _t = _split_affixes(sub)
             if core_now:
                 local_prev = core_now
                 seg_cap = False
@@ -413,6 +543,7 @@ def to_title_case(
         return title
     all_caps = _is_all_caps_title(title)
     chunks = _WORD_CHUNK.split(title)
+    range_protected = _single_letter_range_word_indices(chunks)
     word_indices = [idx for idx, ch in enumerate(chunks) if ch and not ch.isspace()]
     if not word_indices:
         return title
@@ -427,7 +558,15 @@ def to_title_case(
         if not chunk or chunk.isspace():
             out.append(chunk)
             continue
+        if idx in range_protected:
+            out.append(chunk)
+            _l, word_core, trail = _split_affixes(chunk)
+            if word_core:
+                prev_core = word_core
+            cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+            continue
         subparts = _HYPHEN_SPLIT.split(chunk)
+        dash_protected = _dash_letter_range_sub_indices(subparts)
         sub_word_indices = [
             si for si, s in enumerate(subparts) if s and _HYPHEN_SPLIT.fullmatch(s) is None
         ]
@@ -438,6 +577,12 @@ def to_title_case(
         for si, sub in enumerate(subparts):
             if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
                 rebuilt.append(sub)
+                continue
+            if si in dash_protected:
+                rebuilt.append(sub)
+                _l, core_now, _t = _split_affixes(sub)
+                if core_now:
+                    local_prev = core_now
                 continue
             force_cap = (
                 (idx == first_idx and si == first_sub_idx)

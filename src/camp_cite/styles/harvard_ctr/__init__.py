@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, Literal
 
 from camp_cite.model import (
@@ -25,9 +26,11 @@ from camp_cite.styles.harvard_ctr._authors import (
     PARTICLES,
     accepted_author_variants,
     author_identity_key,
+    cite_author_slots,
     cite_name,
     clean_str,
     clean_text,
+    format_cite_slots,
     format_harvard_author,
     format_natural_initials_list,
     given_initials,
@@ -181,6 +184,108 @@ def compute_year_letters(
     return letters
 
 
+def _compute_harvard_disambiguation(
+    ordered_pairs: Sequence[tuple[str, Mapping[str, Any]]],
+    style: Mapping[str, Any],
+) -> tuple[dict[str, str], frozenset[str], dict[str, str]]:
+    """Compute Cite Them Right in-text initial, name-expansion, and year-suffix disambiguation.
+
+    Follows ``harvard-cite-them-right.csl`` (``disambiguate-add-givenname="true"``,
+    ``disambiguate-add-names="true"``, ``disambiguate-add-year-suffix="true"``) so distinct
+    same-year works never emit identical colliding in-text citations.
+    """
+    et_al_from = int(style.get("et_al_from", 4))
+    base_names: dict[str, str] = {}
+    base_years: dict[str, str] = {}
+    slots_by_id: dict[str, tuple[tuple[str, str], ...]] = {}
+    et_al_by_id: dict[str, bool] = {}
+    shown_by_id: dict[str, int] = {}
+    initial_shown_by_id: dict[str, int] = {}
+    init_pos_by_id: dict[str, set[int]] = {}
+    ident_by_id: dict[str, str] = {}
+
+    for sid, source in ordered_pairs:
+        base_names[sid] = cite_name(source, style)
+        base_years[sid] = _base_year(source, style)
+        slots, has_et_al = cite_author_slots(source, style)
+        slots_by_id[sid] = slots
+        et_al_by_id[sid] = has_et_al
+        init_shown = 1 if (slots and (has_et_al or len(slots) >= et_al_from)) else len(slots)
+        shown_by_id[sid] = init_shown
+        initial_shown_by_id[sid] = init_shown
+        init_pos_by_id[sid] = set()
+        ident_by_id[sid] = author_identity_key(source)
+
+    def _rendered_name(sid: str) -> str:
+        slots = slots_by_id[sid]
+        if not slots or (not init_pos_by_id[sid] and shown_by_id[sid] == initial_shown_by_id[sid]):
+            return base_names[sid]
+        return format_cite_slots(
+            slots,
+            shown_count=shown_by_id[sid],
+            initial_positions=init_pos_by_id[sid],
+            has_et_al=et_al_by_id[sid],
+            style=style,
+        )
+
+    def _apply_initial_disambiguation(group: Sequence[str]) -> bool:
+        """Add initials at any visible author slot where surnames collide with distinct initials."""
+        changed = False
+        max_shown = max((shown_by_id[sid] for sid in group), default=0)
+        for pos in range(max_shown):
+            inits_seen = {
+                fold_sort_text(slots_by_id[sid][pos][1])
+                for sid in group
+                if pos < shown_by_id[sid] and pos < len(slots_by_id[sid])
+            }
+            if len(inits_seen) >= 2 and any(inits_seen):
+                for sid in group:
+                    if (
+                        pos < shown_by_id[sid]
+                        and pos < len(slots_by_id[sid])
+                        and slots_by_id[sid][pos][1]
+                        and pos not in init_pos_by_id[sid]
+                    ):
+                        init_pos_by_id[sid].add(pos)
+                        changed = True
+        return changed
+
+    # Resolve colliding (rendered_name, base_year) groups via initials (disambiguate-add-givenname).
+    # Per docs/referencing-harvard.md, 4+ authors always keep "First et al." and disambiguate
+    # residual collisions via year suffixes (2022a / 2022b) below.
+    ordered_ids = [sid for sid, _src in ordered_pairs]
+    buckets: dict[tuple[str, str], list[str]] = {}
+    for sid in ordered_ids:
+        buckets.setdefault((fold_sort_text(_rendered_name(sid)), base_years[sid]), []).append(sid)
+    for group in buckets.values():
+        if len(group) < 2:
+            continue
+        if len({ident_by_id[sid] for sid in group}) < 2:
+            continue
+        _apply_initial_disambiguation(group)
+
+    # Final pass: assign a/b/... suffixes to any still-colliding (rendered_name, base_year) groups.
+    final_buckets: dict[tuple[str, str], list[str]] = {}
+    cite_overrides: dict[str, str] = {}
+    initial_ids: set[str] = set()
+    for sid in ordered_ids:
+        rendered = _rendered_name(sid)
+        if rendered != base_names[sid]:
+            cite_overrides[sid] = rendered
+        if init_pos_by_id[sid]:
+            initial_ids.add(sid)
+        final_buckets.setdefault((fold_sort_text(rendered), base_years[sid]), []).append(sid)
+
+    letters: dict[str, str] = {}
+    for sids in final_buckets.values():
+        if len(sids) < 2:
+            continue
+        for idx, sid in enumerate(sids):
+            letters[sid] = _letter(idx)
+
+    return cite_overrides, frozenset(initial_ids), letters
+
+
 class HarvardCtrPlugin(BaseStylePlugin):
     """Two-pass UK Cite Them Right Harvard referencing plugin."""
 
@@ -250,7 +355,6 @@ class HarvardCtrPlugin(BaseStylePlugin):
             cited_ids = list(card_map.keys())
 
         chosen_pairs = [(sid, mapping_by_id[sid]) for sid in cited_ids]
-        letters = compute_year_letters(chosen_pairs, self._style)
         ordered_pairs = sorted(
             chosen_pairs,
             key=lambda pair: (
@@ -260,12 +364,19 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 pair[0],
             ),
         )
+        cite_overrides, initial_ids, letters = _compute_harvard_disambiguation(
+            ordered_pairs, self._style
+        )
         return DocumentCitationPlan(
             style_id=self._metadata.style_id,
             cards=card_map,
             bibliography_order=tuple(sid for sid, _src in ordered_pairs),
             year_suffixes=letters,
-            extra={"mappings": mapping_by_id},
+            author_initial_disambiguation=initial_ids,
+            extra={
+                "mappings": mapping_by_id,
+                "cite_name_overrides": MappingProxyType(cite_overrides),
+            },
         )
 
     def plan_subset(
@@ -303,6 +414,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
             cards=plan.cards,
             bibliography_order=tuple(sid for sid, _src in ordered_pairs),
             year_suffixes=plan.year_suffixes,
+            author_initial_disambiguation=plan.author_initial_disambiguation,
             extra=plan.extra,
         )
 
@@ -317,6 +429,8 @@ class HarvardCtrPlugin(BaseStylePlugin):
 
         cached_mappings = plan.extra.get("mappings")
         mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
+        cached_overrides = plan.extra.get("cite_name_overrides")
+        cite_overrides = cached_overrides if isinstance(cached_overrides, Mapping) else {}
         rendered_rows: list[tuple[int, str, str, str, str, str, str, str | None, str | None]] = []
         for idx, item in enumerate(cluster.items):
             card = plan.cards.get(item.source_id)
@@ -326,7 +440,12 @@ class HarvardCtrPlugin(BaseStylePlugin):
             mapping = (
                 raw_mapping if isinstance(raw_mapping, Mapping) else source_card_to_mapping(card)
             )
-            c_name = cite_name(mapping, self._style)
+            override_name = cite_overrides.get(item.source_id)
+            c_name = (
+                override_name
+                if isinstance(override_name, str) and override_name
+                else cite_name(mapping, self._style)
+            )
             s_name = sort_name(mapping)
             year = with_year_letter(
                 _base_year(mapping, self._style),
@@ -358,6 +477,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 key=lambda row: (
                     year_sort_key(row[8] or row[3]),
                     fold_sort_text(row[7] or row[2]),
+                    fold_sort_text(row[1]),
                     row[0],
                 )
             )

@@ -567,6 +567,9 @@ def test_renderer_to_verifier_round_trip(sources: list[dict[str, Any]]) -> None:
 @example(text="SMITH, J. and others")
 @example(text="İBRAHİM, A., and others")
 @example(text="Ann van der BERG and Jens-Christian SVENNING")
+@example(text="Smith and Smith and Smith and et al.")
+@example(text="Ada Smith and et al.")
+@example(text="Smith and Smith and Smith and")
 @given(text=_author_string_strategy())
 def test_normalize_and_format_author_are_idempotent(text: str) -> None:
     """normalize_author and format_harvard_author are idempotent across arbitrary and realistic inputs."""

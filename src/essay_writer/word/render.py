@@ -44,6 +44,10 @@ from essay_writer.citations.writer_markers import (
     parse_markers,
     parse_secondary_citation_clause,
 )
+from essay_writer.domain.manuscript_codec import (
+    NON_PAGE_LOCATOR_PAT,
+    is_non_page_locator,
+)
 from essay_writer.research.sources import is_retracted_source
 from essay_writer.student_voice import prose_for_surface, strip_word_labels
 from essay_writer.word.docx_primitives import (
@@ -1381,8 +1385,8 @@ def _index_saved_sources(sources: object) -> dict[str, str]:
 _MAX_CITATION_PAGE_LEN = 64
 _LOCATOR_ATOM = r"(?:\d{1,6}(?:\.\d{1,4}){0,3}|[ivxlcdmIVXLCDM]{1,10})"
 _LOCATOR_UNIT = (
-    rf"(?:(?:pp?|ch|sec|para|fig|tab)\.?\s+)?"
-    rf"{_LOCATOR_ATOM}(?:\s*[-–—]\s*{_LOCATOR_ATOM})?"
+    rf"(?:(?:pp?\.?\s+)?{_LOCATOR_ATOM}(?:\s*+[-–—]\s*+{_LOCATOR_ATOM})?"
+    rf"|{NON_PAGE_LOCATOR_PAT})"
 )
 _SAFE_CITATION_PAGE_RE = re.compile(
     rf"^{_LOCATOR_UNIT}(?:\s*,\s*{_LOCATOR_UNIT}){{0,8}}$",
@@ -1457,6 +1461,12 @@ def _format_citation_marker(items: Sequence[tuple[str, str]], *, visible: str = 
         safe_page = sanitize_citation_page(raw_page)
         if safe_page is None:
             raise ValueError(f"Invalid citation page locator: {raw_page!r}")
+        if not safe_page:
+            parts.append(f"@{label}")
+            continue
+        if is_non_page_locator(safe_page):
+            parts.append(f"@{label}, {safe_page}")
+            continue
         page = _PAGE_PREFIX.sub("", safe_page).strip()
         if not page:
             parts.append(f"@{label}")

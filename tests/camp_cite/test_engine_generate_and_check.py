@@ -855,3 +855,121 @@ def test_generate_rejects_spoofed_doi_substring_url_as_non_doi() -> None:
     )
     assert resolver.doi_calls == ["10.1000/resolved"]
     assert any(spoofed in entry.text for entry in res.entries)
+
+
+def test_generate_preserves_date_ranges_original_fields_and_structured_contributors() -> None:
+    # Public camp_cite.generate() preserves slash/en-dash date ranges, rejects invalid months,
+    # and preserves original_date, original_title, and structured contributor fields.
+    sources = (
+        {
+            "source_id": "M1",
+            "source_type": "magazine",
+            "authors": [
+                {
+                    "family": "Gogh",
+                    "given": "Vincent",
+                    "non_dropping_particle": "van",
+                    "suffix": "Jr.",
+                },
+                {"family": "Beethoven", "given": "Ludwig", "dropping_particle": "van"},
+            ],
+            "published_date": "2024-05/2024-06",
+            "title": "Estuary storm surge preparedness",
+            "container_title": "Coastal Monthly",
+        },
+        {
+            "source_id": "M2",
+            "source_type": "newspaper",
+            "authors": [{"family": "Novak", "given": "Clara"}],
+            "published_date": "2024-05-14/2024-05-16",
+            "title": "Tidal barrier audit",
+            "container_title": "Coastal Chronicle",
+        },
+        {
+            "source_id": "M3",
+            "source_type": "magazine",
+            "authors": [{"family": "Park", "given": "David"}],
+            "published_date": "2024-05\u201306",
+            "title": "Harbour sediment survey",
+            "container_title": "Coastal Monthly",
+        },
+        {
+            "source_id": "M4",
+            "source_type": "newspaper",
+            "authors": [{"family": "Patel", "given": "Rina"}],
+            "published_date": "2024-05-14\u201316",
+            "title": "Port resilience review",
+            "container_title": "Coastal Chronicle",
+        },
+        {
+            "source_id": "BAD1",
+            "source_type": "magazine",
+            "authors": [{"family": "Lee", "given": "Sam"}],
+            "published_date": "2024-13",
+            "title": "Invalid month guard",
+            "container_title": "Coastal Monthly",
+        },
+        {
+            "source_id": "BAD2",
+            "source_type": "magazine",
+            "authors": [{"family": "Kim", "given": "Min"}],
+            "published_date": "2024-13/2024-14",
+            "title": "Invalid month range guard",
+            "container_title": "Coastal Monthly",
+        },
+        {
+            "source_id": "O1",
+            "source_type": "report",
+            "authors": [
+                {
+                    "literal": "National Institute of Mental Health",
+                    "is_organisation": True,
+                    "organisation_abbreviation": "NIMH",
+                    "parent_organisation": "U.S. Department of Health and Human Services",
+                }
+            ],
+            "year": "2022",
+            "title": "Community stress brief",
+        },
+        {
+            "source_id": "C1",
+            "source_type": "book",
+            "authors": [{"literal": "Plato", "is_mononym": True}],
+            "year": "2021",
+            "original_date": "1908",
+            "original_title": "Politeia",
+            "title": "The Republic",
+            "publisher": "Classic Press",
+        },
+        {
+            "source_id": "ST1",
+            "source_type": "book",
+            "authors": [{"literal": "Mao Zedong", "static_ordering": True, "role": "author"}],
+            "year": "2020",
+            "title": "Selected essays",
+            "publisher": "Archive Press",
+        },
+    )
+
+    res = generate(sources, style_id="apa7")
+    entries_by_id = {e.source_id: e.text for e in res.entries}
+    cites_by_id = {c.source_id: c.parenthetical for c in res.citations}
+
+    # Date ranges render with month/day en-dashes; invalid months never become year ranges
+    assert "van Gogh, V., Jr., & Beethoven, L. van." in entries_by_id["M1"]
+    assert "(2024, May\u2013June)." in entries_by_id["M1"]
+    assert "(2024, May 14\u201316)." in entries_by_id["M2"]
+    assert "(2024, May\u2013June)." in entries_by_id["M3"]
+    assert "(2024, May 14\u201316)." in entries_by_id["M4"]
+    assert "(2024)." in entries_by_id["BAD1"]
+    assert "2024\u201313" not in entries_by_id["BAD1"]
+    assert "(2024)." in entries_by_id["BAD2"]
+    assert "2024\u201314" not in entries_by_id["BAD2"]
+
+    # Structured org parent, abbreviation, mononym, static_ordering, and original_date/title
+    assert "U.S. Department of Health and Human Services." in entries_by_id["O1"]
+    assert cites_by_id["O1"] == "(National Institute of Mental Health [NIMH], 2022)"
+    assert cites_by_id["C1"] == "(Plato, 1908/2021)"
+    assert "1908" in entries_by_id["C1"]
+    assert "Politeia" in entries_by_id["C1"]
+    assert entries_by_id["ST1"].startswith("Mao Zedong. (2020).")

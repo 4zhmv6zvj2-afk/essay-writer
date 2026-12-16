@@ -36,6 +36,16 @@ SUPPORTED_ESSAY_STYLE_NAMES: Final[dict[ReferencingStyle, str]] = {
 
 _ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _ISO_YM_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})$")
+_ISO_YMD_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(?:(\d{2})-)?(\d{2})$"
+)
+_ISO_YM_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{4})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(\d{2})$"
+)
+_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(\d{1,4})$", re.IGNORECASE
+)
+_CIRCA_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^ca\.\s*+(\d{1,4})\b", re.IGNORECASE)
 _YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})\b")
 
 _SOURCE_TYPE_MAP: Final[dict[str, SourceType]] = {
@@ -112,6 +122,40 @@ def _resolve_source_type(raw_type: str) -> SourceType:
 def _parse_partial_date(raw_year: str, raw_published_date: str) -> PartialDate | None:
     pub = raw_published_date.strip()
     yr = raw_year.strip()
+    target = pub or yr
+
+    ymd_range = _ISO_YMD_RANGE_RE.fullmatch(target)
+    if ymd_range is not None:
+        y1, m1, d1 = int(ymd_range.group(1)), int(ymd_range.group(2)), int(ymd_range.group(3))
+        y2 = int(ymd_range.group(4)) if ymd_range.group(4) is not None else y1
+        m2 = int(ymd_range.group(5)) if ymd_range.group(5) is not None else m1
+        d2 = int(ymd_range.group(6))
+        if 1 <= m1 <= 12 and 1 <= d1 <= 31 and 1 <= m2 <= 12 and 1 <= d2 <= 31:
+            return PartialDate(
+                year=y1,
+                month=m1,
+                day=d1,
+                end_year=y2,
+                end_month=m2,
+                end_day=d2,
+                status="published",
+                raw=target,
+            )
+
+    ym_range = _ISO_YM_RANGE_RE.fullmatch(target)
+    if ym_range is not None:
+        y1, m1 = int(ym_range.group(1)), int(ym_range.group(2))
+        y2 = int(ym_range.group(3)) if ym_range.group(3) is not None else y1
+        m2 = int(ym_range.group(4))
+        if 1 <= m1 <= 12 and 1 <= m2 <= 12:
+            return PartialDate(
+                year=y1,
+                month=m1,
+                end_year=y2,
+                end_month=m2,
+                status="published",
+                raw=target,
+            )
 
     ymd = _ISO_YMD_RE.fullmatch(pub)
     if ymd is not None:
@@ -137,6 +181,29 @@ def _parse_partial_date(raw_year: str, raw_published_date: str) -> PartialDate |
                 raw=pub,
             )
 
+    yr_range = _YEAR_RANGE_RE.fullmatch(yr or pub)
+    if yr_range is not None:
+        raw_r = yr or pub
+        y1_s, y2_s = yr_range.group(1), yr_range.group(2)
+        y1, y2 = int(y1_s), int(y2_s)
+        if y2 >= y1 and (len(y1_s) < 4 or len(y2_s) == 4):
+            return PartialDate(
+                year=y1,
+                end_year=y2,
+                circa=raw_r.casefold().startswith("ca."),
+                status="published",
+                raw=raw_r,
+            )
+
+    circa_m = _CIRCA_YEAR_RE.match(yr or pub)
+    if circa_m is not None:
+        return PartialDate(
+            year=int(circa_m.group(1)),
+            circa=True,
+            status="published",
+            raw=pub or yr,
+        )
+
     lowered = (yr or pub).casefold()
     if not lowered or lowered in {"no date", "n.d.", "n.d", "nd"}:
         return PartialDate(status="no_date", raw=yr or pub)
@@ -153,6 +220,34 @@ def _parse_partial_date(raw_year: str, raw_published_date: str) -> PartialDate |
     return PartialDate(status="published", raw=pub or yr)
 
 
+def _coerce_partial_date(raw_val: object) -> PartialDate | None:
+    if isinstance(raw_val, PartialDate):
+        return raw_val
+    if isinstance(raw_val, Mapping):
+
+        def _opt_int(k: str) -> int | None:
+            v = raw_val.get(k)
+            return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+        status_val = _clean_str(raw_val.get("status")) or "published"
+        if status_val not in {"published", "in_press", "forthcoming", "advance_online", "no_date"}:
+            status_val = "published"
+        return PartialDate(
+            year=_opt_int("year"),
+            month=_opt_int("month"),
+            day=_opt_int("day"),
+            end_year=_opt_int("end_year"),
+            end_month=_opt_int("end_month"),
+            end_day=_opt_int("end_day"),
+            season=_clean_str(raw_val.get("season")) or None,
+            status=status_val,  # type: ignore[arg-type]
+            circa=raw_val.get("circa") is True,
+            raw=_clean_str(raw_val.get("raw")),
+        )
+    text = _clean_str(raw_val)
+    return _parse_partial_date("", text) if text else None
+
+
 def _apply_org_abbreviation(
     authors: tuple[Contributor, ...],
     org_abbreviation: str,
@@ -161,7 +256,7 @@ def _apply_org_abbreviation(
     if not abbr or len(authors) != 1:
         return authors
     sole = authors[0]
-    if not sole.is_organisation:
+    if not sole.is_organisation or sole.organisation_abbreviation:
         return authors
     literal_name = sole.literal.strip() or sole.family.strip()
     if not literal_name:
@@ -229,8 +324,13 @@ def source_mapping_to_card(
 
     resolved_type = _resolve_source_type(raw_type) if raw_type else base_card.source_type
     raw_year = _clean_str(source.get("year"))
-    raw_pub_date = _clean_str(source.get("published_date")) or _clean_str(source.get("date"))
-    pub_date = _parse_partial_date(raw_year, raw_pub_date)
+    raw_pub_obj = source.get("published_date") or source.get("date")
+    if isinstance(raw_pub_obj, (PartialDate, Mapping)):
+        pub_date = _coerce_partial_date(raw_pub_obj)
+    else:
+        raw_pub_date = _clean_str(raw_pub_obj)
+        pub_date = _parse_partial_date(raw_year, raw_pub_date)
+    orig_date = _coerce_partial_date(source.get("original_date")) or base_card.original_date
 
     org_abbr = _clean_str(source.get("organisation_abbreviation"))
     authors = _apply_org_abbreviation(base_card.authors, org_abbr)
@@ -245,8 +345,14 @@ def source_mapping_to_card(
         raw_source_type=raw_type.casefold() if raw_type else base_card.raw_source_type,
         authors=authors,
         published_date=pub_date,
+        original_date=orig_date,
         is_dynamic_web=is_dynamic,
         subtitle=_clean_str(source.get("subtitle")) or base_card.subtitle,
+        original_title=_clean_str(source.get("original_title")) or base_card.original_title,
+        short_title=_clean_str(source.get("short_title")) or base_card.short_title,
+        collection_title=_clean_str(source.get("collection_title")) or base_card.collection_title,
+        volume_title=_clean_str(source.get("volume_title")) or base_card.volume_title,
+        supplement=_clean_str(source.get("supplement")) or base_card.supplement,
         container_title_short=_clean_str(source.get("container_title_short"))
         or base_card.container_title_short,
         institution=_clean_str(source.get("institution")) or base_card.institution,
@@ -329,6 +435,10 @@ def evidence_record_to_source_card(record: EvidenceRecord) -> SourceCard:
         mapping["version"] = record.version
     if record.archive:
         mapping["archive"] = record.archive
+    if record.original_date:
+        mapping["original_date"] = record.original_date
+    if record.original_title:
+        mapping["original_title"] = record.original_title
     if record.locator:
         mapping["locator"] = record.locator
     if record.retracted:

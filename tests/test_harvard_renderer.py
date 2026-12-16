@@ -822,7 +822,7 @@ def test_different_given_names_do_not_share_a_year_letter() -> None:
     }
     sources = [ada, bea]
     assert _cite([{"source_id": "ada"}, {"source_id": "bea"}], sources) == (
-        "(Smith, 2018; Smith, 2018)"
+        "(A. Smith, 2018; B. Smith, 2018)"
     )
 
 

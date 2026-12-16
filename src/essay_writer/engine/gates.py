@@ -40,6 +40,7 @@ from essay_writer.domain.manuscript_codec import (
     ZERO_WIDTH_TRANS,
     extract_citation_anchors,
     format_roman_page,
+    is_non_page_locator,
     normalize_quote_text,
     normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
@@ -694,7 +695,7 @@ def _audit_anchor(
                         remediation=f"Remove retracted source @{sid} and replace it with an unretracted source.",
                     )
                 )
-            if anchor.page:
+            if anchor.page and not is_non_page_locator(anchor.page):
                 printed_set = (
                     printed_sets_cache.get(sid) if printed_sets_cache is not None else None
                 )
