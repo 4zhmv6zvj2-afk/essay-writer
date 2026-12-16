@@ -11,13 +11,19 @@ import re
 import unicodedata
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final
 
 from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.citations.harvard import page_value_kind
 from essay_writer.diagnostics import redaction
+from essay_writer.domain.source_relevance import (
+    RelevanceContext,
+    normalized_title_key,
+    rank_snowball_candidates,
+    sanitize_evidence_text,
+)
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
 from essay_writer.research.sources import (
@@ -1031,21 +1037,24 @@ def allowed_free_resolver(name: str) -> bool:
 
 _OPENALEX_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.openalex.org"})
 _SNOWBALL_MAX_SEEDS: Final[int] = 3
-_SNOWBALL_MAX_REQUESTS: Final[int] = 6
-_SNOWBALL_MAX_REFS_PER_SEED: Final[int] = 20
+_SNOWBALL_MAX_REQUESTS: Final[int] = 7
+_SNOWBALL_MAX_REFS_PER_SEED: Final[int] = 60
 _SNOWBALL_MAX_BATCH_REFS: Final[int] = 25
 _SNOWBALL_MAX_RESULTS: Final[int] = 20
 _SNOWBALL_MAX_AUTHORS: Final[int] = 12
 _SNOWBALL_MAX_ABSTRACT_WORDS: Final[int] = 500
 _SNOWBALL_MAX_ABSTRACT_WORD_LEN: Final[int] = 120
 _SNOWBALL_MAX_ABSTRACT_CHARS: Final[int] = 4_000
+_SNOWBALL_MAX_SNIPPET_CHARS: Final[int] = 250
+_SNOWBALL_MAX_TOPIC_CHARS: Final[int] = 120
+MAX_ABSTRACT_CHARS: Final[int] = 20_000
 _SNOWBALL_SEED_SELECT: Final[str] = (
     "id,doi,title,publication_year,cited_by_count,referenced_works,"
     "cited_by_api_url,authorships,primary_location,open_access,best_oa_location,is_retracted"
 )
 _SNOWBALL_WORK_SELECT: Final[str] = (
     "id,doi,title,publication_year,cited_by_count,authorships,"
-    "primary_location,open_access,best_oa_location,is_retracted,abstract_inverted_index"
+    "primary_location,primary_topic,open_access,best_oa_location,is_retracted,abstract_inverted_index"
 )
 _OPENALEX_WORK_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:https?://openalex\.org/)?(W\d{1,15})$",
@@ -1287,11 +1296,25 @@ def _snowball_cited_by_count(work: Mapping[str, Any]) -> int:
     return 0
 
 
-def _snowball_work_record(
+def _snowball_primary_topic(
     work: Mapping[str, Any],
     *,
     extra_secrets: Sequence[str] = (),
-) -> dict[str, Any] | None:
+) -> str:
+    raw = work.get("primary_topic")
+    topic_name: object = raw.get("display_name") if isinstance(raw, Mapping) else raw
+    if not isinstance(topic_name, str) or not topic_name.strip():
+        return ""
+    scrubbed = _scrub_snowball_text(topic_name, extra_secrets=extra_secrets)
+    return sanitize_evidence_text(scrubbed, max_chars=_SNOWBALL_MAX_TOPIC_CHARS)
+
+
+def _snowball_work_record_with_abstract(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+    co_citation_count: int = 0,
+) -> tuple[dict[str, Any], str] | None:
     if work.get("is_retracted") is True:
         return None
     raw_title = work.get("title")
@@ -1306,11 +1329,21 @@ def _snowball_work_record(
     year = _year_int(work.get("publication_year"))
     doi = canonical_doi(work.get("doi")) or None
     cited_by_count = _snowball_cited_by_count(work)
-    abstract_text = _snowball_abstract_from_index(
+    raw_abstract = _snowball_abstract_from_index(
         work.get("abstract_inverted_index"),
         extra_secrets=extra_secrets,
     )
-    return {
+    abstract_full = sanitize_evidence_text(raw_abstract, max_chars=_SNOWBALL_MAX_ABSTRACT_CHARS)
+    abstract_snippet = sanitize_evidence_text(abstract_full, max_chars=_SNOWBALL_MAX_SNIPPET_CHARS)
+    primary_topic = _snowball_primary_topic(work, extra_secrets=extra_secrets)
+    safe_co_cites = (
+        co_citation_count
+        if isinstance(co_citation_count, int)
+        and not isinstance(co_citation_count, bool)
+        and co_citation_count >= 0
+        else 0
+    )
+    record: dict[str, Any] = {
         "title": title,
         "authors": _snowball_authors(work, extra_secrets=extra_secrets),
         "year": year,
@@ -1318,13 +1351,31 @@ def _snowball_work_record(
         "journal": _snowball_journal(work, extra_secrets=extra_secrets),
         "cited_by_count": cited_by_count,
         "oa_pdf_url": _snowball_oa_pdf_url(work, extra_secrets=extra_secrets),
+        "primary_topic": primary_topic,
+        "abstract_snippet": abstract_snippet,
+        "co_citation_count": safe_co_cites,
         "study_quality": assess_study_quality(
             title=title,
-            text=abstract_text,
+            text=abstract_full,
             year=year,
             cited_by_count=cited_by_count,
         ),
     }
+    return record, abstract_full
+
+
+def _snowball_work_record(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+    co_citation_count: int = 0,
+) -> dict[str, Any] | None:
+    built = _snowball_work_record_with_abstract(
+        work,
+        extra_secrets=extra_secrets,
+        co_citation_count=co_citation_count,
+    )
+    return built[0] if built is not None else None
 
 
 def _snowball_dedupe_key(work: Mapping[str, Any], record: Mapping[str, Any]) -> str:
@@ -1343,17 +1394,124 @@ def _clamp_snowball_limit(value: int, default: int = 8) -> int:
     return max(0, min(value, _SNOWBALL_MAX_RESULTS))
 
 
+def _select_cocited_batch_ids(
+    per_seed_refs: Sequence[tuple[int, Sequence[str]]],
+    *,
+    seed_work_ids: set[str],
+    max_batch: int = _SNOWBALL_MAX_BATCH_REFS,
+) -> tuple[list[str], dict[str, int]]:
+    """Select up to ``max_batch`` backward reference IDs fairly across seeds by co-citation."""
+    filtered_per_seed: list[tuple[int, list[str]]] = []
+    co_citation_counts: dict[str, int] = {}
+    earliest_seed_rank: dict[str, int] = {}
+    first_seed_index: dict[str, int] = {}
+    first_ref_index: dict[str, int] = {}
+
+    for seed_idx, refs in per_seed_refs:
+        kept_refs = [rid for rid in refs if rid not in seed_work_ids]
+        filtered_per_seed.append((seed_idx, kept_refs))
+        for ref_idx, rid in enumerate(kept_refs):
+            co_citation_counts[rid] = co_citation_counts.get(rid, 0) + 1
+            if rid not in earliest_seed_rank or ref_idx < earliest_seed_rank[rid]:
+                earliest_seed_rank[rid] = ref_idx
+            if rid not in first_seed_index:
+                first_seed_index[rid] = seed_idx
+                first_ref_index[rid] = ref_idx
+
+    if not co_citation_counts or max_batch <= 0:
+        return [], co_citation_counts
+
+    # Reserve 1 slot per seed (earliest reference not yet reserved) so no single seed hogs all slots.
+    reserved: list[str] = []
+    reserved_set: set[str] = set()
+    for _seed_idx, kept_refs in filtered_per_seed:
+        for rid in kept_refs:
+            if rid not in reserved_set:
+                reserved_set.add(rid)
+                reserved.append(rid)
+                break
+        if len(reserved) >= max_batch:
+            break
+
+    remaining = [rid for rid in co_citation_counts if rid not in reserved_set]
+    remaining.sort(
+        key=lambda rid: (
+            -co_citation_counts[rid],
+            earliest_seed_rank[rid],
+            first_seed_index[rid],
+            first_ref_index[rid],
+        )
+    )
+    selected = [*reserved, *remaining[: max(0, max_batch - len(reserved))]]
+    selected.sort(
+        key=lambda rid: (
+            -co_citation_counts[rid],
+            earliest_seed_rank[rid],
+            first_seed_index[rid],
+            first_ref_index[rid],
+        )
+    )
+    return selected, co_citation_counts
+
+
+def _rank_snowball_bucket(
+    entries: list[tuple[dict[str, Any], str]],
+    *,
+    relevance_context: RelevanceContext | None,
+    limit: int,
+    is_prior: bool,
+) -> list[dict[str, Any]]:
+    if limit <= 0 or not entries:
+        return []
+    if relevance_context is None:
+        records = [rec for rec, _full_abs in entries]
+        if is_prior:
+            records.sort(
+                key=lambda item: (
+                    -int(item["cited_by_count"]),
+                    int(item["year"]) if isinstance(item["year"], int) else 9999,
+                    str(item["title"]).casefold(),
+                )
+            )
+        else:
+            records.sort(
+                key=lambda item: (
+                    -int(item["cited_by_count"]),
+                    -(int(item["year"]) if isinstance(item["year"], int) else 0),
+                    str(item["title"]).casefold(),
+                )
+            )
+        return records[:limit]
+
+    scoring_inputs = [
+        ({**rec, "abstract": full_abs} if full_abs else dict(rec)) for rec, full_abs in entries
+    ]
+    ranked = rank_snowball_candidates(scoring_inputs, relevance_context)
+    out: list[dict[str, Any]] = []
+    for cand, verdict in ranked[:limit]:
+        cand.pop("abstract", None)
+        cand["relevance_band"] = verdict.band
+        cand["matched_terms"] = list(verdict.matched_terms[:10])
+        out.append(cand)
+    return out
+
+
 def openalex_snowball(
     seed_dois: Sequence[str],
     *,
     max_prior: int = 8,
     max_later: int = 8,
+    seed_titles: Sequence[Mapping[str, Any]] | None = None,
+    relevance_context: RelevanceContext | None = None,
+    exclude_dois: Collection[str] = (),
+    exclude_titles: Collection[str] = (),
 ) -> dict[str, Any]:
-    """Free OpenAlex backward + forward citation snowballing from up to 3 seed DOIs.
+    """Free OpenAlex backward + forward citation snowballing from up to 3 seeds.
 
     Uses only OpenAlex's free public API via ``safe_url`` with strict
-    ``api.openalex.org`` host pinning, excludes retracted works and seed papers,
-    deduplicates across seeds, and caps total outbound HTTP requests at 6.
+    ``api.openalex.org`` host pinning, excludes retracted works, seed papers, and
+    caller-excluded saved papers, deduplicates across seeds, ranks co-cited
+    classics fairly across all 3 seeds, and caps total outbound HTTP requests at 7.
     """
     prior_limit = _clamp_snowball_limit(max_prior, default=8)
     later_limit = _clamp_snowball_limit(max_later, default=8)
@@ -1369,8 +1527,27 @@ def openalex_snowball(
         if len(cleaned_seeds) >= _SNOWBALL_MAX_SEEDS:
             break
 
+    cleaned_title_seeds: list[tuple[str, str, int | None]] = []
+    seen_seed_title_keys: set[str] = set()
+    remaining_seed_slots = _SNOWBALL_MAX_SEEDS - len(cleaned_seeds)
+    if remaining_seed_slots > 0 and seed_titles:
+        for item in seed_titles:
+            if not isinstance(item, Mapping):
+                continue
+            raw_title = item.get("title")
+            if not isinstance(raw_title, str) or not raw_title.strip():
+                continue
+            clean_title = re.sub(r"\s+", " ", raw_title).strip()[:_TWO_REGISTRY_MAX_TITLE_CHARS]
+            norm_title = normalized_title_key(clean_title)
+            if not norm_title or norm_title in seen_seed_title_keys:
+                continue
+            seen_seed_title_keys.add(norm_title)
+            cleaned_title_seeds.append((clean_title, norm_title, _year_int(item.get("year"))))
+            if len(cleaned_title_seeds) >= remaining_seed_slots:
+                break
+
     mode = resolver_mode()
-    if mode in {"fixture", "off"} or not cleaned_seeds:
+    if mode in {"fixture", "off"} or (not cleaned_seeds and not cleaned_title_seeds):
         return {
             "mode": mode,
             "seed_dois": cleaned_seeds,
@@ -1381,6 +1558,11 @@ def openalex_snowball(
             "errors": [],
         }
 
+    excluded_doi_set: set[str] = {key for raw in exclude_dois if (key := canonical_doi(raw))}
+    excluded_title_set: set[str] = {
+        key for raw in exclude_titles if (key := normalized_title_key(raw))
+    }
+
     api_key = openalex_api_key()
     email = unpaywall_email()
     extra_secrets = [value for value in (api_key, email) if value]
@@ -1390,9 +1572,68 @@ def openalex_snowball(
     resolved_seeds: list[dict[str, Any]] = []
     seed_work_ids: set[str] = set()
     seed_doi_keys: set[str] = set(cleaned_seeds)
-    referenced_ids: list[str] = []
-    seen_ref_ids: set[str] = set()
+    seed_title_keys: set[str] = set(seen_seed_title_keys)
+    per_seed_refs: list[tuple[int, list[str]]] = []
     forward_targets: list[tuple[int, str]] = []
+
+    def _ingest_seed_payload(
+        payload: Mapping[str, Any],
+        *,
+        fallback_doi: str | None,
+        fallback_title: str,
+    ) -> None:
+        work_id = _openalex_work_id(payload.get("id"))
+        returned_doi = canonical_doi(payload.get("doi"))
+        if work_id and work_id in seed_work_ids:
+            return
+        if returned_doi and fallback_doi is None and returned_doi in seed_doi_keys:
+            return
+        if work_id:
+            seed_work_ids.add(work_id)
+        if returned_doi:
+            seed_doi_keys.add(returned_doi)
+
+        raw_title = payload.get("title")
+        seed_title = (
+            _scrub_snowball_text(
+                re.sub(r"\s+", " ", html.unescape(raw_title)).strip(),
+                extra_secrets=extra_secrets,
+            )
+            if isinstance(raw_title, str) and raw_title.strip()
+            else fallback_title
+        )
+        norm_seed_title = normalized_title_key(seed_title)
+        if norm_seed_title:
+            seed_title_keys.add(norm_seed_title)
+
+        seed_cited = _snowball_cited_by_count(payload)
+        seed_idx = len(resolved_seeds)
+        resolved_seeds.append(
+            {
+                "openalex_id": work_id,
+                "doi": returned_doi or fallback_doi,
+                "title": seed_title,
+                "year": _year_int(payload.get("publication_year")),
+                "cited_by_count": seed_cited,
+                "is_retracted": payload.get("is_retracted") is True,
+            }
+        )
+
+        raw_refs = payload.get("referenced_works")
+        seed_refs: list[str] = []
+        seen_in_seed: set[str] = set()
+        if isinstance(raw_refs, list):
+            for raw_ref in raw_refs[:_SNOWBALL_MAX_REFS_PER_SEED]:
+                ref_id = _openalex_work_id(raw_ref)
+                if not ref_id or ref_id in seen_in_seed:
+                    continue
+                seen_in_seed.add(ref_id)
+                seed_refs.append(ref_id)
+        per_seed_refs.append((seed_idx, seed_refs))
+
+        raw_cited_by_url = payload.get("cited_by_api_url")
+        if isinstance(raw_cited_by_url, str) and raw_cited_by_url.strip():
+            forward_targets.append((seed_cited, raw_cited_by_url.strip()))
 
     for seed_doi in cleaned_seeds:
         if requests_made >= _SNOWBALL_MAX_REQUESTS:
@@ -1412,63 +1653,78 @@ def openalex_snowball(
             if err:
                 errors.append(f"Seed {seed_doi}: {err}")
             continue
+        _ingest_seed_payload(payload, fallback_doi=seed_doi, fallback_title=seed_doi)
 
-        work_id = _openalex_work_id(payload.get("id"))
-        if work_id:
-            seed_work_ids.add(work_id)
-        returned_doi = canonical_doi(payload.get("doi"))
-        if returned_doi:
-            seed_doi_keys.add(returned_doi)
-
-        raw_title = payload.get("title")
-        seed_title = (
-            _scrub_snowball_text(
-                re.sub(r"\s+", " ", html.unescape(raw_title)).strip(),
-                extra_secrets=extra_secrets,
+    for clean_title, norm_title, wanted_year in cleaned_title_seeds:
+        if requests_made >= _SNOWBALL_MAX_REQUESTS:
+            break
+        title_params: dict[str, Any] = {
+            "search": clean_title,
+            "per-page": 3,
+            "select": _SNOWBALL_SEED_SELECT,
+        }
+        if api_key:
+            title_params["api_key"] = api_key
+        title_url = "https://api.openalex.org/works?" + urllib.parse.urlencode(title_params)
+        requests_made += 1
+        payload, err = _snowball_fetch_json(title_url, extra_secrets=extra_secrets)
+        if payload is None:
+            if err:
+                errors.append(f"Seed title lookup: {err}")
+            continue
+        raw_results = payload.get("results")
+        if not isinstance(raw_results, list):
+            continue
+        matched_work: Mapping[str, Any] | None = None
+        for candidate_work in raw_results:
+            if not isinstance(candidate_work, Mapping):
+                continue
+            cand_title = candidate_work.get("title")
+            if not isinstance(cand_title, str) or not cand_title.strip():
+                continue
+            title_ok = normalized_title_key(cand_title) == norm_title or _registry_title_matches(
+                clean_title, cand_title
             )
-            if isinstance(raw_title, str) and raw_title.strip()
-            else seed_doi
-        )
-        seed_cited = _snowball_cited_by_count(payload)
-        resolved_seeds.append(
-            {
-                "openalex_id": work_id,
-                "doi": returned_doi or seed_doi,
-                "title": seed_title,
-                "year": _year_int(payload.get("publication_year")),
-                "cited_by_count": seed_cited,
-                "is_retracted": payload.get("is_retracted") is True,
-            }
-        )
+            if not title_ok:
+                continue
+            if (
+                wanted_year is not None
+                and _year_int(candidate_work.get("publication_year")) != wanted_year
+            ):
+                continue
+            matched_work = candidate_work
+            break
+        if matched_work is not None:
+            _ingest_seed_payload(matched_work, fallback_doi=None, fallback_title=clean_title)
 
-        raw_refs = payload.get("referenced_works")
-        if isinstance(raw_refs, list):
-            for raw_ref in raw_refs[:_SNOWBALL_MAX_REFS_PER_SEED]:
-                ref_id = _openalex_work_id(raw_ref)
-                if not ref_id or ref_id in seen_ref_ids:
-                    continue
-                seen_ref_ids.add(ref_id)
-                referenced_ids.append(ref_id)
-
-        raw_cited_by_url = payload.get("cited_by_api_url")
-        if isinstance(raw_cited_by_url, str) and raw_cited_by_url.strip():
-            forward_targets.append((seed_cited, raw_cited_by_url.strip()))
-
-    def _is_seed_work(work: Mapping[str, Any]) -> bool:
+    def _is_seed_or_excluded(
+        work: Mapping[str, Any], record: Mapping[str, Any] | None = None
+    ) -> bool:
         wid = _openalex_work_id(work.get("id"))
         if wid and wid in seed_work_ids:
             return True
         wdoi = canonical_doi(work.get("doi"))
-        return bool(wdoi and wdoi in seed_doi_keys)
+        if wdoi and (wdoi in seed_doi_keys or wdoi in excluded_doi_set):
+            return True
+        if record is not None:
+            rdoi = canonical_doi(record.get("doi"))
+            if rdoi and (rdoi in seed_doi_keys or rdoi in excluded_doi_set):
+                return True
+            rtitle = normalized_title_key(record.get("title"))
+            if rtitle and (rtitle in seed_title_keys or rtitle in excluded_title_set):
+                return True
+        return False
 
-    prior_classics: list[dict[str, Any]] = []
+    prior_entries: list[tuple[dict[str, Any], str]] = []
     seen_candidate_keys: set[str] = set()
 
-    batch_ref_ids = [rid for rid in referenced_ids if rid not in seed_work_ids][
-        :_SNOWBALL_MAX_BATCH_REFS
-    ]
+    batch_ref_ids, co_citation_counts = _select_cocited_batch_ids(
+        per_seed_refs,
+        seed_work_ids=seed_work_ids,
+        max_batch=_SNOWBALL_MAX_BATCH_REFS,
+    )
     if prior_limit > 0 and batch_ref_ids and requests_made < _SNOWBALL_MAX_REQUESTS:
-        batch_per_page = min(max(prior_limit * 2, 10), _SNOWBALL_MAX_BATCH_REFS)
+        batch_per_page = len(batch_ref_ids)
         batch_params: dict[str, Any] = {
             "filter": "openalex:" + "|".join(batch_ref_ids),
             "sort": "cited_by_count:desc",
@@ -1487,27 +1743,34 @@ def openalex_snowball(
             raw_results = batch_payload.get("results")
             if isinstance(raw_results, list):
                 for work in raw_results:
-                    if not isinstance(work, Mapping) or _is_seed_work(work):
+                    if not isinstance(work, Mapping) or _is_seed_or_excluded(work):
                         continue
-                    record = _snowball_work_record(work, extra_secrets=extra_secrets)
-                    if record is None:
+                    wid = _openalex_work_id(work.get("id"))
+                    co_cites = max(1, co_citation_counts.get(wid, 1) if wid else 1)
+                    built = _snowball_work_record_with_abstract(
+                        work,
+                        extra_secrets=extra_secrets,
+                        co_citation_count=co_cites,
+                    )
+                    if built is None:
+                        continue
+                    record, full_abs = built
+                    if _is_seed_or_excluded(work, record):
                         continue
                     dedupe_key = _snowball_dedupe_key(work, record)
                     if dedupe_key in seen_candidate_keys:
                         continue
                     seen_candidate_keys.add(dedupe_key)
-                    prior_classics.append(record)
+                    prior_entries.append((record, full_abs))
 
-    prior_classics.sort(
-        key=lambda item: (
-            -int(item["cited_by_count"]),
-            int(item["year"]) if isinstance(item["year"], int) else 9999,
-            str(item["title"]).casefold(),
-        )
+    prior_classics = _rank_snowball_bucket(
+        prior_entries,
+        relevance_context=relevance_context,
+        limit=prior_limit,
+        is_prior=True,
     )
-    prior_classics = prior_classics[:prior_limit]
 
-    later_responses: list[dict[str, Any]] = []
+    later_entries: list[tuple[dict[str, Any], str]] = []
     if later_limit > 0 and forward_targets and requests_made < _SNOWBALL_MAX_REQUESTS:
         forward_targets.sort(key=lambda item: -item[0])
         forward_per_page = min(max(later_limit * 2, 10), _SNOWBALL_MAX_BATCH_REFS)
@@ -1531,25 +1794,30 @@ def openalex_snowball(
             raw_results = fwd_payload.get("results")
             if isinstance(raw_results, list):
                 for work in raw_results:
-                    if not isinstance(work, Mapping) or _is_seed_work(work):
+                    if not isinstance(work, Mapping) or _is_seed_or_excluded(work):
                         continue
-                    record = _snowball_work_record(work, extra_secrets=extra_secrets)
-                    if record is None:
+                    built = _snowball_work_record_with_abstract(
+                        work,
+                        extra_secrets=extra_secrets,
+                        co_citation_count=0,
+                    )
+                    if built is None:
+                        continue
+                    record, full_abs = built
+                    if _is_seed_or_excluded(work, record):
                         continue
                     dedupe_key = _snowball_dedupe_key(work, record)
                     if dedupe_key in seen_candidate_keys:
                         continue
                     seen_candidate_keys.add(dedupe_key)
-                    later_responses.append(record)
+                    later_entries.append((record, full_abs))
 
-    later_responses.sort(
-        key=lambda item: (
-            -int(item["cited_by_count"]),
-            -(int(item["year"]) if isinstance(item["year"], int) else 0),
-            str(item["title"]).casefold(),
-        )
+    later_responses = _rank_snowball_bucket(
+        later_entries,
+        relevance_context=relevance_context,
+        limit=later_limit,
+        is_prior=False,
     )
-    later_responses = later_responses[:later_limit]
 
     return {
         "mode": mode,
@@ -2015,3 +2283,201 @@ def check_two_registry_existence(
         "errors": errors,
         "badge": badge,
     }
+
+
+_BACKFILL_TIMEOUT_SECONDS: Final[float] = 5.0
+
+
+def _clean_backfilled_abstract(raw: object, *, extra_secrets: Sequence[str] = ()) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    sanitized = sanitize_evidence_text(raw, max_chars=MAX_ABSTRACT_CHARS + 256)
+    if not sanitized:
+        return ""
+    scrubbed = _scrub_snowball_text(sanitized, extra_secrets=extra_secrets)
+    return sanitize_evidence_text(scrubbed, max_chars=MAX_ABSTRACT_CHARS)
+
+
+def _is_rate_limit_signal(err: object, exc: BaseException | None = None) -> bool:
+    if isinstance(exc, urllib.error.HTTPError) and int(exc.code or 0) == 429:
+        return True
+    if exc is not None:
+        msg = str(exc)
+        if "429" in msg or safe_url.RATE_COPY in msg:
+            return True
+    if isinstance(err, int) and not isinstance(err, bool) and err == 429:
+        return True
+    if isinstance(err, str) and ("429" in err or safe_url.RATE_COPY in err):
+        return True
+    return False
+
+
+def _backfill_fetch_one(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+    path_prefix: str,
+    registry_name: str,
+    extra_secrets: Sequence[str],
+    fetch_json: Callable[[str, frozenset[str]], Any] | None,
+) -> tuple[Mapping[str, Any] | None, bool]:
+    if not _is_pinned_registry_url(url, allowed_hosts=allowed_hosts, path_prefix=path_prefix):
+        return None, False
+    if fetch_json is None:
+        payload, err = _registry_fetch_json(
+            url,
+            allowed_hosts=allowed_hosts,
+            path_prefix=path_prefix,
+            timeout_seconds=_BACKFILL_TIMEOUT_SECONDS,
+            registry_name=registry_name,
+            extra_secrets=extra_secrets,
+        )
+        return payload, _is_rate_limit_signal(err)
+    try:
+        raw = fetch_json(url, allowed_hosts)
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValueError,
+    ) as exc:
+        return None, _is_rate_limit_signal(None, exc)
+    if isinstance(raw, tuple) and len(raw) == 2:
+        raw_payload, raw_err = raw
+        rate_limited = _is_rate_limit_signal(raw_err)
+        if isinstance(raw_payload, Mapping):
+            return raw_payload, rate_limited
+        return None, rate_limited
+    if isinstance(raw, Mapping):
+        return raw, False
+    return None, False
+
+
+def backfill_missing_abstracts(
+    hits: Sequence[dict[str, Any]],
+    *,
+    max_lookups: int = 5,
+    fetch_json: Callable[[str, frozenset[str]], Any] | None = None,
+) -> int:
+    """Bounded in-place abstract backfill for hits with missing abstracts and valid DOIs.
+
+    Skips immediately unless ``resolver_mode() == "live"``. Prioritizes higher-cited
+    hits, caps total HTTP lookups at ``max_lookups`` (default 5), tries Crossref first
+    then Semantic Scholar (``abstract`` or ``tldr.text``), and stops Semantic Scholar
+    immediately for the remainder of the batch on HTTP 429.
+    """
+    if resolver_mode() != "live":
+        return 0
+    if isinstance(max_lookups, bool) or not isinstance(max_lookups, int) or max_lookups <= 0:
+        return 0
+    if not hits:
+        return 0
+
+    candidates: list[tuple[int, int, str, dict[str, Any]]] = []
+    for idx, hit in enumerate(hits):
+        if not isinstance(hit, dict):
+            continue
+        if str(hit.get("abstract") or "").strip():
+            continue
+        cleaned_doi = valid_doi(hit.get("doi"))
+        if not cleaned_doi or len(cleaned_doi) > _TWO_REGISTRY_MAX_DOI_CHARS:
+            continue
+        candidates.append((_snowball_cited_by_count(hit), idx, cleaned_doi, hit))
+    if not candidates:
+        return 0
+
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+
+    api_key = openalex_api_key()
+    email = unpaywall_email()
+    extra_secrets = [value for value in (api_key, email) if value]
+
+    lookups_used = 0
+    filled = 0
+    s2_rate_limited = False
+    resolved_by_doi: dict[str, tuple[str, str | None]] = {}
+
+    for _cited, _idx, cleaned_doi, hit in candidates:
+        if cleaned_doi in resolved_by_doi:
+            cached_abs, cached_src = resolved_by_doi[cleaned_doi]
+            if cached_abs:
+                hit["abstract"] = cached_abs
+                if cached_src:
+                    hit["abstract_source"] = cached_src
+                filled += 1
+            continue
+
+        if lookups_used >= max_lookups:
+            break
+
+        found_abs = ""
+        found_source: str | None = None
+
+        # Stage 1: Crossref (pinned to api.crossref.org)
+        crossref_url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned_doi, safe='')}"
+        if email:
+            crossref_url += "?" + urllib.parse.urlencode({"mailto": email})
+        lookups_used += 1
+        cr_payload, _cr_rl = _backfill_fetch_one(
+            crossref_url,
+            allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
+            path_prefix="/works/",
+            registry_name="Crossref",
+            extra_secrets=extra_secrets,
+            fetch_json=fetch_json,
+        )
+        if isinstance(cr_payload, Mapping):
+            message = cr_payload.get("message")
+            if isinstance(message, Mapping):
+                found_abs = _clean_backfilled_abstract(
+                    message.get("abstract"),
+                    extra_secrets=extra_secrets,
+                )
+
+        # Stage 2: Semantic Scholar fallback when Crossref lacked abstract and budget remains
+        if not found_abs and not s2_rate_limited and lookups_used < max_lookups:
+            s2_url = (
+                "https://api.semanticscholar.org/graph/v1/paper/DOI:"
+                + urllib.parse.quote(cleaned_doi, safe="/")
+                + "?"
+                + urllib.parse.urlencode({"fields": "abstract,tldr"})
+            )
+            lookups_used += 1
+            s2_payload, s2_rl = _backfill_fetch_one(
+                s2_url,
+                allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+                path_prefix="/graph/v1/paper/",
+                registry_name="Semantic Scholar",
+                extra_secrets=extra_secrets,
+                fetch_json=fetch_json,
+            )
+            if s2_rl:
+                s2_rate_limited = True
+            elif isinstance(s2_payload, Mapping):
+                found_abs = _clean_backfilled_abstract(
+                    s2_payload.get("abstract"),
+                    extra_secrets=extra_secrets,
+                )
+                if not found_abs:
+                    tldr = s2_payload.get("tldr")
+                    if isinstance(tldr, Mapping):
+                        tldr_text = _clean_backfilled_abstract(
+                            tldr.get("text"),
+                            extra_secrets=extra_secrets,
+                        )
+                        if tldr_text:
+                            found_abs = tldr_text
+                            found_source = "semantic_scholar_tldr"
+
+        resolved_by_doi[cleaned_doi] = (found_abs, found_source)
+        if found_abs:
+            hit["abstract"] = found_abs
+            if found_source:
+                hit["abstract_source"] = found_source
+            filled += 1
+
+    return filled

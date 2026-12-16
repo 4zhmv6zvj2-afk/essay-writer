@@ -650,12 +650,15 @@ def _sanitize_remote_text(text: object) -> str:
     return " ".join(cleaned.split()).strip()
 
 
-def _canonical_doi(raw: object) -> str:
+def canonical_doi(raw: object) -> str:
     """Normalize a DOI string to sanitized lowercase bare ``10....`` form (<= 256 chars)."""
     text = _sanitize_remote_text(raw)
     if not text:
         return ""
     return _DOI_PREFIX_RE.sub("", text).strip().casefold()[:_MAX_DOI_CHARS]
+
+
+_canonical_doi = canonical_doi
 
 
 def _non_negative_int(value: object) -> int:
@@ -794,13 +797,17 @@ def _term_weight(term: str, disabled_boilerplate: frozenset[str]) -> float:
     return 1.0
 
 
-def _normalized_title_key(title: object) -> str:
+def normalized_title_key(title: object) -> str:
+    """Return a sanitized, UK/US-normalized title lookup key in strictly O(N) time."""
     if not isinstance(title, str) or not title.strip():
         return ""
     cleaned = _POSSESSIVE_RE.sub("", _sanitize_remote_text(title))
     parts = [normalize_term(raw) for raw in _TOKEN_RE.findall(cleaned)]
     kept = [part for part in parts if part]
     return " ".join(kept)
+
+
+_normalized_title_key = normalized_title_key
 
 
 def _candidate_primary_topic(candidate: Mapping[str, Any]) -> str:
@@ -1161,6 +1168,54 @@ def rank_and_filter_candidates[CandidateT: Mapping[str, Any]](
         apply_max_downloads=True,
     )
     return [cand for cand, _verdict in ranked]
+
+
+def rank_snowball_candidates(
+    candidates: Sequence[Mapping[str, Any]],
+    context: RelevanceContext,
+) -> list[tuple[dict[str, Any], RelevanceVerdict]]:
+    """Rank snowball candidates by band, co-citation count, internal score, and citations.
+
+    Always uses ``skip_off_topic=False`` so seminal co-cited classics remain visible
+    alongside qualitative ``RelevanceVerdict`` metadata (zero numeric scores exposed).
+    """
+    effective_ctx = (
+        context
+        if (not context.skip_off_topic and context.max_downloads is None)
+        else RelevanceContext(
+            question=context.question,
+            sub_questions=context.sub_questions,
+            rubric_criteria=context.rubric_criteria,
+            skip_off_topic=False,
+            max_downloads=None,
+            section_claims=context.section_claims,
+        )
+    )
+    profile = _prepare_context_profile(effective_ctx)
+
+    # Tuple layout: (candidate_copy, verdict, co_citation_count, score, capped_cites, first_idx)
+    entries: list[tuple[dict[str, Any], RelevanceVerdict, int, float, int, int]] = []
+    for idx, cand in enumerate(candidates):
+        if not isinstance(cand, Mapping):
+            continue
+        eval_cand: Mapping[str, Any] = cand
+        if not cand.get("abstract") and isinstance(cand.get("abstract_snippet"), str):
+            eval_cand = {**cand, "abstract": cand["abstract_snippet"]}
+        verdict, score, _band_cites = _evaluate_candidate(eval_cand, effective_ctx, profile)
+        co_cites = _non_negative_int(cand.get("co_citation_count"))
+        capped_cites = min(_non_negative_int(cand.get("cited_by_count")), _MAX_CITED_BY_TIEBREAK)
+        entries.append((dict(cand), verdict, co_cites, score, capped_cites, idx))
+
+    entries.sort(
+        key=lambda item: (
+            -_BAND_RANK[item[1].band],
+            -item[2],
+            -round(item[3], 6),
+            -item[4],
+            item[5],
+        )
+    )
+    return [(item[0], item[1]) for item in entries]
 
 
 def find_uncovered_terms(
