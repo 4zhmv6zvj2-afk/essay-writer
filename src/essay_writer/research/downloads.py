@@ -59,7 +59,12 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
-from essay_writer.research.search_state import enrich_candidate_rows, load_search_card
+from essay_writer.research.search_state import (
+    enrich_candidate_rows,
+    iter_search_card_bucket_hits,
+    load_search_card,
+    retracted_dois_in_search_card,
+)
 from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
@@ -1106,62 +1111,27 @@ def leftover_addresses(
         dest_seen.add(text)
         dest.append(row)
 
-    retracted_dois: set[str] = set()
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results", "unpaywall"):
-        bucket = card.get(bucket_name)
-        b_items: Sequence[Any] = ()
-        if isinstance(bucket, Mapping):
-            raw_b = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            if isinstance(raw_b, Sequence) and not isinstance(raw_b, (str, bytes)):
-                b_items = raw_b
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            b_items = bucket
-        for hit in b_items:
-            if isinstance(hit, Mapping) and is_retracted_source(hit):
-                r_doi = canonical_doi(hit.get("doi"))
-                if r_doi:
-                    retracted_dois.add(r_doi)
+    retracted_dois = retracted_dois_in_search_card(card)
 
     for item in state.get("failures") or []:
         if isinstance(item, dict) and not is_retracted_source(item):
             item_doi = canonical_doi(item.get("doi"))
             if not (item_doi and item_doi in retracted_dois):
                 add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
-    for item in card.get("unpaywall") or []:
-        if isinstance(item, dict) and not is_retracted_source(item):
-            item_doi = canonical_doi(item.get("doi"))
-            if not (item_doi and item_doi in retracted_dois):
-                add(item.get("oa_url"), doi=item.get("doi"))
 
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
-        bucket = card.get(bucket_name)
-        items: Sequence[Any]
-        if isinstance(bucket, Mapping):
-            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            items = (
-                raw_items
-                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
-                else ()
-            )
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            items = bucket
-        else:
-            items = ()
-        url_keys = (
-            ("pdf_url", "oa_url", "open_access_url")
-            if bucket_name in {"openalex", "consensus"}
-            else ("pdf_url", "oa_url", "open_access_url", "url")
+    for bucket_name, hit in iter_search_card_bucket_hits(card):
+        if is_retracted_source(hit):
+            continue
+        hit_doi = canonical_doi(hit.get("doi"))
+        if hit_doi and hit_doi in retracted_dois:
+            continue
+        url_keys: tuple[str, ...] = (
+            ("pdf_url", "oa_url", "open_access_url", "url")
+            if bucket_name in {"crossref", "papers", "results"}
+            else ("pdf_url", "oa_url", "open_access_url")
         )
-        for hit in items:
-            if not isinstance(hit, Mapping):
-                continue
-            if is_retracted_source(hit):
-                continue
-            hit_doi = canonical_doi(hit.get("doi"))
-            if hit_doi and hit_doi in retracted_dois:
-                continue
-            for url_key in url_keys:
-                add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
+        for url_key in url_keys:
+            add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
 
     if extra_candidates:
         for item in extra_candidates:

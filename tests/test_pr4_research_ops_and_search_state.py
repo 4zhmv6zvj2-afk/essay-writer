@@ -423,6 +423,107 @@ def test_search_state_enrich_candidate_rows_covers_all_nine_buckets_and_skips_re
     assert "https://example.org/retracted.pdf" not in leftover_urls
 
 
+def test_leftover_addresses_skips_retracted_dois_across_all_nine_search_card_buckets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "SRCH9003-1"
+    sequence_dir("SRCH9003", 1).mkdir(parents=True, exist_ok=True)
+
+    # Retractions flagged ONLY in the extra buckets (pdf_files, abstract_files, candidate_summary)
+    # must suppress matching DOIs across unpaywall, openalex, failures, and extra_candidates.
+    card: dict[str, Any] = {
+        "openalex": {
+            "hits": [
+                {
+                    "doi": "10.1000/retracted-in-pdf-files",
+                    "title": "Retracted Via PDF Files",
+                    "pdf_url": "https://example.org/retracted-from-pdf-files.pdf",
+                },
+                {
+                    "doi": "10.1000/clean-openalex",
+                    "title": "Clean OpenAlex Bus Paper",
+                    "pdf_url": "https://example.org/clean-openalex.pdf",
+                },
+            ]
+        },
+        "unpaywall": [
+            {
+                "doi": "10.1000/retracted-in-abstract-files",
+                "oa_url": "https://example.org/retracted-from-abstract-files.pdf",
+            },
+            {
+                "doi": "10.1000/clean-unpaywall",
+                "oa_url": "https://example.org/clean-unpaywall.pdf",
+            },
+        ],
+        "pdf_files": [
+            {
+                "doi": "10.1000/retracted-in-pdf-files",
+                "title": "Retracted Via PDF Files",
+                "is_retracted": True,
+            }
+        ],
+        "abstract_files": [
+            {
+                "doi": "10.1000/retracted-in-abstract-files",
+                "title": "Retracted Via Abstract Files",
+                "retracted": True,
+            }
+        ],
+        "candidate_summary": [
+            {
+                "doi": "10.1000/retracted-in-summary",
+                "title": "Retracted Via Candidate Summary",
+                "is_retracted": True,
+            },
+            {
+                "doi": "10.1000/clean-summary",
+                "title": "Clean Candidate Summary Paper",
+                "oa_url": "https://example.org/clean-summary.pdf",
+            },
+        ],
+    }
+    search_state.save_search_card(seq_id, card)
+
+    dl_state = empty_download_state()
+    dl_state["failures"].append(
+        {
+            "url": "https://example.org/retracted-from-summary-failure.pdf",
+            "bucket": "paywall",
+            "attempts": 1,
+            "doi": "10.1000/retracted-in-summary",
+            "title": "Retracted Failure Row",
+        }
+    )
+    save_download_state(seq_id, dl_state)
+
+    assert search_state.retracted_dois_in_search_card(card) == {
+        "10.1000/retracted-in-pdf-files",
+        "10.1000/retracted-in-abstract-files",
+        "10.1000/retracted-in-summary",
+    }
+
+    rows = downloads.leftover_addresses(
+        seq_id,
+        extra_candidates=[
+            {
+                "doi": "10.1000/retracted-in-summary",
+                "pdf_url": "https://example.org/retracted-extra.pdf",
+                "title": "Retracted Extra Candidate",
+            }
+        ],
+    )
+    urls = [row["url"] for row in rows]
+    assert "https://example.org/retracted-from-pdf-files.pdf" not in urls
+    assert "https://example.org/retracted-from-abstract-files.pdf" not in urls
+    assert "https://example.org/retracted-from-summary-failure.pdf" not in urls
+    assert "https://example.org/retracted-extra.pdf" not in urls
+    assert "https://example.org/clean-openalex.pdf" in urls
+    assert "https://example.org/clean-unpaywall.pdf" in urls
+    assert "https://example.org/clean-summary.pdf" in urls
+
+
 # ---------------------------------------------------------------------------
 # 2. engine/research_ops.py: build_relevance_context & resolve_search_parameters
 # ---------------------------------------------------------------------------
@@ -964,16 +1065,26 @@ def test_run_snowball_for_sequence_resolves_doi_and_title_seeds_exclusions_and_i
 def test_handle_research_uses_single_providers_port_without_signature_probing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    ws = _setup_workspace(tmp_path, monkeypatch)
     seq_id = "PRT9001-1"
     sequence_dir("PRT9001", 1).mkdir(parents=True, exist_ok=True)
     SequenceStore(seq_id).save_contract(_sample_contract(), actor="student")
+    locator = _write_text_source(
+        ws,
+        "PRT9001",
+        "smith-2023.txt",
+        "Urban congestion pricing improves peak bus reliability across central corridors.\n",
+    )
 
-    # Verify handle_research dropped all 6 raw callable DI parameters and deleted internal helpers.
+    # Observable public interface: handle_research accepts only the single typed `providers`
+    # port and rejects legacy raw per-callable DI keyword arguments.
     sig_params = set(inspect.signature(tool_research.handle_research).parameters)
     assert sig_params == {"args", "client_capabilities", "providers"}
-    assert not hasattr(tool_research, "_accepted_extra_kwargs")
-    assert not hasattr(tool_research, "_build_search_card_metadata_index")
+    with pytest.raises(TypeError):
+        tool_research.handle_research(  # type: ignore[call-arg]
+            {"action": "search", "essay_id": seq_id, "query": "congestion pricing"},
+            essay_dig_fn=lambda **_kw: {"ok": True},
+        )
 
     calls: dict[str, list[dict[str, Any]]] = {}
     fake_providers = _make_fake_providers(calls=calls)
@@ -984,6 +1095,21 @@ def test_handle_research_uses_single_providers_port_without_signature_probing(
         ("summarize", {}),
         ("critical_review", {}),
         ("snowball", {"seed_dois": ["10.1000/seed-1"]}),
+        (
+            "save_evidence",
+            {
+                "records": [
+                    {
+                        "source_id": "S1",
+                        "title": "Urban Congestion Pricing",
+                        "authors": ["Smith, J."],
+                        "year": "2023",
+                        "doi": "10.1000/smith.2023",
+                        "locator": locator,
+                    }
+                ]
+            },
+        ),
     ):
         res = tool_research.handle_research(
             {"action": action, "essay_id": seq_id, **extra},
@@ -996,6 +1122,9 @@ def test_handle_research_uses_single_providers_port_without_signature_probing(
     assert "essay_research_summary" in calls
     assert "essay_research_full" in calls
     assert "openalex_snowball" in calls
+    assert "check_two_registry_existence" in calls
+    # Observable behavior: backfill_abstracts is forwarded directly without signature probing.
+    assert calls["essay_dig"][0]["backfill_abstracts"] is True
 
 
 def test_check_sequence_pdfs_and_open_sequence_source_route_through_research_ops(

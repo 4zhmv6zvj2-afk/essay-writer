@@ -92,8 +92,10 @@ def _resolve_search_card(card_or_essay_id: Mapping[str, Any] | str) -> Mapping[s
     return card_or_essay_id if isinstance(card_or_essay_id, Mapping) else {}
 
 
-def iter_search_card_hits(card_or_essay_id: Mapping[str, Any] | str) -> Iterator[Mapping[str, Any]]:
-    """Yield every mapping hit across the canonical 9 ``SEARCH_CARD_BUCKETS`` in order."""
+def iter_search_card_bucket_hits(
+    card_or_essay_id: Mapping[str, Any] | str,
+) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Yield ``(bucket_name, hit)`` for every mapping hit across the canonical 9 ``SEARCH_CARD_BUCKETS``."""
     card = _resolve_search_card(card_or_essay_id)
     if not card:
         return
@@ -108,7 +110,24 @@ def iter_search_card_hits(card_or_essay_id: Mapping[str, Any] | str) -> Iterator
             items = bucket
         for hit in items:
             if isinstance(hit, Mapping):
-                yield hit
+                yield bucket_name, hit
+
+
+def iter_search_card_hits(card_or_essay_id: Mapping[str, Any] | str) -> Iterator[Mapping[str, Any]]:
+    """Yield every mapping hit across the canonical 9 ``SEARCH_CARD_BUCKETS`` in order."""
+    for _bucket_name, hit in iter_search_card_bucket_hits(card_or_essay_id):
+        yield hit
+
+
+def retracted_dois_in_search_card(card_or_essay_id: Mapping[str, Any] | str) -> set[str]:
+    """Return canonical DOIs marked retracted in any of the 9 ``SEARCH_CARD_BUCKETS``."""
+    retracted: set[str] = set()
+    for hit in iter_search_card_hits(card_or_essay_id):
+        if is_retracted_source(hit):
+            r_doi = canonical_doi(hit.get("doi"))
+            if r_doi:
+                retracted.add(r_doi)
+    return retracted
 
 
 def _merge_metadata_entry(
@@ -183,12 +202,7 @@ def enrich_candidate_rows(
     """Enrich candidate download rows using non-retracted hits across all 9 search-card buckets."""
     card = _resolve_search_card(card_or_essay_id)
     hits = list(iter_search_card_hits(card))
-    retracted_dois: set[str] = set()
-    for hit in hits:
-        if is_retracted_source(hit):
-            r_doi = canonical_doi(hit.get("doi"))
-            if r_doi:
-                retracted_dois.add(r_doi)
+    retracted_dois = retracted_dois_in_search_card(card)
 
     by_doi: dict[str, dict[str, Any]] = {}
     by_url: dict[str, dict[str, Any]] = {}
