@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import stat
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -40,7 +41,11 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.domain.manuscript_codec import manuscript_to_markdown
-from essay_writer.engine.word_import import import_edited_word_manuscript
+from essay_writer.engine.word_import import (
+    _build_citation_lookup,
+    _relink_paragraph_citations,
+    import_edited_word_manuscript,
+)
 from essay_writer.word.docx_primitives import (
     MAX_COMMENTS_XML_BYTES,
     TutorComment,
@@ -565,3 +570,45 @@ def test_word_import_round_trip_across_all_three_styles(
     assert len(result.tutor_comments) == 1
     assert result.tutor_comments[0].author == "Dr. Reviewer"
     assert result.tutor_comments[0].resolved is False
+
+
+def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs() -> None:
+    """Repeated parenthetical spans and whitespace-only org strings stay strictly linear."""
+    lookup = _build_citation_lookup(_sample_evidence(), referencing_style="harvard_ctr")
+
+    for payload in (". (2020) " * 5_000, "a (2020) " * 5_000):
+        t0 = time.perf_counter()
+        pos = payload.find("(2020)")
+        while pos != -1:
+            floor = clause_floor_before(payload, pos)
+            assert pos - floor <= 512
+            pos = payload.find("(2020)", pos + 6)
+        relinked_text, relinked_n, _unrec = _relink_paragraph_citations(payload, lookup)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5, f"Non-linear runtime on adversarial input: {elapsed:.3f}s"
+        assert relinked_n == 0
+        assert relinked_text == payload
+
+    # Whitespace-only organisation input must not backtrack.
+    t0 = time.perf_counter()
+    assert org_acronyms(" " * 50_000) == set()
+    assert (time.perf_counter() - t0) < 0.1
+
+    # Abbreviations (et al., Dr., U.S.) remain intact across clause_floor_before and narrative relinking.
+    for sample, expected_prefix in (
+        ("Earlier note. Dr. Smith (2020) argued this.", "Dr. Smith"),
+        ("Earlier note. Smith et al. (2020) argued this.", "Smith et al."),
+        (
+            "Earlier note. U.S. Department of Health (2020) argued this.",
+            "U.S. Department of Health",
+        ),
+    ):
+        p_start = sample.index("(2020)")
+        floor = clause_floor_before(sample, p_start)
+        assert sample[floor:p_start].strip() == expected_prefix
+
+    abbr_para = "Background. Dr. Smith (2020) and Smith and Jones (2021) confirmed the trend."
+    out_para, relinked_count, _unrec = _relink_paragraph_citations(abbr_para, lookup)
+    assert "@S1" in out_para
+    assert "@S2" in out_para
+    assert relinked_count == 2

@@ -412,11 +412,10 @@ def marker_span_to_cluster(
     )
 
 
-_TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*\(([A-Z][A-Z0-9&.\-]{1,15})\)\s*$"
-)
+_TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(r"\(([A-Z][A-Z0-9&.\-]{1,15})\)$")
 _BARE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
-_SENTENCE_SPLIT_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[.?!;:\n]")
+_TRAILING_ALPHA_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z]+)$")
+_SENTENCE_SPLIT_CHARS: Final[frozenset[str]] = frozenset(".?!;:\n\r")
 _ORG_CONNECTORS: Final[frozenset[str]] = frozenset(
     {
         "of",
@@ -545,10 +544,15 @@ def no_date_year_key() -> str:
 def org_acronyms(org_name: str) -> set[str]:
     """Derive plausible uppercase/mixed acronyms for an organisation name via ``camp_cite``."""
     out: set[str] = set()
-    explicit = _TRAILING_ORG_ACRONYM_RE.search(org_name)
+    cleaned = org_name.strip()
+    if not cleaned:
+        return out
+    explicit = _TRAILING_ORG_ACRONYM_RE.search(cleaned) if cleaned.endswith(")") else None
     if explicit is not None:
         out.add(explicit.group(1))
-    base = _TRAILING_ORG_ACRONYM_RE.sub("", org_name).strip()
+        base = cleaned[: explicit.start()].rstrip()
+    else:
+        base = cleaned
     camp_base = _camp_org_acronym(base)
     if len(camp_base) >= 2:
         out.add(camp_base.upper())
@@ -584,25 +588,33 @@ def org_acronyms(org_name: str) -> set[str]:
     return out
 
 
-def clause_floor_before(text: str, p_start: int) -> int:
-    """Find the start of the current clause before ``p_start`` without splitting abbreviations/initials."""
-    clause_floor = 0
-    for sep in _SENTENCE_SPLIT_CHAR_RE.finditer(text, 0, p_start):
-        dot_idx = sep.start()
-        if text[dot_idx] == ".":
-            before = text[max(0, dot_idx - 16) : dot_idx]
+def clause_floor_before(
+    text: str,
+    p_start: int,
+    *,
+    max_lookback: int = 512,
+) -> int:
+    """Find the start of the current clause before ``p_start`` in bounded O(1) backward scan."""
+    end = min(len(text), max(0, p_start))
+    floor = max(0, end - max(0, max_lookback))
+    for idx in range(end - 1, floor - 1, -1):
+        ch = text[idx]
+        if ch not in _SENTENCE_SPLIT_CHARS:
+            continue
+        if ch == ".":
+            before = text[max(0, idx - 16) : idx]
             low_before = before.casefold()
             if low_before.endswith(("et al", "et. al")):
                 continue
-            word_match = re.search(r"([A-Za-z]+)$", before)
+            word_match = _TRAILING_ALPHA_RE.search(before)
             if word_match is not None:
                 tok = word_match.group(1)
                 if tok.casefold() in _NON_CLAUSE_BREAK_ABBRS:
                     continue
                 if len(tok) == 1 and tok.isupper():
                     continue
-        clause_floor = sep.end()
-    return clause_floor
+        return idx + 1
+    return floor
 
 
 def _extract_rendered_author_and_year(
