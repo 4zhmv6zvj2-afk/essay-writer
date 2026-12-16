@@ -49,8 +49,8 @@ from essay_writer.engine.reviewer import (
     inspect_for_review,
     record_review_verdict,
 )
+from essay_writer.engine.roll_forward import resolve_roll_forward_source_docx
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
-from essay_writer.mcp.common import resolve_roll_forward_source_docx
 from essay_writer.mcp.schemas import REVIEWER_TOOL_SPECS, WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import (
     build_vnext_reviewer_server,

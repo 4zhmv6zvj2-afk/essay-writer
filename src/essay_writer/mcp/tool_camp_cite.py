@@ -22,15 +22,19 @@ from essay_writer.mcp.common import (
     coerce_bool,
     make_result,
     optional_str,
-    refuse_absolute_symlink_chain,
-    refuse_symlink_chain,
     require_str,
-    validate_upload_source_path,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers
 from essay_writer.workspace.durable import refuse_repo_write
-from essay_writer.workspace.paths import confine, refuse_internal_volume, workspace_root
+from essay_writer.workspace.paths import (
+    confine,
+    refuse_absolute_symlink_chain,
+    refuse_internal_volume,
+    refuse_symlink_chain,
+    validate_upload_source_path,
+    workspace_root,
+)
 
 MAX_CAMP_CITE_SOURCES: Final[int] = 100
 MAX_ONLINE_LOOKUPS: Final[int] = 30

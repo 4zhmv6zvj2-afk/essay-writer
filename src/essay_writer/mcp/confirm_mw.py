@@ -19,7 +19,7 @@ from typing import Any, Final, Literal
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
-from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.paths import path_has_symlink_from, workspace_root
 
 SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
 ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
@@ -337,23 +337,6 @@ def _roll_forward_pending_dir() -> Path:
     return workspace_root() / _ROLL_FORWARD_PENDING_DIRNAME
 
 
-def _path_has_symlink_from(path: Path, root: Path) -> bool:
-    if root.is_symlink() or path.is_symlink():
-        return True
-    try:
-        rel = path.relative_to(root)
-    except ValueError:
-        return True
-    if ".." in rel.parts:
-        return True
-    cur = root
-    for part in rel.parts:
-        cur = cur / part
-        if cur.is_symlink():
-            return True
-    return False
-
-
 def stage_roll_forward_action(
     *,
     parent_id: str,
@@ -396,7 +379,7 @@ def stage_roll_forward_action(
     ws_root = workspace_root()
     pending_dir = _roll_forward_pending_dir()
     target = pending_dir / f"{tx_id}.json"
-    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
     refuse_repo_write(target)
     replace_text(
@@ -417,7 +400,7 @@ def load_roll_forward_action(tx_id: str) -> PendingAction | None:
     ws_root = workspace_root()
     pending_dir = _roll_forward_pending_dir()
     target = pending_dir / f"{cleaned}.json"
-    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
     if not target.is_file():
         return None
@@ -441,7 +424,7 @@ def delete_roll_forward_action(tx_id: str) -> bool:
     ws_root = workspace_root()
     pending_dir = _roll_forward_pending_dir()
     target = pending_dir / f"{cleaned}.json"
-    if _path_has_symlink_from(pending_dir, ws_root) or _path_has_symlink_from(target, ws_root):
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         return False
     if not target.is_file():
         return False

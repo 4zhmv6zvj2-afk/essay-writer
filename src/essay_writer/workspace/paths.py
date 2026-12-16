@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Final
 
 from essay_writer.workspace.durable import (
     read_json,
@@ -850,3 +852,246 @@ def is_roam_root(path: Path) -> bool:
         return True
     parts = resolved.parts
     return len(parts) == 3 and parts[1] == "Volumes"
+
+
+OS_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+MAX_UPLOAD_FILE_BYTES: Final[int] = 50 * 1024 * 1024
+_SEQUENCE_DB_NAME: Final[str] = "sequence.db"
+_SENSITIVE_UPLOAD_SOURCE_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "setup.json",
+        "setup.secrets.json",
+        "incident.jsonl",
+        _SEQUENCE_DB_NAME,
+        ".sequence.db.lock",
+    }
+)
+
+
+def _first_symlink_ancestor(path: Path, *, stop_at: Path | None = None) -> Path | None:
+    cur = Path(path)
+    while True:
+        is_os_root_link = (
+            cur.is_absolute()
+            and cur.parent == cur.parent.parent
+            and cur.name in OS_ROOT_SYMLINK_NAMES
+        )
+        if cur.is_symlink() and not is_os_root_link:
+            return cur
+        if (stop_at is not None and cur == stop_at) or cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def has_symlink_ancestor(path: Path) -> bool:
+    """Return True when ``path`` or any ancestor is a symlink (ignoring macOS /var, /tmp, /etc)."""
+    return _first_symlink_ancestor(path) is not None
+
+
+def refuse_symlink_chain(path: Path, stop_at: Path) -> None:
+    """Reject symlinks on ``path`` or any intermediate parent down to ``stop_at``."""
+    bad = _first_symlink_ancestor(path, stop_at=stop_at)
+    if bad is not None:
+        raise OSError(f"{bad.name or str(bad)} cannot be a symlink.")
+
+
+def refuse_absolute_symlink_chain(path: Path) -> None:
+    """Reject symlinks on ``path`` or any ancestor directory (ignoring macOS root OS links)."""
+    bad = _first_symlink_ancestor(path)
+    if bad is not None:
+        raise OSError(f"{bad.name or str(bad)} cannot be a symlink.")
+
+
+def path_has_symlink_from(path: Path, root: Path) -> bool:
+    """Return True when ``root``, ``path``, or any path component beneath ``root`` is a symlink."""
+    if root.is_symlink() or path.is_symlink():
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    if ".." in rel.parts:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def validate_upload_source_path(
+    src: Path,
+    *,
+    active_essay_id: str | None = None,
+    active_module: str | None = None,
+    max_bytes: int = MAX_UPLOAD_FILE_BYTES,
+) -> Path:
+    """Validate an uploaded or roll-forward source path against secrets, dotfiles, volumes, cross-essay reads, and size."""
+    if refuse_internal_volume(src):
+        raise ValueError("Files on protected volumes cannot be read here.")
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    refuse_absolute_symlink_chain(src)
+    try:
+        resolved = src.resolve(strict=True)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError("That file path is not valid.") from exc
+
+    leaf_folded = resolved.name.strip().casefold()
+    if (
+        leaf_folded in _SENSITIVE_UPLOAD_SOURCE_NAMES
+        or leaf_folded.startswith(f"{_SEQUENCE_DB_NAME}-")
+        or resolved.name.startswith(".")
+    ):
+        raise ValueError("Internal setup, secret, or database files cannot be uploaded.")
+
+    try:
+        ew_home = (Path.home() / ".essay-writer").resolve()
+        if resolved == ew_home or resolved.is_relative_to(ew_home):
+            raise ValueError("Internal Essay Writer configuration files cannot be uploaded.")
+    except OSError:
+        pass
+
+    ws_resolved = workspace_root().resolve()
+    in_ws = resolved == ws_resolved or resolved.is_relative_to(ws_resolved)
+    parts_to_check = resolved.relative_to(ws_resolved).parts if in_ws else resolved.parts
+    if any(part.startswith(".") for part in parts_to_check if part not in {"", "."}):
+        raise ValueError("Hidden files and dot-directories cannot be uploaded.")
+
+    effective_mod = active_module
+    if effective_mod is None and active_essay_id:
+        try:
+            effective_mod = module_code(active_essay_id)
+        except ValueError:
+            effective_mod = None
+
+    # Block cross-essay reads inside Essay-writer/ and uploads/
+    essays_root = (ws_resolved / SETUP_DIRNAME).resolve()
+    if resolved.is_relative_to(essays_root):
+        rel_parts = resolved.relative_to(essays_root).parts
+        if rel_parts:
+            target_mod = rel_parts[0]
+            if effective_mod and target_mod != effective_mod:
+                raise ValueError("Files from another essay project cannot be uploaded here.")
+            if active_essay_id and len(rel_parts) >= 3 and rel_parts[1] == "versions":
+                active_dir = work_dir(active_essay_id).resolve()
+                if not resolved.is_relative_to(active_dir):
+                    raise ValueError("Files from another essay version cannot be uploaded here.")
+
+    uploads_root_resolved = (ws_resolved / "uploads").resolve()
+    if resolved.is_relative_to(uploads_root_resolved):
+        rel_up = resolved.relative_to(uploads_root_resolved).parts
+        if rel_up and effective_mod and rel_up[0] != effective_mod:
+            raise ValueError("Files from another module's uploads folder cannot be uploaded here.")
+
+    st = src.lstat()
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError("Uploaded files cannot be symlinks.")
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(src)
+    if st.st_size > max_bytes:
+        raise ValueError(
+            f"That file is too large to upload (maximum {max_bytes // (1024 * 1024)} MB)."
+        )
+    return src
+
+
+def _relative_upload_parts(raw: str, *, error_message: str) -> tuple[str, tuple[str, ...]]:
+    normalized = raw.replace("\\", "/")
+    if normalized.startswith("/") or normalized.startswith("~"):
+        raise ValueError("absolute paths are not allowed")
+    parts = tuple(part for part in normalized.split("/") if part not in ("", "."))
+    if not parts:
+        raise ValueError(error_message)
+    if any(part == ".." for part in parts):
+        raise ValueError("File paths cannot climb out of their folder.")
+    return normalized, parts
+
+
+def resolve_upload_source_path(
+    *,
+    source_path: str | None = None,
+    name: str | None = None,
+    active_essay_id: str | None = None,
+    active_module: str | None = None,
+    allowed_suffixes: Collection[str] | None = None,
+    invalid_suffix_message: str | None = None,
+    missing_source_message: str = "Please provide the file name or source path to add.",
+    max_bytes: int = MAX_UPLOAD_FILE_BYTES,
+) -> Path:
+    """Resolve and validate an upload or roll-forward source path with strict confinement and symlink checks."""
+    source_raw = (
+        source_path.strip() if isinstance(source_path, str) and source_path.strip() else None
+    )
+    name_raw = name.strip() if isinstance(name, str) and name.strip() else None
+    if not source_raw and not name_raw:
+        raise ValueError(missing_source_message)
+
+    src: Path
+    if source_raw is not None:
+        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+            raise ValueError("That file path is not valid.")
+        norm_source = source_raw.replace("\\", "/")
+        if any(part == ".." for part in norm_source.split("/")):
+            raise ValueError("File paths cannot climb out of their folder.")
+        raw_path = Path(norm_source).expanduser()
+        if raw_path.is_absolute():
+            refuse_absolute_symlink_chain(raw_path)
+            src = raw_path
+        else:
+            norm_rel, rel_parts = _relative_upload_parts(
+                norm_source, error_message="That file path is not valid."
+            )
+            loose_root = unassigned_dir()
+            ws_root = workspace_root()
+            if loose_root.is_symlink() or ws_root.is_symlink():
+                raise OSError("The uploads folder cannot be a symlink.")
+            refuse_absolute_symlink_chain(loose_root)
+            refuse_absolute_symlink_chain(ws_root)
+            raw_loose = loose_root.joinpath(*rel_parts)
+            if (
+                raw_loose.exists()
+                or raw_loose.is_symlink()
+                or _first_symlink_ancestor(raw_loose, stop_at=loose_root) is not None
+            ):
+                refuse_symlink_chain(raw_loose, loose_root)
+                src = confine(loose_root, norm_rel)
+            else:
+                raw_ws = ws_root.joinpath(*rel_parts)
+                refuse_symlink_chain(raw_ws, ws_root)
+                src = confine(ws_root, norm_rel)
+    elif name_raw is not None:
+        if "\x00" in name_raw or "\n" in name_raw or "\r" in name_raw:
+            raise ValueError("That file name is not valid.")
+        norm_name, name_parts = _relative_upload_parts(
+            name_raw, error_message="That file name is not valid."
+        )
+        loose_root = unassigned_dir()
+        if loose_root.is_symlink():
+            raise OSError("The loose uploads folder cannot be a symlink.")
+        refuse_absolute_symlink_chain(loose_root)
+        raw_loose = loose_root.joinpath(*name_parts)
+        refuse_symlink_chain(raw_loose, loose_root)
+        src = confine(loose_root, norm_name)
+    else:
+        raise ValueError(missing_source_message)
+
+    if src.is_symlink():
+        raise OSError("Uploaded files cannot be symlinks.")
+    if allowed_suffixes is not None:
+        folded_allowed = {suffix.lower() for suffix in allowed_suffixes}
+        if src.suffix.lower() not in folded_allowed:
+            raise ValueError(
+                invalid_suffix_message
+                or f"Only files ending in {', '.join(sorted(folded_allowed))} are supported."
+            )
+    return validate_upload_source_path(
+        src,
+        active_essay_id=active_essay_id,
+        active_module=active_module,
+        max_bytes=max_bytes,
+    )

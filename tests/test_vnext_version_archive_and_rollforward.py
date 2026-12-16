@@ -1077,14 +1077,14 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
     assert v2_folder.is_dir()
     assert _snapshot_tree_hashes(v2_folder) == v2_hashes_before
 
-    # Also verify defense-in-depth inside _execute_confirmed_payload directly (even if hosted on an unarchived store)!
+    # Also verify defense-in-depth inside execute_confirmed_payload directly (even if hosted on an unarchived store)!
     from essay_writer.engine.fsm import WorkflowGateError
-    from essay_writer.mcp.server_vnext import _execute_confirmed_payload
+    from essay_writer.mcp.transactions import execute_confirmed_payload
 
     v3 = roll_forward_sequence(v2_id, target_stage=4)
     v3_store = SequenceStore(v3["essay_id"])
     with pytest.raises(WorkflowGateError) as exc_info:
-        _execute_confirmed_payload(
+        execute_confirmed_payload(
             v3_store,
             {
                 "kind": "delete_project",
@@ -1140,12 +1140,12 @@ def test_non_canonical_version_numbers_cannot_bypass_archive_guard(
     assert v1_folder.is_dir()
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
 
-    # 4. Direct _execute_confirmed_payload with "01" and "０１" -> refused, versions/1/ intact!
-    from essay_writer.mcp.server_vnext import _execute_confirmed_payload
+    # 4. Direct execute_confirmed_payload with "01" and "０１" -> refused, versions/1/ intact!
+    from essay_writer.mcp.transactions import execute_confirmed_payload
 
     for bad_ver in ("01", "\uff10\uff11", "URB9408-01", "URB9408-\uff10\uff11"):
         with pytest.raises(ValueError, match="not a valid version"):
-            _execute_confirmed_payload(
+            execute_confirmed_payload(
                 v2_store,
                 {
                     "kind": "delete_project",

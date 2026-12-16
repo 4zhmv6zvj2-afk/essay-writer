@@ -1189,7 +1189,7 @@ class TestRematchHardeningRegressions:
             assert all(len(cat) <= 32 for cat in item["categories_preview"])
 
     def test_chart_dos_ceilings_and_id_bounds_enforced(self) -> None:
-        from essay_writer.mcp.tool_draft import _parse_visuals
+        from essay_writer.mcp.common import parse_visuals
         from essay_writer.word.ooxml_charts import (
             MAX_CHART_ROWS,
             MAX_CHART_SERIES,
@@ -1310,13 +1310,13 @@ class TestRematchHardeningRegressions:
             rep = run_unified_gates(ms, evidence=evidence)
             assert "visual-chart-invalid-data" in {b.code for b in rep.blockers}
 
-        # _parse_visuals rejects > MAX_CHARTS_PER_DOC visuals
+        # parse_visuals rejects > MAX_CHARTS_PER_DOC visuals
         raw_many = [
             {"kind": "table", "label": f"Table {i}", "headers": ["A"], "rows": [["1"]]}
             for i in range(MAX_CHARTS_PER_DOC + 1)
         ]
         with pytest.raises(ValueError, match="visual"):
-            _parse_visuals(raw_many)
+            parse_visuals(raw_many)
 
     def test_xml10_noncharacters_and_bidi_strip_cleanly_in_chart_render(
         self, tmp_path: Path

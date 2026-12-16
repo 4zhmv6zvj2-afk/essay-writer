@@ -12,9 +12,12 @@ without ever mutating the parent version folder or database:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -34,15 +37,26 @@ from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
+    archived_path,
     essay_dir,
+    essay_id_error,
+    has_symlink_ancestor,
     is_archived,
     last_saved_path,
+    path_has_symlink_from,
+    read_last_saved,
+    refuse_absolute_symlink_chain,
+    resolve_upload_source_path,
     sequence_dir,
     sequence_numbers,
     workspace_root,
     write_last_saved,
 )
-from essay_writer.workspace.vnext_projects import parse_sequence_id
+from essay_writer.workspace.vnext_projects import (
+    normalize_version_target,
+    parse_sequence_id,
+    unarchive_module_direct,
+)
 
 ROLL_FORWARD_STAGE_NAMES: Final[dict[int, str]] = {
     1: "Brief and voice",
@@ -224,25 +238,8 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
     raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
 
-def _chain_has_symlink(path: Path, root: Path) -> bool:
-    if root.is_symlink() or path.is_symlink():
-        return True
-    try:
-        rel = path.relative_to(root)
-    except ValueError:
-        return True
-    if ".." in rel.parts:
-        return True
-    current = root
-    for part in rel.parts:
-        current = current / part
-        if current.is_symlink():
-            return True
-    return False
-
-
 def _remove_staging_tree(staging: Path, ws_root: Path) -> None:
-    if _chain_has_symlink(staging, ws_root) or not staging.exists():
+    if path_has_symlink_from(staging, ws_root) or not staging.exists():
         return
     resolved = staging.resolve()
     base = ws_root.resolve()
@@ -316,10 +313,10 @@ def roll_forward_sequence(
     src_dir = sequence_dir(module, parent_num)
     last_path = last_saved_path(module)
     if (
-        _chain_has_symlink(mod_dir, ws_root)
-        or _chain_has_symlink(versions_dir, ws_root)
-        or _chain_has_symlink(src_dir, ws_root)
-        or _chain_has_symlink(last_path, ws_root)
+        path_has_symlink_from(mod_dir, ws_root)
+        or path_has_symlink_from(versions_dir, ws_root)
+        or path_has_symlink_from(src_dir, ws_root)
+        or path_has_symlink_from(last_path, ws_root)
     ):
         raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
 
@@ -355,7 +352,7 @@ def roll_forward_sequence(
         if isinstance(child_number, bool) or not isinstance(child_number, int) or child_number < 1:
             raise ValueError("child_number must be a positive integer.")
         candidate_dir = sequence_dir(module, child_number)
-        if _chain_has_symlink(candidate_dir, ws_root):
+        if path_has_symlink_from(candidate_dir, ws_root):
             raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
         if child_number in existing_nums or candidate_dir.exists():
             raise ValueError(f"{module}-{child_number} already exists.")
@@ -367,7 +364,7 @@ def roll_forward_sequence(
     dst_dir = sequence_dir(module, child_num)
     staging = dst_dir.with_name(f".{child_num}.partial")
 
-    if _chain_has_symlink(dst_dir, ws_root) or _chain_has_symlink(staging, ws_root):
+    if path_has_symlink_from(dst_dir, ws_root) or path_has_symlink_from(staging, ws_root):
         raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
     if dst_dir.exists():
         raise ValueError(f"{child_id} already exists.")
@@ -453,3 +450,314 @@ def roll_forward_sequence(
         result["untrusted"] = True
         result["untrusted_notice"] = UNTRUSTED_FENCE
     return result
+
+
+def _optional_str(args: Mapping[str, Any], key: str) -> str | None:
+    raw = args.get(key)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def resolve_roll_forward_source_docx(
+    args: Mapping[str, Any],
+    *,
+    require_file: bool,
+    active_module: str | None = None,
+    parent_id: str | None = None,
+) -> Path | None:
+    """Resolve and validate an edited ``.docx`` path with strict confinement and symlink checks."""
+    source_raw = _optional_str(args, "source_path") or _optional_str(args, "file_path")
+    name = _optional_str(args, "name")
+    if not source_raw and not name:
+        if require_file:
+            raise ValueError("Please provide an edited Word (.docx) file to start a new version.")
+        return None
+
+    if name is not None and Path(name).suffix.lower() != ".docx":
+        raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+
+    src = resolve_upload_source_path(
+        source_path=source_raw,
+        name=name,
+        active_essay_id=parent_id,
+        active_module=active_module,
+        allowed_suffixes=(".docx",),
+        invalid_suffix_message=(
+            "Only an edited Word (.docx) file can be used to start a new version."
+        ),
+        missing_source_message="Please provide an edited Word (.docx) file to start a new version.",
+    )
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    return src
+
+
+def resolve_roll_forward_parent(
+    args: Mapping[str, Any],
+    *,
+    require_module: bool,
+) -> tuple[str, int, str, int, str]:
+    """Validate and resolve canonical ``(module, parent_num, parent_id, child_num, child_id)``."""
+    raw_module = _optional_str(args, "module")
+    raw_essay_id = _optional_str(args, "essay_id")
+    raw_parent = _optional_str(args, "parent")
+    raw_version = _optional_str(args, "version")
+
+    mod: str
+    norm_essay_id: str | None = None
+    if raw_module is not None:
+        if parse_sequence_id(raw_module) is not None:
+            raise ValueError(
+                f"Give the module code without a version number (for example {raw_module.rpartition('-')[0]})."
+            )
+        mod_err = essay_id_error(raw_module)
+        if mod_err:
+            raise ValueError(mod_err)
+        mod = raw_module
+        if raw_essay_id is not None:
+            norm_essay_id = normalize_version_target(mod, raw_essay_id)
+            if norm_essay_id is None:
+                raise ValueError(
+                    f"{raw_essay_id} is not a valid version for {mod}. "
+                    f"Give a version such as {mod}-1."
+                )
+    else:
+        if require_module:
+            raise ValueError("Please provide a module code.")
+        if raw_essay_id is None:
+            raise ValueError("Please provide an essay ID or module code.")
+        parsed_eid = parse_sequence_id(raw_essay_id)
+        if parsed_eid is None:
+            raise ValueError(
+                f"{raw_essay_id} is not a valid essay version ID (for example MOD101-1)."
+            )
+        mod = parsed_eid[0]
+        norm_essay_id = f"{parsed_eid[0]}-{parsed_eid[1]}"
+
+    norm_parent: str | None = None
+    if raw_parent is not None:
+        norm_parent = normalize_version_target(mod, raw_parent)
+        if norm_parent is None:
+            raise ValueError(
+                f"{raw_parent} is not a valid version for {mod}. "
+                f"Give a version such as 1 or {mod}-1."
+            )
+
+    norm_version: str | None = None
+    if raw_version is not None:
+        norm_version = normalize_version_target(mod, raw_version)
+        if norm_version is None:
+            raise ValueError(
+                f"{raw_version} is not a valid version for {mod}. "
+                f"Give a version such as 1 or {mod}-1."
+            )
+
+    specified = [tok for tok in (norm_essay_id, norm_parent, norm_version) if tok is not None]
+    unique_targets = list(dict.fromkeys(specified))
+    if len(unique_targets) > 1:
+        raise ValueError(
+            f"Conflicting essay targets ({' vs '.join(unique_targets)}). "
+            "Specify only one parent version."
+        )
+
+    numbers = sequence_numbers(mod)
+    parent_id: str
+    parent_num: int
+    if unique_targets:
+        parent_id = unique_targets[0]
+        parsed_target = parse_sequence_id(parent_id)
+        if parsed_target is None:
+            raise ValueError(f"{parent_id} is not a valid essay version ID.")
+        parent_num = parsed_target[1]
+    else:
+        if not numbers:
+            raise ValueError(f"{mod} has no version to start a new version from yet.")
+        saved = read_last_saved(mod)
+        parent_num = saved if saved in numbers else numbers[-1]
+        parent_id = f"{mod}-{parent_num}"
+
+    child_num = (max(numbers) + 1) if numbers else (parent_num + 1)
+    child_id = f"{mod}-{child_num}"
+    return mod, parent_num, parent_id, child_num, child_id
+
+
+@dataclass(frozen=True)
+class RollForwardPlan:
+    """Validated non-mutating roll-forward plan ready for staging or immediate execution."""
+
+    module: str
+    parent_num: int
+    parent_id: str
+    child_num: int
+    child_id: str
+    target_stage: int
+    stage_label: str
+    has_explicit_start_stage: bool
+    edited_docx_path: Path | None
+    edited_docx_sha256: str | None
+    parent_ir_sha256: str
+    parent_archived: bool
+    parent_phase: str
+    module_archived: bool
+
+    def build_payload(self, *, kind: str) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "kind": kind,
+            "module": self.module,
+            "parent_id": self.parent_id,
+            "parent_num": self.parent_num,
+            "child_id": self.child_id,
+            "child_num": self.child_num,
+            "target_stage": self.target_stage,
+            "from_docx": self.edited_docx_path is not None,
+            "parent_archived": self.parent_archived,
+            "edited_docx_path": (
+                str(self.edited_docx_path) if self.edited_docx_path is not None else None
+            ),
+            "edited_docx_sha256": self.edited_docx_sha256,
+        }
+        if kind == "reopen_module_roll_forward":
+            payload["explicit_start_stage"] = self.has_explicit_start_stage
+        return payload
+
+
+def prepare_roll_forward_plan(
+    *,
+    module: str,
+    parent_num: int,
+    parent_id: str,
+    child_num: int,
+    child_id: str,
+    args: Mapping[str, Any],
+    require_docx: bool,
+) -> RollForwardPlan:
+    """Validate stage, edited ``.docx`` SHA-256, workspace symlinks, and parent state without mutating disk."""
+    raw_start_stage = args.get("start_stage")
+    has_explicit_start_stage = raw_start_stage is not None and (
+        not isinstance(raw_start_stage, str) or bool(raw_start_stage.strip())
+    )
+    parsed_stage = parse_roll_forward_stage(raw_start_stage) if has_explicit_start_stage else 4
+
+    edited_docx_path = resolve_roll_forward_source_docx(
+        args,
+        require_file=require_docx,
+        active_module=module,
+        parent_id=parent_id,
+    )
+    edited_docx_sha256: str | None = None
+    if edited_docx_path is not None:
+        edited_bytes = read_docx_bytes_bounded(edited_docx_path)
+        edited_docx_sha256 = hashlib.sha256(edited_bytes).hexdigest()
+
+    ws_root = workspace_root()
+    mod_dir = essay_dir(module)
+    versions_dir = mod_dir / "versions"
+    src_dir = sequence_dir(module, parent_num)
+    if (
+        mod_dir.is_symlink()
+        or versions_dir.is_symlink()
+        or src_dir.is_symlink()
+        or ws_root.is_symlink()
+        or has_symlink_ancestor(src_dir)
+    ):
+        raise OSError("Cannot roll forward through a symbolic link in the essay workspace.")
+
+    ro_parent = SequenceStore.open_readonly(parent_id)
+    if not ro_parent.exists():
+        raise FileNotFoundError(ro_parent.db_path)
+    parent_ms = ro_parent.load_latest_manuscript()
+    parent_ir_sha = parent_ms.ir_sha256 if parent_ms is not None else ""
+    parent_archived = ro_parent.is_version_archived()
+    parent_phase = compute_phase(ro_parent).value
+
+    return RollForwardPlan(
+        module=module,
+        parent_num=parent_num,
+        parent_id=parent_id,
+        child_num=child_num,
+        child_id=child_id,
+        target_stage=parsed_stage,
+        stage_label=ROLL_FORWARD_STAGE_NAMES[parsed_stage],
+        has_explicit_start_stage=has_explicit_start_stage,
+        edited_docx_path=edited_docx_path,
+        edited_docx_sha256=edited_docx_sha256,
+        parent_ir_sha256=parent_ir_sha,
+        parent_archived=parent_archived,
+        parent_phase=parent_phase,
+        module_archived=is_archived(module),
+    )
+
+
+def execute_roll_forward_payload(
+    payload: Mapping[str, Any],
+    *,
+    override_stage: str | int | None = None,
+) -> dict[str, Any]:
+    """Execute a validated roll-forward or archived-module-reopen payload atomically."""
+    kind = str(payload.get("kind") or "roll_forward")
+    module = str(payload["module"])
+    parent_id = str(payload["parent_id"])
+    raw_stage: str | int | None = (
+        override_stage
+        if override_stage is not None
+        and (not isinstance(override_stage, str) or override_stage.strip())
+        else payload.get("target_stage", 4)
+    )
+    effective_stage = parse_roll_forward_stage(raw_stage)
+
+    edited_path: Path | None = None
+    raw_edited = payload.get("edited_docx_path")
+    if isinstance(raw_edited, str) and raw_edited.strip():
+        edited_path = Path(raw_edited)
+        refuse_absolute_symlink_chain(edited_path)
+        if edited_path.suffix.lower() != ".docx":
+            raise ValueError("Edited draft must be a Word (.docx) file.")
+        raw_bytes = read_docx_bytes_bounded(edited_path)
+        expected_sha = payload.get("edited_docx_sha256")
+        if isinstance(expected_sha, str) and expected_sha.strip():
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if actual_sha != expected_sha.strip():
+                raise ValueError(
+                    "Your edited Word file changed after this preview was created. "
+                    "Upload the file again to start the new version."
+                )
+
+    reopened_module = False
+    saved_archived_bytes: bytes | None = None
+    marker_path = archived_path(module)
+    if kind == "reopen_module_roll_forward" and is_archived(module):
+        if marker_path.is_symlink() or has_symlink_ancestor(marker_path):
+            raise OSError("Archive marker cannot be a symlink.")
+        saved_archived_bytes = marker_path.read_bytes()
+        unarch = unarchive_module_direct(module)
+        if unarch.get("ok") is not True:
+            err_msg = next(
+                (
+                    val.strip()
+                    for key in ("reason", "message", "summary", "next")
+                    if isinstance((val := unarch.get(key)), str) and val.strip()
+                ),
+                f"Could not reopen archived module {module}.",
+            )
+            raise ValueError(err_msg)
+        reopened_module = True
+
+    try:
+        rolled = roll_forward_sequence(
+            parent_id,
+            target_stage=effective_stage,
+            edited_docx_path=edited_path,
+        )
+    except BaseException:
+        if reopened_module and saved_archived_bytes is not None:
+            marker_path.parent.mkdir(parents=True, exist_ok=True)
+            replace_bytes(marker_path, saved_archived_bytes)
+        raise
+
+    return {
+        "roll_forward": rolled,
+        "reopened_module": reopened_module,
+        "essay_id": rolled["essay_id"],
+        "phase": rolled["phase"],
+    }

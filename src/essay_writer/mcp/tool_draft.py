@@ -1,24 +1,20 @@
-"""Handler, writing-sheet helpers, and confirmed-payload executor for ``essay_draft``."""
+"""Handler and writing-sheet helpers for the ``essay_draft`` MCP tool."""
 
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from mcp import types
 
-from essay_writer.diagnostics.pack_backup import restore_sequence_backup
 from essay_writer.domain.consistency import check_citation_safe_trim
-from essay_writer.domain.ir import MAX_CHARTS_PER_DOC, StudentSeedNote, VisualBlock
+from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed, recommended_writing_sheet_points
-from essay_writer.engine.compiler import CompileError, verify_ready_for_compile
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
-    WorkflowGateError,
     apply_micro_writing_sheet,
     commit_section,
     compute_phase,
@@ -26,42 +22,29 @@ from essay_writer.engine.fsm import (
     require_drafting_stops,
     skip_micro_writing_sheet,
 )
-from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.mcp.common import (
     coerce_bool,
-    execute_roll_forward_payload,
-    format_roll_forward_summary,
     legacy_readonly_refusal,
-    legacy_summary,
     make_result,
     optional_str,
+    parse_visuals,
     require_str,
-    roll_forward_stage_refusal,
-    run_two_step_action,
     store_for,
     version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import (
     build_confirmation_prompt,
-    delete_roll_forward_action,
-    load_roll_forward_action,
-    resolve_pending_action,
-    resolve_roll_forward_action,
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.mcp.transactions import resolve_staged_tx
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.writing_sheet import (
     create_writing_sheet_docx,
     extract_student_seed_notes,
     read_writing_sheet_docx,
-)
-from essay_writer.workspace.paths import essay_id_error, sequence_numbers
-from essay_writer.workspace.vnext_projects import normalize_version_target
-from essay_writer.workspace.vnext_projects import (
-    vnext_project_delete as essay_project_delete,
 )
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
@@ -209,247 +192,6 @@ def _parse_seed_notes_from_args(
     return ()
 
 
-def _coerce_visual_row_cell(cell: Any, *, row_idx: int, col_idx: int) -> Any:
-    if isinstance(cell, bool):
-        raise TypeError(f"rows[{row_idx}][{col_idx}] must be str or number, got bool")
-    if isinstance(cell, int):
-        return str(cell)
-    if isinstance(cell, float):
-        if not math.isfinite(cell):
-            raise ValueError(f"rows[{row_idx}][{col_idx}] must be finite")
-        return str(cell)
-    return cell
-
-
-def _parse_visuals(raw: Any) -> tuple[VisualBlock, ...]:
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return ()
-    if len(raw) > MAX_CHARTS_PER_DOC:
-        raise ValueError(
-            f"Too many visuals ({len(raw)}); maximum allowed per section is {MAX_CHARTS_PER_DOC}."
-        )
-    parsed: list[VisualBlock] = []
-    for idx, item in enumerate(raw, start=1):
-        if not isinstance(item, Mapping):
-            continue
-        normalized: dict[str, Any] = dict(item)
-        raw_vid = normalized.get("visual_id")
-        if raw_vid is None or (isinstance(raw_vid, str) and not raw_vid.strip()):
-            normalized["visual_id"] = f"vis-{idx}"
-        if normalized.get("label_citations") is None and isinstance(normalized.get("label"), str):
-            normalized["label_citations"] = [
-                anchor.to_dict() for anchor in extract_citation_anchors(normalized["label"])
-            ]
-        raw_rows = normalized.get("rows")
-        if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes)):
-            coerced_rows: list[Any] = []
-            for r_idx, row in enumerate(raw_rows):
-                if isinstance(row, Sequence) and not isinstance(row, (str, bytes)):
-                    coerced_rows.append(
-                        [
-                            _coerce_visual_row_cell(cell, row_idx=r_idx, col_idx=c_idx)
-                            for c_idx, cell in enumerate(row)
-                        ]
-                    )
-                else:
-                    coerced_rows.append(row)
-            normalized["rows"] = coerced_rows
-        parsed.append(VisualBlock.from_dict(normalized))
-    return tuple(parsed)
-
-
-def execute_confirmed_payload(
-    store: SequenceStore,
-    payload: Mapping[str, Any],
-    *,
-    tx_id: str | None = None,
-    essay_project_delete_fn: Callable[..., Mapping[str, Any]] = essay_project_delete,
-) -> dict[str, Any]:
-    """Execute a confirmed ``pending_tx`` payload stored in ``sequence.db``."""
-    kind = str(payload.get("kind") or "commit_section")
-    if kind == "commit_section":
-        wc_ack = payload.get("word_count_acknowledged")
-        res = commit_section(
-            store,
-            str(payload["section_id"]),
-            str(payload["heading"]),
-            str(payload["body_markdown"]),
-            actor=payload.get("actor", "assistant"),  # type: ignore[arg-type]
-            visuals=_parse_visuals(payload.get("visuals")),
-            heading_locked=bool(payload.get("heading_locked", False)),
-            title=payload.get("title") if isinstance(payload.get("title"), str) else None,
-            summary=str(payload.get("summary") or ""),
-            word_count_acknowledged=wc_ack if isinstance(wc_ack, bool) else None,
-        )
-        return res.to_dict()
-    if kind == "approve_plan":
-        raw_plan_sha = payload.get("plan_sha256")
-        expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
-        current_plan_sha = store.current_plan_sha256()
-        if (
-            not expected_plan_sha
-            or current_plan_sha is None
-            or current_plan_sha != expected_plan_sha
-        ):
-            if tx_id:
-                store.discard_pending_tx(tx_id)
-            raise WorkflowGateError(
-                "plan-approval-required",
-                "Your assignment summary or argument plan changed after this approval preview was created. Review the updated plan and approve again.",
-                next_step="Review the updated plan and request approval again.",
-            )
-        plan_sha = store.approve_plan(actor="student")
-        contract = store.load_contract()
-        points = (
-            recommended_writing_sheet_points(contract.word_band.target_words)
-            if contract is not None
-            else None
-        )
-        approved_out: dict[str, Any] = {
-            "plan_approved": True,
-            "plan_approved_sha256": plan_sha,
-            "phase": compute_phase(store).value,
-        }
-        if points is not None:
-            approved_out["recommended_sheet_points"] = points
-        return approved_out
-    if kind == "writing_sheet_skip":
-        reason = str(payload.get("reason") or "").strip()
-        status = skip_micro_writing_sheet(store, actor="student", reason=reason)
-        return {
-            "writing_sheet_status": status,
-            "phase": compute_phase(store).value if store.exists() else "MICRO_SHEET_AND_DRAFTING",
-        }
-    if kind == "approve_draft":
-        raw_target = payload.get("ir_sha256")
-        expected_ir_sha = raw_target.strip() if isinstance(raw_target, str) else ""
-        raw_contract_sha = payload.get("contract_sha256")
-        expected_contract_sha = (
-            raw_contract_sha.strip() if isinstance(raw_contract_sha, str) else None
-        )
-        raw_evidence_sha = payload.get("evidence_sha256")
-        expected_evidence_sha = (
-            raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
-        )
-        try:
-            readiness = verify_ready_for_compile(
-                store,
-                require_student_approval=False,
-                expected_ir_sha256=expected_ir_sha,
-                expected_contract_sha256=expected_contract_sha,
-                expected_evidence_sha256=expected_evidence_sha,
-                word_count_acknowledged=None,
-            )
-        except CompileError as exc:
-            if tx_id and exc.code in {
-                "missing-manuscript",
-                "unreviewed-manuscript",
-                "plan-approval-required",
-                "gate-blockers",
-            }:
-                store.discard_pending_tx(tx_id)
-            raise
-        approved_sha = store.approve_draft_for_compile(
-            readiness.manuscript.ir_sha256, actor="student"
-        )
-        return {
-            "ready": True,
-            "student_approved": True,
-            "draft_approved_for_compile": True,
-            "ir_sha256": approved_sha,
-            "phase": compute_phase(
-                store,
-                word_count_acknowledged=readiness.word_count_acknowledged,
-                evaluation=readiness.evaluation,
-            ).value,
-        }
-    if kind == "delete_project":
-        module = str(payload["module"])
-        where = payload.get("where") if isinstance(payload.get("where"), str) else None
-        local_paths = payload.get("localPaths")
-        local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
-        version = payload.get("version") if isinstance(payload.get("version"), str) else None
-        norm_ver: str | None = None
-        if version is not None and version.strip():
-            norm_ver = normalize_version_target(module, version)
-            if norm_ver is None:
-                if tx_id and not store.is_version_archived():
-                    store.discard_pending_tx(tx_id)
-                raise ValueError(
-                    f"{version.strip()} is not a valid version for {module}. "
-                    f"Give a version such as 1 or {module}-1."
-                )
-        archived_target: str | None = None
-        if norm_ver:
-            try:
-                ro_target = SequenceStore.open_readonly(norm_ver)
-                if ro_target.exists() and ro_target.is_version_archived():
-                    archived_target = norm_ver
-            except (ValueError, OSError):
-                archived_target = None
-        elif essay_id_error(module) is None:
-            for num in sequence_numbers(module):
-                cand_id = f"{module}-{num}"
-                try:
-                    ro_cand = SequenceStore.open_readonly(cand_id)
-                    if ro_cand.exists() and ro_cand.is_version_archived():
-                        archived_target = cand_id
-                        break
-                except (ValueError, OSError):
-                    continue
-        if archived_target is not None:
-            if tx_id and not store.is_version_archived():
-                store.discard_pending_tx(tx_id)
-            raise WorkflowGateError(
-                "version-archived-readonly",
-                (
-                    f"Version {archived_target} is finished and archived so your approved Word "
-                    "file stays protected. Start a new version to make changes."
-                ),
-                next_step="Upload your edited Word file or start a new version to make changes.",
-            )
-        del_res = run_two_step_action(
-            lambda step, fp: essay_project_delete_fn(
-                module=module,
-                step=step,
-                where=where,
-                localPaths=local_paths_arg,
-                version=norm_ver,
-                previewFingerprint=fp,
-            ),
-            requested_step="save",
-            auto_save=True,
-        )
-        if del_res.get("ok") is not True:
-            raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
-        return {"result": del_res}
-    if kind == "restore_backup":
-        if store.is_version_archived():
-            raise WorkflowGateError(
-                "version-archived-readonly",
-                (
-                    f"Version {store.essay_id} is finished and archived so your approved Word "
-                    "file stays protected. Start a new version to make changes."
-                ),
-                next_step="Upload your edited Word file or start a new version to make changes.",
-            )
-        snapshot_id = str(payload["snapshot"])
-        expected_sha = (
-            str(payload["sequence_db_sha256"])
-            if isinstance(payload.get("sequence_db_sha256"), str)
-            and payload["sequence_db_sha256"].strip()
-            else None
-        )
-        restore_res = restore_sequence_backup(
-            store.essay_id,
-            snapshot_id,
-            db_path=None,
-            expected_sha256=expected_sha,
-        )
-        return {"result": restore_res}
-    raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
-
-
 def _default_writing_sheet_sections(store: SequenceStore) -> list[dict[str, Any]]:
     """Derive sensible section headings from saved contract/claim graph when omitted."""
     contract = store.load_contract() if store.exists() else None
@@ -473,7 +215,6 @@ class _DraftContext:
     args: Mapping[str, Any]
     store: SequenceStore
     client_capabilities: Mapping[str, Any] | None
-    essay_project_delete_fn: Callable[..., Mapping[str, Any]]
 
 
 _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
@@ -490,98 +231,6 @@ _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 
 _READONLY_ACTIONS: Final[frozenset[str]] = frozenset({"gates", "trim_check"})
-
-
-def _try_resolve_roll_forward_tx(
-    action: str,
-    seq_id: str,
-    args: Mapping[str, Any],
-) -> types.CallToolResult | None:
-    archived_db_refused = version_archived_refusal(
-        "essay_draft",
-        action,
-        seq_id,
-        args,
-        check_essay_id=False,
-    )
-    if archived_db_refused is not None:
-        return archived_db_refused
-    tx_id_cand = optional_str(args, "tx_id")
-    is_db_pending = False
-    if tx_id_cand is not None:
-        ro_check = store_for(seq_id, args, read_only=True)
-        if (
-            ro_check.exists()
-            and not ro_check.is_version_archived()
-            and ro_check.load_pending_tx(tx_id_cand) is not None
-        ):
-            is_db_pending = True
-    rf_pending = (
-        load_roll_forward_action(tx_id_cand)
-        if tx_id_cand is not None and not is_db_pending
-        else None
-    )
-    if rf_pending is None or str(rf_pending.payload.get("parent_id") or "") != seq_id:
-        return None
-    decision_rf = "confirm" if action == "confirm_action" else "discard"
-    override_raw: str | int | None = None
-    if decision_rf == "confirm":
-        raw_ovr = (
-            args.get("start_stage")
-            if args.get("start_stage") is not None
-            else args.get("other_stage")
-        )
-        if raw_ovr is not None and (not isinstance(raw_ovr, str) or raw_ovr.strip()):
-            try:
-                override_raw = parse_roll_forward_stage(raw_ovr)
-            except RollForwardStageError as exc:
-                delete_roll_forward_action(tx_id_cand or "")
-                return roll_forward_stage_refusal("essay_draft", action, seq_id, exc)
-    ro_parent = SequenceStore.open_readonly(seq_id)
-    parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
-    current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
-    rf_resolution = resolve_roll_forward_action(
-        tx_id_cand or "",
-        expected_parent_id=seq_id,
-        current_ir_sha256=current_ir,
-        decision=decision_rf,  # type: ignore[arg-type]
-        on_confirm=lambda payload: execute_roll_forward_payload(
-            payload,
-            override_stage=override_raw,
-        ),
-    )
-    ok = rf_resolution.status in {"confirmed", "discarded"}
-    res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
-    rolled = res_payload.get("roll_forward")
-    reopened = bool(res_payload.get("reopened_module", False))
-    out_phase: str | None
-    if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
-        out_essay_id = str(rolled["essay_id"])
-        out_phase = str(rolled["phase"])
-        out_summary = format_roll_forward_summary(rolled, reopened_module=reopened)
-        out_data: dict[str, Any] = {
-            "resolution": rf_resolution.to_dict(),
-            "roll_forward": dict(rolled),
-            "reopened_module": reopened,
-        }
-    else:
-        out_essay_id = seq_id
-        out_phase = compute_phase(ro_parent).value if ro_parent.exists() else None
-        out_summary = rf_resolution.message
-        out_data = {
-            "resolution": rf_resolution.to_dict(),
-            "cancelled": rf_resolution.status == "discarded",
-        }
-    return make_result(
-        tool="essay_draft",
-        action=action,
-        ok=ok,
-        error_code=None if ok else f"tx-{rf_resolution.status}",
-        summary=out_summary,
-        essay_id=out_essay_id,
-        phase=out_phase,
-        data=out_data,
-    )
 
 
 def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
@@ -771,7 +420,7 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
     body_markdown = require_str(ctx.args, "body_markdown", "the section draft text")
     actor = optional_str(ctx.args, "actor") or "assistant"
     heading_locked = coerce_bool(ctx.args.get("heading_locked"), default=False)
-    visuals = _parse_visuals(ctx.args.get("visuals"))
+    visuals = parse_visuals(ctx.args.get("visuals"))
     title = optional_str(ctx.args, "title")
     diff_summary = optional_str(ctx.args, "summary") or f"Update section '{heading}'"
     wc_ack = ctx.args.get("word_count_acknowledged")
@@ -860,43 +509,6 @@ def _action_commit_section(ctx: _DraftContext) -> types.CallToolResult:
             "polish_highlights": commit_dict["polish_highlights"],
             "unanchored_citation_notes": commit_dict["unanchored_citation_notes"],
         },
-    )
-
-
-def _action_resolve_pending_tx(ctx: _DraftContext) -> types.CallToolResult:
-    tx_id = require_str(ctx.args, "tx_id", "a saved preview ID")
-    decision = "confirm" if ctx.action == "confirm_action" else "discard"
-    resolution = resolve_pending_action(
-        ctx.store,
-        tx_id,
-        decision=decision,  # type: ignore[arg-type]
-        on_confirm=lambda payload: execute_confirmed_payload(
-            ctx.store,
-            payload,
-            tx_id=tx_id,
-            essay_project_delete_fn=ctx.essay_project_delete_fn,
-        ),
-    )
-    ok = resolution.status in {"confirmed", "discarded"}
-    resolved_phase: str | None = None
-    if (
-        resolution.status == "confirmed"
-        and isinstance(resolution.result, Mapping)
-        and isinstance(resolution.result.get("phase"), str)
-        and resolution.result["phase"]
-    ):
-        resolved_phase = resolution.result["phase"]
-    elif ctx.store.db_path.parent.exists() and ctx.store.exists():
-        resolved_phase = compute_phase(ctx.store).value
-    return make_result(
-        tool="essay_draft",
-        action=ctx.action,
-        ok=ok,
-        error_code=None if ok else f"tx-{resolution.status}",
-        summary=resolution.message,
-        essay_id=ctx.seq_id,
-        phase=resolved_phase,
-        data={"resolution": resolution.to_dict()},
     )
 
 
@@ -1022,8 +634,6 @@ _ACTION_HANDLERS: Final[dict[str, Callable[[_DraftContext], types.CallToolResult
     "writing_sheet_import": _action_writing_sheet_import,
     "next_section": _action_next_section,
     "commit_section": _action_commit_section,
-    "confirm_action": _action_resolve_pending_tx,
-    "discard_action": _action_resolve_pending_tx,
     "acknowledge_word_count": _action_acknowledge_word_count,
     "gates": _action_gates,
     "trim_check": _action_trim_check,
@@ -1034,7 +644,7 @@ def handle_draft(
     args: Mapping[str, Any],
     *,
     client_capabilities: Mapping[str, Any] | None = None,
-    essay_project_delete_fn: Callable[..., Mapping[str, Any]] = essay_project_delete,
+    essay_project_delete_fn: Callable[..., Mapping[str, Any]] | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_draft`` actions."""
     action = require_str(args, "action")
@@ -1043,9 +653,27 @@ def handle_draft(
     if refused is not None:
         return refused
     if action in {"confirm_action", "discard_action"}:
-        rf_result = _try_resolve_roll_forward_tx(action, seq_id, args)
-        if rf_result is not None:
-            return rf_result
+        tx_id_opt = optional_str(args, "tx_id")
+        if tx_id_opt is None:
+            archived_refused = version_archived_refusal("essay_draft", action, seq_id, args)
+            if archived_refused is not None:
+                return archived_refused
+            tx_id = require_str(args, "tx_id", "a saved preview ID")
+        else:
+            tx_id = tx_id_opt
+        decision: Literal["confirm", "discard"] = (
+            "confirm" if action == "confirm_action" else "discard"
+        )
+        return resolve_staged_tx(
+            tool="essay_draft",
+            action=action,
+            essay_id=seq_id,
+            tx_id=tx_id,
+            decision=decision,
+            args=args,
+            tx_kind="auto",
+            essay_project_delete_fn=essay_project_delete_fn,
+        )
     if action in _ARCHIVED_GUARDED_ACTIONS:
         archived_refused = version_archived_refusal("essay_draft", action, seq_id, args)
         if archived_refused is not None:
@@ -1072,6 +700,5 @@ def handle_draft(
         args=args,
         store=store,
         client_capabilities=client_capabilities,
-        essay_project_delete_fn=essay_project_delete_fn,
     )
     return handler(ctx)
