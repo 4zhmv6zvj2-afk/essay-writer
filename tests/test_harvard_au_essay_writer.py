@@ -1377,6 +1377,22 @@ class TestEssayWriterAuditRegressions:
         # Negative prose guard: ordinary sentence mentioning motion picture is not a reference line
         assert is_reference_line("In 1979, motion picture technology changed rapidly.") is False
 
+        # Linear-time ReDoS regression guard on space-padded reference tail
+        import time
+
+        t0 = time.perf_counter()
+        assert is_reference_line("Smith, A. (2020) Title," + " " * 20_000 + "X") is False
+        elapsed_20k = time.perf_counter() - t0
+        assert elapsed_20k < 0.1, f"is_reference_line took {elapsed_20k:.3f}s on 20k spaces"
+
+        t_8k_start = time.perf_counter()
+        assert is_reference_line("Smith, A. (2020) Title," + " " * 8_000 + "X") is False
+        elapsed_8k = time.perf_counter() - t_8k_start
+        t_16k_start = time.perf_counter()
+        assert is_reference_line("Smith, A. (2020) Title," + " " * 16_000 + "X") is False
+        elapsed_16k = time.perf_counter() - t_16k_start
+        assert elapsed_16k < 0.1 and elapsed_16k <= max(elapsed_8k * 4.0, 0.02)
+
     def test_brief_detection_uq_negation_cover_cues_and_lse_negative_guard(self) -> None:
         # UQ + prose guard override in rubric context
         uq_brief = (

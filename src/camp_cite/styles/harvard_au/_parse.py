@@ -146,9 +146,9 @@ _DAY_RANGE_MONTH_UK_RE: Final[re.Pattern[str]] = re.compile(
 _CROSS_MONTH_RANGE_UK_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{1,2})\s++([A-Za-z]{3,10})\.?\s*+[-\u2013\u2014]\s*+(\d{1,2})\s++([A-Za-z]{3,10})\.?$",
 )
-_TRAILING_BRACKET_GENRE_RE: Final[re.Pattern[str]] = re.compile(r"\s++\[([^\[\]]{2,60})\]$")
+_TRAILING_BRACKET_GENRE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]]{2,60})\]$")
 _PAREN_VERSION_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s++\(version\s++([A-Za-z0-9._-]{1,40})\)$",
+    r"\(version\s++([A-Za-z0-9._-]{1,40})\)$",
     re.IGNORECASE,
 )
 _SOFTWARE_GENRE_RE: Final[re.Pattern[str]] = re.compile(
@@ -720,17 +720,25 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
         else:
             title = segs[0].strip()
             rest_segs = segs[1:]
-            br_m = _TRAILING_BRACKET_GENRE_RE.search(title)
-            if br_m is not None:
-                br_genre = br_m.group(1).strip()
-                title = title[: br_m.start()].strip()
-                genre = br_genre
-                if _SOFTWARE_GENRE_RE.search(br_genre) is not None:
-                    source_type = SourceType.SOFTWARE
-                pv_m = _PAREN_VERSION_TAIL_RE.search(title)
-                if pv_m is not None:
-                    version = pv_m.group(1).strip()
-                    title = title[: pv_m.start()].strip()
+            if title.endswith("]"):
+                br_off = max(0, len(title) - 64)
+                br_m = _TRAILING_BRACKET_GENRE_RE.search(title, br_off)
+                if br_m is not None and br_m.start() > 0 and title[br_m.start() - 1].isspace():
+                    br_genre = br_m.group(1).strip()
+                    title = title[: br_m.start()].rstrip()
+                    genre = br_genre
+                    if _SOFTWARE_GENRE_RE.search(br_genre) is not None:
+                        source_type = SourceType.SOFTWARE
+                    if title.endswith(")"):
+                        pv_off = max(0, len(title) - 56)
+                        pv_m = _PAREN_VERSION_TAIL_RE.search(title, pv_off)
+                        if (
+                            pv_m is not None
+                            and pv_m.start() > 0
+                            and title[pv_m.start() - 1].isspace()
+                        ):
+                            version = pv_m.group(1).strip()
+                            title = title[: pv_m.start()].rstrip()
 
         tail_plain = []
         for seg in rest_segs:

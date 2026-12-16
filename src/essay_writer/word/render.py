@@ -86,7 +86,7 @@ _NARRATIVE_YEAR_TOKEN = re.compile(
 _INVERTED_LEAD_INITIALS_RE = re.compile(
     r"^([^,&]+),\s*([A-Z](?:[.\s\-]*[A-Z]\.?){0,4})(?=\s*(?:&|and|et\s+al\.?|$))"
 )
-_LEADING_DOTTED_INITIALS_RE = re.compile(r"^((?:[A-Z]\.(?:-[A-Z]\.)?\s+)+)(.+)$")
+_LEADING_DOTTED_INITIALS_RE = re.compile(r"^((?:[A-Z]\.(?:-[A-Z]\.)?\s++)+)(.+)$")
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
 _BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
 _MD_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")

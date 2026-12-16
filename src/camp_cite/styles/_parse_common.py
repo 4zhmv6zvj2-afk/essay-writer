@@ -981,7 +981,9 @@ def parse_reference_author_slot(
         for piece in pieces:
             sub, _ed, _et, _w = parse_reference_author_slot(piece)
             all_contribs.extend(replace(c, role=role) for c in sub)
-        return (tuple(all_contribs), is_editors, True, tuple(warnings))
+            if len(all_contribs) >= MAX_CONTRIBUTOR_COUNT:
+                break
+        return (tuple(all_contribs[:MAX_CONTRIBUTOR_COUNT]), is_editors, True, tuple(warnings))
 
     # Organisation check: no comma OR recognised organisation
     if "," not in raw:
@@ -1022,6 +1024,8 @@ def parse_reference_author_slot(
     groups = _split_inverted_author_list(raw)
     contributors: list[Contributor] = []
     for fam, given, dropping_particle, suffix in groups:
+        if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
+            break
         if fam:
             contributors.append(
                 Contributor(
@@ -1032,7 +1036,7 @@ def parse_reference_author_slot(
                     role=role,
                 )
             )
-    return (tuple(contributors), is_editors, has_et_al, tuple(warnings))
+    return (tuple(contributors[:MAX_CONTRIBUTOR_COUNT]), is_editors, has_et_al, tuple(warnings))
 
 
 def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str, str]]:

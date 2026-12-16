@@ -1629,7 +1629,7 @@ def test_engine_audit_fixes_and_negative_context_guards(tmp_path: Path) -> None:
     assert "(A. K. Smith, 2020)" in conv_init.converted_text
     assert "(J. R. Smith, 2020)" in conv_init.converted_text
 
-    # 3. Three PR-1 negative-context guards in docx check()
+    # 3. Negative-context guards in docx check()
     neg_doc = Document()
     neg_doc.add_paragraph("See (Lee 2024), (Smith, 2020), and (Taylor 2023).")
     neg_doc.add_heading("References", level=1)
@@ -1655,13 +1655,15 @@ def test_engine_audit_fixes_and_negative_context_guards(tmp_path: Path) -> None:
     assert conv_vol.verdict != "refused", (conv_vol.summary, conv_vol.issues)
     assert conv_vol.source_style_id == "harvard_ctr"
 
-    # 5. PRC case with docket year (2013) + trailing (Supreme People's Court 2014) -> no orphan
+    # 5. PRC case with docket year (2013) + trailing (Supreme People's Court 2014) -> ready
     prc_draft = TextDraftInput(
-        body="Competition doctrine evolved (Qihoo 360 v Tencent 2014).",
-        references="Qihoo 360 v Tencent (2013) Min San Zhong Zi No. 4 (Supreme People's Court 2014).",
+        body="Competition doctrine evolved (Beijing Qihu v Tencent 2014).",
+        references=(
+            "Beijing Qihu v Tencent (2013) Min San Zhong Zi No. 4 (Supreme People's Court 2014)."
+        ),
     )
     prc_chk = check(prc_draft, style_id="harvard_au")
-    assert not any(i.code == "orphan-citation" for i in prc_chk.issues)
+    assert prc_chk.verdict == "ready", [(i.code, i.message) for i in prc_chk.issues]
 
     # 6. Sort order: n.d. before in press matches HarvardAuPlugin
     sort_draft = TextDraftInput(
@@ -1843,3 +1845,27 @@ def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
         ),
     )
     assert rep.verdict == "ready", rep.issues
+
+
+def test_parse_common_contributor_cap_and_unsw_tail_regex_linear_time() -> None:
+    from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
+    from camp_cite.styles._parse_common import parse_reference_author_slot
+    from camp_cite.styles.harvard_au._parse import (
+        _PAREN_VERSION_TAIL_RE,
+        _TRAILING_BRACKET_GENRE_RE,
+    )
+
+    huge_slot = ", ".join(f"Author{i}, A" for i in range(MAX_CONTRIBUTOR_COUNT + 60))
+    contribs, _ed, _et, _w = parse_reference_author_slot(huge_slot)
+    assert len(contribs) == MAX_CONTRIBUTOR_COUNT
+
+    # Raw space runs against trailing bracket/version regexes stay strictly O(1)/O(N)
+    timings: list[float] = []
+    for n in (4_000, 8_000, 16_000):
+        payload = "Title" + " " * n + "X"
+        t0 = time.perf_counter()
+        assert _TRAILING_BRACKET_GENRE_RE.search(payload) is None
+        assert _PAREN_VERSION_TAIL_RE.search(payload) is None
+        parse_references(f"OpenAI. 2025, {payload}, Press, Sydney.")
+        timings.append(time.perf_counter() - t0)
+    assert max(timings) < 0.2, timings

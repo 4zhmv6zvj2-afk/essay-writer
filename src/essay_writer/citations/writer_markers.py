@@ -215,7 +215,9 @@ _REF_TAIL_STRONG_MARKERS = (
         r"podcast(?:\s+radio\s+program(?:me)?)?|audio\s+podcast|webinar),",
         re.IGNORECASE,
     ),
-    re.compile(r",\s*[A-Za-z0-9/ .-]{1,40}\s+(?-i:post|tweet|status\s+update|reel),"),
+    re.compile(
+        r",\s*+[A-Za-z0-9/.-][A-Za-z0-9/ .-]{0,39}\s++(?-i:post|tweet|status\s++update|reel),"
+    ),
     re.compile(r"(?:[.,]\s+)in\s+[^\n]{2,80}\(\s*eds?\.?\s*\)", re.IGNORECASE),
 )
 
