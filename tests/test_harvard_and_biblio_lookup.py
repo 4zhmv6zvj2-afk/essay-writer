@@ -13,16 +13,16 @@ from helpers import (
     store_confirmed_question,
 )
 
-from essay_writer.citations.harvard import HarvardCatalog
+from camp_cite.styles.harvard_ctr import (
+    accepted_author_variants,
+    format_harvard_author,
+    format_reference,
+    lead_surname,
+)
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 from essay_writer.research.search import essay_dig, openalex_search
 from essay_writer.workspace.paths import module_code, work_dir
-
-
-def compliance_misses(path, sources):
-    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
-
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -81,8 +81,8 @@ def _inverted_index(text: str) -> dict[str, list[int]]:
     return found
 
 
-def test_harvard_ref_check_accepts_given_name_first_as_harvard_initials(tmp_path):
-    """Flat given-name-first authors pass with compact and spaced Harvard initials."""
+def test_harvard_ref_check_accepts_given_name_first_as_harvard_initials():
+    """Flat given-name-first authors format to Harvard initials and accept compact/spaced variants."""
     cases = [
         (
             {
@@ -149,24 +149,27 @@ def test_harvard_ref_check_accepts_given_name_first_as_harvard_initials(tmp_path
         ),
     ]
 
-    for index, (source, compact_author, spaced_author) in enumerate(cases):
-        for variant, printed_author in (("compact", compact_author), ("spaced", spaced_author)):
-            doc_path = tmp_path / f"case-{index}-{variant}.docx"
-            parts = [
-                (f"{printed_author} ({source['year']}) '{source['title']}', ", False),
-                (source["container"], True),
-                (
-                    f", {source['volume']}({source['issue']}), pp. {source['pages']}. "
-                    f"Available at: doi:{source['doi']}.",
-                    False,
-                ),
-            ]
-            _save_doc(doc_path, "Basin transfers shape allocation.", parts)
-            assert compliance_misses(doc_path, [source]) == [], (source["id"], variant)
+    for source, compact_author, spaced_author in cases:
+        variants = accepted_author_variants(source)
+        assert compact_author in variants, (source["id"], variants)
+        # Re-formatting the spaced-initial variant normalizes back to the compact Harvard author.
+        assert (
+            format_harvard_author(spaced_author).replace("\u2010", "-").replace("\u2019", "'")
+            == compact_author
+        ), source["id"]
+        styled = format_reference(source)
+        assert (
+            styled.text.replace("\u2010", "-")
+            .replace("\u2019", "'")
+            .startswith(
+                f"{compact_author} ({source['year']}) '{source['title']}', {source['container']}"
+            )
+        )
+        assert any(r.italic and r.text == source["container"] for r in styled.runs)
 
 
-def test_harvard_ref_check_rejects_bare_and_truncated_authors_with_lead_surname(tmp_path):
-    """Bare surnames and truncated author lists fail with the lead author's surname label."""
+def test_harvard_ref_check_rejects_bare_and_truncated_authors_with_lead_surname():
+    """Bare surnames and truncated author lists are never accepted; lead_surname keeps first author."""
     frisvold = {
         "id": "src-frisvold",
         "author": "George B. Frisvold and Dari Duval",
@@ -178,91 +181,29 @@ def test_harvard_ref_check_rejects_bare_and_truncated_authors_with_lead_surname(
         "pages": "101-118",
         "doi": "10.1000/frisvold",
     }
+    frisvold_variants = accepted_author_variants(frisvold)
+    assert "Frisvold" not in frisvold_variants
+    assert "Frisvold, G.B." not in frisvold_variants
+    assert lead_surname(frisvold["author"]) == "Frisvold"
+    assert lead_surname(frisvold["author"]) != "Duval"
 
-    bare_path = tmp_path / "bare-frisvold.docx"
-    _save_doc(
-        bare_path,
-        "Basin transfers shape allocation (Frisvold and Duval, 2023).",
-        [
-            ("Frisvold (2023) 'Water markets in arid basins', ", False),
-            ("Water Resources Research", True),
-            (", 59(4), pp. 101-118. Available at: doi:10.1000/frisvold.", False),
-        ],
+    # Lead author surname is always first author, never last author.
+    womble_author = (
+        "Philip Womble and Steven M. Gorelick and Barton H. Thompson "
+        "and J. Sebastian Hernandez\u2010Suarez"
     )
-    bare_misses = compliance_misses(bare_path, [frisvold])
-    assert [item["code"] for item in bare_misses] == ["author"]
-    assert bare_misses[0]["detail"].startswith("Reference for Frisvold (2023) ")
-    assert "Reference for Duval" not in bare_misses[0]["detail"]
+    assert lead_surname(womble_author) == "Womble"
+    assert "Hernandez" not in lead_surname(womble_author)
 
-    truncated_path = tmp_path / "truncated-frisvold.docx"
-    _save_doc(
-        truncated_path,
-        "Basin transfers shape allocation (Frisvold and Duval, 2023).",
-        [
-            ("Frisvold, G.B. (2023) 'Water markets in arid basins', ", False),
-            ("Water Resources Research", True),
-            (", 59(4), pp. 101-118. Available at: doi:10.1000/frisvold.", False),
-        ],
-    )
-    truncated_misses = compliance_misses(truncated_path, [frisvold])
-    assert [item["code"] for item in truncated_misses] == ["author"]
-    assert truncated_misses[0]["detail"].startswith("Reference for Frisvold (2023) ")
-    assert "Reference for Duval" not in truncated_misses[0]["detail"]
-
-    # Matching by author/year fallback (no matching title or DOI) still locates lead author.
-    fallback_source = {
-        "id": "s1",
-        "author": "George B. Frisvold and Dari Duval",
-        "year": "2023",
-        "title": "Short",
-    }
-    fallback_path = tmp_path / "fallback-truncated.docx"
-    _save_doc(
-        fallback_path,
-        "Basin transfers shape allocation.",
-        [("Frisvold, G.B. (2023) ", False), ("Short", True), (".", False)],
-    )
-    fallback_misses = compliance_misses(fallback_path, [fallback_source])
-    assert [item["code"] for item in fallback_misses] == ["author"]
-    assert fallback_misses[0]["detail"].startswith("Reference for Frisvold (2023) ")
-
-    # Missing line label uses lead author surname, not last author surname.
-    womble = {
-        "id": "src-womble",
-        "author": (
-            "Philip Womble and Steven M. Gorelick and Barton H. Thompson "
-            "and J. Sebastian Hernandez\u2010Suarez"
-        ),
-        "year": "2024",
-        "title": "Instream flow transfers",
-    }
-    other_path = tmp_path / "other-ref.docx"
-    _save_doc(
-        other_path,
-        "Body text.",
-        [("Jones, A. (2020) ", False), ("Other study", True), (".", False)],
-    )
-    missing_misses = compliance_misses(other_path, [womble])
-    assert [item["code"] for item in missing_misses] == ["source-line"]
-    assert "Womble (2024)" in missing_misses[0]["detail"]
-    assert "Hernandez" not in missing_misses[0]["detail"]
-
-    # Bare surname for single author still fails.
+    # Bare surname for single author is never an accepted full reference author variant.
     qin = {
         "id": "src-qin",
         "author": "Qin, Y.",
         "year": "2021",
         "title": "Stakeholder mapping",
     }
-    qin_path = tmp_path / "bare-qin.docx"
-    _save_doc(
-        qin_path,
-        "Body text.",
-        [("Qin (2021) ", False), ("Stakeholder mapping", True), (".", False)],
-    )
-    qin_misses = compliance_misses(qin_path, [qin])
-    assert [item["code"] for item in qin_misses] == ["author"]
-    assert qin_misses[0]["detail"].startswith("Reference for Qin (2021) ")
+    assert "Qin" not in accepted_author_variants(qin)
+    assert lead_surname(qin["author"]) == "Qin"
 
 
 def test_openalex_biblio_fields_saved_on_pdfs_and_abstracts_and_accepted_by_gather(

@@ -7,11 +7,11 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-import essay_writer.citations.harvard as harvard
+import essay_writer.citations.camp_cite_adapter as camp_cite_adapter
 import essay_writer.citations.textutil as textutil
 import essay_writer.research.papers_to_download as essay_cites
 import essay_writer.research.saved_sources as citation_list
-from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.research.papers_to_download import cited_source_ids
 from essay_writer.research.saved_sources import load_citation_list, stored_reference_lines
 from essay_writer.word.essay_draft import ship_4b
@@ -69,7 +69,7 @@ def _ship_rows(seq: str, rows: list[dict[str, str]]) -> dict[str, dict]:
 def test_reference_line_matchers_do_not_call_prose_citation_reader():
     targets = (
         (citation_list, "stored_reference_lines"),
-        (harvard, "uncovered_markers"),
+        (camp_cite_adapter, "uncovered_citation_markers"),
         (essay_cites, "cited_source_ids"),
     )
     for mod, func_name in targets:
@@ -108,10 +108,14 @@ def test_prose_only_selects_no_line_gap_or_source_id(workspace):
         )
         is None
     )
-    catalog = HarvardCatalog.from_sources(list(by_short.values()))
     stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
-    assert catalog.uncovered_markers([], [prose], stored_references=stored_refs) == []
-    assert catalog.uncovered_markers([patel_ref], [prose]) == []
+    assert (
+        uncovered_citation_markers(
+            list(by_short.values()), [], [prose], stored_references=stored_refs
+        )
+        == []
+    )
+    assert uncovered_citation_markers(list(by_short.values()), [patel_ref], [prose]) == []
     assert (
         cited_source_ids(
             prose,
@@ -162,16 +166,17 @@ def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
     by_short = _ship_rows(seq, [_smith_source()])
     s1_ref = str(by_short["S1"]["reference"])
 
-    catalog = HarvardCatalog.from_sources(list(by_short.values()))
+    saved_list = list(by_short.values())
     stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
     assert (
-        catalog.uncovered_markers(
-            [s1_ref], ["The corridor held [@S1]."], stored_references=stored_refs
+        uncovered_citation_markers(
+            saved_list, [s1_ref], ["The corridor held [@S1]."], stored_references=stored_refs
         )
         == []
     )
 
-    wrong_line_gaps = catalog.uncovered_markers(
+    wrong_line_gaps = uncovered_citation_markers(
+        saved_list,
         ["Jones, A. (2019) 'Other', Practice, 1, pp. 1-2."],
         ["The corridor held [@S1]."],
         stored_references=stored_refs,
@@ -179,7 +184,8 @@ def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
     assert wrong_line_gaps
     assert any("S1" in gap for gap in wrong_line_gaps)
 
-    s9_gaps_with_seq = catalog.uncovered_markers(
+    s9_gaps_with_seq = uncovered_citation_markers(
+        saved_list,
         [s1_ref],
         ["The corridor held [@S9]."],
         stored_references=stored_refs,
@@ -187,7 +193,8 @@ def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
     assert s9_gaps_with_seq
     assert any("S9" in gap for gap in s9_gaps_with_seq)
 
-    s9_gaps_no_seq = HarvardCatalog.from_sources(()).uncovered_markers(
+    s9_gaps_no_seq = uncovered_citation_markers(
+        (),
         [s1_ref],
         ["The corridor held [@S9]."],
     )

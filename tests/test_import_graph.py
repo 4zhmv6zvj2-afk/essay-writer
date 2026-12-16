@@ -354,6 +354,8 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "tools" not in graph.modules
     assert "tool_reply" not in graph.modules
     assert "shells" not in graph.modules
+    assert "citations.harvard" not in graph.modules
+    assert not (PACKAGE / "citations" / "harvard").exists()
 
 
 def test_load_graph_is_a_dag() -> None:
@@ -619,31 +621,24 @@ def test_no_cross_module_private_symbol_imports() -> None:
     """Forbid cross-module private `_symbol` imports across src/essay_writer/ and tools/."""
     allowed_private_modules = frozenset(
         {
-            "essay_writer.citations.harvard._docx",
             "essay_writer._vendor",
         }
     )
     violations: list[tuple[str, str]] = []
     scan_roots = [(PACKAGE, True), (REPO / "tools", False)]
-    for root, is_pkg in scan_roots:
+    for root, _is_pkg in scan_roots:
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(REPO).as_posix()
             if "/_vendor/" in rel or rel.endswith("/_vendor/__init__.py"):
                 continue
-            caller_mod = _module_id(path) if is_pkg else rel
             tree = _parse_module(path)
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
                     mod = node.module or ""
                     if not (mod == PACKAGE_NAME or mod.startswith(PACKAGE_NAME + ".")):
                         continue
-                    is_harvard_internal = caller_mod.startswith(
-                        "citations.harvard"
-                    ) and mod.startswith("essay_writer.citations.harvard.")
-                    is_allowed_mod = (
-                        mod in allowed_private_modules
-                        or mod.startswith("essay_writer._vendor.")
-                        or is_harvard_internal
+                    is_allowed_mod = mod in allowed_private_modules or mod.startswith(
+                        "essay_writer._vendor."
                     )
                     if not is_allowed_mod:
                         parts = mod.split(".")
@@ -652,13 +647,8 @@ def test_no_cross_module_private_symbol_imports() -> None:
                     for alias in node.names:
                         if alias.name.startswith("_") and not _is_dunder(alias.name):
                             target = f"{mod}.{alias.name}"
-                            if (
-                                target not in allowed_private_modules
-                                and not target.startswith("essay_writer._vendor.")
-                                and not (
-                                    caller_mod.startswith("citations.harvard")
-                                    and target.startswith("essay_writer.citations.harvard.")
-                                )
+                            if target not in allowed_private_modules and not target.startswith(
+                                "essay_writer._vendor."
                             ):
                                 violations.append((rel, f"from {mod} import {alias.name}"))
                 elif isinstance(node, ast.Import):
@@ -731,7 +721,7 @@ def test_persisted_store_single_owners() -> None:
 
 
 def test_resolvers_does_not_import_cite_open() -> None:
-    """research.resolvers uses citations.harvard.page_value_kind without pulling cite_open or pypdfium2."""
+    """research.resolvers uses camp_cite.page_value_kind without pulling cite_open or pypdfium2."""
     graph = import_graph()
     all_edges = graph.load_edges | graph.deferred_edges
     assert ("research.resolvers", "citations.cite_open") not in all_edges
@@ -765,7 +755,6 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.brief_io", "citations.cite_open"),
         ("citations.cite_open", "word.docx_primitives"),
-        ("citations.harvard._verify", "citations.harvard._docx"),
         ("diagnostics.build_status", "diagnostics.debug_log"),
         ("install.first_run_install", "diagnostics.vnext_health"),
         ("install.python_bootstrap", "install.first_run"),
@@ -1188,6 +1177,7 @@ _RETIRED_LEGACY_10_STAGE_PATHS: tuple[str, ...] = (
     "workspace/intake.py",
     "brief/outline_primary.py",
     "brief/mark_scheme_fit.py",
+    "citations/harvard",
     "citations/shorter_citations.py",
     "citations/citation_limits.py",
     "diagnostics/health.py",

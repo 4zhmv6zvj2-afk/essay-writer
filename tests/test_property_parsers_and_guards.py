@@ -11,7 +11,8 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from essay_writer.citations.harvard import normalize_author, page_value_kind
+from camp_cite import page_value_kind
+from camp_cite.styles.harvard_ctr import normalize_author
 from essay_writer.citations.writer_markers import parse_markers
 from essay_writer.research import safe_url
 from essay_writer.research.sources import (

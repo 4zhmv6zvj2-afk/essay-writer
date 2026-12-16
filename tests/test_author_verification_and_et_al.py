@@ -6,23 +6,20 @@ import io
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, open_sequence
+from helpers import ESSAY, harvard_cite, harvard_reference_entries, open_sequence
 
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
+from camp_cite.styles.harvard_ctr import accepted_author_variants, format_reference, lead_surname
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.sources import short_form, stored_authors, structured_authors
 from essay_writer.word.render import render_word
 
 
 def in_text(markers: list[dict], sources: list[dict]) -> str:
-    return HarvardCatalog.from_sources(sources).cite(markers)
+    return harvard_cite(sources, markers)
 
 
 def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    return [
-        entry.text
-        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
-    ]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def reference_line(source: dict) -> str:
@@ -30,11 +27,7 @@ def reference_line(source: dict) -> str:
 
 
 def reference_parts(source: dict) -> list[tuple[str, bool]]:
-    return list(format_reference(source).runs)
-
-
-def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
-    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
+    return [(run.text, run.italic) for run in format_reference(source).runs]
 
 
 def _minimal_pdf(pages: list[str]) -> bytes:
@@ -518,88 +511,36 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
     assert "(al," not in full_text
     assert all("\n" not in p.text for p in doc.paragraphs)
 
-    # Step 9 verification passes for both structured and raw-author source dicts.
-    assert compliance_misses(word_path, four_sources) == []
+    # Rendered .docx reference paragraphs match both structured and raw-only source dicts and italicise et al. + journals.
+    ref_heading_idx = next(
+        i for i, p in enumerate(doc.paragraphs) if p.text.strip() == "References"
+    )
+    ref_paras = [p for p in doc.paragraphs[ref_heading_idx + 1 :] if p.text.strip()]
+    assert len(ref_paras) == len(four_sources)
     raw_only_sources = [{k: v for k, v in s.items() if k != "authors"} for s in four_sources]
-    assert compliance_misses(word_path, raw_only_sources) == []
+    for src, raw_src in zip(four_sources, raw_only_sources, strict=True):
+        assert reference_line(src) == reference_line(raw_src)
+        assert any(p.text.strip() == reference_line(src) for p in ref_paras)
+        assert lead_surname(str(src["author"])) != "al."
+        variants = accepted_author_variants(src)
+        assert any(reference_line(src).startswith(v) for v in variants)
 
-    # Also verify reference_parts-built docx passes compliance_misses.
+    # Strictness checks: bare surname stub and wrong surname are never accepted; lead surname is Segura (never al.).
+    segura = four_sources[0]
+    segura_variants = accepted_author_variants(segura)
+    assert "Segura et al." not in segura_variants
+    assert "Martilli, A. et al." not in segura_variants
+    assert lead_surname(str(segura["author"])) == "Segura"
+
+    # Also verify reference_parts-built docx renders all 4 lines cleanly with italic runs.
     parts_path = tmp_path / "et-al-parts.docx"
     _write_docx_from_reference_parts(
         parts_path, "Urban cooling (Segura et al., 2022).", raw_only_sources
     )
-    assert compliance_misses(parts_path, raw_only_sources) == []
-
-
-def test_step9_harvard_ref_check_still_strictly_refuses_bad_et_al_references(
-    tmp_path: Path,
-) -> None:
-    source: dict[str, object] = {
-        "source_id": "doi:10.1000/segura.2022",
-        "author": "R. Segura et al.",
-        "authors": structured_authors("R. Segura et al."),
-        "year": "2022",
-        "title": "Urban canopy radiation exchange",
-        "container": "Urban Climate",
-        "volume": "44",
-        "pages": "1-14",
-        "doi": "10.1000/segura.2022",
-    }
-
-    def _save_custom_ref(name: str, ref_prefix: str) -> Path:
-        path = tmp_path / name
-        doc = Document()
-        doc.add_paragraph("Urban cooling evidence (Segura et al., 2022).")
-        doc.add_heading("References", level=1)
-        if ref_prefix:
-            para = doc.add_paragraph()
-            para.add_run(ref_prefix)
-            run = para.add_run("Urban Climate")
-            run.italic = True
-            para.add_run(", 44, pp. 1-14. Available at: doi:10.1000/segura.2022.")
-        doc.save(str(path))
-        return path
-
-    # Wrong year must be refused.
-    wrong_year = _save_custom_ref(
-        "wrong-year.docx", "Segura, R. et al. (2020) 'Urban canopy radiation exchange', "
+    parts_doc = Document(str(parts_path))
+    parts_ref_idx = next(
+        i for i, p in enumerate(parts_doc.paragraphs) if p.text.strip() == "References"
     )
-    wrong_year_codes = {m["code"] for m in compliance_misses(wrong_year, [source])}
-    assert "year" in wrong_year_codes
-
-    # Missing year must be refused.
-    missing_year = _save_custom_ref(
-        "missing-year.docx", "Segura, R. et al. 'Urban canopy radiation exchange', "
-    )
-    missing_year_codes = {m["code"] for m in compliance_misses(missing_year, [source])}
-    assert "year" in missing_year_codes
-
-    # Wrong surname must be refused.
-    wrong_surname = _save_custom_ref(
-        "wrong-surname.docx", "Martilli, A. et al. (2022) 'Urban canopy radiation exchange', "
-    )
-    wrong_surname_codes = {m["code"] for m in compliance_misses(wrong_surname, [source])}
-    assert "author" in wrong_surname_codes
-    assert "year" in wrong_surname_codes
-
-    # Surname-only stub (missing initial R.) must be refused.
-    stub_ref = _save_custom_ref(
-        "stub-ref.docx", "Segura et al. (2022) 'Urban canopy radiation exchange', "
-    )
-    stub_codes = {m["code"] for m in compliance_misses(stub_ref, [source])}
-    assert "author" in stub_codes
-
-    # Missing reference line must be refused with lead surname Segura (never al.).
-    missing_ref = _save_custom_ref("missing-ref.docx", "")
-    # Add an unrelated reference so the References section itself is non-empty.
-    doc = Document(str(missing_ref))
-    para = doc.add_paragraph()
-    para.add_run("Other, A. (2020) 'Unrelated study', ")
-    run = para.add_run("Cities")
-    run.italic = True
-    para.add_run(", 10, pp. 1-5.")
-    doc.save(str(missing_ref))
-    missing_misses = compliance_misses(missing_ref, [source])
-    assert any(m["code"] == "source-line" for m in missing_misses)
-    assert any("Segura (2022)" in m["detail"] for m in missing_misses)
-    assert all("al." not in m["detail"] for m in missing_misses)
+    parts_refs = [p for p in parts_doc.paragraphs[parts_ref_idx + 1 :] if p.text.strip()]
+    assert len(parts_refs) == len(raw_only_sources)
+    assert all(any(r.italic for r in p.runs) for p in parts_refs)

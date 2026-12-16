@@ -195,9 +195,11 @@ def test_append_citation_preserves_harvard_italics_hanging_indent_dedup_and_batc
         "issue": "1",
         "pages": "5-15",
     }
+    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
+
     essay_draft.write_annotation_docx(
         annotation,
-        [{"parts": essay_draft.format_reference(paper1).runs, "paragraph": None}],
+        [{"parts": list(format_reference_for_style(paper1)[1]), "paragraph": None}],
         empty_note="None.",
     )
 

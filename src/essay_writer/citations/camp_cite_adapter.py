@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from camp_cite import (
@@ -11,19 +12,49 @@ from camp_cite import (
     SecondaryRef,
     SourceCard,
     StylePlugin,
+    TextRun,
     get_style,
     mapping_to_source_card,
+    page_value_kind,
     parse_locator,
     resolve_style_alias,
 )
-from essay_writer.citations.harvard import format_reference as format_harvard_reference
-from essay_writer.citations.writer_markers import MarkerSpan
+from camp_cite.styles.harvard_ctr import (
+    clean_str,
+    clean_text,
+    format_harvard_author,
+    line_covers_cite,
+    normalize_author,
+    sort_name,
+)
+from camp_cite.styles.harvard_ctr import (
+    style_reference_line as _style_harvard_reference_line,
+)
+from essay_writer.citations.writer_markers import MarkerSpan, marker_ids
 from essay_writer.domain.ir import (
     DEFAULT_REFERENCING_STYLE,
     EvidenceRecord,
     ReferencingStyle,
     normalize_referencing_style,
 )
+from essay_writer.research.sources import short_form
+
+__all__ = [
+    "SUPPORTED_ESSAY_STYLE_NAMES",
+    "evidence_record_to_source_card",
+    "format_harvard_author",
+    "format_reference_for_style",
+    "get_essay_style",
+    "marker_span_to_cluster",
+    "normalize_author",
+    "normalize_essay_style",
+    "page_value_kind",
+    "sort_name",
+    "source_mapping_to_card",
+    "style_display_name",
+    "style_saved_reference_line",
+    "uncovered_citation_markers",
+]
 
 SUPPORTED_ESSAY_STYLE_NAMES: Final[dict[ReferencingStyle, str]] = {
     "harvard_ctr": "Harvard (Cite Them Right, UK)",
@@ -62,9 +93,6 @@ def format_reference_for_style(
 ) -> tuple[str, tuple[tuple[str, bool], ...]]:
     """Format one source mapping as ``(text, ((segment, italic), ...))`` under ``referencing_style``."""
     canon = normalize_essay_style(referencing_style)
-    if canon == "harvard_ctr":
-        styled = format_harvard_reference(source)
-        return styled.text, tuple(styled.runs)
     raw_id = source.get("source_id") or source.get("id") or source.get("short_id") or "S1"
     card = source_mapping_to_card(source, source_id=str(raw_id).strip() or "S1")
     plugin = get_essay_style(canon)
@@ -75,6 +103,129 @@ def format_reference_for_style(
     entry = entries[0]
     runs = tuple((r.text, bool(r.italic)) for r in entry.runs if r.text)
     return entry.text, runs
+
+
+def style_saved_reference_line(
+    line: str,
+    sources: Sequence[Mapping[str, Any]] = (),
+    *,
+    referencing_style: str | None = None,
+    exact_lookup: Mapping[str, tuple[TextRun, ...]] | None = None,
+) -> tuple[TextRun, ...]:
+    """Return styled ``camp_cite.TextRun`` spans for a saved reference line without re-planning."""
+    cleaned = line.strip() if isinstance(line, str) else ""
+    if not cleaned:
+        return ()
+    if exact_lookup is not None:
+        hit = exact_lookup.get(cleaned)
+        if hit is not None:
+            return hit
+    canon = normalize_essay_style(referencing_style)
+    if canon == "harvard_ctr":
+        return _style_harvard_reference_line(cleaned, sources).runs
+    return (TextRun(cleaned),)
+
+
+def _canonical_source_id(record: Mapping[str, Any]) -> str:
+    for key in ("source_id", "id", "short_id"):
+        ident = clean_text(record.get(key))
+        if ident:
+            return ident
+    return ""
+
+
+def _entry_cite_token(entry: Mapping[str, Any]) -> str:
+    for raw in (entry.get("in_text"), short_form(dict(entry))):
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        inner = raw.strip()
+        if inner.startswith("(") and inner.endswith(")"):
+            inner = inner[1:-1].strip()
+        if inner and re.fullmatch(r"(.+),\s*(\d{4}[a-z]?)", inner, re.IGNORECASE):
+            return inner
+    return ""
+
+
+def uncovered_citation_markers(
+    sources: Sequence[Mapping[str, Any]],
+    lines: Sequence[str],
+    body_paragraphs: Sequence[str],
+    *,
+    stored_references: Mapping[str, str] | None = None,
+    referencing_style: str | None = None,
+) -> list[str]:
+    """Return ``[@S#]`` markers in ``body_paragraphs`` not covered by ``lines`` or ``stored_references``."""
+    cleaned_lines = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+    clean_sources = [src for src in sources if isinstance(src, Mapping)]
+
+    pool: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    keyed_sources: list[tuple[str, Mapping[str, Any]]] = []
+    seen_canon: set[str] = set()
+    for index, source in enumerate(clean_sources):
+        canon = _canonical_source_id(source)
+        internal_key = canon or f"__anon_{index}"
+        if canon:
+            if canon in seen_canon:
+                continue
+            seen_canon.add(canon)
+        entry = (internal_key, source)
+        keyed_sources.append(entry)
+        for key in ("source_id", "id", "short_id"):
+            alias = clean_text(source.get(key))
+            if alias and alias not in pool:
+                pool[alias] = entry
+
+    rendered_by_id: dict[str, str] = {}
+    if keyed_sources and cleaned_lines:
+        plugin = get_essay_style(referencing_style)
+        cards = [source_mapping_to_card(src, source_id=cid) for cid, src in keyed_sources]
+        plan = plugin.plan_document(cards)
+        for bib_entry in plugin.render_bibliography(plan):
+            if bib_entry.text:
+                rendered_by_id[bib_entry.source_id] = bib_entry.text
+
+    def _is_covered(short_id: str) -> bool:
+        found = pool.get(short_id)
+        source = found[1] if found is not None else None
+        stored_ref = ""
+        if stored_references is not None and short_id in stored_references:
+            stored_ref = clean_str(stored_references.get(short_id))
+        if not stored_ref and source is not None:
+            stored_ref = clean_str(source.get("reference"))
+        if source is None and not stored_ref:
+            return False
+        if not cleaned_lines:
+            return stored_references is not None and bool(stored_ref)
+        if stored_ref and any(line == stored_ref for line in cleaned_lines):
+            return True
+        if source is not None:
+            candidate = _entry_cite_token(source)
+            if candidate and any(line_covers_cite(line, candidate) for line in cleaned_lines):
+                return True
+            generated, _runs = format_reference_for_style(
+                source, referencing_style=referencing_style
+            )
+            if generated and any(line == generated for line in cleaned_lines):
+                return True
+            if found is not None:
+                planned_text = rendered_by_id.get(found[0], "")
+                if planned_text and any(line == planned_text for line in cleaned_lines):
+                    return True
+        return False
+
+    missing: list[str] = []
+    seen: set[str] = set()
+    for para in body_paragraphs:
+        if not isinstance(para, str) or not para.strip():
+            continue
+        for short_id in marker_ids(para):
+            if short_id in seen:
+                continue
+            seen.add(short_id)
+            if _is_covered(short_id):
+                continue
+            missing.append(f"[@{short_id}]")
+    return missing
 
 
 def source_mapping_to_card(

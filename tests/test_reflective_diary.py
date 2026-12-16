@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from helpers import ESSAY, open_sequence, pack
+from helpers import ESSAY, harvard_cite, open_sequence, pack
 
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import (
@@ -20,7 +20,6 @@ from essay_writer.brief.diary import (
     diary_signals,
     section_word_plan,
 )
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.workspace.paths import essay_dir, essay_id_error
 
@@ -337,9 +336,10 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
 
 def _uses_et_al(count: int) -> bool:
     authors = [{"family": f"Author{i}", "given": "A."} for i in range(count)]
-    cited = HarvardCatalog.from_sources(
-        [{"source_id": "s1", "authors": authors, "year": "2020", "title": "Study"}]
-    ).cite({"source_id": "s1"})
+    cited = harvard_cite(
+        [{"source_id": "s1", "authors": authors, "year": "2020", "title": "Study"}],
+        {"source_id": "s1"},
+    )
     return "et al." in cited
 
 

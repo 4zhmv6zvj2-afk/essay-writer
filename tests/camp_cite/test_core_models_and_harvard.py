@@ -60,7 +60,7 @@ from camp_cite.pages import (
 from camp_cite.registry import get_style, list_styles, register_style, resolve_style_alias
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin, mapping_to_source_card
 from essay_writer.citations import textutil
-from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.camp_cite_adapter import format_reference_for_style
 from essay_writer.research import sources as sources_mod
 
 
@@ -529,7 +529,7 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
     assert "(Accessed: 1 June 2024)" in by_id["news"].text
     assert "pp. iv-xii" in by_id["multi4"].text
 
-    # Parity check against HarvardCatalog for dict-sourced records
+    # End-to-end check for dict-sourced records and parity with camp_cite_adapter
     raw_sources = [
         {
             "source_id": "a1",
@@ -560,7 +560,6 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
             "accessed": "5 May 2024",
         },
     ]
-    catalog = HarvardCatalog.from_sources(raw_sources)
     mapped_cards = tuple(mapping_to_source_card(src) for src in raw_sources)
     mapped_clusters = (
         CitationCluster("p1", "parenthetical", (CitationItem("a1", Locator("page", "12")),), 0),
@@ -573,18 +572,23 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
         ),
     )
     mapped_plan = plugin.plan_document(mapped_cards, mapped_clusters)
-    assert plugin.render_cluster(mapped_clusters[0], mapped_plan).inline_text == catalog.cite(
-        {"source_id": "a1", "page": "12"}
+    assert plugin.render_cluster(mapped_clusters[0], mapped_plan).inline_text == (
+        "(Smith, 2020a, p. 12)"
     )
-    assert plugin.render_cluster(mapped_clusters[1], mapped_plan).inline_text == catalog.cite(
-        {"source_id": "a2", "form": "narrative"}
+    assert plugin.render_cluster(mapped_clusters[1], mapped_plan).inline_text == "Smith (2020b)"
+    assert plugin.render_cluster(mapped_clusters[2], mapped_plan).inline_text == (
+        "(Smith, 2020a; World Health Organization, 2023)"
     )
-    assert plugin.render_cluster(mapped_clusters[2], mapped_plan).inline_text == catalog.cite(
-        [{"source_id": "org1"}, {"source_id": "a1"}]
+    bib_entries = plugin.render_bibliography(mapped_plan)
+    assert [e.source_id for e in bib_entries] == ["a1", "a2", "org1"]
+    assert bib_entries[0].text == (
+        "Smith, A. (2020a) 'Apples in policy', Policy Review, 4(2), pp. 10-20. "
+        "Available at: doi:10.1000/a1."
     )
-    assert [e.text for e in plugin.render_bibliography(mapped_plan)] == [
-        e.text for e in catalog.reference_entries()
-    ]
+    assert bib_entries[1].text == "Smith, A. (2020b) Bananas in policy. Oxford: OUP."
+    org_text, org_runs = format_reference_for_style(raw_sources[2], referencing_style="harvard_ctr")
+    assert bib_entries[2].text == org_text
+    assert tuple((r.text, r.italic) for r in bib_entries[2].runs if r.text) == org_runs
 
     # Failure / refusal path: citing an unknown source_id raises ValueError in both Pass 1 and Pass 2
     bad_cluster = CitationCluster("bad", "parenthetical", (CitationItem("missing_id"),), 0)

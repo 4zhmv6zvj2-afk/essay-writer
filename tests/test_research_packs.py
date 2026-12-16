@@ -9,7 +9,7 @@ from pathlib import Path
 from docx import Document
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.citations.harvard import format_reference
+from camp_cite.styles.harvard_ctr import format_reference
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.word.essay_draft import write_papers_zip
 

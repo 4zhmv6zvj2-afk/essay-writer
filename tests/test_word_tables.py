@@ -5,12 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from docx import Document
+from helpers import extract_docx_citation_field_ids
 
-from essay_writer.citations.harvard import HarvardCatalog
-from essay_writer.citations.harvard._docx import read_reference_document
 from essay_writer.citations.writer_markers import check_writer_pack
-from essay_writer.word.render import render_word
+from essay_writer.word.docx_primitives import open_docx_safe
+from essay_writer.word.render import read_citation_fields, render_word
 
 
 def test_check_writer_pack_covers_title_figures_and_tables() -> None:
@@ -91,7 +90,7 @@ def test_check_writer_pack_covers_title_figures_and_tables() -> None:
         assert issue is not None and issue.code == expected_code, (mutated, issue)
 
 
-def test_project_docx_scans_tables_and_flags_missing_reference(tmp_path: Path) -> None:
+def test_render_word_emits_table_citation_fields_and_references(tmp_path: Path) -> None:
     sources = [
         {
             "source_id": "doi:10.1000/bottlenecks",
@@ -131,20 +130,32 @@ def test_project_docx_scans_tables_and_flags_missing_reference(tmp_path: Path) -
     full_path = tmp_path / "with-table-cite.docx"
     full_path.write_bytes(docx_bytes)
 
-    projected = read_reference_document(full_path)
-    assert projected is not None
-    assert "doi:10.1000/queuing" in projected.field_keys
-    assert any("(Jones, 2021)" in text for text in projected.body_paragraphs)
-    assert HarvardCatalog.from_sources(sources).verify(full_path, accounted_only=True).ok is True
-
-    doc = Document(str(full_path))
-    for para in list(doc.paragraphs):
-        if "Terminal queuing costs" in para.text:
-            para._element.getparent().remove(para._element)
-    missing_ref_path = tmp_path / "missing-table-ref.docx"
-    doc.save(str(missing_ref_path))
-    report = HarvardCatalog.from_sources(sources).verify(missing_ref_path, accounted_only=True)
-    assert report.ok is False
-    assert any(
-        miss.code == "source-line" and "Jones (2021)" in miss.detail for miss in report.misses
+    doc = open_docx_safe(full_path)
+    field_ids = extract_docx_citation_field_ids(doc)
+    assert "doi:10.1000/bottlenecks" in field_ids
+    assert "doi:10.1000/queuing" in field_ids
+    table_texts = [
+        p.text.strip()
+        for table in doc.tables
+        for row in table.rows
+        for cell in row.cells
+        for p in cell.paragraphs
+        if p.text.strip()
+    ]
+    assert any("(Jones, 2021)" in text for text in table_texts)
+    ref_heading_idx = next(
+        i for i, p in enumerate(doc.paragraphs) if p.text.strip() == "References"
     )
+    ref_paras = [p for p in doc.paragraphs[ref_heading_idx + 1 :] if p.text.strip()]
+    assert any("Terminal queuing costs" in p.text for p in ref_paras)
+    assert any(
+        r.italic and "Port Economics" in (r.text or "")
+        for p in ref_paras
+        if "Terminal queuing costs" in p.text
+        for r in p.runs
+    )
+
+    # read_citation_fields preserves both body and table citation markers on the rendered docx.
+    field_read = read_citation_fields(full_path, sources)
+    assert "[@S1]" in field_read.markers
+    assert any("Body cites only [@S1]." in p for p in field_read.paragraphs)

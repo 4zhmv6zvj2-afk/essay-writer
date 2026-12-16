@@ -35,8 +35,8 @@ from essay_writer.citations.camp_cite_adapter import (
     marker_span_to_cluster,
     normalize_essay_style,
     source_mapping_to_card,
+    style_saved_reference_line,
 )
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import WORD, is_reference_heading
 from essay_writer.citations.writer_markers import (
     MarkerScan,
@@ -1234,8 +1234,11 @@ def _style_explicit_reference_lines(
                 key = strip_word_labels(entry.text).strip()
                 if key:
                     exact_by_text[key] = entry.runs
+        for entry in prepared.plugin.render_bibliography(prepared.plan):
+            key = strip_word_labels(entry.text).strip()
+            if key and key not in exact_by_text:
+                exact_by_text[key] = entry.runs
 
-    harvard_cat: HarvardCatalog | None = None
     run_rows: list[tuple[TextRun, ...]] = []
     for raw_line in raw_lines:
         cleaned = strip_word_labels(raw_line).strip()
@@ -1248,16 +1251,14 @@ def _style_explicit_reference_lines(
         if "*" in cleaned and _MD_ITALIC_SPAN.search(cleaned) is not None:
             run_rows.append(_parse_markdown_italic_runs(cleaned))
             continue
-        if prepared.referencing_style == "harvard_ctr":
-            if harvard_cat is None:
-                harvard_cat = HarvardCatalog.from_sources(
-                    prepared.sources, cited_ids=prepared.cited_ids
-                )
-            run_rows.append(
-                tuple(TextRun(t, italic=it) for t, it in harvard_cat.style_saved_line(cleaned).runs)
+        run_rows.append(
+            style_saved_reference_line(
+                cleaned,
+                prepared.sources,
+                referencing_style=prepared.referencing_style,
+                exact_lookup=exact_by_text,
             )
-            continue
-        run_rows.append((TextRun(cleaned),))
+        )
     return run_rows
 
 

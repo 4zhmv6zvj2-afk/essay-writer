@@ -28,7 +28,6 @@ from docx.oxml.ns import qn
 
 from essay_writer.brief import assignment_gate, brief_contract, diary, vision
 from essay_writer.citations import cite_open, writer_markers
-from essay_writer.citations.harvard import _docx as harvard_docx
 from essay_writer.diagnostics import redaction
 from essay_writer.domain import claim_audit, ir, manuscript_codec, stylometry
 from essay_writer.engine import evidence_verify, gates, word_import
@@ -717,26 +716,6 @@ def test_docx_rels_oom_bounds_and_bounded_table_cells(tmp_path: Path, monkeypatc
         zf.writestr("_rels/.rels", many_rels)
     with pytest.raises(ValueError, match="too many relationships"):
         docx_primitives.open_docx_safe(buf_rels.getvalue())
-    with pytest.raises(ValueError, match="too many relationships"):
-        harvard_docx._validate_archive(buf_rels.getvalue())
-
-    # 3. harvard_docx._table_paragraphs iterates <w:tc> directly without calling row.cells.
-    doc = Document()
-    table = doc.add_table(rows=2, cols=2)
-    table.rows[0].cells[0].text = "Alpha"
-    table.rows[1].cells[1].text = "Beta"
-    from docx.table import _Row
-
-    monkeypatch.setattr(
-        _Row,
-        "cells",
-        property(
-            lambda _self: (_ for _ in ()).throw(AssertionError("row.cells must not be called"))
-        ),
-    )
-    paras = harvard_docx._table_paragraphs(doc.tables)
-    texts = {p.text for p in paras if p.text}
-    assert texts == {"Alpha", "Beta"}
 
 
 def test_webp_fail_closed_updater_pinning_setup_tmp_brief_meta_and_page_span(

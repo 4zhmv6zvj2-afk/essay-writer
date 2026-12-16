@@ -7,20 +7,18 @@ import io
 from pathlib import Path
 
 from docx import Document
+from helpers import harvard_cite, harvard_reference_entries
 
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
+from camp_cite.styles.harvard_ctr import format_reference
 from essay_writer.word.render import render_word
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
-    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+    return harvard_cite(sources, markers, cited_ids=cited_ids)
 
 
 def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    return [
-        entry.text
-        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
-    ]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def reference_line(source: dict) -> str:
@@ -28,7 +26,7 @@ def reference_line(source: dict) -> str:
 
 
 def reference_parts(source: dict) -> list[tuple[str, bool]]:
-    return list(format_reference(source).runs)
+    return [(run.text, run.italic) for run in format_reference(source).runs]
 
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -14,27 +14,28 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
-from helpers import recorded_marker_draft
+from helpers import (
+    harvard_cite,
+    harvard_reference_entries,
+    recorded_marker_draft,
+)
 
+from camp_cite.styles.harvard_ctr import style_reference_line
 from essay_writer.brief.assignment_gate import assignment_requirements
-from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
 from essay_writer.citations.writer_markers import parse_markers
 from essay_writer.word.render import footer_has_page, render_word
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
-    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+    return harvard_cite(sources, markers, cited_ids=cited_ids)
 
 
 def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    return [
-        entry.text
-        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
-    ]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def styled_reference_runs(line: str, sources: list[dict]) -> list[tuple[str, bool]]:
-    return list(style_reference_line(line, sources).runs)
+    return [(run.text, run.italic) for run in style_reference_line(line, sources).runs]
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -388,3 +389,158 @@ def test_render_word_skips_omit_reference_in_reference_list_only() -> None:
     )
     assert len(_extract_fields(only_omitted)) == 1
     assert not any(p.text.strip().casefold() == "references" for p in only_omitted.paragraphs)
+
+
+def test_style_explicit_reference_lines_plans_harvard_ctr_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_style_explicit_reference_lines invokes HarvardCtrPlugin.plan_document once (zero double planning)."""
+    from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
+    from essay_writer.word import render as word_render
+
+    sources = [
+        {
+            "source_id": "src-1",
+            "short_id": "S1",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Port governance",
+            "container": "Maritime Policy",
+            "volume": "10",
+            "issue": "2",
+            "pages": "10-20",
+        }
+    ]
+    sections = [{"heading": "Intro", "paragraphs": ["Evidence holds [@S1]."]}]
+    prepared = word_render._prepare_render_draft(
+        sections,
+        sources=sources,
+        visuals=(),
+        exclude_citations=False,
+        referencing_style="harvard_ctr",
+    )
+
+    # Compute exact reference before attaching the spy so we measure only _style_explicit_reference_lines.
+    exact_line = reference_list(["src-1"], sources)[0]
+    fallback_line = "Jones, K. (2021) 'Terminal delays', Port Economics, 9(1), pp. 5-15."
+
+    plan_calls = 0
+    real_plan = HarvardCtrPlugin.plan_document
+
+    def _counting_plan(self: HarvardCtrPlugin, *args: Any, **kwargs: Any) -> Any:
+        nonlocal plan_calls
+        plan_calls += 1
+        return real_plan(self, *args, **kwargs)
+
+    monkeypatch.setattr(HarvardCtrPlugin, "plan_document", _counting_plan)
+
+    rows = word_render._style_explicit_reference_lines([exact_line, fallback_line], prepared)
+
+    assert plan_calls == 1
+    assert len(rows) == 2
+    assert "".join(run.text for run in rows[0]) == exact_line
+    assert any(run.italic and "Maritime Policy" in run.text for run in rows[0])
+    assert "".join(run.text for run in rows[1]) == fallback_line
+    assert any(run.italic and "Port Economics" in run.text for run in rows[1])
+
+
+def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """format_reference_for_style routes harvard_ctr through HarvardCtrPlugin.plan_document with byte-for-byte parity."""
+    from camp_cite.styles.harvard_ctr import HarvardCtrPlugin, format_reference_styled
+    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
+
+    source = {
+        "source_id": "src-1",
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Port governance",
+        "container": "Maritime Policy",
+        "volume": "10",
+        "issue": "2",
+        "pages": "10-20",
+        "doi": "10.1000/port",
+    }
+    direct = format_reference_styled(source)
+    direct_runs = tuple((r.text, bool(r.italic)) for r in direct.runs if r.text)
+
+    plan_calls = 0
+    real_plan = HarvardCtrPlugin.plan_document
+
+    def _counting_plan(self: HarvardCtrPlugin, *args: Any, **kwargs: Any) -> Any:
+        nonlocal plan_calls
+        plan_calls += 1
+        return real_plan(self, *args, **kwargs)
+
+    monkeypatch.setattr(HarvardCtrPlugin, "plan_document", _counting_plan)
+
+    text, runs = format_reference_for_style(source, referencing_style="harvard_ctr")
+    assert plan_calls == 1
+    assert text == direct.text
+    assert runs == direct_runs
+
+    # Uniform plugin routing aligns harvard_ctr single-source formatting with word/render.py,
+    # harvard_au, and apa7: undated works emit "(no date)", published_date/conference_date
+    # supply the year, and the "journal" alias maps to the italicized container field.
+    undated_text, undated_runs = format_reference_for_style(
+        {"source_id": "u1", "author": "John Smith", "title": "Undated guide", "publisher": "OUP"},
+        referencing_style="harvard_ctr",
+    )
+    assert undated_text == "Smith, J. (no date) Undated guide. OUP."
+    assert [seg for seg, it in undated_runs if it] == ["Undated guide"]
+
+    pub_date_text, pub_date_runs = format_reference_for_style(
+        {
+            "source_id": "p1",
+            "author": "Jane Doe",
+            "published_date": "2023-05-14",
+            "title": "Spring review",
+            "publisher": "Press",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert pub_date_text == "Doe, J. (2023) Spring review. Press."
+    assert [seg for seg, it in pub_date_runs if it] == ["Spring review"]
+
+    conf_date_text, conf_date_runs = format_reference_for_style(
+        {
+            "source_id": "c1",
+            "author": "Alan Brown",
+            "source_type": "conference_paper",
+            "conference_date": "2022-06-12",
+            "conference_name": "Maritime Summit",
+            "title": "Port models",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert conf_date_text == "Brown, A. (2022) 'Port models', Maritime Summit. 12 June."
+    assert [seg for seg, it in conf_date_runs if it] == ["Maritime Summit"]
+
+    journal_alias_text, journal_alias_runs = format_reference_for_style(
+        {
+            "source_id": "j1",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Port governance",
+            "journal": "Maritime Policy",
+            "volume": "10",
+            "pages": "1-12",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert (
+        journal_alias_text == "Smith, J. (2020) 'Port governance', Maritime Policy, 10, pp. 1-12."
+    )
+    assert [seg for seg, it in journal_alias_runs if it] == ["Maritime Policy"]
+
+    # annotation_prose._formatted_author_lead strips control/bidi/newline characters consistently.
+    from essay_writer.citations.annotation_prose import _formatted_author_lead
+
+    assert _formatted_author_lead({"author": "Smith,\x00\u202e J."}) == "Smith, J"
+    assert _formatted_author_lead({"author": "John\r\n\tSmith"}) == "Smith, J"
+    assert (
+        _formatted_author_lead({"author": "World Health\u202e\nOrganization", "organisation": True})
+        == "World Health Organization"
+    )
+    assert _formatted_author_lead({"author": "\x00\u202e\n"}) == ""

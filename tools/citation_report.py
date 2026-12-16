@@ -18,10 +18,10 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.citations.harvard import (  # noqa: E402
-    HarvardCatalog,
-    format_reference,
+from essay_writer.citations.camp_cite_adapter import (  # noqa: E402
+    format_reference_for_style,
     sort_name,
+    uncovered_citation_markers,
 )
 from essay_writer.citations.textutil import (  # noqa: E402
     YEAR,
@@ -517,7 +517,7 @@ def _entry_matching_refs(
     if stored_ref:
         candidates_text.append(norm_space(fold_name(stored_ref)).casefold())
     try:
-        built_ref = format_reference(dict(entry)).text
+        built_ref, _runs = format_reference_for_style(dict(entry))
     except Exception:
         built_ref = ""
     if built_ref:
@@ -674,7 +674,8 @@ def _word_lines(path: Path, sequence: Path | None) -> list[str]:
             opened.append("references-alphabetical\tabsent")
             opened.append("same-author-same-year-lacks-letter\tabsent")
         field_gaps, cited_refs = _check_word_fields(fields, refs, saved_sources)
-        marker_gaps = HarvardCatalog.from_sources(saved_sources or ()).uncovered_markers(
+        marker_gaps = uncovered_citation_markers(
+            saved_sources or (),
             reference_lines,
             [plain_body],
         )

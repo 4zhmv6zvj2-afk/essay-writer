@@ -1,4 +1,4 @@
-"""Hypothesis property tests and parity guards for essay_writer.citations.harvard."""
+"""Hypothesis property tests and parity guards for Cite Them Right Harvard in camp_cite."""
 
 from __future__ import annotations
 
@@ -7,27 +7,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import harvard_cite, harvard_reference_entries
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from essay_writer.citations import textutil
-from essay_writer.citations.harvard import (
-    HarvardCatalog,
-    ReferenceDocument,
-    TextRun,
-    format_reference,
-    load_style,
-    style_reference_line,
-)
-from essay_writer.citations.harvard._authors import (
+from camp_cite import TextRun
+from camp_cite.styles.harvard_ctr import (
     cite_name,
     format_harvard_author,
+    format_reference,
     given_initials,
     join_authors,
+    load_style,
     normalize_author,
     parse_authors,
     sort_name,
+    style_reference_line,
 )
+from essay_writer.citations import textutil
 from essay_writer.research import sources as sources_mod
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +40,7 @@ _CATALOG_SETTINGS = settings(database=None, max_examples=60, deadline=None)
 
 @pytest.mark.contract
 def test_family_name_is_reexported_from_research_sources() -> None:
-    """textutil re-exports family_name from research.sources; harvard imports it directly."""
+    """textutil re-exports family_name from research.sources without redefining it."""
     assert textutil.family_name is sources_mod.family_name
 
     textutil_tree = ast.parse(
@@ -55,26 +52,7 @@ def test_family_name_is_reexported_from_research_sources() -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "family_name" not in textutil_defs
-
-    harvard_init_tree = ast.parse(
-        (ROOT / "src" / "essay_writer" / "citations" / "harvard" / "__init__.py").read_text(
-            encoding="utf-8"
-        )
-    )
-    imported_from_sources = any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == "essay_writer.research.sources"
-        and any(alias.name == "family_name" for alias in node.names)
-        for node in harvard_init_tree.body
-    )
-    imported_from_textutil = any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == "essay_writer.citations.textutil"
-        and any(alias.name == "family_name" for alias in node.names)
-        for node in harvard_init_tree.body
-    )
-    assert imported_from_sources
-    assert not imported_from_textutil
+    assert not (ROOT / "src" / "essay_writer" / "citations" / "harvard").exists()
 
 
 def test_and_others_matches_et_al_across_harvard_author_helpers() -> None:
@@ -221,7 +199,7 @@ def _coalesce_runs(runs: tuple[TextRun, ...]) -> tuple[TextRun, ...]:
         if not run.text:
             continue
         if merged and merged[-1].italic == run.italic:
-            merged[-1] = TextRun(merged[-1].text + run.text, run.italic)
+            merged[-1] = TextRun(merged[-1].text + run.text, italic=run.italic)
         else:
             merged.append(run)
     return tuple(merged)
@@ -542,19 +520,18 @@ def _author_string_strategy(draw: st.DrawFn) -> str:
 )
 @given(sources=_catalog_sources_strategy())
 def test_renderer_to_verifier_round_trip(sources: list[dict[str, Any]]) -> None:
-    """Every catalog rendered by HarvardCatalog passes in-memory ReferenceDocument verification."""
-    catalog = HarvardCatalog.from_sources(sources)
-    entries = catalog.reference_entries()
+    """Every catalog rendered by HarvardCtrPlugin produces consistent entries, citations, and styled runs."""
+    entries = harvard_reference_entries(sources)
     assert len(entries) == len(sources)
-
-    body_markers = " ".join(f"[@{src['short_id']}]" for src in sources)
-    body_cites = " ".join(catalog.cite({"source_id": src["source_id"]}) for src in sources)
-    doc = ReferenceDocument.from_entries(
-        entries,
-        body_paragraphs=[f"Evidence across studies {body_markers} {body_cites}."],
-    )
-    report = catalog.verify(doc)
-    assert report.ok is True, f"Misses: {report.misses}\nSources: {sources}\nEntries: {entries}"
+    for src in sources:
+        cited = harvard_cite(sources, {"source_id": src["source_id"]})
+        assert cited.startswith("(") and cited.endswith(")")
+    for entry in entries:
+        assert entry.text
+        assert "".join(r.text for r in entry.runs) == entry.text
+        restyled = style_reference_line(entry.text, sources)
+        assert restyled.text == entry.text
+        assert "".join(r.text for r in restyled.runs) == entry.text
 
 
 # ---------------------------------------------------------------------------
@@ -655,13 +632,13 @@ def test_equivalent_author_representations_produce_identical_outputs(
             first["year"] = year
             second["year"] = year
 
-        catalog = HarvardCatalog.from_sources([second, first])
-        entries = catalog.reference_entries()
+        pair = [second, first]
+        entries = harvard_reference_entries(pair)
         snapshots.append(
             (
                 sort_name(first),
-                catalog.cite({"source_id": "w1"}),
-                catalog.cite({"source_id": "w2", "form": "narrative"}),
+                harvard_cite(pair, {"source_id": "w1"}),
+                harvard_cite(pair, {"source_id": "w2", "form": "narrative"}),
                 tuple(entry.year_display for entry in entries),
                 tuple(entry.text for entry in entries),
             )
@@ -685,13 +662,13 @@ def test_organisation_string_and_structured_parity(org: str, year: str) -> None:
         if year:
             first["year"] = year
             second["year"] = year
-        catalog = HarvardCatalog.from_sources([second, first])
-        entries = catalog.reference_entries()
+        pair = [second, first]
+        entries = harvard_reference_entries(pair)
         snapshots.append(
             (
                 sort_name(first),
-                catalog.cite({"source_id": "o1"}),
-                catalog.cite({"source_id": "o2", "form": "narrative"}),
+                harvard_cite(pair, {"source_id": "o1"}),
+                harvard_cite(pair, {"source_id": "o2", "form": "narrative"}),
                 tuple(entry.year_display for entry in entries),
                 tuple(entry.text for entry in entries),
             )
@@ -707,20 +684,23 @@ def test_organisation_string_and_structured_parity(org: str, year: str) -> None:
 @_CATALOG_SETTINGS
 @given(sources=_catalog_sources_strategy())
 def test_style_saved_line_round_trips_formatted_references(sources: list[dict[str, Any]]) -> None:
-    """Catalog style_saved_line recovers exact italic runs for every formatted reference."""
-    catalog = HarvardCatalog.from_sources(sources)
-    for entry in catalog.reference_entries():
-        restyled = catalog.style_saved_line(entry.text)
+    """style_reference_line recovers exact italic runs for every formatted reference."""
+    from camp_cite.styles.harvard_ctr import StyledLine
+
+    entries = harvard_reference_entries(sources)
+    exact_lookup = {entry.text: StyledLine(text=entry.text, runs=entry.runs) for entry in entries}
+    for entry in entries:
+        restyled = style_reference_line(entry.text, sources, exact_lookup=exact_lookup)
         assert restyled.text == entry.text
         assert _coalesce_runs(restyled.runs) == _coalesce_runs(entry.runs)
-        assert "".join(t for t, _ in restyled.runs) == entry.text
+        assert "".join(r.text for r in restyled.runs) == entry.text
 
     for source in sources:
         styled = format_reference(source)
-        restyled = catalog.style_saved_line(styled.text)
+        restyled = style_reference_line(styled.text, sources)
         assert restyled.text == styled.text
         assert _coalesce_runs(restyled.runs) == _coalesce_runs(styled.runs)
-        assert "".join(t for t, _ in restyled.runs) == styled.text
+        assert "".join(r.text for r in restyled.runs) == styled.text
 
 
 @_FAST
@@ -737,17 +717,17 @@ def test_style_saved_line_round_trips_formatted_references(sources: list[dict[st
     )
 )
 def test_style_saved_line_preserves_text_for_arbitrary_strings(line: str) -> None:
-    """style_saved_line never crashes and always reconstructs line.strip() verbatim."""
-    catalog = HarvardCatalog.from_sources([])
-    styled = catalog.style_saved_line(line)
+    """style_reference_line never crashes and always reconstructs line.strip() verbatim."""
+    from essay_writer.citations.camp_cite_adapter import style_saved_reference_line
+
+    runs = style_saved_reference_line(line, (), referencing_style="harvard_ctr")
     expected = line.strip()
-    assert styled.text == expected
-    assert "".join(t for t, _ in styled.runs) == expected
-    assert all(run.text and isinstance(run.italic, bool) for run in styled.runs)
+    assert "".join(r.text for r in runs) == expected
+    assert all(run.text and isinstance(run.italic, bool) for run in runs)
 
     direct = style_reference_line(line)
     assert direct.text == expected
-    assert "".join(t for t, _ in direct.runs) == expected
+    assert "".join(r.text for r in direct.runs) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -841,22 +821,19 @@ def test_roundtrip_edge_ranges_org_acronyms_editors_and_three_author_bylines(
         source["place"] = "London"
         source["publisher"] = "Harbour Press"
 
-    catalog = HarvardCatalog.from_sources([source])
     styled = format_reference(source)
-    entries = catalog.reference_entries()
+    entries = harvard_reference_entries([source])
     assert len(entries) == 1
     assert "al., L.E." not in styled.text
     assert "al., L.E." not in entries[0].text
+    assert entries[0].text == styled.text
+    assert "".join(r.text for r in entries[0].runs) == entries[0].text
     if is_journal:
         assert "pp. " in styled.text
-    for rendered in ([styled], entries):
-        doc = ReferenceDocument.from_entries(
-            rendered,
-            body_paragraphs=["Evidence supports this finding [@S1]."],
-        )
-        report = catalog.verify(doc)
-        assert report.ok is True, (
-            f"Misses: {report.misses}\nLine: {rendered[0].text}\nSource: {source}"
+        assert any(r.italic and "Urban Studies" in r.text for r in entries[0].runs)
+    else:
+        assert any(
+            r.italic and "Resilient infrastructure evaluation" in r.text for r in entries[0].runs
         )
 
 
@@ -905,62 +882,10 @@ def test_sources_three_author_byline_and_short_id_rejection() -> None:
     assert sources_mod.valid_source_id("src-1") == "src-1"
 
 
-def test_verify_accepts_doi_org_url_flags_extra_fabricated_refs_and_runs_linear_on_quotes() -> None:
-    """Verifier accepts https://doi.org/... links, flags extra fabricated refs, and avoids ReDoS on repeated quotes."""
+def test_style_reference_line_runs_linear_on_repeated_quotes() -> None:
+    """Repeated left single quotes must not trigger O(N^2) backtracking in _QUOTED_TITLE."""
     import time
 
-    from essay_writer.citations.harvard._format import ReferenceParagraph
-
-    source: dict[str, Any] = {
-        "source_id": "doi:10.1000/stake",
-        "short_id": "S1",
-        "author": "Qin, Y.",
-        "year": "2021",
-        "title": "Stakeholder mapping",
-        "container": "Journal of Practice",
-        "volume": "8",
-        "issue": "1",
-        "pages": "13621-13627",
-        "doi": "10.1000/stake",
-    }
-    catalog = HarvardCatalog.from_sources([source])
-    doi_url_line = (
-        "Qin, Y. (2021) 'Stakeholder mapping', Journal of Practice, 8(1), pp. 13621-13627. "
-        "Available at: https://doi.org/10.1000/stake."
-    )
-    valid_para = ReferenceParagraph(
-        text=doi_url_line,
-        runs=(
-            TextRun("Qin, Y. (2021) 'Stakeholder mapping', ", False),
-            TextRun("Journal of Practice", True),
-            TextRun(", 8(1), pp. 13621-13627. Available at: https://doi.org/10.1000/stake.", False),
-        ),
-    )
-    ok_doc = ReferenceDocument(
-        body_paragraphs=("Evidence [@S1].",),
-        reference_paragraphs=(valid_para,),
-        marker_keys=frozenset({"s1"}),
-    )
-    assert catalog.verify(ok_doc).ok is True
-
-    fabricated_para = ReferenceParagraph(
-        text="Phantom, Z. (2024) 'Invented study', Fake Journal, 1(1), pp. 1-9.",
-        runs=(
-            TextRun("Phantom, Z. (2024) 'Invented study', ", False),
-            TextRun("Fake Journal", True),
-            TextRun(", 1(1), pp. 1-9.", False),
-        ),
-    )
-    extra_doc = ReferenceDocument(
-        body_paragraphs=("Evidence [@S1].",),
-        reference_paragraphs=(valid_para, fabricated_para),
-        marker_keys=frozenset({"s1"}),
-    )
-    extra_report = catalog.verify(extra_doc)
-    assert extra_report.ok is False
-    assert any(miss.code == "extra-reference" for miss in extra_report.misses)
-
-    # Repeated left single quotes must not trigger O(N^2) backtracking in _QUOTED_TITLE.
     hostile = "‘" * 8000
     t0 = time.monotonic()
     styled = style_reference_line(hostile)

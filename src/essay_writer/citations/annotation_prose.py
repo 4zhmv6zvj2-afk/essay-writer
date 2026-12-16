@@ -5,13 +5,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.citations.camp_cite_adapter import format_reference_for_style
+from camp_cite.coerce import sanitize_text_field
+from essay_writer.citations.camp_cite_adapter import (
+    format_harvard_author,
+    format_reference_for_style,
+    normalize_essay_style,
+)
 from essay_writer.citations.cite_open import (
     lookup_page_covers,
     page_span_printed,
     printed_pages_for,
 )
-from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import WORD, bare_surname, family_name, span_in_gathered_text
 from essay_writer.citations.writer_markers import is_reference_line
 
@@ -72,10 +76,14 @@ def _formatted_author_lead(source: dict[str, Any]) -> str:
     raw = _clean(source.get("author"))
     if not raw:
         return ""
-    styled = format_reference(
-        {"author": raw, "organisation": source.get("organisation") is True}
-    ).text
-    return styled.rstrip(".").strip()
+    sanitized = sanitize_text_field(raw)
+    if not sanitized:
+        return ""
+    return (
+        format_harvard_author(sanitized, organisation=source.get("organisation") is True)
+        .rstrip(".")
+        .strip()
+    )
 
 
 def _protect_url_doi_dots(match: re.Match[str]) -> str:
@@ -203,7 +211,11 @@ def _annotation_shape(
             }
         ]
     line, _runs = format_reference_for_style(source, referencing_style=referencing_style)
-    ctr_line = format_reference(source).text
+    ctr_line = (
+        line
+        if normalize_essay_style(referencing_style) == "harvard_ctr"
+        else format_reference_for_style(source, referencing_style="harvard_ctr")[0]
+    )
     remainder = text
     for candidate_line in (line, ctr_line):
         if candidate_line and candidate_line in remainder:

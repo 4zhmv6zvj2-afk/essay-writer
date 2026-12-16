@@ -12,6 +12,7 @@ from docx import Document
 from helpers import ESSAY, open_sequence
 
 import essay_writer.citations.cite_open as cite_open
+from camp_cite.styles.harvard_ctr import format_reference
 from essay_writer.citations.cite_open import (
     apply_citation_year,
     apply_opened_citation,
@@ -19,7 +20,6 @@ from essay_writer.citations.cite_open import (
     open_for_citation,
     publication_year,
 )
-from essay_writer.citations.harvard import format_reference
 from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.workspace.paths import work_dir
 

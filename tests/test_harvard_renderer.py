@@ -15,13 +15,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from helpers import harvard_cite, harvard_reference_entries
 from test_recorded_citation_cases import _note, _same_year_sources
 
-from essay_writer.citations.harvard import (
-    HarvardCatalog,
-    ReferenceDocument,
-    ReferenceParagraph,
-    TextRun,
+from camp_cite.styles.harvard_ctr import (
     format_reference,
     load_style,
     normalize_author,
@@ -59,20 +56,17 @@ def _cite(markers: list[dict], sources: list[dict], cited_ids: list[str] | None 
             for m in markers
             if (m.get("source_id") or m.get("id"))
         ]
-        # Let catalog.cite raise ValueError for unknown ids while scoping letters to cited markers.
+        # Let harvard_cite raise ValueError for unknown ids while scoping letters to cited markers.
         known = {
             str(s.get(k)) for s in sources for k in ("source_id", "id", "short_id") if s.get(k)
         }
         scoped = [ident for ident in ids if ident in known]
-        catalog = HarvardCatalog.from_sources(sources, cited_ids=scoped)
-    else:
-        catalog = HarvardCatalog.from_sources(sources, cited_ids=cited_ids)
-    return catalog.cite(markers)
+        return harvard_cite(sources, markers, cited_ids=scoped)
+    return harvard_cite(sources, markers, cited_ids=cited_ids)
 
 
 def _ref_lines(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    catalog = HarvardCatalog.from_sources(sources, cited_ids=cited_ids)
-    return [entry.text for entry in catalog.reference_entries()]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def _ref_line(source: dict) -> str:
@@ -1304,9 +1298,11 @@ def test_labels_are_read_from_the_style_file() -> None:
         "title": "Three",
     }
     undated = {"source_id": "undated", "author": "Khan", "title": "Undated"}
-    catalog = HarvardCatalog.from_sources([three, undated], style=style)
-    assert catalog.cite([{"source_id": "three", "page": "2"}]) == "(Alpha et al., 2020, pg 2)"
-    assert catalog.cite([{"source_id": "undated"}]) == "(Khan, n.d.)"
+    assert (
+        harvard_cite([three, undated], [{"source_id": "three", "page": "2"}], style=style)
+        == "(Alpha et al., 2020, pg 2)"
+    )
+    assert harvard_cite([three, undated], [{"source_id": "undated"}], style=style) == "(Khan, n.d.)"
 
 
 def test_recorded_sources_render_in_list_order() -> None:
@@ -1442,38 +1438,36 @@ def test_a_missing_source_and_an_unknown_form_are_refused() -> None:
 
 
 @pytest.mark.contract
-def test_citations_harvard_core_import_hygiene() -> None:
-    """citations/harvard core never imports docx, cite_open, saved_sources, citation_limits, workspace, or word."""
-    harvard_dir = ROOT / "src" / "essay_writer" / "citations" / "harvard"
+def test_camp_cite_adapter_and_harvard_ctr_import_hygiene() -> None:
+    """camp_cite_adapter and camp_cite.styles.harvard_ctr stay retired of citations/harvard and never import heavy runtime layers."""
+    assert not (ROOT / "src" / "essay_writer" / "citations" / "harvard").exists()
+    adapter_path = ROOT / "src" / "essay_writer" / "citations" / "camp_cite_adapter.py"
     forbidden_always = (
+        "docx",
         "essay_writer.citations.cite_open",
         "essay_writer.research.saved_sources",
         "essay_writer.citations.citation_limits",
         "essay_writer.workspace",
         "essay_writer.word",
     )
-    for path in sorted(harvard_dir.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [node.module or ""]
-            else:
-                continue
-            for name in names:
-                for blocked in forbidden_always:
-                    assert name != blocked and not name.startswith(blocked + "."), (
-                        f"{path.name} must not import {name}"
-                    )
-                if path.name != "_docx.py":
-                    assert name != "docx" and not name.startswith("docx."), (
-                        f"{path.name} must not import {name}"
-                    )
+    tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        else:
+            continue
+        for name in names:
+            for blocked in forbidden_always:
+                assert name != blocked and not name.startswith(blocked + "."), (
+                    f"{adapter_path.name} must not import {name}"
+                )
 
     code = (
         "import sys\n"
-        "import essay_writer.citations.harvard\n"
+        "import camp_cite.styles.harvard_ctr\n"
+        "import essay_writer.citations.camp_cite_adapter\n"
         "bad = [\n"
         "    m for m in sys.modules\n"
         "    if m == 'docx' or m.startswith('docx.')\n"
@@ -1530,20 +1524,23 @@ def test_catalog_keeps_year_letters_only_for_cited_works() -> None:
     first, second = _ada_smith_same_year()
     sources = [first, second]
     cited = ["smith-apples", "smith-bananas"]
-    both = HarvardCatalog.from_sources(sources, cited_ids=cited)
-    assert both.cite({"source_id": "smith-bananas"}) == "(Smith, 2018b)"
-    assert [entry.text for entry in both.reference_entries()] == [
+    assert harvard_cite(sources, {"source_id": "smith-bananas"}, cited_ids=cited) == (
+        "(Smith, 2018b)"
+    )
+    assert [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited)] == [
         _ref_line({**first, "year": "2018a"}),
         _ref_line({**second, "year": "2018b"}),
     ]
 
-    only_first = HarvardCatalog.from_sources(sources, cited_ids=["smith-apples"])
-    assert only_first.cite({"source_id": "smith-apples"}) == "(Smith, 2018)"
-    assert [entry.text for entry in only_first.reference_entries()] == [_ref_line(first)]
+    assert harvard_cite(sources, {"source_id": "smith-apples"}, cited_ids=["smith-apples"]) == (
+        "(Smith, 2018)"
+    )
+    assert [
+        entry.text for entry in harvard_reference_entries(sources, cited_ids=["smith-apples"])
+    ] == [_ref_line(first)]
 
-    unscoped = HarvardCatalog.from_sources(sources)
-    assert unscoped.cite({"source_id": "smith-apples"}) == "(Smith, 2018a)"
-    assert unscoped.cite({"source_id": "smith-bananas"}) == "(Smith, 2018b)"
+    assert harvard_cite(sources, {"source_id": "smith-apples"}) == "(Smith, 2018a)"
+    assert harvard_cite(sources, {"source_id": "smith-bananas"}) == "(Smith, 2018b)"
 
 
 def test_structured_authors_render_in_cite_them_right_form() -> None:
@@ -1683,34 +1680,20 @@ def test_harvard_catalog_round_trip_and_import_hygiene() -> None:
     assert style_reference_line(styled.text, [journal]).runs == styled.runs
 
     sources = [journal, book, web, disambig_b, disambig_a]
-    catalog = HarvardCatalog.from_sources(sources)
-    assert catalog.cite({"source_id": "S1"}) == "(Yilmaz, 2024)"
+    assert harvard_cite(sources, {"source_id": "S1"}) == "(Yilmaz, 2024)"
     assert (
-        catalog.cite({"source_id": "S2", "form": "narrative"}) == "Garcia-Lopez and O'Connor (2023)"
+        harvard_cite(sources, {"source_id": "S2", "form": "narrative"})
+        == "Garcia-Lopez and O'Connor (2023)"
     )
-    assert catalog.cite({"source_id": "S4"}) == "(Smith, 2021a)"
-    assert catalog.cite({"source_id": "S5"}) == "(Smith, 2021b)"
+    assert harvard_cite(sources, {"source_id": "S4"}) == "(Smith, 2021a)"
+    assert harvard_cite(sources, {"source_id": "S5"}) == "(Smith, 2021b)"
 
-    entries = catalog.reference_entries()
+    entries = harvard_reference_entries(sources)
     assert len(entries) == 5
-    doc = ReferenceDocument.from_entries(
-        entries,
-        body_paragraphs=["Evidence from [@S1], [@S2], [@S3], [@S4], and [@S5]."],
-    )
-    report = catalog.verify(doc)
-    assert report.ok is True, report.misses
-
-    # Negative in-process round-trip: stripping italic runs must fail verification.
-    roman_doc = ReferenceDocument(
-        body_paragraphs=("Evidence from [@S1].",),
-        reference_paragraphs=(
-            ReferenceParagraph(text=styled.text, runs=(TextRun(styled.text, False),)),
-        ),
-        marker_keys=frozenset({"s1"}),
-    )
-    bad_report = HarvardCatalog.from_sources([journal]).verify(roman_doc)
-    assert bad_report.ok is False
-    assert [miss.code for miss in bad_report.misses] == ["journal-italic"]
+    for entry in entries:
+        assert "".join(r.text for r in entry.runs) == entry.text
+        assert any(r.italic for r in entry.runs)
+        assert style_reference_line(entry.text, sources).text == entry.text
 
 
 @pytest.mark.contract

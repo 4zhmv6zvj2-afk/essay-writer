@@ -30,7 +30,7 @@ from typing import Any
 import pypdfium2 as pdfium
 
 from essay_writer.brief.vision import is_image_suffix, saved_photo_words
-from essay_writer.citations.harvard import normalize_author, page_value_kind
+from essay_writer.citations.camp_cite_adapter import normalize_author, page_value_kind
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.diagnostics.incident import note
 from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_page

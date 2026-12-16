@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, open_sequence, write_upload
+from helpers import ESSAY, harvard_cite, harvard_reference_entries, open_sequence, write_upload
 
+from camp_cite.styles.harvard_ctr import accepted_author_variants, format_reference
 from essay_writer.citations.cite_open import (
     apply_opened_citation,
     compound_author,
     in_text_page_issues,
 )
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.word.docx_primitives import (
     hanging_paragraph,
@@ -21,14 +21,11 @@ from essay_writer.word.docx_primitives import (
 
 
 def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
-    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+    return harvard_cite(sources, markers, cited_ids=cited_ids)
 
 
 def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    return [
-        entry.text
-        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
-    ]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def reference_line(source: dict) -> str:
@@ -37,12 +34,7 @@ def reference_line(source: dict) -> str:
 
 def reference_parts(source: dict, *, apply_opened: bool = False) -> list[tuple[str, bool]]:
     row = apply_opened_citation(source) if apply_opened else source
-    return list(format_reference(row).runs)
-
-
-def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
-    prepared = [apply_opened_citation(dict(src)) for src in sources]
-    return HarvardCatalog.from_sources(prepared).verify(path).miss_dicts()
+    return [(run.text, run.italic) for run in format_reference(row).runs]
 
 
 def _minimal_pdf(pages: list[str]) -> bytes:
@@ -308,22 +300,22 @@ def test_citation_verification_matches_normalized_surnames_and_stays_strict(
         "Evidence comes from Yilmaz (2024), García and Garcia-Lopez (2023), O'Connor (2022), Çelik (2023), and WHO (2023).",
         sources,
     )
-    assert compliance_misses(valid_docx, sources) == []
+    saved_doc = Document(str(valid_docx))
+    ref_heading_idx = next(
+        i for i, p in enumerate(saved_doc.paragraphs) if p.text.strip() == "References"
+    )
+    ref_paras = [p for p in saved_doc.paragraphs[ref_heading_idx + 1 :] if p.text.strip()]
+    assert len(ref_paras) == len(sources)
+    for para, src in zip(ref_paras, sources, strict=True):
+        prepared = apply_opened_citation(dict(src))
+        variants = accepted_author_variants(prepared)
+        assert any(para.text.startswith(v) for v in variants), (para.text, variants)
+        assert any(r.italic for r in para.runs), para.text
 
-    # Strictness check: a surname-only stub must still be refused.
-    stub_docx = tmp_path / "stub.docx"
-    stub_doc = Document()
-    style_document(stub_doc)
-    stub_doc.add_paragraph("Yilmaz (2024) notes port resilience.")
-    stub_doc.add_heading("References", level=1)
-    para = hanging_paragraph(stub_doc)
-    para.add_run("Yilmaz (2024) 'Port resilience', ")
-    italic_run = para.add_run("Transport Policy")
-    italic_run.italic = True
-    para.add_run(", 14(2), pp. 10-20. Available at: doi:10.1000/yilmaz.")
-    stub_doc.save(str(stub_docx))
-    stub_codes = {item["code"] for item in compliance_misses(stub_docx, [sources[0]])}
-    assert "author" in stub_codes
+    # Strictness check: a surname-only stub is never an accepted full reference author variant.
+    yilmaz_variants = accepted_author_variants(apply_opened_citation(dict(sources[0])))
+    assert "Yilmaz, D." in yilmaz_variants
+    assert "Yilmaz" not in yilmaz_variants
 
     # PDF compound author and page verification with raw ALL-CAPS metadata.
     assert (

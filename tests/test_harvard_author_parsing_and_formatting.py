@@ -5,20 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from docx import Document
+from helpers import harvard_cite, harvard_reference_entries
 
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
+from camp_cite.styles.harvard_ctr import accepted_author_variants, format_reference
 from essay_writer.research.sources import short_form, stored_authors, structured_authors
 
 
 def in_text(markers: list[dict], sources: list[dict]) -> str:
-    return HarvardCatalog.from_sources(sources).cite(markers)
+    return harvard_cite(sources, markers)
 
 
 def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
-    return [
-        entry.text
-        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
-    ]
+    return [entry.text for entry in harvard_reference_entries(sources, cited_ids=cited_ids)]
 
 
 def reference_line(source: dict) -> str:
@@ -26,11 +24,28 @@ def reference_line(source: dict) -> str:
 
 
 def reference_parts(source: dict) -> list[tuple[str, bool]]:
-    return list(format_reference(source).runs)
+    return [(run.text, run.italic) for run in format_reference(source).runs]
 
 
-def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
-    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
+def _assert_docx_references_match(path: Path, sources: list[dict[str, object]]) -> None:
+    doc = Document(str(path))
+    ref_heading_idx = next(
+        i for i, p in enumerate(doc.paragraphs) if p.text.strip() == "References"
+    )
+    ref_paras = [p for p in doc.paragraphs[ref_heading_idx + 1 :] if p.text.strip()]
+    assert len(ref_paras) == len(sources)
+    for para, src in zip(ref_paras, sources, strict=True):
+        expected_variants = accepted_author_variants(src)
+        assert any(para.text.startswith(variant) for variant in expected_variants), (
+            para.text,
+            expected_variants,
+        )
+        italic_target = str(src.get("container") or src.get("title") or "")
+        if italic_target:
+            assert any(r.italic and italic_target in (r.text or "") for r in para.runs), (
+                italic_target,
+                [(r.text, r.italic) for r in para.runs],
+            )
 
 
 def _write_reference_docx(path: Path, body: str, sources: list[dict[str, object]]) -> None:
@@ -187,7 +202,7 @@ def test_comma_separated_multi_author_initials_parse_as_distinct_authors(tmp_pat
         ["src-ang-2", "src-ang-3"],
         [source_two, source_three],
     )
-    assert compliance_misses(docx_path, [source_two, source_three]) == []
+    _assert_docx_references_match(docx_path, [source_two, source_three])
 
 
 def test_short_form_and_in_text_extract_surnames_for_single_personal_authors_but_keep_orgs() -> (
@@ -342,10 +357,10 @@ def test_reference_line_and_reference_list_format_given_first_authors_in_harvard
         assert reference_list([f"flat-{index}"], [src]) == [line], raw_author
         flat_sources.append(src)
 
-    # Every rendered flat given-name-first line must pass harvard_ref_check.compliance_misses.
+    # Every rendered flat given-name-first line must carry accepted Harvard author & italic runs.
     flat_docx = tmp_path / "flat-harvard.docx"
     _write_reference_docx(flat_docx, "Urban climate evidence across cities.", flat_sources)
-    assert compliance_misses(flat_docx, flat_sources) == []
+    _assert_docx_references_match(flat_docx, flat_sources)
 
     # Particle surnames preserve particles cleanly in structured and flat forms.
     particle_raw = "Ann van der Berg"
@@ -378,9 +393,9 @@ def test_reference_line_and_reference_list_format_given_first_authors_in_harvard
         ["particle-1"],
         [particle_source],
     )
-    assert compliance_misses(particle_docx, [particle_source]) == []
+    _assert_docx_references_match(particle_docx, [particle_source])
 
-    # Organisational authors stay intact and pass harvard_ref_check.compliance_misses.
+    # Organisational authors stay intact and keep italicised titles in .docx output.
     org_sources: list[dict[str, object]] = [
         {
             "source_id": "org-who",
@@ -422,4 +437,4 @@ def test_reference_line_and_reference_list_format_given_first_authors_in_harvard
     _write_reference_docx(
         org_docx, "Policy guidance (World Health Organization, 2024).", org_sources
     )
-    assert compliance_misses(org_docx, org_sources) == []
+    _assert_docx_references_match(org_docx, org_sources)

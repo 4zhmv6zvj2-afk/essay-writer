@@ -12,7 +12,7 @@ from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer.brief import assignment_gate, brief_checks, cover_spec
 from essay_writer.citations import annotation_prose, cite_open
-from essay_writer.citations.harvard import HarvardCatalog
+from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.diagnostics import operator_event, pack_backup
 from essay_writer.install import update
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
@@ -258,25 +258,13 @@ def test_assignment_gate_contract_refusal_student_fields_and_brief_checks(worksp
     assert brief_checks.simulation_in_brief("Evaluate port strategy.") is False
 
 
-def test_harvard_filter_lines_annotation_prose_and_cite_open_author_normalization() -> None:
-    """HarvardCatalog.filter_lines/uncovered_markers, annotation_prose, and cite_open author normalization."""
-    catalog = HarvardCatalog.from_sources(
-        [{"source_id": "S1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}]
-    )
-    lines = [
-        "Smith, J. (2020) 'Kept work'.",
-        "Jones, A. (2019) 'Withheld work'.",
-        "Clark, B. (2018) 'Rejected work'.",
+def test_uncovered_citation_markers_annotation_prose_and_cite_open_author_normalization() -> None:
+    """uncovered_citation_markers, annotation_prose, and cite_open author normalization."""
+    sources = [{"source_id": "S1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}]
+    kept_lines = ["Smith, J. (2020) 'Kept work'."]
+    assert uncovered_citation_markers(sources, kept_lines, ["Claim [@S1] and unknown [@S9]."]) == [
+        "[@S9]"
     ]
-    filtered = catalog.filter_lines(
-        lines,
-        withheld_tokens=["Jones, 2019", "Smith, 2020"],
-        rejected_surnames=["Clark"],
-    )
-    # Smith is in kept catalog sources so it stays; Jones and Clark are dropped.
-    assert filtered == ["Smith, J. (2020) 'Kept work'."]
-    assert catalog.filter_lines(lines) == lines
-    assert catalog.uncovered_markers(filtered, ["Claim [@S1] and unknown [@S9]."]) == ["[@S9]"]
 
     src = {"author": "Smith, J.", "year": "2020", "title": "Port delays"}
     assert (

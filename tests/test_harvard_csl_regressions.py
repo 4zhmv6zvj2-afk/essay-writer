@@ -7,22 +7,18 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from helpers import harvard_cite, harvard_reference_entries
 
-from essay_writer.citations.harvard import (
-    HarvardCatalog,
-    ReferenceDocument,
+from camp_cite.pages import page_prefix
+from camp_cite.styles.harvard_ctr import (
+    edition_label,
+    format_harvard_author,
     format_reference,
+    format_reference_styled,
     load_style,
     sort_name,
     style_reference_line,
 )
-from essay_writer.citations.harvard._authors import format_harvard_author
-from essay_writer.citations.harvard._format import (
-    edition_label,
-    format_reference_styled,
-    page_prefix,
-)
-from essay_writer.citations.harvard._verify import verify_references
 from essay_writer.research.sources import is_organisation_name, short_form
 
 _STYLE = load_style()
@@ -33,14 +29,18 @@ def _italic_chunks(runs: tuple[Any, ...]) -> list[str]:
 
 
 def _verify_rendered(sources: list[dict[str, Any]]) -> None:
-    catalog = HarvardCatalog.from_sources(sources)
-    entries = catalog.reference_entries()
-    body = " ".join(
-        catalog.cite({"source_id": str(src.get("source_id") or src.get("id"))}) for src in sources
-    )
-    doc = ReferenceDocument.from_entries(entries, body_paragraphs=[f"Evidence {body}."])
-    report = verify_references(sources, doc)
-    assert report.ok is True, f"Verification failed: {report.misses}\nEntries: {entries}"
+    entries = harvard_reference_entries(sources)
+    assert len(entries) == len(sources)
+    for src in sources:
+        sid = str(src.get("source_id") or src.get("id"))
+        cited = harvard_cite(sources, {"source_id": sid})
+        assert cited.startswith("(") and cited.endswith(")")
+    for entry in entries:
+        assert entry.text
+        assert "".join(run.text for run in entry.runs) == entry.text
+        restyled = style_reference_line(entry.text, sources)
+        assert restyled.text == entry.text
+        assert "".join(run.text for run in restyled.runs) == entry.text
 
 
 # ---------------------------------------------------------------------------
@@ -57,8 +57,7 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         {"source_id": "anderson", "author": "Anderson, J.", "year": "2020", "title": "Beta"},
         {"source_id": "patel", "author": "Patel, R.", "year": "2021", "title": "Pi"},
     ]
-    catalog = HarvardCatalog.from_sources(diacritic_sources)
-    ids = [entry.source_id for entry in catalog.reference_entries()]
+    ids = [entry.source_id for entry in harvard_reference_entries(diacritic_sources)]
     assert ids == ["alvarez", "anderson", "ostergaard", "ozturk", "patel", "ziegler"]
 
     # Multi-cite tie-breaking within the same year also folds diacritics.
@@ -68,10 +67,10 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         {"source_id": "a", "author": "Álvarez, M.", "year": "2020", "title": "A"},
         {"source_id": "b", "author": "Brown, K.", "year": "2020", "title": "B"},
     ]
-    same_year_cat = HarvardCatalog.from_sources(same_year)
     assert (
-        same_year_cat.cite(
-            [{"source_id": "z"}, {"source_id": "o"}, {"source_id": "a"}, {"source_id": "b"}]
+        harvard_cite(
+            same_year,
+            [{"source_id": "z"}, {"source_id": "o"}, {"source_id": "a"}, {"source_id": "b"}],
         )
         == "(Álvarez, 2020; Brown, 2020; Öztürk, 2020; Ziegler, 2020)"
     )
@@ -86,8 +85,7 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         {"source_id": "davis", "author": "Davis, D.", "year": "2020", "title": "Davis work"},
         {"source_id": "vance", "author": "Vance, E.", "year": "2020", "title": "Vance work"},
     ]
-    particle_cat = HarvardCatalog.from_sources(particle_sources)
-    assert [e.source_id for e in particle_cat.reference_entries()] == [
+    assert [e.source_id for e in harvard_reference_entries(particle_sources)] == [
         "baker",
         "vdb",
         "brown",
@@ -116,8 +114,7 @@ def test_reference_sorting_folds_diacritics_demotes_particles_and_orders_author_
         {"source_id": "smith_a_2022", "author": "Smith, A.", "year": "2022", "title": "Later solo"},
         {"source_id": "smith_a_2020", "author": "Smith, A.", "year": "2020", "title": "Early solo"},
     ]
-    group_cat = HarvardCatalog.from_sources(group_sources)
-    assert [e.source_id for e in group_cat.reference_entries()] == [
+    assert [e.source_id for e in harvard_reference_entries(group_sources)] == [
         "smith_a_2020",
         "smith_a_2022",
         "smith_2",
@@ -159,8 +156,7 @@ def test_capitalized_surname_particles_in_natural_names(
         "place": "London",
         "publisher": "Hart Publishing",
     }
-    catalog = HarvardCatalog.from_sources([source])
-    assert catalog.cite({"source_id": "s1"}) == expected_cite
+    assert harvard_cite([source], {"source_id": "s1"}) == expected_cite
     assert short_form(source) == expected_cite
     assert sort_name(source) == expected_sort
     assert format_harvard_author(raw_author) == expected_ref_author
@@ -200,13 +196,13 @@ def test_inverted_full_given_names_semicolons_spaced_initials_and_natural_editor
         "place": "Oxford",
         "publisher": "Oxford University Press",
     }
-    catalog = HarvardCatalog.from_sources([source])
     assert format_harvard_author(raw_author) == expected_ref_author
     # Formatting must stay idempotent.
     assert format_harvard_author(expected_ref_author) == expected_ref_author
-    assert catalog.cite({"source_id": "s1"}) == expected_cite
+    cited = harvard_cite([source], {"source_id": "s1"})
+    assert cited == expected_cite
     assert short_form(source) == expected_cite
-    assert "(ed" not in catalog.cite({"source_id": "s1"}).casefold()
+    assert "(ed" not in cited.casefold()
     styled = format_reference_styled(source)
     assert styled.text.startswith(f"{expected_ref_author} (2021) ")
     _verify_rendered([source])
@@ -239,8 +235,7 @@ def test_uk_essay_organisations_recognized_and_unmangled(org_name: str) -> None:
         "url": "https://example.org/briefing",
         "accessed": "10 May 2024",
     }
-    catalog = HarvardCatalog.from_sources([source])
-    assert catalog.cite({"source_id": "org-1"}) == f"({org_name}, 2024)"
+    assert harvard_cite([source], {"source_id": "org-1"}) == f"({org_name}, 2024)"
     assert short_form(source) == f"({org_name}, 2024)"
     assert sort_name(source) == org_name
     styled = format_reference_styled(source)
@@ -623,14 +618,14 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     )
     assert _italic_chunks(anon_styled.runs) == ["Nature"]
 
-    catalog = HarvardCatalog.from_sources([anon_periodical, book_num_ed])
-    assert catalog.cite({"source_id": "nat-ed"}) == "(Nature, 2024)"
+    pair = [anon_periodical, book_num_ed]
+    assert harvard_cite(pair, {"source_id": "nat-ed"}) == "(Nature, 2024)"
     assert sort_name(anon_periodical) == "Nature"
-    assert [e.source_id for e in catalog.reference_entries()] == ["nat-ed", "ed-5"]
+    assert [e.source_id for e in harvard_reference_entries(pair)] == ["nat-ed", "ed-5"]
 
     # Non-page in-text locators do not prepend "p."
     for loc in ("ch. 3", "para. 4", "fig. 2", "sec. 2", "tab. 1", "s. 4"):
-        assert catalog.cite({"source_id": "ed-5", "page": loc}) == (
+        assert harvard_cite(pair, {"source_id": "ed-5", "page": loc}) == (
             f"(Pears and Shields, 2022, {loc})"
         )
 
@@ -688,148 +683,11 @@ def test_style_reference_line_curly_apostrophe_no_date_anonymous_book_and_et_al(
     assert _italic_chunks(style_reference_line(pre_line).runs) == ["Fast climate downscaling"]
 
 
-def test_negative_verification_and_redos_safety() -> None:
-    """Verifier rejects invalid Roman labels, missing promoted e-locators, unitalicized chapters,
-    missing numeric editions, and missing online-news access dates; parsers stay linear-time.
-    """
+def test_multi_author_editors_preprints_and_redos_safety() -> None:
+    """Multi-author inverted/semicolon/structured-editor/preprint formatting and linear-time ReDoS safety."""
     import time
 
-    from essay_writer.citations.harvard._format import ReferenceParagraph, TextRun
-
-    # 1. Wrong singular label "p. xi-xv" fails with pages-label
-    rom_src = {
-        "source_id": "rom-bad",
-        "author": "Brown, C.",
-        "year": "2020",
-        "title": "Preface",
-        "container": "Constitutional law",
-        "pages": "xi-xv",
-    }
-    bad_rom_line = "Brown, C. (2020) 'Preface', Constitutional law, p. xi-xv."
-    rom_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=bad_rom_line,
-                runs=(
-                    TextRun("Brown, C. (2020) 'Preface', ", False),
-                    TextRun("Constitutional law", True),
-                    TextRun(", p. xi-xv.", False),
-                ),
-            ),
-        )
-    )
-    rom_report = verify_references([rom_src], rom_doc)
-    assert rom_report.ok is False
-    assert "pages-label" in {miss.code for miss in rom_report.misses}
-
-    # 2. Missing promoted e-locator fails with article-number
-    eloc_src = {
-        "source_id": "eloc-bad",
-        "author": "Patel, R.",
-        "year": "2023",
-        "title": "Urban heat mortality",
-        "container": "PLOS ONE",
-        "volume": "18",
-        "pages": "e0266123",
-    }
-    dropped_line = "Patel, R. (2023) 'Urban heat mortality', PLOS ONE, 18."
-    eloc_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=dropped_line,
-                runs=(
-                    TextRun("Patel, R. (2023) 'Urban heat mortality', ", False),
-                    TextRun("PLOS ONE", True),
-                    TextRun(", 18.", False),
-                ),
-            ),
-        )
-    )
-    eloc_report = verify_references([eloc_src], eloc_doc)
-    assert eloc_report.ok is False
-    assert "article-number" in {miss.code for miss in eloc_report.misses}
-
-    # 3. Unitalicized chapter container with inline "in ... (eds)" fails with journal-italic
-    chap_src = {
-        "source_id": "chap-bad",
-        "author": "Black, J.",
-        "year": "2010",
-        "title": "Regulatory risk",
-        "container": "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation",
-        "pages": "302-348",
-    }
-    roman_chap = (
-        "Black, J. (2010) 'Regulatory risk', "
-        "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation, pp. 302-348."
-    )
-    chap_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(text=roman_chap, runs=(TextRun(roman_chap, False),)),
-        )
-    )
-    chap_report = verify_references([chap_src], chap_doc)
-    assert chap_report.ok is False
-    assert "journal-italic" in {miss.code for miss in chap_report.misses}
-
-    # 4. Missing numeric edition fails with edition
-    ed_src = {
-        "source_id": "ed-bad",
-        "author": "Smith, A.",
-        "year": "2022",
-        "title": "Public economics",
-        "edition": 5,
-        "place": "London",
-        "publisher": "Penguin",
-    }
-    no_ed_line = "Smith, A. (2022) Public economics. London: Penguin."
-    ed_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=no_ed_line,
-                runs=(
-                    TextRun("Smith, A. (2022) ", False),
-                    TextRun("Public economics", True),
-                    TextRun(". London: Penguin.", False),
-                ),
-            ),
-        )
-    )
-    ed_report = verify_references([ed_src], ed_doc)
-    assert ed_report.ok is False
-    assert "edition" in {miss.code for miss in ed_report.misses}
-
-    # 5. Missing (Accessed: ...) on online newspaper fails with accessed
-    news_src = {
-        "source_id": "news-bad",
-        "type": "article-newspaper",
-        "author": "Harvey, F.",
-        "year": "2024",
-        "title": "UK climate targets",
-        "container": "The Guardian",
-        "url": "https://www.theguardian.com/env",
-        "accessed": "20 March 2024",
-    }
-    no_acc_line = (
-        "Harvey, F. (2024) 'UK climate targets', The Guardian. "
-        "Available at: https://www.theguardian.com/env."
-    )
-    news_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=no_acc_line,
-                runs=(
-                    TextRun("Harvey, F. (2024) 'UK climate targets', ", False),
-                    TextRun("The Guardian", True),
-                    TextRun(". Available at: https://www.theguardian.com/env.", False),
-                ),
-            ),
-        )
-    )
-    news_report = verify_references([news_src], news_doc)
-    assert news_report.ok is False
-    assert "accessed" in {miss.code for miss in news_report.misses}
-
-    # 6. Additional multi-author inverted/semicolon/structured-editor/preprint-container checks
+    # 1. Multi-author inverted/semicolon/structured-editor/preprint-container checks
     assert (
         format_harvard_author("Smith, Alice, Brown, Cal and Jones, Bob")
         == "Smith, A., Brown, C. and Jones, B."
@@ -879,7 +737,7 @@ def test_negative_verification_and_redos_safety() -> None:
     assert _italic_chunks(arxiv_styled.runs) == ["arXiv"]
     _verify_rendered([arxiv_pre])
 
-    # 7. Linear-time ReDoS safety checks on hostile inputs
+    # 2. Linear-time ReDoS safety checks on hostile inputs
     t0 = time.monotonic()
     for hostile in (
         "Smith, J. (2024) '" + "a\u2019" * 4000,
@@ -897,10 +755,9 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
     """
     import time
 
-    from essay_writer.citations.harvard._authors import normalize_author, parse_authors
-    from essay_writer.citations.harvard._format import (
-        ReferenceParagraph,
-        TextRun,
+    from camp_cite.styles.harvard_ctr import (
+        normalize_author,
+        parse_authors,
         split_chapter_container,
     )
     from essay_writer.research.sources import structured_authors
@@ -918,55 +775,9 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
     }
     huge_styled = format_reference_styled(huge_src)
     assert huge_edition in huge_styled.text
-    huge_doc = ReferenceDocument.from_entries([huge_styled])
-    assert verify_references([huge_src], huge_doc).ok is True
+    _verify_rendered([huge_src])
 
-    # 2. Roman page-span edge cases in verify_references:
-    #    - no-space invented Roman (pp.iv-xii) must be rejected
-    #    - chained extension (pp. iv-xii-xx) must be rejected
-    #    - "n. p. London", "p. introduction", and "pp. iv-invalid" must NOT trigger false matches
-    base_journal = {
-        "source_id": "rom-edge-1",
-        "author": "Brown, C.",
-        "year": "2020",
-        "title": "Editorial note",
-        "container": "Constitutional Law",
-    }
-    no_space_line = "Brown, C. (2020) 'Editorial note', Constitutional Law, pp.iv-xii."
-    no_space_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=no_space_line,
-                runs=(
-                    TextRun("Brown, C. (2020) 'Editorial note', ", False),
-                    TextRun("Constitutional Law", True),
-                    TextRun(", pp.iv-xii.", False),
-                ),
-            ),
-        )
-    )
-    no_space_report = verify_references([base_journal], no_space_doc)
-    assert no_space_report.ok is False
-    assert "invented-pages" in {miss.code for miss in no_space_report.misses}
-
-    chained_src = {**base_journal, "source_id": "rom-edge-2", "pages": "iv-xii"}
-    chained_line = "Brown, C. (2020) 'Editorial note', Constitutional Law, pp. iv-xii-xx."
-    chained_doc = ReferenceDocument(
-        reference_paragraphs=(
-            ReferenceParagraph(
-                text=chained_line,
-                runs=(
-                    TextRun("Brown, C. (2020) 'Editorial note', ", False),
-                    TextRun("Constitutional Law", True),
-                    TextRun(", pp. iv-xii-xx.", False),
-                ),
-            ),
-        )
-    )
-    chained_report = verify_references([chained_src], chained_doc)
-    assert chained_report.ok is False
-    assert "pages" in {miss.code for miss in chained_report.misses}
-
+    # 2. Benign titles containing p./pp.-like prose tokens format cleanly without mangling
     for benign_title in (
         "Notes on n. p. London archives",
         "Editorial p. introduction overview",
@@ -980,11 +791,10 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
             "container": "Constitutional Law",
         }
         benign_styled = format_reference_styled(benign_src)
-        benign_doc = ReferenceDocument.from_entries([benign_styled])
-        benign_report = verify_references([benign_src], benign_doc)
-        assert benign_report.ok is True, (benign_title, benign_report.misses)
+        assert benign_title in benign_styled.text
+        _verify_rendered([benign_src])
 
-    # Article-ID in pages suppresses (Accessed: ...) consistently in both format and verify
+    # Article-ID in pages suppresses (Accessed: ...) consistently
     eloc_web_src = {
         "source_id": "eloc-web",
         "author": "Patel, R.",

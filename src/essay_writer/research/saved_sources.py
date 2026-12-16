@@ -33,7 +33,6 @@ from essay_writer.citations.camp_cite_adapter import (
     source_mapping_to_card,
 )
 from essay_writer.citations.cite_open import printed_pages_for
-from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import PAREN, fold_name
 from essay_writer.citations.writer_markers import is_reference_line, marker_ids
 from essay_writer.research.search_state import load_gather_record, load_search_card
@@ -338,10 +337,12 @@ def full_reference(
     referencing_style: str | None = None,
 ) -> str:
     """Full reference line stored on the entry. Defaults to Harvard (Cite Them Right, UK)."""
-    if referencing_style is None or normalize_essay_style(referencing_style) == "harvard_ctr":
-        display_only = {key: value for key, value in source.items() if key != "authors"}
-        return format_reference(display_only).text
-    formatted, _runs = format_reference_for_style(source, referencing_style=referencing_style)
+    payload = (
+        {key: value for key, value in source.items() if key != "authors"}
+        if normalize_essay_style(referencing_style) == "harvard_ctr"
+        else source
+    )
+    formatted, _runs = format_reference_for_style(payload, referencing_style=referencing_style)
     return formatted
 
 

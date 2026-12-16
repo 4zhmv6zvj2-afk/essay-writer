@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 from docx import Document
+from helpers import extract_docx_citation_field_ids
 from lxml import etree
 from openxml_audit import OpenXmlValidator
 
-from essay_writer.citations.harvard._docx import read_reference_document
 from essay_writer.citations.writer_markers import check_writer_pack
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -364,9 +364,8 @@ class TestNativeWordChartsAndInlinePlacement:
         assert fig_idx < disc_idx < tab_idx
 
         # Source cited in source_note becomes a real Word CITATION field and enters References!
-        projected = read_reference_document(out)
-        assert projected is not None
-        assert "doi:10.5555/chart-beta" in projected.field_keys
+        field_ids = extract_docx_citation_field_ids(out)
+        assert "doi:10.5555/chart-beta" in field_ids
         assert any("Patel, R." in p.text for p in doc.paragraphs)
 
     def test_multiple_charts_have_unique_ids_and_pass_ooxml_audit(self, tmp_path: Path) -> None:

@@ -6,7 +6,7 @@ Covers four real-world publisher PDF folio issues without copyrighted/third-part
 3. Unnumbered opening-page backfill, single-page interior-gap backfill, and dominant-spine
    outlier filtering.
 4. End-to-end lowercase Roman page markers across ``writer_markers``, ``manuscript_codec``,
-   ``engine.gates``, ``cite_open.page_span_printed``, ``HarvardCatalog``, and ``word.render``.
+   ``engine.gates``, ``cite_open.page_span_printed``, ``HarvardCtrPlugin``, and ``word.render``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from helpers import docx_citation_fields, make_standard_pdf
+from helpers import docx_citation_fields, harvard_cite, make_standard_pdf
 
 from essay_writer.citations.cite_open import (
     _extract_page_of,
@@ -22,7 +22,6 @@ from essay_writer.citations.cite_open import (
     open_for_citation,
     page_span_printed,
 )
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import (
@@ -414,7 +413,7 @@ def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -
     assert raw_issue is not None
     assert raw_issue.code == "author-year"
 
-    # HarvardCatalog & Word rendering produce clean Harvard Roman in-text citations
+    # HarvardCtrPlugin & Word rendering produce clean Harvard Roman in-text citations
     source = {
         "source_id": "src-gao",
         "short_id": "S1",
@@ -425,11 +424,10 @@ def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -
         "place": "Washington, DC",
         "publisher": "GAO",
     }
-    catalog = HarvardCatalog.from_sources([source])
-    assert catalog.cite(parse_markers("[@S1, p. i]").spans[0]) == (
+    assert harvard_cite([source], parse_markers("[@S1, p. i]").spans[0]) == (
         "(Government Accountability Office, 2024, p. i)"
     )
-    assert catalog.cite(parse_markers("[@S1, pp. i-iii]").spans[0]) == (
+    assert harvard_cite([source], parse_markers("[@S1, pp. i-iii]").spans[0]) == (
         "(Government Accountability Office, 2024, pp. i-iii)"
     )
 
