@@ -35,9 +35,11 @@ __all__ = [
     "PARTICLES",
     "accepted_author_variants",
     "author_identity_key",
+    "cite_author_slots",
     "cite_name",
     "clean_str",
     "clean_text",
+    "format_cite_slots",
     "format_harvard_author",
     "format_natural_initials_list",
     "given_initials",
@@ -750,6 +752,135 @@ def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
         if name:
             names.append(name)
     return names
+
+
+_SPACED_INITIAL_DOT = re.compile(r"\.(?=[A-Z])")
+
+
+def _spaced_initials(raw_initials: str) -> str:
+    if not raw_initials:
+        return ""
+    return _SPACED_INITIAL_DOT.sub(". ", raw_initials)
+
+
+def _person_slot_from_text(chunk: str) -> tuple[str, str]:
+    cleaned = strip_trailing_editor_paren(chunk.strip())
+    if not cleaned:
+        return ("", "")
+    if is_organisation_name(cleaned):
+        return (cleaned, "")
+    if "," in cleaned:
+        subparts = _comma_parts(cleaned)
+        inv = _parse_inverted_sequence(subparts, allow_given_words=True)
+        if inv is not None and len(inv) == 1:
+            fam, giv, _suf = inv[0]
+            return (normalize_surname_case(fam), _spaced_initials(given_initials(giv)))
+        family, given = (part.strip() for part in cleaned.split(",", 1))
+        if family and given:
+            given_core, _suf = split_given_suffix(given)
+            return (normalize_surname_case(family), _spaced_initials(given_initials(given_core)))
+    split = split_natural_person_parts(cleaned)
+    if split is not None:
+        family, given, _suf = split
+        return (normalize_surname_case(family), _spaced_initials(given_initials(given)))
+    return (_one_author(cleaned), "")
+
+
+def cite_author_slots(
+    source: Mapping[str, Any],
+    style: Mapping[str, Any],
+) -> tuple[tuple[tuple[str, str], ...], bool]:
+    """Return ``(slots, has_et_al)`` of ``(family_or_org, spaced_initials)`` for disambiguation."""
+    del style
+    ed_view = _standalone_editor_source(source)
+    if ed_view is not None:
+        source = ed_view
+    if is_anonymous_periodical(source):
+        return ((), False)
+
+    records = source.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        slots: list[tuple[str, str]] = []
+        has_et_al = False
+        for record in records:
+            if isinstance(record, str):
+                raw = record.strip()
+                if _ET_AL.search(raw) is not None:
+                    has_et_al = True
+                    raw = _ET_AL.sub("", raw).strip()
+                if raw:
+                    fam, inits = _person_slot_from_text(normalize_author(raw))
+                    if fam:
+                        slots.append((fam, inits))
+            elif isinstance(record, Mapping):
+                if record.get("et_al") is True:
+                    has_et_al = True
+                org = record.get("organisation")
+                if isinstance(org, str) and org.strip():
+                    slots.append((org.strip(), ""))
+                    continue
+                family = clean_text(record.get("family")) or ""
+                given = clean_text(record.get("given")) or ""
+                if family:
+                    if given:
+                        given_core, _suf = split_given_suffix(given)
+                        slots.append(
+                            (
+                                normalize_surname_case(family),
+                                _spaced_initials(given_initials(given_core)),
+                            )
+                        )
+                    else:
+                        slots.append((family, ""))
+        return (tuple(slots), has_et_al)
+
+    raw_author = clean_text(source.get("author")) or ""
+    if not raw_author:
+        return ((), False)
+    is_org = source.get("organisation") is True
+    if is_org or _is_plain_organisation(raw_author):
+        return (((raw_author, ""),), False)
+    normalized = strip_trailing_editor_paren(normalize_author(raw_author, organisation=False))
+    has_et_al = _ET_AL.search(normalized) is not None
+    head = _ET_AL.sub("", normalized).strip() if has_et_al else normalized
+    if not head:
+        return ((), has_et_al)
+    if is_organisation_name(head):
+        return (((head, ""),), has_et_al)
+    slots = []
+    for chunk in _split_identity_authors(head):
+        fam, inits = _person_slot_from_text(chunk)
+        if fam:
+            slots.append((fam, inits))
+    return (tuple(slots), has_et_al)
+
+
+def format_cite_slots(
+    slots: Sequence[tuple[str, str]],
+    *,
+    shown_count: int,
+    initial_positions: set[int] | frozenset[int],
+    has_et_al: bool,
+    style: Mapping[str, Any],
+) -> str:
+    """Format in-text Harvard CTR authors from ``slots`` with optional initial/et-al disambiguation."""
+    if not slots:
+        return ""
+    k = max(1, min(shown_count, len(slots)))
+    names = [
+        f"{inits} {fam}" if (idx in initial_positions and inits) else fam
+        for idx, (fam, inits) in enumerate(slots[:k])
+    ]
+    if k < len(slots) or has_et_al:
+        if len(names) == 1:
+            return f"{names[0]} {style['et_al_label']}"
+        return str(style["author_comma"]).join(names) + f" {style['et_al_label']}"
+    if len(names) == 1:
+        return names[0]
+    joiner = f" {style['author_and']} "
+    if len(names) == 2:
+        return joiner.join(names)
+    return str(style["author_comma"]).join(names[:-1]) + joiner + names[-1]
 
 
 def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:

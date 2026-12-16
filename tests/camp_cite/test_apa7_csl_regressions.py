@@ -2617,3 +2617,14 @@ def test_apa7_security_hardening_and_review_followup_regressions() -> None:
                     assert item.locator is None, (
                         f"False locator parsed from {prose!r}: {item.locator!r}"
                     )
+
+    # 7. _format_season_apa collapses internal whitespace in linear O(n) time
+    from camp_cite.styles.apa7._format import _format_season_apa
+
+    t0 = time.monotonic()
+    assert _format_season_apa("Spring" + " " * 25_000 + "Fall") == "Spring Fall"
+    assert (
+        _format_season_apa("spring" + " " * 25_000 + "-" + " " * 25_000 + "fall")
+        == "Spring\u2013Fall"
+    )
+    assert time.monotonic() - t0 < 0.25

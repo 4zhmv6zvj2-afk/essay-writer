@@ -632,6 +632,8 @@ class EvidenceRecord(_IRModel):
     arxiv_id: str = ""
     version: str = ""
     archive: str = ""
+    original_date: str = ""
+    original_title: str = ""
 
     def __post_init__(self) -> None:
         _require_source_id(self.source_id, "source_id")
@@ -674,6 +676,8 @@ class EvidenceRecord(_IRModel):
         _require_str(self.arxiv_id, "arxiv_id", allow_empty=True)
         _require_str(self.version, "version", allow_empty=True)
         _require_str(self.archive, "archive", allow_empty=True)
+        _require_str(self.original_date, "original_date", allow_empty=True)
+        _require_str(self.original_title, "original_title", allow_empty=True)
         object.__setattr__(self, "authors", authors)
         object.__setattr__(self, "printed_pages", pages)
         object.__setattr__(self, "quotes", quotes)
@@ -739,6 +743,10 @@ class EvidenceRecord(_IRModel):
             payload["version"] = self.version
         if self.archive:
             payload["archive"] = self.archive
+        if self.original_date:
+            payload["original_date"] = self.original_date
+        if self.original_title:
+            payload["original_title"] = self.original_title
         return payload
 
     @classmethod
@@ -788,6 +796,8 @@ class EvidenceRecord(_IRModel):
             arxiv_id=_opt_str("arxiv_id"),
             version=_opt_str("version"),
             archive=_opt_str("archive"),
+            original_date=_opt_str("original_date"),
+            original_title=_opt_str("original_title"),
         )
 
 

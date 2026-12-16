@@ -855,3 +855,123 @@ def test_generate_rejects_spoofed_doi_substring_url_as_non_doi() -> None:
     )
     assert resolver.doi_calls == ["10.1000/resolved"]
     assert any(spoofed in entry.text for entry in res.entries)
+
+
+def test_generate_preserves_date_ranges_original_fields_and_structured_contributors() -> None:
+    from camp_cite.engine import _card_from_input, _parse_partial_date
+
+    # 1. Date range parsing (slash and en-dash month/day ranges + invalid bounds rejected)
+    d_ym_slash = _parse_partial_date("", "2024-05/2024-06")
+    assert d_ym_slash is not None
+    assert (d_ym_slash.year, d_ym_slash.month, d_ym_slash.end_year, d_ym_slash.end_month) == (
+        2024,
+        5,
+        2024,
+        6,
+    )
+    d_ymd_slash = _parse_partial_date("", "2024-05-14/2024-05-16")
+    assert d_ymd_slash is not None
+    assert (
+        d_ymd_slash.year,
+        d_ymd_slash.month,
+        d_ymd_slash.day,
+        d_ymd_slash.end_year,
+        d_ymd_slash.end_month,
+        d_ymd_slash.end_day,
+    ) == (2024, 5, 14, 2024, 5, 16)
+    d_ym_dash = _parse_partial_date("", "2024-05\u201306")
+    assert d_ym_dash is not None
+    assert (d_ym_dash.year, d_ym_dash.month, d_ym_dash.end_year, d_ym_dash.end_month) == (
+        2024,
+        5,
+        2024,
+        6,
+    )
+    d_ymd_dash = _parse_partial_date("", "2024-05-14\u201316")
+    assert d_ymd_dash is not None
+    assert (d_ymd_dash.year, d_ymd_dash.month, d_ymd_dash.day, d_ymd_dash.end_day) == (
+        2024,
+        5,
+        14,
+        16,
+    )
+    d_invalid = _parse_partial_date("", "2024-13/2024-14")
+    assert d_invalid is not None
+    assert d_invalid.month is None and d_invalid.end_month is None
+
+    # 2. Dict input preserves original_date, original_title, date ranges, and structured contributors
+    mag_dict = {
+        "source_id": "M1",
+        "source_type": "magazine",
+        "authors": [
+            {
+                "family": "Gogh",
+                "given": "Vincent",
+                "non_dropping_particle": "van",
+                "suffix": "Jr.",
+            },
+            {"family": "Beethoven", "given": "Ludwig", "dropping_particle": "van"},
+        ],
+        "published_date": "2024-05/2024-06",
+        "title": "Estuary storm surge preparedness",
+        "container_title": "Coastal Monthly",
+    }
+    org_dict = {
+        "source_id": "O1",
+        "source_type": "report",
+        "authors": [
+            {
+                "literal": "National Institute of Mental Health",
+                "is_organisation": True,
+                "organisation_abbreviation": "NIMH",
+                "parent_organisation": "U.S. Department of Health and Human Services",
+            }
+        ],
+        "year": "2022",
+        "title": "Community stress brief",
+    }
+    classic_dict = {
+        "source_id": "C1",
+        "source_type": "book",
+        "authors": [{"literal": "Plato", "is_mononym": True}],
+        "year": "2021",
+        "original_date": "1908",
+        "original_title": "Politeia",
+        "title": "The Republic",
+        "publisher": "Classic Press",
+    }
+    static_dict = {
+        "source_id": "ST1",
+        "source_type": "book",
+        "authors": [{"literal": "Mao Zedong", "static_ordering": True, "role": "author"}],
+        "year": "2020",
+        "title": "Selected essays",
+        "publisher": "Archive Press",
+    }
+
+    c_mag, _ = _card_from_input(mag_dict, 0)
+    assert c_mag.authors[0].non_dropping_particle == "van"
+    assert c_mag.authors[0].suffix == "Jr."
+    assert c_mag.authors[1].dropping_particle == "van"
+
+    c_org, _ = _card_from_input(org_dict, 1)
+    assert c_org.authors[0].is_organisation is True
+    assert c_org.authors[0].organisation_abbreviation == "NIMH"
+    assert c_org.authors[0].parent_organisation == "U.S. Department of Health and Human Services"
+
+    c_classic, _ = _card_from_input(classic_dict, 2)
+    assert c_classic.authors[0].is_mononym is True
+    assert c_classic.original_date is not None and c_classic.original_date.year == 1908
+    assert c_classic.original_title == "Politeia"
+
+    c_static, _ = _card_from_input(static_dict, 3)
+    assert c_static.authors[0].static_ordering is True
+    assert c_static.authors[0].role == "author"
+
+    res = generate((mag_dict, org_dict, classic_dict, static_dict), style_id="apa7")
+    entries_by_id = {e.source_id: e.text for e in res.entries}
+    cites_by_id = {c.source_id: c.parenthetical for c in res.citations}
+    assert "(2024, May\u2013June)." in entries_by_id["M1"]
+    assert "U.S. Department of Health and Human Services." in entries_by_id["O1"]
+    assert cites_by_id["C1"] == "(Plato, 1908/2021)"
+    assert "(Original work published 1908)" in entries_by_id["C1"] or "1908" in entries_by_id["C1"]

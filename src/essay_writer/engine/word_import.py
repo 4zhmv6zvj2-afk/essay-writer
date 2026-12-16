@@ -51,7 +51,12 @@ from essay_writer.domain.ir import (
     SectionIR,
     StudentSeedNote,
 )
-from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.domain.manuscript_codec import (
+    NON_PAGE_LOCATOR_PAT,
+    STRICT_ROMAN_PAT,
+    is_non_page_locator,
+    parse_section_markdown,
+)
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     is_organisation_name,
@@ -138,23 +143,28 @@ _YEAR_CORE_PAT: Final[str] = (
     r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-[a-z])?|no\s+date(?:\s+[a-z])?|"
     r"in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?"
 )
+_PAGE_SPAN_CORE: Final[str] = (
+    rf"(?:\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?|{STRICT_ROMAN_PAT}(?:\s*+[-–—]\s*+{STRICT_ROMAN_PAT})?)"
+)
 _PAGE_TAIL_PAT: Final[str] = (
-    r"(?:(?:,\s*(?P<page_label>pp?\.?)\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))"
+    rf"(?:(?:,\s*+(?P<page_label>pp?\.?)\s*+(?P<page>{_PAGE_SPAN_CORE})"
+    rf"|:\s*+(?P<colon_page>\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?)"
+    rf"|,\s*+(?P<non_page>{NON_PAGE_LOCATOR_PAT})))"
 )
 _CITE_ITEM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?:,\s*|\s+)(?P<year>{_YEAR_CORE_PAT}){_PAGE_TAIL_PAT}?\s*$",
+    rf"(?:,\s*+|\s++)(?P<year>{_YEAR_CORE_PAT}){_PAGE_TAIL_PAT}?\s*+$",
     re.IGNORECASE,
 )
 _TAIL_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?:,\s*|\s+and\s+|\s*&\s*|\s+)"
+    rf"(?:,\s*+|\s++and\s++|\s*+&\s*+|\s++)"
     rf"(?P<year>{_YEAR_CORE_PAT})"
-    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?"
-    rf"\s*$",
+    rf"{_PAGE_TAIL_PAT}?"
+    rf"\s*+$",
     re.IGNORECASE,
 )
 _BARE_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?P<year>{_YEAR_CORE_PAT})"
-    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<page>\d+(?:\s*[-–—]\s*\d+)?))?\s*$",
+    rf"{_PAGE_TAIL_PAT}?\s*+$",
     re.IGNORECASE,
 )
 _NARRATIVE_SECONDARY_INNER_RE: Final[re.Pattern[str]] = re.compile(
@@ -228,7 +238,9 @@ _INSTITUTION_CONNECTORS: Final[frozenset[str]] = frozenset(
 _OUTSIDE_CITED_IN_RE: Final[re.Pattern[str]] = re.compile(
     rf"\(\s*(?P<primary_year>{_YEAR_CORE_PAT})\s*\)\s*,?\s*(?:as\s+)?(?:cited|quoted)\s+in\s+"
     rf"(?P<sec_author>[^()\n]{{2,140}}?)\s*\(\s*(?P<sec_year>{_YEAR_CORE_PAT})"
-    rf"(?:(?:,\s*pp?\.?\s*|:\s*)(?P<sec_page>\d+(?:\s*[-–—]\s*\d+)?))?\s*\)",
+    rf"(?:,\s*+pp?\.?\s*+(?P<sec_page>{_PAGE_SPAN_CORE})"
+    rf"|:\s*+(?P<sec_colon_page>\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?)"
+    rf"|,\s*+(?P<sec_non_page>{NON_PAGE_LOCATOR_PAT}))?\s*\)",
     re.IGNORECASE,
 )
 _ORG_SPELLING_PAIRS: Final[tuple[tuple[str, str], ...]] = (
@@ -493,16 +505,31 @@ def _normalize_year_key(year: str) -> str:
     return cleaned
 
 
+def _extract_tail_locator(match: re.Match[str]) -> str:
+    return (
+        match.group("page") or match.group("colon_page") or match.group("non_page") or ""
+    ).strip()
+
+
 def _format_marker_item(source_id: str, raw_page: str) -> str:
     safe_page = sanitize_citation_page(raw_page)
     if safe_page is None:
         raise ValueError(f"Invalid citation page locator: {raw_page!r}")
+    if not safe_page:
+        return f"@{source_id}"
+    if is_non_page_locator(safe_page):
+        normalized_loc = _PAGE_RANGE_SEP_RE.sub("-", safe_page)
+        return f"@{source_id}, {normalized_loc}"
     page = _PAGE_PREFIX_RE.sub("", safe_page).strip()
     if not page:
         return f"@{source_id}"
     if _PAGE_RANGE_SEP_RE.search(page):
         normalized_range = _PAGE_RANGE_SEP_RE.sub("-", page)
+        if normalized_range.replace("-", "").isalpha():
+            normalized_range = normalized_range.lower()
         return f"@{source_id}, pp. {normalized_range}"
+    if page.isalpha():
+        page = page.lower()
     return f"@{source_id}, p. {page}"
 
 
@@ -864,7 +891,9 @@ def _build_citation_lookup(
     )
 
 
-_VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\bpp?\.?\s*(\d+(?:\s*[-–—]\s*\d+)?)")
+_VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?i)(?:\bpp?\.?\s*+({_PAGE_SPAN_CORE})|,\s*+({NON_PAGE_LOCATOR_PAT}))"
+)
 
 
 def _citation_field_visible_edited(
@@ -875,7 +904,9 @@ def _citation_field_visible_edited(
     """Return True when a student visibly edited a Word CITATION field away from its hidden instrText."""
     expected_pages = sorted(p for _, raw_pg in items if (p := sanitize_citation_page(raw_pg)))
     visible_pages = sorted(
-        p for raw_pg in _VIS_PAGE_RE.findall(vis_clean) if (p := sanitize_citation_page(raw_pg))
+        p
+        for g_page, g_non_page in _VIS_PAGE_RE.findall(vis_clean)
+        if (p := sanitize_citation_page(g_page or g_non_page))
     )
     if expected_pages != visible_pages:
         return True
@@ -1372,7 +1403,7 @@ def _parse_author_years_part(candidate: str) -> tuple[str, list[tuple[str, str]]
         prefix_rem = working[: m.start()].strip()
         if not prefix_rem:
             break
-        items_rev.append((m.group("year").strip(), (m.group("page") or "").strip()))
+        items_rev.append((m.group("year").strip(), _extract_tail_locator(m)))
         working = prefix_rem
     if not items_rev:
         return None
@@ -1392,7 +1423,7 @@ def _parse_narrative_year_body(inner: str) -> list[tuple[str, str]] | None:
     for seg in segments:
         bare = _BARE_YEAR_PAGE_RE.fullmatch(seg)
         if bare is not None:
-            results.append((bare.group("year").strip(), (bare.group("page") or "").strip()))
+            results.append((bare.group("year").strip(), _extract_tail_locator(bare)))
             continue
         peeled = _parse_author_years_part(seg)
         if peeled is None:
@@ -1401,7 +1432,7 @@ def _parse_narrative_year_body(inner: str) -> list[tuple[str, str]] | None:
         first_bare = _BARE_YEAR_PAGE_RE.fullmatch(first_part)
         if first_bare is None:
             return None
-        results.append((first_bare.group("year").strip(), (first_bare.group("page") or "").strip()))
+        results.append((first_bare.group("year").strip(), _extract_tail_locator(first_bare)))
         results.extend(tail_items)
     return results if results else None
 
@@ -1504,7 +1535,7 @@ def _relink_narrative_secondary_citations(
             continue
         sec_author = sec_tail[: tail_match.start()].strip()
         sec_year = tail_match.group("year").strip()
-        sec_page = (tail_match.group("page") or "").strip()
+        sec_page = _extract_tail_locator(tail_match)
         if not sec_author or not any(ch.isupper() for ch in sec_author):
             unrecognized.append(f"{primary_author} ({inner})")
             continue
@@ -1540,7 +1571,12 @@ def _relink_narrative_secondary_citations(
             continue
         sec_author = out_m.group("sec_author").strip()
         sec_year = out_m.group("sec_year").strip()
-        sec_page = (out_m.group("sec_page") or "").strip()
+        sec_page = (
+            out_m.group("sec_page")
+            or out_m.group("sec_colon_page")
+            or out_m.group("sec_non_page")
+            or ""
+        ).strip()
         sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
         if sid is None:
             unrecognized.append(text[abs_start:m_end])
@@ -1625,7 +1661,7 @@ def _relink_parenthetical_citations(
                 if sec_match is not None:
                     sec_author = sec_tail[: sec_match.start()].strip()
                     sec_year = sec_match.group("year").strip()
-                    sec_page = (sec_match.group("page") or "").strip()
+                    sec_page = _extract_tail_locator(sec_match)
                     if sec_author and any(ch.isupper() for ch in sec_author):
                         saw_any_citation = True
                         last_author_part = None
@@ -1643,7 +1679,7 @@ def _relink_parenthetical_citations(
             if bare_year is not None and last_author_part is not None and not prefix_text:
                 saw_any_citation = True
                 yr = bare_year.group("year").strip()
-                pg = (bare_year.group("page") or "").strip()
+                pg = _extract_tail_locator(bare_year)
                 sid = _resolve_author_maybe_the(lookup, last_author_part, yr)
                 if sid is not None:
                     resolved_markers.append(_format_marker_item(sid, pg))
@@ -1669,11 +1705,14 @@ def _relink_parenthetical_citations(
                 if sid is not None:
                     part_resolved.append(_format_marker_item(sid, pg))
                 else:
-                    page_sfx = (
-                        f", p. {pg}"
-                        if pg and _PAGE_RANGE_SEP_RE.search(pg) is None
-                        else (f", pp. {pg}" if pg else "")
-                    )
+                    if pg and is_non_page_locator(pg):
+                        page_sfx = f", {pg}"
+                    elif pg and _PAGE_RANGE_SEP_RE.search(pg) is None:
+                        page_sfx = f", p. {pg}"
+                    elif pg:
+                        page_sfx = f", pp. {pg}"
+                    else:
+                        page_sfx = ""
                     part_unresolved.append(f"{yr}{page_sfx}")
 
             if part_resolved:
