@@ -101,14 +101,21 @@ def canonical_doi(value: object) -> str:
 def strip_trailing_url_punct(text: str) -> str:
     """Strip trailing sentence punctuation and unmatched closing parentheses from a URL token."""
     raw = text.strip()
-    while raw:
-        if raw[-1] in ".,;":
-            raw = raw[:-1]
-        elif raw[-1] == ")" and raw.count(")") > raw.count("("):
-            raw = raw[:-1]
+    if not raw:
+        return ""
+    open_p = raw.count("(")
+    close_p = raw.count(")")
+    end = len(raw)
+    while end > 0:
+        ch = raw[end - 1]
+        if ch in ".,;":
+            end -= 1
+        elif ch == ")" and close_p > open_p:
+            end -= 1
+            close_p -= 1
         else:
             break
-    return raw
+    return raw[:end]
 
 
 def canonical_url(value: object) -> str:

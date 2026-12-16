@@ -2471,3 +2471,149 @@ def test_apa7_tier2_sorting_group_collapse_dates_names_and_fallbacks() -> None:
         plugin.render_cluster(cl_sp, plugin.plan_document((j22,), (cl_sp,))).inline_text
         == "Freud (see 1900, as cited in Jones, 2022)"
     )
+
+
+def test_apa7_security_hardening_and_review_followup_regressions() -> None:
+    from camp_cite.identifiers import canonical_url
+
+    plugin = _apa()
+
+    # 1. Linear-time canonical_url with 20k trailing ')' and season with 20k internal spaces
+    started = time.perf_counter()
+    assert canonical_url("https://example.com/" + ")" * 20_000) == "https://example.com/"
+    season_card = SourceCard(
+        "long_season",
+        "article-magazine",
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(year=2024, season="a" + " " * 20_000 + "b"),
+        title="Season test",
+        container_title="Quarterly",
+    )
+    bib_season = plugin.render_bibliography(plugin.plan_document((season_card,)))
+    assert len(bib_season) == 1
+    assert time.perf_counter() - started < 0.5
+
+    # 2. >4,300-digit volume and pages do not raise Python int-str-digits ValueError
+    huge_vol = SourceCard(
+        "huge_vol",
+        SourceType.BOOK,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Series",
+        volume="9" * 4301,
+    )
+    huge_pages = SourceCard(
+        "huge_pages",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Long pages",
+        container_title="Journal",
+        volume="1",
+        pages="1" + "0" * 4300 + "-2",
+    )
+    plan_huge = plugin.plan_document((huge_vol, huge_pages))
+    bib_huge = {e.source_id: e.text for e in plugin.render_bibliography(plan_huge)}
+    assert "1" + "0" * 4300 + "\u2013" + "1" + "0" * 4299 + "2" in bib_huge["huge_pages"]
+    assert "Vol. " + "9" * 4301 in bib_huge["huge_vol"]
+
+    # 3. Stray trailing periods stripped on container_title and collection_title
+    dot_journal = SourceCard(
+        "dot_j",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Article",
+        container_title="Journal Name.",
+        volume="12",
+        issue="3",
+        pages="1-10",
+    )
+    dot_series = SourceCard(
+        "dot_s",
+        SourceType.REPORT,
+        authors=(Contributor("Jones", "R."),),
+        published_date=PartialDate(2021),
+        title="Energy outlook",
+        report_number="45",
+        edition="2",
+        collection_title="Series Name.",
+        publisher="IEA",
+    )
+    bib_dots = {
+        e.source_id: e
+        for e in plugin.render_bibliography(plugin.plan_document((dot_journal, dot_series)))
+    }
+    assert "Journal Name, 12(3), 1\u201310." in bib_dots["dot_j"].text
+    assert [r.text for r in bib_dots["dot_j"].runs if r.italic] == ["Journal Name", "12"]
+    assert "(Report No. 45; 2nd ed., Series Name)." in bib_dots["dot_s"].text
+
+    # 4. Raw-only date "14 May 2020" sorts as 2020 (after 1999), while "731" still sorts as 731
+    plan_raw_dates = plugin.plan_document(
+        (
+            SourceCard(
+                "raw_dmy",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(raw="14 May 2020"),
+                title="DMY",
+            ),
+            SourceCard(
+                "y1999",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(1999),
+                title="Structured",
+            ),
+            SourceCard(
+                "raw_731",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(raw="731"),
+                title="Early",
+            ),
+        )
+    )
+    assert plan_raw_dates.bibliography_order == ("raw_731", "y1999", "raw_dmy")
+
+    # 5. Blog entry with parent_organisation emits parent_organisation after italic blog name
+    blog_parent = SourceCard(
+        "blog_p",
+        "post-weblog",
+        authors=(
+            Contributor(
+                literal="National Institute of Mental Health",
+                parent_organisation="U.S. Department of Health and Human Services",
+                is_organisation=True,
+            ),
+        ),
+        published_date=PartialDate(year=2020, month=5, day=1),
+        title="Director message on mental health",
+        container_title="NIMH Blog",
+        url="https://example.org/nimh/blog",
+    )
+    bib_bp = plugin.render_bibliography(plugin.plan_document((blog_parent,)))[0]
+    assert (
+        bib_bp.text
+        == "National Institute of Mental Health. (2020, May 1). Director message on mental health. "
+        "NIMH Blog. U.S. Department of Health and Human Services. https://example.org/nimh/blog"
+    )
+    assert [r.text for r in bib_bp.runs if r.italic] == ["NIMH Blog"]
+
+    # 6. Negative prose tests: chapters/sections/paragraphs/lines in prose are not parsed as locators
+    for prose in (
+        "These chapters outline the methodology in detail.",
+        "Several sections were revised after peer review.",
+        "Earlier paragraphs introduced the main hypotheses.",
+        "Multiple lines of evidence support the model.",
+        "(Smith, 2020, chapters discussed in detail)",
+        "(Smith, 2020, sections of the report)",
+        "(Smith, 2020, paragraphs on methodology)",
+        "(Smith, 2020, lines of reasoning)",
+    ):
+        for cand in plugin.parse_citations(prose):
+            if cand.cluster is not None:
+                for item in cand.cluster.items:
+                    assert item.locator is None, (
+                        f"False locator parsed from {prose!r}: {item.locator!r}"
+                    )

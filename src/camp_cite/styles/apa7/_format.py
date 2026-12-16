@@ -47,7 +47,8 @@ _MONTH_NAMES = (
 )
 
 _NUMERIC_YEAR = re.compile(r"^(?:ca\.\s+)?\d{1,4}(?:\u2013\d{1,4})?$")
-_RAW_YEAR_RE = re.compile(r"\b(\d{1,4})\b")
+_RAW_FOUR_DIGIT_YEAR_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.ASCII)
+_RAW_SHORT_YEAR_RE = re.compile(r"(?<!\d)(\d{1,3})(?!\d)", re.ASCII)
 _PAGE_LABEL_PREFIX = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
 _PAGE_RANGE_SEP = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
@@ -91,7 +92,7 @@ _SEASON_SORT_MONTH: dict[str, int] = {
 }
 _BLOG_TYPE_ALIASES: frozenset[str] = frozenset({"post-weblog", "blog", "blog_post", "weblog"})
 _MANUSCRIPT_TYPE_ALIASES: frozenset[str] = frozenset({"manuscript"})
-_LEADING_INT_RE = re.compile(r"^(\d+)")
+_LEADING_INT_RE = re.compile(r"^(\d{1,12})(?!\d)", re.ASCII)
 
 CORE_SUPPORTED_SOURCE_TYPES: frozenset[SourceType] = frozenset(
     {
@@ -297,7 +298,7 @@ def _expand_numeric_page_range(start: str, end: str) -> str:
         return end
     if len(end) < len(start):
         candidate = start[: len(start) - len(end)] + end
-        if int(candidate) > int(start):
+        if candidate > start:
             return candidate
     return end
 
@@ -433,7 +434,9 @@ def _format_season_apa(raw: str) -> str:
     if not cleaned:
         return ""
     titled = _SEASON_WORDS_RE.sub(lambda m: m.group(1).capitalize(), cleaned)
-    return re.sub(r"\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+", _EN_DASH, titled)
+    if not _HAS_RANGE_DASH.search(titled):
+        return titled
+    return _EN_DASH.join(part.strip() for part in _HAS_RANGE_DASH.split(titled))
 
 
 def _season_sort_month(raw: str) -> int:
@@ -520,7 +523,8 @@ def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, in
     if date.year is not None:
         year_val = date.year
     else:
-        raw_m = _RAW_YEAR_RE.search(clean_str(date.raw))
+        raw_date = clean_str(date.raw)
+        raw_m = _RAW_FOUR_DIGIT_YEAR_RE.search(raw_date) or _RAW_SHORT_YEAR_RE.search(raw_date)
         year_val = int(raw_m.group(1)) if raw_m is not None else 0
     stype = normalize_source_type(card.source_type)
     if stype in _FULL_DATE_TYPES:
@@ -579,7 +583,7 @@ def format_work_title_sentence(card: SourceCard) -> str:
 
 def format_container_title(card: SourceCard, *, target_casing: str) -> str:
     """Format container/journal/book title cleanly while protecting ``parsed_reference``."""
-    raw = clean_str(card.container_title)
+    raw = _strip_stray_trailing_period(clean_str(card.container_title))
     if not raw:
         return ""
     if target_casing == "title":
@@ -817,7 +821,7 @@ def _format_report_identifier(card: SourceCard) -> str:
     vol_lbl = _format_book_volume_apa(card.volume) if not clean_str(card.volume_title) else ""
     if vol_lbl:
         mono_parts.append(vol_lbl)
-    series = clean_str(card.collection_title)
+    series = _strip_stray_trailing_period(clean_str(card.collection_title))
     if series:
         mono_parts.append(series)
     if mono_parts:
@@ -1216,12 +1220,17 @@ def format_reference_styled(
                 builder.append(title, italic=False)
                 _append_genre_bracket(builder, card)
                 builder.ensure_period()
-            blog_name = format_container_title(card, target_casing="title") or clean_str(
-                card.publisher
-            )
+            blog_name = format_container_title(
+                card, target_casing="title"
+            ) or _strip_stray_trailing_period(clean_str(card.publisher))
             if blog_name and not _same_entity(_sole_org_author_name(card), blog_name):
                 builder.space_if_needed()
                 builder.append(blog_name, italic=True)
+                builder.ensure_period()
+            parent_org = _parent_organisation_name(card)
+            if parent_org and not _same_entity(parent_org, blog_name):
+                builder.space_if_needed()
+                builder.append(parent_org)
                 builder.ensure_period()
         else:
             if title and not title_used_as_author:
