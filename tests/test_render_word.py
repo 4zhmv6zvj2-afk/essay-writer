@@ -479,3 +479,68 @@ def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
     assert plan_calls == 1
     assert text == direct.text
     assert runs == direct_runs
+
+    # Uniform plugin routing aligns harvard_ctr single-source formatting with word/render.py,
+    # harvard_au, and apa7: undated works emit "(no date)", published_date/conference_date
+    # supply the year, and the "journal" alias maps to the italicized container field.
+    undated_text, undated_runs = format_reference_for_style(
+        {"source_id": "u1", "author": "John Smith", "title": "Undated guide", "publisher": "OUP"},
+        referencing_style="harvard_ctr",
+    )
+    assert undated_text == "Smith, J. (no date) Undated guide. OUP."
+    assert [seg for seg, it in undated_runs if it] == ["Undated guide"]
+
+    pub_date_text, pub_date_runs = format_reference_for_style(
+        {
+            "source_id": "p1",
+            "author": "Jane Doe",
+            "published_date": "2023-05-14",
+            "title": "Spring review",
+            "publisher": "Press",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert pub_date_text == "Doe, J. (2023) Spring review. Press."
+    assert [seg for seg, it in pub_date_runs if it] == ["Spring review"]
+
+    conf_date_text, conf_date_runs = format_reference_for_style(
+        {
+            "source_id": "c1",
+            "author": "Alan Brown",
+            "source_type": "conference_paper",
+            "conference_date": "2022-06-12",
+            "conference_name": "Maritime Summit",
+            "title": "Port models",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert conf_date_text == "Brown, A. (2022) 'Port models', Maritime Summit. 12 June."
+    assert [seg for seg, it in conf_date_runs if it] == ["Maritime Summit"]
+
+    journal_alias_text, journal_alias_runs = format_reference_for_style(
+        {
+            "source_id": "j1",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Port governance",
+            "journal": "Maritime Policy",
+            "volume": "10",
+            "pages": "1-12",
+        },
+        referencing_style="harvard_ctr",
+    )
+    assert (
+        journal_alias_text == "Smith, J. (2020) 'Port governance', Maritime Policy, 10, pp. 1-12."
+    )
+    assert [seg for seg, it in journal_alias_runs if it] == ["Maritime Policy"]
+
+    # annotation_prose._formatted_author_lead strips control/bidi/newline characters consistently.
+    from essay_writer.citations.annotation_prose import _formatted_author_lead
+
+    assert _formatted_author_lead({"author": "Smith,\x00\u202e J."}) == "Smith, J"
+    assert _formatted_author_lead({"author": "John\r\n\tSmith"}) == "Smith, J"
+    assert (
+        _formatted_author_lead({"author": "World Health\u202e\nOrganization", "organisation": True})
+        == "World Health Organization"
+    )
+    assert _formatted_author_lead({"author": "\x00\u202e\n"}) == ""

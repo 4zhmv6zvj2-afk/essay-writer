@@ -83,9 +83,9 @@ They are not product modules. `brief/`, `citations/`, `diagnostics/`, `domain/`,
 
 ## Vendored bootstrap
 
-The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.4.1`, commit `e06aa7d`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
+The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.4`, commit `0fcc374`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream `v0.4.1` stays importable and runnable on Python 3.9+ before install so older system Pythons cleanly report `python_too_old` instead of failing at import time, creates an unseeded project `.venv` (Python `3.15` line), provisions a consented SHA-256-verified project-local `uv` into `.uv-bin/` when missing or below `UV_MIN_FOR_PIN` (with `MCP_BOOTSTRAP_NO_UV_DOWNLOAD=1` opt-out and musl fallback to `needs_uv`), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens `install_args` validation and the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `install/python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.3.4` stays importable and runnable on Python 3.9+ before install so older system Pythons cleanly report `python_too_old` instead of failing at import time, creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `install/python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Five-phase layered flow
 

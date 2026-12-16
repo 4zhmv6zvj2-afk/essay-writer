@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from camp_cite.coerce import sanitize_text_field
 from essay_writer.citations.camp_cite_adapter import (
     format_harvard_author,
     format_reference_for_style,
@@ -75,8 +76,11 @@ def _formatted_author_lead(source: dict[str, Any]) -> str:
     raw = _clean(source.get("author"))
     if not raw:
         return ""
+    sanitized = sanitize_text_field(raw)
+    if not sanitized:
+        return ""
     return (
-        format_harvard_author(raw, organisation=source.get("organisation") is True)
+        format_harvard_author(sanitized, organisation=source.get("organisation") is True)
         .rstrip(".")
         .strip()
     )
