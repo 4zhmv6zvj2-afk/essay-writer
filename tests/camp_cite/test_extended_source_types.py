@@ -29,7 +29,7 @@ from camp_cite import (
 )
 from camp_cite.styles.apa7 import CORE_SUPPORTED_SOURCE_TYPES, RESERVED_SOURCE_TYPES
 from camp_cite.styles.apa7._format import format_locator_apa
-from camp_cite.styles.harvard_ctr import runs_for_saved_line
+from camp_cite.styles.harvard_ctr import runs_for_saved_line, style_reference_line
 from essay_writer.citations.camp_cite_adapter import evidence_record_to_source_card
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -1075,6 +1075,14 @@ def test_control_bidi_stripping_and_redos_linear_time() -> None:
     _ = check(TextDraftInput(body=evil_cite_text, references=evil_saved), style_id="apa7")
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.5, f"Adversarial ReDoS check took {elapsed:.3f}s (expected < 0.5s)"
+
+    # Long space-padded saved line must stay strictly linear (< 0.05s)
+    space_padded = f"Smith, J. (2020) {'a' + ' ' * 20_000 + 'b'}."
+    t1 = time.perf_counter()
+    styled_spaced = style_reference_line(space_padded)
+    spaced_elapsed = time.perf_counter() - t1
+    assert styled_spaced.text == space_padded
+    assert spaced_elapsed < 0.05, f"Space-padded style_reference_line took {spaced_elapsed:.4f}s"
 
 
 # ---------------------------------------------------------------------------

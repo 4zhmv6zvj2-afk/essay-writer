@@ -510,8 +510,14 @@ def resolve_mapping_source_type(source: Mapping[str, Any]) -> SourceType:
     return normalize_source_type(raw)
 
 
+_UNICODE_DASH_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[\u2010-\u2014]")
+
+
 def normalize_ctr_pages(raw_pages: str | None) -> str | None:
-    """Ensure CTR page ranges use ASCII hyphens (never en-dashes)."""
+    """Ensure CTR page ranges use ASCII hyphens (never en-dashes) in linear time."""
     if not raw_pages:
         return None
-    return re.sub(r"\s*+[\u2010-\u2014]\s*+", "-", raw_pages).strip() or None
+    if _UNICODE_DASH_SPLIT_RE.search(raw_pages) is None:
+        return raw_pages.strip() or None
+    parts = [piece.strip() for piece in _UNICODE_DASH_SPLIT_RE.split(raw_pages)]
+    return "-".join(parts).strip() or None

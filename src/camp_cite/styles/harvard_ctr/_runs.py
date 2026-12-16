@@ -61,7 +61,7 @@ _SAVED_CASE_NEUTRAL_DB = re.compile(
     r"([^.]{2,120})(?=\.\s++Available\s++at:|\.$)",
 )
 _SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
-    r"\s++(?:\(Version\s++[^)]{1,40}\)|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
+    r"(?:\(Version\s++[^)]{1,40}\)|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
     re.IGNORECASE,
 )
 
@@ -81,10 +81,18 @@ def _title_break_end(rest: str) -> int:
             while pos > 0 and rest[pos - 1].isspace():
                 pos -= 1
             preprint_pos = pos
-    bracket_match = _SAVED_VERSION_OR_BRACKET_TAIL.search(rest)
-    bracket_pos = (
-        bracket_match.start() if bracket_match is not None and bracket_match.start() > 0 else -1
-    )
+    bracket_pos = -1
+    if "(" in rest or "[" in rest:
+        bracket_match = _SAVED_VERSION_OR_BRACKET_TAIL.search(rest)
+        if (
+            bracket_match is not None
+            and bracket_match.start() > 0
+            and rest[bracket_match.start() - 1].isspace()
+        ):
+            pos = bracket_match.start()
+            while pos > 0 and rest[pos - 1].isspace():
+                pos -= 1
+            bracket_pos = pos
     earliest_tag = (
         min(p for p in (preprint_pos, bracket_pos) if p > 0)
         if (preprint_pos > 0 or bracket_pos > 0)
