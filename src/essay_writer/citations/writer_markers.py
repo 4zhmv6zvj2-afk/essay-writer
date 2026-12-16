@@ -54,7 +54,7 @@ _INLINE_REF_LABEL = re.compile(
 )
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
 _YEAR_OR_ND = (
-    rf"(?:{_YEAR_CORE}|no\s+date(?:\s+[a-z])?|n\.d\.(?:-[a-z])?|in\s+press(?:-[a-z])?|"
+    rf"(?:{_YEAR_CORE}|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:-[a-z])?|"
     rf"forthcoming(?:-[a-z])?)"
 )
 _MONTHS = (
@@ -79,6 +79,8 @@ _SURNAME_EXPR = (
 # Case-sensitive initial patterns: must never use re.IGNORECASE so two-letter codes (DC, UK) do not match.
 _DOTTED_INITIALS = r"[A-Z]\.(?:[\s\-]*[A-Z]\.?){0,5}"
 _BARE_INITIALS = r"[A-Z](?:[\s\-]+[A-Z]){0,5}(?![^\W\d_])"
+# Reference-list-only stacked bare initials (e.g. UNSW ``Smith, JA``, ``Leeder, SR``).
+_REF_BARE_INITIALS = r"[A-Z](?:[\s\-]*[A-Z]){0,5}(?![^\W\d_])"
 _POSSESSIVE = r"(?:['\u2019]s|['\u2019])?"
 
 _REF_LIST_NUM_PREFIX = re.compile(r"^\s*(?:\(\d{1,3}\)|\[\d{1,3}\]|\d{1,3}[.)])\s+")
@@ -98,6 +100,7 @@ _REF_ANON_YEAR_PERIOD = re.compile(
     re.IGNORECASE,
 )
 _REF_YEAR_UNBRACKETED = re.compile(rf",\s*{_YEAR_OR_ND}\.", re.IGNORECASE)
+_REF_YEAR_UNSW_COMMA = re.compile(rf"(?<=\s){_YEAR_OR_ND},(?=\s)", re.IGNORECASE)
 _REF_ALLOWED_AUTHOR_PAREN = re.compile(
     r"\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)"
 )
@@ -105,25 +108,42 @@ _REF_TRAILING_AUTHOR_PAREN = re.compile(
     r"(?:\s*(?:\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
 )
 _REF_INITIALS_AUTHOR = re.compile(
-    rf"^{_SURNAME_EXPR},\s*(?:{_DOTTED_INITIALS}|{_BARE_INITIALS})"
+    rf"^{_SURNAME_EXPR},\s*(?:{_DOTTED_INITIALS}|{_REF_BARE_INITIALS})"
     rf"(?:\s*(?:,|&|\band\b|et\s+al\.?).*)?\Z",
     re.UNICODE,
 )
 _REF_YEAR_PAREN = re.compile(rf"\(\s*{_YEAR_OR_ND}\s*\)", re.IGNORECASE)
 _REF_AVAILABLE_AT = re.compile(r"\bAvailable\s+at:\s*(?:doi:|https?://)", re.IGNORECASE)
 _REF_RETRIEVED_FROM = re.compile(r"\bRetrieved\s+from\s+https?://", re.IGNORECASE)
+_REF_RETRIEVED_DATE_FROM = re.compile(
+    r"\bRetrieved\s++[^,\n]{3,40},\s*+from\s++https?://\S+",
+    re.IGNORECASE,
+)
 _REF_ACCESSED = re.compile(r"\(\s*+(?:Accessed|Viewed):?\s*+[^)\s\n][^)\n]{0,120}\)", re.IGNORECASE)
+_REF_UNSW_ACCESSED = re.compile(
+    r",\s*+(?:accessed|viewed)\s++[^,\n]{4,45}"
+    r"(?:,\s*+<?https?://[^\s<>\"']{4,300}>?|\s++from\s++\S+)",
+    re.IGNORECASE,
+)
 _REF_URL_OR_DOI = re.compile(r"\b(?:doi:|https?://)", re.IGNORECASE)
 
 
 def _has_available_ref_entry(normalized: str) -> bool:
-    match = _REF_YEAR_PAREN.search(normalized)
-    if match is None:
-        return False
-    tail = normalized[match.end() :]
-    if _REF_AVAILABLE_AT.search(tail) or _REF_RETRIEVED_FROM.search(tail):
-        return True
-    return bool(_REF_ACCESSED.search(tail) and _REF_URL_OR_DOI.search(tail))
+    for year_re in (_REF_YEAR_PAREN, _REF_YEAR_UNSW_COMMA):
+        match = year_re.search(normalized)
+        if match is None:
+            continue
+        tail = normalized[match.end() :]
+        if (
+            _REF_AVAILABLE_AT.search(tail)
+            or _REF_RETRIEVED_FROM.search(tail)
+            or _REF_RETRIEVED_DATE_FROM.search(tail)
+            or _REF_UNSW_ACCESSED.search(tail)
+        ):
+            return True
+        if _REF_ACCESSED.search(tail) and _REF_URL_OR_DOI.search(tail):
+            return True
+    return False
 
 
 _REF_PROSE_OPENERS = frozenset(
@@ -173,13 +193,25 @@ _REF_TAIL_STRONG_MARKERS = (
     re.compile(r"\bno\.\s*\d+", re.IGNORECASE),
     re.compile(r"\bAvailable\s+at:\s*\S+", re.IGNORECASE),
     re.compile(r"\bRetrieved\s+from\s+\S+", re.IGNORECASE),
+    _REF_RETRIEVED_DATE_FROM,
+    _REF_UNSW_ACCESSED,
     re.compile(r"\bdoi:\s*\S+", re.IGNORECASE),
     re.compile(r"\bhttps?://\S+", re.IGNORECASE),
     re.compile(r"\(\s*+(?:Accessed|Viewed):?\s*+[^)\s\n][^)\n]{0,120}\)", re.IGNORECASE),
-    re.compile(r"\[\s*(?:Online|e-?book|PDF)\s*\]", re.IGNORECASE),
+    re.compile(
+        r"\[\s*(?:Online|e-?book|PDF|Large\s+language\s+model|Computer\s+software|Mobile\s+app)\s*\]",
+        re.IGNORECASE,
+    ),
     re.compile(r"\b(?:\d+(?:st|nd|rd|th)|rev\.?|revised)\s+edn?\.?\b", re.IGNORECASE),
+    re.compile(r"\b(?:Cat\.?\s+no\.|Report\s+No\.?)\s+\S+", re.IGNORECASE),
     re.compile(
         r"\b(?:PhD|DPhil|Master'?s|Doctoral|MA|MSc)\s+(?:thesis|dissertation)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r",\s*paper\s+presented\s+at\s+\S+", re.IGNORECASE),
+    re.compile(
+        r",\s*(?:motion\s+picture|television\s+program(?:me)?|online\s+video|"
+        r"podcast(?:\s+radio\s+programme)?|[A-Za-z]+\s+post),",
         re.IGNORECASE,
     ),
     re.compile(r"(?:[.,]\s+)in\s+[^\n]{2,80}\(\s*eds?\.?\s*\)", re.IGNORECASE),
@@ -443,8 +475,12 @@ def _is_valid_primary_author(author: str) -> bool:
     return has_name_word
 
 
+_PRIMARY_LOCATOR_TAIL_RE = re.compile(rf"(?:{_PAGE_LOCATOR})\Z", re.IGNORECASE)
+_SECONDARY_END_YEAR_RE = re.compile(rf"(?P<year>{_YEAR_OR_ND})\Z", re.IGNORECASE)
+
+
 def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
-    """Parse ``<Primary Author>, <Year>, cited in <secondary>`` into ``(author, year, secondary)``."""
+    """Parse ``<Primary Author>[,] <Year>[, p. N], cited in <secondary>`` into ``(author, year, secondary)``."""
     if not isinstance(clause, str) or "cited" not in clause.casefold():
         return None
     parts = _CITED_IN_SEP.split(clause.strip())
@@ -453,11 +489,17 @@ def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
     left, right = parts[0].strip(), parts[1].strip()
     if not left or not right:
         return None
-    author_raw, sep, year_raw = left.rpartition(",")
-    if not sep:
+    left_no_loc = _PRIMARY_LOCATOR_TAIL_RE.sub("", left).strip()
+    if not left_no_loc:
         return None
-    primary_author = " ".join(author_raw.strip().split())
-    primary_year = " ".join(year_raw.strip().split())
+    ym = _SECONDARY_END_YEAR_RE.search(left_no_loc)
+    if ym is None or ym.start() == 0:
+        return None
+    before = left_no_loc[: ym.start()]
+    if not (before[-1].isspace() or before[-1] == ","):
+        return None
+    primary_author = " ".join(before.rstrip().rstrip(",").strip().split())
+    primary_year = " ".join(ym.group("year").strip().split())
     if not _is_valid_primary_author(primary_author):
         return None
     if _SECONDARY_YEAR_RE.fullmatch(primary_year) is None:
@@ -791,12 +833,36 @@ def _has_publisher_only_tail(rest: str, author_kind: str, author_lead: str) -> b
     return bool(pub_words & _INSTITUTION_PUBLISHER_WORDS)
 
 
+def _has_unsw_publisher_place_tail(rest: str, author_kind: str, author_lead: str) -> bool:
+    """True for UNSW comma-separated ``Title, Publisher, Place.`` reference tails."""
+    stripped = rest.strip()
+    if not stripped.endswith("."):
+        return False
+    body = stripped[:-1].strip()
+    parts = [segment.strip() for segment in body.split(",") if segment.strip()]
+    if len(parts) < 3:
+        return False
+    place = parts[-1]
+    publisher = parts[-2]
+    title_part = ", ".join(parts[:-2]).strip()
+    if not title_part or not _is_place_phrase(place) or not _is_publisher_phrase(publisher):
+        return False
+    if author_kind == "initials":
+        return True
+    clean_author = _REF_TRAILING_AUTHOR_PAREN.sub("", author_lead).strip().rstrip(",").strip()
+    if publisher.casefold() == clean_author.casefold():
+        return True
+    pub_words = {w.strip(".,()'’\"").casefold() for w in publisher.split()}
+    return bool(pub_words & _INSTITUTION_PUBLISHER_WORDS)
+
+
 def _has_reference_tail(
     rest: str,
     author_kind: str,
     author_lead: str,
     *,
     unbracketed_year: bool = False,
+    unsw_comma_year: bool = False,
 ) -> bool:
     tail = rest.strip()
     if not tail:
@@ -817,6 +883,8 @@ def _has_reference_tail(
     if _has_place_publisher_tail(tail):
         return True
     if any(pattern.search(tail) for pattern in _REF_TAIL_STRONG_MARKERS):
+        return True
+    if unsw_comma_year and _has_unsw_publisher_place_tail(tail, author_kind, author_lead):
         return True
     return not unbracketed_year and _has_publisher_only_tail(tail, author_kind, author_lead)
 
@@ -848,7 +916,11 @@ def _is_reference_entry(normalized: str) -> bool:
         return True
     if _is_anonymous_apa_reference_entry(normalized):
         return True
-    for year_pattern, unbracketed in ((_REF_YEAR_BRACKETED, False), (_REF_YEAR_UNBRACKETED, True)):
+    for year_pattern, unbracketed, unsw_comma in (
+        (_REF_YEAR_BRACKETED, False, False),
+        (_REF_YEAR_UNBRACKETED, True, False),
+        (_REF_YEAR_UNSW_COMMA, True, True),
+    ):
         for match in year_pattern.finditer(normalized):
             author_lead = normalized[: match.start()].strip()
             if len(author_lead) > 260:
@@ -857,7 +929,13 @@ def _is_reference_entry(normalized: str) -> bool:
             author_kind = _classify_ref_author(author_lead)
             if author_kind is None:
                 continue
-            if _has_reference_tail(rest, author_kind, author_lead, unbracketed_year=unbracketed):
+            if _has_reference_tail(
+                rest,
+                author_kind,
+                author_lead,
+                unbracketed_year=unbracketed,
+                unsw_comma_year=unsw_comma,
+            ):
                 return True
     return False
 

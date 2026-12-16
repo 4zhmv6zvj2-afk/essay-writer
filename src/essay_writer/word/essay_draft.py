@@ -29,13 +29,13 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
 
 from essay_writer.citations.annotation_prose import annotation_note_issue, prose_issues
+from essay_writer.citations.camp_cite_adapter import format_reference_for_style
 from essay_writer.citations.cite_open import (
     apply_citation_year,
     apply_opened_citation,
     pdf_magic,
     read_gathered_text,
 )
-from essay_writer.citations.harvard import format_reference
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import saved_sources as _saved_sources
@@ -62,6 +62,7 @@ from essay_writer.research.saved_sources import (
     stored_entries,
 )
 from essay_writer.research.sources import TOKEN_MIN, slug
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -645,15 +646,31 @@ def _kept_paragraph(source: dict[str, Any], notes: dict[str, str]) -> str | None
     return note.strip()
 
 
+def _essay_referencing_style(essay_id: str | None) -> str:
+    """Return the saved contract referencing style for ``essay_id`` (default ``harvard_ctr``)."""
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return "harvard_ctr"
+    try:
+        store = SequenceStore(essay_id.strip(), read_only=True)
+        if not store.exists():
+            return "harvard_ctr"
+        contract = store.load_contract()
+        return contract.referencing_style if contract is not None else "harvard_ctr"
+    except Exception:
+        return "harvard_ctr"
+
+
 def _entries(
     essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]
 ) -> list[dict[str, Any]]:
+    style = _essay_referencing_style(essay_id)
     entries: list[dict[str, Any]] = []
     for source in sources:
         cited = _with_pdf_year(essay_id, source)
+        _text, runs = format_reference_for_style(cited, referencing_style=style)
         entries.append(
             {
-                "parts": format_reference(cited).runs,
+                "parts": list(runs),
                 "paragraph": _kept_paragraph(source, notes),
             }
         )
@@ -834,7 +851,15 @@ def ship_annotation_issues(
             issues.append(stub)
             continue
         issues.extend(
-            prose_issues(label, source, gathered, prose.strip(), annotation=True, essay_id=essay_id)
+            prose_issues(
+                label,
+                source,
+                gathered,
+                prose.strip(),
+                annotation=True,
+                essay_id=essay_id,
+                referencing_style=_essay_referencing_style(essay_id),
+            )
         )
     return issues
 
@@ -914,7 +939,10 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
     A marker already in the note stays here. The Word copy strips that line.
     """
 
-    line = format_reference(_with_pdf_year(essay_id, source)).text
+    line, _runs = format_reference_for_style(
+        _with_pdf_year(essay_id, source),
+        referencing_style=_essay_referencing_style(essay_id),
+    )
     if supplied:
         body = supplied.strip()
         if line not in body:
@@ -1155,27 +1183,28 @@ def _append_citations(
 ) -> None:
     """Append missing Harvard citation lines in one open/save pass with hanging indent and italics."""
 
-    styled_entries: list[tuple[Any, str]] = []
+    style = _essay_referencing_style(essay_id)
+    styled_entries: list[tuple[tuple[tuple[str, bool], ...], str]] = []
     for paper in papers:
         if not isinstance(paper, Mapping):
             continue
         cited = _with_pdf_year(essay_id, dict(paper))
-        styled = format_reference(cited)
-        rendered = "".join(prose_for_surface(text, "annotation") for text, _italic in styled.runs)
+        _text, runs = format_reference_for_style(cited, referencing_style=style)
+        rendered = "".join(prose_for_surface(text, "annotation") for text, _italic in runs)
         norm_key = _norm_citation_line(rendered)
         if not norm_key:
             continue
-        styled_entries.append((styled, norm_key))
+        styled_entries.append((runs, norm_key))
     if not styled_entries:
         return
     if not annotation.is_file():
         seen_new: set[str] = set()
         fresh: list[dict[str, Any]] = []
-        for styled, norm_key in styled_entries:
+        for runs, norm_key in styled_entries:
             if norm_key in seen_new:
                 continue
             seen_new.add(norm_key)
-            fresh.append({"parts": styled.runs, "paragraph": None})
+            fresh.append({"parts": list(runs), "paragraph": None})
         write_annotation_docx(
             annotation,
             fresh,
@@ -1185,11 +1214,11 @@ def _append_citations(
     document = _docx_primitives.open_docx_safe(annotation)
     existing = [_norm_citation_line(paragraph_text(para)) for para in document.paragraphs]
     added = False
-    for styled, norm_key in styled_entries:
+    for runs, norm_key in styled_entries:
         if any(norm_key == line or norm_key in line for line in existing):
             continue
         citation = hanging_paragraph(document)
-        for text, italic in styled.runs:
+        for text, italic in runs:
             piece = prose_for_surface(text, "annotation")
             if piece:
                 run = citation.add_run(piece)
@@ -1391,8 +1420,15 @@ def download_annotation(
     path: Path, papers: list[dict[str, Any]], essay_id: str | None = None
 ) -> None:
     """Stop-path Word file. Same citation line. Failed downloads are not entries."""
+    style = _essay_referencing_style(essay_id)
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
-    entries = [{"parts": format_reference(item).runs, "paragraph": None} for item in cited]
+    entries = [
+        {
+            "parts": list(format_reference_for_style(item, referencing_style=style)[1]),
+            "paragraph": None,
+        }
+        for item in cited
+    ]
     write_annotation_docx(path, entries, empty_note="No PDF was saved.")
 
 

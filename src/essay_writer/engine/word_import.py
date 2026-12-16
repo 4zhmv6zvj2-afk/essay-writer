@@ -140,7 +140,7 @@ _TRANSLIT_TRANS: Final[dict[int, str]] = str.maketrans(
 _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:pp?\.?\s*)", re.IGNORECASE)
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
 _YEAR_CORE_PAT: Final[str] = (
-    r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-[a-z])?|no\s+date(?:\s+[a-z])?|"
+    r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-?[a-z])?|no\s+date(?:\s+[a-z])?|"
     r"in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?"
 )
 _PAGE_SPAN_CORE: Final[str] = (
@@ -168,7 +168,9 @@ _BARE_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _NARRATIVE_SECONDARY_INNER_RE: Final[re.Pattern[str]] = re.compile(
-    rf"^(?P<primary_year>{_YEAR_CORE_PAT})\s*[,;]\s*(?:as\s+)?(?:cited|quoted)\s+in\s+(?P<sec_tail>.+)$",
+    rf"^(?P<primary_year>{_YEAR_CORE_PAT})"
+    rf"(?:,\s*+pp?\.?\s*+{_PAGE_SPAN_CORE}|,\s*+{NON_PAGE_LOCATOR_PAT})?"
+    rf"\s*[,;]\s*(?:as\s+)?(?:cited|quoted)\s+in\s+(?P<sec_tail>.+)$",
     re.IGNORECASE,
 )
 _SINGLE_CITE_PREFIX: Final[str] = (
@@ -195,7 +197,7 @@ _TRAILING_ORG_BRACKET_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*\[([A-Z][A-Z0-9&.\-]{1,15})\]\s*$"
 )
 _ND_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:n\.d\.|n\.d|no\s+date)(?:(?:-|\s+)([a-z]))?$",
+    r"^(?:(?:n\.d\.|n\.d)(?:-?([a-z]))?|no\s+date(?:\s+([a-z]))?)$",
     re.IGNORECASE,
 )
 _STATUS_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
@@ -496,7 +498,7 @@ def _normalize_year_key(year: str) -> str:
     cleaned = " ".join(year.strip().split()).casefold()
     nd_match = _ND_YEAR_NORM_RE.fullmatch(cleaned)
     if nd_match is not None:
-        suffix = nd_match.group(1)
+        suffix = nd_match.group(1) or nd_match.group(2)
         return f"n.d.-{suffix}" if suffix else "n.d."
     st_match = _STATUS_YEAR_NORM_RE.fullmatch(cleaned)
     if st_match is not None:
@@ -691,6 +693,12 @@ def _given_initial_forms(given: str) -> tuple[list[str], list[str]]:
                 dotted_all.extend(sub_dots)
                 bare_all.extend(sub_bare)
                 continue
+        if 2 <= len(tok) <= 4 and tok.isalpha() and tok.isupper():
+            for ch in tok:
+                dotted_all.append(f"{ch}.")
+                bare_all.append(ch)
+                hyph_dotted.append(f"{ch}.")
+            continue
         for piece in tok.split("."):
             ch = next((c for c in piece if c.isalpha()), "")
             if ch:
@@ -932,7 +940,7 @@ def _build_citation_lookup(
         primary_rendered = rendered_authors[0] if rendered_authors else ""
         variants = _author_variants_for_record(rec, primary_rendered)
         variants.update(rendered_authors)
-        base_year = rec.year.strip() or ("n.d." if canon_style == "apa7" else "no date")
+        base_year = rec.year.strip() or ("no date" if canon_style == "harvard_ctr" else "n.d.")
         embedded_title_year = ""
         if rec.title.strip():
             title_tail = _CITE_ITEM_TAIL_RE.search(rec.title.strip())
@@ -973,15 +981,21 @@ _VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
+def _norm_field_page_key(raw_page: str) -> str:
+    return _PAGE_RANGE_SEP_RE.sub("-", raw_page.translate(_HYPHEN_TRANS))
+
+
 def _citation_field_visible_edited(
     items: Sequence[tuple[str, str]],
     vis_clean: str,
     lookup: _CitationLookup,
 ) -> bool:
     """Return True when a student visibly edited a Word CITATION field away from its hidden instrText."""
-    expected_pages = sorted(p for _, raw_pg in items if (p := sanitize_citation_page(raw_pg)))
+    expected_pages = sorted(
+        _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
+    )
     visible_pages = sorted(
-        p
+        _norm_field_page_key(p)
         for g_page, g_non_page in _VIS_PAGE_RE.findall(vis_clean)
         if (p := sanitize_citation_page(g_page or g_non_page))
     )
@@ -1968,7 +1982,7 @@ def _relink_narrative_group_first_mentions(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int]:
-    """Re-link APA 7th first-mention narrative group citations like ``World Health Organization (WHO, 2023)``."""
+    """Re-link first-mention narrative group citations like ``World Health Organization (WHO, 2023)`` or ``Australian Bureau of Statistics (ABS 2005)``."""
     quote_spans = _quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
     replacements: list[tuple[int, int, str]] = []

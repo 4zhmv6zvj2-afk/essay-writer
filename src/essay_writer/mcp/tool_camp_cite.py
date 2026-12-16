@@ -596,7 +596,9 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
             or optional_str(args, "style")
         )
         if not target_style:
-            raise ValueError("Please provide 'target_style' ('harvard_ctr' or 'apa7') to convert.")
+            raise ValueError(
+                "Please provide 'target_style' ('harvard_ctr', 'harvard_au', or 'apa7') to convert."
+            )
         source_style = optional_str(args, "source_style") or "auto"
         allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
         allow_flatten = coerce_bool(args.get("allow_flatten_fields"), default=False)

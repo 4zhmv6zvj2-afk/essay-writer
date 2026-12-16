@@ -145,8 +145,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         title="Essay Intake",
         description=(
             "Read briefs and mark schemes (including referencing style detection for "
-            "Harvard (Cite Them Right, UK) and APA 7th Edition), save the assignment contract, "
-            "manage student voice profiles, and upload assignment files."
+            "Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), "
+            "save the assignment contract, manage student voice profiles, and upload assignment files."
         ),
         input_schema={
             "type": "object",
@@ -170,7 +170,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                     "type": "string",
                     "description": (
                         "Referencing style for this essay: 'harvard_ctr' for "
-                        "Harvard (Cite Them Right, UK) (default) or 'apa7' for APA 7th Edition."
+                        "Harvard (Cite Them Right, UK) (default), 'harvard_au' for "
+                        "Harvard (Australian / UNSW), or 'apa7' for APA 7th Edition."
                     ),
                 },
                 "min_words": {"type": "integer"},
@@ -492,10 +493,10 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         title="Camp Cite",
         description=(
             "Standalone referencing tool (no essay project required): list supported styles "
-            "(Harvard (Cite Them Right, UK) and APA 7th Edition), generate formatted in-text "
-            "citations and References lists (offline by default, optional .docx export), check "
-            "a Word (.docx) document or text draft for citation and reference accuracy, or "
-            "convert citations and references between Harvard (Cite Them Right, UK) and APA 7th Edition."
+            "(Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), "
+            "generate formatted in-text citations and References lists (offline by default, "
+            "optional .docx export), check a Word (.docx) document or text draft for citation "
+            "and reference accuracy, or convert citations and references between supported styles."
         ),
         input_schema={
             "type": "object",
@@ -507,8 +508,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "style_id": {
                     "type": "string",
                     "description": (
-                        "Referencing style id or alias: 'harvard_ctr' (Harvard (Cite Them Right, UK)) "
-                        "or 'apa7' (APA 7th Edition)."
+                        "Referencing style id or alias: 'harvard_ctr' (Harvard (Cite Them Right, UK)), "
+                        "'harvard_au' (Harvard (Australian / UNSW)), or 'apa7' (APA 7th Edition)."
                     ),
                 },
                 "style": {
@@ -519,7 +520,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                     "type": "string",
                     "description": (
                         "Target referencing style id or alias for convert: 'harvard_ctr' "
-                        "(Harvard (Cite Them Right, UK)) or 'apa7' (APA 7th Edition)."
+                        "(Harvard (Cite Them Right, UK)), 'harvard_au' "
+                        "(Harvard (Australian / UNSW)), or 'apa7' (APA 7th Edition)."
                     ),
                 },
                 "source_style": {

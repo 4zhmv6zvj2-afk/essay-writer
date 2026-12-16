@@ -13,10 +13,17 @@ PROGRAMME = {
 MODULE_EXAMPLES = ("MOD1011AA", "MOD1008AA", "RPT1008AA", "MOD1004AA")
 
 STYLE_ID = "harvard"
+SUPPORTED_STYLES = ("harvard_ctr", "harvard_au", "apa7")
+REFERENCING_DOCS = {
+    "harvard_ctr": "docs/referencing-harvard.md",
+    "harvard_au": "docs/referencing-harvard-au.md",
+}
 
 REFERENCING = {
     "style": STYLE_ID,
     "doc": "docs/referencing-harvard.md",
+    "docs": dict(REFERENCING_DOCS),
+    "supported_styles": list(SUPPORTED_STYLES),
     "kb1": "KB1 subject note for this module, kept with Essay-writer/<essay_id>/",
 }
 

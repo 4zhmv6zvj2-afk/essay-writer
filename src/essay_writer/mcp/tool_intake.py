@@ -460,10 +460,24 @@ def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
         legacy_count = len(raw_files) if isinstance(raw_files, Sequence) else 0
         file_count = legacy_count + len(folder_files)
         if style_detection.get("choice_required"):
-            style_note = (
-                " The brief allows choosing between Harvard (Cite Them Right, UK) "
-                "and APA 7th Edition."
-            )
+            raw_options = style_detection.get("supported_style_options") or []
+            option_labels = [
+                str(opt.get("display_name") or "").strip()
+                for opt in raw_options
+                if isinstance(opt, Mapping) and str(opt.get("display_name") or "").strip()
+            ]
+            if len(option_labels) == 2:
+                choices_text = f"{option_labels[0]} and {option_labels[1]}"
+            elif len(option_labels) > 2:
+                choices_text = ", ".join(option_labels[:-1]) + f", and {option_labels[-1]}"
+            elif option_labels:
+                choices_text = option_labels[0]
+            else:
+                choices_text = (
+                    f"{style_display_name('harvard_ctr')}, "
+                    f"{style_display_name('harvard_au')}, and {style_display_name('apa7')}"
+                )
+            style_note = f" The brief allows choosing between {choices_text}."
         elif style_detection.get("edition_mismatch"):
             style_note = (
                 f" Note: the brief mentions {style_detection['edition_mismatch']}; "

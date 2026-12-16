@@ -76,11 +76,16 @@ if TYPE_CHECKING:
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
 _NARRATIVE_YEAR_START = re.compile(
-    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-[a-z])?|in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?)(?:\b|$)",
+    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?)(?:\b|$)",
     re.IGNORECASE,
+)
+_NARRATIVE_YEAR_TOKEN = re.compile(
+    r"(?i)(?:\b\d{4}[a-z]?|\bno\s++date(?:\s++[a-z])?|\bn\.d\.(?:-?[a-z])?|"
+    r"\bin\s++press(?:-[a-z])?|\bforthcoming(?:-[a-z])?)(?=\s*+(?:,|$))"
 )
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
 _BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
+_MD_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 
 
 def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
@@ -92,6 +97,23 @@ def _ends_with_author_boundary(prefix: str, candidate: str) -> bool:
     return boundary_pos == 0 or not prefix[boundary_pos - 1].isalnum()
 
 
+def _split_author_and_year_tail(part: str) -> tuple[str, str, bool] | None:
+    """Split a citation part like ``Smith, 2020, p. 12`` or ``Smith 2020, p. 12`` into ``(author, rest, had_comma)``."""
+    match = _NARRATIVE_YEAR_TOKEN.search(part)
+    if match is None or match.start() == 0:
+        return None
+    raw_prefix = part[: match.start()]
+    if not (raw_prefix[-1].isspace() or raw_prefix[-1] == ","):
+        return None
+    trimmed_prefix = raw_prefix.rstrip()
+    had_comma = trimmed_prefix.endswith(",")
+    author = trimmed_prefix.rstrip(",").rstrip()
+    rest = part[match.start() :].strip()
+    if not author or not rest or _NARRATIVE_YEAR_START.match(rest) is None:
+        return None
+    return author, rest, had_comma
+
+
 def _strip_redundant_narrative_author(
     span: MarkerSpan,
     visible: str,
@@ -101,8 +123,8 @@ def _strip_redundant_narrative_author(
 ) -> str:
     """Drop duplicated author name in ``Author [@S1, p. 12]`` -> ``Author (2020, p. 12)``.
 
-    Preserves APA 7th first-mention group abbreviation when converting
-    ``World Health Organization [@S11, p. 5]`` -> ``World Health Organization (WHO, 2023, p. 5)``.
+    Supports both comma-separated styles (CTR / APA 7th) and comma-free UNSW
+    Australian Harvard, including group abbreviations in both styles.
     """
     if (
         span.form != "parenthetical"
@@ -116,27 +138,33 @@ def _strip_redundant_narrative_author(
     if not parts:
         return visible
     lead_author = ""
+    had_comma = True
     rests: list[str] = []
     for part in parts:
-        author, sep, rest = part.partition(", ")
-        author = author.strip()
-        rest = rest.strip()
-        if not sep or not author or _NARRATIVE_YEAR_START.match(rest) is None:
+        split = _split_author_and_year_tail(part)
+        if split is None:
             return visible
+        author, rest, part_comma = split
         if not lead_author:
             lead_author = author
+            had_comma = part_comma
         elif author.casefold() != lead_author.casefold():
             return visible
         rests.append(rest)
     prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
     if _ends_with_author_boundary(prefix, lead_author):
         return "(" + "; ".join(rests) + ")"
+    if " & " in lead_author and _ends_with_author_boundary(
+        prefix, lead_author.replace(" & ", " and ")
+    ):
+        return "(" + "; ".join(rests) + ")"
     abbr_match = _BRACKET_ORG_ABBR_TAIL.search(lead_author)
     if abbr_match is not None:
         base_author = lead_author[: abbr_match.start()].strip()
         abbr = abbr_match.group(1)
         if _ends_with_author_boundary(prefix, base_author):
-            return "(" + "; ".join(f"{abbr}, {r}" for r in rests) + ")"
+            joiner = ", " if had_comma else " "
+            return "(" + "; ".join(f"{abbr}{joiner}{r}" for r in rests) + ")"
     if full_org_name and _ends_with_author_boundary(prefix, full_org_name):
         return "(" + "; ".join(rests) + ")"
     return visible
@@ -1047,6 +1075,69 @@ def _extract_reference_lines(raw: object) -> list[str]:
     return []
 
 
+def _parse_markdown_italic_runs(line: str) -> tuple[TextRun, ...]:
+    runs: list[TextRun] = []
+    cursor = 0
+    for match in _MD_ITALIC_SPAN.finditer(line):
+        if match.start() > cursor:
+            runs.append(TextRun(line[cursor : match.start()]))
+        inner = match.group(1)
+        if inner:
+            runs.append(TextRun(inner, italic=True))
+        cursor = match.end()
+    if cursor < len(line):
+        runs.append(TextRun(line[cursor:]))
+    return tuple(runs) if runs else (TextRun(line),)
+
+
+def _style_explicit_reference_lines(
+    raw_lines: Sequence[str],
+    prepared: _PreparedRender,
+) -> list[tuple[TextRun, ...]]:
+    """Style explicit or fallback reference lines through the active style plugin."""
+    exact_by_text: dict[str, tuple[TextRun, ...]] = {}
+    if prepared.sources:
+        cards: list[SourceCard] = []
+        seen_ids: set[str] = set()
+        for idx, row in enumerate(prepared.sources, start=1):
+            sid = _clean_text(row.get("source_id")) or f"S{idx}"
+            if sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            cards.append(source_mapping_to_card(row, source_id=sid))
+        if cards:
+            full_plan = prepared.plugin.plan_document(cards)
+            for entry in prepared.plugin.render_bibliography(full_plan):
+                key = strip_word_labels(entry.text).strip()
+                if key:
+                    exact_by_text[key] = entry.runs
+
+    harvard_cat: HarvardCatalog | None = None
+    run_rows: list[tuple[TextRun, ...]] = []
+    for raw_line in raw_lines:
+        cleaned = strip_word_labels(raw_line).strip()
+        if not cleaned:
+            continue
+        exact_hit = exact_by_text.get(cleaned)
+        if exact_hit is not None:
+            run_rows.append(exact_hit)
+            continue
+        if "*" in cleaned and _MD_ITALIC_SPAN.search(cleaned) is not None:
+            run_rows.append(_parse_markdown_italic_runs(cleaned))
+            continue
+        if prepared.referencing_style == "harvard_ctr":
+            if harvard_cat is None:
+                harvard_cat = HarvardCatalog.from_sources(
+                    prepared.sources, cited_ids=prepared.cited_ids
+                )
+            run_rows.append(
+                tuple(TextRun(t, italic=it) for t, it in harvard_cat.style_saved_line(cleaned).runs)
+            )
+            continue
+        run_rows.append((TextRun(cleaned),))
+    return run_rows
+
+
 def _render_references_section(
     document: DocumentType,
     prepared: _PreparedRender,
@@ -1067,32 +1158,13 @@ def _render_references_section(
     listed_ids = prepared.listed_reference_ids()
     run_rows: list[tuple[TextRun, ...]] = []
     if explicit_markdown:
-        harvard_cat = HarvardCatalog.from_sources(prepared.sources, cited_ids=prepared.cited_ids)
-        for raw_line in explicit_markdown:
-            cleaned = strip_word_labels(raw_line)
-            if not cleaned.strip():
-                continue
-            run_rows.append(
-                tuple(TextRun(t, italic=it) for t, it in harvard_cat.style_saved_line(cleaned).runs)
-            )
+        run_rows.extend(_style_explicit_reference_lines(explicit_markdown, prepared))
     elif listed_ids:
         run_rows.extend(prepared.render_bibliography_rows())
     elif not prepared.cited_ids:
         fallback_lines = _extract_reference_lines(requirements.get("fallback_references"))
         if fallback_lines:
-            harvard_cat = HarvardCatalog.from_sources(
-                prepared.sources, cited_ids=prepared.cited_ids
-            )
-            for raw_line in fallback_lines:
-                cleaned = strip_word_labels(raw_line)
-                if not cleaned.strip():
-                    continue
-                run_rows.append(
-                    tuple(
-                        TextRun(t, italic=it)
-                        for t, it in harvard_cat.style_saved_line(cleaned).runs
-                    )
-                )
+            run_rows.extend(_style_explicit_reference_lines(fallback_lines, prepared))
     if not run_rows and requirements.get("include_empty_references_heading") is not True:
         return
 
