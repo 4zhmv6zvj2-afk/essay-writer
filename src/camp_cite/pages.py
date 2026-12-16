@@ -25,7 +25,7 @@ _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _RANGE_SEP = re.compile(r"\s*+[-–—]\s*+")
 _TIMESTAMP = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?))?$")
 _NON_PAGE_LOCATOR = re.compile(
-    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶+|figs?\.|figures?|secs?\.|sections?|§+|"
+    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶{1,2}|figs?\.|figures?|secs?\.|sections?|§{1,2}|"
     r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|slides?|vols?\.|volumes?|"
     r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
     r"fns?\.|n\.)\s+\S",
@@ -33,7 +33,7 @@ _NON_PAGE_LOCATOR = re.compile(
 )
 
 _LABELED_PREFIXES: tuple[tuple[re.Pattern[str], LocatorKind], ...] = (
-    (re.compile(r"^(?:paras?\.|paragraphs?|¶+)\s+(.+)$", re.IGNORECASE), "paragraph"),
+    (re.compile(r"^(?:paras?\.|paragraphs?|¶{1,2})\s+(.+)$", re.IGNORECASE), "paragraph"),
     (re.compile(r"^(?:chs?\.|chapters?)\s+(.+)$", re.IGNORECASE), "chapter"),
     (re.compile(r"^(?:secs?\.|sections?)\s+(.+)$", re.IGNORECASE), "section"),
     (re.compile(r"^(?:figs?\.|figures?)\s+(.+)$", re.IGNORECASE), "figure"),
@@ -41,7 +41,7 @@ _LABELED_PREFIXES: tuple[tuple[re.Pattern[str], LocatorKind], ...] = (
     (re.compile(r"^(?:ll?\.|lines?)\s+(.+)$", re.IGNORECASE), "line"),
     (
         re.compile(
-            r"^(?:§+|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+(.+)$",
+            r"^(?:(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)(.+)$",
             re.IGNORECASE,
         ),
         "statute_section",
@@ -60,7 +60,12 @@ _DEFAULT_LABELS: dict[LocatorKind, tuple[str, str]] = {
     "statute_section": ("s.", "ss."),
 }
 _STATUTE_ALT_PREFIX = re.compile(
-    r"^(?:§+|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+", re.IGNORECASE
+    r"^(?:(?:§{1,2}|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)\S",
+    re.IGNORECASE,
+)
+_STATUTE_VALUE_PREFIX = re.compile(
+    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
+    re.IGNORECASE,
 )
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
@@ -211,12 +216,16 @@ def format_locator(
     if locator.kind == "other":
         return locator.raw.strip() or locator.value.strip()
 
-    if (
-        locator.kind == "statute_section"
-        and locator.raw
-        and _STATUTE_ALT_PREFIX.match(locator.raw.strip())
-    ):
-        return locator.raw.strip()
+    if locator.kind == "statute_section":
+        if locator.raw and _STATUTE_ALT_PREFIX.match(locator.raw.strip()):
+            return locator.raw.strip()
+        if not locator.raw and locator.value:
+            val_m = _STATUTE_VALUE_PREFIX.match(locator.value.strip())
+            if val_m is not None:
+                prefix_lbl = val_m.group(1)
+                body_raw = val_m.group(2).strip()
+                body = f"{body_raw}-{locator.end_value}" if locator.end_value else body_raw
+                return f"{prefix_lbl} {body}".strip() if body else ""
 
     single_lbl, plural_lbl = _DEFAULT_LABELS.get(locator.kind, ("", ""))
     is_plural = bool(locator.end_value) or ("," in locator.value)

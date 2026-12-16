@@ -47,6 +47,7 @@ from camp_cite.styles.apa7._common import (
     base_year_label,
     date_sort_group,
     date_sort_key,
+    effective_bib_date_obj,
     expand_numeric_page_range,
     format_accessed_date_us,
     format_bib_date,
@@ -74,6 +75,7 @@ from camp_cite.styles.apa7._common import (
 from camp_cite.styles.apa7._extended import (
     format_extended_reference_apa,
     format_legal_in_text_date,
+    is_av_episode,
     is_legal_source,
 )
 
@@ -87,8 +89,11 @@ _REPORT_NO_PREFIX = re.compile(r"^(?:no\.?|number)\s*+", re.IGNORECASE)
 _PUB_NO_PREFIX = re.compile(r"^(?:publication\s++)?(?:no\.?|number)\s*+", re.IGNORECASE)
 _LEADING_INT_RE = re.compile(r"^(\d{1,12})(?!\d)", re.ASCII)
 _STATUTE_LOCATOR_PREFIX_RE = re.compile(
-    r"^(§{1,2}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s++(.+)$",
+    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
     re.IGNORECASE,
+)
+_TIMESTAMP_RANGE_SEP = re.compile(
+    r"(\d{1,2}:\d{2}(?::\d{2})?)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+(\d{1,2}:\d{2}(?::\d{2})?)"
 )
 
 CORE_SUPPORTED_SOURCE_TYPES: frozenset[SourceType] = frozenset(SourceType)
@@ -144,7 +149,7 @@ def format_locator_apa(locator: Locator | None) -> str:
     if locator.kind == "timestamp":
         if end:
             return f"{val}{_EN_DASH}{end}"
-        return val
+        return _TIMESTAMP_RANGE_SEP.sub(rf"\1{_EN_DASH}\2", val)
 
     if locator.kind == "other":
         return raw or val
@@ -155,6 +160,12 @@ def format_locator_apa(locator: Locator | None) -> str:
             prefix_lbl = raw_match.group(1)
             body_raw = raw_match.group(2).strip()
             body = f"{val}{_EN_DASH}{end}" if end else normalize_dashes_apa(body_raw)
+            return f"{prefix_lbl} {body}".strip() if body else ""
+        val_match = _STATUTE_LOCATOR_PREFIX_RE.match(val) if val else None
+        if val_match is not None:
+            prefix_lbl = val_match.group(1)
+            body_raw = val_match.group(2).strip()
+            body = f"{body_raw}{_EN_DASH}{end}" if end else normalize_dashes_apa(body_raw)
             return f"{prefix_lbl} {body}".strip() if body else ""
         is_plural = bool(end) or ("," in val) or bool(_HAS_RANGE_DASH.search(val))
         label = "\u00a7\u00a7" if is_plural else "\u00a7"
@@ -187,13 +198,7 @@ def format_in_text_date(
     """Format the date portion of an APA 7th in-text citation (supports ``original_date`` & legal)."""
     if is_legal_source(card):
         return format_legal_in_text_date(card, year_suffix=year_suffix, missing_year=missing_year)
-    date_obj = card.published_date
-    if (
-        normalize_source_type(card.source_type) == SourceType.CONFERENCE_PAPER
-        and date_obj is None
-        and card.conference_date is not None
-    ):
-        date_obj = card.conference_date
+    date_obj = effective_bib_date_obj(card)
     current = attach_year_suffix(base_year_label(date_obj, missing_year), year_suffix)
     if card.original_date is not None and card.original_date.year is not None:
         return f"{format_original_date_apa(card.original_date)}/{current}"
@@ -211,6 +216,8 @@ def is_standalone_work(card: SourceCard) -> bool:
         return True
     if stype in {SourceType.JOURNAL_ARTICLE, SourceType.BOOK_CHAPTER, SourceType.NEWS_ARTICLE}:
         return False
+    if stype == SourceType.AUDIOVISUAL:
+        return not is_av_episode(card)
     return not bool(clean_str(card.container_title))
 
 
@@ -507,6 +514,15 @@ def format_reference_styled(
     # Dispatch all 8 extended templates FIRST (before _append_author_and_date / fallbacks).
     extended = format_extended_reference_apa(card, year_suffix=year_suffix, style=style)
     if extended is not None:
+        if (
+            not is_legal_source(card)
+            and card.original_date is not None
+            and card.original_date.year is not None
+        ):
+            ext_builder = _RunBuilder()
+            ext_builder.append_runs(extended.runs)
+            _append_original_work_history(ext_builder, card)
+            return ext_builder.build()
         return extended
 
     missing_year = str(style.get("missing_year", "n.d."))

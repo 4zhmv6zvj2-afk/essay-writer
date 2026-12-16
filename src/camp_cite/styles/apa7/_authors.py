@@ -241,6 +241,11 @@ def format_natural_contributors_list(
     return f"{head}{ellipsis}{formatted[-1]}"
 
 
+def normalize_role(role: str) -> str:
+    """Normalize contributor role tokens across hyphens, underscores, and spaces."""
+    return "_".join(clean_str(role).casefold().replace("-", " ").replace("_", " ").split())
+
+
 def audiovisual_primary_contributors(card: SourceCard) -> tuple[Contributor, ...]:
     """Return primary audiovisual creators (preferring ``authors``, then non-EP ``other_contributors``)."""
     if card.authors:
@@ -249,13 +254,24 @@ def audiovisual_primary_contributors(card: SourceCard) -> tuple[Contributor, ...
         return ()
     if clean_str(card.container_title):
         non_ep = tuple(
-            c
-            for c in card.other_contributors
-            if clean_str(c.role).casefold().replace(" ", "_") != "executive_producer"
+            c for c in card.other_contributors if normalize_role(c.role) != "executive_producer"
         )
         if non_ep:
             return non_ep
     return card.other_contributors
+
+
+def _dedupe_contributors(contributors: Sequence[Contributor]) -> tuple[Contributor, ...]:
+    """Deduplicate identical contributors (e.g., same person as writer + director) preserving order."""
+    seen: set[tuple[str, str]] = set()
+    out: list[Contributor] = []
+    for contrib in contributors:
+        key = single_author_sort_key(contrib)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(contrib)
+    return tuple(out)
 
 
 def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
@@ -271,10 +287,10 @@ def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
     if stype == SourceType.AUDIOVISUAL:
         av_creators = audiovisual_primary_contributors(card)
         if av_creators:
-            return (av_creators, "")
+            return (_dedupe_contributors(av_creators), "")
     if card.authors:
         return (card.authors, "")
-    if stype == SourceType.SOCIAL_MEDIA:
+    if stype in {SourceType.SOCIAL_MEDIA, SourceType.AUDIOVISUAL}:
         handle = normalize_handle(card.handle)
         if handle:
             return ((Contributor(literal=handle, is_mononym=True),), "")
@@ -300,6 +316,8 @@ def single_author_sort_key(contributor: Contributor) -> tuple[str, str]:
         folded = apa_sort_text(surname_block(contributor))
         if folded.startswith("@"):
             folded = folded[1:]
+        elif folded.startswith(("u/", "r/")):
+            folded = folded[2:]
         return (folded, "")
     return (
         apa_sort_text(surname_block(contributor)),

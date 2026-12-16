@@ -96,10 +96,21 @@ _SEASON_SORT_MONTH: Final[dict[str, int]] = {
     "autumn": 9,
     "winter": 12,
 }
-_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[Vv]?\d{1,4}(?:\.\d{1,4}){0,4}(?:[A-Za-z0-9._-]{0,16})?$", re.ASCII
+_LOWER_V_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^v(\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?)$",
+    re.ASCII,
+)
+_UPPER_V_OR_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
+    r"^V?\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?$",
+    re.ASCII,
 )
 _LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
+_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
+    re.IGNORECASE,
+)
+_CHAT_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\bchat\b", re.IGNORECASE)
+_AI_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:ai|llm|generative)\b", re.IGNORECASE)
 
 _AI_GENRE_HINTS: Final[tuple[str, ...]] = (
     "generative ai",
@@ -109,6 +120,7 @@ _AI_GENRE_HINTS: Final[tuple[str, ...]] = (
     "ai model",
     "chatbot",
 )
+_AI_RAW_TYPE_ALIASES: Final[frozenset[str]] = frozenset({"llm", "generative_ai", "ai"})
 _NON_AI_SOFTWARE_GENRES: Final[frozenset[str]] = frozenset(
     {"computer software", "computer program", "mobile app", "software", "app"}
 )
@@ -143,20 +155,23 @@ def is_manuscript(card: SourceCard) -> bool:
     return clean_str(card.raw_source_type).casefold() in _MANUSCRIPT_TYPE_ALIASES
 
 
+def clean_genre_key(value: str) -> str:
+    """Sanitize a genre/descriptor string before branch comparisons."""
+    return sanitize_text_field(clean_str(value), max_len=120).strip("[]").strip().casefold()
+
+
 def is_ai_chat_software(card: SourceCard) -> bool:
-    """True when a ``software`` card represents a specific generative AI chat (Sept 2025 APA rule)."""
+    """True when a ``software`` card explicitly represents a specific generative AI chat."""
     if normalize_source_type(card.source_type) != SourceType.SOFTWARE:
         return False
-    genre_low = clean_str(card.genre).casefold()
-    if "chat" in genre_low and (
-        "ai" in genre_low or "llm" in genre_low or "generative" in genre_low
-    ):
-        return True
-    if genre_low in _NON_AI_SOFTWARE_GENRES:
-        return False
-    container = clean_str(card.container_title)
-    if container and (not genre_low or any(h in genre_low for h in _AI_GENRE_HINTS)):
-        return True
+    candidates = [
+        clean_genre_key(card.genre),
+        *(clean_genre_key(d) for d in card.descriptors),
+        clean_str(card.raw_source_type).casefold().replace("-", " ").replace("_", " "),
+    ]
+    for text in candidates:
+        if text and _CHAT_WORD_RE.search(text) and _AI_WORD_RE.search(text):
+            return True
     return False
 
 
@@ -166,8 +181,20 @@ def is_general_ai_tool(card: SourceCard) -> bool:
         return False
     if is_ai_chat_software(card):
         return False
-    genre_low = clean_str(card.genre).casefold()
-    return any(hint in genre_low for hint in _AI_GENRE_HINTS)
+    genre_low = clean_genre_key(card.genre)
+    if genre_low:
+        if genre_low in _NON_AI_SOFTWARE_GENRES:
+            return False
+        return any(hint in genre_low for hint in _AI_GENRE_HINTS)
+    for desc in card.descriptors:
+        d_low = clean_genre_key(desc)
+        if any(hint in d_low for hint in _AI_GENRE_HINTS):
+            return True
+    if not card.descriptors:
+        raw_norm = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        if raw_norm in _AI_RAW_TYPE_ALIASES:
+            return True
+    return False
 
 
 def is_unpublished_conference(card: SourceCard) -> bool:
@@ -319,7 +346,10 @@ def format_version_apa(value: str, *, allow_verbatim_non_numeric: bool = True) -
         return ""
     if _LEADING_VERSION_WORD_RE.match(cleaned):
         return cleaned[0].upper() + cleaned[1:]
-    if _NUMERIC_VERSION_RE.fullmatch(cleaned):
+    low_v = _LOWER_V_SEMVER_RE.fullmatch(cleaned)
+    if low_v is not None:
+        return f"Version {low_v.group(1)}"
+    if _UPPER_V_OR_NUMERIC_VERSION_RE.fullmatch(cleaned):
         return f"Version {cleaned}"
     return cleaned if allow_verbatim_non_numeric else f"Version {cleaned}"
 
@@ -347,8 +377,15 @@ def base_year_label(date: PartialDate | None, missing_year: str = "n.d.") -> str
         prefix = "ca. " if date.circa else ""
         if date.end_year is not None and date.end_year != date.year:
             return f"{prefix}{date.year}{EN_DASH}{date.end_year}"
+        ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(clean_str(date.raw))
+        if ongoing is not None:
+            return f"{prefix}{date.year}{EN_DASH}{ongoing.group(2).lower()}"
         return f"{prefix}{date.year}"
     raw = clean_str(date.raw)
+    ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(raw)
+    if ongoing is not None:
+        prefix = "ca. " if date.circa or raw.casefold().startswith("ca.") else ""
+        return f"{prefix}{int(ongoing.group(1))}{EN_DASH}{ongoing.group(2).lower()}"
     return raw or missing_year
 
 
@@ -386,10 +423,19 @@ def season_sort_month(raw: str) -> int:
 
 
 def effective_bib_date_obj(card: SourceCard) -> PartialDate | None:
-    """Choose the best date object for full-date rendering (falling back to ``conference_date``)."""
+    """Choose the best date object for rendering (falling back to ``conference_date``)."""
     date = card.published_date
-    if is_unpublished_conference(card) and card.conference_date is not None:
-        if date is None or (date.month is None and card.conference_date.month is not None):
+    if (
+        normalize_source_type(card.source_type) == SourceType.CONFERENCE_PAPER
+        and card.conference_date is not None
+    ):
+        if date is None:
+            return card.conference_date
+        if (
+            is_unpublished_conference(card)
+            and date.month is None
+            and card.conference_date.month is not None
+        ):
             return card.conference_date
     return date
 
@@ -422,6 +468,28 @@ def format_bib_date(
         and date.status in {"published", "advance_online"}
     ):
         same_year = date.end_year is None or date.end_year == date.year
+        if (
+            not same_year
+            and date.end_year is not None
+            and date.month is not None
+            and 1 <= date.month <= 12
+        ):
+            prefix = "ca. " if date.circa else ""
+            start_md = (
+                f"{MONTH_NAMES[date.month - 1]} {date.day}"
+                if (date.day is not None and 1 <= date.day <= 31)
+                else MONTH_NAMES[date.month - 1]
+            )
+            start_full = f"{prefix}{date.year}, {start_md}"
+            end_yr = attach_year_suffix(str(date.end_year), year_suffix)
+            if date.end_month is not None and 1 <= date.end_month <= 12:
+                end_md = (
+                    f"{MONTH_NAMES[date.end_month - 1]} {date.end_day}"
+                    if (date.end_day is not None and 1 <= date.end_day <= 31)
+                    else MONTH_NAMES[date.end_month - 1]
+                )
+                return f"{start_full}{EN_DASH}{end_yr}, {end_md}"
+            return f"{start_full}{EN_DASH}{end_yr}"
         if date.month is not None and 1 <= date.month <= 12:
             month_name = MONTH_NAMES[date.month - 1]
             has_end_month = (
@@ -476,6 +544,13 @@ def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, in
     date = effective_bib_date_obj(card)
     group = date_sort_group(date)
     if group == 0 or date is None:
+        stype = normalize_source_type(card.source_type)
+        if stype in {SourceType.CASE_LAW, SourceType.LEGISLATION}:
+            embedded = extract_embedded_year(
+                clean_str(card.legal_citation)
+            ) or extract_embedded_year(clean_str(card.title))
+            if embedded:
+                return (1, int(embedded), 0, 0, "")
         return (0, 0, 0, 0, "")
     if group == 2:
         return (2, 999_999, 0, 0, base_year_label(date, missing_year).casefold())
@@ -703,17 +778,24 @@ def append_stacked_brackets(
         if not label:
             continue
         formatted = label[0].upper() + label[1:] if label[0].islower() else label
-        builder.append(f" [{formatted}]")
+        builder.space_if_needed()
+        builder.append(f"[{formatted}]")
 
 
-def append_publisher(builder: RunBuilder, card: SourceCard, publisher_name: str) -> None:
+def append_publisher(
+    builder: RunBuilder,
+    card: SourceCard,
+    publisher_name: str,
+    *,
+    include_parent_org: bool = True,
+) -> None:
     sole_org = sole_org_author_name(card)
     parent_org = parent_organisation_name(card)
     pub = sanitize_text_field(clean_str(publisher_name), max_len=300)
     if pub and same_entity(sole_org, pub):
         pub = ""
     parts: list[str] = []
-    if parent_org:
+    if include_parent_org and parent_org:
         parts.append(parent_org)
     if pub and not same_entity(parent_org, pub):
         parts.append(pub)
@@ -812,6 +894,9 @@ def append_book_chapter_source(builder: RunBuilder, card: SourceCard) -> None:
             vol_lbl = format_book_volume_apa(card.volume)
             if vol_lbl:
                 id_parts.append(vol_lbl)
+        article_num = format_article_number_apa(card.article_number)
+        if article_num:
+            id_parts.append(article_num)
         pages = format_pages_apa(card.pages)
         if pages:
             p_lbl = page_prefix(pages.replace(EN_DASH, "-"), single="p.", plural="pp.")

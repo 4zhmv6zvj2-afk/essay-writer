@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from camp_cite.coerce import normalize_handle, normalize_source_type
+from camp_cite.coerce import normalize_handle, normalize_source_type, sanitize_text_field
 from camp_cite.model import SourceType
 from camp_cite.names import (
     AUTHOR_PARTICLES as PARTICLES,
@@ -839,35 +839,63 @@ _FILM_GENRES = frozenset({"film", "movie", "motion picture"})
 _TV_GENRE_HINTS = ("tv", "television", "broadcast")
 
 
+def clean_genre_key(value: object) -> str:
+    """Sanitize a genre/descriptor string before branch comparisons."""
+    return sanitize_text_field(clean_str(value), max_len=120).strip("[]").strip().casefold()
+
+
+def normalize_role_ctr(value: object) -> str:
+    """Normalize contributor role tokens across hyphens, underscores, and spaces."""
+    return "_".join(clean_str(value).casefold().replace("-", " ").replace("_", " ").split())
+
+
+def is_ctr_tv_source(source: Mapping[str, Any]) -> bool:
+    """True when a Harvard CTR audiovisual source is a TV programme, episode, or broadcast."""
+    raw_type = (clean_str(source.get("source_type")) or clean_str(source.get("type"))).casefold()
+    if normalize_source_type(raw_type) != SourceType.AUDIOVISUAL:
+        return False
+    genre_low = clean_genre_key(source.get("genre"))
+    raw_orig = (
+        clean_str(source.get("raw_source_type") or source.get("type")).casefold().replace("-", "_")
+    )
+    if "podcast" in genre_low or raw_orig == "podcast":
+        return False
+    if any(h in genre_low for h in _TV_GENRE_HINTS) or raw_orig in {
+        "tv_programme",
+        "tv_episode",
+        "broadcast",
+    }:
+        return True
+    part_low = sanitize_text_field(clean_str(source.get("part_label")), max_len=160).casefold()
+    if ("season" in part_low or "series" in part_low) and "episode" in part_low:
+        return True
+    return False
+
+
 def is_ctr_film_or_tv_title_led(source: Mapping[str, Any]) -> bool:
-    """True when a Harvard CTR audiovisual source is title-led (films & standalone TV programmes)."""
+    """True when a Harvard CTR audiovisual source is title-led (films & TV programmes/episodes)."""
     raw_type = (clean_str(source.get("source_type")) or clean_str(source.get("type"))).casefold()
     stype = normalize_source_type(raw_type)
     if stype != SourceType.AUDIOVISUAL:
         return False
-    genre_low = clean_str(source.get("genre")).casefold()
-    raw_orig = clean_str(source.get("raw_source_type") or source.get("type")).casefold()
+    genre_low = clean_genre_key(source.get("genre"))
+    raw_orig = (
+        clean_str(source.get("raw_source_type") or source.get("type")).casefold().replace("-", "_")
+    )
     if genre_low in _FILM_GENRES or raw_orig in {
         "film",
         "movie",
         "motion_picture",
-        "motion-picture",
     }:
         return True
-    if any(h in genre_low for h in _TV_GENRE_HINTS) or raw_orig in {
-        "tv_programme",
-        "tv-programme",
-        "tv_episode",
-        "tv-episode",
-        "broadcast",
-    }:
+    if is_ctr_tv_source(source):
         return True
     if "podcast" in genre_low or "video" in genre_low or "webinar" in genre_low:
         return False
     other = source.get("other_contributors")
     if isinstance(other, (list, tuple)) and not clean_text(source.get("container")):
         if any(
-            isinstance(item, Mapping) and clean_str(item.get("role")).casefold() == "director"
+            isinstance(item, Mapping) and normalize_role_ctr(item.get("role")) == "director"
             for item in other
         ):
             return True
@@ -887,12 +915,12 @@ def _effective_av_or_social_source(source: Mapping[str, Any]) -> Mapping[str, An
                     for item in other
                     if not (
                         isinstance(item, Mapping)
-                        and clean_str(item.get("role")).casefold().replace(" ", "_")
-                        == "executive_producer"
+                        and normalize_role_ctr(item.get("role")) == "executive_producer"
                     )
                 ]
-                if promoted:
-                    return {**source, "authors": promoted}
+                chosen = promoted or list(other)
+                if chosen:
+                    return {**source, "authors": chosen}
     return source
 
 
@@ -1215,7 +1243,10 @@ def reference_sort_key(
     if stype == SourceType.SOCIAL_MEDIA:
         handle = normalize_handle(clean_str(source.get("handle")))
         if handle:
-            return ((fold_sort_text(handle.lstrip("@")), "", ""), 1, ())
+            sort_h = handle.lstrip("@")
+            if sort_h.casefold().startswith(("u/", "r/")):
+                sort_h = sort_h[2:]
+            return ((fold_sort_text(sort_h), "", ""), 1, ())
     title = clean_text(source.get("title")) or ""
     return ((fold_sort_text(title), "", ""), 1, ())
 

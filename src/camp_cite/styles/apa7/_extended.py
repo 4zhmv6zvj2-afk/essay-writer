@@ -33,7 +33,9 @@ from camp_cite.styles.apa7._authors import (
     format_natural_contributors_list,
     format_reference_authors,
     format_reference_contributor,
+    normalize_role,
     primary_creators,
+    single_author_sort_key,
 )
 from camp_cite.styles.apa7._common import (
     RunBuilder,
@@ -44,11 +46,13 @@ from camp_cite.styles.apa7._common import (
     append_translated_title,
     attach_year_suffix,
     base_year_label,
+    clean_genre_key,
     combined_title,
     extract_embedded_year,
     format_bib_date,
     format_container_title,
     format_doi_or_url_apa,
+    format_edition_apa,
     format_version_apa,
     format_work_title_sentence,
     is_ai_chat_software,
@@ -73,10 +77,13 @@ EXTENDED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
 )
 
 # Linear-time emoji / pictograph run matcher (kept non-italic in social media posts).
+_EMOJI_ATOM: Final[str] = r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B05-\u2B55]"
 _EMOJI_RUN_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF]"
-    r"(?:[\uFE0F\u20E3\U0001F3FB-\U0001F3FF]"
-    r"|\u200D[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF][\uFE0F\U0001F3FB-\U0001F3FF]?){0,8}"
+    r"(?:"
+    r"[\U0001F1E6-\U0001F1FF]{2}"
+    r"|[0-9#*]\uFE0F?\u20E3"
+    rf"|{_EMOJI_ATOM}(?:[\uFE0F\u20E3\U0001F3FB-\U0001F3FF]|\u200D{_EMOJI_ATOM}[\uFE0F\U0001F3FB-\U0001F3FF]?){{0,8}}"
+    r")"
 )
 
 _AV_ROLE_LABELS: Final[dict[str, tuple[str, str]]] = {
@@ -93,23 +100,101 @@ _AV_ROLE_LABELS: Final[dict[str, tuple[str, str]]] = {
     "creator": ("Creator", "Creators"),
 }
 
-_VIDEO_PLATFORMS: Final[frozenset[str]] = frozenset(
+_AV_PLATFORMS: Final[frozenset[str]] = frozenset(
     {
         "youtube",
         "vimeo",
         "ted",
         "ted talks",
+        "ted conferences",
         "dailymotion",
         "bilibili",
         "tiktok",
         "twitch",
         "netflix",
         "bbc iplayer",
+        "spotify",
+        "apple podcasts",
+        "google podcasts",
+        "amazon music",
+        "audible",
+        "soundcloud",
+        "stitcher",
+        "overcast",
+        "pocket casts",
+        "hbo",
+        "hbo max",
+        "max",
+        "disney+",
+        "disney plus",
+        "amazon prime",
+        "prime video",
+        "hulu",
+        "apple tv",
+        "apple tv+",
+        "paramount+",
+        "peacock",
+        "bbc",
+        "itv",
+        "itvx",
+        "channel 4",
+        "sky",
+        "cbs",
+        "nbc",
+        "abc",
+        "fox",
+        "pbs",
+        "npr",
+        "coursera",
+        "edx",
+        "linkedin learning",
+        "zoom",
+        "microsoft teams",
+        "panopto",
+        "echo360",
+        "kanopy",
+        "mubi",
+        "internet archive",
     }
+)
+_AV_STANDALONE_GENRES: Final[frozenset[str]] = frozenset(
+    {
+        "film",
+        "movie",
+        "video",
+        "online video",
+        "webinar",
+        "motion picture",
+        "audio podcast",
+        "video podcast",
+        "podcast",
+        "tv series",
+        "television series",
+        "tv programme",
+        "tv program",
+        "television programme",
+        "television program",
+        "streaming series",
+        "miniseries",
+        "documentary",
+        "ted talk",
+        "lecture",
+        "speech",
+        "audiobook",
+        "album",
+        "song",
+        "music video",
+        "broadcast",
+        "radio broadcast",
+        "tv broadcast",
+    }
+)
+_AV_EPISODE_PART_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:season|series|ep(?:isode)?|no\.?|number|part|vol\.?|s\d{1,3}e\d{1,3})\b",
+    re.IGNORECASE,
 )
 
 _COURT_ENCODED_TOKENS: Final[tuple[str, ...]] = (
-    "u.s.",
     "uksc",
     "ukhl",
     "ewca",
@@ -132,8 +217,10 @@ _COURT_ENCODED_TOKENS: Final[tuple[str, ...]] = (
     "case c-",
     "case t-",
 )
-
-_US_CODE_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:U\.S\.C\.|Stat\.|C\.F\.R\.)", re.IGNORECASE)
+_US_REPORTS_RE: Final[re.Pattern[str]] = re.compile(r"\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b")
+_US_CODE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:U\.S\.C\.|Stat\.|C\.F\.R\.|Pub\.\s*+L\.)", re.IGNORECASE
+)
 _CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -186,7 +273,7 @@ def _format_standard_author_and_date(
 
 
 def _role_display(role: str, count: int) -> str:
-    key = role.strip().casefold().replace("-", "_")
+    key = normalize_role(role)
     if key in _AV_ROLE_LABELS:
         sing, plur = _AV_ROLE_LABELS[key]
         return sing if count == 1 else plur
@@ -195,6 +282,27 @@ def _role_display(role: str, count: int) -> str:
     if not label:
         return ""
     return label if count == 1 or label.endswith("s") else f"{label}s"
+
+
+def _join_formatted_entries(
+    entries: Sequence[str],
+    *,
+    style: Mapping[str, Any],
+    has_et_al: bool = False,
+) -> str:
+    items = [e for e in entries if e]
+    if not items:
+        return ""
+    max_authors = int(style.get("max_reference_authors", 20))
+    use_first = int(style.get("reference_ellipsis_use_first", 19))
+    ellipsis = str(style.get("reference_ellipsis", ", ... "))
+    if len(items) == 1:
+        return f"{items[0]}, et al." if has_et_al else items[0]
+    if len(items) <= max_authors:
+        if has_et_al:
+            return ", ".join(items) + ", et al."
+        return ", ".join(items[:-1]) + ", & " + items[-1]
+    return f"{', '.join(items[:use_first])}{ellipsis}{items[-1]}"
 
 
 def _format_av_creators_apa(
@@ -206,7 +314,7 @@ def _format_av_creators_apa(
     """Format audiovisual contributors with per-role labels (plural or mixed TV roles)."""
     if not contributors:
         return ""
-    roles = [clean_str(c.role).casefold() for c in contributors]
+    roles = [normalize_role(c.role) for c in contributors]
     if all(r in {"", "author"} for r in roles):
         return format_reference_authors(
             contributors,
@@ -227,49 +335,79 @@ def _format_av_creators_apa(
         lbl = _role_display(next(iter(non_empty_roles)), len(contributors))
         return f"{names} ({lbl})" if lbl else names
 
-    # Mixed roles (e.g. Writer + Director on a TV episode): group consecutive matching roles
-    groups: list[tuple[str, list[Contributor]]] = []
+    # Mixed roles (e.g. Writer + Director on a TV episode): merge same-person multi-role entries
+    # and emit each contributor with their role(s), using ONE '&' before the final contributor.
+    merged_people: list[tuple[tuple[str, str], Contributor, list[str]]] = []
+    index_by_person: dict[tuple[str, str], int] = {}
     for contrib in contributors:
-        r_key = clean_str(contrib.role).casefold()
-        if groups and groups[-1][0] == r_key:
-            groups[-1][1].append(contrib)
+        p_key = single_author_sort_key(contrib)
+        r_key = normalize_role(contrib.role)
+        if p_key in index_by_person:
+            existing_roles = merged_people[index_by_person[p_key]][2]
+            if r_key and r_key != "author" and r_key not in existing_roles:
+                existing_roles.append(r_key)
         else:
-            groups.append((r_key, [contrib]))
+            index_by_person[p_key] = len(merged_people)
+            init_roles = [r_key] if (r_key and r_key != "author") else []
+            merged_people.append((p_key, contrib, init_roles))
 
-    rendered_groups: list[str] = []
-    for r_key, members in groups:
-        if len(members) == 1:
-            part = format_reference_contributor(members[0])
-        else:
-            part = format_reference_authors(members)
-        if r_key and r_key != "author":
-            lbl = _role_display(r_key, len(members))
-            if lbl:
-                part = f"{part} ({lbl})"
-        if part:
-            rendered_groups.append(part)
+    rendered: list[str] = []
+    for _p_key, contrib, r_keys in merged_people:
+        name = format_reference_contributor(contrib)
+        if not name:
+            continue
+        if r_keys:
+            role_labels = [lbl for rk in r_keys if (lbl := _role_display(rk, 1))]
+            if role_labels:
+                name = f"{name} ({' & '.join(role_labels)})"
+        rendered.append(name)
 
-    if not rendered_groups:
-        return ""
-    if len(rendered_groups) == 1:
-        return rendered_groups[0]
-    return ", ".join(rendered_groups[:-1]) + ", & " + rendered_groups[-1]
+    return _join_formatted_entries(rendered, style=style, has_et_al=has_et_al)
 
 
-def _is_av_episode(card: SourceCard) -> bool:
+def is_av_episode(card: SourceCard) -> bool:
+    """True when an APA audiovisual card is a TV/podcast episode inside a series container."""
     container = clean_str(card.container_title)
     if not container:
         return False
-    genre_low = clean_str(card.genre).casefold()
-    if "episode" in genre_low:
+    genre_low = clean_genre_key(card.genre)
+    desc_lows = [clean_genre_key(d) for d in card.descriptors]
+    raw_type = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+    if (
+        "episode" in genre_low
+        or any("episode" in d for d in desc_lows)
+        or raw_type in {"tv_episode", "podcast_episode"}
+    ):
         return True
-    if clean_str(card.part_label):
+    part_label = clean_str(card.part_label)
+    if part_label and _AV_EPISODE_PART_RE.search(part_label):
         return True
-    if container.casefold() in _VIDEO_PLATFORMS:
+    if genre_low in _AV_STANDALONE_GENRES or genre_low.endswith((" talk", " series", " podcast")):
         return False
-    if genre_low in {"film", "movie", "video", "webinar", "motion picture"}:
+    if not genre_low and any(d in _AV_STANDALONE_GENRES for d in desc_lows):
+        return False
+    if container.casefold() in _AV_PLATFORMS:
+        return False
+    if (
+        not genre_low
+        and not part_label
+        and raw_type
+        in {
+            "film",
+            "movie",
+            "video",
+            "webinar",
+            "motion_picture",
+            "podcast",
+            "broadcast",
+            "tv_programme",
+        }
+    ):
         return False
     return True
+
+
+_is_av_episode = is_av_episode
 
 
 def _jurisdiction_is_obvious(jurisdiction: str, combined_legal_text: str) -> bool:
@@ -307,7 +445,32 @@ def _court_is_encoded_in_citation(court: str, legal_citation: str) -> bool:
     cit_low = legal_citation.casefold()
     if court.casefold() in cit_low:
         return True
+    if _US_REPORTS_RE.search(legal_citation) is not None:
+        return True
     return any(tok in cit_low for tok in _COURT_ENCODED_TOKENS)
+
+
+def _legal_citation_contains_year(legal_cit: str, year_str: str) -> bool:
+    """True when ``legal_cit`` encodes the decision year (not a bare reporter page number)."""
+    yr = extract_embedded_year(year_str)
+    if not yr or not legal_cit:
+        return False
+    esc = re.escape(yr)
+    return (
+        re.search(
+            rf"(?:[\[\(（\u3010]\s*+{esc}\s*+[\]\)）\u3011]|:{esc}:|^{esc}\s++[A-Za-z])",
+            legal_cit,
+        )
+        is not None
+    )
+
+
+def _truncate_social_post_apa(text: str, *, max_words: int = 20) -> str:
+    """Truncate APA §10.15 social-media post text to the first 20 words without ellipsis."""
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    return " ".join(words[:max_words])
 
 
 # ---------------------------------------------------------------------------
@@ -378,7 +541,9 @@ def _format_software_apa(
     ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
     if ver:
         builder.append(f" ({ver})")
-    append_stacked_brackets(builder, card, default_genre="Computer software")
+    raw_sw = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+    default_sw_genre = "Mobile app" if raw_sw == "mobile_app" else "Computer software"
+    append_stacked_brackets(builder, card, default_genre=default_sw_genre)
     if not has_creators:
         builder.ensure_period()
         builder.append(f" ({date_display}).")
@@ -418,7 +583,9 @@ def _format_social_media_apa(
         builder.append(f" ({date_display}).")
     else:
         # Anonymous post fallback
-        post_text = strip_stray_trailing_period(sanitize_text_field(clean_str(card.title)))
+        post_text = strip_stray_trailing_period(
+            _truncate_social_post_apa(sanitize_text_field(clean_str(card.title)))
+        )
         if post_text:
             _append_italic_preserving_emojis(builder, post_text)
             append_translated_title(builder, card)
@@ -432,7 +599,9 @@ def _format_social_media_apa(
         builder.append(f"({date_display}).")
 
     # Preserve exact post capitalization, hashtags, @mentions, and upright emojis (NO sentence case)
-    post_text = strip_stray_trailing_period(sanitize_text_field(clean_str(card.title)))
+    post_text = strip_stray_trailing_period(
+        _truncate_social_post_apa(sanitize_text_field(clean_str(card.title)))
+    )
     if post_text:
         builder.space_if_needed()
         _append_italic_preserving_emojis(builder, post_text)
@@ -451,6 +620,7 @@ def _format_audiovisual_apa(
 ) -> StyledText:
     builder = RunBuilder()
     av_creators = audiovisual_primary_contributors(card)
+    handle = normalize_handle(card.handle)
     has_creators = False
     if av_creators:
         creator_str = _format_av_creators_apa(
@@ -459,18 +629,42 @@ def _format_audiovisual_apa(
             has_et_al=card.has_et_al,
         )
         if creator_str:
-            builder.append(creator_str)
-            builder.ensure_period()
+            if handle:
+                builder.append(f"{creator_str} [{handle}].")
+            else:
+                builder.append(creator_str)
+                builder.ensure_period()
+            builder.append(f" ({date_display}).")
+            has_creators = True
+    elif handle:
+        builder.append(handle)
+        builder.ensure_period()
+        builder.append(f" ({date_display}).")
+        has_creators = True
+    elif card.editors:
+        ed_text = format_reference_authors(
+            card.editors,
+            max_authors=int(style.get("max_reference_authors", 20)),
+            use_first=int(style.get("reference_ellipsis_use_first", 19)),
+            ellipsis=str(style.get("reference_ellipsis", ", ... ")),
+            has_et_al=card.has_et_al,
+        )
+        if ed_text:
+            ed_lbl = "Ed." if len(card.editors) == 1 else "Eds."
+            builder.append(f"{ed_text} ({ed_lbl}).")
             builder.append(f" ({date_display}).")
             has_creators = True
 
     title = format_work_title_sentence(card)
-    if _is_av_episode(card):
+    if is_av_episode(card):
         # TV series episode or Audio podcast episode (APA §10.12–10.13)
         part_lbl = sanitize_text_field(clean_str(card.part_label), max_len=160)
-        genre_low = clean_str(card.genre).casefold()
-        is_podcast = "podcast" in genre_low or any(
-            clean_str(c.role).casefold() == "host" for c in av_creators
+        genre_low = clean_genre_key(card.genre)
+        raw_av = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        is_podcast = (
+            "podcast" in genre_low
+            or raw_av == "podcast"
+            or any(normalize_role(c.role) == "host" for c in av_creators)
         )
         default_bracket = "Audio podcast episode" if is_podcast else "TV series episode"
         if title:
@@ -487,14 +681,13 @@ def _format_audiovisual_apa(
             builder.ensure_period()
 
         series_title = strip_stray_trailing_period(
-            format_container_title(card, target_casing="title")
+            format_container_title(card, target_casing="sentence")
         )
         av_creator_set = frozenset(av_creators)
         exec_producers = tuple(
             c
             for c in card.other_contributors
-            if clean_str(c.role).casefold().replace(" ", "_") == "executive_producer"
-            and c not in av_creator_set
+            if normalize_role(c.role) == "executive_producer" and c not in av_creator_set
         )
         if series_title:
             builder.space_if_needed()
@@ -512,13 +705,16 @@ def _format_audiovisual_apa(
 
     # Standalone Film / YouTube Video / Standalone Podcast / Webinar
     inferred_default = ""
-    if not card.descriptors and not clean_str(card.genre):
-        roles = {clean_str(c.role).casefold() for c in av_creators}
-        if "director" in roles:
+    if not card.descriptors and not clean_genre_key(card.genre):
+        raw_av = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        roles = {normalize_role(c.role) for c in av_creators}
+        if raw_av == "webinar":
+            inferred_default = "Webinar"
+        elif raw_av in {"film", "movie", "motion_picture"} or "director" in roles:
             inferred_default = "Film"
-        elif "host" in roles:
+        elif raw_av == "podcast" or "host" in roles:
             inferred_default = "Audio podcast"
-        elif clean_str(card.url) or clean_str(card.container_title).casefold() in _VIDEO_PLATFORMS:
+        elif clean_str(card.url) or clean_str(card.container_title).casefold() in _AV_PLATFORMS:
             inferred_default = "Video"
 
     if title:
@@ -536,7 +732,7 @@ def _format_audiovisual_apa(
     platform = clean_str(card.container_title)
     if pub and platform and not same_entity(pub, platform):
         append_publisher(builder, card, pub)
-        append_publisher(builder, card, platform)
+        append_publisher(builder, card, platform, include_parent_org=False)
     else:
         append_publisher(builder, card, pub or platform)
     _append_doi_or_url(builder, card)
@@ -563,17 +759,25 @@ def _format_legislation_apa(card: SourceCard, *, year_suffix: str) -> StyledText
             builder.append(legal_cit)
 
     # Smart year deduplication & consolidated-statute n.d. omission
+    combined_legal = f"{title} {legal_cit}".strip()
+    is_us_code = bool(_US_CODE_RE.search(legal_cit))
     year_str = ""
     if card.published_date is not None and card.published_date.status != "no_date":
         year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    elif not legal_cit:
-        # No legal_citation and no published_date: only fall back to n.d. if title doesn't already carry a year
-        if not extract_embedded_year(title):
+    else:
+        embedded = extract_embedded_year(title) or extract_embedded_year(legal_cit)
+        if embedded:
+            if year_suffix or is_us_code:
+                year_str = attach_year_suffix(embedded, year_suffix)
+        elif not legal_cit or year_suffix:
             year_str = attach_year_suffix("n.d.", year_suffix)
 
-    combined_legal = f"{title} {legal_cit}".strip()
-    is_us_code = bool(_US_CODE_RE.search(legal_cit))
-    if year_str and not is_us_code and text_contains_year(combined_legal, year_str):
+    if (
+        year_str
+        and not year_suffix
+        and not is_us_code
+        and text_contains_year(combined_legal, year_str)
+    ):
         year_str = ""
 
     jurisdiction = normalize_jurisdiction(card.jurisdiction)
@@ -611,10 +815,15 @@ def _format_case_law_apa(card: SourceCard, *, year_suffix: str) -> StyledText:
     year_str = ""
     if card.published_date is not None and card.published_date.status != "no_date":
         year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    elif not legal_cit and not extract_embedded_year(case_name):
-        year_str = attach_year_suffix("n.d.", year_suffix)
+    else:
+        embedded = extract_embedded_year(legal_cit) or extract_embedded_year(case_name)
+        if embedded:
+            if year_suffix:
+                year_str = attach_year_suffix(embedded, year_suffix)
+        elif not legal_cit or year_suffix:
+            year_str = attach_year_suffix("n.d.", year_suffix)
 
-    if year_str and text_contains_year(legal_cit, year_str):
+    if year_str and not year_suffix and _legal_citation_contains_year(legal_cit, year_str):
         year_str = ""
 
     court = sanitize_text_field(clean_str(card.court), max_len=240)
@@ -671,7 +880,9 @@ def _format_conference_paper_apa(
         builder.space_if_needed()
         builder.append(title, italic=True)
         append_translated_title(builder, card)
-    append_stacked_brackets(builder, card, default_genre="Conference presentation")
+    raw_cp = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+    default_cp_genre = "Poster presentation" if raw_cp == "poster" else "Conference presentation"
+    append_stacked_brackets(builder, card, default_genre=default_cp_genre)
     if not has_creators:
         builder.ensure_period()
         builder.append(f" ({date_display}).")
@@ -756,8 +967,17 @@ def _format_standard_apa(
         clean_str(card.part_label) or clean_str(card.report_number) or clean_str(card.archive_id),
         max_len=160,
     )
+    std_paren_parts: list[str] = []
     if std_code:
-        builder.append(f" ({std_code})")
+        std_paren_parts.append(std_code)
+    std_ed = format_edition_apa(card.edition)
+    if std_ed:
+        std_paren_parts.append(std_ed)
+    std_ver = format_version_apa(card.version, allow_verbatim_non_numeric=True)
+    if std_ver:
+        std_paren_parts.append(std_ver)
+    if std_paren_parts:
+        builder.append(f" ({', '.join(std_paren_parts)})")
     # No default [Standard] bracket unless explicitly supplied
     append_stacked_brackets(builder, card)
     if not has_creators:
@@ -846,19 +1066,23 @@ def format_legal_in_text_date(
     year_str = ""
     if card.published_date is not None and card.published_date.status != "no_date":
         year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    elif clean_str(card.legal_citation):
-        embedded = extract_embedded_year(card.legal_citation)
+    else:
+        embedded = extract_embedded_year(clean_str(card.legal_citation)) or extract_embedded_year(
+            clean_str(card.title)
+        )
         if embedded:
             year_str = attach_year_suffix(embedded, year_suffix)
+        elif clean_str(card.legal_citation):
+            # Consolidated statute (e.g. HK Cap. 486) with no year: omit n.d. unless disambiguating
+            return attach_year_suffix(missing_year, year_suffix) if year_suffix else ""
         else:
-            # Consolidated statute (e.g. HK Cap. 486) with no year: omit n.d.
-            return ""
-    else:
-        embedded_title = extract_embedded_year(label)
-        if embedded_title:
-            return ""
-        year_str = attach_year_suffix(missing_year, year_suffix)
+            year_str = attach_year_suffix(missing_year, year_suffix)
 
-    if stype == SourceType.LEGISLATION and year_str and text_contains_year(label, year_str):
+    if (
+        stype == SourceType.LEGISLATION
+        and year_str
+        and not year_suffix
+        and text_contains_year(label, year_str)
+    ):
         return ""
     return year_str

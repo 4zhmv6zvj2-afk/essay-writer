@@ -42,6 +42,7 @@ MAX_DESCRIPTOR_LEN: Final[int] = 120
 MAX_HANDLE_LEN: Final[int] = 120
 MAX_CONTRIBUTOR_COUNT: Final[int] = 200
 MAX_EXTRA_KEYS: Final[int] = 32
+MAX_PROVENANCE_KEYS: Final[int] = 48
 MAX_DATE_FIELD_LEN: Final[int] = 80
 
 _MONTH_NAMES: Final[tuple[str, ...]] = (
@@ -69,6 +70,10 @@ _ISO_YM_RANGE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(\d{1,4})$",
+    re.IGNORECASE,
+)
+_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
     re.IGNORECASE,
 )
 _CIRCA_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^ca\.\s*+(\d{1,4})\b", re.IGNORECASE)
@@ -324,7 +329,7 @@ def normalize_jurisdiction(raw: str) -> str:
 
 
 def normalize_handle(raw: str) -> str:
-    """Normalize a social-media handle without double ``@`` while preserving ``u/`` and ``r/``."""
+    """Normalize a social-media handle without double ``@`` while preserving ``u/``, ``r/``, and screen names."""
     cleaned = sanitize_text_field(raw, max_len=MAX_HANDLE_LEN)
     if not cleaned:
         return ""
@@ -334,6 +339,8 @@ def normalize_handle(raw: str) -> str:
         return ""
     low = cleaned.casefold()
     if low.startswith(("u/", "r/")):
+        return cleaned
+    if " " in cleaned and not cleaned.startswith("@"):
         return cleaned
     stripped = cleaned.lstrip("@").strip()
     if not stripped:
@@ -444,6 +451,19 @@ def parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
                 status="published",
                 raw=raw_r,
             )
+    ongoing = _ONGOING_YEAR_RANGE_RE.fullmatch(yr or pub)
+    if ongoing is not None:
+        raw_r = yr or pub
+        y1 = int(ongoing.group(1))
+        tail = ongoing.group(2).lower()
+        is_circa = raw_r.casefold().startswith("ca.")
+        prefix = "ca. " if is_circa else ""
+        return PartialDate(
+            year=y1,
+            circa=is_circa,
+            status="published",
+            raw=f"{prefix}{y1}\u2013{tail}",
+        )
     circa_m = _CIRCA_YEAR_RE.match(yr or pub)
     if circa_m is not None:
         return PartialDate(
@@ -534,6 +554,10 @@ def _partial_date_year_and_published(date: PartialDate | None) -> tuple[str, str
         return ("in press", "")
     if date.status == "forthcoming":
         return ("forthcoming", "")
+    ongoing_raw = _ONGOING_YEAR_RANGE_RE.fullmatch(date.raw.strip()) if date.raw.strip() else None
+    if ongoing_raw is not None:
+        prefix = "ca. " if date.circa else ""
+        return (f"{prefix}{int(ongoing_raw.group(1))}\u2013{ongoing_raw.group(2).lower()}", "")
     year_str = str(date.year) if date.year is not None else date.raw.strip()
     if date.year is not None and date.month is not None and date.day is not None:
         if 1 <= date.month <= 12 and 1 <= date.day <= 31:
@@ -1208,9 +1232,17 @@ def mapping_to_source_card(
     )
 
     raw_prov = source.get("field_provenance")
-    prov_map: dict[str, FieldProvenance | str] = (
-        {str(k): str(v) for k, v in raw_prov.items()} if isinstance(raw_prov, Mapping) else {}
-    )
+    prov_map: dict[str, FieldProvenance | str] = {}
+    if isinstance(raw_prov, Mapping):
+        for k, v in raw_prov.items():
+            if len(prov_map) >= MAX_PROVENANCE_KEYS:
+                break
+            key_str = sanitize_text_field(str(k), max_len=80)
+            if not key_str:
+                continue
+            prov_map[key_str] = (
+                v if isinstance(v, FieldProvenance) else sanitize_text_field(str(v), max_len=120)
+            )
 
     extra: dict[str, str] = {}
     raw_extra = source.get("extra")
