@@ -152,6 +152,38 @@ _REF_ENTRY_DATE_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)(?:,\s*+[^()]{1,40})?\s*+\)",
     re.IGNORECASE,
 )
+_UNSW_REF_ENTRY_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<=\s)(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-?[a-z])?|in\s++press(?:-?[a-z])?|forthcoming(?:-?[a-z])?)(?=,\s++)",
+    re.IGNORECASE,
+)
+
+
+def _has_reference_entry_date(line_text: str) -> bool:
+    """True when ``line_text`` carries a parenthesized (APA/CTR) or unparenthesized (UNSW) entry date."""
+    if _REF_ENTRY_DATE_RE.search(line_text) is not None:
+        return True
+    prefix = line_text[:400]
+    low = prefix.casefold()
+    cap = len(prefix)
+    for barrier in (
+        ", '",
+        ", \u2018",
+        ", accessed ",
+        ", viewed ",
+        ", retrieved ",
+        "<http",
+        "http://",
+        "https://",
+        "doi:",
+    ):
+        idx = low.find(barrier)
+        if idx != -1 and idx < cap:
+            cap = idx
+    search_buf = prefix[: min(len(prefix), cap + 2)]
+    m = _UNSW_REF_ENTRY_DATE_RE.search(search_buf)
+    return m is not None and 2 <= m.start() < cap
+
+
 _WORD_FIELD_ERROR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:error!\s++reference\s++source\s++not\s++found|invalid\s++source\s++specified)",
     re.IGNORECASE,
@@ -254,8 +286,8 @@ def is_appendix_stop_line(text: str, *, is_heading: bool = False) -> bool:
         return True
     if len(cleaned) > 100:
         return False
-    # Never stop on a line that looks like a bibliography entry containing "(2020)"
-    if re.search(r"\((?:1[5-9]\d{2}|20\d{2}|n\.d\.|no date)\)", cleaned, re.IGNORECASE):
+    # Never stop on a line that looks like a bibliography entry containing "(2020)" or UNSW "2020,"
+    if _has_reference_entry_date(cleaned):
         return False
     return _APPENDIX_STOP_RE.fullmatch(cleaned) is not None
 
@@ -865,7 +897,7 @@ def _expand_multiline_reference_paragraph(
     if len(non_empty) <= 1:
         return ([para], "", 0)
 
-    dated_lines = sum(1 for line_text, _lr in non_empty if _REF_ENTRY_DATE_RE.search(line_text))
+    dated_lines = sum(1 for line_text, _lr in non_empty if _has_reference_entry_date(line_text))
     has_appendix_line = any(is_appendix_stop_line(line_text) for line_text, _lr in non_empty)
     if dated_lines < 2 and not has_appendix_line:
         return ([para], "", 0)
@@ -886,7 +918,7 @@ def _expand_multiline_reference_paragraph(
             if appendix_tail_out is not None:
                 appendix_tail_out.append(lr)
             continue
-        if not grouped or _REF_ENTRY_DATE_RE.search(line_text):
+        if not grouped or _has_reference_entry_date(line_text):
             grouped.append(list(lr))
         else:
             grouped[-1].append(TextRun(text=" "))

@@ -1317,6 +1317,7 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
     assert "styles.base" in graph.modules
     assert "styles.harvard_ctr" in graph.modules
     assert "styles.apa7" in graph.modules
+    assert "styles.harvard_au" in graph.modules
 
     self_imports = sorted(edge for edge in graph.load_edges if edge[0] == edge[1])
     assert self_imports == []

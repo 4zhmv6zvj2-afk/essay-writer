@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
+from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
 from camp_cite.identifiers import (
     canonical_doi,
     canonical_url,
@@ -89,7 +90,15 @@ _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
 _WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'\u2019-]{2,40}")
 _INITIALS_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[A-Z]\.?\s*+){1,4}$")
 _LEADING_INITIALS_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+    r"^(?:(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+    r"|(?:[A-Z](?:[-\u2010\u2011][A-Z])?\s++)+(?=[A-Z\u00C0-\u024F][a-z\u00C0-\u024F]))"
+)
+_CASE_NO_QUAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+No\.?\s++\d{1,3}\s*+\)", re.IGNORECASE
+)
+_JURIS_TAIL_PAREN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT|UK|HK|US|EU|CN)\s*+\)",
+    re.IGNORECASE,
 )
 _REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)"
@@ -109,6 +118,10 @@ _DAY_MONTH_UK_RE: Final[re.Pattern[str]] = re.compile(
 )
 _MONTH_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]{3,10})\.?\s++(\d{4})$")
 _ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_ANGLE_URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"<(https?://[^\s<>\"']{4,300})>",
+    re.IGNORECASE,
+)
 _URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>\"']{4,300}", re.IGNORECASE)
 _DOI_PREFIX_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
     r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})",
@@ -1004,7 +1017,7 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
             parts_comma[1].split(" and ")[0].split(" & ")[0].strip()
         ):
             contribs, _ed, _et, _w = parse_reference_author_slot(cleaned)
-            return tuple(replace(c, role="editor") for c in contribs)
+            return tuple(replace(c, role="editor") for c in contribs[:MAX_CONTRIBUTOR_COUNT])
 
     # Natural order: "C. Brown & D. Patel" or "A. Smith, B. Jones, & C. Lee"
     segments = [
@@ -1012,6 +1025,8 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
     ]
     editors: list[Contributor] = []
     for seg in segments:
+        if len(editors) >= MAX_CONTRIBUTOR_COUNT:
+            break
         split = split_natural_person_parts(seg)
         if split is not None:
             family, given, suffix = split
@@ -1052,9 +1067,57 @@ def is_plausible_author_phrase(author_text: str) -> bool:
         return False
     if not any(w[0].isupper() for w in words):
         return False
-    if re.search(r"(?<![A-Za-z0-9])\d", cleaned):
+    digit_check = cleaned
+    if re.search(r"\bv\.?\s++", cleaned, re.IGNORECASE):
+        digit_check = _CASE_NO_QUAL_RE.sub("", cleaned)
+    if re.search(r"(?<![A-Za-z0-9])\d", digit_check):
         return False
     return True
+
+
+def iter_balanced_paren_spans(
+    text: str,
+    *,
+    min_inner: int = 3,
+    max_inner: int = 240,
+) -> list[tuple[int, int, str]]:
+    """Linear-time scanner for top-level parenthesized spans allowing one level of nested parens.
+
+    Matches citations such as ``(Privacy Act 1988 (Cth), s. 13)`` and
+    ``(Mabo v Queensland (No 2) 1992)`` while rejecting unclosed or multiline spans.
+    """
+    spans: list[tuple[int, int, str]] = []
+    n = len(text)
+    idx = 0
+    while idx < n:
+        if text[idx] != "(":
+            idx += 1
+            continue
+        depth = 1
+        pos = idx + 1
+        limit = min(n, idx + max_inner + 2)
+        valid = True
+        while pos < limit and depth > 0:
+            ch = text[pos]
+            if ch == "\n":
+                valid = False
+                break
+            if ch == "(":
+                depth += 1
+                if depth > 2:
+                    valid = False
+                    break
+            elif ch == ")":
+                depth -= 1
+            pos += 1
+        if valid and depth == 0:
+            inner = text[idx + 1 : pos - 1]
+            if len(inner) >= min_inner:
+                spans.append((idx, pos, inner))
+            idx = pos
+        else:
+            idx += 1
+    return spans
 
 
 def count_listed_authors(author_text: str) -> int:
@@ -1330,12 +1393,12 @@ def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, st
 def _parse_single_parenthetical_segment(
     raw_seg: str,
     *,
-    style_id: Literal["harvard_ctr", "apa7"],
+    style_id: Literal["harvard_ctr", "apa7", "harvard_au"],
 ) -> tuple[list[tuple[CitationItem, dict[str, Any]]], list[str]]:
     """Parse one semicolon-delimited parenthetical item into 1+ ``(CitationItem, meta)`` pairs.
 
-    Expands APA collapsed same-author years like ``Smith, 2020, 2021`` into two items.
-    Returns ``([], [])`` when the segment is not a valid citation item.
+    Expands collapsed same-author years like ``Smith, 2020, 2021`` or ``Smith 1981, 1984``
+    into multiple items. Returns ``([], [])`` when the segment is not a valid citation item.
     """
     seg = raw_seg.strip()
     if not seg:
@@ -1356,15 +1419,19 @@ def _parse_single_parenthetical_segment(
         after_sec = working[sec_m.end() :].strip(" ,")
         sec_conn = " ".join(sec_m.group(0).split()).casefold()
         prim_yr_m = _YEAR_CORE_RE.search(before_sec)
+        prim_locator: Locator | None = None
         if prim_yr_m is not None:
             prim_year = (prim_yr_m.group(1) or prim_yr_m.group(2) or "").strip()
             prim_author = before_sec[: prim_yr_m.start()].strip(" ,")
+            prim_tail = before_sec[prim_yr_m.end() :].strip(" ,")
+            if prim_tail and _LOCATOR_TAIL_RE.fullmatch(prim_tail):
+                prim_locator = parse_locator(prim_tail)
         else:
             prim_author = before_sec
             prim_year = ""
         if not prim_author:
             return ([], [])
-        secondary_ref = SecondaryRef(author=prim_author, year=prim_year)
+        secondary_ref = SecondaryRef(author=prim_author, year=prim_year, locator=prim_locator)
         working = after_sec
 
     yr_m = _YEAR_CORE_RE.search(working)
@@ -1372,14 +1439,22 @@ def _parse_single_parenthetical_segment(
         return ([], [])
 
     first_year_raw = (yr_m.group(1) or yr_m.group(2) or "").strip()
-    author_text = working[: yr_m.start()].strip(" ,")
+    before_yr_raw = working[: yr_m.start()].rstrip()
+    has_author_year_comma = before_yr_raw.endswith(",")
+    author_text = before_yr_raw.strip(" ,")
     if not author_text or not is_plausible_author_phrase(author_text):
         return ([], [])
 
     after_first_yr = working[yr_m.end() :].strip()
+    juris_tail = ""
+    j_m = _JURIS_TAIL_PAREN_RE.match(after_first_yr)
+    if j_m is not None:
+        juris_tail = j_m.group(0).strip()
+        after_first_yr = after_first_yr[j_m.end() :].strip()
+
     warnings: list[str] = []
 
-    # Check for APA same-author collapsed years (", 2021, 2022") vs locator (", p. 12")
+    # Check for same-author collapsed years (", 2021, 2022") vs locator (", p. 12")
     extra_years: list[str] = []
     locator: Locator | None = None
     locator_raw = ""
@@ -1420,6 +1495,8 @@ def _parse_single_parenthetical_segment(
         warnings.append("ampersand-in-harvard")
     if style_id == "apa7" and has_and and not is_organisation_name(author_text):
         warnings.append("and-in-apa-parenthetical")
+    if style_id == "harvard_au" and has_and and not is_organisation_name(author_text):
+        warnings.append("and-in-harvard-au-parenthetical")
 
     years = [first_year_raw, *extra_years]
     results: list[tuple[CitationItem, dict[str, Any]]] = []
@@ -1443,6 +1520,8 @@ def _parse_single_parenthetical_segment(
             "listed_authors": listed,
             "has_amp": has_amp,
             "has_and": has_and,
+            "has_author_year_comma": has_author_year_comma,
+            "jurisdiction_tail": juris_tail,
             "secondary_connector": sec_conn,
             "locator_raw": locator_raw if y_idx == len(years) - 1 else "",
         }
@@ -1453,11 +1532,12 @@ def _parse_single_parenthetical_segment(
 def parse_author_date_citations(
     text: str,
     *,
-    style_id: Literal["harvard_ctr", "apa7"],
+    style_id: Literal["harvard_ctr", "apa7", "harvard_au"],
 ) -> tuple[ParseCandidate, ...]:
     """Parse parenthetical and narrative author-date citations with exact ``(start, end)`` spans.
 
     Strictly skips any citation span occurring inside double quotation marks (``"..."`` / ``“...”``).
+    Uses 1-level balanced parenthesis scanning so nested legal parens parse cleanly.
     """
     if not text:
         return ()
@@ -1466,21 +1546,35 @@ def parse_author_date_citations(
     candidates: list[ParseCandidate] = []
     occ_idx = 0
 
-    for match in _PAREN_WINDOW_RE.finditer(text):
-        p_start, p_end = match.start(), match.end()
+    for p_start, p_end, raw_inner in iter_balanced_paren_spans(text, min_inner=3, max_inner=240):
         if is_strictly_inside_quotes(p_start, p_end, quote_spans):
             continue
 
-        inner = match.group(1).strip()
+        inner = raw_inner.strip()
         if not inner:
             continue
 
-        # 1. Narrative secondary citation: Freud (1900, as cited in Smith, 2020) or Freud (as cited in Smith, 2020)
+        # 1. Narrative secondary citation: Freud (1900, as cited in Smith, 2020) or Gibbs (1981, p. 39, cited in Bowden & Marton 1998, p. 35)
         sec_m = _SECONDARY_CONNECTOR_RE.search(inner)
         if sec_m is not None:
             before_sec = inner[: sec_m.start()].strip(" ,")
-            # Narrative secondary when before_sec is empty or just a year (the primary author is before '(')
-            if not before_sec or _YEAR_CORE_RE.fullmatch(before_sec):
+            narr_sec_year = ""
+            narr_sec_loc: Locator | None = None
+            is_narr_sec = False
+            if not before_sec:
+                is_narr_sec = True
+            elif _YEAR_CORE_RE.fullmatch(before_sec):
+                is_narr_sec = True
+                narr_sec_year = before_sec
+            else:
+                bm = _YEAR_CORE_RE.match(before_sec)
+                if bm is not None:
+                    b_tail = before_sec[bm.end() :].strip(" ,")
+                    if b_tail and _LOCATOR_TAIL_RE.fullmatch(b_tail):
+                        is_narr_sec = True
+                        narr_sec_year = (bm.group(1) or bm.group(2) or "").strip()
+                        narr_sec_loc = parse_locator(b_tail)
+            if is_narr_sec:
                 narr_author = extract_narrative_author_span(text, p_start)
                 if narr_author is not None:
                     a_start, a_text, poss_suffix = narr_author
@@ -1495,7 +1589,9 @@ def parse_author_date_citations(
                             sec_item, sec_meta = parsed_sec[0]
                             sec_item = replace(
                                 sec_item,
-                                secondary_of=SecondaryRef(author=a_text, year=before_sec),
+                                secondary_of=SecondaryRef(
+                                    author=a_text, year=narr_sec_year, locator=narr_sec_loc
+                                ),
                             )
                             sec_meta["secondary_connector"] = sec_conn
                             sec_meta["possessive_suffix"] = poss_suffix
@@ -1711,24 +1807,45 @@ def has_placeholder_brackets(text: str) -> bool:
 
 
 def strip_doi_and_urls_common(text: str) -> tuple[str, str, str, str, list[str]]:
-    """Extract any DOI, URL, or arXiv ID token from ``text``, returning ``(remaining, doi, url, arxiv_id, notes)``."""
+    """Extract any DOI, URL, or arXiv ID token from ``text``, returning ``(remaining, doi, url, arxiv_id, notes)``.
+
+    Cleanly strips angle-bracketed ``<URL>`` wrappers before bare URLs so no stray ``< >`` remain.
+    """
     doi = ""
     url = ""
     arxiv_id = ""
     notes: list[str] = []
     working = text
 
-    for m_url in list(_URL_TOKEN_RE.finditer(working)):
-        tok = strip_trailing_url_punct(m_url.group(0))
-        d, u, ax = extract_doi_or_url(tok)
+    for m_ang in list(_ANGLE_URL_TOKEN_RE.finditer(working)):
+        full_tok = m_ang.group(0)
+        inner_url = strip_trailing_url_punct(m_ang.group(1))
+        d, u, ax = extract_doi_or_url(inner_url)
         if d and not doi:
             doi = d
-            working = working.replace(tok, " ", 1)
+            working = working.replace(full_tok, " ", 1)
         elif u and not url:
             url = u
             if ax and not arxiv_id:
                 arxiv_id = ax
-            working = working.replace(tok, " ", 1)
+            working = working.replace(full_tok, " ", 1)
+        if doi and url:
+            break
+
+    if not (doi and url):
+        for m_url in list(_URL_TOKEN_RE.finditer(working)):
+            tok = strip_trailing_url_punct(m_url.group(0))
+            d, u, ax = extract_doi_or_url(tok)
+            if d and not doi:
+                doi = d
+                working = working.replace(tok, " ", 1)
+            elif u and not url:
+                url = u
+                if ax and not arxiv_id:
+                    arxiv_id = ax
+                working = working.replace(tok, " ", 1)
+            if doi and url:
+                break
 
     if not doi:
         m_doi = _DOI_PREFIX_TOKEN_RE.search(working)
