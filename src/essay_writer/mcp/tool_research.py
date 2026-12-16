@@ -1,43 +1,41 @@
-"""Handler and evidence/claim-graph helpers for the ``essay_research`` MCP tool."""
+"""Thin MCP transport adapter for the ``essay_research`` tool.
+
+All Phase 2 business logic (relevance context assembly, verified evidence
+persistence, unused-evidence pruning, claim-graph auditing, and citation
+snowballing) lives in ``essay_writer.engine.research_ops`` behind the single
+typed ``ResearchProviders`` port.
+"""
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Final
 
 from mcp import types
 
 from essay_writer.diagnostics import incident as diagnostics_incident
-from essay_writer.domain.claim_audit import extract_source_disagreements
 from essay_writer.domain.ir import (
-    AssignmentContract,
     ClaimGraph,
     ClaimNode,
     EvidenceCatalog,
     EvidenceRecord,
     EvidenceSpanRef,
-    lint_claim_graph,
 )
-from essay_writer.domain.manuscript_codec import collect_manuscript_cited_source_ids
-from essay_writer.domain.source_relevance import (
-    RelevanceContext,
-    audit_claim_graph_evidence,
-    normalized_title_key,
-    score_candidate_relevance,
-    tokenize_academic_terms,
-)
-from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
-from essay_writer.engine.evidence_verify import (
-    build_source_provenance_badge,
-    check_downloaded_pdfs,
-    inspect_downloaded_source,
-    load_verified_source_texts,
-    verify_and_open_evidence,
-)
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
+from essay_writer.engine.research_ops import (
+    ResearchProviders,
+    audit_claim_graph,
+    build_relevance_context,
+    check_sequence_pdfs,
+    default_research_providers,
+    open_sequence_source,
+    prune_unused_evidence,
+    resolve_search_parameters,
+    run_snowball_for_sequence,
+    save_verified_evidence,
+)
 from essay_writer.mcp.common import (
     coerce_bool,
     default_next_step_for_code,
@@ -57,18 +55,6 @@ from essay_writer.mcp.confirm_mw import (
     supports_elicitation,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research.download_state import load_download_state
-from essay_writer.research.downloads import essay_download_leftovers
-from essay_writer.research.min_sources import cap_for_words
-from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import (
-    check_two_registry_existence,
-    openalex_snowball,
-)
-from essay_writer.research.search import essay_dig
-from essay_writer.research.search_state import load_search_card
-from essay_writer.research.sources import canonical_doi, valid_doi
-from essay_writer.store.sequence_db import SequenceStore
 
 
 def _normalize_evidence_record_dict(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -178,94 +164,6 @@ def _optional_non_negative_int(
     return min(val, maximum)
 
 
-def _accepted_extra_kwargs(
-    fn: Callable[..., Any],
-    candidate_kwargs: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Filter ``candidate_kwargs`` to only keyword arguments accepted by ``fn``."""
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return {}
-    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if accepts_var_kw:
-        return dict(candidate_kwargs)
-    return {key: val for key, val in candidate_kwargs.items() if key in params}
-
-
-def _resolve_snowball_seeds(
-    args: Mapping[str, Any],
-    evidence: EvidenceCatalog | None,
-) -> tuple[list[str], list[dict[str, Any]]]:
-    raw_seed_dois = args.get("seed_dois")
-    if isinstance(raw_seed_dois, Sequence) and not isinstance(raw_seed_dois, (str, bytes)):
-        cleaned_direct: list[str] = []
-        seen_direct: set[str] = set()
-        for item in raw_seed_dois:
-            cleaned = valid_doi(item)
-            if not cleaned or cleaned in seen_direct:
-                continue
-            seen_direct.add(cleaned)
-            cleaned_direct.append(cleaned)
-            if len(cleaned_direct) >= 3:
-                break
-        if cleaned_direct or len(raw_seed_dois) > 0:
-            return cleaned_direct, []
-
-    if evidence is None or not evidence.records:
-        return [], []
-
-    raw_source_ids = args.get("source_ids")
-    wanted_ids: set[str] | None = None
-    if isinstance(raw_source_ids, Sequence) and not isinstance(raw_source_ids, (str, bytes)):
-        normalized_ids = {
-            item.strip().lstrip("@").casefold()
-            for item in raw_source_ids
-            if isinstance(item, str) and item.strip().lstrip("@")
-        }
-        if normalized_ids:
-            wanted_ids = normalized_ids
-
-    matching_records = [
-        rec
-        for rec in evidence.records
-        if wanted_ids is None or rec.source_id.strip().casefold() in wanted_ids
-    ]
-
-    resolved_dois: list[str] = []
-    seen_dois: set[str] = set()
-    for rec in matching_records:
-        cleaned = valid_doi(rec.doi)
-        if not cleaned or cleaned in seen_dois:
-            continue
-        seen_dois.add(cleaned)
-        resolved_dois.append(cleaned)
-        if len(resolved_dois) >= 3:
-            break
-
-    resolved_titles: list[dict[str, Any]] = []
-    seen_titles: set[str] = set()
-    remaining_slots = 3 - len(resolved_dois)
-    if remaining_slots > 0:
-        for rec in matching_records:
-            if valid_doi(rec.doi):
-                continue
-            raw_title = rec.title.strip() if isinstance(rec.title, str) else ""
-            title_key = normalized_title_key(raw_title)
-            if not raw_title or not title_key or title_key in seen_titles:
-                continue
-            seen_titles.add(title_key)
-            entry: dict[str, Any] = {"title": raw_title}
-            year_str = rec.year.strip() if isinstance(rec.year, str) else ""
-            if year_str:
-                entry["year"] = year_str
-            resolved_titles.append(entry)
-            if len(resolved_titles) >= remaining_slots:
-                break
-
-    return resolved_dois, resolved_titles
-
-
 def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
     ro_store = store_for(seq_id, args, read_only=True)
     contract = ro_store.load_contract() if ro_store.exists() else None
@@ -280,12 +178,7 @@ class _ResearchContext:
     seq_id: str
     args: Mapping[str, Any]
     client_capabilities: Mapping[str, Any] | None
-    essay_dig_fn: Callable[..., Mapping[str, Any]]
-    essay_download_leftovers_fn: Callable[..., Mapping[str, Any]]
-    essay_research_summary_fn: Callable[..., Mapping[str, Any]]
-    essay_research_full_fn: Callable[..., Mapping[str, Any]]
-    openalex_snowball_fn: Callable[..., Mapping[str, Any]] | None
-    check_two_registry_existence_fn: Callable[..., Mapping[str, Any]] | None
+    providers: ResearchProviders
 
 
 _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
@@ -302,162 +195,32 @@ _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _normalized_title_lookup_key(title: object) -> str:
-    if not isinstance(title, str) or not title.strip():
-        return ""
-    tokens = tokenize_academic_terms(title)
-    if tokens:
-        return " ".join(tokens)
-    return " ".join(title.casefold().split())
-
-
-def _extract_primary_topic_text(raw: object) -> str:
-    if isinstance(raw, str):
-        return raw.strip()[:120]
-    if isinstance(raw, Mapping):
-        display = raw.get("display_name")
-        if isinstance(display, str):
-            return display.strip()[:120]
-    return ""
-
-
-def _build_search_card_metadata_index(
-    seq_id: str,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Best-effort index of cited_by_count, abstract, and primary_topic by DOI and title."""
-    by_doi: dict[str, dict[str, Any]] = {}
-    by_title: dict[str, dict[str, Any]] = {}
-    try:
-        card = load_search_card(seq_id)
-    except Exception:  # noqa: BLE001 - search card enrichment is strictly best-effort
-        return by_doi, by_title
-    if not isinstance(card, Mapping):
-        return by_doi, by_title
-
-    def _merge_entry(target: dict[str, dict[str, Any]], key: str, hit: Mapping[str, Any]) -> None:
-        if not key:
-            return
-        slot = target.setdefault(key, {})
-        raw_cited = hit.get("cited_by_count")
-        if (
-            isinstance(raw_cited, int)
-            and not isinstance(raw_cited, bool)
-            and raw_cited >= 0
-            and "cited_by_count" not in slot
-        ):
-            slot["cited_by_count"] = raw_cited
-        raw_abs = hit.get("abstract") or hit.get("abstract_snippet")
-        if isinstance(raw_abs, str) and raw_abs.strip() and not slot.get("abstract"):
-            slot["abstract"] = raw_abs.strip()
-        topic = _extract_primary_topic_text(hit.get("primary_topic"))
-        if topic and not slot.get("primary_topic"):
-            slot["primary_topic"] = topic
-
-    for bucket_name in (
-        "openalex",
-        "crossref",
-        "consensus",
-        "papers",
-        "results",
-        "unpaywall",
-        "pdf_files",
-        "abstract_files",
-        "candidate_summary",
-    ):
-        bucket = card.get(bucket_name)
-        items: Sequence[Any] = ()
-        if isinstance(bucket, Mapping):
-            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes)):
-                items = raw_items
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            items = bucket
-        for hit in items:
-            if not isinstance(hit, Mapping):
-                continue
-            doi_key = canonical_doi(hit.get("doi"))
-            if doi_key:
-                _merge_entry(by_doi, doi_key, hit)
-            title_key = _normalized_title_lookup_key(hit.get("title"))
-            if title_key:
-                _merge_entry(by_title, title_key, hit)
-    return by_doi, by_title
-
-
-def _rubric_criteria_texts(contract: AssignmentContract | None) -> tuple[str, ...]:
-    if contract is None or not contract.rubric_criteria:
-        return ()
-    items: list[str] = []
-    for row in contract.rubric_criteria:
-        criterion = row.criterion.strip()
-        desc = row.top_band_description.strip()
-        if criterion and desc:
-            items.append(f"{criterion}: {desc}")
-        elif criterion:
-            items.append(criterion)
-        elif desc:
-            items.append(desc)
-    return tuple(items)
-
-
 def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
     query = require_str(ctx.args, "query", "a search query")
     smaller = ctx.args.get("smallerQuestions")
     smaller_arg = smaller if isinstance(smaller, list) else None
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    saved_contract = ro_store.load_contract() if ro_store.exists() else None
-    contract_question = (
-        saved_contract.question.strip()
-        if saved_contract is not None and saved_contract.question.strip()
-        else None
-    )
-    effective_question = optional_str(ctx.args, "question") or contract_question or query
-    caller_target_words = _optional_positive_int(ctx.args, "target_words")
-    caller_gather_floor = _optional_positive_int(ctx.args, "gather_floor")
-    effective_target_words = (
-        caller_target_words
-        if caller_target_words is not None
-        else (saved_contract.word_band.target_words if saved_contract is not None else None)
-    )
-    if caller_gather_floor is not None:
-        effective_gather_floor: int | None = caller_gather_floor
-    elif caller_target_words is not None:
-        effective_gather_floor = None
-    elif saved_contract is not None:
-        effective_gather_floor = saved_contract.gather_floor
-    else:
-        effective_gather_floor = None
-    word_cap = cap_for_words(effective_target_words)
-    max_downloads = (
-        max(word_cap, effective_gather_floor or 12)
-        if word_cap is not None
-        else effective_gather_floor
-    )
-    relevance_context = RelevanceContext(
-        question=effective_question,
-        sub_questions=tuple(
-            item.strip() for item in (smaller_arg or ()) if isinstance(item, str) and item.strip()
-        ),
-        rubric_criteria=_rubric_criteria_texts(saved_contract),
-        max_downloads=max_downloads,
+    params = resolve_search_parameters(
+        ro_store,
+        query=query,
+        question=optional_str(ctx.args, "question"),
+        sub_questions=smaller_arg,
+        target_words=_optional_positive_int(ctx.args, "target_words"),
+        gather_floor=_optional_positive_int(ctx.args, "gather_floor"),
     )
     backfill_abstracts = coerce_bool(ctx.args.get("backfill_abstracts"), default=True)
-    dig_extra = _accepted_extra_kwargs(
-        ctx.essay_dig_fn,
-        {"backfill_abstracts": backfill_abstracts},
-    )
     res = run_two_step_action(
-        lambda step, fp: ctx.essay_dig_fn(
+        lambda step, fp: ctx.providers.essay_dig(
             essay_id=ctx.seq_id,
             query=query,
             step=step,
             previewFingerprint=fp,
             smallerQuestions=smaller_arg,
-            question=effective_question,
-            target_words=effective_target_words,
-            gather_floor=effective_gather_floor,
-            relevance_context=relevance_context,
-            **dig_extra,
+            question=params.question,
+            target_words=params.target_words,
+            gather_floor=params.gather_floor,
+            relevance_context=params.relevance_context,
+            backfill_abstracts=backfill_abstracts,
         ),
         requested_step=optional_str(ctx.args, "step"),
         preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
@@ -494,34 +257,14 @@ def _action_download_remaining(ctx: _ResearchContext) -> types.CallToolResult:
         else None
     )
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    saved_contract = ro_store.load_contract() if ro_store.exists() else None
-    saved_graph = ro_store.load_claim_graph() if ro_store.exists() else None
-    section_claims: tuple[str, ...] = ()
-    if saved_graph is not None:
-        section_claims = tuple(
-            text.strip()
-            for text in (
-                saved_graph.thesis_or_purpose,
-                *(node.claim_text for node in saved_graph.nodes),
-            )
-            if isinstance(text, str) and text.strip()
-        )
-    if saved_contract is not None:
-        relevance_context: RelevanceContext | None = RelevanceContext(
-            question=saved_contract.question,
-            rubric_criteria=_rubric_criteria_texts(saved_contract),
-            max_downloads=cap_for_words(saved_contract.word_band.target_words),
-            section_claims=section_claims,
-        )
-    elif saved_graph is not None and section_claims:
-        relevance_context = RelevanceContext(
-            question=saved_graph.thesis_or_purpose,
-            section_claims=section_claims[1:],
-        )
-    else:
-        relevance_context = None
+    relevance_context = build_relevance_context(
+        ro_store,
+        include_section_claims=True,
+        fallback_to_claim_graph=True,
+        include_max_downloads=True,
+    )
     res = run_two_step_action(
-        lambda step, _fp: ctx.essay_download_leftovers_fn(
+        lambda step, _fp: ctx.providers.essay_download_leftovers(
             essay_id=ctx.seq_id,
             step=step,
             extra_candidates=extra_candidates,
@@ -553,7 +296,7 @@ def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
     sources_arg = ctx.args.get("sources") if isinstance(ctx.args.get("sources"), list) else None
     claims_arg = ctx.args.get("claims") if isinstance(ctx.args.get("claims"), list) else None
     res = run_two_step_action(
-        lambda step, fp: ctx.essay_research_summary_fn(
+        lambda step, fp: ctx.providers.essay_research_summary(
             essay_id=ctx.seq_id,
             topic=topic,
             step=step,
@@ -585,7 +328,7 @@ def _action_critical_review(ctx: _ResearchContext) -> types.CallToolResult:
     claims_arg = ctx.args.get("claims") if isinstance(ctx.args.get("claims"), list) else None
     reviews_arg = ctx.args.get("reviews") if isinstance(ctx.args.get("reviews"), list) else None
     res = run_two_step_action(
-        lambda step, fp: ctx.essay_research_full_fn(
+        lambda step, fp: ctx.providers.essay_research_full(
             essay_id=ctx.seq_id,
             topic=topic,
             step=step,
@@ -616,28 +359,21 @@ def _action_critical_review(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_check_pdfs(ctx: _ResearchContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    contract = ro_store.load_contract() if ro_store.exists() else None
     raw_candidates = ctx.args.get("candidate_papers") or ()
     candidates = (
         [item for item in raw_candidates if isinstance(item, Mapping)]
         if isinstance(raw_candidates, Sequence) and not isinstance(raw_candidates, (str, bytes))
         else []
     )
-    pdf_status = check_downloaded_pdfs(
-        ctx.seq_id,
-        contract=contract,
-        candidate_papers=candidates,
-        base_dir=None,
-    )
-    phase = compute_phase(ro_store).value if ro_store.exists() else None
+    checked = check_sequence_pdfs(ro_store, candidate_papers=candidates)
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
-        summary=str(pdf_status["summary"]),
+        summary=str(checked.status["summary"]),
         essay_id=ctx.seq_id,
-        phase=phase,
-        data=pdf_status,
+        phase=checked.phase,
+        data=checked.status,
     )
 
 
@@ -649,33 +385,14 @@ def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
     raw_max_chars = ctx.args.get("max_chars", 12000)
     if isinstance(raw_max_chars, bool) or not isinstance(raw_max_chars, int) or raw_max_chars <= 0:
         raise ValueError("max_chars must be a positive integer.")
-    opened = inspect_downloaded_source(
-        ctx.seq_id,
+    ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
+    opened_res = open_sequence_source(
+        ro_store,
         locator,
-        base_dir=None,
         offset=raw_offset,
         max_chars=raw_max_chars,
     )
-    ro_store = SequenceStore.open_readonly(ctx.seq_id)
-    phase = compute_phase(ro_store).value if ro_store.exists() else None
-    matched_title = ""
-    matched_year: str | None = None
-    if ro_store.exists():
-        saved_evidence = ro_store.load_evidence()
-        if saved_evidence is not None:
-            opened_loc = str(opened["locator"]).strip().replace("\\", "/")
-            for rec in saved_evidence.records:
-                if rec.locator.strip().replace("\\", "/") == opened_loc:
-                    matched_title = rec.title
-                    matched_year = rec.year
-                    break
-    study_quality = assess_study_quality(
-        title=matched_title,
-        text=str(opened.get("text") or ""),
-        year=matched_year,
-    )
-    opened_data = dict(opened)
-    opened_data["study_quality"] = study_quality
+    opened = opened_res.data
     pages = opened["printed_pages"]
     page_info = (
         f" ({len(pages)} printed page(s): {', '.join(pages[:6])}"
@@ -697,28 +414,36 @@ def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        phase=phase,
-        data=opened_data,
+        phase=opened_res.phase,
+        data=opened,
     )
 
 
 def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    store_exists = ro_store.exists()
-    phase = compute_phase(ro_store).value if store_exists else None
     max_prior = _optional_non_negative_int(ctx.args, "max_prior", default=8, maximum=20)
     max_later = _optional_non_negative_int(ctx.args, "max_later", default=8, maximum=20)
-
-    saved_contract = ro_store.load_contract() if store_exists else None
-    saved_graph = ro_store.load_claim_graph() if store_exists else None
-    saved_evidence = ro_store.load_evidence() if store_exists else None
-    try:
-        download_state = load_download_state(ctx.seq_id)
-    except Exception:  # noqa: BLE001 - download-state exclusion is strictly best-effort
-        download_state = None
-
-    resolved_dois, resolved_titles = _resolve_snowball_seeds(ctx.args, saved_evidence)
-    if not resolved_dois and not resolved_titles:
+    raw_seed_dois = ctx.args.get("seed_dois")
+    seed_dois_arg = (
+        raw_seed_dois
+        if isinstance(raw_seed_dois, Sequence) and not isinstance(raw_seed_dois, (str, bytes))
+        else None
+    )
+    raw_source_ids = ctx.args.get("source_ids")
+    source_ids_arg = (
+        raw_source_ids
+        if isinstance(raw_source_ids, Sequence) and not isinstance(raw_source_ids, (str, bytes))
+        else None
+    )
+    sb = run_snowball_for_sequence(
+        ro_store,
+        seed_dois=seed_dois_arg,
+        source_ids=source_ids_arg,
+        max_prior=max_prior,
+        max_later=max_later,
+        providers=ctx.providers,
+    )
+    if sb.idle:
         return make_result(
             tool="essay_research",
             action=ctx.action,
@@ -732,97 +457,27 @@ def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
                 "that include DOIs, then run snowball again."
             ),
             essay_id=ctx.seq_id,
-            phase=phase,
-            data={
-                "mode": "idle",
-                "seed_dois": [],
-                "seeds": [],
-                "prior_classics": [],
-                "later_responses": [],
-                "requests_made": 0,
-                "errors": [],
-                "untrusted": True,
-                "untrusted_notice": UNTRUSTED_FENCE,
-            },
+            phase=sb.phase,
+            data=sb.data,
         )
 
-    section_claims: tuple[str, ...] = ()
-    if saved_graph is not None:
-        section_claims = tuple(
-            text.strip()
-            for text in (
-                saved_graph.thesis_or_purpose,
-                *(node.claim_text for node in saved_graph.nodes),
-            )
-            if isinstance(text, str) and text.strip()
-        )
-    relevance_context: RelevanceContext | None = None
-    if saved_contract is not None:
-        relevance_context = RelevanceContext(
-            question=saved_contract.question,
-            rubric_criteria=_rubric_criteria_texts(saved_contract),
-            skip_off_topic=False,
-            section_claims=section_claims,
-        )
-
-    exclude_dois: set[str] = set()
-    exclude_titles: set[str] = set()
-    if saved_evidence is not None:
-        for rec in saved_evidence.records:
-            doi_key = canonical_doi(rec.doi)
-            if doi_key:
-                exclude_dois.add(doi_key)
-            if isinstance(rec.title, str) and rec.title.strip():
-                exclude_titles.add(rec.title.strip())
-    if isinstance(download_state, Mapping):
-        for paper in download_state.get("papers") or ():
-            if not isinstance(paper, Mapping):
-                continue
-            doi_key = canonical_doi(paper.get("doi"))
-            if doi_key:
-                exclude_dois.add(doi_key)
-            paper_title = paper.get("title")
-            if isinstance(paper_title, str) and paper_title.strip():
-                exclude_titles.add(paper_title.strip())
-
-    snowball_caller = ctx.openalex_snowball_fn or openalex_snowball
-    extra_kwargs = _accepted_extra_kwargs(
-        snowball_caller,
-        {
-            "seed_titles": resolved_titles or None,
-            "relevance_context": relevance_context,
-            "exclude_dois": exclude_dois,
-            "exclude_titles": exclude_titles,
-        },
-    )
-    snowball_res = dict(
-        snowball_caller(
-            resolved_dois,
-            max_prior=max_prior,
-            max_later=max_later,
-            **extra_kwargs,
-        )
-    )
-    snowball_res["untrusted"] = True
-    snowball_res["untrusted_notice"] = UNTRUSTED_FENCE
-
-    prior_count = len(snowball_res.get("prior_classics") or [])
-    later_count = len(snowball_res.get("later_responses") or [])
-    mode = str(snowball_res.get("mode") or "live")
+    prior_count = len(sb.data.get("prior_classics") or [])
+    later_count = len(sb.data.get("later_responses") or [])
+    mode = str(sb.data.get("mode") or "live")
     if mode in {"fixture", "off"}:
         summary = (
             "Citation snowballing is offline in fixture/off mode "
             "(0 earlier classics, 0 newer responses)."
         )
-    elif resolved_titles:
-        total_seeds = len(resolved_dois) + len(resolved_titles)
+    elif sb.seed_titles:
+        total_seeds = len(sb.seed_dois) + len(sb.seed_titles)
         summary = (
             f"Citation snowballing from {total_seeds} seed source(s) found "
             f"{prior_count} earlier classic(s) and {later_count} newer response(s)."
         )
     else:
         summary = (
-            f"Citation snowballing from {len(resolved_dois)} seed DOI(s) found "
+            f"Citation snowballing from {len(sb.seed_dois)} seed DOI(s) found "
             f"{prior_count} earlier classic(s) and {later_count} newer response(s)."
         )
     return make_result(
@@ -831,315 +486,99 @@ def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        phase=phase,
-        data=snowball_res,
+        phase=sb.phase,
+        data=sb.data,
     )
 
 
 def _action_save_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     catalog = _build_evidence_from_args(ctx.args)
     store = store_for(ctx.seq_id, ctx.args)
-    verified = verify_and_open_evidence(
-        ctx.seq_id,
-        catalog,
-        base_dir=None,
-    )
-    meta_by_doi, meta_by_title = _build_search_card_metadata_index(ctx.seq_id)
-    saved_contract = store.load_contract()
-    relevance_ctx = (
-        RelevanceContext(
-            question=saved_contract.question,
-            rubric_criteria=_rubric_criteria_texts(saved_contract),
-        )
-        if saved_contract is not None
-        else None
-    )
-    registry_checker = ctx.check_two_registry_existence_fn or check_two_registry_existence
-    updated_records: list[EvidenceRecord] = []
-    study_quality_by_id: dict[str, dict[str, Any]] = {}
-    provenance_badges_by_id: dict[str, dict[str, Any]] = {}
-    source_relevance_by_id: dict[str, dict[str, Any]] = {}
-    registry_retracted_ids: list[str] = []
-    for rec in verified.catalog.records:
-        try:
-            registry_check: Mapping[str, Any] | None = registry_checker(
-                doi=rec.doi,
-                title=rec.title,
-                year=rec.year,
-            )
-        except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
-            registry_check = None
-        final_rec = rec
-        if (
-            isinstance(registry_check, Mapping)
-            and registry_check.get("retracted_by_registry") is True
-        ):
-            if not final_rec.retracted:
-                final_rec = replace(final_rec, retracted=True)
-            registry_retracted_ids.append(final_rec.source_id)
-        updated_records.append(final_rec)
-        provenance_badges_by_id[final_rec.source_id] = build_source_provenance_badge(
-            final_rec,
-            registry_check,
-        )
-        doi_key = canonical_doi(final_rec.doi)
-        title_key = _normalized_title_lookup_key(final_rec.title)
-        meta: Mapping[str, Any] = (
-            (meta_by_doi.get(doi_key) if doi_key else None)
-            or (meta_by_title.get(title_key) if title_key else None)
-            or {}
-        )
-        raw_cited = meta.get("cited_by_count")
-        cited_by_count = (
-            raw_cited
-            if isinstance(raw_cited, int) and not isinstance(raw_cited, bool) and raw_cited >= 0
-            else None
-        )
-        notes_text = "\n".join([*final_rec.key_findings, *final_rec.quotes]).strip()
-        opened_text = str(verified.texts_by_source_id.get(final_rec.source_id) or "")
-        combined_text = f"{notes_text}\n{opened_text}".strip() if notes_text else opened_text
-        study_quality_by_id[final_rec.source_id] = assess_study_quality(
-            title=final_rec.title,
-            text=combined_text,
-            year=final_rec.year,
-            cited_by_count=cited_by_count,
-        )
-        if relevance_ctx is not None:
-            meta_abstract = str(meta.get("abstract") or "").strip()
-            meta_topic = str(meta.get("primary_topic") or "").strip()
-            cand_abstract = (
-                f"{meta_abstract}\n{notes_text}".strip()
-                if meta_abstract and notes_text
-                else (meta_abstract or notes_text)
-            )
-            cand_topic = meta_topic or " ".join(
-                d.strip() for d in final_rec.descriptors if isinstance(d, str) and d.strip()
-            )
-            cand_title = final_rec.title.strip()
-            if final_rec.subtitle.strip():
-                cand_title = (
-                    f"{cand_title}: {final_rec.subtitle.strip()}"
-                    if cand_title
-                    else final_rec.subtitle.strip()
-                )
-            verdict = score_candidate_relevance(
-                {
-                    "title": cand_title,
-                    "abstract": cand_abstract,
-                    "primary_topic": cand_topic,
-                    "journal": final_rec.journal or "",
-                },
-                relevance_ctx,
-            )
-            source_relevance_by_id[final_rec.source_id] = {
-                "band": verdict.band,
-                "matched_terms": list(verdict.matched_terms),
-                "title_only": verdict.title_only,
-                "reason": verdict.reason,
-            }
-    saved_catalog = EvidenceCatalog(records=tuple(updated_records))
-    digest = store.save_evidence(saved_catalog, actor="assistant")
-    phase = compute_phase(store).value
-    summary = f"Saved {len(saved_catalog.records)} verified source(s) for {ctx.seq_id}."
-    if registry_retracted_ids:
-        flagged = ", ".join(registry_retracted_ids)
+    saved = save_verified_evidence(store, catalog, providers=ctx.providers)
+    summary = f"Saved {len(saved.catalog.records)} verified source(s) for {ctx.seq_id}."
+    if saved.registry_retracted_ids:
+        flagged = ", ".join(saved.registry_retracted_ids)
         summary += (
             f" Warning: {flagged} flagged as retracted in public registries and cannot be cited."
         )
     data: dict[str, Any] = {
-        "source_count": len(saved_catalog.records),
-        "catalog_sha256": digest,
-        "evidence": saved_catalog.to_dict(),
-        "study_quality_by_id": study_quality_by_id,
-        "provenance_badges_by_id": provenance_badges_by_id,
+        "source_count": len(saved.catalog.records),
+        "catalog_sha256": saved.catalog_sha256,
+        "evidence": saved.catalog.to_dict(),
+        "study_quality_by_id": saved.study_quality_by_id,
+        "provenance_badges_by_id": saved.provenance_badges_by_id,
     }
-    if relevance_ctx is not None:
-        data["source_relevance_by_id"] = source_relevance_by_id
+    if saved.source_relevance_by_id is not None:
+        data["source_relevance_by_id"] = saved.source_relevance_by_id
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        phase=phase,
+        phase=saved.phase,
         data=data,
     )
 
 
 def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
-    raw_drop = ctx.args.get("drop_source_ids")
-    requested_ids: list[str] = []
-    seen_req: set[str] = set()
-    valid_list = False
-    if (
-        isinstance(raw_drop, Sequence)
-        and not isinstance(raw_drop, (str, bytes))
-        and len(raw_drop) > 0
-    ):
-        valid_list = True
-        for item in raw_drop:
-            if not isinstance(item, str):
-                valid_list = False
-                break
-            cleaned = item.strip().lstrip("@")
-            if not cleaned:
-                valid_list = False
-                break
-            if cleaned not in seen_req:
-                seen_req.add(cleaned)
-                requested_ids.append(cleaned)
-    ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    current_phase = compute_phase(ro_store).value if ro_store.exists() else None
-    if not valid_list or not requested_ids:
-        return make_result(
-            tool="essay_research",
-            action=ctx.action,
-            ok=False,
-            error_code="invalid-input",
-            summary="Provide a non-empty list of source IDs to remove (for example, ['S3']).",
-            next_step="Choose one or more unused source IDs from your saved source list and try again.",
-            essay_id=ctx.seq_id,
-            phase=current_phase,
-        )
-
     store = store_for(ctx.seq_id, ctx.args)
-    catalog = store.load_evidence() if store.exists() else None
-    if catalog is None:
+    pruned = prune_unused_evidence(store, ctx.args.get("drop_source_ids"))
+    if not pruned.ok:
+        if pruned.error_code == "evidence-source-in-use":
+            diagnostics_incident.note(
+                "evidence-source-in-use",
+                severity="info",
+                disposition="refuse",
+                tool="essay_research",
+                step="prune-evidence",
+            )
+            return make_result(
+                tool="essay_research",
+                action=ctx.action,
+                ok=False,
+                error_code="evidence-source-in-use",
+                summary=pruned.summary,
+                next_step=default_next_step_for_code("evidence-source-in-use"),
+                essay_id=ctx.seq_id,
+                phase=pruned.phase,
+                data={"in_use_source_ids": list(pruned.in_use_source_ids)},
+            )
         return make_result(
             tool="essay_research",
             action=ctx.action,
             ok=False,
-            error_code="not-found",
-            summary=f"No saved source list exists for {ctx.seq_id} yet.",
-            next_step="Save your verified sources first before removing unused ones.",
+            error_code=pruned.error_code,
+            summary=pruned.summary,
+            next_step=pruned.next_step,
             essay_id=ctx.seq_id,
-            phase=current_phase,
-        )
-
-    cited_ids: set[str] = set()
-    graph = store.load_claim_graph()
-    if graph is not None:
-        for node in graph.nodes:
-            for ref in node.evidence_refs:
-                cited_ids.add(ref.source_id)
-
-    manuscript = store.load_latest_manuscript()
-    if manuscript is not None:
-        cited_ids.update(collect_manuscript_cited_source_ids(manuscript))
-
-    in_use = [sid for sid in requested_ids if sid in cited_ids]
-    if in_use:
-        diagnostics_incident.note(
-            "evidence-source-in-use",
-            severity="info",
-            disposition="refuse",
-            tool="essay_research",
-            step="prune-evidence",
-        )
-        listed = ", ".join(in_use)
-        return make_result(
-            tool="essay_research",
-            action=ctx.action,
-            ok=False,
-            error_code="evidence-source-in-use",
-            summary=(
-                f"Could not remove {listed} because it is still cited in your argument plan "
-                "or saved draft. Your saved source list was not changed."
-            ),
-            next_step=default_next_step_for_code("evidence-source-in-use"),
-            essay_id=ctx.seq_id,
-            phase=compute_phase(store).value,
-            data={"in_use_source_ids": in_use},
-        )
-
-    existing_ids = {rec.source_id for rec in catalog.records}
-    dropped_source_ids = [sid for sid in requested_ids if sid in existing_ids]
-    unknown_source_ids = [sid for sid in requested_ids if sid not in existing_ids]
-
-    if dropped_source_ids:
-        drop_set = set(dropped_source_ids)
-        kept = tuple(rec for rec in catalog.records if rec.source_id not in drop_set)
-        updated_catalog = EvidenceCatalog(records=kept)
-        digest = store.save_evidence(
-            updated_catalog,
-            actor="assistant",
-            summary=f"Pruned {len(dropped_source_ids)} unused source(s) from saved sources",
-        )
-        re_review_required = manuscript is not None
-        remaining_ids = list(updated_catalog.source_ids())
-        remaining_count = len(updated_catalog.records)
-        summary = (
-            f"Removed {len(dropped_source_ids)} unused source(s) ({', '.join(dropped_source_ids)}) "
-            f"from {ctx.seq_id}; {remaining_count} source(s) remain."
-        )
-        if re_review_required:
-            summary += " Run independent review again before exporting the final Word draft."
-    else:
-        digest = catalog.catalog_sha256
-        re_review_required = False
-        remaining_ids = list(catalog.source_ids())
-        remaining_count = len(catalog.records)
-        summary = (
-            f"None of the requested source IDs ({', '.join(unknown_source_ids)}) were in "
-            f"{ctx.seq_id}'s saved source list; {remaining_count} source(s) remain unchanged."
+            phase=pruned.phase,
         )
 
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
-        summary=summary,
+        summary=pruned.summary,
         essay_id=ctx.seq_id,
-        phase=compute_phase(store).value,
+        phase=pruned.phase,
         data={
-            "dropped_source_ids": dropped_source_ids,
-            "unknown_source_ids": unknown_source_ids,
-            "remaining_source_count": remaining_count,
-            "remaining_source_ids": remaining_ids,
-            "catalog_sha256": digest,
-            "re_review_required": re_review_required,
+            "dropped_source_ids": list(pruned.dropped_source_ids),
+            "unknown_source_ids": list(pruned.unknown_source_ids),
+            "remaining_source_count": pruned.remaining_source_count,
+            "remaining_source_ids": list(pruned.remaining_source_ids),
+            "catalog_sha256": pruned.catalog_sha256,
+            "re_review_required": pruned.re_review_required,
         },
     )
 
 
-def _load_plan_source_texts_best_effort(
-    seq_id: str,
-    graph: ClaimGraph,
-    evidence: EvidenceCatalog | None,
-) -> Mapping[str, str] | None:
-    if evidence is None or not evidence.records:
-        return None
-    has_explicit_quote = any(
-        ('"' in ref.quote_or_fact or "\u201c" in ref.quote_or_fact)
-        for node in graph.nodes
-        for ref in node.evidence_refs
-        if ref.quote_or_fact
-    )
-    if not has_explicit_quote:
-        return None
-    try:
-        loaded = load_verified_source_texts(seq_id, evidence)
-    except (OSError, RuntimeError, ValueError):
-        return None
-    return loaded.texts_by_source_id
-
-
 def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     graph = _build_claim_graph_from_args(ctx.args)
-    warnings = lint_claim_graph(graph)
     store = store_for(ctx.seq_id, ctx.args)
     store.save_claim_graph(graph, actor="assistant")
-    evidence = store.load_evidence()
-    contract = store.load_contract()
-    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, graph, evidence)
-    plan_warnings = audit_claim_graph_evidence(
-        graph,
-        evidence,
-        contract,
-        source_texts_by_id=source_texts,
-    )
-    all_warnings = [*warnings, *plan_warnings]
-    disagreements = extract_source_disagreements(evidence, graph)
+    audit = audit_claim_graph(store, graph)
+    all_warnings = audit.all_warnings
     phase = compute_phase(store).value
     if all_warnings:
         summary = (
@@ -1162,7 +601,7 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
         data={
             "claim_graph": graph.to_dict(),
             "lint_warnings": [w.to_dict() for w in all_warnings],
-            "source_disagreements": disagreements,
+            "source_disagreements": audit.source_disagreements,
             "plan_approved": False,
         },
     )
@@ -1191,15 +630,9 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             next_step="Save the section argument plan first, then approve.",
         )
 
-    evidence = store.load_evidence()
-    disagreements = extract_source_disagreements(evidence, loaded_graph)
-    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, loaded_graph, evidence)
-    plan_evidence_warnings = audit_claim_graph_evidence(
-        loaded_graph,
-        evidence,
-        contract,
-        source_texts_by_id=source_texts,
-    )
+    audit = audit_claim_graph(store, loaded_graph, contract=contract)
+    disagreements = audit.source_disagreements
+    plan_evidence_warnings = audit.evidence_warnings
     plan_evidence_warning_dicts = [w.to_dict() for w in plan_evidence_warnings]
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -1283,25 +716,14 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_lint_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    evidence = ro_store.load_evidence() if ro_store.exists() else None
-    contract = ro_store.load_contract() if ro_store.exists() else None
-    if "claim_graph" in ctx.args or "nodes" in ctx.args:
-        graph = _build_claim_graph_from_args(ctx.args)
-    else:
-        loaded = ro_store.load_claim_graph() if ro_store.exists() else None
-        if loaded is None:
-            raise ValueError("No argument plan is saved yet. Save your section plan first.")
-        graph = loaded
-    warnings = lint_claim_graph(graph)
-    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, graph, evidence)
-    plan_warnings = audit_claim_graph_evidence(
-        graph,
-        evidence,
-        contract,
-        source_texts_by_id=source_texts,
+    explicit_graph = (
+        _build_claim_graph_from_args(ctx.args)
+        if ("claim_graph" in ctx.args or "nodes" in ctx.args)
+        else None
     )
-    all_warnings = [*warnings, *plan_warnings]
-    disagreements = extract_source_disagreements(evidence, graph)
+    audit = audit_claim_graph(ro_store, explicit_graph)
+    all_warnings = audit.all_warnings
+    disagreements = audit.source_disagreements
     if all_warnings:
         summary = f"Found {len(all_warnings)} plan suggestion(s) to review before drafting."
     else:
@@ -1341,12 +763,7 @@ def handle_research(
     args: Mapping[str, Any],
     *,
     client_capabilities: Mapping[str, Any] | None = None,
-    essay_dig_fn: Callable[..., Mapping[str, Any]] = essay_dig,
-    essay_download_leftovers_fn: Callable[..., Mapping[str, Any]] = essay_download_leftovers,
-    essay_research_summary_fn: Callable[..., Mapping[str, Any]] = essay_research_summary,
-    essay_research_full_fn: Callable[..., Mapping[str, Any]] = essay_research_full,
-    openalex_snowball_fn: Callable[..., Mapping[str, Any]] | None = None,
-    check_two_registry_existence_fn: Callable[..., Mapping[str, Any]] | None = None,
+    providers: ResearchProviders | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_research`` actions."""
     action = require_str(args, "action")
@@ -1378,11 +795,6 @@ def handle_research(
         seq_id=seq_id,
         args=args,
         client_capabilities=client_capabilities,
-        essay_dig_fn=essay_dig_fn,
-        essay_download_leftovers_fn=essay_download_leftovers_fn,
-        essay_research_summary_fn=essay_research_summary_fn,
-        essay_research_full_fn=essay_research_full_fn,
-        openalex_snowball_fn=openalex_snowball_fn,
-        check_two_registry_existence_fn=check_two_registry_existence_fn,
+        providers=providers or default_research_providers(),
     )
     return handler(ctx)

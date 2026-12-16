@@ -59,7 +59,7 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
-from essay_writer.research.search_state import load_search_card
+from essay_writer.research.search_state import enrich_candidate_rows, load_search_card
 from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
@@ -1068,83 +1068,6 @@ def _save_pdf(
     return _paper_row(candidate, path)
 
 
-def _enrich_leftovers_from_card(
-    card: Mapping[str, Any],
-    rows: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    by_doi: dict[str, Mapping[str, Any]] = {}
-    by_url: dict[str, Mapping[str, Any]] = {}
-    pdf_urls: set[str] = set()
-    oa_urls: set[str] = set()
-
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
-        bucket = card.get(bucket_name)
-        items: Sequence[Any]
-        if isinstance(bucket, Mapping):
-            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            items = (
-                raw_items
-                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
-                else ()
-            )
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            items = bucket
-        else:
-            items = ()
-        for hit in items:
-            if not isinstance(hit, Mapping) or is_retracted_source(hit):
-                continue
-            doi_key = canonical_doi(hit.get("doi"))
-            if doi_key and doi_key not in by_doi:
-                by_doi[doi_key] = hit
-            pdf_url = web_address(hit.get("pdf_url"))
-            if pdf_url:
-                pdf_urls.add(pdf_url)
-                by_url.setdefault(pdf_url, hit)
-            for oa_key in ("oa_url", "open_access_url"):
-                oa_url = web_address(hit.get(oa_key))
-                if oa_url:
-                    oa_urls.add(oa_url)
-                    by_url.setdefault(oa_url, hit)
-            raw_url = web_address(hit.get("url"))
-            if raw_url:
-                by_url.setdefault(raw_url, hit)
-
-    enriched: list[dict[str, Any]] = []
-    for row in rows:
-        item: dict[str, Any] = dict(row)
-        doi_key = canonical_doi(row.get("doi"))
-        row_url = row.get("url", "")
-        hit = by_doi.get(doi_key) if doi_key else None
-        if hit is None and row_url:
-            hit = by_url.get(row_url)
-        if hit is not None:
-            for field in ("abstract", "primary_topic", "cited_by_count"):
-                if field in hit and field not in item:
-                    item[field] = hit[field]
-            if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
-                item["title"] = hit["title"].strip()
-        hit_pdf_url = web_address(hit.get("pdf_url")) if hit is not None else None
-        hit_oa_url = (
-            (web_address(hit.get("oa_url")) or web_address(hit.get("open_access_url")))
-            if hit is not None
-            else None
-        )
-        if row_url:
-            if row_url == hit_pdf_url or row_url in pdf_urls:
-                item["pdf_url"] = row_url
-            elif row_url == hit_oa_url or row_url in oa_urls:
-                item.pop("pdf_url", None)
-                item["oa_url"] = row_url
-        else:
-            if hit_pdf_url:
-                item["pdf_url"] = hit_pdf_url
-            elif hit_oa_url:
-                item["oa_url"] = hit_oa_url
-        enriched.append(item)
-    return enriched
-
-
 def leftover_addresses(
     essay_id: str,
     *,
@@ -1279,7 +1202,7 @@ def leftover_addresses(
     auto_kept = without_keepers(essay_id, found)
     explicit_kept = without_keepers(essay_id, explicit_found)
 
-    enriched_auto = _enrich_leftovers_from_card(card, auto_kept)
+    enriched_auto = enrich_candidate_rows(card, auto_kept)
     ranked_auto = rank_and_filter_candidates(
         enriched_auto,
         relevance_context,

@@ -23,6 +23,7 @@ from mcp.server.lowlevel import Server
 from essay_writer import __version__
 from essay_writer.engine.compiler import compile_deliverables
 from essay_writer.engine.fsm import compute_phase, resume_status
+from essay_writer.engine.research_ops import ResearchProviders
 from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
@@ -64,6 +65,10 @@ from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.resolvers import (
+    check_two_registry_existence,
+    openalex_snowball,
+)
 from essay_writer.research.search import essay_dig
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.sequence_handoff import essay_handoff
@@ -143,10 +148,14 @@ def dispatch_writer_tool(
             return handle_research(
                 args,
                 client_capabilities=client_capabilities,
-                essay_dig_fn=essay_dig,
-                essay_download_leftovers_fn=essay_download_leftovers,
-                essay_research_summary_fn=essay_research_summary,
-                essay_research_full_fn=essay_research_full,
+                providers=ResearchProviders(
+                    essay_dig=essay_dig,
+                    essay_download_leftovers=essay_download_leftovers,
+                    essay_research_summary=essay_research_summary,
+                    essay_research_full=essay_research_full,
+                    openalex_snowball=openalex_snowball,
+                    check_two_registry_existence=check_two_registry_existence,
+                ),
             )
         if name == "essay_draft":
             return handle_draft(

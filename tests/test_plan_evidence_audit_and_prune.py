@@ -14,7 +14,7 @@ import pytest
 from helpers import make_standard_pdf
 from mcp import types
 
-import essay_writer.mcp.tool_research as tool_research
+import essay_writer.engine.research_ops as research_ops
 from essay_writer.diagnostics.incident import incident_path
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -810,7 +810,7 @@ def test_prune_evidence_pre_draft_skips_pdf_reopen_and_post_draft_rebinds_manusc
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("verify_and_open_evidence must not be called by prune_evidence")
 
-    monkeypatch.setattr(tool_research, "verify_and_open_evidence", _boom)
+    monkeypatch.setattr(research_ops, "verify_and_open_evidence", _boom)
 
     # All-unknown drop_source_ids -> clean no-op without changing catalog_sha256 or requiring re-review.
     res_noop = dispatch_writer_tool(
