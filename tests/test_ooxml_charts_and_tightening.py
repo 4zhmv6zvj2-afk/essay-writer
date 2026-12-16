@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -940,7 +941,11 @@ class TestSurfaceAndBudgetInvariants:
     def test_version_tool_count_and_prompt_budgets(self) -> None:
         import essay_writer
 
-        assert essay_writer.__version__ == "0.13.1"
+        pyproject_path = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        expected_version = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))["project"][
+            "version"
+        ]
+        assert essay_writer.__version__ == expected_version
         all_tools = [*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
         assert len(all_tools) == 8
         writer_inst = vnext_instructions()
