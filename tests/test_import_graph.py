@@ -1083,6 +1083,24 @@ def test_mcp_layer_is_thin_transport_shell() -> None:
     assert deprecated_literal_hits == []
 
 
+@pytest.mark.contract
+def test_mcp_does_not_import_run_unified_gates_directly() -> None:
+    """src/essay_writer/mcp/ routes gate evaluation through engine.sequence_eval / engine.compiler."""
+    mcp_dir = PACKAGE / "mcp"
+    violations: list[tuple[str, str]] = []
+    for path in sorted(mcp_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = _parse_module(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "run_unified_gates":
+                        violations.append((mod_id, f"from {node.module or ''} import {alias.name}"))
+            elif isinstance(node, ast.Attribute) and node.attr == "run_unified_gates":
+                violations.append((mod_id, "attr:.run_unified_gates"))
+    assert violations == []
+
+
 _VNEXT_RUNTIME_ROOT_PREFIXES = (
     "mcp.server_vnext",
     "engine",

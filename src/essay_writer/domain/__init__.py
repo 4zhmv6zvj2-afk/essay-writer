@@ -54,7 +54,10 @@ from essay_writer.domain.ir import (
     lint_claim_graph,
 )
 from essay_writer.domain.manuscript_codec import (
+    collect_manuscript_cited_source_ids,
+    collect_visual_anchors,
     extract_citation_anchors,
+    find_quote_spans,
     manuscript_to_markdown,
     manuscript_to_pack,
     pack_to_manuscript,
@@ -62,6 +65,7 @@ from essay_writer.domain.manuscript_codec import (
     split_sentences,
     strip_citation_markers,
 )
+from essay_writer.domain.source_relevance import SourceGroundingIndex
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
     audit_stylometry,
@@ -102,6 +106,7 @@ __all__ = [
     "SeedKind",
     "SentenceOrigin",
     "SentenceUnit",
+    "SourceGroundingIndex",
     "StudentSeedNote",
     "StylometricProfile",
     "TicketStatus",
@@ -115,6 +120,8 @@ __all__ = [
     "build_examiner_briefing",
     "canonical_json",
     "classify_student_seed",
+    "collect_manuscript_cited_source_ids",
+    "collect_visual_anchors",
     "compute_stylometric_profile",
     "contains_numeric_grade_prediction",
     "content_sha256",
@@ -122,6 +129,7 @@ __all__ = [
     "extract_citation_anchors",
     "extract_claim_audit_items",
     "extract_source_disagreements",
+    "find_quote_spans",
     "find_unanchored_citations",
     "format_claim_support_note",
     "format_claim_support_notes_payload",

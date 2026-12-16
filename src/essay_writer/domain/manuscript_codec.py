@@ -717,6 +717,67 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
     return tuple(anchor for _, anchor in events)
 
 
+def collect_visual_anchors(
+    visual: VisualBlock,
+    *,
+    include_axes: bool = True,
+) -> tuple[CitationAnchor, ...]:
+    """Collect deduplicated ``@S#`` anchors across a visual block's text surfaces."""
+    candidates: list[CitationAnchor] = [
+        *visual.label_citations,
+        *extract_citation_anchors(visual.label),
+    ]
+    extra_texts = (
+        (visual.caption, visual.source_note, visual.x_label, visual.y_label)
+        if include_axes
+        else (visual.caption, visual.source_note)
+    )
+    for extra_text in extra_texts:
+        if extra_text:
+            candidates.extend(extract_citation_anchors(extra_text))
+    for cell in visual.headers:
+        if cell:
+            candidates.extend(extract_citation_anchors(cell))
+    for row in visual.rows:
+        for cell in row:
+            if cell:
+                candidates.extend(extract_citation_anchors(cell))
+    merged: list[CitationAnchor] = []
+    seen: set[tuple[str, str | None, str | None, str | None]] = set()
+    for anchor in candidates:
+        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
+        if key not in seen:
+            seen.add(key)
+            merged.append(anchor)
+    return tuple(merged)
+
+
+def collect_manuscript_cited_source_ids(manuscript: ManuscriptIR) -> tuple[str, ...]:
+    """Collect distinct cited ``source_id`` values across headings, prose, and visuals in manuscript order."""
+    cited: list[str] = []
+    seen: set[str] = set()
+
+    def _add(source_id: str) -> None:
+        if source_id not in seen:
+            seen.add(source_id)
+            cited.append(source_id)
+
+    for section in manuscript.sections:
+        if section.heading:
+            for anchor in extract_citation_anchors(section.heading):
+                _add(anchor.source_id)
+        for para in section.paragraphs:
+            for unit in para:
+                for anchor in unit.locked_citations:
+                    _add(anchor.source_id)
+                for anchor in extract_citation_anchors(unit.text):
+                    _add(anchor.source_id)
+        for visual in section.visuals:
+            for anchor in collect_visual_anchors(visual, include_axes=True):
+                _add(anchor.source_id)
+    return tuple(cited)
+
+
 def _is_abbreviation_period(text: str, dot_idx: int) -> bool:
     """Return True if the period at dot_idx belongs to an abbreviation, initial, or decimal."""
     if dot_idx > 0 and dot_idx + 1 < len(text):
@@ -890,32 +951,58 @@ def _is_single_enclosing_quote(stripped: str, open_q: str, close_q: str) -> bool
     return close_q not in stripped[1:end_idx]
 
 
-def _paired_quote_spans(text: str) -> list[tuple[int, int]]:
-    """Linear-time scan pairing opening and closing double quotes without cross-pairing."""
-    if '"' not in text and "“" not in text:
+def find_quote_spans(
+    text: str,
+    *,
+    include_delimiters: bool = False,
+    min_non_ws_chars: int = 0,
+    max_spans: int | None = None,
+) -> list[tuple[int, int]]:
+    """Linear-time scan pairing straight and curly double quotes without cross-pairing.
+
+    Returns inner ``(start, end)`` slice offsets by default; set
+    ``include_delimiters=True`` for outer offsets including the quote characters.
+    """
+    if (
+        not text
+        or (max_spans is not None and max_spans <= 0)
+        or ('"' not in text and "\u201c" not in text)
+    ):
         return []
     spans: list[tuple[int, int]] = []
     pos = 0
     n = len(text)
     find = text.find
-    while pos < n:
-        q1 = find('"', pos)
-        q2 = find("“", pos)
+    q1 = find('"', 0)
+    q2 = find("\u201c", 0)
+    while pos < n and (max_spans is None or len(spans) < max_spans):
+        if q1 != -1 and q1 < pos:
+            q1 = find('"', pos)
+        if q2 != -1 and q2 < pos:
+            q2 = find("\u201c", pos)
         if q1 < 0:
             if q2 < 0:
                 break
             open_pos = q2
-            close_ch = "”"
+            close_ch = "\u201d"
         elif q2 < 0 or q1 < q2:
             open_pos = q1
             close_ch = '"'
         else:
             open_pos = q2
-            close_ch = "”"
+            close_ch = "\u201d"
         close_pos = find(close_ch, open_pos + 1)
         if close_pos < 0:
             break
-        spans.append((open_pos, close_pos + 1))
+        if (
+            min_non_ws_chars <= 0
+            or sum(1 for ch in text[open_pos + 1 : close_pos] if not ch.isspace())
+            >= min_non_ws_chars
+        ):
+            if include_delimiters:
+                spans.append((open_pos, close_pos + 1))
+            else:
+                spans.append((open_pos + 1, close_pos))
         pos = close_pos + 1
     return spans
 
@@ -931,7 +1018,7 @@ def _is_direct_quote_sentence(text: str) -> bool:
         stripped, "“", "”"
     ):
         return True
-    spans = _paired_quote_spans(stripped)
+    spans = find_quote_spans(stripped, include_delimiters=True)
     if len(spans) != 1:
         return False
     start, end = spans[0]

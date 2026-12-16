@@ -38,8 +38,8 @@ from essay_writer.domain.ir import (
     StylometricProfile,
 )
 from essay_writer.domain.source_relevance import sanitize_evidence_text
-from essay_writer.engine.evidence_verify import load_verified_source_texts
-from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.engine.gates import GateReport
+from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -163,44 +163,30 @@ def inspect_for_review(
 ) -> ReviewContext:
     """Inspect a sequence via strict read-only SQLite access and run unified gates."""
     ro_store = SequenceStore.open_readonly(essay_id, db_path=db_path)
-    manuscript = ro_store.load_latest_manuscript()
-    if manuscript is None:
-        raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
-
-    contract = ro_store.load_contract()
-    evidence = ro_store.load_evidence()
-    claim_graph = ro_store.load_claim_graph()
-    profile = ro_store.load_profile()
-    prior_verdict = ro_store.load_latest_review_verdict()
-
-    effective_wc_ack = (
-        ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
-        if word_count_acknowledged is None
-        else word_count_acknowledged
-    )
-    loaded_evidence = load_verified_source_texts(
-        ro_store.essay_id,
-        evidence,
-        base_dir=ro_store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
+    evaluation = evaluate_sequence(
+        ro_store,
+        word_count_acknowledged=word_count_acknowledged,
         use_default_stylometry_profile=True,
     )
+    if (
+        evaluation.manuscript is None
+        or evaluation.gate_report is None
+        or evaluation.loaded_evidence is None
+    ):
+        raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
+
+    manuscript = evaluation.manuscript
+    contract = evaluation.contract
+    evidence = evaluation.evidence
+    claim_graph = evaluation.claim_graph
+    profile = evaluation.profile
+    gate_report = evaluation.gate_report
+    prior_verdict = ro_store.load_latest_review_verdict()
 
     raw_claim_items = extract_claim_audit_items(
         manuscript,
         evidence,
-        loaded_evidence.texts_by_source_id,
+        evaluation.loaded_evidence.texts_by_source_id,
     )
     claim_items = tuple(MappingProxyType(item) for item in raw_claim_items)
     priority_ids = tuple(priority_audit_sentence_ids(raw_claim_items))

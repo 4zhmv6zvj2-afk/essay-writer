@@ -43,17 +43,16 @@ from essay_writer.domain.manuscript_codec import (
     LINEBREAK_HYPHEN_RE,
     MARGIN_LINE_NUM_RE,
     ZERO_WIDTH_TRANS,
+    collect_visual_anchors,
     extract_citation_anchors,
+    find_quote_spans,
     is_non_page_locator,
     missing_printed_pages,
     normalize_quote_text,
-    normalize_quote_text_with_hyphen_wraps,
-    quote_appears_in_normalized,
     strip_citation_markers,
-    strip_punctuation_footnote_superscripts,
 )
 from essay_writer.domain.source_relevance import (
-    assess_claim_grounding,
+    SourceGroundingIndex,
     is_evidence_record_off_topic,
 )
 from essay_writer.domain.stylometry import (
@@ -244,61 +243,9 @@ def _collect_unit_anchors(
     return merged
 
 
-def _collect_visual_anchors(visual: VisualBlock) -> list[CitationAnchor]:
-    merged: list[CitationAnchor] = []
-    seen: set[tuple[str, str | None, str | None, str | None]] = set()
-    candidates: list[CitationAnchor] = [
-        *visual.label_citations,
-        *extract_citation_anchors(visual.label),
-    ]
-    for extra_text in (visual.caption, visual.source_note, visual.x_label, visual.y_label):
-        if extra_text:
-            candidates.extend(extract_citation_anchors(extra_text))
-    for cell in visual.headers:
-        candidates.extend(extract_citation_anchors(cell))
-    for row in visual.rows:
-        for cell in row:
-            candidates.extend(extract_citation_anchors(cell))
-    for anchor in candidates:
-        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
-        if key not in seen:
-            seen.add(key)
-            merged.append(anchor)
-    return merged
-
-
 def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str]:
     """Return any cited page numbers not found in ``printed_pages``."""
     return missing_printed_pages(page_spec, printed_pages)
-
-
-def _quote_spans(body: str) -> list[tuple[int, int]]:
-    """Linear-time scan returning inner spans of straight and curly double quotes."""
-    if '"' not in body and "\u201c" not in body:
-        return []
-    spans: list[tuple[int, int]] = []
-    pos = 0
-    n = len(body)
-    while pos < n:
-        q1 = body.find('"', pos)
-        q2 = body.find("\u201c", pos)
-        if q1 < 0:
-            if q2 < 0:
-                break
-            open_pos = q2 + 1
-            close_ch = "\u201d"
-        elif q2 < 0 or q1 < q2:
-            open_pos = q1 + 1
-            close_ch = '"'
-        else:
-            open_pos = q2 + 1
-            close_ch = "\u201d"
-        close_pos = body.find(close_ch, open_pos)
-        if close_pos < 0:
-            break
-        spans.append((open_pos, close_pos))
-        pos = close_pos + 1
-    return spans
 
 
 def _inside_quote(spans: Sequence[tuple[int, int]], start: int, end: int) -> bool:
@@ -442,7 +389,7 @@ def _audit_unquoted_exact(
                     break
                 spans = spans_cache.get(para_idx)
                 if spans is None:
-                    spans = _quote_spans(para_text)
+                    spans = find_quote_spans(para_text)
                     spans_cache[para_idx] = spans
                 end = at + len(g_sent)
                 if (
@@ -764,68 +711,20 @@ def _audit_anchor(
     return findings
 
 
-def _secondary_quote_sources(
-    src_text: str,
-    norm_src: str,
-    norm_margin: str | None,
-    edge_stripped_text: str,
-) -> tuple[str, ...]:
-    """Build deduplicated secondary normalized haystacks (hyphen wraps, edge-stripped, footnotes)."""
-    seen: set[str] = {norm_src}
-    if norm_margin is not None:
-        seen.add(norm_margin)
-    out: list[str] = []
-
-    def _add(candidate: str) -> None:
-        if candidate and candidate not in seen:
-            seen.add(candidate)
-            out.append(candidate)
-
-    def _add_with_footnotes(raw: str) -> None:
-        stripped_fn = strip_punctuation_footnote_superscripts(raw)
-        if stripped_fn != raw:
-            _add(normalize_quote_text(stripped_fn))
-            _add(normalize_quote_text_with_hyphen_wraps(stripped_fn))
-
-    _add(normalize_quote_text_with_hyphen_wraps(src_text))
-    _add_with_footnotes(src_text)
-    if norm_margin is not None:
-        stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
-        _add(normalize_quote_text_with_hyphen_wraps(stripped_margin))
-        _add_with_footnotes(stripped_margin)
-    if edge_stripped_text:
-        _add(normalize_quote_text(edge_stripped_text))
-        _add(normalize_quote_text_with_hyphen_wraps(edge_stripped_text))
-        _add_with_footnotes(edge_stripped_text)
-        edge_margin = MARGIN_LINE_NUM_RE.sub("", edge_stripped_text)
-        if edge_margin != edge_stripped_text:
-            _add(normalize_quote_text(edge_margin))
-            _add(normalize_quote_text_with_hyphen_wraps(edge_margin))
-            _add_with_footnotes(edge_margin)
-    return tuple(out)
-
-
 def _audit_unit_quotes(
     text: str,
     anchors: Sequence[CitationAnchor],
-    source_texts_by_id: Mapping[str, str] | None,
+    grounding_index: SourceGroundingIndex,
     *,
     section_id: str,
     sentence_id: str,
-    norm_quote_source_cache: dict[str, tuple[str, str | None]] | None = None,
-    edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
-    secondary_quote_source_cache: dict[str, tuple[str, ...]] | None = None,
 ) -> list[GateFinding]:
-    if not anchors or not source_texts_by_id:
+    if not anchors or not grounding_index:
         return []
-    spans = _quote_spans(text)
+    spans = find_quote_spans(text)
     if not spans:
         return []
-    cited_sids = [
-        a.source_id
-        for a in anchors
-        if a.source_id in source_texts_by_id and source_texts_by_id[a.source_id].strip()
-    ]
+    cited_sids = [a.source_id for a in anchors if grounding_index.has_source(a.source_id)]
     if not cited_sids:
         return []
     findings: list[GateFinding] = []
@@ -836,49 +735,9 @@ def _audit_unit_quotes(
         norm_quote = normalize_quote_text(quoted)
         if not norm_quote:
             continue
-        found_match = False
-        for sid in cited_sids:
-            cached = (
-                norm_quote_source_cache.get(sid) if norm_quote_source_cache is not None else None
-            )
-            if cached is None:
-                src_text = source_texts_by_id[sid]
-                norm_src = normalize_quote_text(src_text)
-                stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
-                norm_margin = (
-                    normalize_quote_text(stripped_margin) if stripped_margin != src_text else None
-                )
-                cached = (norm_src, norm_margin)
-                if norm_quote_source_cache is not None:
-                    norm_quote_source_cache[sid] = cached
-            if quote_appears_in_normalized(norm_quote, cached[0], cached[1]):
-                found_match = True
-                break
-            secondary = (
-                secondary_quote_source_cache.get(sid)
-                if secondary_quote_source_cache is not None
-                else None
-            )
-            if secondary is None:
-                edge_text = (
-                    edge_stripped_source_texts_by_id.get(sid, "")
-                    if edge_stripped_source_texts_by_id is not None
-                    else ""
-                )
-                secondary = _secondary_quote_sources(
-                    source_texts_by_id[sid],
-                    cached[0],
-                    cached[1],
-                    edge_text,
-                )
-                if secondary_quote_source_cache is not None:
-                    secondary_quote_source_cache[sid] = secondary
-            if secondary and quote_appears_in_normalized(
-                norm_quote, "", extra_norm_sources=secondary
-            ):
-                found_match = True
-                break
-        if not found_match:
+        if not any(
+            grounding_index.contains_quote(sid, norm_quote, normalized=True) for sid in cited_sids
+        ):
             cited_labels = ", ".join(dict.fromkeys(f"@{a.source_id}" for a in anchors))
             findings.append(
                 GateFinding(
@@ -973,10 +832,16 @@ def _run_gate1_citations(
     secondary_citations = 0
     printed_sets_cache: dict[str, frozenset[str]] = {}
     surname_haystack_cache: dict[str, tuple[str, str, str, str]] = {}
-    norm_quote_source_cache: dict[str, tuple[str, str | None]] = {}
-    secondary_quote_source_cache: dict[str, tuple[str, ...]] = {}
-    source_numeric_cache: dict[str, frozenset[str]] = {}
-    source_token_cache: dict[str, frozenset[str]] = {}
+    grounding_index = SourceGroundingIndex(
+        source_texts_by_id,
+        edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+    )
+    ineligible_grounding_ids: set[str] = set(rejected_ids)
+    if evidence is not None and source_texts_by_id:
+        for sid in source_texts_by_id:
+            rec = evidence.get(sid)
+            if rec is None or rec.retracted:
+                ineligible_grounding_ids.add(sid)
 
     for section in manuscript.sections:
         if section.heading.strip():
@@ -1064,43 +929,16 @@ def _run_gate1_citations(
                         unit.sentence_id,
                         u_text,
                     )
-                if source_texts_by_id and anchors:
-                    unique_unit_anchors: list[CitationAnchor] = []
-                    seen_unit_pairs: set[tuple[str, str | None]] = set()
-                    for anchor in anchors:
-                        pair = (anchor.source_id, anchor.page)
-                        if pair not in seen_unit_pairs:
-                            seen_unit_pairs.add(pair)
-                            unique_unit_anchors.append(anchor)
-                    for anchor in unique_unit_anchors:
+                if grounding_index and anchors:
+                    for anchor, grounding in grounding_index.ground_sentence_anchors(
+                        u_text,
+                        anchors,
+                        include_excerpt=False,
+                        skip_source_ids=ineligible_grounding_ids,
+                        only_present_sources=True,
+                    ):
                         sid = anchor.source_id
-                        if sid in rejected_ids:
-                            continue
                         rec = evidence.get(sid) if evidence is not None else None
-                        if evidence is not None and (rec is None or rec.retracted):
-                            continue
-                        src_text = source_texts_by_id.get(sid)
-                        if not isinstance(src_text, str) or not src_text.strip():
-                            continue
-                        peer_texts = tuple(
-                            (other_sid, source_texts_by_id.get(other_sid))
-                            for other_sid in dict.fromkeys(
-                                other.source_id
-                                for other in unique_unit_anchors
-                                if other.source_id != sid
-                            )
-                        )
-                        grounding = assess_claim_grounding(
-                            u_text,
-                            src_text,
-                            page=anchor.page,
-                            secondary_primary_author=anchor.primary_author,
-                            peer_source_texts=peer_texts,
-                            include_excerpt=False,
-                            source_id=sid,
-                            source_numeric_cache=source_numeric_cache,
-                            source_token_cache=source_token_cache,
-                        )
                         short_cite = short_citation_for_record(rec, sid)
                         if grounding.support_signal == "no_overlap":
                             findings.append(
@@ -1145,12 +983,9 @@ def _run_gate1_citations(
                     _audit_unit_quotes(
                         u_text,
                         anchors,
-                        source_texts_by_id,
+                        grounding_index,
                         section_id=section.section_id,
                         sentence_id=unit.sentence_id,
-                        norm_quote_source_cache=norm_quote_source_cache,
-                        edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
-                        secondary_quote_source_cache=secondary_quote_source_cache,
                     )
                 )
                 if unit_has_markers:
@@ -1213,7 +1048,7 @@ def _run_gate1_citations(
                                 sentence_id=None,
                             )
                         )
-            for anchor in _collect_visual_anchors(visual):
+            for anchor in collect_visual_anchors(visual):
                 total_citations += 1
                 if anchor.primary_author is not None:
                     secondary_citations += 1
@@ -1315,30 +1150,6 @@ _VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _collect_chart_renderable_anchors(visual: VisualBlock) -> list[CitationAnchor]:
-    """Collect @S# anchors from visual surfaces rendered as Word CITATION fields (excluding chart axes)."""
-    merged: list[CitationAnchor] = []
-    seen: set[tuple[str, str | None, str | None, str | None]] = set()
-    candidates: list[CitationAnchor] = [
-        *visual.label_citations,
-        *extract_citation_anchors(visual.label),
-    ]
-    for extra_text in (visual.caption, visual.source_note):
-        if extra_text:
-            candidates.extend(extract_citation_anchors(extra_text))
-    for cell in visual.headers:
-        candidates.extend(extract_citation_anchors(cell))
-    for row in visual.rows:
-        for cell in row:
-            candidates.extend(extract_citation_anchors(cell))
-    for anchor in candidates:
-        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
-        if key not in seen:
-            seen.add(key)
-            merged.append(anchor)
-    return merged
-
-
 def _validate_visual_grid(
     section: SectionIR,
     visual: VisualBlock,
@@ -1401,7 +1212,7 @@ def _validate_visual_grid(
         if bad_cells:
             shown = ", ".join(bad_cells[:3])
             issues.append(f"finite numeric values in every series cell (invalid: {shown})")
-        if not _collect_chart_renderable_anchors(visual):
+        if not collect_visual_anchors(visual, include_axes=False):
             issues.append(
                 "at least one @S# citation anchor in label, caption, source_note, or cells"
             )

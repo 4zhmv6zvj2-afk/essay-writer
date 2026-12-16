@@ -33,8 +33,8 @@ from essay_writer.domain.ir import (
     RubricRow,
 )
 from essay_writer.domain.manuscript_codec import manuscript_to_pack
-from essay_writer.engine.evidence_verify import load_verified_source_texts
-from essay_writer.engine.gates import GateReport, blocked_cover_field_keys, run_unified_gates
+from essay_writer.engine.gates import GateReport, blocked_cover_field_keys
+from essay_writer.engine.sequence_eval import SequenceEvaluation, evaluate_sequence
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.docx_primitives import (
@@ -527,6 +527,187 @@ def _build_provenance_payload(
     }
 
 
+@dataclass(frozen=True)
+class CompileReadiness:
+    """Verified pre-approval or pre-compile snapshot produced by ``verify_ready_for_compile``."""
+
+    evaluation: SequenceEvaluation
+    manuscript: ManuscriptIR
+    verdict: ReviewVerdict
+    gate_report: GateReport
+    word_count_acknowledged: bool
+
+
+def verify_ready_for_compile(
+    store: SequenceStore,
+    *,
+    require_student_approval: bool = True,
+    expected_ir_sha256: str | None = None,
+    expected_contract_sha256: str | None = None,
+    expected_evidence_sha256: str | None = None,
+    word_count_acknowledged: bool | None = None,
+) -> CompileReadiness:
+    """Verify archive lock, manuscript/SHA bindings, plan approval, verdict, live gates, and approval."""
+    if store.is_version_archived():
+        raise CompileError(
+            "version-archived-readonly",
+            f"Version {store.essay_id} is finished and archived so your approved Word file stays protected. "
+            "Start a new version to make changes.",
+        )
+
+    manuscript = store.load_latest_manuscript()
+    if manuscript is None:
+        raise CompileError(
+            "missing-manuscript",
+            "No saved draft exists yet. Draft and save your sections before compiling."
+            if require_student_approval
+            else "No saved draft exists yet. Draft and review your sections before approving for Word export.",
+        )
+
+    if expected_ir_sha256 is not None:
+        cleaned = expected_ir_sha256.strip()
+        if not cleaned or cleaned != manuscript.ir_sha256:
+            raise CompileError(
+                "unreviewed-manuscript",
+                "Your draft changed since this approval preview was created. "
+                "Run independent review on the latest draft before approving it for Word export.",
+                details={"ir_sha256": manuscript.ir_sha256},
+            )
+
+    contract = store.load_contract()
+    evidence = store.load_evidence()
+    claim_graph = store.load_claim_graph()
+
+    if store.is_contract_reopen_required() or (
+        contract is not None and claim_graph is not None and not store.is_plan_approved()
+    ):
+        raise CompileError(
+            "plan-approval-required",
+            (
+                "Your assignment summary or argument plan changed and must be approved before compiling."
+                if require_student_approval
+                else "Your assignment summary or argument plan changed and needs approval before approving the draft."
+            ),
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    if store.is_drafting_reopen_required():
+        raise CompileError(
+            "unreviewed-manuscript",
+            (
+                "Drafting was reopened for this version. Finish revising and re-run independent review before compiling."
+                if require_student_approval
+                else "Drafting was reopened for this version. Finish revising and run independent review before approving."
+            ),
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    live_contract_sha = contract.content_sha256() if contract is not None else ""
+    if (
+        expected_contract_sha256 is not None
+        and expected_contract_sha256.strip()
+        and expected_contract_sha256.strip() != live_contract_sha
+    ) or (
+        contract is not None
+        and manuscript.contract_sha256
+        and manuscript.contract_sha256 != live_contract_sha
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            (
+                "Your assignment summary changed after this draft was reviewed. "
+                "Approve the updated plan and re-run independent review before compiling."
+                if require_student_approval
+                else "Your assignment summary changed after this draft was reviewed. "
+                "Approve the updated plan and re-run independent review before approving for Word export."
+            ),
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    live_evidence_sha = evidence.catalog_sha256 if evidence is not None else ""
+    if (
+        expected_evidence_sha256 is not None
+        and expected_evidence_sha256.strip()
+        and expected_evidence_sha256.strip() != live_evidence_sha
+    ) or (
+        evidence is not None
+        and manuscript.evidence_sha256
+        and manuscript.evidence_sha256 != live_evidence_sha
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            (
+                "Your verified source list changed after this draft was reviewed. "
+                "Re-run independent review on the latest draft before compiling."
+                if require_student_approval
+                else "Your verified source list changed after this draft was reviewed. "
+                "Re-run independent review on the latest draft before approving for Word export."
+            ),
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
+    if (
+        verdict is None
+        or not verdict.passed
+        or verdict.reviewer_seat != "reviewer"
+        or verdict.ir_sha256 != manuscript.ir_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            (
+                "This draft has changed or has not passed independent review yet. "
+                "Run independent review on the current draft before compiling."
+                if require_student_approval
+                else "This draft has changed or has not passed independent review yet. "
+                "Run independent review before approving it for Word export."
+            ),
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    evaluation = evaluate_sequence(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+    )
+    if (
+        evaluation.manuscript is None
+        or evaluation.gate_report is None
+        or evaluation.manuscript.ir_sha256 != manuscript.ir_sha256
+    ):
+        raise CompileError(
+            "unreviewed-manuscript",
+            "This draft changed during verification. Run independent review on the latest draft and try again.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+    gate_report = evaluation.gate_report
+    if not gate_report.passed:
+        first_msg = (
+            gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
+        )
+        verb = "compile" if require_student_approval else "approve draft"
+        raise CompileError(
+            "gate-blockers",
+            f"Cannot {verb} while {len(gate_report.blockers)} required check(s) still fail: "
+            f"{first_msg}",
+            details={"blocker_codes": [b.code for b in gate_report.blockers]},
+        )
+
+    if require_student_approval and not store.is_draft_approved_for_compile(manuscript.ir_sha256):
+        raise CompileError(
+            "student-approval-required",
+            "Independent review passed, but you have not approved this draft for final Word export yet. "
+            "Read the reviewed draft and confirm approval before compiling.",
+            details={"ir_sha256": manuscript.ir_sha256},
+        )
+
+    return CompileReadiness(
+        evaluation=evaluation,
+        manuscript=manuscript,
+        verdict=verdict,
+        gate_report=gate_report,
+        word_count_acknowledged=evaluation.word_count_acknowledged,
+    )
+
+
 def compile_deliverables(
     essay_id: str,
     *,
@@ -581,116 +762,16 @@ def compile_deliverables(
                 "Compiled deliverables can only be written inside the active essay folder.",
             )
 
-    if active_store.is_version_archived():
-        raise CompileError(
-            "version-archived-readonly",
-            f"Version {active_store.essay_id} is finished and archived so your approved Word file stays protected. "
-            "Start a new version to make changes.",
-        )
-
-    manuscript = active_store.load_latest_manuscript()
-    if manuscript is None:
-        raise CompileError(
-            "missing-manuscript",
-            "No saved draft exists yet. Draft and save your sections before compiling.",
-        )
-
-    verdict = active_store.load_passing_verdict_for(manuscript.ir_sha256)
-    if (
-        verdict is None
-        or not verdict.passed
-        or verdict.reviewer_seat != "reviewer"
-        or verdict.ir_sha256 != manuscript.ir_sha256
-    ):
-        raise CompileError(
-            "unreviewed-manuscript",
-            "This draft has changed or has not passed independent review yet. "
-            "Run independent review on the current draft before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-
-    contract = active_store.load_contract()
-    evidence = active_store.load_evidence()
-    claim_graph = active_store.load_claim_graph()
-    profile = active_store.load_profile()
-
-    if active_store.is_contract_reopen_required() or (
-        contract is not None and claim_graph is not None and not active_store.is_plan_approved()
-    ):
-        raise CompileError(
-            "plan-approval-required",
-            "Your assignment summary or argument plan changed and must be approved before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    if active_store.is_drafting_reopen_required():
-        raise CompileError(
-            "unreviewed-manuscript",
-            "Drafting was reopened for this version. Finish revising and re-run independent review before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    if (
-        contract is not None
-        and manuscript.contract_sha256
-        and contract.content_sha256() != manuscript.contract_sha256
-    ):
-        raise CompileError(
-            "unreviewed-manuscript",
-            "Your assignment summary changed after this draft was reviewed. "
-            "Approve the updated plan and re-run independent review before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    if (
-        evidence is not None
-        and manuscript.evidence_sha256
-        and evidence.catalog_sha256 != manuscript.evidence_sha256
-    ):
-        raise CompileError(
-            "unreviewed-manuscript",
-            "Your verified source list changed after this draft was reviewed. "
-            "Re-run independent review on the latest draft before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-
-    effective_wc_ack = (
-        active_store.is_word_count_acknowledged(manuscript.ir_sha256)
-        if word_count_acknowledged is None
-        else word_count_acknowledged
+    readiness = verify_ready_for_compile(
+        active_store,
+        require_student_approval=True,
+        word_count_acknowledged=word_count_acknowledged,
     )
-    loaded_evidence = load_verified_source_texts(
-        active_store.essay_id,
-        evidence,
-        base_dir=active_store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
-    if not gate_report.passed:
-        first_msg = (
-            gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
-        )
-        raise CompileError(
-            "gate-blockers",
-            f"Cannot compile while {len(gate_report.blockers)} required check(s) still fail: "
-            f"{first_msg}",
-            details={"blocker_codes": [b.code for b in gate_report.blockers]},
-        )
-
-    if not active_store.is_draft_approved_for_compile(manuscript.ir_sha256):
-        raise CompileError(
-            "student-approval-required",
-            "Independent review passed, but you have not approved this draft for final Word export yet. "
-            "Read the reviewed draft and confirm approval before compiling.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
+    manuscript = readiness.manuscript
+    verdict = readiness.verdict
+    gate_report = readiness.gate_report
+    contract = readiness.evaluation.contract
+    evidence = readiness.evaluation.evidence
 
     prefix = module_code(essay_id)
     docx_path = dest_dir / f"{prefix}-final.docx"

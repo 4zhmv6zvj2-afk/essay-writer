@@ -34,7 +34,11 @@ from essay_writer.domain.ir import (
     RubricRow,
     WordBand,
 )
-from essay_writer.engine.compiler import CompileError, compile_deliverables
+from essay_writer.engine.compiler import (
+    CompileError,
+    compile_deliverables,
+    verify_ready_for_compile,
+)
 from essay_writer.engine.evidence_verify import (
     load_verified_source_texts,
     verify_and_open_evidence,
@@ -46,10 +50,7 @@ from essay_writer.engine.reviewer import (
     record_review_verdict,
 )
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
-from essay_writer.mcp.common import (
-    resolve_roll_forward_source_docx,
-    validate_draft_ready_for_approval,
-)
+from essay_writer.mcp.common import resolve_roll_forward_source_docx
 from essay_writer.mcp.schemas import REVIEWER_TOOL_SPECS, WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import (
     build_vnext_reviewer_server,
@@ -901,7 +902,7 @@ def test_post_approval_contract_and_evidence_mutations_invalidate_approval(
     assert store.is_draft_approved_for_compile(ms.ir_sha256) is False
     assert store.is_plan_approved() is False
     with pytest.raises(CompileError):
-        validate_draft_ready_for_approval(store)
+        verify_ready_for_compile(store, require_student_approval=False)
     with pytest.raises(CompileError):
         compile_deliverables(seq_id, store=store)
 
@@ -932,7 +933,7 @@ def test_post_approval_contract_and_evidence_mutations_invalidate_approval(
     store2.save_evidence(mutated_ev, actor="assistant")
     assert store2.is_draft_approved_for_compile(ms2.ir_sha256) is False
     with pytest.raises(CompileError):
-        validate_draft_ready_for_approval(store2)
+        verify_ready_for_compile(store2, require_student_approval=False)
     with pytest.raises(CompileError):
         compile_deliverables(seq_id2, store=store2)
 

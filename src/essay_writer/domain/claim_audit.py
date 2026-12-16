@@ -26,7 +26,7 @@ from essay_writer.domain.manuscript_codec import (
     strip_citation_markers,
 )
 from essay_writer.domain.source_relevance import (
-    assess_claim_grounding,
+    SourceGroundingIndex,
     extract_best_passage,
     extract_full_page_text,
     tokenize_academic_terms,
@@ -293,9 +293,7 @@ def extract_claim_audit_items(
     """Pair every cited sentence (``@S#``) with bounded opened-paper excerpts for review."""
     if max_excerpt_chars <= 0:
         raise ValueError("max_excerpt_chars must be positive")
-    texts_map = source_texts_by_id or {}
-    source_numeric_cache: dict[str, frozenset[str]] = {}
-    source_token_cache: dict[str, frozenset[str]] = {}
+    grounding_index = SourceGroundingIndex(source_texts_by_id)
     items: list[dict[str, Any]] = []
 
     for section in manuscript.sections:
@@ -307,38 +305,13 @@ def extract_claim_audit_items(
 
                 has_quote = _has_direct_quote(unit.text, unit.origin)
                 citations_payload: list[dict[str, Any]] = []
-                unique_anchors = []
-                seen_pairs: set[tuple[str, str | None]] = set()
-                for anchor in anchors:
-                    pair = (anchor.source_id, anchor.page)
-                    if pair in seen_pairs:
-                        continue
-                    seen_pairs.add(pair)
-                    unique_anchors.append(anchor)
-
-                for anchor in unique_anchors:
+                for anchor, grounding in grounding_index.ground_sentence_anchors(
+                    unit.text,
+                    anchors,
+                    include_excerpt=True,
+                    max_excerpt_chars=max_excerpt_chars,
+                ):
                     rec = evidence.get(anchor.source_id) if evidence is not None else None
-                    source_text = texts_map.get(anchor.source_id)
-                    peer_source_texts = tuple(
-                        (other_sid, texts_map.get(other_sid))
-                        for other_sid in dict.fromkeys(
-                            other.source_id
-                            for other in unique_anchors
-                            if other.source_id != anchor.source_id
-                        )
-                    )
-                    grounding = assess_claim_grounding(
-                        unit.text,
-                        source_text,
-                        page=anchor.page,
-                        secondary_primary_author=anchor.primary_author,
-                        peer_source_texts=peer_source_texts,
-                        max_excerpt_chars=max_excerpt_chars,
-                        source_id=anchor.source_id,
-                        source_numeric_cache=source_numeric_cache,
-                        source_token_cache=source_token_cache,
-                    )
-
                     citations_payload.append(
                         {
                             "source_id": anchor.source_id,

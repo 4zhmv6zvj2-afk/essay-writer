@@ -37,7 +37,7 @@ from essay_writer.domain.source_relevance import (
     extract_key_numeric_facts,
 )
 from essay_writer.engine import fsm as fsm_mod
-from essay_writer.engine.compiler import compile_deliverables
+from essay_writer.engine.compiler import compile_deliverables, verify_ready_for_compile
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
@@ -54,7 +54,6 @@ from essay_writer.engine.reviewer import (
     record_review_verdict,
 )
 from essay_writer.install.antigravity_plugin import render_plugin_skill
-from essay_writer.mcp.common import validate_draft_ready_for_approval
 from essay_writer.mcp.schemas import vnext_reviewer_instructions
 from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -556,9 +555,11 @@ def test_all_eight_run_unified_gates_callers_wire_claim_graph(
         for f in prev_res.structured_content["data"]["advisories"]
     )
 
-    # Caller 7: validate_draft_ready_for_approval
-    _ms, approval_report, _ack = validate_draft_ready_for_approval(store)
-    assert not any(f.code == "citation-off-topic-source" for f in approval_report.advisories)
+    # Caller 7: verify_ready_for_compile(require_student_approval=False)
+    approval_readiness = verify_ready_for_compile(store, require_student_approval=False)
+    assert not any(
+        f.code == "citation-off-topic-source" for f in approval_readiness.gate_report.advisories
+    )
 
     # Caller 8: compile_deliverables
     store.approve_draft_for_compile(commit_res.manuscript.ir_sha256, actor="student")

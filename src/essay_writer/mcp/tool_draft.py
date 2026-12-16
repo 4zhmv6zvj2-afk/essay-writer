@@ -15,8 +15,7 @@ from essay_writer.domain.consistency import check_citation_safe_trim
 from essay_writer.domain.ir import MAX_CHARTS_PER_DOC, StudentSeedNote, VisualBlock
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed, recommended_writing_sheet_points
-from essay_writer.engine.compiler import CompileError
-from essay_writer.engine.evidence_verify import load_verified_source_texts
+from essay_writer.engine.compiler import CompileError, verify_ready_for_compile
 from essay_writer.engine.fsm import (
     HostSliceExecutor,
     WorkflowGateError,
@@ -27,8 +26,8 @@ from essay_writer.engine.fsm import (
     require_drafting_stops,
     skip_micro_writing_sheet,
 )
-from essay_writer.engine.gates import run_unified_gates
 from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
+from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.mcp.common import (
     coerce_bool,
     execute_roll_forward_payload,
@@ -41,7 +40,6 @@ from essay_writer.mcp.common import (
     roll_forward_stage_refusal,
     run_two_step_action,
     store_for,
-    validate_draft_ready_for_approval,
     version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import (
@@ -334,8 +332,9 @@ def execute_confirmed_payload(
             raw_evidence_sha.strip() if isinstance(raw_evidence_sha, str) else None
         )
         try:
-            manuscript, _gate_report, effective_wc_ack = validate_draft_ready_for_approval(
+            readiness = verify_ready_for_compile(
                 store,
+                require_student_approval=False,
                 expected_ir_sha256=expected_ir_sha,
                 expected_contract_sha256=expected_contract_sha,
                 expected_evidence_sha256=expected_evidence_sha,
@@ -350,13 +349,19 @@ def execute_confirmed_payload(
             }:
                 store.discard_pending_tx(tx_id)
             raise
-        approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
+        approved_sha = store.approve_draft_for_compile(
+            readiness.manuscript.ir_sha256, actor="student"
+        )
         return {
             "ready": True,
             "student_approved": True,
             "draft_approved_for_compile": True,
             "ir_sha256": approved_sha,
-            "phase": compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
+            "phase": compute_phase(
+                store,
+                word_count_acknowledged=readiness.word_count_acknowledged,
+                evaluation=readiness.evaluation,
+            ).value,
         }
     if kind == "delete_project":
         module = str(payload["module"])
@@ -873,6 +878,16 @@ def _action_resolve_pending_tx(ctx: _DraftContext) -> types.CallToolResult:
         ),
     )
     ok = resolution.status in {"confirmed", "discarded"}
+    resolved_phase: str | None = None
+    if (
+        resolution.status == "confirmed"
+        and isinstance(resolution.result, Mapping)
+        and isinstance(resolution.result.get("phase"), str)
+        and resolution.result["phase"]
+    ):
+        resolved_phase = resolution.result["phase"]
+    elif ctx.store.db_path.parent.exists() and ctx.store.exists():
+        resolved_phase = compute_phase(ctx.store).value
     return make_result(
         tool="essay_draft",
         action=ctx.action,
@@ -880,11 +895,7 @@ def _action_resolve_pending_tx(ctx: _DraftContext) -> types.CallToolResult:
         error_code=None if ok else f"tx-{resolution.status}",
         summary=resolution.message,
         essay_id=ctx.seq_id,
-        phase=(
-            compute_phase(ctx.store).value
-            if ctx.store.db_path.parent.exists() and ctx.store.exists()
-            else None
-        ),
+        phase=resolved_phase,
         data={"resolution": resolution.to_dict()},
     )
 
@@ -907,36 +918,15 @@ def _action_acknowledge_word_count(ctx: _DraftContext) -> types.CallToolResult:
 
 
 def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
-    manuscript = ctx.store.load_latest_manuscript()
-    if manuscript is None:
-        raise ValueError("No draft has been saved yet. Draft at least one section first.")
-    contract = ctx.store.load_contract()
-    evidence = ctx.store.load_evidence()
-    claim_graph = ctx.store.load_claim_graph()
-    loaded_profile = ctx.store.load_profile()
     wc_ack = ctx.args.get("word_count_acknowledged")
-    effective_wc_ack = (
-        wc_ack
-        if isinstance(wc_ack, bool)
-        else ctx.store.is_word_count_acknowledged(manuscript.ir_sha256)
+    explicit_wc_ack = wc_ack if isinstance(wc_ack, bool) else None
+    evaluation = evaluate_sequence(
+        ctx.store,
+        word_count_acknowledged=explicit_wc_ack,
     )
-    loaded_evidence = load_verified_source_texts(
-        ctx.store.essay_id,
-        evidence,
-        base_dir=ctx.store.db_path.parent,
-    )
-    report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=loaded_profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
+    if evaluation.manuscript is None or evaluation.gate_report is None:
+        raise ValueError("No draft has been saved yet. Draft at least one section first.")
+    report = evaluation.gate_report
     if report.passed:
         summary = (
             f"All required checks passed ({report.word_count} body words, "
@@ -952,7 +942,11 @@ def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        phase=compute_phase(ctx.store, word_count_acknowledged=effective_wc_ack).value,
+        phase=compute_phase(
+            ctx.store,
+            word_count_acknowledged=evaluation.word_count_acknowledged,
+            evaluation=evaluation,
+        ).value,
         data={"gate_report": report.to_dict()},
     )
 

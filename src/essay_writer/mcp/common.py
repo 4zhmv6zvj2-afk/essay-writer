@@ -15,11 +15,9 @@ from mcp import types
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction as diagnostics_redaction
 from essay_writer.domain.ir import ManuscriptIR, RubricRow
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.domain.manuscript_codec import collect_visual_anchors
 from essay_writer.engine.compiler import CompileError
-from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
-from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.engine.reviewer import RubricNumericScoreError
 from essay_writer.engine.roll_forward import (
     ROLL_FORWARD_STAGE_NAMES,
@@ -800,122 +798,6 @@ def parse_rubric_row(item: Mapping[str, Any]) -> RubricRow:
     return RubricRow.from_dict(normalized)
 
 
-def validate_draft_ready_for_approval(
-    store: SequenceStore,
-    *,
-    expected_ir_sha256: str | None = None,
-    expected_contract_sha256: str | None = None,
-    expected_evidence_sha256: str | None = None,
-    word_count_acknowledged: bool | None = None,
-) -> tuple[ManuscriptIR, GateReport, bool]:
-    """Verify manuscript presence, plan approval, contract/evidence bindings, verdict, and live gates."""
-    manuscript = store.load_latest_manuscript()
-    if manuscript is None:
-        raise CompileError(
-            "missing-manuscript",
-            "No saved draft exists yet. Draft and review your sections before approving for Word export.",
-        )
-    if expected_ir_sha256 is not None:
-        cleaned = expected_ir_sha256.strip()
-        if not cleaned or cleaned != manuscript.ir_sha256:
-            raise CompileError(
-                "unreviewed-manuscript",
-                "Your draft changed since this approval preview was created. "
-                "Run independent review on the latest draft before approving it for Word export.",
-                details={"ir_sha256": manuscript.ir_sha256},
-            )
-    contract = store.load_contract()
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
-    if store.is_contract_reopen_required() or (
-        contract is not None and claim_graph is not None and not store.is_plan_approved()
-    ):
-        raise CompileError(
-            "plan-approval-required",
-            "Your assignment summary or argument plan changed and needs approval before approving the draft.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    if store.is_drafting_reopen_required():
-        raise CompileError(
-            "unreviewed-manuscript",
-            "Drafting was reopened for this version. Finish revising and run independent review before approving.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    if contract is not None:
-        live_contract_sha = contract.content_sha256()
-        if (
-            expected_contract_sha256 is not None
-            and expected_contract_sha256.strip()
-            and expected_contract_sha256.strip() != live_contract_sha
-        ) or (manuscript.contract_sha256 and manuscript.contract_sha256 != live_contract_sha):
-            raise CompileError(
-                "unreviewed-manuscript",
-                "Your assignment summary changed after this draft was reviewed. "
-                "Approve the updated plan and re-run independent review before approving for Word export.",
-                details={"ir_sha256": manuscript.ir_sha256},
-            )
-    if evidence is not None:
-        live_evidence_sha = evidence.catalog_sha256
-        if (
-            expected_evidence_sha256 is not None
-            and expected_evidence_sha256.strip()
-            and expected_evidence_sha256.strip() != live_evidence_sha
-        ) or (manuscript.evidence_sha256 and manuscript.evidence_sha256 != live_evidence_sha):
-            raise CompileError(
-                "unreviewed-manuscript",
-                "Your verified source list changed after this draft was reviewed. "
-                "Re-run independent review on the latest draft before approving for Word export.",
-                details={"ir_sha256": manuscript.ir_sha256},
-            )
-    verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-    if (
-        verdict is None
-        or not verdict.passed
-        or verdict.reviewer_seat != "reviewer"
-        or verdict.ir_sha256 != manuscript.ir_sha256
-    ):
-        raise CompileError(
-            "unreviewed-manuscript",
-            "This draft has changed or has not passed independent review yet. "
-            "Run independent review before approving it for Word export.",
-            details={"ir_sha256": manuscript.ir_sha256},
-        )
-    profile = store.load_profile()
-    effective_wc_ack = (
-        word_count_acknowledged
-        if isinstance(word_count_acknowledged, bool)
-        else store.is_word_count_acknowledged(manuscript.ir_sha256)
-    )
-    loaded_evidence = load_verified_source_texts(
-        store.essay_id,
-        evidence,
-        base_dir=store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
-    if not gate_report.passed:
-        first_msg = (
-            gate_report.blockers[0].message if gate_report.blockers else "Gate check failed."
-        )
-        raise CompileError(
-            "gate-blockers",
-            f"Cannot approve draft while {len(gate_report.blockers)} required check(s) still fail: "
-            f"{first_msg}",
-            details={"blocker_codes": [b.code for b in gate_report.blockers]},
-        )
-    return manuscript, gate_report, effective_wc_ack
-
-
 def roll_forward_stage_refusal(
     tool: str,
     action: str,
@@ -1473,28 +1355,9 @@ def summarize_manuscript_visuals(
         raw_sec = section.heading.strip() or section.section_id
         sec_label = sanitize_preview_line(raw_sec, max_chars=60) or section.section_id
         for visual in section.visuals:
-            cited: list[str] = []
-            seen_cited: set[str] = set()
-            for anchor in (
-                *visual.label_citations,
-                *extract_citation_anchors(visual.label),
-                *(
-                    anchor
-                    for text in (visual.caption, visual.source_note)
-                    if text
-                    for anchor in extract_citation_anchors(text)
-                ),
-                *(anchor for cell in visual.headers for anchor in extract_citation_anchors(cell)),
-                *(
-                    anchor
-                    for row in visual.rows
-                    for cell in row
-                    for anchor in extract_citation_anchors(cell)
-                ),
-            ):
-                if anchor.source_id not in seen_cited:
-                    seen_cited.add(anchor.source_id)
-                    cited.append(anchor.source_id)
+            cited = list(
+                dict.fromkeys(anchor.source_id for anchor in collect_visual_anchors(visual))
+            )
             clean_label = sanitize_preview_line(visual.label, max_chars=80) or visual.visual_id
             visual_type = visual.chart_type if visual.chart_type else visual.kind
             categories = [

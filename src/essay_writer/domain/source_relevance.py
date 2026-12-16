@@ -9,20 +9,23 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
     AssignmentContract,
+    CitationAnchor,
     ClaimGraph,
     EvidenceCatalog,
     EvidenceRecord,
     GateFinding,
 )
 from essay_writer.domain.manuscript_codec import (
+    MARGIN_LINE_NUM_RE,
     ZERO_WIDTH_TRANS,
+    find_quote_spans,
     format_roman_page,
     is_non_page_locator,
     missing_printed_pages,
@@ -31,6 +34,7 @@ from essay_writer.domain.manuscript_codec import (
     parse_roman_page,
     quote_appears_in_normalized,
     strip_citation_markers,
+    strip_punctuation_footnote_superscripts,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
@@ -2109,6 +2113,203 @@ def assess_claim_grounding(
     )
 
 
+class SourceGroundingIndex:
+    """Pure zero-I/O per-pass lazy index over opened source texts for quotes and claim grounding.
+
+    Owns internal lazy caches for normalized source text (plain, margin-line-number-stripped,
+    hyphen-wrap-collapsed, edge-stripped, and punctuation-attached footnote-superscript-stripped),
+    numeric facts, and academic content tokens.
+    """
+
+    def __init__(
+        self,
+        source_texts_by_id: Mapping[str, str] | None = None,
+        *,
+        edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+    ) -> None:
+        self._texts: dict[str, str] = {
+            sid: text
+            for sid, text in (source_texts_by_id or {}).items()
+            if isinstance(sid, str) and isinstance(text, str) and text.strip()
+        }
+        self._edge_texts: dict[str, str] = {
+            sid: text
+            for sid, text in (edge_stripped_source_texts_by_id or {}).items()
+            if isinstance(sid, str) and isinstance(text, str) and text.strip()
+        }
+        self._primary_quote_cache: dict[str, tuple[str, str | None]] = {}
+        self._secondary_quote_cache: dict[str, tuple[str, ...]] = {}
+        self._numeric_cache: dict[str, frozenset[str]] = {}
+        self._token_cache: dict[str, frozenset[str]] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self._texts)
+
+    def has_source(self, source_id: str) -> bool:
+        """Return True when non-empty opened text is indexed for ``source_id``."""
+        return source_id in self._texts
+
+    def raw_text(self, source_id: str) -> str | None:
+        """Return the raw opened source text for ``source_id``, or None if absent."""
+        return self._texts.get(source_id)
+
+    def numeric_facts(self, source_id: str) -> frozenset[str]:
+        """Return cached normalized key numeric facts for ``source_id``."""
+        cached = self._numeric_cache.get(source_id)
+        if cached is not None:
+            return cached
+        text = self._texts.get(source_id)
+        if text is None:
+            return frozenset()
+        nums = frozenset(extract_key_numeric_facts(text))
+        self._numeric_cache[source_id] = nums
+        return nums
+
+    def content_tokens(self, source_id: str) -> frozenset[str]:
+        """Return cached normalized academic content tokens for ``source_id``."""
+        cached = self._token_cache.get(source_id)
+        if cached is not None:
+            return cached
+        text = self._texts.get(source_id)
+        if text is None:
+            return frozenset()
+        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        self._token_cache[source_id] = tokens
+        return tokens
+
+    def _primary_quote_haystacks(self, source_id: str) -> tuple[str, str | None] | None:
+        cached = self._primary_quote_cache.get(source_id)
+        if cached is not None:
+            return cached
+        src_text = self._texts.get(source_id)
+        if src_text is None:
+            return None
+        norm_src = normalize_quote_text(src_text)
+        stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
+        norm_margin = normalize_quote_text(stripped_margin) if stripped_margin != src_text else None
+        cached = (norm_src, norm_margin)
+        self._primary_quote_cache[source_id] = cached
+        return cached
+
+    def _secondary_quote_haystacks(self, source_id: str) -> tuple[str, ...]:
+        cached = self._secondary_quote_cache.get(source_id)
+        if cached is not None:
+            return cached
+        primary = self._primary_quote_haystacks(source_id)
+        if primary is None:
+            return ()
+        src_text = self._texts[source_id]
+        norm_src, norm_margin = primary
+        edge_stripped_text = self._edge_texts.get(source_id, "")
+        seen: set[str] = {norm_src}
+        if norm_margin is not None:
+            seen.add(norm_margin)
+        out: list[str] = []
+
+        def _add(candidate: str) -> None:
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                out.append(candidate)
+
+        def _add_with_footnotes(raw: str) -> None:
+            stripped_fn = strip_punctuation_footnote_superscripts(raw)
+            if stripped_fn != raw:
+                _add(normalize_quote_text(stripped_fn))
+                _add(normalize_quote_text_with_hyphen_wraps(stripped_fn))
+
+        _add(normalize_quote_text_with_hyphen_wraps(src_text))
+        _add_with_footnotes(src_text)
+        if norm_margin is not None:
+            stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
+            _add(normalize_quote_text_with_hyphen_wraps(stripped_margin))
+            _add_with_footnotes(stripped_margin)
+        if edge_stripped_text:
+            _add(normalize_quote_text(edge_stripped_text))
+            _add(normalize_quote_text_with_hyphen_wraps(edge_stripped_text))
+            _add_with_footnotes(edge_stripped_text)
+            edge_margin = MARGIN_LINE_NUM_RE.sub("", edge_stripped_text)
+            if edge_margin != edge_stripped_text:
+                _add(normalize_quote_text(edge_margin))
+                _add(normalize_quote_text_with_hyphen_wraps(edge_margin))
+                _add_with_footnotes(edge_margin)
+        secondary = tuple(out)
+        self._secondary_quote_cache[source_id] = secondary
+        return secondary
+
+    def contains_quote(
+        self,
+        source_id: str,
+        quote: str,
+        *,
+        normalized: bool = False,
+    ) -> bool:
+        """Return True when ``quote`` matches the indexed source text for ``source_id``."""
+        norm_quote = quote if normalized else normalize_quote_text(quote)
+        if not norm_quote:
+            return False
+        primary = self._primary_quote_haystacks(source_id)
+        if primary is None:
+            return False
+        if quote_appears_in_normalized(norm_quote, primary[0], primary[1]):
+            return True
+        secondary = self._secondary_quote_haystacks(source_id)
+        return bool(
+            secondary and quote_appears_in_normalized(norm_quote, "", extra_norm_sources=secondary)
+        )
+
+    def ground_sentence_anchors(
+        self,
+        sentence_text: str,
+        anchors: Sequence[CitationAnchor],
+        *,
+        include_excerpt: bool = True,
+        max_excerpt_chars: int = 600,
+        skip_source_ids: Collection[str] = (),
+        only_present_sources: bool = False,
+    ) -> list[tuple[CitationAnchor, ClaimGroundingResult]]:
+        """Deduplicate sentence anchors by ``(source_id, page)`` and ground each with peers."""
+        if max_excerpt_chars <= 0:
+            raise ValueError("max_excerpt_chars must be positive")
+        unique_anchors: list[CitationAnchor] = []
+        seen_pairs: set[tuple[str, str | None]] = set()
+        for anchor in anchors:
+            pair = (anchor.source_id, anchor.page)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            unique_anchors.append(anchor)
+
+        skip_set = frozenset(skip_source_ids) if skip_source_ids else frozenset()
+        results: list[tuple[CitationAnchor, ClaimGroundingResult]] = []
+        for anchor in unique_anchors:
+            sid = anchor.source_id
+            if sid in skip_set:
+                continue
+            src_text = self._texts.get(sid)
+            if only_present_sources and src_text is None:
+                continue
+            peer_texts = tuple(
+                (other_sid, self._texts.get(other_sid))
+                for other_sid in dict.fromkeys(
+                    other.source_id for other in unique_anchors if other.source_id != sid
+                )
+            )
+            grounding = assess_claim_grounding(
+                sentence_text,
+                src_text,
+                page=anchor.page,
+                secondary_primary_author=anchor.primary_author,
+                peer_source_texts=peer_texts,
+                max_excerpt_chars=max_excerpt_chars,
+                include_excerpt=include_excerpt,
+                source_id=sid,
+                source_numeric_cache=self._numeric_cache,
+                source_token_cache=self._token_cache,
+            )
+            results.append((anchor, grounding))
+        return results
+
+
 def is_evidence_record_off_topic(
     record: EvidenceRecord,
     contract: AssignmentContract,
@@ -2173,46 +2374,6 @@ def _evidence_record_as_candidate(rec: EvidenceRecord) -> dict[str, Any]:
     }
 
 
-def _extract_explicit_quoted_spans(
-    text: str,
-    *,
-    min_non_ws_chars: int = 15,
-    max_spans: int = 20,
-) -> list[str]:
-    """True O(N) scan returning up to ``max_spans`` straight or curly quoted spans of >= 15 non-ws chars."""
-    if not text or max_spans <= 0 or ('"' not in text and "\u201c" not in text):
-        return []
-    spans: list[str] = []
-    pos = 0
-    n = len(text)
-    q1 = text.find('"', 0)
-    q2 = text.find("\u201c", 0)
-    while pos < n and len(spans) < max_spans:
-        if q1 != -1 and q1 < pos:
-            q1 = text.find('"', pos)
-        if q2 != -1 and q2 < pos:
-            q2 = text.find("\u201c", pos)
-        if q1 < 0:
-            if q2 < 0:
-                break
-            open_pos = q2 + 1
-            close_ch = "\u201d"
-        elif q2 < 0 or q1 < q2:
-            open_pos = q1 + 1
-            close_ch = '"'
-        else:
-            open_pos = q2 + 1
-            close_ch = "\u201d"
-        close_pos = text.find(close_ch, open_pos)
-        if close_pos < 0:
-            break
-        inner = text[open_pos:close_pos]
-        if sum(1 for ch in inner if not ch.isspace()) >= min_non_ws_chars:
-            spans.append(inner)
-        pos = close_pos + 1
-    return spans
-
-
 def audit_claim_graph_evidence(
     graph: ClaimGraph,
     evidence: EvidenceCatalog | None,
@@ -2256,7 +2417,9 @@ def audit_claim_graph_evidence(
     safe_title_by_id: dict[str, str] = {}
     printed_pages_by_id: dict[str, frozenset[str]] = {}
     contract_off_by_id: dict[str, bool] = {}
-    norm_source_cache: dict[str, tuple[str, str]] = {}
+    grounding_index = (
+        SourceGroundingIndex(source_texts_by_id) if source_texts_by_id is not None else None
+    )
 
     referenced_source_ids: set[str] = set()
     section_stats: dict[str, list[int]] = {}
@@ -2382,53 +2545,40 @@ def audit_claim_graph_evidence(
                 )
 
             if (
-                source_texts_by_id is not None
+                grounding_index is not None
                 and ref.quote_or_fact
                 and ('"' in ref.quote_or_fact or "\u201c" in ref.quote_or_fact)
+                and grounding_index.has_source(sid)
             ):
-                raw_opened = source_texts_by_id.get(sid)
-                if isinstance(raw_opened, str) and raw_opened.strip():
-                    quoted_spans = _extract_explicit_quoted_spans(ref.quote_or_fact)
-                    if quoted_spans:
-                        cached_norms = norm_source_cache.get(sid)
-                        if cached_norms is None:
-                            norm_plain = normalize_quote_text(raw_opened)
-                            norm_hyphen = (
-                                normalize_quote_text_with_hyphen_wraps(raw_opened)
-                                if (
-                                    "-" in raw_opened
-                                    or "\u2010" in raw_opened
-                                    or "\u2011" in raw_opened
-                                )
-                                else norm_plain
+                quoted_spans = [
+                    ref.quote_or_fact[start:end]
+                    for start, end in find_quote_spans(
+                        ref.quote_or_fact,
+                        min_non_ws_chars=15,
+                        max_spans=20,
+                    )
+                ]
+                for span in quoted_spans:
+                    norm_q = normalize_quote_text(span)
+                    if norm_q and not grounding_index.contains_quote(sid, norm_q, normalized=True):
+                        safe_span = _clamp_text(_sanitize_remote_text(span), 140)
+                        findings.append(
+                            GateFinding(
+                                code="plan-evidence-ungrounded-quote",
+                                severity="advisory",
+                                gate_group="claim_graph",
+                                section_id=node.section_id,
+                                excerpt=f'{sid}: "{safe_span}"',
+                                message=(
+                                    f"A quoted wording planned for {sid} ({safe_title}) "
+                                    "could not be matched in the opened source text."
+                                ),
+                                remediation=(
+                                    f"Re-open {sid} to verify the exact wording verbatim "
+                                    "or record it as a paraphrase without quotation marks."
+                                ),
                             )
-                            cached_norms = (norm_plain, norm_hyphen)
-                            norm_source_cache[sid] = cached_norms
-                        norm_plain, norm_hyphen = cached_norms
-                        extra = (norm_hyphen,) if norm_hyphen != norm_plain else ()
-                        for span in quoted_spans:
-                            norm_q = normalize_quote_text(span)
-                            if norm_q and not quote_appears_in_normalized(
-                                norm_q, norm_plain, extra_norm_sources=extra
-                            ):
-                                safe_span = _clamp_text(_sanitize_remote_text(span), 140)
-                                findings.append(
-                                    GateFinding(
-                                        code="plan-evidence-ungrounded-quote",
-                                        severity="advisory",
-                                        gate_group="claim_graph",
-                                        section_id=node.section_id,
-                                        excerpt=f'{sid}: "{safe_span}"',
-                                        message=(
-                                            f"A quoted wording planned for {sid} ({safe_title}) "
-                                            "could not be matched in the opened source text."
-                                        ),
-                                        remediation=(
-                                            f"Re-open {sid} to verify the exact wording verbatim "
-                                            "or record it as a paraphrase without quotation marks."
-                                        ),
-                                    )
-                                )
+                        )
 
     for sec_id, (known_active, on_topic) in section_stats.items():
         if known_active > 0 and on_topic == 0:

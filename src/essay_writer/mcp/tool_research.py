@@ -20,7 +20,7 @@ from essay_writer.domain.ir import (
     EvidenceSpanRef,
     lint_claim_graph,
 )
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.domain.manuscript_codec import collect_manuscript_cited_source_ids
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     audit_claim_graph_evidence,
@@ -1025,36 +1025,7 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
 
     manuscript = store.load_latest_manuscript()
     if manuscript is not None:
-        for section in manuscript.sections:
-            for anchor in extract_citation_anchors(section.heading):
-                cited_ids.add(anchor.source_id)
-            for para in section.paragraphs:
-                for unit in para:
-                    for anchor in unit.locked_citations:
-                        cited_ids.add(anchor.source_id)
-                    for anchor in extract_citation_anchors(unit.text):
-                        cited_ids.add(anchor.source_id)
-            for visual in section.visuals:
-                for anchor in visual.label_citations:
-                    cited_ids.add(anchor.source_id)
-                for anchor in extract_citation_anchors(visual.label):
-                    cited_ids.add(anchor.source_id)
-                for extra_text in (
-                    visual.caption,
-                    visual.source_note,
-                    visual.x_label,
-                    visual.y_label,
-                ):
-                    if extra_text:
-                        for anchor in extract_citation_anchors(extra_text):
-                            cited_ids.add(anchor.source_id)
-                for header in visual.headers:
-                    for anchor in extract_citation_anchors(header):
-                        cited_ids.add(anchor.source_id)
-                for row in visual.rows:
-                    for cell in row:
-                        for anchor in extract_citation_anchors(cell):
-                            cited_ids.add(anchor.source_id)
+        cited_ids.update(collect_manuscript_cited_source_ids(manuscript))
 
     in_use = [sid for sid in requested_ids if sid in cited_ids]
     if in_use:
