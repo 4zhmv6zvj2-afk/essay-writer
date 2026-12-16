@@ -1442,14 +1442,36 @@ def handle_roll_forward_request(
     )
 
 
+_PREVIEW_WHITESPACE_CTRL_RE: Final[re.Pattern[str]] = re.compile(r"[\t\n\r]+")
+_PREVIEW_UNSAFE_CHARS_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
+)
+_MAX_PREVIEW_VISUAL_LINES: Final[int] = 4
+_MAX_PREVIEW_BULLET_CHARS: Final[int] = 85
+
+
+def sanitize_preview_line(text: str, *, max_chars: int = 80) -> str:
+    """Sanitize untrusted text into a single bounded plain-English line safe for confirmation popups."""
+    if not isinstance(text, str) or not text:
+        return ""
+    spaced = _PREVIEW_WHITESPACE_CTRL_RE.sub(" ", text)
+    cleaned = _PREVIEW_UNSAFE_CHARS_RE.sub("", spaced)
+    collapsed = " ".join(cleaned.split()).strip()
+    if max_chars > 3 and len(collapsed) > max_chars:
+        return collapsed[: max_chars - 3].rstrip() + "..."
+    return collapsed[:max_chars]
+
+
 def summarize_manuscript_visuals(
     manuscript: ManuscriptIR,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Build structured visual metadata and concise plain-English preview lines for Stop 2 approval."""
+    """Build structured visual metadata and bounded plain-English preview lines for approval popups."""
     items: list[dict[str, Any]] = []
     lines: list[str] = []
     for section in manuscript.sections:
-        sec_label = section.heading.strip() or section.section_id
+        raw_sec = section.heading.strip() or section.section_id
+        sec_label = sanitize_preview_line(raw_sec, max_chars=60) or section.section_id
         for visual in section.visuals:
             cited: list[str] = []
             seen_cited: set[str] = set()
@@ -1458,7 +1480,7 @@ def summarize_manuscript_visuals(
                 *extract_citation_anchors(visual.label),
                 *(
                     anchor
-                    for text in (visual.caption, visual.source_note, visual.x_label, visual.y_label)
+                    for text in (visual.caption, visual.source_note)
                     if text
                     for anchor in extract_citation_anchors(text)
                 ),
@@ -1473,12 +1495,17 @@ def summarize_manuscript_visuals(
                 if anchor.source_id not in seen_cited:
                     seen_cited.add(anchor.source_id)
                     cited.append(anchor.source_id)
+            clean_label = sanitize_preview_line(visual.label, max_chars=80) or visual.visual_id
             visual_type = visual.chart_type if visual.chart_type else visual.kind
-            categories = [row[0].strip() for row in visual.rows[:4] if row and row[0].strip()]
+            categories = [
+                clean_cat
+                for row in visual.rows[:4]
+                if row and (clean_cat := sanitize_preview_line(row[0], max_chars=32))
+            ]
             items.append(
                 {
                     "visual_id": visual.visual_id,
-                    "label": visual.label,
+                    "label": clean_label,
                     "kind": visual.kind,
                     "visual_type": visual_type,
                     "section_id": section.section_id,
@@ -1488,16 +1515,22 @@ def summarize_manuscript_visuals(
                     "categories_preview": categories,
                 }
             )
-            kind_desc = f"{visual.chart_type} chart" if visual.chart_type else visual.kind
-            cites_part = (
-                f", cites {', '.join('@' + sid for sid in cited)}" if cited else ", no citations"
-            )
-            cat_part = f": {', '.join(categories)}" if categories else ""
-            row_noun = "row" if len(visual.rows) == 1 else "rows"
-            lines.append(
-                f"- {visual.label} ({kind_desc}, in '{sec_label}'{cites_part}, "
-                f"{len(visual.rows)} {row_noun}{cat_part})"
-            )
-    if lines:
+            if len(lines) < _MAX_PREVIEW_VISUAL_LINES:
+                kind_desc = f"{visual.chart_type} chart" if visual.chart_type else visual.kind
+                cites_part = (
+                    f", cites {', '.join('@' + sid for sid in cited[:3])}"
+                    if cited
+                    else ", no citations"
+                )
+                cat_part = f": {', '.join(categories[:3])}" if categories else ""
+                row_noun = "row" if len(visual.rows) == 1 else "rows"
+                raw_bullet = (
+                    f"- {clean_label} ({kind_desc}, in '{sec_label}'{cites_part}, "
+                    f"{len(visual.rows)} {row_noun}{cat_part})"
+                )
+                lines.append(sanitize_preview_line(raw_bullet, max_chars=_MAX_PREVIEW_BULLET_CHARS))
+    if items:
+        if len(items) > _MAX_PREVIEW_VISUAL_LINES:
+            lines.append(f"- ... and {len(items) - _MAX_PREVIEW_VISUAL_LINES} more")
         lines.insert(0, f"Visuals ({len(items)}):")
     return items, lines

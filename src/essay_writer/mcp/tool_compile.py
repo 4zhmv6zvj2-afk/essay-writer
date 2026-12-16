@@ -29,6 +29,7 @@ from essay_writer.mcp.common import (
     make_result,
     optional_str,
     require_str,
+    sanitize_preview_line,
     store_for,
     summarize_manuscript_visuals,
     validate_draft_ready_for_approval,
@@ -129,7 +130,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         else []
     )
     examiner_briefing = build_examiner_briefing(contract, current_verdict)
-    visual_summary, _visual_lines = summarize_manuscript_visuals(manuscript)
+    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
     rubric_feedback = (
         [row.to_dict() for row in current_verdict.rubric_rows]
         if current_verdict is not None
@@ -204,6 +205,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "examiner_briefing": examiner_briefing,
             "rubric_feedback": rubric_feedback,
             "visual_summary": visual_summary,
+            "visual_preview_lines": visual_lines,
         },
     )
 
@@ -232,8 +234,9 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         or supports_elicitation(ctx.client_capabilities)
     )
     if stage_preview:
+        safe_title = sanitize_preview_line(manuscript.title, max_chars=80) or ctx.seq_id
         preview_lines = [
-            f"Title: {manuscript.title}",
+            f"Title: {safe_title}",
             f"Body words: {gate_report.word_count}",
             f"Sections: {len(manuscript.sections)}",
             f"Cited verified sources: {len(gate_report.cited_ids)}",
@@ -241,12 +244,9 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         if visual_lines:
             preview_lines.extend(visual_lines)
         if examiner_briefing:
-            clipped = (
-                examiner_briefing[:360].rstrip() + "..."
-                if len(examiner_briefing) > 360
-                else examiner_briefing
-            )
-            preview_lines.append(f"Examiner briefing: {clipped}")
+            clipped = sanitize_preview_line(examiner_briefing, max_chars=360)
+            if clipped:
+                preview_lines.append(f"Examiner briefing: {clipped}")
         pending = stage_pending_action(
             store,
             action="approve_draft",

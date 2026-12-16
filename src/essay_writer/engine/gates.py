@@ -25,6 +25,8 @@ from essay_writer.citations.writer_markers import check_writer_text, parse_marke
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.consistency import audit_mechanical_consistency
 from essay_writer.domain.ir import (
+    MAX_CHART_ROWS,
+    MAX_CHART_SERIES,
     AssignmentContract,
     CitationAnchor,
     ClaimGraph,
@@ -1313,7 +1315,37 @@ _VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateFinding]:
+def _collect_chart_renderable_anchors(visual: VisualBlock) -> list[CitationAnchor]:
+    """Collect @S# anchors from visual surfaces rendered as Word CITATION fields (excluding chart axes)."""
+    merged: list[CitationAnchor] = []
+    seen: set[tuple[str, str | None, str | None, str | None]] = set()
+    candidates: list[CitationAnchor] = [
+        *visual.label_citations,
+        *extract_citation_anchors(visual.label),
+    ]
+    for extra_text in (visual.caption, visual.source_note):
+        if extra_text:
+            candidates.extend(extract_citation_anchors(extra_text))
+    for cell in visual.headers:
+        candidates.extend(extract_citation_anchors(cell))
+    for row in visual.rows:
+        for cell in row:
+            candidates.extend(extract_citation_anchors(cell))
+    for anchor in candidates:
+        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
+        if key not in seen:
+            seen.add(key)
+            merged.append(anchor)
+    return merged
+
+
+def _validate_visual_grid(
+    section: SectionIR,
+    visual: VisualBlock,
+    *,
+    sec_prose: str | None = None,
+    prose_stems_cache: list[frozenset[str] | None] | None = None,
+) -> list[GateFinding]:
     findings: list[GateFinding] = []
     if visual.kind == "table":
         if not visual.headers and not visual.rows:
@@ -1350,8 +1382,14 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
         issues: list[str] = []
         if len(visual.headers) < 2:
             issues.append("at least 2 column headers (category + one or more numeric series)")
+        elif len(visual.headers) - 1 > MAX_CHART_SERIES:
+            issues.append(
+                f"at most {MAX_CHART_SERIES} numeric series (got {len(visual.headers) - 1})"
+            )
         if len(visual.rows) < 2:
             issues.append("at least 2 data rows")
+        elif len(visual.rows) > MAX_CHART_ROWS:
+            issues.append(f"at most {MAX_CHART_ROWS} data rows (got {len(visual.rows)})")
         bad_cells: list[str] = []
         for r_idx, row in enumerate(visual.rows, start=1):
             if len(row) < 2:
@@ -1363,7 +1401,7 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
         if bad_cells:
             shown = ", ".join(bad_cells[:3])
             issues.append(f"finite numeric values in every series cell (invalid: {shown})")
-        if not _collect_visual_anchors(visual):
+        if not _collect_chart_renderable_anchors(visual):
             issues.append(
                 "at least one @S# citation anchor in label, caption, source_note, or cells"
             )
@@ -1381,8 +1419,9 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
                     ),
                     excerpt=visual.label[:180],
                     remediation=(
-                        "Provide at least 2 headers, at least 2 rows with finite numeric series "
-                        "values, and at least one verified @S# citation."
+                        "Provide 2 to 13 headers (1 category + up to 12 numeric series), "
+                        "2 to 100 rows with finite numeric values, and at least one verified "
+                        "@S# citation in the label, caption, source_note, or cells."
                     ),
                 )
             )
@@ -1413,9 +1452,10 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
                 )
             )
 
-    sec_prose = " ".join(
-        unit.text.strip() for para in section.paragraphs for unit in para if unit.text.strip()
-    )
+    if sec_prose is None:
+        sec_prose = " ".join(
+            unit.text.strip() for para in section.paragraphs for unit in para if unit.text.strip()
+        )
     prefix_match = _VISUAL_REF_PREFIX_RE.match(visual.label)
     referenced = False
     if prefix_match is not None and sec_prose:
@@ -1435,11 +1475,16 @@ def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateF
             if len(w) >= 4 and w.lower() not in _VISUAL_STOPWORDS
         }
         if label_stems and sec_prose:
-            prose_stems = {
-                w.lower()[:5]
-                for w in _WORD_RE.findall(strip_citation_markers(sec_prose))
-                if len(w) >= 4
-            }
+            if prose_stems_cache is not None and prose_stems_cache[0] is not None:
+                prose_stems = prose_stems_cache[0]
+            else:
+                prose_stems = frozenset(
+                    w.lower()[:5]
+                    for w in _WORD_RE.findall(strip_citation_markers(sec_prose))
+                    if len(w) >= 4
+                )
+                if prose_stems_cache is not None:
+                    prose_stems_cache[0] = prose_stems
             overlap = len(label_stems & prose_stems)
             needed = 1 if len(label_stems) <= 2 else 2
             if overlap >= needed:
@@ -1552,8 +1597,23 @@ def _run_gate2_contract(
                     remediation="Restore the locked heading from the student outline.",
                 )
             )
-        for visual in section.visuals:
-            findings.extend(_validate_visual_grid(section, visual))
+        if section.visuals:
+            sec_prose = " ".join(
+                unit.text.strip()
+                for para in section.paragraphs
+                for unit in para
+                if unit.text.strip()
+            )
+            prose_stems_cache: list[frozenset[str] | None] = [None]
+            for visual in section.visuals:
+                findings.extend(
+                    _validate_visual_grid(
+                        section,
+                        visual,
+                        sec_prose=sec_prose,
+                        prose_stems_cache=prose_stems_cache,
+                    )
+                )
 
     if contract is not None:
         band = contract.word_band

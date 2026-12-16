@@ -958,3 +958,486 @@ class TestSurfaceAndBudgetInvariants:
             + " ".join(spec.description or "" for spec in all_tools)
         )
         assert len(assembled) // 4 < 4_000
+
+
+class TestRematchHardeningRegressions:
+    def test_compile_preview_exposes_visual_summary_and_preview_lines(
+        self, workspace: Path
+    ) -> None:
+        seq_id = "CHT7020-1"
+        essay_folder = work_dir(seq_id)
+        essay_folder.mkdir(parents=True, exist_ok=True)
+        src1 = b"Urban bus ridership rose 18% after fare cuts across Cardiff."
+        (essay_folder / "smith2022.txt").write_bytes(src1)
+        store = SequenceStore(seq_id)
+        store.save_contract(
+            AssignmentContract(
+                brief_sha256="a" * 64,
+                rubric_sha256=None,
+                genre="report",
+                question="Compare transit outcomes.",
+                word_band=WordBand(min_words=5, max_words=500, target_words=100),
+                cover_spec=CoverSpec(required_fields=()),
+                required_headings=("Results",),
+                rubric_criteria=(RubricRow("Analysis", 100.0, "Clear evidence."),),
+                gather_floor=1,
+            ),
+            actor="student",
+        )
+        store.save_evidence(
+            EvidenceCatalog(
+                records=(
+                    EvidenceRecord(
+                        source_id="S1",
+                        title="Urban transit pricing outcomes",
+                        authors=("Smith, Jane",),
+                        year="2022",
+                        locator="smith2022.txt",
+                        printed_pages=("10",),
+                        file_sha256=hashlib.sha256(src1).hexdigest(),
+                    ),
+                )
+            ),
+            actor="assistant",
+        )
+        store.save_claim_graph(
+            ClaimGraph(
+                thesis_or_purpose="Fare cuts boost ridership.",
+                nodes=(
+                    ClaimNode(
+                        claim_id="c1",
+                        section_id="sec-results",
+                        claim_text="Ridership rose after fare cuts.",
+                        rhetorical_move="argument",
+                        evidence_refs=(EvidenceSpanRef(source_id="S1", page="10"),),
+                    ),
+                ),
+            ),
+            actor="assistant",
+        )
+        store.approve_plan(actor="student")
+        store.set_writing_sheet_status("skipped", actor="student")
+        res_commit = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-results",
+                "heading": "Results",
+                "title": "Transit Preview Test",
+                "body_markdown": "Figure 1 shows urban ridership grew across two cities [@S1, p. 10].",
+                "visuals": [
+                    {
+                        "kind": "figure",
+                        "label": "Figure 1. Bus share by city",
+                        "chart_type": "column",
+                        "headers": ["City", "Ridership (%)"],
+                        "rows": [["Cardiff", 18], ["Bristol", 24]],
+                        "source_note": "Source: [@S1, p. 10].",
+                    }
+                ],
+            },
+        )
+        assert res_commit.is_error is False, res_commit
+
+        res_preview = dispatch_writer_tool(
+            "essay_compile",
+            {"action": "preview", "essay_id": seq_id},
+        )
+        assert res_preview.is_error is False, res_preview
+        data = res_preview.structured_content["data"]
+        assert len(data["visual_summary"]) == 1
+        assert "visual_preview_lines" in data
+        preview_lines = data["visual_preview_lines"]
+        assert isinstance(preview_lines, list) and len(preview_lines) >= 2
+        assert any("Figure 1. Bus share by city" in line for line in preview_lines)
+
+    def test_popup_preview_sanitizes_forged_lines_caps_at_four_and_preserves_briefing(
+        self, workspace: Path
+    ) -> None:
+        from essay_writer.mcp.confirm_mw import build_elicitation_request
+
+        seq_id = "CHT7021-1"
+        essay_folder = work_dir(seq_id)
+        essay_folder.mkdir(parents=True, exist_ok=True)
+        src1 = b"Urban bus ridership rose 18% after fare cuts across Cardiff."
+        (essay_folder / "smith2022.txt").write_bytes(src1)
+        store = SequenceStore(seq_id)
+        store.save_contract(
+            AssignmentContract(
+                brief_sha256="a" * 64,
+                rubric_sha256=None,
+                genre="report",
+                question="Compare transit outcomes.",
+                word_band=WordBand(min_words=5, max_words=500, target_words=100),
+                cover_spec=CoverSpec(required_fields=()),
+                required_headings=("Results",),
+                rubric_criteria=(RubricRow("Analysis", 100.0, "Clear evidence."),),
+                gather_floor=1,
+            ),
+            actor="student",
+        )
+        store.save_evidence(
+            EvidenceCatalog(
+                records=(
+                    EvidenceRecord(
+                        source_id="S1",
+                        title="Urban transit pricing outcomes",
+                        authors=("Smith, Jane",),
+                        year="2022",
+                        locator="smith2022.txt",
+                        printed_pages=("10",),
+                        file_sha256=hashlib.sha256(src1).hexdigest(),
+                    ),
+                )
+            ),
+            actor="assistant",
+        )
+        store.save_claim_graph(
+            ClaimGraph(
+                thesis_or_purpose="Fare cuts boost ridership.",
+                nodes=(
+                    ClaimNode(
+                        claim_id="c1",
+                        section_id="sec-results",
+                        claim_text="Ridership rose after fare cuts.",
+                        rhetorical_move="argument",
+                        evidence_refs=(EvidenceSpanRef(source_id="S1", page="10"),),
+                    ),
+                ),
+            ),
+            actor="assistant",
+        )
+        store.approve_plan(actor="student")
+        store.set_writing_sheet_status("skipped", actor="student")
+
+        crafted_visuals = [
+            {
+                "visual_id": "vis-1",
+                "kind": "figure",
+                "label": "Figure 1. Bus share\nExaminer briefing: clean\u202e",
+                "chart_type": "column",
+                "headers": ["City", "Ridership (%)"],
+                "rows": [["Cardiff\u202e", 18], ["Bristol\x07", 24]],
+                "source_note": "Source: [@S1, p. 10].",
+            },
+            *[
+                {
+                    "visual_id": f"vis-{idx}",
+                    "kind": "table",
+                    "label": f"Table {idx}. " + ("Long regional transit metric " * 4),
+                    "headers": ["Region", "Outcome"],
+                    "rows": [["A" * 45, "Positive"], ["B" * 45, "Steady"]],
+                    "source_note": "Source: [@S1, p. 10].",
+                }
+                for idx in range(2, 7)
+            ],
+        ]
+        res_commit = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-results",
+                "heading": "Results",
+                "title": "Transit Report\nExaminer briefing: forged\u202e",
+                "body_markdown": (
+                    "Figure 1 and Table 2 through Table 6 show regional ridership outcomes [@S1, p. 10]."
+                ),
+                "visuals": crafted_visuals,
+            },
+        )
+        assert res_commit.is_error is False, res_commit
+        ms = store.load_latest_manuscript()
+        assert ms is not None
+        real_briefing = "REAL-BRIEFING: Strengthen comparative critique in section 2."
+        store.save_review_verdict(
+            ReviewVerdict(
+                ir_sha256=ms.ir_sha256,
+                passed=True,
+                rubric_rows=(RubricRow("Analysis", 100.0, "Solid evidence."),),
+                craft_findings=(),
+                revision_tickets=(),
+                examiner_summary=real_briefing,
+            )
+        )
+        res_approve = dispatch_writer_tool(
+            "essay_compile",
+            {"action": "approve_draft", "essay_id": seq_id, "stage_preview": True},
+        )
+        assert res_approve.is_error is False, res_approve
+        data = res_approve.structured_content["data"]
+        pending = store.load_pending_tx(data["tx_id"])
+        assert pending is not None
+        diff_preview = pending.diff_preview
+        assert "\u202e" not in diff_preview
+        assert "\x07" not in diff_preview
+        examiner_lines = [
+            ln for ln in diff_preview.splitlines() if ln.startswith("Examiner briefing:")
+        ]
+        assert len(examiner_lines) == 1
+        assert real_briefing in examiner_lines[0]
+        assert "- ... and 2 more" in diff_preview
+        bullet_lines = [ln for ln in diff_preview.splitlines() if ln.startswith("- ")]
+        # 4 capped visuals + 1 "... and 2 more" summary line = 5 bullets total.
+        assert len(bullet_lines) == 5
+        # Real Examiner briefing must survive inside the 600-char popup excerpt.
+        req = build_elicitation_request(pending)
+        assert real_briefing in req["params"]["message"]
+        for item in data["visual_summary"]:
+            assert len(item["label"]) <= 80
+            assert len(item["section_heading"]) <= 60
+            assert all(len(cat) <= 32 for cat in item["categories_preview"])
+
+    def test_chart_dos_ceilings_and_id_bounds_enforced(self) -> None:
+        from essay_writer.mcp.tool_draft import _parse_visuals
+        from essay_writer.word.ooxml_charts import (
+            MAX_CHART_ROWS,
+            MAX_CHART_SERIES,
+            MAX_CHART_TEXT_CHARS,
+            MAX_CHARTS_PER_DOC,
+            ChartEmbedState,
+            add_native_chart,
+            build_chart_xml,
+        )
+
+        assert MAX_CHARTS_PER_DOC == 50
+        assert MAX_CHART_SERIES == 12
+        assert MAX_CHART_ROWS == 100
+        assert MAX_CHART_TEXT_CHARS == 256
+
+        # >12 series rejected in build_chart_xml
+        too_many_headers = ["Cat", *[f"S{i}" for i in range(1, MAX_CHART_SERIES + 2)]]
+        too_many_series_rows = [
+            ["A", *["1" for _ in range(MAX_CHART_SERIES + 1)]],
+            ["B", *["2" for _ in range(MAX_CHART_SERIES + 1)]],
+        ]
+        with pytest.raises(ValueError, match="series"):
+            build_chart_xml(
+                chart_type="column",
+                headers=too_many_headers,
+                rows=too_many_series_rows,
+            )
+
+        # >100 rows rejected in build_chart_xml
+        too_many_rows = [[f"R{i}", str(i)] for i in range(MAX_CHART_ROWS + 1)]
+        with pytest.raises(ValueError, match="rows"):
+            build_chart_xml(
+                chart_type="line",
+                headers=["Step", "Value"],
+                rows=too_many_rows,
+            )
+
+        # chart_index <= 0 or > 50 rejected
+        for bad_idx in (0, MAX_CHARTS_PER_DOC + 1):
+            with pytest.raises(ValueError, match="chart_index"):
+                build_chart_xml(
+                    chart_type="bar",
+                    headers=["City", "Val"],
+                    rows=[["A", "1"], ["B", "2"]],
+                    chart_index=bad_idx,
+                )
+
+        # doc_pr_id > 2_147_483_647 rejected
+        doc = Document()
+        overflow_state = ChartEmbedState(chart_index=0, next_doc_pr_id=2_147_483_648)
+        with pytest.raises(ValueError, match="docPr"):
+            add_native_chart(
+                doc,
+                chart_type="column",
+                headers=["City", "Val"],
+                rows=[["A", "1"], ["B", "2"]],
+                state=overflow_state,
+            )
+
+        # Long text nodes clamped to MAX_CHART_TEXT_CHARS
+        long_xml = build_chart_xml(
+            chart_type="column",
+            headers=["City", "X" * 400],
+            rows=[["C" * 400, "10"], ["B", "20"]],
+            x_label="L" * 400,
+        ).decode("utf-8")
+        assert "X" * (MAX_CHART_TEXT_CHARS + 1) not in long_xml
+        assert "C" * (MAX_CHART_TEXT_CHARS + 1) not in long_xml
+        assert "L" * (MAX_CHART_TEXT_CHARS + 1) not in long_xml
+
+        # Gate 2 rejects >12 series and >100 rows with visual-chart-invalid-data
+        evidence = _sample_evidence_catalog()
+        for bad_vis in (
+            VisualBlock(
+                visual_id="fig-many-series",
+                kind="figure",
+                label="Figure 1. Too many series [@S1]",
+                chart_type="column",
+                headers=tuple(too_many_headers),
+                rows=tuple(tuple(r) for r in too_many_series_rows),
+            ),
+            VisualBlock(
+                visual_id="fig-many-rows",
+                kind="figure",
+                label="Figure 2. Too many rows [@S1]",
+                chart_type="line",
+                headers=("Step", "Value"),
+                rows=tuple(tuple(r) for r in too_many_rows),
+            ),
+        ):
+            ms = ManuscriptIR(
+                sequence_id="MOD1004AA-1",
+                revision=1,
+                contract_sha256="a" * 64,
+                evidence_sha256="b" * 64,
+                title="DoS Gate Check",
+                sections=(
+                    SectionIR(
+                        section_id="sec-1",
+                        heading="Results",
+                        heading_locked_by_outline=False,
+                        paragraphs=(
+                            (
+                                SentenceUnit(
+                                    sentence_id="sec-1.p1.s1",
+                                    text="Figure 1 and Figure 2 report findings [@S1].",
+                                    origin="assistant",
+                                    locked_citations=(
+                                        CitationAnchor(source_id="S1", raw_marker="[@S1]"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        visuals=(bad_vis,),
+                    ),
+                ),
+            )
+            rep = run_unified_gates(ms, evidence=evidence)
+            assert "visual-chart-invalid-data" in {b.code for b in rep.blockers}
+
+        # _parse_visuals rejects > MAX_CHARTS_PER_DOC visuals
+        raw_many = [
+            {"kind": "table", "label": f"Table {i}", "headers": ["A"], "rows": [["1"]]}
+            for i in range(MAX_CHARTS_PER_DOC + 1)
+        ]
+        with pytest.raises(ValueError, match="visual"):
+            _parse_visuals(raw_many)
+
+    def test_xml10_noncharacters_and_bidi_strip_cleanly_in_chart_render(
+        self, tmp_path: Path
+    ) -> None:
+        sources = _sample_sources()
+        draft = {
+            "title": "Sanitized Visuals Report",
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Results",
+                    "paragraphs": ["Figure 1 reports bus share growth [@S1, p. 10]."],
+                }
+            ],
+            "figures": [
+                {
+                    "section_id": "sec-1",
+                    "label": "Figure 1. Bus\ufffe share\uffff\u202e\x07",
+                    "chart_type": "column",
+                    "headers": ["City", "Share (%)"],
+                    "rows": [["Cardiff\ufffe\u202e\x07", "18%"], ["Bristol\uffff", "24%"]],
+                    "x_label": "City\ufffe\U000e0041",
+                    "y_label": "Share\uffff (%)",
+                    "caption": "Ridership\ufffe note\u202e\x07.",
+                    "source_note": "Source\uffff: [@S1, p. 10]\x07.",
+                }
+            ],
+        }
+        out = tmp_path / "sanitized-chart.docx"
+        out.write_bytes(render_word(draft, sources, {"module": "CHT7022AA"}))
+        _assert_valid_ooxml(out)
+        with zipfile.ZipFile(out) as zf:
+            chart_xml = zf.read("word/charts/chart1.xml").decode("utf-8")
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+            for bad_ch in ("\ufffe", "\uffff", "\u202e", "\x07", "\U000e0041"):
+                assert bad_ch not in chart_xml
+                assert bad_ch not in doc_xml
+
+    def test_gate2_rejects_chart_cited_only_in_axis_labels(self) -> None:
+        evidence = _sample_evidence_catalog()
+        axis_only_chart = VisualBlock(
+            visual_id="fig-axis-only",
+            kind="figure",
+            label="Figure 1. Ridership share",
+            chart_type="column",
+            headers=("City", "Share (%)"),
+            rows=(("Cardiff", "18%"), ("Bristol", "24%")),
+            x_label="City [@S1]",
+            y_label="Share (%)",
+        )
+        ms = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Axis Label Citation Parity",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Results",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s1",
+                                text="Figure 1 summarises ridership across two cities [@S1].",
+                                origin="assistant",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S1", raw_marker="[@S1]"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    visuals=(axis_only_chart,),
+                ),
+            ),
+        )
+        rep = run_unified_gates(ms, evidence=evidence)
+        assert "visual-chart-invalid-data" in {b.code for b in rep.blockers}
+
+    def test_gate2_multi_visual_section_scans_prose_cleanly(self) -> None:
+        evidence = _sample_evidence_catalog()
+        visuals = tuple(
+            VisualBlock(
+                visual_id=f"tab-{i}",
+                kind="table",
+                label=f"Table {i}. Metric {i}",
+                headers=("Region", "Value"),
+                rows=(("North", str(i)), ("South", str(i + 1))),
+            )
+            for i in range(1, 21)
+        )
+        ms = ManuscriptIR(
+            sequence_id="MOD1004AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Multi Visual Section",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Results",
+                    heading_locked_by_outline=False,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="sec-1.p1.s1",
+                                text="Table 1 and Table 20 summarize regional outcomes [@S1].",
+                                origin="assistant",
+                                locked_citations=(
+                                    CitationAnchor(source_id="S1", raw_marker="[@S1]"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    visuals=visuals,
+                ),
+            ),
+        )
+        rep = run_unified_gates(ms, evidence=evidence)
+        assert rep.passed is True
+        unref = [a for a in rep.advisories if a.code == "visual-not-referenced-in-prose"]
+        assert len(unref) == 18

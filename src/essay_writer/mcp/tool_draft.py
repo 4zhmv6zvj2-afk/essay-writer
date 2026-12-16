@@ -12,7 +12,7 @@ from mcp import types
 
 from essay_writer.diagnostics.pack_backup import restore_sequence_backup
 from essay_writer.domain.consistency import check_citation_safe_trim
-from essay_writer.domain.ir import StudentSeedNote, VisualBlock
+from essay_writer.domain.ir import MAX_CHARTS_PER_DOC, StudentSeedNote, VisualBlock
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed, recommended_writing_sheet_points
 from essay_writer.engine.compiler import CompileError
@@ -226,6 +226,10 @@ def _coerce_visual_row_cell(cell: Any, *, row_idx: int, col_idx: int) -> Any:
 def _parse_visuals(raw: Any) -> tuple[VisualBlock, ...]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return ()
+    if len(raw) > MAX_CHARTS_PER_DOC:
+        raise ValueError(
+            f"Too many visuals ({len(raw)}); maximum allowed per section is {MAX_CHARTS_PER_DOC}."
+        )
     parsed: list[VisualBlock] = []
     for idx, item in enumerate(raw, start=1):
         if not isinstance(item, Mapping):

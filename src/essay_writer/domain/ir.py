@@ -104,6 +104,10 @@ _CHART_NUMBER_BODY_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\Z|\A\.\d+\Z"
 )
 _CHART_CURRENCY_CHARS: Final[frozenset[str]] = frozenset({"$", "£", "€"})
+MAX_CHARTS_PER_DOC: Final[int] = 50
+MAX_CHART_SERIES: Final[int] = 12
+MAX_CHART_ROWS: Final[int] = 100
+MAX_CHART_TEXT_CHARS: Final[int] = 256
 
 
 def parse_chart_numeric_cell(value: str) -> float | None:

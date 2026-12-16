@@ -19,7 +19,13 @@ from docx.opc.part import Part
 from docx.shared import Inches
 from lxml import etree
 
-from essay_writer.domain.ir import parse_chart_numeric_cell
+from essay_writer.domain.ir import (
+    MAX_CHART_ROWS,
+    MAX_CHART_SERIES,
+    MAX_CHART_TEXT_CHARS,
+    MAX_CHARTS_PER_DOC,
+    parse_chart_numeric_cell,
+)
 from essay_writer.domain.manuscript_codec import strip_citation_markers
 from essay_writer.word.docx_primitives import strip_control_and_bidi
 
@@ -47,6 +53,7 @@ _TEXT_HEX: Final[str] = "333333"
 _DEFAULT_WIDTH_EMU: Final[int] = int(Inches(6.0))
 _DEFAULT_HEIGHT_EMU: Final[int] = int(Inches(3.6))
 _AX_ID_BASE: Final[int] = 100_000_000
+_MAX_DOC_PR_ID: Final[int] = 2_147_483_647
 
 
 def _q(ns: str, local: str) -> str:
@@ -58,10 +65,13 @@ def _sub(parent: etree._Element, ns: str, local: str, **attrib: str) -> etree._E
 
 
 def _clean_chart_text(text: str) -> str:
-    """Remove control/BiDi characters and raw @S# citation markers from chart XML text."""
+    """Remove control/BiDi/noncharacter chars and raw @S# markers, clamped to MAX_CHART_TEXT_CHARS."""
     cleaned = strip_control_and_bidi(text)
     cleaned = strip_citation_markers(cleaned)
-    return " ".join(cleaned.split()).strip()
+    collapsed = " ".join(cleaned.split()).strip()
+    if len(collapsed) > MAX_CHART_TEXT_CHARS:
+        return collapsed[:MAX_CHART_TEXT_CHARS].rstrip()
+    return collapsed
 
 
 def _format_numeric_value(num: float) -> str:
@@ -151,14 +161,26 @@ def build_chart_xml(
     """Build schema-valid OOXML 2006 ``chartN.xml`` bytes for ``column``, ``bar``, or ``line``."""
     if chart_type not in ("column", "bar", "line"):
         raise ValueError(f"Unsupported chart_type: {chart_type!r}")
+    if (
+        isinstance(chart_index, bool)
+        or not isinstance(chart_index, int)
+        or not (1 <= chart_index <= MAX_CHARTS_PER_DOC)
+    ):
+        raise ValueError(
+            f"chart_index must be between 1 and {MAX_CHARTS_PER_DOC}, got {chart_index!r}"
+        )
     if len(headers) < 2:
         raise ValueError(
             "Chart requires at least 2 headers (category + at least 1 numeric series)."
         )
+    series_count = len(headers) - 1
+    if series_count > MAX_CHART_SERIES:
+        raise ValueError(f"Chart has {series_count} series; maximum allowed is {MAX_CHART_SERIES}.")
     if len(rows) < 2:
         raise ValueError("Chart requires at least 2 data rows.")
+    if len(rows) > MAX_CHART_ROWS:
+        raise ValueError(f"Chart has {len(rows)} rows; maximum allowed is {MAX_CHART_ROWS}.")
 
-    series_count = len(headers) - 1
     series_names = [
         _clean_chart_text(str(h)) or f"Series {idx + 1}" for idx, h in enumerate(headers[1:])
     ]
@@ -324,7 +346,12 @@ class ChartEmbedState:
     next_doc_pr_id: int = 0
 
     def allocate_chart_index(self) -> int:
-        self.chart_index += 1
+        next_idx = self.chart_index + 1
+        if not (1 <= next_idx <= MAX_CHARTS_PER_DOC):
+            raise ValueError(
+                f"chart_index must be between 1 and {MAX_CHARTS_PER_DOC}, got {next_idx}"
+            )
+        self.chart_index = next_idx
         return self.chart_index
 
     def allocate_doc_pr_id(self, document: DocumentType) -> int:
@@ -332,6 +359,8 @@ class ChartEmbedState:
         if self.next_doc_pr_id < part_next:
             self.next_doc_pr_id = part_next
         allocated = self.next_doc_pr_id
+        if not (1 <= allocated <= _MAX_DOC_PR_ID):
+            raise ValueError(f"wp:docPr id must be between 1 and {_MAX_DOC_PR_ID}, got {allocated}")
         self.next_doc_pr_id += 1
         return allocated
 

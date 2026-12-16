@@ -1047,7 +1047,7 @@ def _render_visual_table(
             para = cell.paragraphs[0]
             para.alignment = WD_ALIGN_PARAGRAPH.LEFT
             para.paragraph_format.line_spacing = 1.15
-            cleaned = prose_for_surface(raw_value, "word")
+            cleaned = strip_control_and_bidi(prose_for_surface(raw_value, "word"))
             if not cleaned:
                 continue
             if prepared is not None:
@@ -1454,7 +1454,7 @@ def render_word_document(
     chart_state = ChartEmbedState()
 
     def _render_one_visual(visual: Mapping[str, Any]) -> None:
-        label_text = prose_for_surface(str(visual["label"]), "word")
+        label_text = strip_control_and_bidi(prose_for_surface(str(visual["label"]), "word"))
         if label_text and label_text.strip():
             vpara = document.add_paragraph()
             vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -1489,7 +1489,7 @@ def render_word_document(
                 strict_markers=True,
             )
         if visual.get("caption"):
-            cap_text = prose_for_surface(str(visual["caption"]), "word")
+            cap_text = strip_control_and_bidi(prose_for_surface(str(visual["caption"]), "word"))
             if cap_text and cap_text.strip():
                 cpara = document.add_paragraph()
                 cpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -1502,7 +1502,7 @@ def render_word_document(
                     strict_markers=True,
                 )
         if visual.get("source_note"):
-            sn_text = prose_for_surface(str(visual["source_note"]), "word")
+            sn_text = strip_control_and_bidi(prose_for_surface(str(visual["source_note"]), "word"))
             if sn_text and sn_text.strip():
                 sn_para = document.add_paragraph()
                 sn_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -1515,7 +1515,11 @@ def render_word_document(
                     strict_markers=True,
                 )
         elif visual.get("source_line"):
-            paragraph(document, str(visual["source_line"]), size=body_pt)
+            paragraph(
+                document,
+                strip_control_and_bidi(str(visual["source_line"])),
+                size=body_pt,
+            )
 
     for sec_idx, sec in enumerate(prepared.sections):
         if sec.heading_surface.strip():
