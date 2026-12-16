@@ -14,7 +14,13 @@ from dataclasses import replace
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
-from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url, normalize_arxiv_id
+from camp_cite.identifiers import (
+    canonical_doi,
+    canonical_url,
+    is_doi_url,
+    normalize_arxiv_id,
+    strip_trailing_url_punct,
+)
 from camp_cite.model import (
     CitationCluster,
     CitationItem,
@@ -70,10 +76,11 @@ _ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
 _TRAILING_ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet[ \t\u00a0]++al\.$", re.IGNORECASE)
 _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?:pp?\.\s*+{PAGE_SPAN_PATTERN}"
-    r"|paras?\.?\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
-    r"|chs?\.?\s*+\d{1,4}(?:\s*+[-\u2013\u2014]\s*+\d{1,4})?"
-    r"|secs?\.?\s*+[\d.]{1,12}"
-    r"|(?:Table|Tables|Figure|Figures|Fig\.?|Figs\.?)\s++[A-Za-z0-9.]{1,12}"
+    r"|(?:paras?\.?|paragraphs?)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
+    r"|(?:chs?\.?|chapters?)\s*+\d{1,4}(?:\s*+[-\u2013\u2014]\s*+\d{1,4})?"
+    r"|(?:secs?\.?|sections?)\s*+[\d.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[\d.]{1,12})?"
+    r"|(?:Table|Tables|Figure|Figures|Fig\.?|Figs\.?)\s++[A-Za-z0-9.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z0-9.]{1,12})?"
+    r"|(?:lines?|ll?\.)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|\d{1,2}:\d{2}(?::\d{2})?(?:\s*+[-\u2013\u2014]\s*+\d{1,2}:\d{2}(?::\d{2})?)?)$",
     re.IGNORECASE,
 )
@@ -100,7 +107,7 @@ _DAY_MONTH_UK_RE: Final[re.Pattern[str]] = re.compile(
 )
 _MONTH_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z]{3,10})\.?\s++(\d{4})$")
 _ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>()\"']{4,300}", re.IGNORECASE)
+_URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>\"']{4,300}", re.IGNORECASE)
 _DOI_PREFIX_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
     r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})",
     re.IGNORECASE,
@@ -661,7 +668,7 @@ def extract_doi_or_url(raw_token: str) -> tuple[str, str, str]:
     Uses strict ``is_doi_url`` / ``canonical_doi`` / ``canonical_url`` / ``urlsplit``
     host checks — NEVER substring checks on ``doi.org/``.
     """
-    cleaned = raw_token.strip().rstrip(".,;)")
+    cleaned = strip_trailing_url_punct(raw_token)
     if not cleaned:
         return ("", "", "")
 
@@ -1622,7 +1629,7 @@ def strip_doi_and_urls_common(text: str) -> tuple[str, str, str, str, list[str]]
     working = text
 
     for m_url in list(_URL_TOKEN_RE.finditer(working)):
-        tok = m_url.group(0)
+        tok = strip_trailing_url_punct(m_url.group(0))
         d, u, ax = extract_doi_or_url(tok)
         if d and not doi:
             doi = d

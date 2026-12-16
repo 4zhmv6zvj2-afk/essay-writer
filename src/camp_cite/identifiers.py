@@ -98,9 +98,22 @@ def canonical_doi(value: object) -> str:
     return raw
 
 
+def strip_trailing_url_punct(text: str) -> str:
+    """Strip trailing sentence punctuation and unmatched closing parentheses from a URL token."""
+    raw = text.strip()
+    while raw:
+        if raw[-1] in ".,;":
+            raw = raw[:-1]
+        elif raw[-1] == ")" and raw.count(")") > raw.count("("):
+            raw = raw[:-1]
+        else:
+            break
+    return raw
+
+
 def canonical_url(value: object) -> str:
     """Normalize an HTTP/HTTPS URL, stripping default ports and trailing sentence punctuation."""
-    raw = _scalar_text(value).rstrip(".,;)")
+    raw = strip_trailing_url_punct(_scalar_text(value))
     if not raw:
         return ""
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):

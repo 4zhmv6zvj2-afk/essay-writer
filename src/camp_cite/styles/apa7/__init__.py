@@ -34,7 +34,6 @@ from camp_cite.styles.apa7._authors import (
 from camp_cite.styles.apa7._format import (
     CORE_SUPPORTED_SOURCE_TYPES,
     RESERVED_SOURCE_TYPES,
-    base_year_label,
     date_sort_key,
     format_anonymous_in_text_title,
     format_in_text_date,
@@ -44,6 +43,7 @@ from camp_cite.styles.apa7._format import (
     merge_runs,
     normalize_source_type,
     title_sort_key,
+    volume_sort_key,
 )
 from camp_cite.styles.apa7._parse import (
     parse_citations as _parse_apa7_citations,
@@ -141,9 +141,9 @@ def _compute_et_al_shown_counts(
         creators, _role = primary_creators(card)
         creators_by_id[sid] = creators
         identities[sid] = author_identity_key(card)
-        base_years[sid] = base_year_label(card.published_date, missing_year)
+        base_years[sid] = format_in_text_date(card, year_suffix="", missing_year=missing_year)
         n = len(creators)
-        if n >= et_al_from:
+        if n >= 1 and (n >= et_al_from or card.has_et_al):
             shown[sid] = 1
             include_init = sid in lead_initials_ids
             folded = tuple(
@@ -178,7 +178,7 @@ def _compute_et_al_shown_counts(
                 if prev_k < n:
                     nxt = prev_k + 1
                     # APA 7th 8.18: never use "et al." to stand for a single remaining author
-                    if nxt == n - 1:
+                    if not card.has_et_al and nxt == n - 1:
                         nxt = n
                     shown[sid] = nxt
                     revealed = folded_names_by_id[sid][prev_k:nxt]
@@ -198,13 +198,48 @@ def _compute_et_al_shown_counts(
 def _compute_year_suffixes(
     ordered_cards: Sequence[SourceCard],
     *,
+    lead_initials_ids: frozenset[str],
+    et_al_shown: Mapping[str, int],
+    et_al_from: int,
     missing_year: str,
+    et_al_label: str = "et al.",
+    parenthetical_and: str = "&",
+    narrative_and: str = "and",
 ) -> dict[str, str]:
-    """Assign ``a``/``b``/... suffixes in bibliography order to same-author, same-base-year works."""
+    """Assign ``a``/``b``/... suffixes in bibliography order when rendered in-text citations collide."""
     groups: dict[tuple[str, str], list[str]] = {}
     for card in ordered_cards:
-        key = (author_identity_key(card), base_year_label(card.published_date, missing_year))
-        groups.setdefault(key, []).append(card.source_id)
+        sid = card.source_id
+        org_info = _sole_group_org_key(card)
+        if org_info is not None:
+            creator_key = f"org:{org_info[0]}"
+        else:
+            creators, _role = primary_creators(card)
+            if creators:
+                shown_count = int(
+                    et_al_shown.get(
+                        sid,
+                        1 if (len(creators) >= et_al_from or card.has_et_al) else len(creators),
+                    )
+                )
+                rendered_auth = format_in_text_authors(
+                    creators,
+                    shown_count=shown_count,
+                    parenthetical=True,
+                    include_lead_initials=(sid in lead_initials_ids),
+                    has_et_al=card.has_et_al,
+                    et_al_label=et_al_label,
+                    parenthetical_and=parenthetical_and,
+                    narrative_and=narrative_and,
+                )
+                creator_key = f"a:{fold_sort_text(rendered_auth)}"
+            else:
+                runs, is_quoted = format_anonymous_in_text_title(card)
+                title_txt = fold_sort_text("".join(r.text for r in runs))
+                creator_key = ("q:" if is_quoted else "i:") + title_txt
+
+        date_key = format_in_text_date(card, year_suffix="", missing_year=missing_year)
+        groups.setdefault((creator_key, date_key), []).append(sid)
 
     suffixes: dict[str, str] = {}
     for sids in groups.values():
@@ -272,7 +307,7 @@ class Apa7Plugin(BaseStylePlugin):
             author_list_sort_key(card, fallback_title_sort=t_key),
             date_sort_key(card, missing_year=missing_year),
             t_key,
-            clean_str(card.volume),
+            volume_sort_key(card.volume),
             card.source_id,
         )
 
@@ -298,9 +333,10 @@ class Apa7Plugin(BaseStylePlugin):
                     if item.source_id not in seen:
                         seen.add(item.source_id)
                         cited_ids.append(item.source_id)
-                    org_info = _sole_group_org_key(card_map[item.source_id])
-                    if org_info is not None and org_info[0] not in group_first_mention:
-                        group_first_mention[org_info[0]] = cluster.occurrence_id
+                    if not cluster.suppress_author:
+                        org_info = _sole_group_org_key(card_map[item.source_id])
+                        if org_info is not None and org_info[0] not in group_first_mention:
+                            group_first_mention[org_info[0]] = cluster.occurrence_id
         else:
             cited_ids = list(card_map.keys())
 
@@ -317,7 +353,16 @@ class Apa7Plugin(BaseStylePlugin):
             et_al_from=et_al_from,
             missing_year=missing_year,
         )
-        year_suffixes = _compute_year_suffixes(ordered_cards, missing_year=missing_year)
+        year_suffixes = _compute_year_suffixes(
+            ordered_cards,
+            lead_initials_ids=lead_initial_ids,
+            et_al_shown=et_al_shown,
+            et_al_from=et_al_from,
+            missing_year=missing_year,
+            et_al_label=str(self._style.get("et_al_label", "et al.")),
+            parenthetical_and=str(self._style.get("parenthetical_and", "&")),
+            narrative_and=str(self._style.get("narrative_and", "and")),
+        )
 
         unsupported = {
             card.source_id: normalize_source_type(card.source_type).value
@@ -345,6 +390,8 @@ class Apa7Plugin(BaseStylePlugin):
         occurrence_id: str,
         parenthetical: bool,
         plan: DocumentCitationPlan,
+        introduced_orgs: set[str] | None = None,
+        record_org_intro: bool = True,
     ) -> tuple[tuple[TextRun, ...], str, bool, str]:
         """Return ``(author_runs, collapse_key, is_quoted_title, narrative_paren_prefix)``.
 
@@ -355,13 +402,16 @@ class Apa7Plugin(BaseStylePlugin):
         if org_info is not None:
             org_key, full_name, abbr = org_info
             first_occ = plan.group_first_mention.get(org_key)
-            is_first = first_occ is None or first_occ == occurrence_id
+            already_introduced = introduced_orgs is not None and org_key in introduced_orgs
+            is_first = (first_occ is None or first_occ == occurrence_id) and not already_introduced
             if is_first:
+                if record_org_intro and introduced_orgs is not None:
+                    introduced_orgs.add(org_key)
                 if parenthetical:
                     text = f"{full_name} [{abbr}]"
-                    return ((TextRun(text),), f"{org_key}\x1f{text}", False, "")
-                return ((TextRun(full_name),), f"{org_key}\x1f{full_name}", False, f"{abbr}, ")
-            return ((TextRun(abbr),), f"{org_key}\x1f{abbr}", False, "")
+                    return ((TextRun(text),), f"org:{org_key}", False, "")
+                return ((TextRun(full_name),), f"org:{org_key}", False, f"{abbr}, ")
+            return ((TextRun(abbr),), f"org:{org_key}", False, "")
 
         creators, _role = primary_creators(card)
         if not creators:
@@ -374,7 +424,7 @@ class Apa7Plugin(BaseStylePlugin):
         if isinstance(et_al_map, Mapping) and card.source_id in et_al_map:
             shown_count = int(et_al_map[card.source_id])
         else:
-            shown_count = 1 if len(creators) >= et_al_from else len(creators)
+            shown_count = 1 if (len(creators) >= et_al_from or card.has_et_al) else len(creators)
 
         include_lead = card.source_id in plan.author_initial_disambiguation
         text = format_in_text_authors(
@@ -400,11 +450,13 @@ class Apa7Plugin(BaseStylePlugin):
         if item.secondary_of is not None and clean_str(item.secondary_of.author):
             prim_author = fold_sort_text(clean_str(item.secondary_of.author))
             prim_year = clean_str(item.secondary_of.year)
+            prim_title = fold_sort_text(clean_str(item.secondary_of.title))
             is_ascii_year = prim_year.isascii() and prim_year.isdigit() and len(prim_year) <= 4
             return (
                 ((prim_author, ""),),
                 (1, int(prim_year), 0, 0, "") if is_ascii_year else (0, 0, 0, 0, prim_year),
                 "",
+                prim_title,
                 index,
             )
         t_key = title_sort_key(card)
@@ -439,14 +491,17 @@ class Apa7Plugin(BaseStylePlugin):
         if len(rows) > 1:
             rows.sort(key=lambda row: self._cluster_item_sort_key(row[1], row[2], row[0], plan))
 
+        introduced_orgs: set[str] = set()
+
         def _render_author_year_runs(
             item: CitationItem,
             card: SourceCard,
             *,
             parenthetical: bool,
             suppress_author: bool,
-        ) -> tuple[list[TextRun], str, str]:
-            """Render one item's inner runs, collapse key, and date string."""
+            record_org_intro: bool = True,
+        ) -> tuple[list[TextRun], str, str, str]:
+            """Render one item's inner runs, collapse key, date string, and locator string."""
             date_str = format_in_text_date(
                 card,
                 year_suffix=plan.year_suffixes.get(card.source_id, ""),
@@ -463,11 +518,14 @@ class Apa7Plugin(BaseStylePlugin):
             if prefix:
                 out.append(TextRun(f"{prefix} "))
 
+            should_record = record_org_intro and (not suppress_author or bool(prim_author))
             author_runs, collapse_key, is_quoted, _narr_prefix = self._in_text_author_runs(
                 card,
                 occurrence_id=cluster.occurrence_id,
                 parenthetical=parenthetical,
                 plan=plan,
+                introduced_orgs=introduced_orgs,
+                record_org_intro=should_record,
             )
 
             if prim_author:
@@ -490,7 +548,7 @@ class Apa7Plugin(BaseStylePlugin):
             if suffix:
                 sep_s = "" if suffix[0] in ",;:" else ", "
                 out.append(TextRun(f"{sep_s}{suffix}"))
-            return (out, collapse_key, date_str)
+            return (out, collapse_key, date_str, loc_str)
 
         # Single-item narrative citation (or same-author multi-item narrative)
         if form == "narrative" and not cluster.suppress_author:
@@ -514,8 +572,11 @@ class Apa7Plugin(BaseStylePlugin):
                         occurrence_id=cluster.occurrence_id,
                         parenthetical=True,
                         plan=plan,
+                        introduced_orgs=introduced_orgs,
                     )
                     runs: list[TextRun] = [TextRun(f"{prim_author} (")]
+                    if prefix:
+                        runs.append(TextRun(f"{prefix} "))
                     if prim_year:
                         runs.append(TextRun(f"{prim_year}, {secondary_conn} "))
                     else:
@@ -534,6 +595,7 @@ class Apa7Plugin(BaseStylePlugin):
                     occurrence_id=cluster.occurrence_id,
                     parenthetical=False,
                     plan=plan,
+                    introduced_orgs=introduced_orgs,
                 )
                 runs = []
                 if is_quoted:
@@ -555,19 +617,80 @@ class Apa7Plugin(BaseStylePlugin):
                 runs.append(TextRun(f" ({' '.join(inner_parts)})"))
                 return RenderedCitation(inline_runs=merge_runs(runs))
 
+            # Multi-item narrative: collapse when all items share the same author group
+            if all(item.secondary_of is None for _i, item, _c in rows):
+                first_runs, first_ckey, first_quoted, first_narr_prefix = self._in_text_author_runs(
+                    rows[0][2],
+                    occurrence_id=cluster.occurrence_id,
+                    parenthetical=False,
+                    plan=plan,
+                    introduced_orgs=introduced_orgs,
+                    record_org_intro=False,
+                )
+                all_same_author = bool(first_ckey) and all(
+                    self._in_text_author_runs(
+                        c,
+                        occurrence_id=cluster.occurrence_id,
+                        parenthetical=False,
+                        plan=plan,
+                        introduced_orgs=introduced_orgs,
+                        record_org_intro=False,
+                    )[1]
+                    == first_ckey
+                    for _i, _it, c in rows[1:]
+                )
+                if all_same_author:
+                    runs = []
+                    if first_quoted:
+                        runs.append(TextRun('"'))
+                        runs.extend(first_runs)
+                        runs.append(TextRun('"'))
+                    else:
+                        runs.extend(first_runs)
+                    pieces: list[str] = []
+                    prev_had_detail = False
+                    for r_idx, (_orig_i, item, card) in enumerate(rows):
+                        date_str = format_in_text_date(
+                            card,
+                            year_suffix=plan.year_suffixes.get(card.source_id, ""),
+                            missing_year=missing_year,
+                        )
+                        loc_str = format_locator_apa(item.locator)
+                        prefix = clean_str(item.prefix)
+                        suffix = clean_str(item.suffix)
+                        piece = (
+                            f"{first_narr_prefix}{date_str}"
+                            if r_idx == 0 and first_narr_prefix
+                            else date_str
+                        )
+                        if prefix:
+                            piece = f"{prefix} {piece}"
+                        if loc_str:
+                            piece = f"{piece}, {loc_str}"
+                        if suffix:
+                            sep_s = "" if suffix[0] in ",;:" else ", "
+                            piece = f"{piece}{sep_s}{suffix}"
+                        if r_idx > 0:
+                            joiner = "; " if (prev_had_detail or prefix) else ", "
+                            pieces.append(joiner + piece)
+                        else:
+                            pieces.append(piece)
+                        prev_had_detail = bool(loc_str or suffix)
+                    runs.append(TextRun(f" ({''.join(pieces)})"))
+                    return RenderedCitation(inline_runs=merge_runs(runs))
+
         # Parenthetical (single or multi-source with APA 7th same-author year collapsing)
         grouped_runs: list[list[TextRun]] = []
         i = 0
         while i < len(rows):
             _idx, item, card = rows[i]
             can_collapse = (
-                not cluster.suppress_author
-                and item.secondary_of is None
+                item.secondary_of is None
                 and item.locator is None
                 and not clean_str(item.prefix)
                 and not clean_str(item.suffix)
             )
-            item_runs, ckey, first_date = _render_author_year_runs(
+            item_runs, ckey, _first_date, _first_loc = _render_author_year_runs(
                 item,
                 card,
                 parenthetical=True,
@@ -580,19 +703,23 @@ class Apa7Plugin(BaseStylePlugin):
                     _jdx, nxt_item, nxt_card = rows[j]
                     nxt_collapsible = (
                         nxt_item.secondary_of is None
-                        and nxt_item.locator is None
                         and not clean_str(nxt_item.prefix)
                         and not clean_str(nxt_item.suffix)
                     )
                     if not nxt_collapsible:
                         break
-                    _nxt_runs, nxt_ckey, nxt_date = _render_author_year_runs(
+                    _nxt_runs, nxt_ckey, nxt_date, nxt_loc = _render_author_year_runs(
                         nxt_item,
                         nxt_card,
                         parenthetical=True,
-                        suppress_author=False,
+                        suppress_author=cluster.suppress_author,
+                        record_org_intro=False,
                     )
                     if nxt_ckey != ckey:
+                        break
+                    if nxt_loc:
+                        extra_dates.append(f"{nxt_date}, {nxt_loc}")
+                        j += 1
                         break
                     extra_dates.append(nxt_date)
                     j += 1

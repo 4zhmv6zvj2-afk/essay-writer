@@ -16,27 +16,45 @@ _ROMAN_UPPER = re.compile(
 )
 _KNOWN_ACRONYMS = frozenset(
     {
+        "ACM",
+        "ACS",
         "AI",
+        "APA",
+        "APS",
         "BBC",
+        "BMJ",
         "CDC",
         "DNA",
+        "EMBO",
         "EU",
+        "FASEB",
         "FDA",
+        "FEBS",
         "GDP",
         "HIV",
         "ICT",
+        "IEEE",
         "IMF",
         "IPCC",
         "IT",
+        "JAMA",
+        "JMLR",
+        "MLA",
         "MRI",
         "NASA",
         "NATO",
+        "NEJM",
         "NHS",
         "NICE",
         "NIH",
         "OECD",
         "ONS",
+        "PLOS",
+        "PNAS",
         "RNA",
+        "SIAM",
+        "SPIE",
+        "SSRN",
         "UK",
         "UN",
         "UNESCO",
@@ -57,6 +75,7 @@ _MINOR_WORDS = frozenset(
         "but",
         "by",
         "for",
+        "if",
         "in",
         "nor",
         "of",
@@ -70,6 +89,41 @@ _MINOR_WORDS = frozenset(
         "up",
         "via",
         "yet",
+    }
+)
+_SENTENCE_ABBREV_CORES = frozenset(
+    {
+        "al",
+        "approx",
+        "ca",
+        "ch",
+        "co",
+        "corp",
+        "dept",
+        "dr",
+        "ed",
+        "eds",
+        "etc",
+        "fig",
+        "figs",
+        "inc",
+        "jr",
+        "ltd",
+        "mr",
+        "mrs",
+        "ms",
+        "no",
+        "nos",
+        "prof",
+        "pt",
+        "rev",
+        "sec",
+        "sr",
+        "st",
+        "univ",
+        "vol",
+        "vols",
+        "vs",
     }
 )
 _ROMAN_PROPER_NAMES = frozenset(
@@ -263,6 +317,25 @@ def _transform_segment_title(
     return f"{lead}{lowered}{trail}"
 
 
+def _ends_sentence_clause(chunk: str, word_core: str, trail: str) -> bool:
+    if chunk.endswith("\u2014"):
+        return True
+    if not trail:
+        return False
+    if any(ch in ":?!" for ch in trail):
+        return True
+    if "." in trail and ".." not in trail:
+        if word_core.isdigit():
+            return True
+        if (
+            len(word_core) >= 2
+            and "." not in word_core
+            and word_core.casefold() not in _SENTENCE_ABBREV_CORES
+        ):
+            return True
+    return False
+
+
 def to_sentence_case(
     title: str,
     *,
@@ -292,7 +365,7 @@ def to_sentence_case(
             _l, word_core, trail = _split_affixes(chunk)
             if word_core:
                 prev_core = word_core
-            cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+            cap_next = _ends_sentence_clause(chunk, word_core, trail)
             continue
         subparts = _HYPHEN_SPLIT.split(chunk)
         rebuilt: list[str] = []
@@ -320,7 +393,7 @@ def to_sentence_case(
         _l, word_core, trail = _split_affixes(chunk)
         if word_core:
             prev_core = word_core
-        cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+        cap_next = _ends_sentence_clause(chunk, word_core, trail)
     return "".join(out)
 
 
@@ -354,16 +427,23 @@ def to_title_case(
         if not chunk or chunk.isspace():
             out.append(chunk)
             continue
-        is_edge = idx == first_idx or idx == last_idx
         subparts = _HYPHEN_SPLIT.split(chunk)
+        sub_word_indices = [
+            si for si, s in enumerate(subparts) if s and _HYPHEN_SPLIT.fullmatch(s) is None
+        ]
+        first_sub_idx = sub_word_indices[0] if sub_word_indices else -1
+        last_sub_idx = sub_word_indices[-1] if sub_word_indices else -1
         rebuilt: list[str] = []
         local_prev = prev_core
-        first_sub = True
-        for sub in subparts:
+        for si, sub in enumerate(subparts):
             if not sub or _HYPHEN_SPLIT.fullmatch(sub) is not None:
                 rebuilt.append(sub)
                 continue
-            force_cap = is_edge or cap_next or not first_sub
+            force_cap = (
+                (idx == first_idx and si == first_sub_idx)
+                or (idx == last_idx and si == last_sub_idx)
+                or (cap_next and si == first_sub_idx)
+            )
             transformed = _transform_segment_title(
                 sub,
                 force_cap=force_cap,
@@ -375,7 +455,6 @@ def to_title_case(
             _l, core_now, _t = _split_affixes(sub)
             if core_now:
                 local_prev = core_now
-                first_sub = False
         rendered = "".join(rebuilt)
         out.append(rendered)
         _l, word_core, trail = _split_affixes(chunk)
