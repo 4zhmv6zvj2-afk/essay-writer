@@ -160,7 +160,9 @@ def test_license_is_the_agpl_v3(case_id):
     assert not text.startswith(("MIT License", "Apache License"))
     assert lines[0].strip() == "GNU AFFERO GENERAL PUBLIC LICENSE"
     assert lines[1].strip() == "Version 3, 19 November 2007"
-    assert "https://fsf.org/" in lines[3]
+    assert (
+        lines[3].strip() == "Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>"
+    )
     assert "TERMS AND CONDITIONS" in text
     assert "END OF TERMS AND CONDITIONS" in text
     assert "How to Apply These Terms to Your New Programs" in text
