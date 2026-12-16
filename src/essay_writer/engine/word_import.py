@@ -1,13 +1,15 @@
-"""Deterministic edited Word (``.docx``) importer with Harvard-to-``@S#`` citation re-linking.
+"""Deterministic edited Word (``.docx``) importer with author-date-to-``@S#`` citation re-linking.
 
 Converts a student-edited Word manuscript back into a typed ``ManuscriptIR`` for
 roll-forward into a new version without touching the archived parent version:
-- Uses ``word.docx_primitives`` and ``word.render.paragraph_segments`` (zero direct
-  ``import docx`` calls).
+- Delegates all OOXML/ZIP/XML/comment/style plumbing to ``word.docx_primitives`` and
+  ``word.render.paragraph_segments`` (zero ``zipfile``, ``lxml``, or ``docx`` imports).
+- Delegates author-date parsing primitives and planned citation surfaces to
+  ``citations.camp_cite_adapter``.
 - Strips cover metadata lines and the compiled References / Bibliography list.
 - Maps headings back to ``parent_manuscript`` / ``contract.required_headings`` section IDs
   while assigning fresh ``sec-<n>`` IDs to newly added headings.
-- Deterministically re-links Word ``CITATION`` fields and typed Harvard citations
+- Deterministically re-links Word ``CITATION`` fields and typed author-date citations
   (parenthetical, multi-source semicolon lists, narrative, single/range pages) back to
   exact ``@S#`` markers ONLY when they match a single active ``EvidenceRecord`` unambiguously.
 - Leaves ambiguous or unrecognized citations untouched in prose and records them in
@@ -17,26 +19,26 @@ roll-forward into a new version without touching the archived parent version:
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import unicodedata
-import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from lxml import etree
-
-from camp_cite import CitationCluster, CitationItem, SourceType, normalize_source_type
 from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.camp_cite_adapter import (
-    evidence_record_to_source_card,
-    get_essay_style,
+    clause_floor_before,
+    iter_paren_spans,
     normalize_essay_style,
+    normalize_year_key,
+    org_acronyms,
+    plan_citation_surfaces,
+    quote_spans,
+    strip_possessive_suffix,
 )
-from essay_writer.citations.textutil import fold_name, is_reference_heading
+from essay_writer.citations.textutil import fold_name
 from essay_writer.citations.writer_markers import (
     is_reference_line,
     parse_markers,
@@ -66,29 +68,44 @@ from essay_writer.research.sources import (
 )
 from essay_writer.word.docx_primitives import (
     COVER_WORD_COUNT_RE,
-    MAX_DOCX_MEMBER_BYTES,
-    SKIP_REVISION_TAGS,
+    MAX_COMMENTS_XML_BYTES,
+    MAX_STYLES_XML_BYTES,
+    MAX_TUTOR_AUTHOR_CHARS,
+    MAX_TUTOR_COMMENT_CHARS,
+    MAX_TUTOR_COMMENTS,
+    MAX_TUTOR_DATE_CHARS,
+    MAX_TUTOR_EXCERPT_CHARS,
+    MAX_TUTOR_HEADING_CHARS,
+    TutorComment,
     docx_style_names,
+    extract_docx_comments,
+    extract_docx_comments_from_bytes,
     is_page_break_paragraph,
+    is_references_heading,
+    normalize_heading_key,
     open_docx_safe,
     paragraph_style_name,
     paragraph_text,
     read_docx_bytes_bounded,
-    read_zip_member_bounded,
     strip_control_and_bidi,
-    validate_docx_archive,
 )
 from essay_writer.word.render import paragraph_segments, sanitize_citation_page
 
-_REF_HEADING_EXTRA: Final[frozenset[str]] = frozenset(
-    {
-        "references",
-        "reference list",
-        "list of references",
-        "bibliography",
-        "works cited",
-    }
-)
+__all__ = [
+    "MAX_COMMENTS_XML_BYTES",
+    "MAX_STYLES_XML_BYTES",
+    "MAX_TUTOR_AUTHOR_CHARS",
+    "MAX_TUTOR_COMMENT_CHARS",
+    "MAX_TUTOR_COMMENTS",
+    "MAX_TUTOR_DATE_CHARS",
+    "MAX_TUTOR_EXCERPT_CHARS",
+    "MAX_TUTOR_HEADING_CHARS",
+    "TutorComment",
+    "WordImportResult",
+    "extract_docx_comments",
+    "import_edited_word_manuscript",
+]
+
 _OPENING_BODY_HEADINGS: Final[frozenset[str]] = frozenset(
     {
         "introduction",
@@ -97,9 +114,6 @@ _OPENING_BODY_HEADINGS: Final[frozenset[str]] = frozenset(
         "overview",
         "background",
     }
-)
-_LEADING_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}[.)]?\s+)?"
 )
 _HYPHEN_TRANS: Final[dict[int, str | None]] = str.maketrans(
     {
@@ -196,14 +210,6 @@ _TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
 _TRAILING_ORG_BRACKET_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
     r"\s*\[([A-Z][A-Z0-9&.\-]{1,15})\]\s*$"
 )
-_ND_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:n\.d\.|n\.d)(?:-?([a-z]))?|no\s+date(?:\s+([a-z]))?)$",
-    re.IGNORECASE,
-)
-_STATUS_YEAR_NORM_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(in\s+press|forthcoming)(?:(?:-|\s+)([a-z]))?$",
-    re.IGNORECASE,
-)
 _DOTTED_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:[A-Z]\.){2,}")
 _GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)\s*$")
 _INLINE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
@@ -212,28 +218,6 @@ _INLINE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
 _BARE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
 _AND_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:&|\band\b)\s*", re.IGNORECASE)
 _OXFORD_COMMA_AND_RE: Final[re.Pattern[str]] = re.compile(r",\s+and\s+")
-_ORG_CONNECTORS: Final[frozenset[str]] = frozenset(
-    {
-        "of",
-        "the",
-        "for",
-        "and",
-        "&",
-        "in",
-        "on",
-        "to",
-        "at",
-        "by",
-        "with",
-        "de",
-        "del",
-        "la",
-        "le",
-        "les",
-        "des",
-        "du",
-    }
-)
 _INSTITUTION_CONNECTORS: Final[frozenset[str]] = frozenset(
     {"of", "the", "for", "and", "&", "in", "on", "to", "at", "by", "with"}
 )
@@ -252,39 +236,6 @@ _ORG_SPELLING_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     ("labour", "labor"),
     ("defence", "defense"),
     ("co-operation", "cooperation"),
-)
-_NON_CLAUSE_BREAK_ABBRS: Final[frozenset[str]] = frozenset(
-    {
-        "dr",
-        "prof",
-        "mr",
-        "mrs",
-        "ms",
-        "rev",
-        "st",
-        "jr",
-        "sr",
-        "ed",
-        "eds",
-        "al",
-        "eg",
-        "ie",
-        "cf",
-        "v",
-        "vs",
-        "co",
-        "corp",
-        "inc",
-        "ltd",
-        "llc",
-        "llp",
-        "plc",
-        "gmbh",
-        "dept",
-        "univ",
-        "assoc",
-        "inst",
-    }
 )
 _NARRATIVE_PARTICIPLE_ADVERB_EXCLUSIONS: Final[frozenset[str]] = frozenset(
     (
@@ -369,67 +320,6 @@ _COVER_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _MODULE_CODE_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,8}\d{2,6}[A-Z]{0,4}\b")
-_SENTENCE_SPLIT_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[.?!;:\n]")
-
-MAX_TUTOR_COMMENTS: Final[int] = 200
-MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
-MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
-MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
-MAX_TUTOR_DATE_CHARS: Final[int] = 64
-MAX_TUTOR_HEADING_CHARS: Final[int] = 200
-MAX_COMMENTS_XML_BYTES: Final[int] = 2 * 1024 * 1024
-MAX_STYLES_XML_BYTES: Final[int] = 2 * 1024 * 1024
-
-_W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-_W_COMMENT: Final[str] = f"{{{_W_NS}}}comment"
-_W_COMMENT_RANGE_START: Final[str] = f"{{{_W_NS}}}commentRangeStart"
-_W_COMMENT_RANGE_END: Final[str] = f"{{{_W_NS}}}commentRangeEnd"
-_W_COMMENT_REFERENCE: Final[str] = f"{{{_W_NS}}}commentReference"
-_W_ID: Final[str] = f"{{{_W_NS}}}id"
-_W_AUTHOR: Final[str] = f"{{{_W_NS}}}author"
-_W_DATE: Final[str] = f"{{{_W_NS}}}date"
-_W_P: Final[str] = f"{{{_W_NS}}}p"
-_W_PPR: Final[str] = f"{{{_W_NS}}}pPr"
-_W_PSTYLE: Final[str] = f"{{{_W_NS}}}pStyle"
-_W_STYLE: Final[str] = f"{{{_W_NS}}}style"
-_W_STYLE_ID: Final[str] = f"{{{_W_NS}}}styleId"
-_W_NAME: Final[str] = f"{{{_W_NS}}}name"
-_W_VAL: Final[str] = f"{{{_W_NS}}}val"
-_W_T: Final[str] = f"{{{_W_NS}}}t"
-_W_TAB: Final[str] = f"{{{_W_NS}}}tab"
-_W_BR: Final[str] = f"{{{_W_NS}}}br"
-_W_CR: Final[str] = f"{{{_W_NS}}}cr"
-_W_BODY: Final[str] = f"{{{_W_NS}}}body"
-_UNSAFE_XML_DECL_RE: Final[re.Pattern[bytes]] = re.compile(
-    rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE
-)
-_SAFE_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
-)
-
-
-@dataclass(frozen=True)
-class TutorComment:
-    """One sanitized Microsoft Word margin comment extracted from ``word/comments.xml``."""
-
-    comment_id: str
-    author: str
-    date: str | None
-    comment_text: str
-    quoted_excerpt: str
-    section_heading: str
-    resolved: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "comment_id": self.comment_id,
-            "author": self.author,
-            "date": self.date,
-            "comment_text": self.comment_text,
-            "quoted_excerpt": self.quoted_excerpt,
-            "section_heading": self.section_heading,
-            "resolved": self.resolved,
-        }
 
 
 @dataclass(frozen=True)
@@ -457,19 +347,6 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
-def _normalize_heading_key(text: str) -> str:
-    cleaned = _LEADING_HEADING_PREFIX_RE.sub("", text.strip())
-    cleaned = cleaned.rstrip(":").strip()
-    return " ".join(cleaned.split()).casefold()
-
-
-def _is_references_heading(text: str) -> bool:
-    cleaned = text.strip().strip("#").strip("*").strip().rstrip(":").strip().casefold()
-    if not cleaned:
-        return False
-    return is_reference_heading(cleaned) or cleaned in _REF_HEADING_EXTRA
-
-
 def _fold_diacritics(text: str) -> str:
     cleaned = strip_control_and_bidi(text)
     cleaned = fold_name(cleaned).translate(_HYPHEN_TRANS).translate(_TRANSLIT_TRANS)
@@ -492,20 +369,6 @@ def _normalize_author_key(text: str) -> str:
     folded = re.sub(r"\s*,\s*", ", ", folded)
     folded = " ".join(folded.split()).strip(" ,.;:'\"")
     return folded.casefold()
-
-
-def _normalize_year_key(year: str) -> str:
-    cleaned = " ".join(year.strip().split()).casefold()
-    nd_match = _ND_YEAR_NORM_RE.fullmatch(cleaned)
-    if nd_match is not None:
-        suffix = nd_match.group(1) or nd_match.group(2)
-        return f"n.d.-{suffix}" if suffix else "n.d."
-    st_match = _STATUS_YEAR_NORM_RE.fullmatch(cleaned)
-    if st_match is not None:
-        base = " ".join(st_match.group(1).split())
-        suffix = st_match.group(2)
-        return f"{base}-{suffix}" if suffix else base
-    return cleaned
 
 
 def _extract_tail_locator(match: re.Match[str]) -> str:
@@ -534,26 +397,6 @@ def _format_marker_item(source_id: str, raw_page: str) -> str:
     if page.isalpha():
         page = page.lower()
     return f"@{source_id}, p. {page}"
-
-
-def _quote_spans(text: str) -> list[tuple[int, int]]:
-    """Linear-time scan returning character ranges inside straight or curly double quotes."""
-    spans: list[tuple[int, int]] = []
-    open_pos: int | None = None
-    expected_close: str | None = None
-    for idx, ch in enumerate(text):
-        if open_pos is None:
-            if ch == '"':
-                open_pos = idx
-                expected_close = '"'
-            elif ch == "\u201c":
-                open_pos = idx
-                expected_close = "\u201d"
-        elif ch == expected_close:
-            spans.append((open_pos, idx + 1))
-            open_pos = None
-            expected_close = None
-    return spans
 
 
 def _bracket_marker_spans(text: str) -> list[tuple[int, int]]:
@@ -599,44 +442,6 @@ def _is_corporate_author(raw_author: str) -> bool:
     if any(w.casefold() in _INSTITUTION_CONNECTORS for w in words[1:-1]):
         return True
     return split_natural_person(cleaned) is None
-
-
-def _org_acronyms(org_name: str) -> set[str]:
-    out: set[str] = set()
-    explicit = _TRAILING_ORG_ACRONYM_RE.search(org_name)
-    if explicit is not None:
-        out.add(explicit.group(1))
-    base = _TRAILING_ORG_ACRONYM_RE.sub("", org_name).strip()
-    words = [w.strip(".,()[]'\"") for w in base.split() if w.strip(".,()[]'\"")]
-    if not words:
-        return out
-    content = [w for w in words if w.casefold() not in _ORG_CONNECTORS]
-    if len(content) >= 2:
-        whole_parts = [
-            w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
-            for w in content
-            if w[0].isalpha()
-        ]
-        if len("".join(whole_parts)) >= 2:
-            out.add("".join(whole_parts))
-        split_parts: list[str] = []
-        for w in content:
-            subs = [s for s in re.split(r"[-/]", w) if s and s[0].isalpha()]
-            if len(subs) > 1 and all(s[0].isupper() for s in subs):
-                split_parts.extend(s[0].upper() for s in subs)
-            elif w[0].isalpha():
-                split_parts.append(
-                    w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
-                )
-        if len("".join(split_parts)) >= 2:
-            out.add("".join(split_parts))
-    if (
-        len(words) == 3
-        and words[1].casefold() in {"of", "for"}
-        and all(w[0].isalpha() for w in words)
-    ):
-        out.add(f"{words[0][0].upper()}{words[1][0].lower()}{words[2][0].upper()}")
-    return out
 
 
 def _org_spelling_variants(org_name: str) -> set[str]:
@@ -730,7 +535,7 @@ def _single_author_forms(raw_author: str) -> tuple[str, list[str]]:
             if cand:
                 for sp in _org_spelling_variants(cand):
                     forms.append(sp)
-                    for acr in _org_acronyms(sp):
+                    for acr in org_acronyms(sp):
                         forms.append(acr)
         return base or cleaned, list(dict.fromkeys(forms))
 
@@ -850,7 +655,7 @@ class _CitationLookup:
 
     def resolve(self, author_text: str, year_text: str) -> str | None:
         norm_a = _normalize_author_key(author_text)
-        norm_y = _normalize_year_key(year_text)
+        norm_y = normalize_year_key(year_text)
         if not norm_a or not norm_y:
             return None
         matches = self.by_author_year.get((norm_a, norm_y))
@@ -874,11 +679,9 @@ def _build_citation_lookup(
     referencing_style: str = "harvard_ctr",
 ) -> _CitationLookup:
     canon_style = normalize_essay_style(referencing_style)
-    plugin = get_essay_style(canon_style)
     active = evidence.active_records()
     source_rows = _evidence_to_harvard_sources(active)
-    cards = [evidence_record_to_source_card(rec) for rec in active]
-    plan = plugin.plan_document(cards) if cards else None
+    surfaces_by_id = plan_citation_surfaces(active, referencing_style=canon_style)
 
     buckets: dict[tuple[str, str], list[str]] = {}
     title_only_buckets: dict[str, list[str]] = {}
@@ -898,7 +701,7 @@ def _build_citation_lookup(
         if _BARE_GEN_SUFFIX_RE.fullmatch(author_surface.strip()):
             return
         norm_a = _normalize_author_key(author_surface)
-        norm_y = _normalize_year_key(year_val)
+        norm_y = normalize_year_key(year_val)
         if not norm_a or not norm_y:
             return
         all_authors.add(norm_a)
@@ -908,68 +711,33 @@ def _build_citation_lookup(
             bucket.append(sid)
 
     for rec in active:
-        rendered_authors: list[str] = []
-        rendered_year = rec.year.strip()
-        if plan is not None:
-            for form_name in ("parenthetical", "narrative"):
-                for occ_id in ("first", "subsequent"):
-                    cluster = CitationCluster(
-                        occurrence_id=occ_id,
-                        form=form_name,  # type: ignore[arg-type]
-                        items=(CitationItem(source_id=rec.source_id),),
-                        position_index=0 if occ_id == "first" else 1,
-                    )
-                    try:
-                        rendered = plugin.render_cluster(cluster, plan).inline_text.strip()
-                    except ValueError:
-                        continue
-                    if rendered.startswith("(") and rendered.endswith(")"):
-                        inner = rendered[1:-1].strip()
-                        tail = _CITE_ITEM_TAIL_RE.search(inner)
-                        if tail is not None:
-                            cand_rendered = inner[: tail.start()].strip()
-                            if cand_rendered and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_rendered):
-                                rendered_authors.append(cand_rendered)
-                            rendered_year = tail.group("year").strip()
-                        elif inner:
-                            _register_title_only(inner, rec.source_id)
-                    elif "(" in rendered and rendered.endswith(")"):
-                        paren_pos = rendered.rfind("(")
-                        cand_narr = rendered[:paren_pos].strip()
-                        if cand_narr and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_narr):
-                            rendered_authors.append(cand_narr)
-                        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
-                            _register_title_only(rendered, rec.source_id)
-                    elif rendered:
-                        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
-                            _register_title_only(rendered, rec.source_id)
-
+        surface = surfaces_by_id.get(rec.source_id)
+        rendered_authors = surface.rendered_authors if surface is not None else ()
         primary_rendered = rendered_authors[0] if rendered_authors else ""
         variants = _author_variants_for_record(rec, primary_rendered)
         variants.update(rendered_authors)
-        base_year = rec.year.strip() or ("no date" if canon_style == "harvard_ctr" else "n.d.")
-        embedded_title_year = ""
+
+        candidate_years: list[str] = list(surface.rendered_years) if surface is not None else []
         if rec.title.strip():
             title_tail = _CITE_ITEM_TAIL_RE.search(rec.title.strip())
             if title_tail is not None:
-                embedded_title_year = title_tail.group("year").strip()
-        for variant in variants:
-            if base_year:
-                _register(variant, base_year, rec.source_id)
-            if rendered_year and _normalize_year_key(rendered_year) != _normalize_year_key(
-                base_year
-            ):
-                _register(variant, rendered_year, rec.source_id)
-            if embedded_title_year and _normalize_year_key(
-                embedded_title_year
-            ) != _normalize_year_key(base_year):
-                _register(variant, embedded_title_year, rec.source_id)
+                candidate_years.append(title_tail.group("year").strip())
 
-        # Register consolidated/yearless legal titles (e.g. Personal Data (Privacy) Ordinance, GDPR)
-        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
-            for legal_surface in (rec.short_title.strip(), rec.title.strip()):
-                if legal_surface:
-                    _register_title_only(legal_surface, rec.source_id)
+        unique_years: list[str] = []
+        seen_norm_years: set[str] = set()
+        for yr in candidate_years:
+            ny = normalize_year_key(yr)
+            if ny and ny not in seen_norm_years:
+                seen_norm_years.add(ny)
+                unique_years.append(yr)
+
+        for variant in variants:
+            for yr in unique_years:
+                _register(variant, yr, rec.source_id)
+
+        if surface is not None:
+            for title_surface in surface.title_only_surfaces:
+                _register_title_only(title_surface, rec.source_id)
 
     sorted_authors = tuple(sorted(all_authors, key=len, reverse=True))
     return _CitationLookup(
@@ -1033,7 +801,7 @@ def _citation_field_visible_edited(
             if str(row.get("id") or "") in expected_ids:
                 yr_raw = str(row.get("year") or "").strip()
                 if yr_raw:
-                    expected_years.add(_normalize_year_key(yr_raw))
+                    expected_years.add(normalize_year_key(yr_raw))
         visible_item_count = 0
         for part in parts:
             parsed = _parse_author_years_part(part)
@@ -1041,7 +809,7 @@ def _citation_field_visible_edited(
                 author_part, year_pages = parsed
                 visible_item_count += len(year_pages)
                 for year_part, _pg in year_pages:
-                    if expected_years and _normalize_year_key(year_part) not in expected_years:
+                    if expected_years and normalize_year_key(year_part) not in expected_years:
                         return True
                     resolved = lookup.resolve(author_part, year_part)
                     if resolved is not None and resolved not in expected_ids:
@@ -1050,7 +818,7 @@ def _citation_field_visible_edited(
             bare = _BARE_YEAR_PAGE_RE.fullmatch(part)
             if bare is not None:
                 visible_item_count += 1
-                if expected_years and _normalize_year_key(bare.group("year")) not in expected_years:
+                if expected_years and normalize_year_key(bare.group("year")) not in expected_years:
                     return True
                 continue
             visible_item_count += 1
@@ -1225,12 +993,12 @@ def _strip_cover_and_references(
     known_body_headings: set[str] = set()
     if contract is not None:
         for req in contract.required_headings:
-            key = _normalize_heading_key(req)
+            key = normalize_heading_key(req)
             if key:
                 known_body_headings.add(key)
     if parent_manuscript is not None:
         for sec in parent_manuscript.sections:
-            key = _normalize_heading_key(sec.heading)
+            key = normalize_heading_key(sec.heading)
             if key:
                 known_body_headings.add(key)
 
@@ -1285,7 +1053,7 @@ def _strip_cover_and_references(
             break
         if not item.text.strip():
             continue
-        norm_h = _normalize_heading_key(item.text)
+        norm_h = normalize_heading_key(item.text)
         is_body_h = (
             item.is_heading_style
             or norm_h in known_body_headings
@@ -1331,13 +1099,13 @@ def _strip_cover_and_references(
         text = item.text.strip()
 
         if in_references:
-            if item.is_heading_style and not _is_references_heading(text):
+            if item.is_heading_style and not is_references_heading(text):
                 in_references = False
             else:
                 stripped_refs += 1
                 continue
 
-        if _is_references_heading(text):
+        if is_references_heading(text):
             in_references = True
             stripped_refs += 1
             continue
@@ -1371,68 +1139,6 @@ def _strip_cover_and_references(
             break
 
     return body_paragraphs, cover_title_candidate, stripped_cover, stripped_refs
-
-
-def _iter_paren_spans(text: str, *, max_inner: int = 400) -> list[tuple[int, int, str]]:
-    """Linear-time scan of top-level parenthetical spans (supports 1-level nested parens)."""
-    spans: list[tuple[int, int, str]] = []
-    n = len(text)
-    idx = 0
-    while idx < n:
-        if text[idx] != "(":
-            idx += 1
-            continue
-        depth = 1
-        pos = idx + 1
-        valid = True
-        while pos < n and depth > 0:
-            ch = text[pos]
-            if ch == "\n" or (pos - idx) > max_inner + 2:
-                valid = False
-                break
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            pos += 1
-        if valid and depth == 0:
-            inner = text[idx + 1 : pos - 1]
-            if len(inner) >= 2:
-                spans.append((idx, pos, inner))
-            idx = pos
-        else:
-            idx += 1
-    return spans
-
-
-def _clause_floor_before(text: str, p_start: int) -> int:
-    """Find start of the current clause before ``p_start`` without breaking on abbreviations/initials."""
-    clause_floor = 0
-    for sep in _SENTENCE_SPLIT_CHAR_RE.finditer(text, 0, p_start):
-        dot_idx = sep.start()
-        if text[dot_idx] == ".":
-            before = text[max(0, dot_idx - 16) : dot_idx]
-            low_before = before.casefold()
-            if low_before.endswith(("et al", "et. al")):
-                continue
-            word_match = re.search(r"([A-Za-z]+)$", before)
-            if word_match is not None:
-                tok = word_match.group(1)
-                if tok.casefold() in _NON_CLAUSE_BREAK_ABBRS:
-                    continue
-                if len(tok) == 1 and tok.isupper():
-                    continue
-        clause_floor = sep.end()
-    return clause_floor
-
-
-def _strip_possessive_suffix(phrase: str) -> tuple[str, bool]:
-    stripped = phrase.strip()
-    if stripped.endswith(("'s", "\u2019s")):
-        return stripped[:-2].rstrip(), True
-    if len(stripped) >= 2 and stripped.endswith(("'", "\u2019")) and stripped[-2].lower() == "s":
-        return stripped[:-1].rstrip(), True
-    return stripped, False
 
 
 def _is_non_citation_author_label(author_part: str, lookup: _CitationLookup) -> bool:
@@ -1497,7 +1203,7 @@ def _has_plausible_unrecognized_citation(surface: str, lookup: _CitationLookup) 
         else:
             paren_idx = s.rfind("(")
             author_part = s[:paren_idx].strip() if paren_idx > 0 else s
-            author_clean, _ = _strip_possessive_suffix(author_part)
+            author_clean, _ = strip_possessive_suffix(author_part)
             if not _is_non_citation_author_label(author_clean, lookup):
                 return True
     return False
@@ -1602,7 +1308,7 @@ def _match_narrative_primary_author(
             and not is_surname_particle(words[0])
         ):
             continue
-        cand, _ = _strip_possessive_suffix(raw_phrase)
+        cand, _ = strip_possessive_suffix(raw_phrase)
         if not cand:
             continue
         if parse_secondary_citation_clause(f"{cand}, {primary_year}, cited in @S1") is not None:
@@ -1614,22 +1320,20 @@ def _relink_narrative_secondary_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
-    quote_spans = _quote_spans(text)
+    q_spans = quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
     replacements: list[tuple[int, int, str]] = []
     unrecognized: list[str] = []
 
-    for p_start, p_end, raw_inner in _iter_paren_spans(text):
-        if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
-            marker_spans, p_start, p_end
-        ):
+    for p_start, p_end, raw_inner in iter_paren_spans(text):
+        if _overlaps_any(q_spans, p_start, p_end) or _overlaps_any(marker_spans, p_start, p_end):
             continue
         inner = raw_inner.strip()
         sec_match = _NARRATIVE_SECONDARY_INNER_RE.match(inner)
         if sec_match is None:
             continue
 
-        clause_floor = _clause_floor_before(text, p_start)
+        clause_floor = clause_floor_before(text, p_start)
         clause_before = text[clause_floor:p_start]
         primary_year = sec_match.group("primary_year").strip()
         matched_primary = _match_narrative_primary_author(clause_before, primary_year)
@@ -1638,7 +1342,7 @@ def _relink_narrative_secondary_citations(
 
         rel_start, primary_author = matched_primary
         abs_start = clause_floor + rel_start
-        if _overlaps_any(quote_spans, abs_start, p_end) or _overlaps_any(
+        if _overlaps_any(q_spans, abs_start, p_end) or _overlaps_any(
             marker_spans, abs_start, p_end
         ):
             continue
@@ -1671,11 +1375,9 @@ def _relink_narrative_secondary_citations(
     # Also handle "PrimaryAuthor (PrimaryYear), cited in SecondaryAuthor (SecondaryYear[, p. N])".
     for out_m in _OUTSIDE_CITED_IN_RE.finditer(text):
         m_start, m_end = out_m.span()
-        if _overlaps_any(quote_spans, m_start, m_end) or _overlaps_any(
-            marker_spans, m_start, m_end
-        ):
+        if _overlaps_any(q_spans, m_start, m_end) or _overlaps_any(marker_spans, m_start, m_end):
             continue
-        clause_floor = _clause_floor_before(text, m_start)
+        clause_floor = clause_floor_before(text, m_start)
         clause_before = text[clause_floor:m_start]
         primary_year = out_m.group("primary_year").strip()
         matched_primary = _match_narrative_primary_author(clause_before, primary_year)
@@ -1683,7 +1385,7 @@ def _relink_narrative_secondary_citations(
             continue
         rel_start, primary_author = matched_primary
         abs_start = clause_floor + rel_start
-        if _overlaps_any(quote_spans, abs_start, m_end) or _overlaps_any(
+        if _overlaps_any(q_spans, abs_start, m_end) or _overlaps_any(
             marker_spans, abs_start, m_end
         ):
             continue
@@ -1739,14 +1441,14 @@ def _relink_parenthetical_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
-    quote_spans = _quote_spans(text)
+    q_spans = quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
     relinked = 0
     unrecognized: list[str] = []
 
     replacements: list[tuple[int, int, str]] = []
-    for start, end, raw_inner in _iter_paren_spans(text):
-        if _overlaps_any(quote_spans, start, end) or _overlaps_any(marker_spans, start, end):
+    for start, end, raw_inner in iter_paren_spans(text):
+        if _overlaps_any(q_spans, start, end) or _overlaps_any(marker_spans, start, end):
             continue
         inner = raw_inner.strip()
         if not inner:
@@ -1917,7 +1619,7 @@ def _match_preceding_author(
             and not is_surname_particle(first_tok)
         ):
             continue
-        clean_phrase, is_possessive = _strip_possessive_suffix(phrase)
+        clean_phrase, is_possessive = strip_possessive_suffix(phrase)
         if not clean_phrase:
             continue
         resolved_ids: list[str] = []
@@ -1936,21 +1638,19 @@ def _relink_narrative_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int]:
-    quote_spans = _quote_spans(text)
+    q_spans = quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
     replacements: list[tuple[int, int, str]] = []
     relinked_count = 0
 
-    for p_start, p_end, inner in _iter_paren_spans(text, max_inner=120):
-        if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
-            marker_spans, p_start, p_end
-        ):
+    for p_start, p_end, inner in iter_paren_spans(text, max_inner=120):
+        if _overlaps_any(q_spans, p_start, p_end) or _overlaps_any(marker_spans, p_start, p_end):
             continue
         year_pages = _parse_narrative_year_body(inner)
         if year_pages is None:
             continue
 
-        clause_floor = _clause_floor_before(text, p_start)
+        clause_floor = clause_floor_before(text, p_start)
         clause_before = text[clause_floor:p_start]
         matched = _match_preceding_author(clause_before, [yr for yr, _ in year_pages], lookup)
         if matched is None:
@@ -1958,7 +1658,7 @@ def _relink_narrative_citations(
 
         rel_author_start, sids, is_possessive = matched
         abs_author_start = clause_floor + rel_author_start
-        if _overlaps_any(quote_spans, abs_author_start, p_end) or _overlaps_any(
+        if _overlaps_any(q_spans, abs_author_start, p_end) or _overlaps_any(
             marker_spans, abs_author_start, p_end
         ):
             continue
@@ -2007,14 +1707,12 @@ def _relink_narrative_group_first_mentions(
     lookup: _CitationLookup,
 ) -> tuple[str, int]:
     """Re-link first-mention narrative group citations like ``World Health Organization (WHO, 2023)`` or ``Australian Bureau of Statistics (ABS 2005)``."""
-    quote_spans = _quote_spans(text)
+    q_spans = quote_spans(text)
     marker_spans = _bracket_marker_spans(text)
     replacements: list[tuple[int, int, str]] = []
 
-    for p_start, p_end, raw_inner in _iter_paren_spans(text, max_inner=120):
-        if _overlaps_any(quote_spans, p_start, p_end) or _overlaps_any(
-            marker_spans, p_start, p_end
-        ):
+    for p_start, p_end, raw_inner in iter_paren_spans(text, max_inner=120):
+        if _overlaps_any(q_spans, p_start, p_end) or _overlaps_any(marker_spans, p_start, p_end):
             continue
         inner = raw_inner.strip()
         if ";" in inner or "cited" in inner.casefold():
@@ -2030,7 +1728,7 @@ def _relink_narrative_group_first_mentions(
         if abbr_sid is None:
             continue
 
-        clause_floor = _clause_floor_before(text, p_start)
+        clause_floor = clause_floor_before(text, p_start)
         clause_before = text[clause_floor:p_start]
         matched = _match_preceding_author(clause_before, [yr], lookup)
         if matched is None:
@@ -2039,7 +1737,7 @@ def _relink_narrative_group_first_mentions(
         if len(sids) != 1 or sids[0] != abbr_sid:
             continue
         abs_start = clause_floor + rel_start
-        if _overlaps_any(quote_spans, abs_start, p_end) or _overlaps_any(
+        if _overlaps_any(q_spans, abs_start, p_end) or _overlaps_any(
             marker_spans, abs_start, p_end
         ):
             continue
@@ -2078,9 +1776,9 @@ def _relink_paragraph_citations(
             unrecognized.append(hit)
 
     # Record any remaining author-year citations outside direct quotes so Gate 1 matches our report.
-    quote_spans = _quote_spans(step2)
+    q_spans = quote_spans(step2)
     masked_quotes = list(step2)
-    for left, right in quote_spans:
+    for left, right in q_spans:
         for idx in range(left, right):
             masked_quotes[idx] = " "
     remaining_hits = parse_markers("".join(masked_quotes)).author_year_hits(lookup.marker_sources)
@@ -2093,360 +1791,6 @@ def _relink_paragraph_citations(
         relinked_narr_sec + relinked_group_first + relinked_paren + relinked_narr,
         unrecognized,
     )
-
-
-def _parse_xml_safe(raw: bytes) -> Any | None:
-    """Parse bounded OOXML bytes with DTD/entity resolution strictly disabled."""
-    if not raw or not raw.strip():
-        return None
-    if _UNSAFE_XML_DECL_RE.search(raw) is not None:
-        return None
-    parser = etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        huge_tree=False,
-        collect_ids=False,
-    )
-    try:
-        return etree.fromstring(raw, parser=parser)
-    except etree.LxmlError:
-        return None
-
-
-def _find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
-    """Locate a ZIP member by exact path first, then case-insensitive normalized path."""
-    names = archive.namelist()
-    if target_path in names:
-        return target_path
-    target_folded = target_path.lstrip("/").casefold()
-    for name in names:
-        if name.lstrip("/").casefold() == target_folded:
-            return name
-    return None
-
-
-def _sanitize_single_line(text: str, max_len: int) -> str:
-    cleaned = " ".join(strip_control_and_bidi(text).split())
-    if len(cleaned) > max_len:
-        return cleaned[:max_len].rstrip()
-    return cleaned
-
-
-def _sanitize_comment_body(text: str) -> str:
-    cleaned = strip_control_and_bidi(text).replace("\r\n", "\n").replace("\r", "\n")
-    lines = [" ".join(line.split()) for line in cleaned.split("\n")]
-    joined = "\n".join(line for line in lines if line).strip()
-    if len(joined) > MAX_TUTOR_COMMENT_CHARS:
-        return joined[:MAX_TUTOR_COMMENT_CHARS].rstrip()
-    return joined
-
-
-def _sanitize_comment_date(raw: str | None) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    cleaned = _sanitize_single_line(raw, MAX_TUTOR_DATE_CHARS)
-    if not cleaned:
-        return None
-    if _SAFE_ISO_DATE_RE.fullmatch(cleaned) is None:
-        return None
-    return cleaned
-
-
-def _collect_comment_node_text(comment_el: Any) -> str:
-    """Extract revision-aware text from one ``<w:comment>`` element."""
-    p_nodes = comment_el.findall(_W_P)
-    if p_nodes:
-        parts = [paragraph_text(p_el).strip() for p_el in p_nodes]
-        return _sanitize_comment_body("\n".join(part for part in parts if part))
-
-    chunks: list[str] = []
-
-    def _walk(node: Any) -> None:
-        tag = getattr(node, "tag", None)
-        if tag in SKIP_REVISION_TAGS:
-            return
-        if tag == _W_T:
-            if node.text:
-                chunks.append(node.text)
-            return
-        if tag == _W_TAB:
-            chunks.append(" ")
-            return
-        if tag in (_W_BR, _W_CR):
-            chunks.append("\n")
-            return
-        for child in node:
-            _walk(child)
-
-    _walk(comment_el)
-    return _sanitize_comment_body("".join(chunks))
-
-
-def _parse_styles_map(styles_root: Any) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    if styles_root is None:
-        return mapping
-    for child in styles_root:
-        if getattr(child, "tag", None) != _W_STYLE:
-            continue
-        sid = child.get(_W_STYLE_ID)
-        if not sid:
-            continue
-        name_el = child.find(_W_NAME)
-        raw_name = name_el.get(_W_VAL) if name_el is not None else None
-        mapping[sid] = str(raw_name or sid)
-    return mapping
-
-
-def _p_element_style_name(p_el: Any, style_names: Mapping[str, str]) -> str:
-    p_pr = p_el.find(_W_PPR)
-    p_style = p_pr.find(_W_PSTYLE) if p_pr is not None else None
-    if p_style is None:
-        return "Normal"
-    sid = p_style.get(_W_VAL)
-    if not sid:
-        return "Normal"
-    return style_names.get(sid, sid)
-
-
-def _collect_document_comment_anchors(
-    body_el: Any,
-    *,
-    known_ids: frozenset[str],
-    style_names: Mapping[str, str],
-    known_headings: frozenset[str] = frozenset(),
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Map Word comment ``w:id`` values to revision-aware anchored excerpts and section headings."""
-    if body_el is None or not known_ids:
-        return {}, {}
-
-    excerpt_cap = MAX_TUTOR_EXCERPT_CHARS * 2
-    active_ids: list[str] = []
-    excerpt_chunks: dict[str, list[str]] = {}
-    excerpt_lens: dict[str, int] = {}
-    fallback_para: dict[str, str] = {}
-    anchor_headings: dict[str, str] = {}
-
-    current_heading = ""
-    current_para_el: Any = None
-    current_para_text_cache: str | None = None
-
-    def _current_para_visible() -> str:
-        nonlocal current_para_text_cache
-        if current_para_el is None:
-            return ""
-        if current_para_text_cache is None:
-            current_para_text_cache = paragraph_text(current_para_el).strip()
-        return current_para_text_cache
-
-    def _close_ranges_inside_skipped(node: Any) -> None:
-        if not active_ids:
-            return
-        for descendant in node.iter(_W_COMMENT_RANGE_END):
-            cid = descendant.get(_W_ID)
-            if cid in active_ids:
-                active_ids.remove(cid)
-
-    def _append_active(piece: str) -> None:
-        if not piece or not active_ids:
-            return
-        for cid in active_ids:
-            cur_len = excerpt_lens.get(cid, 0)
-            if cur_len >= excerpt_cap:
-                continue
-            take = piece[: excerpt_cap - cur_len]
-            excerpt_chunks.setdefault(cid, []).append(take)
-            excerpt_lens[cid] = cur_len + len(take)
-
-    def _walk(node: Any, *, in_para: bool) -> None:
-        nonlocal current_heading, current_para_el, current_para_text_cache
-        tag = getattr(node, "tag", None)
-        if tag in SKIP_REVISION_TAGS:
-            _close_ranges_inside_skipped(node)
-            return
-
-        if tag == _W_COMMENT_RANGE_START:
-            cid = node.get(_W_ID)
-            if cid is not None and cid in known_ids:
-                if cid not in active_ids:
-                    active_ids.append(cid)
-                anchor_headings.setdefault(cid, current_heading)
-                if current_para_el is not None:
-                    fallback_para.setdefault(cid, _current_para_visible())
-            return
-
-        if tag == _W_COMMENT_RANGE_END:
-            cid = node.get(_W_ID)
-            if cid is not None and cid in active_ids:
-                active_ids.remove(cid)
-            return
-
-        if tag == _W_COMMENT_REFERENCE:
-            cid = node.get(_W_ID)
-            if cid is not None and cid in known_ids:
-                anchor_headings.setdefault(cid, current_heading)
-                if current_para_el is not None:
-                    fallback_para.setdefault(cid, _current_para_visible())
-            return
-
-        if tag == _W_P and not in_para:
-            if active_ids:
-                for cid in active_ids:
-                    if excerpt_chunks.get(cid) and excerpt_lens.get(cid, 0) < excerpt_cap:
-                        excerpt_chunks[cid].append(" ")
-                        excerpt_lens[cid] = excerpt_lens.get(cid, 0) + 1
-            prev_para = current_para_el
-            prev_cache = current_para_text_cache
-            current_para_el = node
-            current_para_text_cache = None
-
-            style_name = _p_element_style_name(node, style_names)
-            is_heading_style = style_name.casefold().startswith("heading")
-            if is_heading_style or known_headings:
-                p_txt = _current_para_visible()
-                if p_txt and not _is_references_heading(p_txt):
-                    norm_h = _normalize_heading_key(p_txt)
-                    if is_heading_style or (norm_h in known_headings and len(p_txt.split()) <= 20):
-                        current_heading = _sanitize_single_line(p_txt, MAX_TUTOR_HEADING_CHARS)
-
-            for child in node:
-                _walk(child, in_para=True)
-
-            current_para_el = prev_para
-            current_para_text_cache = prev_cache
-            return
-
-        if tag == _W_T:
-            if node.text:
-                _append_active(node.text)
-            return
-
-        if tag in (_W_TAB, _W_BR, _W_CR):
-            _append_active(" ")
-            return
-
-        for child in node:
-            _walk(child, in_para=in_para)
-
-    for child in body_el:
-        _walk(child, in_para=False)
-
-    excerpts: dict[str, str] = {}
-    headings: dict[str, str] = {}
-    for cid in known_ids:
-        raw_range = "".join(excerpt_chunks.get(cid, ()))
-        cleaned = _sanitize_single_line(raw_range, MAX_TUTOR_EXCERPT_CHARS)
-        if not cleaned:
-            cleaned = _sanitize_single_line(fallback_para.get(cid, ""), MAX_TUTOR_EXCERPT_CHARS)
-        excerpts[cid] = cleaned
-        headings[cid] = anchor_headings.get(cid, "")
-    return excerpts, headings
-
-
-def _extract_docx_comments_from_bytes(
-    raw_bytes: bytes,
-    *,
-    document: Any | None = None,
-    known_headings: frozenset[str] = frozenset(),
-) -> tuple[TutorComment, ...]:
-    """Extract bounded, sanitized tutor comments from pre-validated ``.docx`` archive bytes."""
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
-            comments_member = _find_zip_member(archive, "word/comments.xml")
-            if comments_member is None:
-                return ()
-            try:
-                comments_bytes = read_zip_member_bounded(
-                    archive, comments_member, MAX_COMMENTS_XML_BYTES
-                )
-            except ValueError:
-                return ()
-
-            comments_root = _parse_xml_safe(comments_bytes)
-            if comments_root is None:
-                return ()
-
-            raw_entries: list[tuple[str, str, str | None, str]] = []
-            for comment_el in comments_root.iter(_W_COMMENT):
-                if len(raw_entries) >= MAX_TUTOR_COMMENTS:
-                    break
-                comment_text = _collect_comment_node_text(comment_el)
-                if not comment_text:
-                    continue
-                raw_id = str(comment_el.get(_W_ID) or "")
-                author = (
-                    _sanitize_single_line(
-                        str(comment_el.get(_W_AUTHOR) or ""), MAX_TUTOR_AUTHOR_CHARS
-                    )
-                    or "Tutor"
-                )
-                date_val = _sanitize_comment_date(comment_el.get(_W_DATE))
-                raw_entries.append((raw_id, author, date_val, comment_text))
-
-            if not raw_entries:
-                return ()
-
-            known_ids = frozenset(raw_id for raw_id, _, _, _ in raw_entries if raw_id)
-            body_el: Any = None
-            style_names: dict[str, str] = {}
-
-            if document is not None:
-                doc_el = getattr(document, "element", None)
-                body_el = getattr(doc_el, "body", None) if doc_el is not None else None
-                style_names = docx_style_names(document)
-            else:
-                styles_member = _find_zip_member(archive, "word/styles.xml")
-                if styles_member is not None:
-                    try:
-                        styles_bytes = read_zip_member_bounded(
-                            archive, styles_member, MAX_STYLES_XML_BYTES
-                        )
-                        style_names = _parse_styles_map(_parse_xml_safe(styles_bytes))
-                    except ValueError:
-                        style_names = {}
-                doc_member = _find_zip_member(archive, "word/document.xml")
-                if doc_member is not None:
-                    try:
-                        doc_bytes = read_zip_member_bounded(
-                            archive, doc_member, MAX_DOCX_MEMBER_BYTES
-                        )
-                        doc_root = _parse_xml_safe(doc_bytes)
-                        if doc_root is not None:
-                            body_el = doc_root.find(_W_BODY)
-                    except ValueError:
-                        body_el = None
-
-            excerpts, headings = _collect_document_comment_anchors(
-                body_el,
-                known_ids=known_ids,
-                style_names=style_names,
-                known_headings=known_headings,
-            )
-
-            extracted: list[TutorComment] = []
-            for idx, (raw_id, author, date_val, comment_text) in enumerate(raw_entries, start=1):
-                extracted.append(
-                    TutorComment(
-                        comment_id=f"tutor-comment-{idx}",
-                        author=author,
-                        date=date_val,
-                        comment_text=comment_text,
-                        quoted_excerpt=excerpts.get(raw_id, ""),
-                        section_heading=headings.get(raw_id, ""),
-                        resolved=False,
-                    )
-                )
-            return tuple(extracted)
-    except (zipfile.BadZipFile, KeyError, OSError):
-        return ()
-
-
-def extract_docx_comments(docx_path: Path) -> tuple[TutorComment, ...]:
-    """Safely extract bounded Microsoft Word margin comments from ``word/comments.xml``."""
-    raw_bytes = read_docx_bytes_bounded(Path(docx_path))
-    validate_docx_archive(raw_bytes)
-    return _extract_docx_comments_from_bytes(raw_bytes)
 
 
 def _build_section_id_resolver(
@@ -2465,7 +1809,7 @@ def _build_section_id_resolver(
     if parent_manuscript is not None:
         for sec in parent_manuscript.sections:
             used_ids.add(sec.section_id)
-            key = _normalize_heading_key(sec.heading)
+            key = normalize_heading_key(sec.heading)
             if key and key not in by_heading:
                 by_heading[key] = (sec.section_id, sec.heading_locked_by_outline)
             sec_seeds = tuple(
@@ -2476,7 +1820,7 @@ def _build_section_id_resolver(
 
     if contract is not None:
         for idx, req in enumerate(contract.required_headings, start=1):
-            key = _normalize_heading_key(req)
+            key = normalize_heading_key(req)
             if key and key not in by_heading:
                 cand_id = f"sec-{idx}"
                 while cand_id in used_ids:
@@ -2534,7 +1878,7 @@ def import_edited_word_manuscript(
         parent_manuscript=parent_manuscript,
     )
     known_headings_set = frozenset(by_heading.keys())
-    tutor_comments = _extract_docx_comments_from_bytes(
+    tutor_comments = extract_docx_comments_from_bytes(
         raw_bytes,
         document=document,
         known_headings=known_headings_set,
@@ -2547,7 +1891,7 @@ def import_edited_word_manuscript(
     unrecognized_all: list[str] = []
 
     for item in body_paragraphs:
-        norm_h = _normalize_heading_key(item.text)
+        norm_h = normalize_heading_key(item.text)
         is_heading = item.is_heading_style or (
             norm_h in known_headings_set and len(item.text.split()) <= 20
         )
@@ -2599,7 +1943,7 @@ def import_edited_word_manuscript(
             else:
                 resolved_heading = "Main Body"
 
-        norm_h = _normalize_heading_key(resolved_heading)
+        norm_h = normalize_heading_key(resolved_heading)
         if norm_h in by_heading and by_heading[norm_h][0] not in assigned_ids:
             sec_id, heading_locked = by_heading[norm_h]
             assigned_ids.add(sec_id)

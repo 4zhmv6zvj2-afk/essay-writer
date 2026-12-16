@@ -4,20 +4,37 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from camp_cite import (
     CitationCluster,
     CitationItem,
+    ParseCandidate,
     SecondaryRef,
     SourceCard,
+    SourceType,
     StylePlugin,
     TextRun,
     get_style,
     mapping_to_source_card,
+    normalize_source_type,
     page_value_kind,
     parse_locator,
     resolve_style_alias,
+)
+from camp_cite.styles._parse_common import (
+    _YEAR_CORE_RE as _CAMP_YEAR_CORE_RE,
+)
+from camp_cite.styles._parse_common import (
+    iter_balanced_paren_spans,
+    normalize_year_token,
+)
+from camp_cite.styles._parse_common import (
+    org_acronym as _camp_org_acronym,
+)
+from camp_cite.styles._parse_common import (
+    strip_possessive_suffix as _camp_strip_possessive_suffix,
 )
 from camp_cite.styles.harvard_ctr import (
     clean_str,
@@ -37,20 +54,31 @@ from essay_writer.domain.ir import (
     ReferencingStyle,
     normalize_referencing_style,
 )
+from essay_writer.domain.manuscript_codec import find_quote_spans
 from essay_writer.research.sources import short_form
 
 __all__ = [
     "SUPPORTED_ESSAY_STYLE_NAMES",
+    "CitationSurfacePlan",
+    "clause_floor_before",
     "evidence_record_to_source_card",
     "format_harvard_author",
     "format_reference_for_style",
     "get_essay_style",
+    "iter_paren_spans",
     "marker_span_to_cluster",
+    "no_date_year_key",
     "normalize_author",
     "normalize_essay_style",
+    "normalize_year_key",
+    "org_acronyms",
     "page_value_kind",
+    "parse_author_date_citations",
+    "plan_citation_surfaces",
+    "quote_spans",
     "sort_name",
     "source_mapping_to_card",
+    "strip_possessive_suffix",
     "style_display_name",
     "style_saved_reference_line",
     "uncovered_citation_markers",
@@ -382,3 +410,301 @@ def marker_span_to_cluster(
         position_index=position_index,
         suppress_author=suppress_author,
     )
+
+
+_TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*\(([A-Z][A-Z0-9&.\-]{1,15})\)\s*$"
+)
+_BARE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
+_SENTENCE_SPLIT_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[.?!;:\n]")
+_ORG_CONNECTORS: Final[frozenset[str]] = frozenset(
+    {
+        "of",
+        "the",
+        "for",
+        "and",
+        "&",
+        "in",
+        "on",
+        "to",
+        "at",
+        "by",
+        "with",
+        "de",
+        "del",
+        "la",
+        "le",
+        "les",
+        "des",
+        "du",
+    }
+)
+_NON_CLAUSE_BREAK_ABBRS: Final[frozenset[str]] = frozenset(
+    {
+        "dr",
+        "prof",
+        "mr",
+        "mrs",
+        "ms",
+        "rev",
+        "st",
+        "jr",
+        "sr",
+        "ed",
+        "eds",
+        "al",
+        "eg",
+        "ie",
+        "cf",
+        "v",
+        "vs",
+        "co",
+        "corp",
+        "inc",
+        "ltd",
+        "llc",
+        "llp",
+        "plc",
+        "gmbh",
+        "dept",
+        "univ",
+        "assoc",
+        "inst",
+    }
+)
+
+
+@dataclass(frozen=True)
+class CitationSurfacePlan:
+    """Structured author/year/title surfaces planned by ``camp_cite`` for one active record."""
+
+    source_id: str
+    rendered_authors: tuple[str, ...]
+    rendered_years: tuple[str, ...]
+    title_only_surfaces: tuple[str, ...]
+    year_suffix: str = ""
+    is_legislation: bool = False
+
+
+def _plugin_parse_citations(plugin: StylePlugin, text: str) -> tuple[ParseCandidate, ...]:
+    parser = getattr(plugin, "parse_citations", None)
+    if not callable(parser):
+        return ()
+    result: tuple[ParseCandidate, ...] = parser(text)
+    return result
+
+
+def parse_author_date_citations(
+    text: str,
+    *,
+    referencing_style: str | None = None,
+) -> tuple[ParseCandidate, ...]:
+    """Parse parenthetical and narrative author-date citations through ``camp_cite.StylePlugin``."""
+    plugin = get_essay_style(referencing_style)
+    return _plugin_parse_citations(plugin, text)
+
+
+def iter_paren_spans(
+    text: str,
+    *,
+    min_inner: int = 2,
+    max_inner: int = 400,
+) -> list[tuple[int, int, str]]:
+    """Scan top-level balanced parenthetical spans (1-level nesting) via ``camp_cite``."""
+    return iter_balanced_paren_spans(text, min_inner=min_inner, max_inner=max_inner)
+
+
+def quote_spans(text: str) -> list[tuple[int, int]]:
+    """Return outer character ranges enclosed in straight or curly double quotes."""
+    return find_quote_spans(text, include_delimiters=True)
+
+
+def strip_possessive_suffix(phrase: str) -> tuple[str, bool]:
+    """Split a trailing English possessive suffix (including ``et al.'s``) via ``camp_cite``."""
+    stripped = phrase.strip()
+    if not stripped:
+        return "", False
+    base, suffix = _camp_strip_possessive_suffix(stripped)
+    if suffix:
+        return base.rstrip(), True
+    if len(stripped) >= 3 and stripped.endswith((".'s", ".\u2019s", ".'S", ".\u2019S")):
+        return stripped[:-2].rstrip(), True
+    return stripped, False
+
+
+def normalize_year_key(year: str) -> str:
+    """Normalize a citation year/status token into a style-agnostic lookup key via ``camp_cite``."""
+    return normalize_year_token(year)[0]
+
+
+def no_date_year_key() -> str:
+    """Return the canonical style-agnostic lookup key for undated works."""
+    return normalize_year_token("n.d.")[0]
+
+
+def org_acronyms(org_name: str) -> set[str]:
+    """Derive plausible uppercase/mixed acronyms for an organisation name via ``camp_cite``."""
+    out: set[str] = set()
+    explicit = _TRAILING_ORG_ACRONYM_RE.search(org_name)
+    if explicit is not None:
+        out.add(explicit.group(1))
+    base = _TRAILING_ORG_ACRONYM_RE.sub("", org_name).strip()
+    camp_base = _camp_org_acronym(base)
+    if len(camp_base) >= 2:
+        out.add(camp_base.upper())
+    words = [w.strip(".,()[]'\"") for w in base.split() if w.strip(".,()[]'\"")]
+    if not words:
+        return out
+    content = [w for w in words if w.casefold() not in _ORG_CONNECTORS]
+    if len(content) >= 2:
+        whole_parts = [
+            w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
+            for w in content
+            if w[0].isalpha()
+        ]
+        if len("".join(whole_parts)) >= 2:
+            out.add("".join(whole_parts))
+        split_parts: list[str] = []
+        for w in content:
+            subs = [s for s in re.split(r"[-/]", w) if s and s[0].isalpha()]
+            if len(subs) > 1 and all(s[0].isupper() for s in subs):
+                split_parts.extend(s[0].upper() for s in subs)
+            elif w[0].isalpha():
+                split_parts.append(
+                    w if (len(w) >= 2 and w.isupper() and w.isalpha()) else w[0].upper()
+                )
+        if len("".join(split_parts)) >= 2:
+            out.add("".join(split_parts))
+    if (
+        len(words) == 3
+        and words[1].casefold() in {"of", "for"}
+        and all(w[0].isalpha() for w in words)
+    ):
+        out.add(f"{words[0][0].upper()}{words[1][0].lower()}{words[2][0].upper()}")
+    return out
+
+
+def clause_floor_before(text: str, p_start: int) -> int:
+    """Find the start of the current clause before ``p_start`` without splitting abbreviations/initials."""
+    clause_floor = 0
+    for sep in _SENTENCE_SPLIT_CHAR_RE.finditer(text, 0, p_start):
+        dot_idx = sep.start()
+        if text[dot_idx] == ".":
+            before = text[max(0, dot_idx - 16) : dot_idx]
+            low_before = before.casefold()
+            if low_before.endswith(("et al", "et. al")):
+                continue
+            word_match = re.search(r"([A-Za-z]+)$", before)
+            if word_match is not None:
+                tok = word_match.group(1)
+                if tok.casefold() in _NON_CLAUSE_BREAK_ABBRS:
+                    continue
+                if len(tok) == 1 and tok.isupper():
+                    continue
+        clause_floor = sep.end()
+    return clause_floor
+
+
+def _extract_rendered_author_and_year(
+    rendered: str,
+    plugin: StylePlugin,
+    *,
+    is_legislation: bool,
+) -> tuple[list[str], list[str], list[str]]:
+    """Extract ``(authors, years, title_only)`` from one rendered parenthetical citation."""
+    authors: list[str] = []
+    years: list[str] = []
+    title_only: list[str] = []
+    cleaned = rendered.strip()
+    if not cleaned:
+        return authors, years, title_only
+
+    candidates = _plugin_parse_citations(plugin, cleaned)
+    for cand in candidates:
+        for meta in cand.extra.get("parsed_items", ()):
+            auth = str(meta.get("author_text") or "").strip()
+            yr = str(meta.get("year_raw") or "").strip()
+            if auth and not _BARE_GEN_SUFFIX_RE.fullmatch(auth):
+                authors.append(auth)
+            if yr:
+                years.append(yr)
+
+    inner = cleaned[1:-1].strip() if cleaned.startswith("(") and cleaned.endswith(")") else cleaned
+    if is_legislation and inner:
+        title_only.append(inner)
+
+    if not authors and inner:
+        matches = list(_CAMP_YEAR_CORE_RE.finditer(inner))
+        if matches and matches[-1].end() == len(inner):
+            last_m = matches[-1]
+            head = inner[: last_m.start()].strip(" ,")
+            yr_tok = (last_m.group(1) or last_m.group(2) or "").strip()
+            if head and not _BARE_GEN_SUFFIX_RE.fullmatch(head):
+                authors.append(head)
+            if yr_tok:
+                years.append(yr_tok)
+        elif cleaned.startswith("(") and cleaned.endswith(")"):
+            title_only.append(inner)
+
+    return authors, years, title_only
+
+
+def plan_citation_surfaces(
+    records: Sequence[EvidenceRecord],
+    *,
+    referencing_style: str | None = None,
+) -> dict[str, CitationSurfacePlan]:
+    """Plan disambiguated author, year, and title-only citation surfaces once via ``camp_cite``."""
+    canon_style = normalize_essay_style(referencing_style)
+    plugin = get_essay_style(canon_style)
+    cards = [evidence_record_to_source_card(rec) for rec in records]
+    plan = plugin.plan_document(cards) if cards else None
+    fallback_nd = no_date_year_key()
+
+    out: dict[str, CitationSurfacePlan] = {}
+    for rec in records:
+        is_leg = normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION
+        year_suffix = plan.year_suffixes.get(rec.source_id, "") if plan is not None else ""
+        base_year_raw = rec.year.strip() or fallback_nd
+        base_year_norm = normalize_year_key(base_year_raw) or fallback_nd
+
+        rendered_authors: list[str] = []
+        rendered_years: list[str] = [base_year_raw]
+        title_only: list[str] = []
+
+        if year_suffix and not base_year_norm.endswith(year_suffix):
+            rendered_years.append(f"{base_year_norm}{year_suffix}")
+
+        if plan is not None:
+            cluster = CitationCluster(
+                occurrence_id="first",
+                form="parenthetical",
+                items=(CitationItem(source_id=rec.source_id),),
+                position_index=0,
+            )
+            try:
+                rendered = plugin.render_cluster(cluster, plan).inline_text.strip()
+            except ValueError:
+                rendered = ""
+            if rendered:
+                r_auth, r_yr, r_title = _extract_rendered_author_and_year(
+                    rendered, plugin, is_legislation=is_leg
+                )
+                rendered_authors.extend(r_auth)
+                rendered_years.extend(r_yr)
+                title_only.extend(r_title)
+
+        if is_leg:
+            for legal_surface in (rec.short_title.strip(), rec.title.strip()):
+                if legal_surface:
+                    title_only.append(legal_surface)
+
+        out[rec.source_id] = CitationSurfacePlan(
+            source_id=rec.source_id,
+            rendered_authors=tuple(dict.fromkeys(a for a in rendered_authors if a)),
+            rendered_years=tuple(dict.fromkeys(y for y in rendered_years if y)),
+            title_only_surfaces=tuple(dict.fromkeys(t for t in title_only if t)),
+            year_suffix=year_suffix,
+            is_legislation=is_leg,
+        )
+    return out
