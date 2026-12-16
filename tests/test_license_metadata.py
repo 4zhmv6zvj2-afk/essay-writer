@@ -1,4 +1,4 @@
-"""The project licence is the Apache License, Version 2.0, and nothing else.
+"""The project licence is the GNU Affero General Public License v3.0 (AGPL-3.0-only), and nothing else.
 
 Licence and metadata only: the package version, product code, prompts,
 templates, and student fixtures stay as they are on the tip, and no NOTICE file
@@ -20,10 +20,11 @@ from essay_writer import __version__ as VERSION
 
 REPO = Path(__file__).resolve().parents[1]
 HOLDER = "Copyright 2026 4zhmv6zvj2-afk"
+README_HOLDER = "© 2026 `4zhmv6zvj2-afk`"
 AUTHOR_RECORD = {"name": "Ron", "email": "4zhmv6zvj2-afk@users.noreply.github.com"}
 OLD_HOLDER = "Copyright (c) 2026"
-APACHE_CLASSIFIER = "License :: OSI Approved :: Apache Software License"
-MIT_MARKS = ("MIT License", "license-MIT", "[MIT]")
+AGPL_CLASSIFIER = "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)"
+OLD_LICENSE_MARKS = ("Apache License", "Apache-2.0", "license-Apache", "license-MIT", "[MIT]")
 OKAVANGO = REPO / "tests" / "fixtures" / "okavango-strong-v1.md"
 
 
@@ -43,22 +44,19 @@ def _license_problems(root: Path) -> list[str]:
         license_text = None
     if license_text is not None:
         lines = _lines(license_text)
-        if lines and lines[0].strip() == "MIT License":
-            problems.append("LICENSE still starts with MIT License")
-        header = [line.strip() for line in lines[:3]]
-        if header[:2] != ["Apache License", "Version 2.0, January 2004"]:
-            problems.append("LICENSE does not open with the Apache License 2.0 header")
-        if "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" not in license_text:
-            problems.append("LICENSE is not the body of the Apache License 2.0")
+        if lines and lines[0].strip() in {"MIT License", "Apache License"}:
+            problems.append(f"LICENSE still starts with {lines[0].strip()}")
+        header = [line.strip() for line in lines[:2]]
+        if header != ["GNU AFFERO GENERAL PUBLIC LICENSE", "Version 3, 19 November 2007"]:
+            problems.append("LICENSE does not open with the GNU AGPL v3.0 header")
+        if "TERMS AND CONDITIONS" not in license_text:
+            problems.append("LICENSE is not the body of the GNU AGPL v3.0")
         if "END OF TERMS AND CONDITIONS" not in license_text:
             problems.append("LICENSE stops before the end of the terms")
-        holds = [line for line in lines if line.strip() == HOLDER]
-        if len(holds) != 1:
-            problems.append(f"LICENSE does not carry exactly one line reading {HOLDER}")
         if OLD_HOLDER in license_text:
             problems.append("LICENSE still carries the old copyright form")
-        if "[yyyy]" in license_text or "[name of copyright owner]" in license_text:
-            problems.append("LICENSE still carries the appendix placeholders")
+        if "Everyone is permitted to copy and distribute verbatim copies" not in license_text:
+            problems.append("LICENSE does not carry the verbatim copying notice")
 
     project: dict = {}
     pyproject_path = root / "pyproject.toml"
@@ -69,13 +67,13 @@ def _license_problems(root: Path) -> list[str]:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, KeyError) as exc:
         problems.append(f"pyproject.toml is malformed: {exc.__class__.__name__}")
     if project:
-        if project.get("license") != "Apache-2.0":
-            problems.append(f"pyproject license is {project.get('license')!r}, not Apache-2.0")
+        if project.get("license") != "AGPL-3.0-only":
+            problems.append(f"pyproject license is {project.get('license')!r}, not AGPL-3.0-only")
         if project.get("license-files") != ["LICENSE"]:
             problems.append("pyproject license-files does not name LICENSE")
-        if APACHE_CLASSIFIER in project.get("classifiers", []):
+        if any(c.startswith("License ::") for c in project.get("classifiers", [])):
             problems.append(
-                "pyproject classifiers still carry the licence classifier setuptools 84 rejects"
+                "pyproject classifiers still carry a licence classifier setuptools 84 rejects"
             )
         if project.get("version") != VERSION:
             problems.append(f"pyproject version is {project.get('version')!r}, not {VERSION}")
@@ -96,20 +94,21 @@ def _license_problems(root: Path) -> list[str]:
         )
         if not badge:
             problems.append("README.md has no licence badge")
-        elif "apache" not in badge.casefold() or "2.0" not in badge:
-            problems.append("README licence badge does not name Apache 2.0")
+        elif "agpl" not in badge.casefold() or "3.0" not in badge or "only" not in badge.casefold():
+            problems.append("README licence badge does not name AGPL-3.0-only")
         section = _license_section(readme)
         if section is None:
             problems.append("README.md has no License section")
         elif not (
             "(LICENSE)" in section
-            and "Apache License 2.0" in section
-            and "© 2026 `4zhmv6zvj2-afk`" in section
+            and "GNU Affero General Public License v3.0" in section
+            and "AGPL-3.0-only" in section
+            and README_HOLDER in section
         ):
-            problems.append("README License section is not the Apache link with the holder")
-        for mark in MIT_MARKS:
+            problems.append("README License section is not the AGPL-3.0-only link with the holder")
+        for mark in OLD_LICENSE_MARKS:
             if mark in readme:
-                problems.append(f"README.md still claims MIT ({mark})")
+                problems.append(f"README.md still claims an old license ({mark})")
 
     if not (root / "MANIFEST.in").is_file():
         problems.append("MANIFEST.in is missing")
@@ -153,32 +152,32 @@ def _valid_tree(root: Path) -> Path:
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-license-a1", id="essay-license-a1")])
-def test_license_is_the_apache_license_two(case_id):
-    """essay-license-a1: LICENSE is the Apache License 2.0 with the holder line."""
+def test_license_is_the_agpl_v3(case_id):
+    """essay-license-a1: LICENSE is the verbatim GNU AGPL v3.0 text."""
     assert case_id == "essay-license-a1"
     text = (REPO / "LICENSE").read_text(encoding="utf-8")
     lines = _lines(text)
-    assert not text.startswith("MIT License")
-    assert lines[0].strip() == "Apache License"
-    assert lines[1].strip() == "Version 2.0, January 2004"
-    assert lines[2].strip() == "http://www.apache.org/licenses/"
-    assert "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" in text
+    assert not text.startswith(("MIT License", "Apache License"))
+    assert lines[0].strip() == "GNU AFFERO GENERAL PUBLIC LICENSE"
+    assert lines[1].strip() == "Version 3, 19 November 2007"
+    assert "https://fsf.org/" in lines[3]
+    assert "TERMS AND CONDITIONS" in text
     assert "END OF TERMS AND CONDITIONS" in text
-    assert "APPENDIX: How to apply the Apache License to your work." in text
-    assert [line for line in lines if line.strip() == HOLDER] == [HOLDER]
+    assert "How to Apply These Terms to Your New Programs" in text
     assert OLD_HOLDER not in text
-    assert "MIT" not in text
+    for mark in OLD_LICENSE_MARKS:
+        assert mark not in text
     assert _license_problems(REPO) == []
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-license-a2", id="essay-license-a2")])
-def test_metadata_and_docs_name_the_apache_license(case_id):
-    """essay-license-a2: pyproject and the README name Apache 2.0, not MIT."""
+def test_metadata_and_docs_name_the_agpl_license(case_id):
+    """essay-license-a2: pyproject and README name AGPL-3.0-only, keeping MIT bootstrap note."""
     assert case_id == "essay-license-a2"
     project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["license"] == "Apache-2.0"
+    assert project["license"] == "AGPL-3.0-only"
     assert project["license-files"] == ["LICENSE"]
-    assert APACHE_CLASSIFIER not in project["classifiers"]
+    assert AGPL_CLASSIFIER not in project["classifiers"]
     assert project["version"] == VERSION
     assert project["authors"] == [AUTHOR_RECORD]
     assert project["maintainers"] == [AUTHOR_RECORD]
@@ -186,13 +185,18 @@ def test_metadata_and_docs_name_the_apache_license(case_id):
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     badge = next(line for line in _lines(readme) if "shields.io/badge/license-" in line)
     assert "license-MIT" not in badge
-    assert "apache" in badge.casefold()
-    assert "2.0" in badge
+    assert "apache" not in badge.casefold()
+    assert "agpl" in badge.casefold()
+    assert "3.0" in badge
+    assert "only" in badge.casefold()
     section = _license_section(readme)
     assert section is not None
-    assert "[Apache License 2.0](LICENSE)" in section
-    assert "© 2026 `4zhmv6zvj2-afk`" in section
-    for mark in MIT_MARKS:
+    assert "[GNU Affero General Public License v3.0](LICENSE)" in section
+    assert "AGPL-3.0-only" in section
+    assert README_HOLDER in section
+    assert "python-mcp-bootstrap" in section
+    assert "MIT License" in section
+    for mark in OLD_LICENSE_MARKS:
         assert mark not in readme
         assert mark not in (REPO / "pyproject.toml").read_text(encoding="utf-8")
         assert mark not in (REPO / "LICENSE").read_text(encoding="utf-8")
@@ -258,6 +262,13 @@ def test_a_broken_licence_input_reports_and_writes_nothing(case_id, tmp_path):
     assert any("MIT License" in problem for problem in problems)
     assert _snapshot(mit) == before
 
+    apache = _valid_tree(tmp_path / "apache")
+    (apache / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n", "utf-8")
+    before = _snapshot(apache)
+    problems = _license_problems(apache)
+    assert any("Apache License" in problem for problem in problems)
+    assert _snapshot(apache) == before
+
     if os.geteuid() == 0:
         pytest.skip("an unreadable file cannot be planted as root")
     unreadable = _valid_tree(tmp_path / "unreadable")
@@ -288,7 +299,7 @@ def test_a_broken_licence_input_reports_and_writes_nothing(case_id, tmp_path):
                 text_written = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-            if HOLDER in text_written:
+            if "GNU AFFERO GENERAL PUBLIC LICENSE" in text_written:
                 invented.append(path.name)
         assert invented == ["LICENSE"]
     finally:
