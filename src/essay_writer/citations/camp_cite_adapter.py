@@ -16,6 +16,7 @@ from camp_cite import (
     parse_locator,
     resolve_style_alias,
 )
+from essay_writer.citations.harvard import format_reference as format_harvard_reference
 from essay_writer.citations.writer_markers import MarkerSpan
 from essay_writer.domain.ir import (
     DEFAULT_REFERENCING_STYLE,
@@ -26,12 +27,13 @@ from essay_writer.domain.ir import (
 
 SUPPORTED_ESSAY_STYLE_NAMES: Final[dict[ReferencingStyle, str]] = {
     "harvard_ctr": "Harvard (Cite Them Right, UK)",
+    "harvard_au": "Harvard (Australian / UNSW)",
     "apa7": "APA 7th Edition",
 }
 
 
 def normalize_essay_style(style_id: str | None = None) -> ReferencingStyle:
-    """Resolve a style ID or alias to a canonical Essay Writer style (``harvard_ctr`` or ``apa7``)."""
+    """Resolve a style ID or alias to a canonical Essay Writer style (``harvard_ctr``, ``harvard_au``, or ``apa7``)."""
     if style_id is None or not str(style_id).strip():
         return DEFAULT_REFERENCING_STYLE
     raw = str(style_id).strip()
@@ -51,6 +53,28 @@ def get_essay_style(style_id: str | None = None) -> StylePlugin:
     """Return the registered ``camp_cite.StylePlugin`` for ``style_id``."""
     canon = normalize_essay_style(style_id)
     return get_style(canon)
+
+
+def format_reference_for_style(
+    source: Mapping[str, Any],
+    *,
+    referencing_style: str | None = None,
+) -> tuple[str, tuple[tuple[str, bool], ...]]:
+    """Format one source mapping as ``(text, ((segment, italic), ...))`` under ``referencing_style``."""
+    canon = normalize_essay_style(referencing_style)
+    if canon == "harvard_ctr":
+        styled = format_harvard_reference(source)
+        return styled.text, tuple(styled.runs)
+    raw_id = source.get("source_id") or source.get("id") or source.get("short_id") or "S1"
+    card = source_mapping_to_card(source, source_id=str(raw_id).strip() or "S1")
+    plugin = get_essay_style(canon)
+    plan = plugin.plan_document([card])
+    entries = plugin.render_bibliography(plan)
+    if not entries:
+        return "", ()
+    entry = entries[0]
+    runs = tuple((r.text, bool(r.italic)) for r in entry.runs if r.text)
+    return entry.text, runs
 
 
 def source_mapping_to_card(

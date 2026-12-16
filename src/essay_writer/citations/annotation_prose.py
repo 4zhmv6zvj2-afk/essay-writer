@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.citations.camp_cite_adapter import format_reference_for_style
 from essay_writer.citations.cite_open import (
     lookup_page_covers,
     page_span_printed,
@@ -12,6 +13,7 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import WORD, bare_surname, family_name, span_in_gathered_text
+from essay_writer.citations.writer_markers import is_reference_line
 
 JOURNAL_SHAPE = (
     "Surname, Initial. (Year) 'Article title', Journal Title, "
@@ -114,13 +116,18 @@ def _drop_in_text(text: str, source: dict[str, Any]) -> str:
         flags=re.IGNORECASE,
     )
     text = re.sub(
+        rf"\b{re.escape(surname)}\s*,\s*[A-Z]{{1,4}}\s+{re.escape(year)},",
+        " ",
+        text,
+    )
+    text = re.sub(
         rf"\b{re.escape(surname)}\s*\(\s*{re.escape(year)}\s*\)",
         " ",
         text,
         flags=re.IGNORECASE,
     )
     return re.sub(
-        rf"\(\s*{re.escape(surname)}\s*,\s*{re.escape(year)}\s*\)",
+        rf"\(\s*{re.escape(surname)}(?:\s*,\s*|\s+){re.escape(year)}\s*\)",
         " ",
         text,
         flags=re.IGNORECASE,
@@ -129,6 +136,8 @@ def _drop_in_text(text: str, source: dict[str, Any]) -> str:
 
 def _cite_only(text: str, source: dict[str, Any], line: str) -> bool:
     if line and line in text:
+        return True
+    if is_reference_line(text):
         return True
     if re.search(r"Available at:", text, re.IGNORECASE):
         return True
@@ -149,15 +158,25 @@ def _cite_only(text: str, source: dict[str, Any], line: str) -> bool:
     return False
 
 
-def _annotation_shape(label: str, source: dict[str, Any], prose: str) -> list[dict[str, str]]:
+def _annotation_shape(
+    label: str,
+    source: dict[str, Any],
+    prose: str,
+    *,
+    referencing_style: str | None = None,
+) -> list[dict[str, str]]:
     """Refuse a fragment or a citation line. Do not score vocabulary."""
     text = " ".join(prose.split())
-    line = format_reference(source).text
-    remainder = text.replace(line, " ") if line and line in text else text
+    line, _runs = format_reference_for_style(source, referencing_style=referencing_style)
+    ctr_line = format_reference(source).text
+    remainder = text
+    for candidate_line in (line, ctr_line):
+        if candidate_line and candidate_line in remainder:
+            remainder = remainder.replace(candidate_line, " ")
     remainder = _drop_in_text(remainder, source)
     if _real_sentences(remainder):
         return []
-    if _cite_only(text, source, line):
+    if _cite_only(text, source, line or ctr_line):
         return [
             {
                 "code": "annotation-prose",
@@ -231,6 +250,7 @@ def prose_issues(
     *,
     annotation: bool = False,
     essay_id: str | None = None,
+    referencing_style: str | None = None,
 ) -> list[dict[str, Any]]:
     """Refuse any quotation or citation the gathered file does not hold."""
     issues: list[dict[str, Any]] = []
@@ -273,7 +293,7 @@ def prose_issues(
                 }
             )
     if annotation:
-        issues.extend(_annotation_shape(label, source, prose))
+        issues.extend(_annotation_shape(label, source, prose, referencing_style=referencing_style))
     return issues
 
 
@@ -298,6 +318,7 @@ def annotation_notes(
     texts: dict[str, str],
     *,
     essay_id: str | None = None,
+    referencing_style: str | None = None,
 ) -> tuple[dict[str, str], list[dict[str, str]]]:
     notes: dict[str, str] = {}
     issues: list[dict[str, str]] = []
@@ -324,6 +345,7 @@ def annotation_notes(
                 prose,
                 annotation=True,
                 essay_id=essay_id,
+                referencing_style=referencing_style,
             )
         )
         notes[source["id"]] = prose
@@ -336,6 +358,7 @@ def review_markdowns(
     texts: dict[str, str],
     *,
     essay_id: str | None = None,
+    referencing_style: str | None = None,
 ) -> tuple[dict[str, str] | None, list[dict[str, str]]]:
     """One markdown per paper when reviews are sent. None keeps a gathered-quote note."""
     if reviews is None:
@@ -398,6 +421,7 @@ def review_markdowns(
                 texts.get(source["locator"], ""),
                 prose,
                 essay_id=essay_id,
+                referencing_style=referencing_style,
             )
         )
         found[paper_id] = prose

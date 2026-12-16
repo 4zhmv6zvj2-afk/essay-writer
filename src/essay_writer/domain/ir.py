@@ -18,7 +18,7 @@ from typing import Any, Final, Literal
 SCHEMA_VERSION: Final[int] = 2
 
 Genre = Literal["essay", "report", "reflective_diary"]
-ReferencingStyle = Literal["harvard_ctr", "apa7"]
+ReferencingStyle = Literal["harvard_ctr", "apa7", "harvard_au"]
 VoiceMode = Literal["student_samples", "writing_sheet", "combined", "esl_plain", "standard"]
 RhetoricalMove = Literal[
     "argument",
@@ -42,9 +42,9 @@ GateGroup = Literal["citation", "contract", "preservation", "stylometry", "claim
 TicketStatus = Literal["open", "resolved", "accepted_as_is", "dismissed"]
 
 _VALID_GENRES: Final[frozenset[str]] = frozenset({"essay", "report", "reflective_diary"})
-_VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
+_VALID_REFERENCING_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7", "harvard_au"})
 DEFAULT_REFERENCING_STYLE: Final[ReferencingStyle] = "harvard_ctr"
-_STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),.]+")
+_STYLE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-(),./]+")
 _REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
     "harvard": "harvard_ctr",
     "harvard_ctr": "harvard_ctr",
@@ -53,6 +53,15 @@ _REFERENCING_STYLE_ALIASES: Final[dict[str, ReferencingStyle]] = {
     "harvard_cite_them_right": "harvard_ctr",
     "harvard_cite_them_right_uk": "harvard_ctr",
     "uk_harvard": "harvard_ctr",
+    "harvard_au": "harvard_au",
+    "australian_harvard": "harvard_au",
+    "au_harvard": "harvard_au",
+    "harvard_australian": "harvard_au",
+    "harvard_australian_unsw": "harvard_au",
+    "unsw_harvard": "harvard_au",
+    "harvard_unsw": "harvard_au",
+    "agps_harvard": "harvard_au",
+    "harvard_agps": "harvard_au",
     "apa": "apa7",
     "apa7": "apa7",
     "apa_7": "apa7",
@@ -107,7 +116,7 @@ def is_valid_source_id(value: str) -> bool:
 
 
 def normalize_referencing_style(value: object) -> ReferencingStyle:
-    """Validate and normalize a referencing style ID or alias to ``harvard_ctr`` or ``apa7``."""
+    """Validate and normalize a referencing style ID or alias to ``harvard_ctr``, ``harvard_au``, or ``apa7``."""
     text = _require_str(value, "referencing_style")
     key = _STYLE_SEP_RE.sub("_", text.strip().casefold()).strip("_")
     resolved = _REFERENCING_STYLE_ALIASES.get(key)

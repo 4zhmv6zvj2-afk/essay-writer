@@ -65,6 +65,7 @@ from essay_writer.citations.textutil import (
     unmarked_labels,
     word_band_from_brief_text,
 )
+from essay_writer.citations.writer_markers import is_reference_line
 from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.workspace.confirm import refuse
@@ -271,13 +272,125 @@ _FAQ_QUESTION = re.compile(
     r")"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+_IGNORED_REF_SECTION_HEADING = re.compile(
+    r"(?i)^[ \t]*(?:#{1,6}[ \t]++|[-*+•][ \t]++)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?[ \t]++)?"
+    r"(?:references|reference\s++list|list\s++of\s++references|bibliography|works\s++cited|"
+    r"(?:recommended|further|essential|core|suggested|indicative|key|additional)\s++readings?|"
+    r"reading\s++list)(?:\*\*|__)?[ \t]*+:?[ \t]*+$"
+)
+_RESUME_BRIEF_SECTION_HEADING = re.compile(
+    r"(?i)^[ \t]*(?:"
+    r"#{1,6}[ \t]++\S"
+    r"|\*\*[A-Z][^*\n]{1,80}\*\*[ \t]*+:?[ \t]*+$"
+    r"|__[A-Z][^_\n]{1,80}__[ \t]*+:?[ \t]*+$"
+    r"|(?:\d+(?:\.\d+)*[.)][ \t]++)?(?:marking\s++(?:criteria|rubric|scheme|guide)|"
+    r"assessment\s++(?:criteria|brief|task|details?|requirements?)|"
+    r"referencing(?:\s++(?:style|requirements?|guidelines?|guide))?|"
+    r"submission(?:\s++(?:details?|requirements?|guidelines?))?|"
+    r"word\s++(?:count|limit)|grading\s++(?:criteria|rubric)|rubric|appendix|"
+    r"general\s++instructions?|formatting(?:\s++requirements?)?)[ \t]*+:?[ \t]*+$"
+    r")"
+)
 _HARVARD_NON_REF = re.compile(
-    r"(?i)\bharvard\s+(?:business|law|medical|kennedy|college|case\s+stud(?:y|ies)|university\s+press)\b"
+    r"(?i)\bharvard\s++(?:business|law|medical|kennedy|divinity|graduate|college|"
+    r"university(?:\s++press)?|press|case\s++stud(?:y|ies))\b"
 )
-_HARVARD_NEGATED = re.compile(
-    r"(?i)\b(?:not|no|rather\s+than|instead\s+of|avoid|do\s+not\s+use|don['’]t\s+use)\s+(?:the\s+)?harvard\b"
+_HARVARD_PHRASE = re.compile(
+    r"(?i)\b(?:"
+    r"(?P<explicit_ctr>"
+    r"(?:plymouth\s++)?cite\s++them\s++right(?:\s++harvard\b|\s*+\(\s*+harvard\s*+\)|\b)"
+    r"|harvard\s*+\(\s*+cite\s++them\s++right(?:\s*+,\s*+uk)?\s*+\)"
+    r"|harvard\s++cite\s++them\s++right\b"
+    r"|(?:ctr|uk|british)\s++harvard\b"
+    r"|harvard\s++(?:ctr|uk)\b"
+    r"|harvard\s*+\(\s*+(?:ctr|uk)\s*+\)"
+    r")"
+    r"|(?P<explicit_au>"
+    r"(?:australian|au|agps|unsw|uts)\s++harvard\b"
+    r"|harvard\s*+\(\s*+(?:australian(?:\s*+/\s*+unsw)?|au|agps|unsw)\s*+\)"
+    r"|harvard\s++(?:australian|agps|unsw)\b"
+    r"|agps\s++(?:6th(?:\s++ed(?:ition)?\b\.?)?|style\s++manual\b)"
+    r"|australian\s++government\s++style\s++manual\b"
+    r")"
+    r"|(?P<bare>harvard\b)"
+    r")"
 )
-_HARVARD_WORD = re.compile(r"(?i)\bharvard\b")
+_AU_UNI_NAME_CUE = re.compile(
+    r"(?i)\b(?:"
+    r"university\s++of\s++new\s++south\s++wales"
+    r"|unsw(?:\s++sydney)?"
+    r"|university\s++of\s++sydney"
+    r"|rmit\s++university"
+    r"|swinburne\s++university(?:\s++of\s++technology)?"
+    r"|university\s++of\s++south\s++australia"
+    r"|university\s++of\s++adelaide"
+    r"|university\s++of\s++western\s++australia"
+    r"|flinders\s++university"
+    r"|monash\s++university"
+    r"|australian\s++national\s++university"
+    r")\b(?!\s++(?:press|publishing|epress|books)\b)"
+)
+_AU_EDU_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}edu\.au\b")
+_EXCLUDED_AU_EDU_DOMAINS = (
+    "deakin.edu.au",
+    "unimelb.edu.au",
+    "melbourne.edu.au",
+    "curtin.edu.au",
+    "uts.edu.au",
+)
+_UK_HK_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}(?:ac\.uk|edu\.hk)\b")
+_UK_HK_UNI_CUE = re.compile(
+    r"(?i)\b(?:"
+    r"hku|cuhk|hkust|polyu|cityu|hkbu|eduhk"
+    r"|university\s++of\s++hong\s++kong"
+    r"|chinese\s++university\s++of\s++hong\s++kong"
+    r"|hong\s++kong\s++university\s++of\s++science\s++and\s++technology"
+    r"|hong\s++kong\s++polytechnic\s++university"
+    r"|city\s++university\s++of\s++hong\s++kong"
+    r"|hong\s++kong\s++baptist\s++university"
+    r"|lingnan\s++university"
+    r"|ucl|lse|kcl|soas"
+    r"|imperial\s++college(?:\s++london)?"
+    r"|king['’]s\s++college\s++london"
+    r"|london\s++school\s++of\s++economics"
+    r"|university\s++college\s++london"
+    r"|university\s++of\s++(?:manchester|oxford|cambridge|edinburgh|bristol|warwick|"
+    r"birmingham|leeds|sheffield|nottingham|liverpool|glasgow|southampton|exeter|"
+    r"york|durham|bath|leicester|sussex|surrey|reading|plymouth|cardiff|st\s++andrews|"
+    r"aberdeen|strathclyde|east\s++anglia|kent|essex|lancaster|loughborough)"
+    r"|(?:manchester|oxford|cambridge|edinburgh|bristol|warwick|birmingham|leeds|"
+    r"sheffield|nottingham|liverpool|glasgow|cardiff|plymouth|newcastle|durham|bath|"
+    r"exeter|york|coventry|kingston|middlesex|westminster|greenwich|salford|"
+    r"de\s++montfort|bournemouth|portsmouth|swansea|ulster)\s++university"
+    r"|university\s++of\s++the\s++west\s++of\s++england"
+    r"|open\s++university"
+    r")\b(?!\s++(?:press|publishing|books)\b)"
+)
+_PROSE_TOPIC_GUARD = re.compile(
+    r"(?i)(?:^[ \t]*(?:question|prompt|topic|case\s++study|scenario|background|task)\s*+:|"
+    r"\b(?:published\s++by|study\s++at|studies\s++at|"
+    r"research(?:ers)?\s++(?:at|by|from|conducted\s++at)|conducted\s++at|case\s++study|"
+    r"critically\s++(?:evaluate|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|examine|assess|discuss|review)|"
+    r"evaluate\s++research|examined|investigated|found\s++that|reported\s++by|according\s++to|"
+    r"compare|discuss|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|evaluate|examine|explain|"
+    r"describe|explore|investigate|assess|outline|using\s++data\s++from|data\s++from|"
+    r"in\s++your\s++(?:answer|essay|report|response|discussion|analysis)|"
+    r"to\s++answer\s++the\s++question|role\s++of)\b)"
+)
+_AU_REF_RUBRIC_CONTEXT = re.compile(
+    r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
+    r"harvard|rubric|marking\s++(?:criteria|guide|rubric|scheme)|style\s++guide|"
+    r"library(?:\s++guide)?|libguides?)\b"
+)
+_INSTITUTION_META_LABEL = re.compile(
+    r"(?i)^[ \t]*(?:institution|university|faculty|school|department|college|"
+    r"course|unit|module|subject|campus|programme|program|guide|library|website|url)\s*+:"
+)
+_COVER_HEADER_CUE = re.compile(
+    r"(?i)\b(?:faculty|school\s++of|department\s++of|assessment\s++(?:brief|rubric|criteria|task)|"
+    r"assignment\s++brief|module\s++brief|course\s++(?:guide|assessment|outline|brief)|"
+    r"unit\s++(?:guide|outline)|subject\s++(?:guide|outline)|marking\s++criteria|handbook|syllabus)\b"
+)
 _REF_LINE_LABEL = re.compile(
     r"(?i)^\s*(?:referencing|reference|citation|citations|bibliography|style\s+guide)"
     r"(?:\s+(?:style|system|format|guide))?\s*:"
@@ -1725,11 +1838,74 @@ def _canonical_style_label(raw: str) -> str:
     return canon
 
 
+def filter_non_reference_brief_lines(text: str) -> list[str]:
+    """Strip reference/reading-list sections and individual reference lines before style scan."""
+    kept: list[str] = []
+    in_ignored_section = False
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if _IGNORED_REF_SECTION_HEADING.match(stripped) is not None:
+            in_ignored_section = True
+            continue
+        if in_ignored_section:
+            if (
+                _REF_LINE_LABEL.match(stripped) is not None
+                or _RESUME_BRIEF_SECTION_HEADING.match(stripped) is not None
+            ) and not is_reference_line(stripped):
+                in_ignored_section = False
+                kept.append(raw_line)
+            continue
+        if is_reference_line(stripped):
+            continue
+        kept.append(raw_line)
+    return kept
+
+
+def _has_au_edu_domain(text: str) -> bool:
+    if "edu.au" not in text.casefold():
+        return False
+    for match in _AU_EDU_DOMAIN_CUE.finditer(text):
+        host = match.group(0).casefold()
+        if not any(host == excl or host.endswith("." + excl) for excl in _EXCLUDED_AU_EDU_DOMAINS):
+            return True
+    return False
+
+
+def _has_uk_hk_domain(text: str) -> bool:
+    low = text.casefold()
+    if "ac.uk" not in low and "edu.hk" not in low:
+        return False
+    return _UK_HK_DOMAIN_CUE.search(text) is not None
+
+
+def _sentence_has_au_uni_cue(
+    sentence: str,
+    *,
+    is_ref_label: bool,
+    is_inst_meta_label: bool,
+    is_cover_header_line: bool,
+) -> bool:
+    has_domain = _has_au_edu_domain(sentence)
+    has_name = _AU_UNI_NAME_CUE.search(sentence) is not None
+    if not has_domain and not has_name:
+        return False
+    if is_ref_label or is_inst_meta_label or _AU_REF_RUBRIC_CONTEXT.search(sentence) is not None:
+        return True
+    return is_cover_header_line
+
+
+def _sentence_has_uk_hk_uni_cue(sentence: str) -> bool:
+    return _has_uk_hk_domain(sentence) or _UK_HK_UNI_CUE.search(sentence) is not None
+
+
 def detect_referencing_styles(text: str) -> dict[str, Any]:
     """Return structured referencing-style detection for a brief or mark scheme.
 
-    Preserves HBR/school, negation, city-name, and IEEE-standard guards while
-    detecting both supported styles (``harvard_ctr`` and ``apa7``), mixed-style
+    Preserves HBR/school/university, reading-list, unified negation, city-name,
+    dual-region UK/HK+AU, and IEEE-standard guards while detecting all three
+    supported styles (``harvard_ctr``, ``harvard_au``, and ``apa7``), mixed-style
     choices, APA edition mismatches (e.g. ``APA 6th``), and unsupported styles.
     """
     default_result: dict[str, Any] = {
@@ -1782,23 +1958,65 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
             unsupported.append(label)
             _add_detected(label)
 
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        is_ref_label = _REF_LINE_LABEL.match(line) is not None
+    ordered_events: list[tuple[str, str]] = []
+    has_explicit_ctr = False
+    has_explicit_au = False
+    has_bare_harvard = False
+    has_au_uni_cue = False
+    has_uk_hk_uni_cue = False
+
+    for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
+        stripped_line = line.strip()
+        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
+        line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
+        is_inst_meta_label = (
+            not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
+        )
+        line_words = stripped_line.split()
+        is_cover_header_line = (
+            not line_has_prose_guard
+            and len(stripped_line) <= 95
+            and (
+                _COVER_HEADER_CUE.search(stripped_line) is not None
+                or (
+                    line_idx < 10
+                    and len(line_words) <= 7
+                    and not stripped_line.endswith((".", "?", "!"))
+                )
+            )
+        )
         for sentence in _SENTENCE_BREAK.split(line):
             if not sentence.strip():
                 continue
+            if not line_has_prose_guard:
+                if not has_au_uni_cue and _sentence_has_au_uni_cue(
+                    sentence,
+                    is_ref_label=is_ref_label,
+                    is_inst_meta_label=is_inst_meta_label,
+                    is_cover_header_line=is_cover_header_line,
+                ):
+                    has_au_uni_cue = True
+                if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(sentence):
+                    has_uk_hk_uni_cue = True
+
             events: list[tuple[int, str, str]] = []
-            cleaned_harvard = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", sentence))
-            for h_match in _HARVARD_WORD.finditer(cleaned_harvard):
+            cleaned_harvard = _HARVARD_NON_REF.sub(" ", sentence)
+            for h_match in _HARVARD_PHRASE.finditer(cleaned_harvard):
                 start, end = h_match.start(), h_match.end()
                 prefix = cleaned_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
                 if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(
                     cleaned_harvard, end
                 ):
                     continue
-                events.append((start, "harvard", "harvard_ctr"))
+                if h_match.group("explicit_ctr") is not None:
+                    has_explicit_ctr = True
+                    events.append((start, "harvard", "explicit_ctr"))
+                elif h_match.group("explicit_au") is not None:
+                    has_explicit_au = True
+                    events.append((start, "harvard", "explicit_au"))
+                else:
+                    has_bare_harvard = True
+                    events.append((start, "harvard", "bare"))
 
             for match in _UNAMBIGUOUS_STYLE.finditer(sentence):
                 start, end = match.start(), match.end()
@@ -1833,10 +2051,25 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
 
             events.sort(key=lambda item: item[0])
             for _pos, kind, payload in events:
-                if kind == "harvard":
-                    _add_supported("harvard_ctr")
-                else:
-                    _record_non_harvard(payload)
+                ordered_events.append((kind, payload))
+
+    if has_explicit_ctr:
+        resolved_harvard: str | None = "harvard_ctr"
+    elif has_explicit_au:
+        resolved_harvard = "harvard_au"
+    elif has_bare_harvard:
+        resolved_harvard = (
+            "harvard_au" if (has_au_uni_cue and not has_uk_hk_uni_cue) else "harvard_ctr"
+        )
+    else:
+        resolved_harvard = None
+
+    for kind, payload in ordered_events:
+        if kind == "harvard":
+            if resolved_harvard is not None:
+                _add_supported(resolved_harvard)
+        else:
+            _record_non_harvard(payload)
 
     choice_required = len(supported) >= 2
     recommended = supported[0] if supported else "harvard_ctr"
@@ -1858,7 +2091,8 @@ def _referencing_style_notice_from_detection(detection: dict[str, Any]) -> str |
     edition_mismatch = detection.get("edition_mismatch")
     unsupported = detection.get("unsupported_styles") or []
     supported = detection.get("supported_styles") or []
-    harvard_name = style_display_name("harvard_ctr")
+    harvard_ctr_name = style_display_name("harvard_ctr")
+    harvard_au_name = style_display_name("harvard_au")
     apa7_name = style_display_name("apa7")
 
     if edition_mismatch and not unsupported:
@@ -1872,16 +2106,16 @@ def _referencing_style_notice_from_detection(detection: dict[str, Any]) -> str |
         return (
             f"This brief asks for {styles_label} referencing. "
             f"Essay Writer formats in-text citations and the reference list in "
-            f"{harvard_name} or {apa7_name}; "
-            "check whether either is acceptable or plan to convert the references after export."
+            f"{harvard_ctr_name}, {harvard_au_name}, or {apa7_name}; "
+            "check whether one of them is acceptable or plan to convert the references after export."
         )
     if edition_mismatch and unsupported:
         styles_label = " / ".join([edition_mismatch, *unsupported])
         return (
             f"This brief asks for {styles_label} referencing. "
             f"Essay Writer formats in-text citations and the reference list in "
-            f"{harvard_name} or {apa7_name}; "
-            "check whether either is acceptable or plan to convert the references after export."
+            f"{harvard_ctr_name}, {harvard_au_name}, or {apa7_name}; "
+            "check whether one of them is acceptable or plan to convert the references after export."
         )
     return None
 

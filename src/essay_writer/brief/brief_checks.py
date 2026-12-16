@@ -11,6 +11,7 @@ from typing import Any
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
+    filter_non_reference_brief_lines,
     mark_scheme_text,
     referencing_style_notice,
     study_defaults_allowed,
@@ -209,6 +210,10 @@ _INDIVIDUAL_WORK = re.compile(
     r"|\b(?:assessed|marked|submitted|completed|written)\s+individually\b"
     r")"
 )
+_HARVARD_NON_REF_LINE = re.compile(
+    r"(?i)\bharvard\s++(?:business|law|medical|kennedy|divinity|graduate|college|"
+    r"university(?:\s++press)?|press|case\s++stud(?:y|ies))\b"
+)
 _HARVARD_APA_SLASH = re.compile(r"(?i)\b(?:harvard\s*/\s*apa|apa\s*/\s*harvard)\b")
 _HARVARD_APA = re.compile(r"(?i)harvard\s*/\s*apa|\bharvard\b.*\bapa\b|\bapa\b.*\bharvard\b")
 _NEG_APA = re.compile(
@@ -220,9 +225,11 @@ _NEG_APA = re.compile(
 )
 _NEG_HARVARD = re.compile(
     r"(?i)(?:"
-    r"\b(?:not|no|never|avoid|without|rather\s+than|instead\s+of|do\s+not\s+use|don['’]t\s+use)\s+"
-    r"(?:use\s+)?harvard\b"
-    r"|\bharvard\s+(?:is\s+not|must\s+not|should\s+not|not\s+(?:accepted|allowed|permitted|used))\b"
+    r"\b(?:not|no|never|avoid|without|rather\s++than|instead\s++of|do\s++not\s++use|don['’]t\s++use)\s++"
+    r"(?:use\s++)?(?:the\s++)?(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)\s++)?harvard\b"
+    r"|\b(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)\s++)?harvard"
+    r"(?:\s++(?:referencing|style|citations?))?\s++"
+    r"(?:is\s++not|must\s++not|should\s++not|not\s++(?:accepted|acceptable|allowed|permitted|used))\b"
     r")"
 )
 _TOTAL_100 = re.compile(
@@ -474,9 +481,11 @@ def section_budget_issues(
 
 def _has_harvard_apa_clash(text: str) -> bool:
     """True when the brief positively asks for both Harvard and APA without excluding one."""
-    if _HARVARD_APA_SLASH.search(text):
+    filtered = "\n".join(filter_non_reference_brief_lines(text))
+    cleaned_text = _HARVARD_NON_REF_LINE.sub(" ", filtered)
+    if _HARVARD_APA_SLASH.search(cleaned_text):
         return True
-    for line in text.splitlines():
+    for line in cleaned_text.splitlines():
         if _HARVARD_APA.search(line) is None:
             continue
         neg_apa = _NEG_APA.search(line) is not None
