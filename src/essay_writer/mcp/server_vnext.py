@@ -22,28 +22,21 @@ from mcp.server.lowlevel import Server
 
 from essay_writer import __version__
 from essay_writer.engine.compiler import compile_deliverables
-from essay_writer.engine.fsm import compute_phase, resume_status
+from essay_writer.engine.fsm import resume_status
 from essay_writer.engine.research_ops import ResearchProviders
-from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.install.setup import essay_setup
 from essay_writer.install.update import apply_update, check_update
 from essay_writer.mcp.common import (
-    execute_roll_forward_payload,
-    format_roll_forward_summary,
     format_student_error,
     make_result,
     optional_str,
-    roll_forward_stage_refusal,
     sanitize_student_text,
     store_for,
 )
 from essay_writer.mcp.confirm_mw import (
     ROLL_FORWARD_STAGED_ACTIONS,
     attempt_form_elicitation,
-    delete_roll_forward_action,
     load_roll_forward_action,
-    resolve_pending_action,
-    resolve_roll_forward_action,
 )
 from essay_writer.mcp.schemas import (
     REVIEWER_TOOL_NAMES,
@@ -56,13 +49,13 @@ from essay_writer.mcp.schemas import (
 )
 from essay_writer.mcp.tool_camp_cite import handle_camp_cite
 from essay_writer.mcp.tool_compile import handle_compile
-from essay_writer.mcp.tool_draft import execute_confirmed_payload as _execute_confirmed_payload
 from essay_writer.mcp.tool_draft import handle_draft
 from essay_writer.mcp.tool_intake import handle_intake
 from essay_writer.mcp.tool_project import handle_project
 from essay_writer.mcp.tool_research import handle_research
 from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
+from essay_writer.mcp.transactions import resolve_staged_tx
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import (
@@ -70,7 +63,6 @@ from essay_writer.research.resolvers import (
     openalex_snowball,
 )
 from essay_writer.research.search import essay_dig
-from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     vnext_project_delete as essay_project_delete,
@@ -232,7 +224,8 @@ async def _maybe_resolve_with_elicitation(
         str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
     )
 
-    rf_pending = None
+    is_roll_forward = False
+    pending = None
     if staged_action in ROLL_FORWARD_STAGED_ACTIONS:
         try:
             rf_pending = load_roll_forward_action(tx_id)
@@ -247,113 +240,15 @@ async def _maybe_resolve_with_elicitation(
                 next_step=next_step,
                 essay_id=essay_id,
             )
-    if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
-        outcome = await attempt_form_elicitation(
-            rf_pending,
-            session=session,
-            client_capabilities=client_capabilities,
-            related_request_id=related_request_id,
-        )
-        if outcome.decision is None:
-            updated_data = dict(data)
-            raw_conf = updated_data.get("confirmation")
-            if isinstance(raw_conf, Mapping):
-                conf = dict(raw_conf)
-                conf["mode"] = "chat_fallback"
-                if outcome.fallback_reason:
-                    conf["fallback_reason"] = outcome.fallback_reason
-                updated_data["confirmation"] = conf
-            return make_result(
-                tool=tool_name,
-                action=action_name,
-                ok=True,
-                summary=str(structured.get("summary") or f"Preview ready: {rf_pending.summary}."),
-                essay_id=essay_id,
-                phase=structured.get("phase") if isinstance(structured.get("phase"), str) else None,
-                data=updated_data,
-            )
+        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
+            pending = rf_pending
+            is_roll_forward = True
 
-        override_stage: int | None = None
-        if outcome.decision == "confirm" and outcome.other_stage:
-            try:
-                override_stage = parse_roll_forward_stage(outcome.other_stage)
-            except RollForwardStageError as exc:
-                delete_roll_forward_action(tx_id)
-                return roll_forward_stage_refusal(tool_name, action_name, essay_id, exc)
-
-        ro_parent = SequenceStore.open_readonly(essay_id)
-        parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
-        current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
-
-        try:
-            rf_resolution = resolve_roll_forward_action(
-                tx_id,
-                expected_parent_id=essay_id,
-                current_ir_sha256=current_ir,
-                decision=outcome.decision,
-                on_confirm=lambda payload: execute_roll_forward_payload(
-                    payload,
-                    override_stage=override_stage,
-                ),
-            )
-        except RollForwardStageError as exc:
-            delete_roll_forward_action(tx_id)
-            return roll_forward_stage_refusal(tool_name, action_name, essay_id, exc)
-        except Exception as exc:
-            delete_roll_forward_action(tx_id)
-            code, message, next_step = format_student_error(exc)
-            return make_result(
-                tool=tool_name,
-                action=action_name,
-                ok=False,
-                error_code=code,
-                summary=message,
-                next_step=next_step,
-                essay_id=essay_id,
-            )
-
-        ok = rf_resolution.status in {"confirmed", "discarded"}
-        res_data_rf: dict[str, Any] = {
-            "staged": False,
-            "elicitation_resolved": True,
-            "decision": outcome.decision,
-            "resolution": rf_resolution.to_dict(),
-        }
-        if outcome.other_stage:
-            res_data_rf["other_stage"] = outcome.other_stage
-        res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
-        rolled = res_payload.get("roll_forward")
-        reopened = bool(res_payload.get("reopened_module", False))
-        if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
-            res_data_rf["roll_forward"] = dict(rolled)
-            res_data_rf["result"] = dict(rolled)
-            res_data_rf["reopened_module"] = reopened
-            return make_result(
-                tool=tool_name,
-                action=action_name,
-                ok=True,
-                summary=format_roll_forward_summary(rolled, reopened_module=reopened),
-                essay_id=str(rolled["essay_id"]),
-                phase=str(rolled["phase"]),
-                data=res_data_rf,
-            )
-
-        res_data_rf["cancelled"] = rf_resolution.status == "discarded"
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=ok,
-            error_code=None if ok else f"tx-{rf_resolution.status}",
-            summary=rf_resolution.message,
-            essay_id=essay_id,
-            phase=compute_phase(ro_parent).value if ro_parent.exists() else None,
-            data=res_data_rf,
-        )
-
-    store = store_for(essay_id, args)
-    pending = store.load_pending_tx(tx_id)
     if pending is None:
-        return result
+        store = store_for(essay_id, args)
+        pending = store.load_pending_tx(tx_id)
+        if pending is None:
+            return result
 
     outcome = await attempt_form_elicitation(
         pending,
@@ -363,7 +258,6 @@ async def _maybe_resolve_with_elicitation(
     )
 
     if outcome.decision is None:
-        # Clean durable fallback: keep pending_tx in sequence.db and advertise chat_fallback.
         updated_data = dict(data)
         raw_conf = updated_data.get("confirmation")
         if isinstance(raw_conf, Mapping):
@@ -382,94 +276,19 @@ async def _maybe_resolve_with_elicitation(
             data=updated_data,
         )
 
-    def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
-        effective_payload: Mapping[str, Any] = payload
-        if (
-            pending.action == "writing_sheet_skip"
-            and outcome.note
-            and not str(payload.get("reason") or "").strip()
-        ):
-            effective_payload = {**payload, "reason": outcome.note}
-        return _execute_confirmed_payload(
-            store,
-            effective_payload,
-            tx_id=tx_id,
-            essay_project_delete_fn=essay_project_delete,
-        )
-
-    try:
-        resolution = resolve_pending_action(
-            store,
-            tx_id,
-            decision=outcome.decision,
-            on_confirm=_on_confirm,
-        )
-    except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool_name,
-            action=action_name,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
-
-    ok = resolution.status in {"confirmed", "discarded"}
-    res_data: dict[str, Any] = {
-        "staged": False,
-        "elicitation_resolved": True,
-        "decision": outcome.decision,
-        "resolution": resolution.to_dict(),
-    }
-    if outcome.note:
-        res_data["student_note"] = outcome.note
-    for passthrough_key in (
-        "source_disagreements",
-        "plan_evidence_warnings",
-        "two_line_check",
-        "claim_support_notes",
-        "examiner_briefing",
-    ):
-        if passthrough_key in data:
-            res_data[passthrough_key] = data[passthrough_key]
-    if isinstance(resolution.result, Mapping):
-        for k in (
-            "plan_approved",
-            "plan_approved_sha256",
-            "recommended_sheet_points",
-            "writing_sheet_status",
-            "ready",
-            "student_approved",
-            "draft_approved_for_compile",
-            "ir_sha256",
-        ):
-            if k in resolution.result:
-                res_data[k] = resolution.result[k]
-    elif outcome.decision == "discard":
-        if pending.action == "approve_plan":
-            res_data["plan_approved"] = store.is_plan_approved()
-        elif pending.action == "writing_sheet_skip":
-            res_data["writing_sheet_status"] = store.get_writing_sheet_status()
-        elif pending.action == "approve_draft":
-            latest = store.load_latest_manuscript()
-            approved = latest is not None and store.is_draft_approved_for_compile(latest.ir_sha256)
-            res_data["student_approved"] = approved
-            res_data["draft_approved_for_compile"] = approved
-            res_data["ready"] = False
-
-    return make_result(
+    return resolve_staged_tx(
         tool=tool_name,
         action=action_name,
-        ok=ok,
-        error_code=None if ok else f"tx-{resolution.status}",
-        summary=resolution.message,
         essay_id=essay_id,
-        phase=(
-            compute_phase(store).value if store.db_path.parent.exists() and store.exists() else None
-        ),
-        data=res_data,
+        tx_id=tx_id,
+        decision=outcome.decision,
+        args=args,
+        tx_kind="roll_forward" if is_roll_forward else "pending_tx",
+        note=outcome.note,
+        override_stage=outcome.other_stage or None,
+        elicitation_resolved=True,
+        staged_data=data,
+        essay_project_delete_fn=essay_project_delete,
     )
 
 
