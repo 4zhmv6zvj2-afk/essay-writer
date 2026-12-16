@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import re
 from pathlib import Path
@@ -46,12 +47,20 @@ CUES = (
 )
 
 
-def _refuse_calls():
-    found = []
-    for path in SRC.rglob("*.py"):
+@functools.lru_cache(maxsize=1)
+def _src_trees() -> tuple[tuple[Path, ast.Module], ...]:
+    trees: list[tuple[Path, ast.Module]] = []
+    for path in sorted(SRC.rglob("*.py")):
         if "_vendor" in path.parts:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        trees.append((path, ast.parse(path.read_text(encoding="utf-8"))))
+    return tuple(trees)
+
+
+@functools.lru_cache(maxsize=1)
+def _refuse_calls() -> tuple[tuple[Path, ast.Call], ...]:
+    found = []
+    for path, tree in _src_trees():
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -63,7 +72,7 @@ def _refuse_calls():
             if not isinstance(code, ast.Constant) or not isinstance(code.value, str):
                 continue
             found.append((path, node))
-    return found
+    return tuple(found)
 
 
 def test_every_refusal_code_is_in_the_table() -> None:
@@ -87,12 +96,10 @@ def _call_name(func: ast.AST) -> str:
     return getattr(func, "attr", "")
 
 
-def _recorded_calls() -> list[tuple[str, str, str]]:
+@functools.lru_cache(maxsize=1)
+def _recorded_calls() -> tuple[tuple[str, str, str], ...]:
     found = []
-    for path in SRC.rglob("*.py"):
-        if "_vendor" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path, tree in _src_trees():
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call) or not node.args:
                 continue
@@ -102,7 +109,7 @@ def _recorded_calls() -> list[tuple[str, str, str]]:
             code = node.args[0]
             if isinstance(code, ast.Constant) and isinstance(code.value, str):
                 found.append((code.value, path.name, name))
-    return found
+    return tuple(found)
 
 
 def _table_rows() -> list[tuple[str, str, str, str, str]]:
@@ -157,19 +164,17 @@ def test_the_table_codes_are_the_calls_and_the_where_column_is_a_file() -> None:
     assert drifted == []
 
 
-def _all_refuse_calls() -> list[tuple[Path, ast.Call]]:
+@functools.lru_cache(maxsize=1)
+def _all_refuse_calls() -> tuple[tuple[Path, ast.Call], ...]:
     found: list[tuple[Path, ast.Call]] = []
-    for path in sorted(SRC.rglob("*.py")):
-        if "_vendor" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path, tree in _src_trees():
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             if _call_name(node.func) != "refuse":
                 continue
             found.append((path, node))
-    return found
+    return tuple(found)
 
 
 @pytest.mark.contract
@@ -348,11 +353,10 @@ def test_literal_refusal_reason_and_next_survive_hide_curtain() -> None:
 def test_no_raw_docx_paragraph_style_name_outside_docx_primitives() -> None:
     """Ban raw .style.name and getattr(x.style, 'name', ...) outside docx_primitives.py."""
     offenders: list[str] = []
-    for path in sorted(SRC.rglob("*.py")):
-        if "_vendor" in path.parts or path.name == "docx_primitives.py":
+    for path, tree in _src_trees():
+        if path.name == "docx_primitives.py":
             continue
         rel = path.relative_to(ROOT).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Attribute)

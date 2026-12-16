@@ -1,9 +1,12 @@
 """Ruff and mypy dev gate."""
 
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -31,6 +34,13 @@ def test_ruff_and_mypy_in_dev_extra_and_pyproject_configs():
     assert 'packages = ["essay_writer", "camp_cite"]' in text
 
 
+_SKIP_SUBPROCESS_LINT = pytest.mark.skipif(
+    os.environ.get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1",
+    reason="ruff and mypy already ran as dedicated gate steps",
+)
+
+
+@_SKIP_SUBPROCESS_LINT
 def test_ruff_check_exits_zero():
     """AC2. ruff check src tests passes on tip."""
     result = subprocess.run(
@@ -43,6 +53,7 @@ def test_ruff_check_exits_zero():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@_SKIP_SUBPROCESS_LINT
 def test_ac3_mypy_src_exits_zero():
     """AC3. mypy src passes on tip."""
     result = subprocess.run(

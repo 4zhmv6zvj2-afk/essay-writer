@@ -301,13 +301,109 @@ def test_run_gates_uses_xdist_only_when_installed(
     monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
     assert run_gates.main(["--allow-dirty"]) == 0
     pytest_cmd = next(args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"])
-    assert pytest_cmd[3:] == ["-q", "-n", "auto"]
+    assert pytest_cmd[3:] == ["-q", "-n", "auto", "--dist=worksteal"]
 
     _recorded(git_box).clear()
     monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: None)
     assert run_gates.main(["--allow-dirty"]) == 0
     pytest_cmd_serial = next(args for args in _recorded(git_box) if args[1:3] == ["-m", "pytest"])
     assert pytest_cmd_serial[3:] == ["-q"]
+
+
+def test_run_coverage_uses_xdist_worksteal_and_skips_duplicate_lint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake(
+        args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        del cwd
+        recorded.append((list(args), env))
+        return 0, "ok\n"
+
+    monkeypatch.setenv("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS", "0")
+    monkeypatch.setattr(run_gates, "command", fake)
+    code, _out = run_gates._run_coverage(tmp_path)
+    assert code == 0
+    pytest_calls = [(args, env) for args, env in recorded if "-m" in args and "pytest" in args]
+    assert len(pytest_calls) == 1
+    args, env = pytest_calls[0]
+    assert args[1:] == [
+        "-m",
+        "pytest",
+        "-q",
+        "-n",
+        "auto",
+        "--dist=worksteal",
+        "--cov=essay_writer",
+        "--cov=camp_cite",
+        "--cov-report=term",
+        "--cov-fail-under=85",
+    ]
+    assert env is not None
+    assert env.get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1"
+
+
+def test_run_sdist_uses_xdist_only_when_installed_and_skips_duplicate_lint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake(
+        args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, str]:
+        del cwd
+        recorded.append((list(args), env))
+        if args == ["git", "log", "-1", "--format=%ct"]:
+            return 0, "1700000000\n"
+        if args == ["git", "ls-files", "-z"]:
+            return 0, "pyproject.toml\0"
+        if len(args) >= 4 and args[1] == "tools/reproducible_build.py":
+            outdir = Path(args[3])
+            outdir.mkdir(parents=True, exist_ok=True)
+            (outdir / "essay_writer-0.0.0.tar.gz").write_bytes(b"tar")
+            (outdir / "essay_writer-0.0.0-py3-none-any.whl").write_bytes(b"same-wheel")
+            return 0, ""
+        if args[:2] == ["tar", "xzf"]:
+            extract = Path(args[4])
+            (extract / "pyproject.toml").write_text("", encoding="utf-8")
+            for required in run_gates.SDIST_REQUIRED:
+                target = extract / required
+                if required.endswith(("fixtures",)):
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("", encoding="utf-8")
+            return 0, ""
+        if len(args) >= 6 and args[1:5] == ["-m", "build", "--no-isolation", "--wheel"]:
+            outdir = Path(args[6])
+            outdir.mkdir(parents=True, exist_ok=True)
+            (outdir / "essay_writer-0.0.0-py3-none-any.whl").write_bytes(b"same-wheel")
+            return 0, ""
+        return 0, "ok\n"
+
+    monkeypatch.setattr(run_gates, "command", fake)
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: object())
+    code, _out = run_gates._run_sdist(tmp_path)
+    assert code == 0
+    pytest_calls = [(args, env) for args, env in recorded if args[1:3] == ["-m", "pytest"]]
+    assert len(pytest_calls) == 1
+    assert pytest_calls[0][0][3:] == ["-q", "-n", "auto", "--dist=worksteal"]
+    assert pytest_calls[0][1] is not None
+    assert pytest_calls[0][1].get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1"
+
+    recorded.clear()
+    monkeypatch.setattr(run_gates.importlib.util, "find_spec", lambda name: None)
+    code_serial, _out_serial = run_gates._run_sdist(tmp_path)
+    assert code_serial == 0
+    pytest_calls_serial = [(args, env) for args, env in recorded if args[1:3] == ["-m", "pytest"]]
+    assert len(pytest_calls_serial) == 1
+    assert pytest_calls_serial[0][0][3:] == ["-q"]
+    assert pytest_calls_serial[0][1] is not None
+    assert pytest_calls_serial[0][1].get("ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS") == "1"
 
 
 def _recorded(git_box: dict[str, object]) -> list[list[str]]:

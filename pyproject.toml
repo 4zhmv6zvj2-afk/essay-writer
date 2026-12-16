@@ -122,6 +122,8 @@ ignore_missing_imports = true
 [tool.coverage.run]
 source = ["essay_writer", "camp_cite"]
 omit = ["tests/*"]
+# PEP 669 sys.monitoring is built into Python 3.12+ and preserves line counts with lower overhead.
+core = "sysmon"
 
 [tool.coverage.report]
 show_missing = true

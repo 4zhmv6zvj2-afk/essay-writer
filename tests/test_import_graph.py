@@ -18,6 +18,7 @@ list still fails, even when both directions are deferred.
 from __future__ import annotations
 
 import ast
+import functools
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
@@ -55,6 +56,12 @@ def _module_id(path: Path) -> str:
     return ".".join(parts)
 
 
+@functools.cache
+def _parse_module(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+@functools.lru_cache(maxsize=1)
 def _modules() -> dict[str, Path]:
     found: dict[str, Path] = {}
     for path in PACKAGE.rglob("*.py"):
@@ -212,6 +219,7 @@ def _import_names(node: ast.Import | ast.ImportFrom) -> tuple[str, ...]:
     return tuple(alias.name for alias in node.names)
 
 
+@functools.lru_cache(maxsize=1)
 def import_graph() -> ImportGraph:
     files = _modules()
     modules = set(files)
@@ -220,7 +228,7 @@ def import_graph() -> ImportGraph:
     deferred: set[tuple[str, str]] = set()
     for module_id, path in files.items():
         walker = _Walker()
-        walker.visit(ast.parse(path.read_text(encoding="utf-8")))
+        walker.visit(_parse_module(path))
         for kind, node in walker.records:
             targets = _targets(
                 module_id,
@@ -373,7 +381,7 @@ def test_direct_mutual_pairs_match_the_allowlist() -> None:
 
 def _redundant_aliases(path: Path) -> list[str]:
     """Names written as ``X as X``. The old re-export shim used that form."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parse_module(path)
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -402,7 +410,7 @@ def test_brief_diary_and_cover_spec_boundaries() -> None:
 
     diary_defs = {
         node.name
-        for node in ast.walk(ast.parse(diary_path.read_text(encoding="utf-8")))
+        for node in ast.walk(_parse_module(diary_path))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "conclusion_chat_line" not in diary_defs
@@ -410,7 +418,7 @@ def test_brief_diary_and_cover_spec_boundaries() -> None:
 
     leaked: list[tuple[str, str]] = []
     for path in sorted(PACKAGE.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:
@@ -428,7 +436,7 @@ def test_research_download_and_word_boundaries() -> None:
     docx_imports: list[tuple[str, str]] = []
     private_leaks: list[tuple[str, str]] = []
     for path in sorted(research_dir.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         mod_id = _module_id(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -452,7 +460,7 @@ def test_research_download_and_word_boundaries() -> None:
     state_path = research_dir / "download_state.py"
     state_defs = {
         node.name
-        for node in ast.walk(ast.parse(state_path.read_text(encoding="utf-8")))
+        for node in ast.walk(_parse_module(state_path))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "write_download_list" not in state_defs
@@ -471,7 +479,7 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
         module_id = _module_id(path)
         if module_id == "citations.cite_open":
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
@@ -495,7 +503,7 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
 
     state_defs = {
         node.name
-        for node in ast.walk(ast.parse((PACKAGE / "workspace" / "state.py").read_text("utf-8")))
+        for node in ast.walk(_parse_module(PACKAGE / "workspace" / "state.py"))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "research_index" in state_defs
@@ -594,7 +602,7 @@ def test_fcntl_is_owned_by_durable() -> None:
     for module_id, path in sorted(_modules().items()):
         if module_id == "_vendor" or module_id.startswith("_vendor."):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import) and any(
                 alias.name == "fcntl" or alias.name.startswith("fcntl.") for alias in node.names
@@ -623,7 +631,7 @@ def test_no_cross_module_private_symbol_imports() -> None:
             if "/_vendor/" in rel or rel.endswith("/_vendor/__init__.py"):
                 continue
             caller_mod = _module_id(path) if is_pkg else rel
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            tree = _parse_module(path)
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
                     mod = node.module or ""
@@ -708,7 +716,7 @@ def test_persisted_store_single_owners() -> None:
     for module_id, path in sorted(_modules().items()):
         if module_id == "_vendor" or module_id.startswith("_vendor."):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for literal in _non_docstring_string_literals(tree):
             for store_name in _PERSISTED_STORE_OWNERS:
                 if literal == store_name or literal.endswith("/" + store_name):
@@ -727,7 +735,7 @@ def test_resolvers_does_not_import_cite_open() -> None:
     graph = import_graph()
     all_edges = graph.load_edges | graph.deferred_edges
     assert ("research.resolvers", "citations.cite_open") not in all_edges
-    resolvers_tree = ast.parse((PACKAGE / "research" / "resolvers.py").read_text(encoding="utf-8"))
+    resolvers_tree = _parse_module(PACKAGE / "research" / "resolvers.py")
     for node in ast.walk(resolvers_tree):
         if isinstance(node, ast.Import):
             assert all(alias.name != "pypdfium2" for alias in node.names)
@@ -788,7 +796,7 @@ def test_no_redundant_deferred_imports() -> None:
     for module_id, path in sorted(_modules().items()):
         if module_id == "_vendor" or module_id.startswith("_vendor."):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         walker = _Walker()
         walker.visit(tree)
 
@@ -886,7 +894,7 @@ def test_domain_package_is_pure_zero_io_leaf() -> None:
     io_violations: list[tuple[str, str]] = []
     for path in sorted(domain_dir.rglob("*.py")):
         mod_id = _module_id(path)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -908,7 +916,7 @@ def test_sqlite3_is_owned_by_sequence_db() -> None:
     for module_id, path in sorted(_modules().items()):
         if module_id == "_vendor" or module_id.startswith("_vendor."):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import) and any(
                 alias.name == "sqlite3" or alias.name.startswith("sqlite3.") for alias in node.names
@@ -954,7 +962,7 @@ def test_engine_does_not_import_mcp() -> None:
     mcp_violations: list[tuple[str, str]] = []
     for path in sorted(engine_dir.rglob("*.py")):
         mod_id = _module_id(path)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -1007,7 +1015,7 @@ def test_store_does_not_import_engine_or_mcp() -> None:
     violations: list[tuple[str, str]] = []
     for path in sorted(store_dir.rglob("*.py")):
         mod_id = _module_id(path)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -1055,7 +1063,7 @@ def test_mcp_layer_is_thin_transport_shell() -> None:
     deprecated_literal_hits: list[tuple[str, str]] = []
     for path in sorted(mcp_dir.rglob("*.py")):
         mod_id = _module_id(path)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -1213,6 +1221,7 @@ def _camp_cite_module_id(path: Path) -> str:
     return ".".join(parts)
 
 
+@functools.lru_cache(maxsize=1)
 def _camp_cite_import_graph() -> ImportGraph:
     files: dict[str, Path] = {}
     for path in CAMP_CITE_PACKAGE.rglob("*.py"):
@@ -1245,7 +1254,7 @@ def _camp_cite_import_graph() -> ImportGraph:
 
     for mod_id, path in files.items():
         walker = _Walker()
-        walker.visit(ast.parse(path.read_text(encoding="utf-8")))
+        walker.visit(_parse_module(path))
         for kind, node in walker.records:
             targets: list[str] = []
             if isinstance(node, ast.Import):
@@ -1326,7 +1335,7 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
         rel = path.relative_to(CAMP_CITE_PACKAGE).as_posix()
         allowed_lazy = _CAMP_CITE_ALLOWED_LAZY_DEPS.get(rel, frozenset())
         walker = _Walker()
-        walker.visit(ast.parse(path.read_text(encoding="utf-8")))
+        walker.visit(_parse_module(path))
         for kind, node in walker.records:
             roots: list[str] = []
             if isinstance(node, ast.Import):

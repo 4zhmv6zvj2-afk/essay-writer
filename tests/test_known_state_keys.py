@@ -91,6 +91,8 @@ def _writer_keys() -> set[str]:
                         for key in node.value.keys:
                             if isinstance(key, ast.Constant) and isinstance(key.value, str):
                                 found.add(key.value)
+            if not names:
+                continue
             for node in ast.walk(fn):
                 targets = (
                     list(node.targets)

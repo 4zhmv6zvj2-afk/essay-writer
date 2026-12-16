@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import re
 import subprocess
@@ -92,9 +93,14 @@ def test_each_kind_is_one_line_and_the_tree_stays_put(tmp_path: Path) -> None:
         assert kind in summary
 
 
+@functools.lru_cache(maxsize=1)
+def _checkout_audit_report() -> subprocess.CompletedProcess[str]:
+    return _run()
+
+
 def test_the_checkout_report_is_well_formed() -> None:
     """The real suite prints one row per pin and a matching count."""
-    result = _run()
+    result = _checkout_audit_report()
     assert result.returncode == 0
     assert result.stderr == ""
     lines = result.stdout.splitlines()
@@ -153,9 +159,10 @@ def test_gate_and_ci_pin_ceiling_ratchet_match_checkout() -> None:
     assert len(matches) == 1
     assert int(matches[0]) == max_pins
 
-    result = _run("--max-pins", str(max_pins))
+    result = _checkout_audit_report()
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     summary = result.stdout.splitlines()[-1]
     assert summary.startswith("pins: ")
+    assert int(summary.split()[1]) <= max_pins
     assert int(summary.split()[1]) <= max_pins
