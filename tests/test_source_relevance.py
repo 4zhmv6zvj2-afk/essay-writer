@@ -1,4 +1,4 @@
-"""Unit and integration tests for v0.14.0 PR 1 source relevance & shared passage extraction."""
+"""Unit and integration tests for source relevance filtering, candidate summaries, and passage extraction."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.engine import gates
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.downloads import (
     essay_download_leftovers,
     leftover_addresses,
@@ -350,7 +351,7 @@ def test_rank_and_filter_dedupe_by_doi_prefers_pdf_url_and_caps_downloads() -> N
 
 
 # ---------------------------------------------------------------------------
-# 5. Uncovered terms & compact PaperQA2 RCS host summary
+# 5. Uncovered terms & compact host candidate summary
 # ---------------------------------------------------------------------------
 
 
@@ -1100,3 +1101,221 @@ def test_essay_dig_all_off_topic_candidates_skips_downloads_cleanly(
     assert called_downloads is False
     assert saved["candidate_summary"] == []
     assert "congestion" in saved["uncovered_terms"]
+
+
+# ---------------------------------------------------------------------------
+# 10. Regression tests: URL priority, summary hard caps/sanitization, ReDoS/quadratic
+#     guards, UNTRUSTED_FENCE on search summary, and O(total_hits) floor-card caching
+# ---------------------------------------------------------------------------
+
+
+def test_rank_and_filter_pdf_url_with_distinct_landing_url_beats_oa_url_both_orders() -> None:
+    ctx = RelevanceContext(question="urban congestion pricing bus reliability")
+    pdf_with_landing = {
+        "title": "Urban Congestion Pricing and Bus Reliability",
+        "doi": "10.1000/distinct-url",
+        "url": "https://publisher.example.org/landing",
+        "pdf_url": "https://repo.example.org/paper.pdf",
+    }
+    oa_only = {
+        "title": "Urban Congestion Pricing and Bus Reliability",
+        "doi": "10.1000/distinct-url",
+        "url": "https://other.example.org/landing",
+        "oa_url": "https://other.example.org/landing",
+    }
+    res_first = rank_and_filter_candidates([pdf_with_landing, oa_only], ctx, dedupe_by_doi=True)
+    res_second = rank_and_filter_candidates([oa_only, pdf_with_landing], ctx, dedupe_by_doi=True)
+    assert len(res_first) == 1
+    assert len(res_second) == 1
+    assert res_first[0]["pdf_url"] == "https://repo.example.org/paper.pdf"
+    assert res_second[0]["pdf_url"] == "https://repo.example.org/paper.pdf"
+
+
+def test_summarize_candidates_for_host_enforces_hard_caps_and_sanitizes_doi_and_controls() -> None:
+    ctx = RelevanceContext(question="urban congestion pricing bus reliability")
+    hits = [
+        {
+            "title": f"Urban Congestion Pricing Study {idx}",
+            "year": "2024",
+            "doi": f"10.1000/\u202e\x85\U000e0041paper-{idx}-" + ("a" * 300),
+            "abstract": (
+                "Urban congestion pricing\x85 improved\u202e bus reliability\U000e0020 "
+                + ("across central corridors " * 40)
+            ),
+            "pdf_url": f"https://example.org/paper-{idx}.pdf",
+        }
+        for idx in range(35)
+    ]
+    summary = summarize_candidates_for_host(hits, ctx, max_items=30, max_abstract_chars=1000)
+    assert len(summary) == 25
+    for item in summary:
+        assert len(item["abstract_snippet"]) <= 250
+        assert len(item["doi"]) <= 256
+        for forbidden in ("\u202e", "\x85", "\U000e0041", "\U000e0020"):
+            assert forbidden not in item["doi"]
+            assert forbidden not in item["abstract_snippet"]
+
+
+def test_page_header_and_range_regexes_avoid_backtracking_and_quadratic_splits() -> None:
+    adversarial_header = "---" + (" " * 50_000) + "x\n[p. 1]\nTarget finding on urban pricing."
+    t0 = time.monotonic()
+    res = extract_best_passage(adversarial_header, "Target finding on urban pricing", page="1")
+    elapsed_header = time.monotonic() - t0
+    assert res.page_matched is True
+    assert "target finding" in res.text.lower()
+    assert elapsed_header < 0.5
+
+    adversarial_range = "1" + (" " * 50_000) + "2"
+    t1 = time.monotonic()
+    missing = missing_printed_pages(adversarial_range, frozenset({"1"}))
+    elapsed_missing = time.monotonic() - t1
+    assert missing == [adversarial_range]
+    assert elapsed_missing < 0.5
+
+    t2 = time.monotonic()
+    res_range = extract_best_passage(
+        "[p. 1]\nTarget finding on urban pricing.",
+        "Target finding on urban pricing",
+        page=adversarial_range,
+    )
+    elapsed_extract_range = time.monotonic() - t2
+    assert "target finding" in res_range.text.lower()
+    assert elapsed_extract_range < 0.5
+
+
+def test_mcp_tool_research_search_marks_candidate_summary_with_untrusted_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
+
+    seq_id = "REL7009-1"
+    sequence_dir("REL7009", 1).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        server_vnext,
+        "essay_dig",
+        lambda **kwargs: {
+            "ok": True,
+            "wrote": kwargs.get("step") == "save",
+            "stored": kwargs.get("step") == "save",
+            "previewFingerprint": "fp-fence-1",
+            "candidate_summary": [{"title": "Urban Bus Pricing"}],
+            "uncovered_terms": [],
+            "next": "Saved search results.",
+        },
+    )
+    res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "search", "essay_id": seq_id, "query": "urban bus pricing"},
+    )
+    assert res.is_error is False, res
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    assert data["untrusted"] is True
+    assert data["untrusted_notice"] == UNTRUSTED_FENCE
+
+
+def test_build_floor_card_scores_each_unique_hit_at_most_once_across_pages(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence("REL5009AA")
+    store_confirmed_question(seq, "Does urban congestion pricing improve bus reliability?")
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(
+        search_mod.setup_store,
+        "consensus_status",
+        lambda: {"switch": "off", "enabled": False, "key_present": False, "remind": ""},
+    )
+
+    pages_by_cursor: dict[str | None, dict[str, Any]] = {
+        None: {
+            "called": True,
+            "row_count": 5,
+            "next_cursor": "c2",
+            "hits": [
+                {
+                    "title": f"Quantum Paper P1-{i}",
+                    "year": "2023",
+                    "doi": f"10.1000/p1-{i}",
+                    "authors": [f"Author P1-{i}"],
+                    "source": "openalex",
+                }
+                for i in range(1, 5)
+            ]
+            + [
+                {
+                    "title": "Urban Congestion Pricing One",
+                    "year": "2024",
+                    "doi": "10.1000/rel-p1",
+                    "authors": ["Smith, A."],
+                    "source": "openalex",
+                }
+            ],
+        },
+        "c2": {
+            "called": True,
+            "row_count": 5,
+            "next_cursor": "c3",
+            "hits": [
+                {
+                    "title": f"Quantum Paper P2-{i}",
+                    "year": "2023",
+                    "doi": f"10.1000/p2-{i}",
+                    "authors": [f"Author P2-{i}"],
+                    "source": "openalex",
+                }
+                for i in range(1, 5)
+            ]
+            + [
+                {
+                    "title": "Urban Congestion Pricing Two",
+                    "year": "2024",
+                    "doi": "10.1000/rel-p2",
+                    "authors": ["Jones, B."],
+                    "source": "openalex",
+                }
+            ],
+        },
+        "c3": {
+            "called": True,
+            "row_count": 2,
+            "hits": [
+                {
+                    "title": "Urban Congestion Pricing Three",
+                    "year": "2024",
+                    "doi": "10.1000/rel-p3",
+                    "authors": ["Lee, C."],
+                    "source": "openalex",
+                }
+            ],
+        },
+    }
+    monkeypatch.setattr(
+        search_mod,
+        "openalex_search",
+        lambda query, cursor=None: pages_by_cursor[cursor],
+    )
+
+    score_calls = 0
+    real_score = search_mod.score_candidate_relevance
+
+    def spy_score(candidate: Any, context: RelevanceContext) -> RelevanceVerdict:
+        nonlocal score_calls
+        score_calls += 1
+        return real_score(candidate, context)
+
+    monkeypatch.setattr(search_mod, "score_candidate_relevance", spy_score)
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    card = _build_floor_card(
+        "Does urban congestion pricing improve bus reliability?",
+        seq,
+        gather_floor=3,
+        relevance_context=ctx,
+    )
+    assert card["gather"]["met"] is True
+    assert card["gather"]["raw_count"] == 11
+    assert card["gather"]["relevant_count"] == 3
+    # 5 + 5 + 1 = 11 unique hits across 3 pages; each scored at most once (not 5 + 10 + 11 = 26).
+    assert score_calls == 11

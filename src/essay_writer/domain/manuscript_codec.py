@@ -19,7 +19,7 @@ from essay_writer.domain.ir import (
     normalize_referencing_style,
 )
 
-_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
+_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
     (90, "xc"),
     (50, "l"),

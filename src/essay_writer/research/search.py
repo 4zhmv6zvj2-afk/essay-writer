@@ -1507,6 +1507,7 @@ def _count_slots(slots: list[dict[str, Any]]) -> int:
 def _count_slots_with_relevance(
     slots: list[dict[str, Any]],
     relevance_context: RelevanceContext,
+    relevance_cache: dict[int, bool] | None = None,
 ) -> tuple[int, int]:
     records: list[dict[str, Any]] = []
     for slot in slots:
@@ -1514,11 +1515,16 @@ def _count_slots_with_relevance(
             if work_key(hit):
                 records.append(hit)
     raw_count = len(distinct_works(records))
-    relevant_records = [
-        hit
-        for hit in records
-        if score_candidate_relevance(hit, relevance_context).band != "off_topic"
-    ]
+    cache = relevance_cache if relevance_cache is not None else {}
+    relevant_records: list[dict[str, Any]] = []
+    for hit in records:
+        hit_id = id(hit)
+        is_relevant = cache.get(hit_id)
+        if is_relevant is None:
+            is_relevant = score_candidate_relevance(hit, relevance_context).band != "off_topic"
+            cache[hit_id] = is_relevant
+        if is_relevant:
+            relevant_records.append(hit)
     return raw_count, len(distinct_works(relevant_records))
 
 
@@ -1669,12 +1675,13 @@ def _build_floor_card(
         if consensus_quota_refused is None and _is_quota_cap_refusal(cs_body):
             consensus_quota_refused = dict(cs_body["refused"])
     _remember_unpaywall_slots(slots, seen)
+    relevance_cache: dict[int, bool] = {}
 
     def _measure_counts() -> tuple[int, int]:
         if relevance_context is None:
             raw = _count_slots(slots)
             return raw, raw
-        return _count_slots_with_relevance(slots, relevance_context)
+        return _count_slots_with_relevance(slots, relevance_context, relevance_cache)
 
     raw_count, count = _measure_counts()
     raw_floor = floor.get("floor")
@@ -2034,11 +2041,19 @@ def _filter_candidates_for_relevance(
                     item[field] = hit[field]
             if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
                 item["title"] = hit["title"].strip()
-        if isinstance(row_url, str):
-            if row_url in pdf_urls:
+        hit_pdf_url = _http_url(hit.get("pdf_url")) if hit is not None else None
+        hit_oa_url = _http_url(hit.get("oa_url")) if hit is not None else None
+        if isinstance(row_url, str) and row_url.strip():
+            if row_url == hit_pdf_url or row_url in pdf_urls:
                 item["pdf_url"] = row_url
-            elif row_url in oa_urls:
+            elif row_url == hit_oa_url or row_url in oa_urls:
+                item.pop("pdf_url", None)
                 item["oa_url"] = row_url
+        else:
+            if hit_pdf_url:
+                item["pdf_url"] = hit_pdf_url
+            elif hit_oa_url:
+                item["oa_url"] = hit_oa_url
         enriched.append(item)
 
     ranked = rank_and_filter_candidates(enriched, relevance_context, dedupe_by_doi=True)

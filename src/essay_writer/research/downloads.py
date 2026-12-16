@@ -1124,10 +1124,23 @@ def _enrich_leftovers_from_card(
                     item[field] = hit[field]
             if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
                 item["title"] = hit["title"].strip()
-        if row_url in pdf_urls:
-            item["pdf_url"] = row_url
-        elif row_url in oa_urls:
-            item["oa_url"] = row_url
+        hit_pdf_url = web_address(hit.get("pdf_url")) if hit is not None else None
+        hit_oa_url = (
+            (web_address(hit.get("oa_url")) or web_address(hit.get("open_access_url")))
+            if hit is not None
+            else None
+        )
+        if row_url:
+            if row_url == hit_pdf_url or row_url in pdf_urls:
+                item["pdf_url"] = row_url
+            elif row_url == hit_oa_url or row_url in oa_urls:
+                item.pop("pdf_url", None)
+                item["oa_url"] = row_url
+        else:
+            if hit_pdf_url:
+                item["pdf_url"] = hit_pdf_url
+            elif hit_oa_url:
+                item["oa_url"] = hit_oa_url
         enriched.append(item)
     return enriched
 

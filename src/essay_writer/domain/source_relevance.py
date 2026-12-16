@@ -1,4 +1,4 @@
-"""Pure, zero-I/O source relevance scoring, deduping, RCS summaries, and passage extraction.
+"""Pure, zero-I/O source relevance scoring, deduping, compact candidate summaries, and passage extraction.
 
 Zero file I/O, zero network, zero MCP/engine/research imports — depends solely on
 stdlib and ``essay_writer.domain.manuscript_codec``.
@@ -61,6 +61,9 @@ _ACADEMIC_BOILERPLATE_TERMS: Final[frozenset[str]] = frozenset(
 
 _MAX_CITED_BY_TIEBREAK: Final[int] = 500
 _TITLE_ONLY_ABSTRACT_THRESHOLD: Final[int] = 20
+_MAX_SUMMARY_ITEMS: Final[int] = 25
+_MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
+_MAX_DOI_CHARS: Final[int] = 256
 
 _STOPWORDS: Final[frozenset[str]] = frozenset(
     {
@@ -478,12 +481,13 @@ _DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
 )
 _HYPHEN_LINEWRAP_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z])-\r?\n([a-z])")
 _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:---\s*)?\[?\s*(?:pages?|pp?\.)\s+([0-9]{1,5}|[ivxlc]{1,9})\b(?:\s*[-–—]\s*(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*\]?(?:\s*---)?\s*(.*)$",
+    r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
+    r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
     re.IGNORECASE,
 )
 _STANDALONE_ARABIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
 _STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,9})\s*$")
-_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
+_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 
@@ -491,6 +495,7 @@ _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     **ZERO_WIDTH_TRANS,
     **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
     0x7F: None,
+    **{code: None for code in range(0x80, 0xA0)},
     0x061C: None,
     0x200E: None,
     0x200F: None,
@@ -503,6 +508,7 @@ _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     0x2067: None,
     0x2068: None,
     0x2069: None,
+    **{code: None for code in range(0xE0000, 0xE0080)},
 }
 
 
@@ -571,13 +577,11 @@ def _sanitize_remote_text(text: object) -> str:
 
 
 def _canonical_doi(raw: object) -> str:
-    """Normalize a DOI string to lowercase bare ``10....`` form."""
-    if not isinstance(raw, str):
-        return ""
-    text = raw.strip()
+    """Normalize a DOI string to sanitized lowercase bare ``10....`` form (<= 256 chars)."""
+    text = _sanitize_remote_text(raw)
     if not text:
         return ""
-    return _DOI_PREFIX_RE.sub("", text).strip().casefold()
+    return _DOI_PREFIX_RE.sub("", text).strip().casefold()[:_MAX_DOI_CHARS]
 
 
 def _non_negative_int(value: object) -> int:
@@ -719,11 +723,10 @@ def _term_weight(term: str, disabled_boilerplate: frozenset[str]) -> float:
 def _normalized_title_key(title: object) -> str:
     if not isinstance(title, str) or not title.strip():
         return ""
-    tokens = tokenize_academic_terms(title)
-    if tokens:
-        return " ".join(tokens)
-    raw = _TOKEN_RE.findall(_sanitize_remote_text(title).casefold())
-    return " ".join(raw)
+    cleaned = _POSSESSIVE_RE.sub("", _sanitize_remote_text(title))
+    parts = [normalize_term(raw) for raw in _TOKEN_RE.findall(cleaned)]
+    kept = [part for part in parts if part]
+    return " ".join(kept)
 
 
 def _candidate_primary_topic(candidate: Mapping[str, Any]) -> str:
@@ -747,12 +750,12 @@ def _candidate_venue(candidate: Mapping[str, Any]) -> str:
 
 def _candidate_url_priority(candidate: Mapping[str, Any]) -> int:
     """Rank URL quality for dedup: pdf_url > .pdf URL > oa_url > other URL > none."""
-    url = _http_url(candidate.get("url"))
     pdf_url = _http_url(candidate.get("pdf_url"))
-    oa_url = _http_url(candidate.get("oa_url"))
-    if pdf_url and (not url or url == pdf_url):
+    if pdf_url:
         return 4
-    active = url or pdf_url or oa_url
+    url = _http_url(candidate.get("url"))
+    oa_url = _http_url(candidate.get("oa_url"))
+    active = url or oa_url
     if active:
         path_only = active.split("?", 1)[0].split("#", 1)[0].casefold()
         if path_only.endswith(".pdf"):
@@ -1128,10 +1131,11 @@ def summarize_candidates_for_host(
     max_items: int = 25,
     max_abstract_chars: int = 250,
 ) -> list[dict[str, Any]]:
-    """Build a deduped, relevance-ordered compact PaperQA2 RCS candidate summary."""
-    limit = max(0, max_items)
+    """Build a deduped, relevance-ordered compact candidate summary."""
+    limit = max(0, min(max_items, _MAX_SUMMARY_ITEMS))
     if limit == 0:
         return []
+    abstract_limit = max(0, min(max_abstract_chars, _MAX_SUMMARY_ABSTRACT_CHARS))
     ranked = _rank_and_filter_with_verdicts(
         hits,
         context,
@@ -1149,7 +1153,7 @@ def summarize_candidates_for_host(
             year_str = ""
 
         abstract_clean = _sanitize_remote_text(hit.get("abstract"))
-        snippet = _clamp_text(abstract_clean, max(0, max_abstract_chars))
+        snippet = _clamp_text(abstract_clean, abstract_limit)
         has_open_pdf = bool(_http_url(hit.get("pdf_url")) or _http_url(hit.get("oa_url")))
         out.append(
             {

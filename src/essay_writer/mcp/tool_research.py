@@ -45,6 +45,7 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -325,6 +326,8 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
     data: dict[str, Any] = {"result": res}
     if "candidate_summary" in res:
         data["candidate_summary"] = res["candidate_summary"]
+        data["untrusted"] = True
+        data["untrusted_notice"] = UNTRUSTED_FENCE
     if "uncovered_terms" in res:
         data["uncovered_terms"] = res["uncovered_terms"]
     return make_result(
