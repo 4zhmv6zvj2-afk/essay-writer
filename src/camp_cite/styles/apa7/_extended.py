@@ -489,11 +489,12 @@ def _format_audiovisual_apa(
         series_title = strip_stray_trailing_period(
             format_container_title(card, target_casing="title")
         )
+        av_creator_set = frozenset(av_creators)
         exec_producers = tuple(
             c
             for c in card.other_contributors
             if clean_str(c.role).casefold().replace(" ", "_") == "executive_producer"
-            and c not in av_creators
+            and c not in av_creator_set
         )
         if series_title:
             builder.space_if_needed()
@@ -531,8 +532,13 @@ def _format_audiovisual_apa(
     else:
         builder.ensure_period()
 
-    studio_or_platform = clean_str(card.publisher) or clean_str(card.container_title)
-    append_publisher(builder, card, studio_or_platform)
+    pub = clean_str(card.publisher)
+    platform = clean_str(card.container_title)
+    if pub and platform and not same_entity(pub, platform):
+        append_publisher(builder, card, pub)
+        append_publisher(builder, card, platform)
+    else:
+        append_publisher(builder, card, pub or platform)
     _append_doi_or_url(builder, card)
     return builder.build()
 

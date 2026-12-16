@@ -74,12 +74,13 @@ _CITATION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
 )
 _ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
 _TRAILING_ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet[ \t\u00a0]++al\.$", re.IGNORECASE)
+_STATUTE_LOCATOR_VAL: Final[str] = rf"(?:[A-Za-z]?\d[A-Za-z0-9.]{{0,18}}|{ROMAN_PAGE_PATTERN})"
 _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?:pp?\.\s*+{PAGE_SPAN_PATTERN}"
     r"|(?:paras?\.?|paragraphs?)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|(?:chs?\.?|chapters?)\s*+\d{1,4}(?:\s*+[-\u2013\u2014]\s*+\d{1,4})?"
     r"|(?:secs?\.?|sections?)\s*+[\d.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[\d.]{1,12})?"
-    r"|(?:§{1,2}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s*+[A-Za-z0-9.]{1,20}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z0-9.]{1,20})?"
+    rf"|(?:§{{1,2}}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s*+{_STATUTE_LOCATOR_VAL}(?:\s*+[-\u2013\u2014]\s*+{_STATUTE_LOCATOR_VAL})?"
     r"|(?:Table|Tables|Figure|Figures|Fig\.?|Figs\.?)\s++[A-Za-z0-9.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z0-9.]{1,12})?"
     r"|(?:lines?|ll?\.)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|\d{1,2}:\d{2}(?::\d{2})?(?:\s*+[-\u2013\u2014]\s*+\d{1,2}:\d{2}(?::\d{2})?)?)$",

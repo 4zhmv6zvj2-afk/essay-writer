@@ -21,7 +21,10 @@ _YEAR_PAREN = re.compile(
 _CLOSE_QUOTE_COMMA = re.compile(r"['’],\s+")
 _CLOSE_QUOTE_END = re.compile(r"['’](?=\s*(?:\.|$))")
 _REVIEW_SUBTITLE = re.compile(r"\.\s+[Aa] review\b")
-_CONTAINER_BREAK = re.compile(r",\s+(?=pp?\.|\d|\()", re.IGNORECASE)
+_CONTAINER_BREAK = re.compile(
+    r",\s++(?=Season\b|Episode\b|pp?\.|\d|\()",
+    re.IGNORECASE,
+)
 _ANON_PERIODICAL_DETAIL = re.compile(
     r"^(?:pp?\.|\d|article\s|available\s+at:|\[preprint\])",
     re.IGNORECASE,
@@ -45,11 +48,17 @@ _SAVED_UK_ACT_LINE = re.compile(
     re.IGNORECASE,
 )
 _SAVED_HK_ORDINANCE_LINE = re.compile(
-    r"^([^.(]{3,160}\bOrdinance)\s++(\(Cap\.\s*+\d+[A-Za-z]?\))",
+    r"^([^.]{3,160}?\bOrdinance)\s++(\(Cap\.\s*+\d+[A-Za-z]?\))",
+    re.IGNORECASE,
+)
+_SAVED_EU_REGULATION_LINE = re.compile(
+    r"^(Regulation\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5})(?=\.\s++Available\s++at:|\.$)",
     re.IGNORECASE,
 )
 _SAVED_CASE_NEUTRAL_DB = re.compile(
-    r"^(['‘][^'’]{2,200}['’](?:\s++\[[^\]]{1,120}\])?(?:\s++\(\d{4}[a-z]?\))?\s++[^.]{3,160}\.\s++)([^.]{2,120})(?=\.\s++Available\s++at:|\.$)",
+    r"^(['‘][^'’]{2,200}['’](?:\s++\[[^\]]{1,120}\])?(?:\s++\(\d{4}[a-z]?\))?\s++"
+    r"[^.]{0,120}(?:\[(?:1[89]\d{2}|20\d{2})\]|（(?:1[89]\d{2}|20\d{2})）|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|U\.S\.|ECLI:EU:)\b)[^.]{0,120}\.\s++)"
+    r"([^.]{2,120})(?=\.\s++Available\s++at:|\.$)",
 )
 _SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
     r"\s++(?:\(Version\s++[^)]{1,40}\)|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
@@ -204,13 +213,16 @@ def runs_for_saved_line(text: str) -> StyledLine:
     if not text:
         return StyledLine(text="", runs=())
 
-    # Saved CTR legislation without year parens: UK Act / HK Ordinance
+    # Saved CTR legislation without year parens: UK Act / HK Ordinance / EU Regulation
     uk_act = _SAVED_UK_ACT_LINE.match(text)
     if uk_act is not None:
         return _to_styled(text, ((uk_act.group(1), True), (text[uk_act.end(1) :], False)))
     hk_ord = _SAVED_HK_ORDINANCE_LINE.match(text)
     if hk_ord is not None:
         return _to_styled(text, ((hk_ord.group(1), True), (text[hk_ord.end(1) :], False)))
+    eu_reg = _SAVED_EU_REGULATION_LINE.match(text)
+    if eu_reg is not None:
+        return _to_styled(text, ((eu_reg.group(1), True), (text[eu_reg.end(1) :], False)))
 
     # Saved CTR case with neutral citation + italic database: 'Case' [2019] UKSC 41. *BAILII*.
     case_db = _SAVED_CASE_NEUTRAL_DB.match(text)

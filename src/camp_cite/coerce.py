@@ -40,6 +40,9 @@ MAX_FREE_TEXT_LEN: Final[int] = 1000
 MAX_DESCRIPTOR_COUNT: Final[int] = 8
 MAX_DESCRIPTOR_LEN: Final[int] = 120
 MAX_HANDLE_LEN: Final[int] = 120
+MAX_CONTRIBUTOR_COUNT: Final[int] = 200
+MAX_EXTRA_KEYS: Final[int] = 32
+MAX_DATE_FIELD_LEN: Final[int] = 80
 
 _MONTH_NAMES: Final[tuple[str, ...]] = (
     "January",
@@ -281,6 +284,13 @@ def clean_scalar(value: object) -> str:
     return ""
 
 
+def strip_control_and_bidi(value: str) -> str:
+    """Strip ASCII control and Unicode bidi characters while preserving spacing."""
+    if not value:
+        return ""
+    return _CONTROL_AND_BIDI_RE.sub("", value)
+
+
 def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
     """Strip control/bidi characters, collapse line breaks/tabs, and bound length."""
     if not value:
@@ -373,8 +383,8 @@ def _is_truthy_flag(value: object) -> bool:
 
 def parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
     """Parse ISO dates, date ranges, circa years, and date statuses into ``PartialDate``."""
-    pub = raw_pub.strip()
-    yr = raw_year.strip()
+    pub = sanitize_text_field(raw_pub, max_len=MAX_DATE_FIELD_LEN)
+    yr = sanitize_text_field(raw_year, max_len=MAX_DATE_FIELD_LEN)
     if not pub and not yr:
         return None
     target = pub or yr
@@ -479,10 +489,13 @@ def coerce_partial_date(raw_val: object) -> PartialDate | None:
             end_year=_opt_int("end_year"),
             end_month=_opt_int("end_month"),
             end_day=_opt_int("end_day"),
-            season=clean_scalar(raw_val.get("season")) or None,
+            season=sanitize_text_field(
+                clean_scalar(raw_val.get("season")), max_len=MAX_DATE_FIELD_LEN
+            )
+            or None,
             status=status_val,  # type: ignore[arg-type]
             circa=raw_val.get("circa") is True,
-            raw=clean_scalar(raw_val.get("raw")),
+            raw=sanitize_text_field(clean_scalar(raw_val.get("raw")), max_len=MAX_DATE_FIELD_LEN),
         )
     text = clean_scalar(raw_val)
     return parse_partial_date("", text) if text else None
@@ -763,6 +776,8 @@ def contributors_from_raw(
     has_et_al = False
     if isinstance(raw_list, (list, tuple)) and raw_list:
         for item in raw_list:
+            if len(contributors) >= MAX_CONTRIBUTOR_COUNT:
+                break
             if isinstance(item, Contributor):
                 contributors.append(item)
             elif isinstance(item, Mapping):
@@ -803,7 +818,7 @@ def contributors_from_raw(
         parts = [
             p.strip().rstrip(",").strip() for p in _CONJUNCTION_SPLIT_RE.split(text) if p.strip()
         ]
-    for part in parts:
+    for part in parts[:MAX_CONTRIBUTOR_COUNT]:
         contributors.append(contributor_from_string(part, is_org=False, role=role))
     return tuple(contributors), has_et_al
 
@@ -1142,8 +1157,9 @@ def mapping_to_source_card(
     elif isinstance(source.get("accessed_date"), (PartialDate, Mapping)):
         accessed_date = coerce_partial_date(source.get("accessed_date"))
     else:
-        accessed_raw = clean_scalar(source.get("accessed")) or clean_scalar(
-            source.get("accessed_date")
+        accessed_raw = sanitize_text_field(
+            clean_scalar(source.get("accessed")) or clean_scalar(source.get("accessed_date")),
+            max_len=MAX_DATE_FIELD_LEN,
         )
         if accessed_raw:
             iso_acc = _ISO_YMD_RE.fullmatch(accessed_raw)
@@ -1199,28 +1215,46 @@ def mapping_to_source_card(
     extra: dict[str, str] = {}
     raw_extra = source.get("extra")
     if isinstance(raw_extra, Mapping):
+        user_extra_count = 0
         for k, v in raw_extra.items():
-            extra[str(k)] = str(v)
+            key_str = sanitize_text_field(str(k), max_len=80)
+            if not key_str or key_str.startswith("legacy_"):
+                continue
+            if user_extra_count >= MAX_EXTRA_KEYS:
+                break
+            extra[key_str] = sanitize_text_field(str(v), max_len=MAX_FREE_TEXT_LEN)
+            user_extra_count += 1
     if not has_structured_authors and source.get("author") is not None:
-        extra["legacy_author"] = clean_scalar(source.get("author"))
+        extra["legacy_author"] = sanitize_text_field(
+            clean_scalar(source.get("author")), max_len=MAX_FREE_TEXT_LEN
+        )
     if is_org and not has_structured_authors:
         extra["legacy_organisation"] = "true"
     if not isinstance(source.get("editors"), (list, tuple)) and isinstance(
         source.get("editor"), str
     ):
-        extra["legacy_editor"] = clean_scalar(source.get("editor"))
+        extra["legacy_editor"] = sanitize_text_field(
+            clean_scalar(source.get("editor")), max_len=MAX_FREE_TEXT_LEN
+        )
     if not isinstance(source.get("translators"), (list, tuple)) and isinstance(
         source.get("translator"), str
     ):
-        extra["legacy_translator"] = clean_scalar(source.get("translator"))
+        extra["legacy_translator"] = sanitize_text_field(
+            clean_scalar(source.get("translator")), max_len=MAX_FREE_TEXT_LEN
+        )
     if "published_date_struct" not in source:
-        raw_year_str = clean_scalar(source.get("year"))
+        raw_year_str = sanitize_text_field(
+            clean_scalar(source.get("year")), max_len=MAX_DATE_FIELD_LEN
+        )
         if raw_year_str:
             extra["legacy_year"] = raw_year_str
-        raw_pub_str = clean_scalar(source.get("published_date")) or clean_scalar(source.get("date"))
+        raw_pub_str = sanitize_text_field(
+            clean_scalar(source.get("published_date")) or clean_scalar(source.get("date")),
+            max_len=MAX_DATE_FIELD_LEN,
+        )
         if raw_pub_str:
             extra["legacy_published_date"] = raw_pub_str
-    raw_locator = clean_scalar(source.get("locator"))
+    raw_locator = sanitize_text_field(clean_scalar(source.get("locator")), max_len=240)
     if raw_locator:
         extra["legacy_locator"] = raw_locator
 

@@ -12,7 +12,11 @@ from collections.abc import Sequence
 from typing import Final
 
 from camp_cite.casing import format_title
-from camp_cite.coerce import normalize_source_type, sanitize_text_field
+from camp_cite.coerce import (
+    normalize_source_type,
+    sanitize_text_field,
+    strip_control_and_bidi,
+)
 from camp_cite.identifiers import canonical_doi, canonical_url, normalize_arxiv_id
 from camp_cite.model import (
     FieldProvenance,
@@ -174,10 +178,11 @@ def is_unpublished_conference(card: SourceCard) -> bool:
 
 
 def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
-    """Coalesce adjacent runs sharing style flags and drop empty runs."""
+    """Coalesce adjacent runs sharing style flags, strip control/bidi chars, and drop empty runs."""
     merged: list[TextRun] = []
     for run in runs:
-        if not run.text:
+        clean_t = strip_control_and_bidi(run.text)
+        if not clean_t:
             continue
         if merged and (
             merged[-1].italic == run.italic
@@ -186,14 +191,22 @@ def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
             and merged[-1].small_caps == run.small_caps
         ):
             merged[-1] = TextRun(
-                text=merged[-1].text + run.text,
+                text=merged[-1].text + clean_t,
                 italic=run.italic,
                 bold=run.bold,
                 superscript=run.superscript,
                 small_caps=run.small_caps,
             )
         else:
-            merged.append(run)
+            merged.append(
+                TextRun(
+                    text=clean_t,
+                    italic=run.italic,
+                    bold=run.bold,
+                    superscript=run.superscript,
+                    small_caps=run.small_caps,
+                )
+            )
     return tuple(merged)
 
 
@@ -204,13 +217,23 @@ class RunBuilder:
         self._runs: list[TextRun] = []
 
     def append(self, text: str, *, italic: bool = False) -> None:
-        if text:
-            self._runs.append(TextRun(text=text, italic=italic))
+        cleaned = strip_control_and_bidi(text)
+        if cleaned:
+            self._runs.append(TextRun(text=cleaned, italic=italic))
 
     def append_runs(self, runs: tuple[TextRun, ...]) -> None:
         for run in runs:
-            if run.text:
-                self._runs.append(run)
+            cleaned = strip_control_and_bidi(run.text)
+            if cleaned:
+                self._runs.append(
+                    TextRun(
+                        text=cleaned,
+                        italic=run.italic,
+                        bold=run.bold,
+                        superscript=run.superscript,
+                        small_caps=run.small_caps,
+                    )
+                )
 
     @property
     def text(self) -> str:

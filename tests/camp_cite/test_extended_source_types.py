@@ -272,6 +272,10 @@ def test_software_ai_chat_general_tool_and_spss_both_styles() -> None:
     res_ctr = generate((ai_chat, ai_tool, spss), style_id="harvard_ctr")
     by_ctr = {e.source_id: e for e in res_ctr.entries}
     assert (
+        by_ctr["ai1"].text
+        == "Anthropic (2025) Summary of qualitative coding themes [Large language model]. Available at: https://example.org/share/chat1 (Accessed: 15 March 2025)."
+    )
+    assert (
         by_ctr["ai2"].text
         == "OpenAI (2025) ChatGPT [Large language model]. Available at: https://example.org/chatgpt (Accessed: 15 March 2025)."
     )
@@ -927,16 +931,23 @@ def test_check_exempts_apa_legal_from_missing_italics_and_warns_ephemeral_social
 
 def test_convert_conservatively_leaves_ambiguous_freetext_legal_social_untouched() -> None:
     draft = TextDraftInput(
-        body="See the judgment (Miller, 2019).",
+        body="See the study (Smith, 2020).",
         references=(
             "Smith, A. (2020) 'Policy review', Policy Journal, 10(2), pp. 1-10.\n"
             "R (Miller) v Prime Minister, [2019] UKSC 41. https://example.org/uksc/2019/41\n"
-            "World Health Organization [@WHO]. (2024, May 14). Update [Post]. X. https://example.org/who"
+            "World Health Organization [@WHO]. (2024, May 14). Update [Post]. X. https://example.org/who\n"
+            "@climatelab. (2024, April 1). New CO2 dataset live [Post]. Instagram. https://example.org/climatelab"
         ),
     )
     rep = convert(draft, source_style="harvard_ctr", target_style="apa7")
-    assert rep.references_unchanged_for_review >= 2
+    assert rep.references_unchanged_for_review >= 3
+    assert rep.references_converted == 1
     assert "[2019] UKSC 41" in rep.converted_text
+    assert "[@WHO]" in rep.converted_text
+    assert "@climatelab" in rep.converted_text
+    assert (
+        "Smith, A. (2020). Policy review. Policy Journal, 10(2), 1\u201310." in rep.converted_text
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1064,3 +1075,168 @@ def test_control_bidi_stripping_and_redos_linear_time() -> None:
     _ = check(TextDraftInput(body=evil_cite_text, references=evil_saved), style_id="apa7")
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.5, f"Adversarial ReDoS check took {elapsed:.3f}s (expected < 0.5s)"
+
+
+# ---------------------------------------------------------------------------
+# 11. Review & Security Hardening Regressions (Items 1-10)
+# ---------------------------------------------------------------------------
+
+
+def test_security_contributor_cap_extra_legacy_guard_and_date_sanitization() -> None:
+    # 1. Cap contributors_from_raw at 200
+    many_authors = [{"family": f"Author{i}", "given": "A."} for i in range(250)]
+    card_many = mapping_to_source_card(
+        {"source_id": "S_many", "authors": many_authors, "title": "Big"}
+    )
+    assert len(card_many.authors) == 200
+
+    # 2. Untrusted extra ignores legacy_* keys, caps at 32 keys, sanitizes values & legacy fields
+    big_extra = {f"k{i}": f"v{i}\x00\u202e" for i in range(45)}
+    big_extra["legacy_author"] = "Spoofed, Evil"
+    card_ex = mapping_to_source_card(
+        {
+            "source_id": "S_ex",
+            "author": "Real\x00, A.\u202e",
+            "year": "2024\u202e",
+            "accessed": "14 May 2024\x07\u202e",
+            "published_date": {
+                "year": 2024,
+                "season": "Spring\x00\u202e",
+                "raw": "Spring 2024\x1f",
+            },
+            "extra": big_extra,
+        }
+    )
+    assert card_ex.extra.get("legacy_author") == "Real, A."
+    assert len([k for k in card_ex.extra if not k.startswith("legacy_")]) <= 32
+    for val in card_ex.extra.values():
+        for bad in ("\x00", "\u202e", "\x07", "\x1f"):
+            assert bad not in val
+    assert card_ex.published_date is not None
+    assert card_ex.published_date.season == "Spring"
+    assert "\x1f" not in card_ex.published_date.raw
+    assert card_ex.accessed_date is not None
+    assert "\x07" not in card_ex.accessed_date.raw and "\u202e" not in card_ex.accessed_date.raw
+
+    # 3. EvidenceRecord.from_dict rejects bare string for descriptors / other_contributors
+    with pytest.raises(TypeError, match="descriptors"):
+        EvidenceRecord.from_dict(
+            {
+                "source_id": "S1",
+                "title": "Test",
+                "authors": ["Smith, A."],
+                "year": "2024",
+                "descriptors": "Film",
+            }
+        )
+    with pytest.raises(TypeError, match="other_contributors"):
+        EvidenceRecord.from_dict(
+            {
+                "source_id": "S1",
+                "title": "Test",
+                "authors": ["Smith, A."],
+                "year": "2024",
+                "other_contributors": "Nolan",
+            }
+        )
+
+
+def test_harvard_runs_for_saved_line_hk_eu_and_tv_episode() -> None:
+    hk_line = "Personal Data (Privacy) Ordinance (Cap. 486). Available at: https://example.org/hk/cap486 (Accessed: 1 March 2025)."
+    eu_line = "Regulation (EU) 2016/679. Available at: https://example.org/eu/gdpr (Accessed: 1 March 2025)."
+    tv_line = "'Chapter 1: The Mandalorian' (2019) The Mandalorian, Season 1, Episode 1. Lucasfilm."
+    case_line = "'R (Miller) v Prime Minister' Supreme Court, [2019] UKSC 41. BAILII. Available at: https://example.org/uksc/2019/41 (Accessed: 1 March 2025)."
+
+    assert _italic_spans(runs_for_saved_line(hk_line).runs) == ["Personal Data (Privacy) Ordinance"]
+    assert _italic_spans(runs_for_saved_line(eu_line).runs) == ["Regulation (EU) 2016/679"]
+    assert _italic_spans(runs_for_saved_line(tv_line).runs) == ["The Mandalorian"]
+    assert _italic_spans(runs_for_saved_line(case_line).runs) == ["BAILII"]
+
+
+def test_direct_source_card_control_bidi_stripped_at_render_boundary() -> None:
+    av_dirty = SourceCard(
+        source_id="av_dirty",
+        source_type=SourceType.AUDIOVISUAL,
+        other_contributors=(
+            Contributor(family="Bong\x00\u202e", given="Joon-Ho\x07", role="director"),
+        ),
+        published_date=PartialDate(year=2019),
+        title="Gisaeng\x07chung\u202e",
+        genre="Film",
+        publisher="Barunson\x00 E&A",
+    )
+    sm_dirty = SourceCard(
+        source_id="sm_dirty",
+        source_type=SourceType.SOCIAL_MEDIA,
+        authors=(Contributor(literal="World Health\x00 Organization\u202e", is_organisation=True),),
+        handle="@WHO\x07\u202e",
+        published_date=PartialDate(year=2024, month=5, day=14),
+        title="Update\x00\u202e #Health",
+        container_title="X",
+        url="https://example.org/who/1",
+    )
+    for style_id in ("apa7", "harvard_ctr"):
+        res = generate((av_dirty, sm_dirty), style_id=style_id)
+        for entry in res.entries:
+            for bad in ("\x00", "\x07", "\u202e", "\u2066"):
+                assert bad not in entry.text
+        for cite in res.citations:
+            for bad in ("\x00", "\x07", "\u202e", "\u2066"):
+                assert bad not in cite.parenthetical
+                assert bad not in cite.narrative
+
+
+def test_ctr_av_dedup_apa_online_video_platform_and_negative_prose_locator() -> None:
+    # CTR AV title/container dedup (podcast & TV)
+    dup_pod = SourceCard(
+        source_id="pod1",
+        source_type=SourceType.AUDIOVISUAL,
+        other_contributors=(Contributor(family="Vedantam", given="Shankar", role="host"),),
+        published_date=PartialDate(year=2024, month=5, day=14),
+        title="Hidden Brain",
+        container_title="Hidden Brain",
+        genre="Audio podcast",
+        url="https://example.org/hb",
+        accessed_date=PartialDate(year=2024, month=6, day=1, raw="1 June 2024"),
+    )
+    dup_tv = SourceCard(
+        source_id="tv1",
+        source_type=SourceType.AUDIOVISUAL,
+        published_date=PartialDate(year=2006),
+        title="Planet Earth",
+        container_title="Planet Earth",
+        genre="TV programme",
+        publisher="BBC",
+    )
+    res_ctr = generate((dup_pod, dup_tv), style_id="harvard_ctr")
+    by_ctr = {e.source_id: e for e in res_ctr.entries}
+    assert "Hidden Brain: Hidden Brain" not in by_ctr["pod1"].text
+    assert "'Planet Earth' (2006) Planet Earth" not in by_ctr["tv1"].text
+    assert by_ctr["tv1"].text.startswith("Planet Earth (2006)")
+
+    # APA online video with both publisher ("TED") and container_title ("YouTube")
+    ted_yt = SourceCard(
+        source_id="yt1",
+        source_type=SourceType.AUDIOVISUAL,
+        authors=(Contributor(family="Robinson", given="Ken"),),
+        published_date=PartialDate(year=2006, month=6, day=27),
+        title="Do schools kill creativity?",
+        genre="Video",
+        publisher="TED",
+        container_title="YouTube",
+        url="https://example.org/watch?v=1",
+    )
+    res_apa = generate((ted_yt,), style_id="apa7")
+    assert "TED. YouTube." in res_apa.entries[0].text
+
+    # Negative prose guard: "articles online" / "clauses below" must NOT match as citation locators
+    from camp_cite.styles._parse_common import _LOCATOR_TAIL_RE
+
+    assert _LOCATOR_TAIL_RE.match("articles online") is None
+    assert _LOCATOR_TAIL_RE.match("clauses below") is None
+    assert _LOCATOR_TAIL_RE.match("schedules soon") is None
+    assert _LOCATOR_TAIL_RE.match("s. 13") is not None
+    assert _LOCATOR_TAIL_RE.match("art. 5") is not None
+    assert _LOCATOR_TAIL_RE.match("cl. 2") is not None
+    assert _LOCATOR_TAIL_RE.match("sch. 1") is not None
+    assert _LOCATOR_TAIL_RE.match("§ 12101") is not None

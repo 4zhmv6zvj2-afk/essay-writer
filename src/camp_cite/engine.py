@@ -323,7 +323,8 @@ _CTR_SOCIAL_REF_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _FREE_TEXT_SOCIAL_OR_LEGAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\[@[^\s\]]{1,60}\]|\b(?:u|r)/[A-Za-z0-9_-]{2,40}\b"
+    r"(?:^@[A-Za-z0-9_.-]{1,60}\.?\s++\("
+    r"|\s*\[@[^\s\]]{1,60}\]|\b(?:u|r)/[A-Za-z0-9_-]{2,40}\b"
     r"|\b(?:UKSC|UKHL|EWCA|EWHC|HKCFA|HKCFAR|HCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+)\b"
     r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号)",
 )

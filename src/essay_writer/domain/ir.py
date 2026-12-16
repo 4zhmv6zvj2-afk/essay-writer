@@ -836,6 +836,14 @@ class EvidenceRecord(_IRModel):
             val = m.get(key)
             return "" if val is None else val
 
+        def _opt_tuple(key: str) -> tuple[Any, ...]:
+            val = m.get(key)
+            if val is None:
+                return ()
+            if isinstance(val, (str, bytes)) or not isinstance(val, Sequence):
+                raise TypeError(f"{key} must be a sequence, got {type(val).__name__}")
+            return tuple(val)
+
         return cls(
             source_id=_require_key(m, "source_id", "EvidenceRecord"),
             title=_require_key(m, "title", "EvidenceRecord"),
@@ -879,7 +887,7 @@ class EvidenceRecord(_IRModel):
             original_title=_opt_str("original_title"),
             short_title=_opt_str("short_title"),
             handle=_opt_str("handle"),
-            descriptors=tuple(m.get("descriptors") or ()),
+            descriptors=_opt_tuple("descriptors"),
             translated_title=_opt_str("translated_title"),
             part_label=_opt_str("part_label"),
             jurisdiction=_opt_str("jurisdiction"),
@@ -889,7 +897,7 @@ class EvidenceRecord(_IRModel):
             conference_name=_opt_str("conference_name"),
             conference_location=_opt_str("conference_location"),
             conference_date=_opt_str("conference_date"),
-            other_contributors=tuple(m.get("other_contributors") or ()),
+            other_contributors=_opt_tuple("other_contributors"),
         )
 
 

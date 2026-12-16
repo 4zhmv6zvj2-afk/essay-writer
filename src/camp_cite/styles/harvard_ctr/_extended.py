@@ -240,7 +240,14 @@ def _format_software_ctr(
     brackets = _stacked_brackets_ctr(
         source,
         default_label="Computer program",
-        normalize_map={"computer software": "Computer program"},
+        normalize_map={
+            "computer software": "Computer program",
+            "generative ai chat": "Large language model",
+            "generative ai": "Large language model",
+            "ai chat": "Large language model",
+            "llm": "Large language model",
+            "large language model": "Large language model",
+        },
     )
 
     parts: list[tuple[str, bool]] = []
@@ -359,7 +366,8 @@ def _format_audiovisual_ctr(
         or ("season" in part_label.casefold() and "episode" in part_label.casefold())
     )
     if is_tv:
-        if container and title:
+        same_tv_title = bool(container and title and container.casefold() == title.casefold())
+        if container and title and not same_tv_title:
             parts.append((f"'{title}'", False))
             if year:
                 parts.append((f" ({year})", False))
@@ -426,7 +434,15 @@ def _format_audiovisual_ctr(
             parts.append((f"{presenter} ({year})", False))
         elif presenter:
             parts.append((presenter, False))
-        combined = f"{container}: {title}" if (container and title) else (title or container)
+        if container and title:
+            if title.casefold() == container.casefold() or title.casefold().startswith(
+                container.casefold() + ":"
+            ):
+                combined = title
+            else:
+                combined = f"{container}: {title}"
+        else:
+            combined = title or container
         if combined:
             if parts:
                 parts.append((" ", False))

@@ -11,7 +11,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from camp_cite.coerce import normalize_source_type, sanitize_text_field
+from camp_cite.coerce import (
+    normalize_source_type,
+    sanitize_text_field,
+    strip_control_and_bidi,
+)
 from camp_cite.model import SourceType, TextRun
 from camp_cite.names import split_trailing_editor_paren
 from camp_cite.styles.harvard_ctr._authors import (
@@ -254,10 +258,11 @@ def italicize_et_al_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
 
 
 def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
-    """Coalesce adjacent runs sharing style flags and drop empty runs."""
+    """Coalesce adjacent runs sharing style flags, strip control/bidi chars, and drop empty runs."""
     merged: list[TextRun] = []
     for run in runs:
-        if not run.text:
+        clean_t = strip_control_and_bidi(run.text)
+        if not clean_t:
             continue
         if merged and (
             merged[-1].italic == run.italic
@@ -266,14 +271,22 @@ def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
             and merged[-1].small_caps == run.small_caps
         ):
             merged[-1] = TextRun(
-                text=merged[-1].text + run.text,
+                text=merged[-1].text + clean_t,
                 italic=run.italic,
                 bold=run.bold,
                 superscript=run.superscript,
                 small_caps=run.small_caps,
             )
         else:
-            merged.append(run)
+            merged.append(
+                TextRun(
+                    text=clean_t,
+                    italic=run.italic,
+                    bold=run.bold,
+                    superscript=run.superscript,
+                    small_caps=run.small_caps,
+                )
+            )
     return tuple(merged)
 
 
@@ -435,10 +448,13 @@ def format_ctr_locator(doi: str | None, url: str | None, accessed: str | None, *
 
 
 def finish_styled_line(parts: list[tuple[str, bool]]) -> StyledLine:
-    text = "".join(piece for piece, _italic in parts).rstrip()
+    cleaned_parts = [
+        (clean_p, italic) for piece, italic in parts if (clean_p := strip_control_and_bidi(piece))
+    ]
+    text = "".join(piece for piece, _italic in cleaned_parts).rstrip()
     if text and text[-1] not in ".!?":
-        parts.append((".", False))
-    raw_runs = tuple(TextRun(piece, italic=italic) for piece, italic in parts if piece)
+        cleaned_parts.append((".", False))
+    raw_runs = tuple(TextRun(piece, italic=italic) for piece, italic in cleaned_parts if piece)
     runs = italicize_et_al_runs(raw_runs)
     plain = "".join(run.text for run in runs).strip()
     return StyledLine(text=plain, runs=runs)
