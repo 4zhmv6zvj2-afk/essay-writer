@@ -49,7 +49,6 @@ def evaluate_sequence(
     *,
     word_count_acknowledged: bool | None = None,
     use_default_stylometry_profile: bool = True,
-    fallback_to_saved_profile: bool = False,
 ) -> SequenceEvaluation:
     """Load persisted sequence state, open verified source texts, and run unified gates once.
 
@@ -60,9 +59,7 @@ def evaluate_sequence(
     contract = store.load_contract()
     evidence = store.load_evidence()
     claim_graph = store.load_claim_graph()
-    profile = store.load_profile()
-    if profile is None and fallback_to_saved_profile:
-        profile = load_saved_stylometric_profile()
+    profile = store.load_profile() or load_saved_stylometric_profile()
     manuscript = store.load_latest_manuscript()
     if manuscript is None:
         return SequenceEvaluation(

@@ -765,9 +765,7 @@ def test_compute_phase_rejects_mismatched_wc_ack_when_called_with_default_none(
     store.approve_draft_for_compile(commit_res.manuscript.ir_sha256, actor="student")
     assert store.is_word_count_acknowledged(commit_res.manuscript.ir_sha256) is False
 
-    eval_wc_true = evaluate_sequence(
-        store, word_count_acknowledged=True, fallback_to_saved_profile=True
-    )
+    eval_wc_true = evaluate_sequence(store, word_count_acknowledged=True)
     assert eval_wc_true.gate_report is not None and eval_wc_true.gate_report.passed is True
     # Default word_count_acknowledged=None must compare against live store (False) -> VERIFY_AND_REVISE!
     assert compute_phase(store, evaluation=eval_wc_true) is Phase.VERIFY_AND_REVISE
@@ -785,7 +783,7 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
     )
     assert compute_phase(store) is Phase.COMPILE
 
-    stale_eval = evaluate_sequence(store, fallback_to_saved_profile=True)
+    stale_eval = evaluate_sequence(store)
     assert stale_eval.gate_report is not None and stale_eval.gate_report.passed is True
 
     counts = {"load": 0, "gates": 0}
@@ -833,7 +831,7 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
 
     # Restore PDF and capture a fresh evaluation before mutating the manuscript in sequence.db.
     pdf_path.write_bytes(orig_pdf_bytes)
-    fresh_eval = evaluate_sequence(store, fallback_to_saved_profile=True)
+    fresh_eval = evaluate_sequence(store)
     assert compute_phase(store, evaluation=fresh_eval) is Phase.COMPILE
 
     # Case 3: Live manuscript mutation in store (e.g. direct DB revision with a broken citation)
@@ -854,66 +852,92 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
     assert counts == {"load": 1, "gates": 1}
 
 
-def test_evaluate_sequence_profile_fallback_parity_with_global_voice_profile(
+def test_evaluate_sequence_resolves_global_voice_profile_uniformly_without_double_eval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store = _seed_sequence(
+        tmp_path, monkeypatch, module="WAV1032", review_pass=True, approve_draft=False
+    )
+    # Seed a global voice profile while the sequence itself has NO sequence-local profile row.
     save_voice_profile(mode="preset", preset="esl_plain")
-
-    seq_id = "WAV1032-1"
-    folder = sequence_dir("WAV1032", 1)
-    sources_dir = folder / "sources"
-    sources_dir.mkdir(parents=True, exist_ok=True)
-    (sources_dir / "smith-2023.pdf").write_bytes(
-        make_standard_pdf(
-            [
-                [
-                    "14",
-                    "Urban Congestion Pricing Evidence",
-                    "Peak cordon tolls improved central bus speeds by 14 percent across London corridors.",
-                ]
-            ]
-        )
-    )
-    store = SequenceStore(seq_id)
-    store.initialize()
-    contract = AssignmentContract(
-        brief_sha256="a" * 64,
-        rubric_sha256=None,
-        genre="essay",
-        question="Does urban congestion pricing improve bus speeds?",
-        word_band=WordBand(min_words=10, max_words=2000, target_words=500),
-        cover_spec=CoverSpec(required_fields=()),
-        required_headings=("Transport Evidence",),
-        rubric_criteria=(),
-        gather_floor=1,
-    )
-    store.save_contract(contract, actor="student")
-    verified = verify_and_open_evidence(
-        seq_id,
-        EvidenceCatalog(
-            records=(
-                EvidenceRecord(
-                    source_id="S1",
-                    title="Urban Congestion Pricing Evidence",
-                    authors=("Smith, J.",),
-                    year="2023",
-                    locator="sources/smith-2023.pdf",
-                    key_findings=("Peak cordon tolls improved central bus speeds by 14 percent.",),
-                ),
-            )
-        ),
-        base_dir=folder,
-    )
-    store.save_evidence(verified.catalog, actor="assistant")
-    # Sequence has no saved profile in sequence.db (student did not save or skip writing sheet yet).
     assert store.load_profile() is None
 
-    # Default evaluate_sequence does NOT pull global voice-profile.json (matches compiler/reviewer/mcp).
-    eval_no_fallback = evaluate_sequence(store)
-    assert eval_no_fallback.profile is None
+    ev = evaluate_sequence(store)
+    assert ev.profile is not None
+    assert ev.profile.mode == "esl_plain"
 
-    # Explicit fallback_to_saved_profile=True pulls global voice-profile.json (matches fsm._resolve_profile).
-    eval_with_fallback = evaluate_sequence(store, fallback_to_saved_profile=True)
-    assert eval_with_fallback.profile is not None
-    assert eval_with_fallback.profile.mode == "esl_plain"
+    counts = {"load": 0, "gates": 0}
+    orig_load = eval_mod.load_verified_source_texts
+    orig_gates = eval_mod.run_unified_gates
+
+    def _counting_load(*args: Any, **kwargs: Any) -> Any:
+        counts["load"] += 1
+        return orig_load(*args, **kwargs)
+
+    def _counting_gates(*args: Any, **kwargs: Any) -> Any:
+        counts["gates"] += 1
+        return orig_gates(*args, **kwargs)
+
+    monkeypatch.setattr(eval_mod, "load_verified_source_texts", _counting_load)
+    monkeypatch.setattr(eval_mod, "run_unified_gates", _counting_gates)
+
+    def _reset() -> None:
+        counts["load"] = 0
+        counts["gates"] = 0
+
+    _reset()
+    snap = resume_status(store)
+    assert snap.current_phase is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    res_gates = dispatch_writer_tool("essay_draft", {"action": "gates", "essay_id": seq_id})
+    assert res_gates.is_error is False
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    res_prev = dispatch_writer_tool("essay_compile", {"action": "preview", "essay_id": seq_id})
+    assert res_prev.is_error is False
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    res_stage = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_stage.is_error is False
+    assert res_stage.structured_content is not None
+    tx_id = res_stage.structured_content["data"]["tx_id"]
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    res_confirm = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+    )
+    assert res_confirm.is_error is False
+    assert res_confirm.structured_content is not None
+    assert res_confirm.structured_content["phase"] == "COMPILE"
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    res_direct = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "approve_draft", "essay_id": seq_id, "stage_preview": False},
+    )
+    assert res_direct.is_error is False
+    assert counts == {"load": 1, "gates": 1}
+
+    _reset()
+    commit_res = commit_section(
+        store,
+        "sec-1",
+        "Transport Evidence",
+        (
+            "Peak cordon tolls improved central bus speeds by 14 percent across London corridors "
+            "[@S1, p. 14]. Better schedule reliability helps daily riders."
+        ),
+        title="Urban Congestion Pricing",
+    )
+    assert commit_res.gate_report.passed is True
+    assert counts == {"load": 1, "gates": 1}

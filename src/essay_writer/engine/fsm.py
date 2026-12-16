@@ -685,7 +685,6 @@ def compute_phase(
         fresh_eval = evaluate_sequence(
             store,
             word_count_acknowledged=expected_wc_ack,
-            fallback_to_saved_profile=True,
         )
         gate_report = fresh_eval.gate_report
     if gate_report is None or not gate_report.passed:
@@ -871,7 +870,6 @@ def resume_status(
         evaluation = evaluate_sequence(
             store,
             word_count_acknowledged=word_count_acknowledged,
-            fallback_to_saved_profile=True,
         )
         if evaluation.gate_report is not None:
             gate_blockers_count = len(evaluation.gate_report.blockers)
@@ -1499,7 +1497,6 @@ def commit_section(
     evaluation = evaluate_sequence(
         store,
         word_count_acknowledged=word_count_acknowledged,
-        fallback_to_saved_profile=True,
     )
     if evaluation.gate_report is None:
         raise RuntimeError(f"Failed to evaluate newly saved manuscript for {store.essay_id!r}.")
