@@ -1,0 +1,1597 @@
+"""Pure, zero-I/O source relevance scoring, deduping, compact candidate summaries, and passage extraction.
+
+Zero file I/O, zero network, zero MCP/engine/research imports — depends solely on
+stdlib and ``essay_writer.domain.manuscript_codec``.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Literal
+
+from essay_writer.domain.manuscript_codec import (
+    ZERO_WIDTH_TRANS,
+    format_roman_page,
+    parse_roman_page,
+)
+
+RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
+
+_BAND_RANK: Final[dict[RelevanceBand, int]] = {
+    "strong": 3,
+    "partial": 2,
+    "weak": 1,
+    "off_topic": 0,
+}
+
+# Fixed, frozen, non-tunable academic boilerplate downweight (0.35).
+# Automatically disabled (1.0) for any normalized term appearing in
+# context.question or context.rubric_criteria.
+_BOILERPLATE_WEIGHT: Final[float] = 0.35
+_ACADEMIC_BOILERPLATE_TERMS: Final[frozenset[str]] = frozenset(
+    {
+        "study",
+        "analysis",
+        "review",
+        "paper",
+        "article",
+        "finding",
+        "result",
+        "evidence",
+        "approach",
+        "model",
+        "method",
+        "framework",
+        "system",
+        "data",
+        "research",
+        "theory",
+        "perspective",
+        "context",
+        "factor",
+        "issue",
+        "problem",
+        "challenge",
+    }
+)
+
+_MAX_CITED_BY_TIEBREAK: Final[int] = 500
+_TITLE_ONLY_ABSTRACT_THRESHOLD: Final[int] = 20
+_MAX_SUMMARY_ITEMS: Final[int] = 25
+_MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
+_MAX_DOI_CHARS: Final[int] = 256
+
+_STOPWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "about",
+        "above",
+        "across",
+        "after",
+        "again",
+        "against",
+        "all",
+        "also",
+        "although",
+        "among",
+        "and",
+        "another",
+        "any",
+        "are",
+        "back",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "can",
+        "come",
+        "could",
+        "did",
+        "different",
+        "does",
+        "done",
+        "during",
+        "each",
+        "etc",
+        "even",
+        "few",
+        "for",
+        "from",
+        "get",
+        "had",
+        "has",
+        "have",
+        "hence",
+        "her",
+        "here",
+        "his",
+        "how",
+        "however",
+        "into",
+        "its",
+        "just",
+        "know",
+        "let",
+        "like",
+        "look",
+        "make",
+        "many",
+        "may",
+        "might",
+        "more",
+        "most",
+        "much",
+        "must",
+        "new",
+        "not",
+        "now",
+        "old",
+        "one",
+        "only",
+        "onto",
+        "other",
+        "our",
+        "out",
+        "over",
+        "own",
+        "per",
+        "put",
+        "same",
+        "say",
+        "see",
+        "shall",
+        "she",
+        "should",
+        "since",
+        "some",
+        "still",
+        "such",
+        "take",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "therefore",
+        "these",
+        "they",
+        "this",
+        "those",
+        "though",
+        "through",
+        "thus",
+        "time",
+        "too",
+        "toward",
+        "towards",
+        "two",
+        "under",
+        "until",
+        "upon",
+        "use",
+        "very",
+        "via",
+        "was",
+        "way",
+        "well",
+        "were",
+        "what",
+        "when",
+        "where",
+        "whether",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "whose",
+        "why",
+        "will",
+        "with",
+        "within",
+        "without",
+        "would",
+        "year",
+        "you",
+        "your",
+    }
+)
+
+_SHORT_ACADEMIC_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "ai",
+        "uk",
+        "eu",
+        "ev",
+        "ml",
+        "un",
+        "5g",
+        "6g",
+        "vr",
+        "ar",
+        "hr",
+        "ip",
+        "qc",
+        "fx",
+        "qe",
+        "ux",
+        "ui",
+    }
+)
+
+_ESSAY_TASK_VERBS: Final[frozenset[str]] = frozenset(
+    {
+        "critically",
+        "discuss",
+        "evaluate",
+        "analyse",
+        "analyze",
+        "examine",
+        "compare",
+        "contrast",
+        "assess",
+        "outline",
+        "explain",
+        "describe",
+        "extent",
+        "role",
+    }
+)
+
+_UK_US_EXACT_MAP: Final[dict[str, str]] = {
+    "acknowledgement": "acknowledgment",
+    "ageing": "aging",
+    "aluminium": "aluminum",
+    "anaemia": "anemia",
+    "anaesthesia": "anesthesia",
+    "anaesthetic": "anesthetic",
+    "analogue": "analog",
+    "analyse": "analyze",
+    "analysed": "analyzed",
+    "analysing": "analyzing",
+    "archaeological": "archeological",
+    "archaeology": "archeology",
+    "artefact": "artifact",
+    "behaviour": "behavior",
+    "behavioural": "behavioral",
+    "buses": "bus",
+    "calibre": "caliber",
+    "catalogue": "catalog",
+    "centre": "center",
+    "colour": "color",
+    "defence": "defense",
+    "dialogue": "dialog",
+    "diarrhoea": "diarrhea",
+    "encyclopaedia": "encyclopedia",
+    "endeavour": "endeavor",
+    "enquiry": "inquiry",
+    "enrol": "enroll",
+    "enrolment": "enrollment",
+    "favour": "favor",
+    "favourable": "favorable",
+    "fibre": "fiber",
+    "flavour": "flavor",
+    "foetal": "fetal",
+    "foetus": "fetus",
+    "fulfil": "fulfill",
+    "fulfilment": "fulfillment",
+    "grey": "gray",
+    "gynaecology": "gynecology",
+    "haematology": "hematology",
+    "haemorrhage": "hemorrhage",
+    "harbour": "harbor",
+    "honour": "honor",
+    "humour": "humor",
+    "judgement": "judgment",
+    "kerb": "curb",
+    "labour": "labor",
+    "leukaemia": "leukemia",
+    "licence": "license",
+    "litre": "liter",
+    "manoeuvre": "maneuver",
+    "meagre": "meager",
+    "mediaeval": "medieval",
+    "metre": "meter",
+    "mould": "mold",
+    "neighbour": "neighbor",
+    "neighbourhood": "neighborhood",
+    "odour": "odor",
+    "oedema": "edema",
+    "oesophagus": "esophagus",
+    "oestrogen": "estrogen",
+    "offence": "offense",
+    "organisation": "organization",
+    "organisational": "organizational",
+    "organise": "organize",
+    "organised": "organized",
+    "organising": "organizing",
+    "orthopaedic": "orthopedic",
+    "paediatric": "pediatric",
+    "palaeontology": "paleontology",
+    "parlour": "parlor",
+    "plough": "plow",
+    "pretence": "pretense",
+    "programme": "program",
+    "randomisation": "randomization",
+    "randomise": "randomize",
+    "randomised": "randomized",
+    "randomising": "randomizing",
+    "rigour": "rigor",
+    "rumour": "rumor",
+    "sceptic": "skeptic",
+    "sceptical": "skeptical",
+    "scepticism": "skepticism",
+    "skilful": "skillful",
+    "smoulder": "smolder",
+    "sombre": "somber",
+    "spectre": "specter",
+    "sulphur": "sulfur",
+    "theatre": "theater",
+    "tumour": "tumor",
+    "tyre": "tire",
+    "valour": "valor",
+    "vapour": "vapor",
+    "vigour": "vigor",
+    "wilful": "willful",
+}
+
+_OUR_EXCEPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "amour",
+        "contour",
+        "detour",
+        "devour",
+        "flour",
+        "four",
+        "hour",
+        "pour",
+        "scour",
+        "sour",
+        "tour",
+        "velour",
+        "your",
+    }
+)
+
+_ISE_EXCEPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "advise",
+        "arise",
+        "chastise",
+        "comprise",
+        "compromise",
+        "cruise",
+        "demise",
+        "despise",
+        "devise",
+        "disguise",
+        "enterprise",
+        "excise",
+        "exercise",
+        "franchise",
+        "guise",
+        "improvise",
+        "incise",
+        "merchandise",
+        "noise",
+        "paradise",
+        "poise",
+        "praise",
+        "precise",
+        "premise",
+        "promise",
+        "raise",
+        "revise",
+        "rise",
+        "supervise",
+        "surmise",
+        "surprise",
+        "televise",
+        "treatise",
+        "wise",
+    }
+)
+
+_DOUBLE_L_EXCEPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "appalling",
+        "billed",
+        "billing",
+        "called",
+        "calling",
+        "chilled",
+        "chilling",
+        "compelling",
+        "controlled",
+        "controlling",
+        "distilled",
+        "distilling",
+        "drilled",
+        "drilling",
+        "dwelled",
+        "dwelling",
+        "enrolled",
+        "enrolling",
+        "expelling",
+        "falling",
+        "filled",
+        "filling",
+        "forestalling",
+        "fulfilled",
+        "fulfilling",
+        "grilled",
+        "grilling",
+        "installed",
+        "installing",
+        "killed",
+        "killing",
+        "patrolled",
+        "patrolling",
+        "polled",
+        "polling",
+        "propelling",
+        "pulled",
+        "pulling",
+        "recalled",
+        "recalling",
+        "repelling",
+        "rolled",
+        "rolling",
+        "scrolled",
+        "scrolling",
+        "selling",
+        "shelled",
+        "shelling",
+        "smelled",
+        "smelling",
+        "spelled",
+        "spelling",
+        "spilled",
+        "spilling",
+        "stalled",
+        "stalling",
+        "swelling",
+        "telling",
+        "thrilled",
+        "thrilling",
+        "trolled",
+        "trolling",
+        "unwilling",
+        "willing",
+        "yelled",
+        "yelling",
+    }
+)
+
+# Strictly linear O(N) regexes (no nested quantifiers, disjoint character classes).
+_POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
+_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)?")
+_JATS_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^<>]{1,200}>")
+_DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
+    re.IGNORECASE,
+)
+_HYPHEN_LINEWRAP_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z])-\r?\n([a-z])")
+_EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
+    r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
+    re.IGNORECASE,
+)
+_STANDALONE_ARABIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
+_STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,9})\s*$")
+_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
+_PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
+_SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
+
+_BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
+    **ZERO_WIDTH_TRANS,
+    **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
+    0x7F: None,
+    **{code: None for code in range(0x80, 0xA0)},
+    0x061C: None,
+    0x200E: None,
+    0x200F: None,
+    0x202A: None,
+    0x202B: None,
+    0x202C: None,
+    0x202D: None,
+    0x202E: None,
+    0x2066: None,
+    0x2067: None,
+    0x2068: None,
+    0x2069: None,
+    **{code: None for code in range(0xE0000, 0xE0080)},
+}
+
+
+@dataclass(frozen=True)
+class RelevanceContext:
+    """Immutable query/rubric context for source relevance filtering and summaries."""
+
+    question: str
+    sub_questions: tuple[str, ...] = ()
+    rubric_criteria: tuple[str, ...] = ()
+    skip_off_topic: bool = True
+    max_downloads: int | None = None
+
+    def __post_init__(self) -> None:
+        q = self.question.strip() if isinstance(self.question, str) else ""
+        subs = tuple(
+            item.strip() for item in self.sub_questions if isinstance(item, str) and item.strip()
+        )
+        rubric = tuple(
+            item.strip() for item in self.rubric_criteria if isinstance(item, str) and item.strip()
+        )
+        cap: int | None = None
+        if (
+            self.max_downloads is not None
+            and isinstance(self.max_downloads, int)
+            and not isinstance(self.max_downloads, bool)
+        ):
+            cap = max(0, self.max_downloads)
+        object.__setattr__(self, "question", q)
+        object.__setattr__(self, "sub_questions", subs)
+        object.__setattr__(self, "rubric_criteria", rubric)
+        object.__setattr__(self, "skip_off_topic", bool(self.skip_off_topic))
+        object.__setattr__(self, "max_downloads", cap)
+
+
+@dataclass(frozen=True)
+class RelevanceVerdict:
+    """Qualitative relevance judgement for one candidate source (zero numeric scores)."""
+
+    band: RelevanceBand
+    matched_terms: tuple[str, ...] = ()
+    matched_bigrams: tuple[str, ...] = ()
+    title_only: bool = False
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class PassageExtract:
+    """Bounded passage window extracted from a cited page or full opened source text."""
+
+    text: str
+    page: str | None = None
+    page_matched: bool = False
+    matched_terms: tuple[str, ...] = ()
+    truncated: bool = False
+
+
+def _sanitize_remote_text(text: object) -> str:
+    """Strip JATS XML tags, HTML entities, ASCII control chars, and bidi overrides in O(N)."""
+    if not isinstance(text, str) or not text:
+        return ""
+    cleaned = _JATS_TAG_RE.sub(" ", text) if "<" in text else text
+    cleaned = html.unescape(cleaned)
+    cleaned = unicodedata.normalize("NFC", cleaned).translate(_BIDI_AND_CONTROL_TRANS)
+    return " ".join(cleaned.split()).strip()
+
+
+def _canonical_doi(raw: object) -> str:
+    """Normalize a DOI string to sanitized lowercase bare ``10....`` form (<= 256 chars)."""
+    text = _sanitize_remote_text(raw)
+    if not text:
+        return ""
+    return _DOI_PREFIX_RE.sub("", text).strip().casefold()[:_MAX_DOI_CHARS]
+
+
+def _non_negative_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def _http_url(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith("https://") or text.startswith("http://"):
+        return text
+    return ""
+
+
+def normalize_term(word: str) -> str:
+    """Normalize one academic term with UK<->US orthography and light plural stripping.
+
+    Runs in strictly O(L) linear time with no aggressive ``-tion``/``-ic`` stemming
+    so distinct terms such as ``policy`` and ``police`` are never conflated.
+    """
+    if not isinstance(word, str):
+        return ""
+    w = unicodedata.normalize("NFC", word).translate(_BIDI_AND_CONTROL_TRANS).strip().casefold()
+    if not w:
+        return ""
+    if w.endswith(("'s", "\u2019s")):
+        w = w[:-2]
+    w = w.strip(".,;:!?\"'()[]{}/\\-_")
+    if not w:
+        return ""
+
+    # Irregular plural / exact UK->US lookup before suffix stripping.
+    if w in _UK_US_EXACT_MAP:
+        return _UK_US_EXACT_MAP[w]
+
+    # Simple plural stripping (-ies -> -y for len > 4, trailing -s excluding -ss/-us/-is for len > 3).
+    if len(w) > 4 and w.endswith("ies"):
+        w = w[:-3] + "y"
+    elif len(w) > 4 and w.endswith(("sses", "ches", "shes", "xes")):
+        w = w[:-2]
+    elif len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        w = w[:-1]
+
+    if w in _UK_US_EXACT_MAP:
+        return _UK_US_EXACT_MAP[w]
+
+    # General UK -> US orthographic normalization.
+    # 1. -our / -oured / -ouring / -oural / -ourable -> -or...
+    if len(w) > 4 and w.endswith("our") and w not in _OUR_EXCEPTIONS:
+        w = w[:-3] + "or"
+    elif len(w) > 6 and w.endswith("oured"):
+        base = w[:-2]
+        if base not in _OUR_EXCEPTIONS:
+            w = w[:-5] + "ored"
+    elif len(w) > 7 and w.endswith("ouring"):
+        base = w[:-3]
+        if base not in _OUR_EXCEPTIONS:
+            w = w[:-6] + "oring"
+    elif len(w) > 6 and w.endswith("oural"):
+        w = w[:-5] + "oral"
+    elif len(w) > 8 and w.endswith("ourable"):
+        w = w[:-7] + "orable"
+
+    # 2. -ise / -ised / -ising / -isation / -iser -> -ize...
+    if len(w) >= 8 and w.endswith("isation"):
+        w = w[:-7] + "ization"
+    elif len(w) >= 5 and w.endswith("ise") and w not in _ISE_EXCEPTIONS:
+        w = w[:-3] + "ize"
+    elif len(w) >= 6 and w.endswith("ised") and (w[:-1] not in _ISE_EXCEPTIONS):
+        w = w[:-4] + "ized"
+    elif len(w) >= 7 and w.endswith("ising") and (w[:-3] + "e" not in _ISE_EXCEPTIONS):
+        w = w[:-5] + "izing"
+    elif len(w) >= 6 and w.endswith("iser") and (w[:-1] not in _ISE_EXCEPTIONS):
+        w = w[:-4] + "izer"
+
+    # 3. -yse / -ysed / -ysing -> -yze...
+    if len(w) >= 5 and w.endswith("yse"):
+        w = w[:-3] + "yze"
+    elif len(w) >= 6 and w.endswith("ysed"):
+        w = w[:-4] + "yzed"
+    elif len(w) >= 7 and w.endswith("ysing"):
+        w = w[:-5] + "yzing"
+
+    # 4. -lling / -lled -> -ling / -led (UK unstressed double-L)
+    if w not in _DOUBLE_L_EXCEPTIONS:
+        if len(w) >= 7 and w.endswith("lling") and w[-6] in "aeiou":
+            w = w[:-5] + "ling"
+        elif len(w) >= 6 and w.endswith("lled") and w[-5] in "aeiou":
+            w = w[:-4] + "led"
+
+    return _UK_US_EXACT_MAP.get(w, w)
+
+
+def tokenize_academic_terms(text: str) -> list[str]:
+    """Extract normalized academic content terms from ``text`` in linear O(N) time."""
+    if not isinstance(text, str) or not text:
+        return []
+    cleaned = _POSSESSIVE_RE.sub("", _sanitize_remote_text(text))
+    tokens: list[str] = []
+    for raw in _TOKEN_RE.findall(cleaned):
+        term = normalize_term(raw)
+        if not term:
+            continue
+        if term.isdigit():
+            continue
+        if len(term) < 3 and term not in _SHORT_ACADEMIC_TOKENS:
+            continue
+        if term in _STOPWORDS:
+            continue
+        tokens.append(term)
+    return tokens
+
+
+def _adjacent_bigrams(tokens: Sequence[str]) -> set[tuple[str, str]]:
+    if len(tokens) < 2:
+        return set()
+    return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}
+
+
+def _boilerplate_disabled_terms(context: RelevanceContext) -> frozenset[str]:
+    disabled: set[str] = set()
+    for tok in tokenize_academic_terms(context.question):
+        disabled.add(tok)
+    for row in context.rubric_criteria:
+        for tok in tokenize_academic_terms(row):
+            disabled.add(tok)
+    return frozenset(disabled)
+
+
+def _term_weight(term: str, disabled_boilerplate: frozenset[str]) -> float:
+    if term in _ACADEMIC_BOILERPLATE_TERMS and term not in disabled_boilerplate:
+        return _BOILERPLATE_WEIGHT
+    return 1.0
+
+
+def _normalized_title_key(title: object) -> str:
+    if not isinstance(title, str) or not title.strip():
+        return ""
+    cleaned = _POSSESSIVE_RE.sub("", _sanitize_remote_text(title))
+    parts = [normalize_term(raw) for raw in _TOKEN_RE.findall(cleaned)]
+    kept = [part for part in parts if part]
+    return " ".join(kept)
+
+
+def _candidate_primary_topic(candidate: Mapping[str, Any]) -> str:
+    raw = candidate.get("primary_topic")
+    if isinstance(raw, str):
+        return _sanitize_remote_text(raw)[:120].strip()
+    if isinstance(raw, Mapping):
+        display = raw.get("display_name")
+        if isinstance(display, str):
+            return _sanitize_remote_text(display)[:120].strip()
+    return ""
+
+
+def _candidate_venue(candidate: Mapping[str, Any]) -> str:
+    for key in ("journal", "venue", "source_venue"):
+        val = candidate.get(key)
+        if isinstance(val, str) and val.strip():
+            return _sanitize_remote_text(val)[:160].strip()
+    return ""
+
+
+def _candidate_url_priority(candidate: Mapping[str, Any]) -> int:
+    """Rank URL quality for dedup: pdf_url > .pdf URL > oa_url > other URL > none."""
+    pdf_url = _http_url(candidate.get("pdf_url"))
+    if pdf_url:
+        return 4
+    url = _http_url(candidate.get("url"))
+    oa_url = _http_url(candidate.get("oa_url"))
+    active = url or oa_url
+    if active:
+        path_only = active.split("?", 1)[0].split("#", 1)[0].casefold()
+        if path_only.endswith(".pdf"):
+            return 3
+    if oa_url and (not url or url == oa_url):
+        return 2
+    if url:
+        return 1
+    return 0
+
+
+def _prepare_context_profile(
+    context: RelevanceContext,
+) -> tuple[
+    dict[str, float],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    set[tuple[str, str]],
+    float,
+]:
+    disabled_boilerplate = _boilerplate_disabled_terms(context)
+    raw_q_tokens = tokenize_academic_terms(context.question)
+    q_tokens = [tok for tok in raw_q_tokens if tok not in _ESSAY_TASK_VERBS] or raw_q_tokens
+    q_set = frozenset(q_tokens)
+
+    sub_token_lists: list[list[str]] = []
+    sub_set_mut: set[str] = set()
+    for sub in context.sub_questions:
+        raw_s = tokenize_academic_terms(sub)
+        s_tokens = [tok for tok in raw_s if tok not in _ESSAY_TASK_VERBS] or raw_s
+        if s_tokens:
+            sub_token_lists.append(s_tokens)
+            sub_set_mut.update(s_tokens)
+    sub_set = frozenset(sub_set_mut)
+
+    rubric_set_mut: set[str] = set()
+    for row in context.rubric_criteria:
+        for tok in tokenize_academic_terms(row):
+            if tok not in _ESSAY_TASK_VERBS:
+                rubric_set_mut.add(tok)
+    rubric_set = frozenset(rubric_set_mut)
+
+    query_weights: dict[str, float] = {}
+    for tok in q_tokens:
+        query_weights[tok] = 1.0 * _term_weight(tok, disabled_boilerplate)
+    for tok in sub_set:
+        if tok not in query_weights:
+            query_weights[tok] = 0.75 * _term_weight(tok, disabled_boilerplate)
+    for tok in rubric_set:
+        if tok not in query_weights:
+            # Rubric terms add secondary relevance weight when core topic matches.
+            query_weights[tok] = 0.35 * _term_weight(tok, disabled_boilerplate)
+
+    query_bigrams = _adjacent_bigrams(q_tokens)
+    for s_tokens in sub_token_lists:
+        query_bigrams.update(_adjacent_bigrams(s_tokens))
+
+    core_weight = sum(query_weights[tok] for tok in q_set)
+    if core_weight <= 0.0:
+        core_weight = sum(query_weights.values())
+    denom = max(1.0, min(core_weight, 6.0) + 0.25 * max(0.0, core_weight - 6.0))
+    return query_weights, q_set, sub_set, disabled_boilerplate, query_bigrams, denom
+
+
+def _evaluate_candidate(
+    candidate: Mapping[str, Any],
+    context: RelevanceContext,
+    profile: tuple[
+        dict[str, float],
+        frozenset[str],
+        frozenset[str],
+        frozenset[str],
+        set[tuple[str, str]],
+        float,
+    ]
+    | None = None,
+) -> tuple[RelevanceVerdict, float, int]:
+    if profile is None:
+        profile = _prepare_context_profile(context)
+    query_weights, q_set, sub_set, disabled_boilerplate, query_bigrams, denom = profile
+
+    if not query_weights:
+        return (
+            RelevanceVerdict(
+                band="weak",
+                matched_terms=(),
+                matched_bigrams=(),
+                title_only=True,
+                reason="No query terms provided.",
+            ),
+            0.0,
+            0,
+        )
+
+    title_raw = candidate.get("title")
+    abstract_raw = candidate.get("abstract")
+    topic_str = _candidate_primary_topic(candidate)
+
+    title_tokens = tokenize_academic_terms(title_raw if isinstance(title_raw, str) else "")
+    abstract_tokens = tokenize_academic_terms(abstract_raw if isinstance(abstract_raw, str) else "")
+    topic_tokens = tokenize_academic_terms(topic_str)
+
+    title_set = set(title_tokens)
+    abstract_set = set(abstract_tokens)
+    topic_set = set(topic_tokens)
+    all_cand_terms = title_set | abstract_set | topic_set
+    title_only = len(abstract_tokens) < _TITLE_ONLY_ABSTRACT_THRESHOLD
+
+    matched_list: list[str] = []
+    weighted_sum = 0.0
+    core_topic_hits = 0
+    non_boilerplate_core_hits = 0
+
+    for term, q_weight in query_weights.items():
+        if term not in all_cand_terms:
+            continue
+        matched_list.append(term)
+        if term in q_set or term in sub_set:
+            core_topic_hits += 1
+            if term not in _ACADEMIC_BOILERPLATE_TERMS or term in disabled_boilerplate:
+                non_boilerplate_core_hits += 1
+        in_title = term in title_set
+        in_topic = term in topic_set
+        in_abstract = term in abstract_set
+        field_base = 1.0 if in_title else (0.75 if in_topic else 0.65)
+        extra_fields = (1 if in_title else 0) + (1 if in_topic else 0) + (1 if in_abstract else 0)
+        field_mult = min(1.2, field_base + 0.15 * max(0, extra_fields - 1))
+        weighted_sum += q_weight * field_mult
+
+    title_bigrams = _adjacent_bigrams(title_tokens)
+    abstract_bigrams = _adjacent_bigrams(abstract_tokens)
+    topic_bigrams = _adjacent_bigrams(topic_tokens)
+
+    matched_bigrams_list: list[str] = []
+    bigram_bonus = 0.0
+    for bg in sorted(query_bigrams):
+        if bg in title_bigrams:
+            matched_bigrams_list.append(f"{bg[0]} {bg[1]}")
+            bigram_bonus += 0.18
+        elif bg in abstract_bigrams or bg in topic_bigrams:
+            matched_bigrams_list.append(f"{bg[0]} {bg[1]}")
+            bigram_bonus += 0.10
+    bigram_bonus = min(0.35, bigram_bonus)
+
+    if title_only:
+        title_topic_size = len(title_set | topic_set)
+        effective_denom = max(1.0, min(denom, max(2.0, title_topic_size * 1.15)))
+    else:
+        effective_denom = denom
+
+    score = (weighted_sum / effective_denom) + bigram_bonus
+
+    has_core_query = bool(q_set or sub_set)
+    qualifies_topic = (
+        (non_boilerplate_core_hits >= 1) if has_core_query else (len(matched_list) >= 1)
+    )
+
+    band: RelevanceBand
+    if not qualifies_topic or score < 0.06:
+        band = "off_topic"
+        reason = "No substantive topical overlap with the assignment question."
+    elif score >= 0.55 and (len(matched_list) >= 2 or len(query_weights) == 1):
+        band = "strong"
+        reason = (
+            "Strong title/topic alignment with the assignment question."
+            if title_only
+            else "Strong topical and phrase alignment across title and abstract."
+        )
+    elif score >= 0.25:
+        band = "partial"
+        reason = (
+            "Partial title/topic alignment with the assignment question."
+            if title_only
+            else "Partial topical alignment with key question terms."
+        )
+    else:
+        band = "weak"
+        reason = "Limited topical overlap with the assignment question."
+
+    raw_cites = _non_negative_int(candidate.get("cited_by_count"))
+    capped_cites = min(raw_cites, _MAX_CITED_BY_TIEBREAK) if band != "off_topic" else 0
+
+    verdict = RelevanceVerdict(
+        band=band,
+        matched_terms=tuple(matched_list),
+        matched_bigrams=tuple(matched_bigrams_list),
+        title_only=title_only,
+        reason=reason,
+    )
+    return verdict, score, capped_cites
+
+
+def score_candidate_relevance(
+    candidate: Mapping[str, Any],
+    context: RelevanceContext,
+) -> RelevanceVerdict:
+    """Classify a candidate source into ``strong | partial | weak | off_topic``."""
+    verdict, _score, _cites = _evaluate_candidate(candidate, context)
+    return verdict
+
+
+def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
+    candidates: Sequence[CandidateT],
+    context: RelevanceContext,
+    *,
+    dedupe_by_doi: bool = False,
+    apply_max_downloads: bool = True,
+) -> list[tuple[CandidateT, RelevanceVerdict]]:
+    profile = _prepare_context_profile(context)
+
+    # Tuple layout: (candidate, verdict, score, capped_cites, url_prio, first_idx)
+    entries: list[tuple[CandidateT, RelevanceVerdict, float, int, int, int]] = []
+    for idx, cand in enumerate(candidates):
+        if not isinstance(cand, Mapping):
+            continue
+        verdict, score, capped_cites = _evaluate_candidate(cand, context, profile)
+        if context.skip_off_topic and verdict.band == "off_topic":
+            continue
+        entries.append((cand, verdict, score, capped_cites, _candidate_url_priority(cand), idx))
+
+    if dedupe_by_doi and entries:
+        deduped: list[tuple[CandidateT, RelevanceVerdict, float, int, int, int]] = []
+        doi_to_slot: dict[str, int] = {}
+        title_to_slot: dict[str, int] = {}
+
+        for entry in entries:
+            cand, verdict, score, capped_cites, url_prio, idx = entry
+            doi_key = _canonical_doi(cand.get("doi"))
+            title_key = _normalized_title_key(cand.get("title"))
+
+            existing_slot: int | None = None
+            if doi_key and doi_key in doi_to_slot:
+                existing_slot = doi_to_slot[doi_key]
+            elif title_key and title_key in title_to_slot:
+                existing_slot = title_to_slot[title_key]
+
+            if existing_slot is None:
+                slot = len(deduped)
+                deduped.append(entry)
+                if doi_key:
+                    doi_to_slot[doi_key] = slot
+                if title_key:
+                    title_to_slot[title_key] = slot
+            else:
+                (
+                    prev_cand,
+                    prev_verdict,
+                    prev_score,
+                    prev_cites,
+                    prev_prio,
+                    prev_idx,
+                ) = deduped[existing_slot]
+                # Prefer pdf_url > .pdf URL > oa_url > other URL; on tie, prefer higher relevance,
+                # then keep earlier insertion order.
+                prev_rank_key = (_BAND_RANK[prev_verdict.band], round(prev_score, 6), prev_cites)
+                curr_rank_key = (_BAND_RANK[verdict.band], round(score, 6), capped_cites)
+                if (url_prio > prev_prio) or (
+                    url_prio == prev_prio and curr_rank_key > prev_rank_key
+                ):
+                    winner_cand = cand
+                    winner_prio = url_prio
+                else:
+                    winner_cand = prev_cand
+                    winner_prio = prev_prio
+                # Keep the strongest relevance assessment across duplicates of the same work.
+                if curr_rank_key > prev_rank_key:
+                    best_verdict, best_score, best_cites = verdict, score, capped_cites
+                else:
+                    best_verdict, best_score, best_cites = prev_verdict, prev_score, prev_cites
+                deduped[existing_slot] = (
+                    winner_cand,
+                    best_verdict,
+                    best_score,
+                    best_cites,
+                    winner_prio,
+                    prev_idx,
+                )
+                if doi_key and doi_key not in doi_to_slot:
+                    doi_to_slot[doi_key] = existing_slot
+                if title_key and title_key not in title_to_slot:
+                    title_to_slot[title_key] = existing_slot
+        entries = deduped
+
+    entries.sort(
+        key=lambda item: (
+            -_BAND_RANK[item[1].band],
+            -round(item[2], 6),
+            -item[3],
+            item[5],
+        )
+    )
+
+    if apply_max_downloads and context.max_downloads is not None:
+        entries = entries[: context.max_downloads]
+
+    return [(item[0], item[1]) for item in entries]
+
+
+def rank_and_filter_candidates[CandidateT: Mapping[str, Any]](
+    candidates: Sequence[CandidateT],
+    context: RelevanceContext,
+    *,
+    dedupe_by_doi: bool = False,
+) -> list[CandidateT]:
+    """Rank candidates ``strong -> partial -> weak``, optionally DOI/title dedupe and cap."""
+    ranked = _rank_and_filter_with_verdicts(
+        candidates,
+        context,
+        dedupe_by_doi=dedupe_by_doi,
+        apply_max_downloads=True,
+    )
+    return [cand for cand, _verdict in ranked]
+
+
+def find_uncovered_terms(
+    hits: Sequence[Mapping[str, Any]],
+    context: RelevanceContext,
+    *,
+    max_terms: int = 12,
+) -> list[str]:
+    """Return question/sub-question content terms appearing in zero non-``off_topic`` hits."""
+    limit = max(0, max_terms)
+    if limit == 0:
+        return []
+
+    target_terms: list[str] = []
+    seen_targets: set[str] = set()
+    for text in (context.question, *context.sub_questions):
+        for term in tokenize_academic_terms(text):
+            if term in _ESSAY_TASK_VERBS or term in seen_targets:
+                continue
+            seen_targets.add(term)
+            target_terms.append(term)
+    if not target_terms:
+        return []
+
+    profile = _prepare_context_profile(context)
+    covered: set[str] = set()
+    for hit in hits:
+        if not isinstance(hit, Mapping):
+            continue
+        verdict, _score, _cites = _evaluate_candidate(hit, context, profile)
+        if verdict.band == "off_topic":
+            continue
+        title = hit.get("title")
+        abstract = hit.get("abstract")
+        topic = _candidate_primary_topic(hit)
+        if isinstance(title, str) and title:
+            covered.update(tokenize_academic_terms(title))
+        if isinstance(abstract, str) and abstract:
+            covered.update(tokenize_academic_terms(abstract))
+        if topic:
+            covered.update(tokenize_academic_terms(topic))
+
+    return [term for term in target_terms if term not in covered][:limit]
+
+
+def _clamp_text(text: str, max_chars: int) -> str:
+    if max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= 3:
+        return text[:max_chars]
+    return text[: max_chars - 3].rstrip() + "..."
+
+
+def summarize_candidates_for_host(
+    hits: Sequence[Mapping[str, Any]],
+    context: RelevanceContext,
+    *,
+    max_items: int = 25,
+    max_abstract_chars: int = 250,
+) -> list[dict[str, Any]]:
+    """Build a deduped, relevance-ordered compact candidate summary."""
+    limit = max(0, min(max_items, _MAX_SUMMARY_ITEMS))
+    if limit == 0:
+        return []
+    abstract_limit = max(0, min(max_abstract_chars, _MAX_SUMMARY_ABSTRACT_CHARS))
+    ranked = _rank_and_filter_with_verdicts(
+        hits,
+        context,
+        dedupe_by_doi=True,
+        apply_max_downloads=False,
+    )
+    out: list[dict[str, Any]] = []
+    for hit, verdict in ranked[:limit]:
+        raw_year = hit.get("year")
+        if isinstance(raw_year, int) and not isinstance(raw_year, bool):
+            year_str = str(raw_year)
+        elif isinstance(raw_year, str) and raw_year.strip():
+            year_str = _sanitize_remote_text(raw_year)[:16]
+        else:
+            year_str = ""
+
+        abstract_clean = _sanitize_remote_text(hit.get("abstract"))
+        snippet = _clamp_text(abstract_clean, abstract_limit)
+        has_open_pdf = bool(_http_url(hit.get("pdf_url")) or _http_url(hit.get("oa_url")))
+        out.append(
+            {
+                "title": _sanitize_remote_text(hit.get("title"))[:300],
+                "year": year_str,
+                "venue": _candidate_venue(hit),
+                "doi": _canonical_doi(hit.get("doi")),
+                "cited_by_count": _non_negative_int(hit.get("cited_by_count")),
+                "primary_topic": _candidate_primary_topic(hit),
+                "relevance_band": verdict.band,
+                "matched_terms": list(verdict.matched_terms[:10]),
+                "has_open_pdf": has_open_pdf,
+                "abstract_snippet": snippet,
+            }
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Full-page & full-text passage extraction
+# ---------------------------------------------------------------------------
+
+
+def _parse_page_targets(page_spec: str) -> tuple[str | None, frozenset[str]]:
+    """Return ``(first_page_token, allowed_page_tokens)`` for Arabic or Roman specs."""
+    cleaned = page_spec.strip()
+    if not cleaned:
+        return None, frozenset()
+    parts = [p.strip() for p in _PAGE_RANGE_SEP_RE.split(cleaned) if p.strip()]
+    if len(parts) == 2:
+        lo_m = _PAGE_TOKEN_RE.search(parts[0])
+        hi_m = _PAGE_TOKEN_RE.search(parts[1])
+        if lo_m is not None and hi_m is not None:
+            lo_s = lo_m.group(1).casefold()
+            hi_s = hi_m.group(1).casefold()
+            if lo_s.isascii() and lo_s.isdigit() and hi_s.isascii() and hi_s.isdigit():
+                lo_i, hi_i = int(lo_s), int(hi_s)
+                if lo_i <= hi_i and (hi_i - lo_i) <= 10:
+                    return lo_s, frozenset(str(n) for n in range(lo_i, hi_i + 1))
+                return lo_s, frozenset({lo_s, hi_s})
+            lo_r = parse_roman_page(lo_s)
+            hi_r = parse_roman_page(hi_s)
+            if lo_r is not None and hi_r is not None and lo_r <= hi_r and (hi_r - lo_r) <= 10:
+                tokens = {
+                    tok for n in range(lo_r, hi_r + 1) if (tok := format_roman_page(n)) is not None
+                }
+                return lo_s, frozenset(tokens)
+            return lo_s, frozenset({lo_s, hi_s})
+
+    first_m = _PAGE_TOKEN_RE.search(cleaned)
+    if first_m is None:
+        return None, frozenset()
+    tok = first_m.group(1).casefold()
+    return tok, frozenset({tok})
+
+
+def _standalone_page_token(line: str) -> str | None:
+    m_num = _STANDALONE_ARABIC_PAGE_RE.match(line)
+    if m_num is not None:
+        return m_num.group(1)
+    m_rom = _STANDALONE_ROMAN_PAGE_RE.match(line.casefold())
+    if m_rom is not None and parse_roman_page(m_rom.group(1)) is not None:
+        return m_rom.group(1)
+    return None
+
+
+def _is_nearby_page_token(found: str, target: str) -> bool:
+    if found == target:
+        return False
+    if found.isascii() and found.isdigit() and target.isascii() and target.isdigit():
+        return 1 <= abs(int(found) - int(target)) <= 5
+    f_r = parse_roman_page(found)
+    t_r = parse_roman_page(target)
+    if f_r is not None and t_r is not None:
+        return 1 <= abs(f_r - t_r) <= 5
+    return False
+
+
+def _extract_full_page_text(
+    source_text: str,
+    page: str,
+    *,
+    max_page_chars: int,
+) -> tuple[str | None, str | None, bool]:
+    """Extract the full cited page block up to ``max_page_chars`` (rejoined hyphen wraps)."""
+    target_tok, allowed_tokens = _parse_page_targets(page)
+    if target_tok is None:
+        return None, None, False
+
+    lines = source_text.splitlines()
+    if not lines:
+        return None, None, False
+
+    # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
+    explicit_idx: int | None = None
+    explicit_rest = ""
+    for idx, line in enumerate(lines):
+        m = _EXPLICIT_PAGE_HEADER_RE.match(line.strip())
+        if m is not None and m.group(1).casefold() in allowed_tokens:
+            explicit_idx = idx
+            explicit_rest = m.group(2).strip()
+            break
+    if explicit_idx is not None:
+        collected: list[str] = []
+        total_chars = 0
+        clipped = False
+        if explicit_rest:
+            collected.append(explicit_rest)
+            total_chars += len(explicit_rest)
+        for idx in range(explicit_idx + 1, len(lines)):
+            stripped = lines[idx].strip()
+            if not stripped:
+                continue
+            m_hdr = _EXPLICIT_PAGE_HEADER_RE.match(stripped)
+            if m_hdr is not None:
+                if m_hdr.group(1).casefold() in allowed_tokens:
+                    rest = m_hdr.group(2).strip()
+                    if rest:
+                        collected.append(rest)
+                        total_chars += len(rest) + 1
+                    continue
+                break
+            standalone = _standalone_page_token(stripped)
+            if (
+                standalone is not None
+                and standalone not in allowed_tokens
+                and _is_nearby_page_token(standalone, target_tok)
+            ):
+                break
+            if total_chars + len(stripped) + 1 > max_page_chars:
+                remaining = max_page_chars - total_chars
+                if remaining > 0:
+                    collected.append(stripped[:remaining])
+                clipped = True
+                break
+            collected.append(stripped)
+            total_chars += len(stripped) + 1
+        if collected:
+            return "\n".join(collected), target_tok, clipped
+
+    # 2. Standalone numeric/Roman page lines, detecting footer vs header orientation.
+    standalone_idx: int | None = None
+    for idx, line in enumerate(lines):
+        tok = _standalone_page_token(line)
+        if tok is not None and tok in allowed_tokens:
+            standalone_idx = idx
+            break
+
+    if standalone_idx is not None:
+        non_empty = [(idx, line.strip()) for idx, line in enumerate(lines) if line.strip()]
+        last_is_standalone = bool(non_empty and _standalone_page_token(non_empty[-1][1]))
+        first_is_standalone = bool(non_empty and _standalone_page_token(non_empty[0][1]))
+        is_footer = last_is_standalone and (not first_is_standalone or len(non_empty) >= 2)
+        has_prose_before = any(
+            _standalone_page_token(text) is None for idx, text in non_empty if idx < standalone_idx
+        )
+        has_prose_after = any(
+            _standalone_page_token(text) is None for idx, text in non_empty if idx > standalone_idx
+        )
+        if is_footer and has_prose_before:
+            collected_rev: list[str] = []
+            total_chars = 0
+            clipped = False
+            for idx in range(standalone_idx - 1, -1, -1):
+                stripped = lines[idx].strip()
+                if not stripped:
+                    continue
+                tok = _standalone_page_token(stripped)
+                if tok is not None and _is_nearby_page_token(tok, target_tok):
+                    break
+                if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
+                    break
+                if total_chars + len(stripped) + 1 > max_page_chars:
+                    clipped = True
+                    break
+                collected_rev.append(stripped)
+                total_chars += len(stripped) + 1
+            if collected_rev:
+                return "\n".join(reversed(collected_rev)), target_tok, clipped
+        elif has_prose_after:
+            collected = []
+            total_chars = 0
+            clipped = False
+            for idx in range(standalone_idx + 1, len(lines)):
+                stripped = lines[idx].strip()
+                if not stripped:
+                    continue
+                tok = _standalone_page_token(stripped)
+                if (
+                    tok is not None
+                    and tok not in allowed_tokens
+                    and _is_nearby_page_token(tok, target_tok)
+                ):
+                    break
+                if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
+                    break
+                if total_chars + len(stripped) + 1 > max_page_chars:
+                    remaining = max_page_chars - total_chars
+                    if remaining > 0:
+                        collected.append(stripped[:remaining])
+                    clipped = True
+                    break
+                collected.append(stripped)
+                total_chars += len(stripped) + 1
+            if collected:
+                return "\n".join(collected), target_tok, clipped
+
+    # 3. Inline "Page N" / "p. N" fallback when no standalone page markers exist.
+    has_any_standalone = any(_standalone_page_token(line) is not None for line in lines)
+    if has_any_standalone:
+        return None, None, False
+    fallback_re = re.compile(
+        rf"(?:\bpages?\s++{re.escape(target_tok)}\b|\bp\.\s*+{re.escape(target_tok)}\b)",
+        re.IGNORECASE,
+    )
+    start_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if fallback_re.search(line):
+            start_idx = idx
+            break
+    if start_idx is None:
+        return None, None, False
+    collected = [lines[start_idx].strip()]
+    total_chars = len(collected[0])
+    clipped = False
+    for idx in range(start_idx + 1, len(lines)):
+        stripped = lines[idx].strip()
+        if not stripped:
+            continue
+        if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
+            break
+        if total_chars + len(stripped) + 1 > max_page_chars:
+            remaining = max_page_chars - total_chars
+            if remaining > 0:
+                collected.append(stripped[:remaining])
+            clipped = True
+            break
+        collected.append(stripped)
+        total_chars += len(stripped) + 1
+    return "\n".join(collected), target_tok, clipped
+
+
+def _split_into_segments(text: str, max_chars: int) -> list[str]:
+    """Split dehyphenated text into clean line/sentence segments in linear time."""
+    segments: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if _standalone_page_token(stripped) is not None:
+            continue
+        m_hdr = _EXPLICIT_PAGE_HEADER_RE.match(stripped)
+        if m_hdr is not None:
+            rest = m_hdr.group(2).strip()
+            if not rest:
+                continue
+            stripped = rest
+        if len(stripped) > max_chars:
+            parts = [p.strip() for p in _SENTENCE_BREAK_RE.split(stripped) if p.strip()]
+            segments.extend(parts or [stripped])
+        else:
+            segments.append(stripped)
+    return segments
+
+
+def extract_best_passage(
+    source_text: str,
+    query_text: str,
+    *,
+    page: str | None = None,
+    max_chars: int = 600,
+    max_page_chars: int = 12_000,
+) -> PassageExtract:
+    """Extract the best matching passage window from a cited page or full source text.
+
+    Matches ``[p. ...]``, ``--- Page N ---``, ``[Page N]``, and standalone page markers
+    up to ``max_page_chars``, rejoins hyphenated PDF line-wraps (``-\\n`` before lowercase
+    letters), and selects the highest-overlap multi-line/sentence window up to ``max_chars``
+    in strictly linear O(N) time.
+    """
+    if max_chars <= 0:
+        return PassageExtract(
+            text="", page=None, page_matched=False, matched_terms=(), truncated=True
+        )
+    if not isinstance(source_text, str) or not source_text.strip():
+        return PassageExtract(
+            text="", page=None, page_matched=False, matched_terms=(), truncated=False
+        )
+
+    page_limit = max(max_chars, max_page_chars)
+    matched_page: str | None = None
+    page_matched = False
+    page_clipped = False
+    scope_text = source_text
+
+    if isinstance(page, str) and page.strip():
+        extracted_page, matched_tok, clipped = _extract_full_page_text(
+            source_text,
+            page,
+            max_page_chars=page_limit,
+        )
+        if extracted_page is not None:
+            scope_text = extracted_page
+            matched_page = matched_tok
+            page_matched = True
+            page_clipped = clipped
+
+    # Rejoin hyphenated PDF line-wraps ("-\n" before lowercase letters) in O(N).
+    dehyphenated = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", scope_text)
+    segments = _split_into_segments(dehyphenated, max_chars)
+    if not segments:
+        fallback = " ".join(dehyphenated.split())
+        clamped = _clamp_text(fallback, max_chars)
+        return PassageExtract(
+            text=clamped,
+            page=matched_page,
+            page_matched=page_matched,
+            matched_terms=(),
+            truncated=page_clipped or len(fallback) > max_chars,
+        )
+
+    raw_q_tokens = tokenize_academic_terms(query_text)
+    q_tokens = [tok for tok in raw_q_tokens if tok not in _ESSAY_TASK_VERBS] or raw_q_tokens
+    if not q_tokens:
+        joined_leading = " ".join(segments)
+        clamped = _clamp_text(joined_leading, max_chars)
+        return PassageExtract(
+            text=clamped,
+            page=matched_page,
+            page_matched=page_matched,
+            matched_terms=(),
+            truncated=page_clipped or len(joined_leading) > max_chars,
+        )
+
+    q_weights: dict[str, float] = {}
+    for tok in q_tokens:
+        if tok not in q_weights:
+            q_weights[tok] = _BOILERPLATE_WEIGHT if tok in _ACADEMIC_BOILERPLATE_TERMS else 1.0
+    q_bigrams = _adjacent_bigrams(q_tokens)
+
+    # Pre-tokenize each segment once in O(N).
+    seg_matched_terms: list[frozenset[str]] = []
+    seg_matched_bigrams: list[frozenset[tuple[str, str]]] = []
+    for seg in segments:
+        s_toks = tokenize_academic_terms(seg)
+        seg_matched_terms.append(frozenset(tok for tok in s_toks if tok in q_weights))
+        if q_bigrams and len(s_toks) >= 2:
+            seg_matched_bigrams.append(frozenset(_adjacent_bigrams(s_toks) & q_bigrams))
+        else:
+            seg_matched_bigrams.append(frozenset())
+
+    # Two-pointer sliding window of consecutive segments fitting within max_chars: O(M).
+    term_counts: dict[str, int] = {}
+    bigram_counts: dict[tuple[str, str], int] = {}
+    unique_term_weight = 0.0
+    unique_bigram_count = 0
+    total_term_hits = 0
+
+    best_score = -1.0
+    best_span = (0, 0)
+    best_terms: tuple[str, ...] = ()
+
+    left = 0
+    window_chars = 0
+
+    def _add_seg(idx: int) -> None:
+        nonlocal unique_term_weight, unique_bigram_count, total_term_hits
+        for tok in seg_matched_terms[idx]:
+            prev = term_counts.get(tok, 0)
+            if prev == 0:
+                unique_term_weight += q_weights[tok]
+            term_counts[tok] = prev + 1
+            total_term_hits += 1
+        for bg in seg_matched_bigrams[idx]:
+            prev_b = bigram_counts.get(bg, 0)
+            if prev_b == 0:
+                unique_bigram_count += 1
+            bigram_counts[bg] = prev_b + 1
+
+    def _remove_seg(idx: int) -> None:
+        nonlocal unique_term_weight, unique_bigram_count, total_term_hits
+        for tok in seg_matched_terms[idx]:
+            prev = term_counts.get(tok, 0)
+            if prev <= 1:
+                term_counts.pop(tok, None)
+                unique_term_weight -= q_weights[tok]
+            else:
+                term_counts[tok] = prev - 1
+            total_term_hits -= 1
+        for bg in seg_matched_bigrams[idx]:
+            prev_b = bigram_counts.get(bg, 0)
+            if prev_b <= 1:
+                bigram_counts.pop(bg, None)
+                unique_bigram_count -= 1
+            else:
+                bigram_counts[bg] = prev_b - 1
+
+    for right, seg in enumerate(segments):
+        seg_len = len(seg)
+        window_chars += seg_len if right == left else (seg_len + 1)
+        _add_seg(right)
+
+        while left < right and window_chars > max_chars:
+            removed_len = len(segments[left])
+            window_chars -= removed_len + 1
+            _remove_seg(left)
+            left += 1
+
+        if unique_term_weight > 0.0:
+            window_score = (
+                unique_term_weight + (0.6 * unique_bigram_count) + (0.05 * total_term_hits)
+            )
+            if window_score > best_score:
+                best_score = window_score
+                best_span = (left, right)
+                best_terms = tuple(tok for tok in q_weights if tok in term_counts)
+
+    if best_score <= 0.0:
+        joined = " ".join(segments)
+        clamped = _clamp_text(joined, max_chars)
+        return PassageExtract(
+            text=clamped,
+            page=matched_page,
+            page_matched=page_matched,
+            matched_terms=(),
+            truncated=page_clipped or len(joined) > max_chars,
+        )
+
+    start_i, end_i = best_span
+    window_text = " ".join(segments[start_i : end_i + 1]).strip()
+    clamped = _clamp_text(window_text, max_chars)
+    was_truncated = (
+        page_clipped or len(window_text) > max_chars or start_i > 0 or end_i < len(segments) - 1
+    )
+    return PassageExtract(
+        text=clamped,
+        page=matched_page,
+        page_matched=page_matched,
+        matched_terms=best_terms,
+        truncated=was_truncated,
+    )

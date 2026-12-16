@@ -27,6 +27,13 @@ from typing import Any
 from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.diagnostics.incident import note
+from essay_writer.domain.source_relevance import (
+    RelevanceContext,
+    find_uncovered_terms,
+    rank_and_filter_candidates,
+    score_candidate_relevance,
+    summarize_candidates_for_host,
+)
 from essay_writer.model_contract import (
     ContractRefusal,
     parse_confirmed_question,
@@ -466,6 +473,18 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
         if hit:
             if work.get("is_retracted") is True:
                 hit["retracted"] = True
+            raw_cited = work.get("cited_by_count")
+            if isinstance(raw_cited, int) and not isinstance(raw_cited, bool) and raw_cited >= 0:
+                hit["cited_by_count"] = raw_cited
+            raw_topic = work.get("primary_topic")
+            if isinstance(raw_topic, dict):
+                topic_name = raw_topic.get("display_name")
+                if isinstance(topic_name, str):
+                    cleaned_topic = _redact_remote_detail(
+                        re.sub(r"\s+", " ", html.unescape(topic_name)).strip()
+                    )[:120].strip()
+                    if cleaned_topic:
+                        hit["primary_topic"] = cleaned_topic
             abstract = _abstract_from_index(work.get("abstract_inverted_index"))
             if abstract:
                 hit["abstract"] = _redact_remote_detail(abstract)[:MAX_ABSTRACT_CHARS]
@@ -1485,6 +1504,30 @@ def _count_slots(slots: list[dict[str, Any]]) -> int:
     return len(distinct_works(records))
 
 
+def _count_slots_with_relevance(
+    slots: list[dict[str, Any]],
+    relevance_context: RelevanceContext,
+    relevance_cache: dict[int, bool] | None = None,
+) -> tuple[int, int]:
+    records: list[dict[str, Any]] = []
+    for slot in slots:
+        for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
+            if work_key(hit):
+                records.append(hit)
+    raw_count = len(distinct_works(records))
+    cache = relevance_cache if relevance_cache is not None else {}
+    relevant_records: list[dict[str, Any]] = []
+    for hit in records:
+        hit_id = id(hit)
+        is_relevant = cache.get(hit_id)
+        if is_relevant is None:
+            is_relevant = score_candidate_relevance(hit, relevance_context).band != "off_topic"
+            cache[hit_id] = is_relevant
+        if is_relevant:
+            relevant_records.append(hit)
+    return raw_count, len(distinct_works(relevant_records))
+
+
 def _upload_count(essay_id: str) -> int:
 
     return len(distinct_works(saved_upload_records(essay_id)))
@@ -1600,6 +1643,7 @@ def _build_floor_card(
     *,
     target_words: int | None = None,
     gather_floor: int | None = None,
+    relevance_context: RelevanceContext | None = None,
 ) -> dict[str, Any]:
     """Search each stored question, then further pages until the floor is met."""
 
@@ -1631,7 +1675,15 @@ def _build_floor_card(
         if consensus_quota_refused is None and _is_quota_cap_refusal(cs_body):
             consensus_quota_refused = dict(cs_body["refused"])
     _remember_unpaywall_slots(slots, seen)
-    count = _count_slots(slots)
+    relevance_cache: dict[int, bool] = {}
+
+    def _measure_counts() -> tuple[int, int]:
+        if relevance_context is None:
+            raw = _count_slots(slots)
+            return raw, raw
+        return _count_slots_with_relevance(slots, relevance_context, relevance_cache)
+
+    raw_count, count = _measure_counts()
     raw_floor = floor.get("floor")
     needed = (
         raw_floor
@@ -1685,7 +1737,7 @@ def _build_floor_card(
                 _remember_unpaywall(slot, seen)
                 moved = True
                 pages += 1
-                count = _count_slots(slots)
+                raw_count, count = _measure_counts()
                 if count >= needed or pages >= _PAGE_CAP:
                     break
             next_page = slot["consensus"].get("next_page")
@@ -1716,7 +1768,7 @@ def _build_floor_card(
                 _remember_unpaywall(slot, seen)
                 moved = True
                 pages += 1
-                count = _count_slots(slots)
+                raw_count, count = _measure_counts()
                 if count >= needed or pages >= _PAGE_CAP:
                     break
         if not moved:
@@ -1737,6 +1789,9 @@ def _build_floor_card(
         page_capped=pages >= _PAGE_CAP and count < needed,
         page_cursor=page_cursor,
     )
+    if relevance_context is not None:
+        gather["raw_count"] = raw_count
+        gather["relevant_count"] = count
     openalex_hits: list[dict[str, Any]] = []
     consensus_hits: list[dict[str, Any]] = []
     unpaywall: list[dict[str, Any]] = []
@@ -1908,6 +1963,123 @@ def _dig_reply(essay_id: str, query: str, step: str, card: dict[str, Any]) -> di
     return body
 
 
+def _card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
+    unpaywall_oa: dict[str, str] = {}
+    for item in card.get("unpaywall") or []:
+        if not isinstance(item, dict) or is_retracted_source(item):
+            continue
+        doi_key = canonical_doi(item.get("doi"))
+        oa_url = _http_url(item.get("oa_url"))
+        if doi_key and oa_url and doi_key not in unpaywall_oa:
+            unpaywall_oa[doi_key] = oa_url
+
+    hits: list[dict[str, Any]] = []
+    for bucket in ("openalex", "consensus"):
+        block = card.get(bucket)
+        raw_hits = block.get("hits") if isinstance(block, dict) else None
+        if not isinstance(raw_hits, list):
+            continue
+        for hit in raw_hits:
+            if not isinstance(hit, dict) or is_retracted_source(hit):
+                continue
+            doi_key = canonical_doi(hit.get("doi"))
+            if (
+                doi_key
+                and doi_key in unpaywall_oa
+                and not _http_url(hit.get("pdf_url"))
+                and not _http_url(hit.get("oa_url"))
+            ):
+                copied = dict(hit)
+                copied["oa_url"] = unpaywall_oa[doi_key]
+                hits.append(copied)
+            else:
+                hits.append(hit)
+    return hits
+
+
+def _filter_candidates_for_relevance(
+    card: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    relevance_context: RelevanceContext,
+) -> list[dict[str, Any]]:
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_url: dict[str, dict[str, Any]] = {}
+    pdf_urls: set[str] = set()
+    oa_urls: set[str] = set()
+
+    for bucket in ("openalex", "consensus"):
+        block = card.get(bucket)
+        raw_hits = block.get("hits") if isinstance(block, dict) else None
+        if not isinstance(raw_hits, list):
+            continue
+        for hit in raw_hits:
+            if not isinstance(hit, dict) or is_retracted_source(hit):
+                continue
+            doi_key = canonical_doi(hit.get("doi"))
+            if doi_key and doi_key not in by_doi:
+                by_doi[doi_key] = hit
+            pdf_url = _http_url(hit.get("pdf_url"))
+            oa_url = _http_url(hit.get("oa_url"))
+            if pdf_url:
+                pdf_urls.add(pdf_url)
+                by_url.setdefault(pdf_url, hit)
+            if oa_url:
+                oa_urls.add(oa_url)
+                by_url.setdefault(oa_url, hit)
+
+    enriched: list[dict[str, Any]] = []
+    for row in candidates:
+        item = dict(row)
+        doi_key = canonical_doi(row.get("doi"))
+        row_url = row.get("url")
+        hit = by_doi.get(doi_key) if doi_key else None
+        if hit is None and isinstance(row_url, str):
+            hit = by_url.get(row_url)
+        if hit is not None:
+            for field in ("abstract", "primary_topic", "cited_by_count"):
+                if field in hit and field not in item:
+                    item[field] = hit[field]
+            if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
+                item["title"] = hit["title"].strip()
+        hit_pdf_url = _http_url(hit.get("pdf_url")) if hit is not None else None
+        hit_oa_url = _http_url(hit.get("oa_url")) if hit is not None else None
+        if isinstance(row_url, str) and row_url.strip():
+            if row_url == hit_pdf_url or row_url in pdf_urls:
+                item["pdf_url"] = row_url
+            elif row_url == hit_oa_url or row_url in oa_urls:
+                item.pop("pdf_url", None)
+                item["oa_url"] = row_url
+        else:
+            if hit_pdf_url:
+                item["pdf_url"] = hit_pdf_url
+            elif hit_oa_url:
+                item["oa_url"] = hit_oa_url
+        enriched.append(item)
+
+    ranked = rank_and_filter_candidates(enriched, relevance_context, dedupe_by_doi=True)
+    cleaned: list[dict[str, Any]] = []
+    for row in ranked:
+        out: dict[str, Any] = {"url": row["url"]}
+        if isinstance(row.get("doi"), str) and row["doi"].strip():
+            out["doi"] = row["doi"].strip()
+        if isinstance(row.get("title"), str) and row["title"].strip():
+            out["title"] = row["title"].strip()
+        cleaned.append(out)
+    return cleaned
+
+
+def _attach_relevance_summary(
+    body: dict[str, Any],
+    card: dict[str, Any],
+    relevance_context: RelevanceContext | None,
+) -> None:
+    if relevance_context is None:
+        return
+    summary_hits = _card_hits_for_summary(card)
+    body["candidate_summary"] = summarize_candidates_for_host(summary_hits, relevance_context)
+    body["uncovered_terms"] = find_uncovered_terms(summary_hits, relevance_context)
+
+
 def essay_dig(
     essay_id: str,
     query: str,
@@ -1918,6 +2090,7 @@ def essay_dig(
     question: str | None = None,
     target_words: int | None = None,
     gather_floor: int | None = None,
+    relevance_context: RelevanceContext | None = None,
 ) -> dict[str, Any]:
     """Preview the local search results. Save writes the results that were shown.
 
@@ -1979,14 +2152,17 @@ def essay_dig(
             reply = None
         else:
             reply = list(parsed_smaller.questions)
-        card_kwargs: dict[str, int] = {}
+        card_kwargs: dict[str, Any] = {}
         if target_words is not None:
             card_kwargs["target_words"] = target_words
         if gather_floor is not None:
             card_kwargs["gather_floor"] = gather_floor
+        if relevance_context is not None:
+            card_kwargs["relevance_context"] = relevance_context
         card = _build_floor_card(resolved_question, essay_id, reply, **card_kwargs)
         card["query"] = query
         body = _dig_reply(essay_id, query, step, card)
+        _attach_relevance_summary(body, card, relevance_context)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
         body["previewFingerprint"] = card_digest(payload, card)
         body["next"] = say(
@@ -2020,6 +2196,7 @@ def essay_dig(
         )
     card = stored_card
     body = _dig_reply(essay_id, query, SAVE, card)
+    _attach_relevance_summary(body, card, relevance_context)
     if _dig_already_confirmed(essay_id, query, str(ready.get("digest") or ""), card):
         body["wrote"] = False
         body["stored"] = False
@@ -2029,6 +2206,8 @@ def essay_dig(
         body["markdown"] = f"{essay_id}/search-results.md"
         return body
     candidates = _open_candidates(card)
+    if relevance_context is not None and candidates:
+        candidates = _filter_candidates_for_relevance(card, candidates, relevance_context)
     if candidates:
         downloads = run_downloads(essay_id, candidates)
         reply_downloads = dict(downloads)

@@ -35,6 +35,10 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
+from essay_writer.domain.source_relevance import (
+    RelevanceContext,
+    rank_and_filter_candidates,
+)
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import (
     BUCKET_LABELS,
@@ -1064,10 +1068,88 @@ def _save_pdf(
     return _paper_row(candidate, path)
 
 
+def _enrich_leftovers_from_card(
+    card: Mapping[str, Any],
+    rows: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    by_doi: dict[str, Mapping[str, Any]] = {}
+    by_url: dict[str, Mapping[str, Any]] = {}
+    pdf_urls: set[str] = set()
+    oa_urls: set[str] = set()
+
+    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
+        bucket = card.get(bucket_name)
+        items: Sequence[Any]
+        if isinstance(bucket, Mapping):
+            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
+            items = (
+                raw_items
+                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
+                else ()
+            )
+        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
+            items = bucket
+        else:
+            items = ()
+        for hit in items:
+            if not isinstance(hit, Mapping) or is_retracted_source(hit):
+                continue
+            doi_key = canonical_doi(hit.get("doi"))
+            if doi_key and doi_key not in by_doi:
+                by_doi[doi_key] = hit
+            pdf_url = web_address(hit.get("pdf_url"))
+            if pdf_url:
+                pdf_urls.add(pdf_url)
+                by_url.setdefault(pdf_url, hit)
+            for oa_key in ("oa_url", "open_access_url"):
+                oa_url = web_address(hit.get(oa_key))
+                if oa_url:
+                    oa_urls.add(oa_url)
+                    by_url.setdefault(oa_url, hit)
+            raw_url = web_address(hit.get("url"))
+            if raw_url:
+                by_url.setdefault(raw_url, hit)
+
+    enriched: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = dict(row)
+        doi_key = canonical_doi(row.get("doi"))
+        row_url = row.get("url", "")
+        hit = by_doi.get(doi_key) if doi_key else None
+        if hit is None and row_url:
+            hit = by_url.get(row_url)
+        if hit is not None:
+            for field in ("abstract", "primary_topic", "cited_by_count"):
+                if field in hit and field not in item:
+                    item[field] = hit[field]
+            if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
+                item["title"] = hit["title"].strip()
+        hit_pdf_url = web_address(hit.get("pdf_url")) if hit is not None else None
+        hit_oa_url = (
+            (web_address(hit.get("oa_url")) or web_address(hit.get("open_access_url")))
+            if hit is not None
+            else None
+        )
+        if row_url:
+            if row_url == hit_pdf_url or row_url in pdf_urls:
+                item["pdf_url"] = row_url
+            elif row_url == hit_oa_url or row_url in oa_urls:
+                item.pop("pdf_url", None)
+                item["oa_url"] = row_url
+        else:
+            if hit_pdf_url:
+                item["pdf_url"] = hit_pdf_url
+            elif hit_oa_url:
+                item["oa_url"] = hit_oa_url
+        enriched.append(item)
+    return enriched
+
+
 def leftover_addresses(
     essay_id: str,
     *,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
+    relevance_context: RelevanceContext | None = None,
 ) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
 
@@ -1077,10 +1159,20 @@ def leftover_addresses(
     saved_index = SavedPdfIndex.for_sequence(essay_id, state=state, card=card)
     found: list[dict[str, str]] = []
     seen: set[str] = set()
+    explicit_found: list[dict[str, str]] = []
+    explicit_seen: set[str] = set()
 
-    def add(url: object, **meta: object) -> None:
+    def add(
+        url: object,
+        *,
+        target: list[dict[str, str]] | None = None,
+        target_seen: set[str] | None = None,
+        **meta: object,
+    ) -> None:
+        dest = found if target is None else target
+        dest_seen = seen if target_seen is None else target_seen
         text = web_address(url)
-        if not text or text in seen:
+        if not text or text in dest_seen:
             return
         row: dict[str, str] = {"url": text}
         for key, value in meta.items():
@@ -1088,8 +1180,8 @@ def leftover_addresses(
                 row[key] = value.strip()
         if saved_index.matches(row):
             return
-        seen.add(text)
-        found.append(row)
+        dest_seen.add(text)
+        dest.append(row)
 
     retracted_dois: set[str] = set()
     for bucket_name in ("openalex", "crossref", "consensus", "papers", "results", "unpaywall"):
@@ -1158,7 +1250,16 @@ def leftover_addresses(
             if item_doi and item_doi in retracted_dois:
                 continue
             for url_key in ("pdf_url", "oa_url", "open_access_url", "url"):
-                add(item.get(url_key), doi=item.get("doi"), title=item.get("title"))
+                if relevance_context is None:
+                    add(item.get(url_key), doi=item.get("doi"), title=item.get("title"))
+                else:
+                    add(
+                        item.get(url_key),
+                        target=explicit_found,
+                        target_seen=explicit_seen,
+                        doi=item.get("doi"),
+                        title=item.get("title"),
+                    )
 
     research = load_state(essay_id).get("research") or {}
     if isinstance(research, dict):
@@ -1172,7 +1273,36 @@ def leftover_addresses(
                     if not (src_doi and src_doi in retracted_dois):
                         add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
 
-    return without_keepers(essay_id, found)
+    if relevance_context is None:
+        return without_keepers(essay_id, found)
+
+    auto_kept = without_keepers(essay_id, found)
+    explicit_kept = without_keepers(essay_id, explicit_found)
+
+    enriched_auto = _enrich_leftovers_from_card(card, auto_kept)
+    ranked_auto = rank_and_filter_candidates(
+        enriched_auto,
+        relevance_context,
+        dedupe_by_doi=True,
+    )
+    merged: list[dict[str, str]] = []
+    merged_urls: set[str] = set()
+    for row in explicit_kept:
+        if row["url"] not in merged_urls:
+            merged_urls.add(row["url"])
+            merged.append(row)
+    for row in ranked_auto:
+        url = str(row.get("url") or "")
+        if not url or url in merged_urls:
+            continue
+        merged_urls.add(url)
+        clean_row: dict[str, str] = {"url": url}
+        if isinstance(row.get("doi"), str) and row["doi"].strip():
+            clean_row["doi"] = row["doi"].strip()
+        if isinstance(row.get("title"), str) and row["title"].strip():
+            clean_row["title"] = row["title"].strip()
+        merged.append(clean_row)
+    return merged
 
 
 @guard_damaged_records
@@ -1182,6 +1312,7 @@ def download_leftovers(
     *,
     fetch: Fetch | None = None,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
+    relevance_context: RelevanceContext | None = None,
 ) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses through ``fetch``."""
     id_error = sequence_write_error(essay_id)
@@ -1200,6 +1331,7 @@ def download_leftovers(
     rows = leftover_addresses(
         essay_id,
         extra_candidates=extra_candidates,
+        relevance_context=relevance_context,
     )
     payload = {"essay_id": essay_id, "urls": [item["url"] for item in rows]}
     fingerprint = {"urls": payload["urls"]}
@@ -1254,10 +1386,12 @@ def essay_download_leftovers(
     step: str | None = None,
     *,
     extra_candidates: Sequence[Mapping[str, Any]] | None = None,
+    relevance_context: RelevanceContext | None = None,
 ) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses only."""
     return download_leftovers(
         essay_id,
         step,
         extra_candidates=extra_candidates,
+        relevance_context=relevance_context,
     )
