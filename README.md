@@ -4,7 +4,7 @@
 [![CI](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16338/badge)](https://www.bestpractices.dev/projects/16338)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
-![License](https://img.shields.io/badge/license-Apache%202.0-blue)
+![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)
 
 Essay Writer helps university students research real opened papers, write in their own voice, verify UK Harvard citations and quotes against the opened PDFs, and build a clean Microsoft Word file — all locally on their computer.
 
@@ -227,4 +227,6 @@ Stable source release maintained for reported bugs. Public history starts with a
 
 ## License
 
-[Apache License 2.0](LICENSE) © 2026 `4zhmv6zvj2-afk`
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`) © 2026 `4zhmv6zvj2-afk`
+
+The vendored bootstrap module (`src/essay_writer/_vendor/python_mcp_bootstrap.py`) is copied verbatim from [`python-mcp-bootstrap`](https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap) under the MIT License.
