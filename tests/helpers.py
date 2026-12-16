@@ -1,3 +1,9 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
 import essay_writer.install.setup as setup
 from essay_writer.install.setup import unified_grok_2
 
@@ -146,7 +152,7 @@ def add_citation_field(paragraph, instruction: str, shown: str) -> None:
 
 def append_sample_references(document, sources=None) -> None:
     """Append a Harvard References heading and italicised lines for any listed sources."""
-    from essay_writer.citations.harvard import format_reference
+    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
     from essay_writer.research.saved_sources import reviewer_sources
 
     if isinstance(sources, str):
@@ -163,11 +169,238 @@ def append_sample_references(document, sources=None) -> None:
         if not isinstance(row, dict):
             continue
         para = document.add_paragraph()
-        for part_text, italic in format_reference(row).runs:
+        _text, runs = format_reference_for_style(row)
+        for part_text, italic in runs:
             if part_text:
                 run = para.add_run(part_text)
                 if italic:
                     run.italic = True
+
+
+def _harvard_canonical_id(record: Mapping[str, Any]) -> str:
+    from camp_cite.styles.harvard_ctr import clean_text
+
+    for key in ("source_id", "id", "short_id"):
+        ident = clean_text(record.get(key))
+        if ident:
+            return ident
+    return ""
+
+
+def harvard_plan(
+    sources: Sequence[Mapping[str, Any]],
+    *,
+    cited_ids: Sequence[str] | None = None,
+    style: Mapping[str, Any] | None = None,
+):
+    """Build ``(plugin, plan, alias_to_canon)`` for dict sources via ``camp_cite.styles.harvard_ctr``."""
+    from camp_cite import CitationCluster, CitationItem
+    from camp_cite.styles.harvard_ctr import (
+        HarvardCtrPlugin,
+        clean_text,
+        load_style,
+        mapping_to_source_card,
+    )
+
+    resolved_style = dict(style) if style is not None else load_style()
+    clean_sources = [src for src in sources if isinstance(src, Mapping)]
+    alias_to_canon: dict[str, str] = {}
+    keyed: list[tuple[str, Mapping[str, Any]]] = []
+    seen_canon: set[str] = set()
+    for idx, src in enumerate(clean_sources):
+        canon = _harvard_canonical_id(src)
+        internal_key = canon or f"__anon_{idx}"
+        if canon:
+            if canon in seen_canon:
+                continue
+            seen_canon.add(canon)
+        keyed.append((internal_key, src))
+        for key in ("source_id", "id", "short_id"):
+            alias = clean_text(src.get(key))
+            if alias and alias not in alias_to_canon:
+                alias_to_canon[alias] = internal_key
+
+    cards = tuple(mapping_to_source_card(src, source_id=cid) for cid, src in keyed)
+    plugin = HarvardCtrPlugin(style=resolved_style)
+    if cited_ids is None:
+        plan = plugin.plan_document(cards)
+    else:
+        chosen: list[CitationItem] = []
+        seen_chosen: set[str] = set()
+        for ident in cited_ids:
+            if not ident:
+                continue
+            canon = alias_to_canon.get(ident)
+            if canon is None:
+                raise ValueError(f"{ident} is not in the list.")
+            if canon in seen_chosen:
+                continue
+            seen_chosen.add(canon)
+            chosen.append(CitationItem(source_id=canon))
+        plan = plugin.plan_document(
+            cards,
+            (CitationCluster("__cited__", "parenthetical", tuple(chosen)),),
+        )
+    return plugin, plan, alias_to_canon
+
+
+def harvard_cite(
+    sources: Sequence[Mapping[str, Any]],
+    markers: Any,
+    *,
+    cited_ids: Sequence[str] | None = None,
+    style: Mapping[str, Any] | None = None,
+) -> str:
+    """Render one Harvard CTR in-text citation directly via ``HarvardCtrPlugin``."""
+    from camp_cite import CitationCluster, CitationItem, SecondaryRef, parse_locator
+    from camp_cite.styles.harvard_ctr import clean_text, validate_citation_form
+
+    plugin, plan, alias_to_canon = harvard_plan(sources, cited_ids=cited_ids, style=style)
+
+    def _lookup(ident: str) -> str:
+        canon = alias_to_canon.get(ident)
+        if canon is None:
+            raise ValueError(f"{ident} is not in the list.")
+        return canon
+
+    def _build_item(canon: str, raw_page: object, p_author: object, p_year: object) -> CitationItem:
+        locator = parse_locator(raw_page) if raw_page not in (None, "") else None
+        pa = clean_text(p_author)
+        py = clean_text(p_year)
+        sec = SecondaryRef(author=pa, year=py) if (pa and py) else None
+        return CitationItem(source_id=canon, locator=locator, secondary_of=sec)
+
+    if isinstance(markers, Mapping):
+        canon = _lookup(_harvard_canonical_id(markers))
+        form = validate_citation_form(markers.get("form"))
+        item = _build_item(
+            canon,
+            markers.get("page"),
+            markers.get("primary_author"),
+            markers.get("primary_year"),
+        )
+        return plugin.render_cluster(CitationCluster("cite", form, (item,)), plan).inline_text
+
+    if isinstance(markers, Sequence) and not isinstance(markers, (str, bytes)):
+        if not markers:
+            return ""
+        items: list[CitationItem] = []
+        first_form = "parenthetical"
+        for idx, marker in enumerate(markers):
+            if not isinstance(marker, Mapping):
+                raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
+            canon = _lookup(_harvard_canonical_id(marker))
+            item_form = validate_citation_form(marker.get("form"))
+            if idx == 0:
+                first_form = item_form
+            items.append(
+                _build_item(
+                    canon,
+                    marker.get("page"),
+                    marker.get("primary_author"),
+                    marker.get("primary_year"),
+                )
+            )
+        cluster_form = first_form if len(items) == 1 else "parenthetical"
+        return plugin.render_cluster(
+            CitationCluster("cite", cluster_form, tuple(items)), plan
+        ).inline_text
+
+    if hasattr(markers, "form") and hasattr(markers, "items"):
+        span_items = markers.items
+        if not span_items:
+            return ""
+        span_form = validate_citation_form(markers.form)
+        items = [
+            _build_item(
+                _lookup(clean_text(it.source_id) or ""),
+                it.page,
+                getattr(it, "primary_author", None),
+                getattr(it, "primary_year", None),
+            )
+            for it in span_items
+        ]
+        return plugin.render_cluster(
+            CitationCluster("cite", span_form, tuple(items)), plan
+        ).inline_text
+
+    raise TypeError("markers must be a CitationSpan, mapping, or sequence of mappings.")
+
+
+def harvard_reference_entries(
+    sources: Sequence[Mapping[str, Any]],
+    *,
+    cited_ids: Sequence[str] | None = None,
+    ids: Sequence[str] | None = None,
+    style: Mapping[str, Any] | None = None,
+):
+    """Render sorted Harvard CTR ``ReferenceEntry`` tuples directly via ``HarvardCtrPlugin``."""
+    plugin, plan, alias_to_canon = harvard_plan(sources, cited_ids=cited_ids, style=style)
+    if ids is not None:
+        chosen_ids = []
+        for ident in ids:
+            if not ident:
+                continue
+            canon = alias_to_canon.get(ident)
+            if canon is None:
+                raise ValueError(f"{ident} is not in the list.")
+            chosen_ids.append(canon)
+        plan = plugin.plan_subset(plan, chosen_ids)
+    return plugin.render_bibliography(plan)
+
+
+def extract_docx_citation_field_ids(doc_or_path) -> set[str]:
+    """Extract all Word CITATION field source IDs from paragraphs and tables via python-docx XML."""
+    import re
+
+    from docx.oxml.ns import qn
+
+    from essay_writer.word.docx_primitives import open_docx_safe
+
+    doc = (
+        open_docx_safe(doc_or_path) if isinstance(doc_or_path, (Path, str, bytes)) else doc_or_path
+    )
+    instr_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+    def _collect_para_ids(para) -> list[str]:
+        found: list[str] = []
+        instr_parts: list[str] = []
+        in_field = False
+        in_result = False
+        for run in para._p.findall(".//" + qn("w:r")):
+            fc = run.find(qn("w:fldChar"))
+            if fc is not None:
+                kind = fc.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    instr_parts = []
+                    in_field = True
+                    in_result = False
+                elif kind == "separate" and in_field:
+                    in_result = True
+                elif kind == "end" and in_field:
+                    raw = "".join(instr_parts)
+                    if "CITATION" in raw.upper():
+                        args = [re.sub(r"\\(.)", r"\1", m.group(1)) for m in instr_re.finditer(raw)]
+                        for idx in range(0, len(args), 2):
+                            if args[idx].strip():
+                                found.append(args[idx].strip())
+                    in_field = False
+                    in_result = False
+            elif in_field and not in_result:
+                for it in run.findall(qn("w:instrText")):
+                    if it.text:
+                        instr_parts.append(it.text)
+        return found
+
+    ids: set[str] = set()
+    for para in doc.paragraphs:
+        ids.update(_collect_para_ids(para))
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for para in cell.paragraphs:
+                    ids.update(_collect_para_ids(para))
+    return ids
 
 
 def add_page_number_footer(document) -> None:

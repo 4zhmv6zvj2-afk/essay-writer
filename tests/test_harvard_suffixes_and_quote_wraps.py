@@ -7,17 +7,17 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from helpers import make_standard_pdf
+from helpers import harvard_cite, make_standard_pdf
 
-from essay_writer.citations.cite_open import open_for_citation, strip_repeated_edge_headers
-from essay_writer.citations.harvard import (
-    HarvardCatalog,
+from camp_cite.styles.harvard_ctr import (
     cite_name,
+    format_harvard_author,
     format_reference,
+    load_style,
+    parse_authors,
     sort_name,
 )
-from essay_writer.citations.harvard._authors import format_harvard_author, parse_authors
-from essay_writer.citations.harvard._style import load_style
+from essay_writer.citations.cite_open import open_for_citation, strip_repeated_edge_headers
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import (
     parse_section_markdown,
@@ -97,10 +97,9 @@ def test_harvard_generational_suffixes_natural_and_inverted() -> None:
     ]
     for raw_author, expected_cite, expected_ref_author, expected_in_text, expected_sort in cases:
         src = _source(raw_author)
-        cat = HarvardCatalog.from_sources([src])
 
         assert cite_name(src, _STYLE) == expected_cite, raw_author
-        assert cat.cite([{"source_id": "s1"}]) == expected_in_text, raw_author
+        assert harvard_cite([src], [{"source_id": "s1"}]) == expected_in_text, raw_author
         assert short_form(src) == expected_in_text, raw_author
         assert format_harvard_author(raw_author) == expected_ref_author, raw_author
         assert format_reference(src).text == f"{expected_ref_author} (2024) Empirical study.", (
@@ -174,9 +173,8 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
         expected_sort,
     ) in multi_cases:
         src = _source(raw_author)
-        cat = HarvardCatalog.from_sources([src])
         assert cite_name(src, _STYLE) == expected_cite, raw_author
-        assert cat.cite([{"source_id": "s1"}]) == expected_in_text, raw_author
+        assert harvard_cite([src], [{"source_id": "s1"}]) == expected_in_text, raw_author
         assert short_form(src) == expected_in_text, raw_author
         assert format_harvard_author(raw_author) == expected_ref_author, raw_author
         assert sort_name(src) == expected_sort, raw_author
@@ -198,8 +196,7 @@ def test_harvard_generational_suffixes_multi_author_and_structured() -> None:
         "year": "2024",
         "title": "Civil dialogue",
     }
-    cat = HarvardCatalog.from_sources([structured_src])
-    assert cat.cite([{"source_id": "s1"}]) == "(King and Doe, 2024)"
+    assert harvard_cite([structured_src], [{"source_id": "s1"}]) == "(King and Doe, 2024)"
     assert (
         format_reference(structured_src).text
         == "King, M.L., Jr. and Doe, J. (2024) Civil dialogue."
@@ -217,9 +214,8 @@ def test_harvard_corporate_particles_and_apostrophes_unchanged() -> None:
     ]
     for org in corp_cases:
         src = _source(org)
-        cat = HarvardCatalog.from_sources([src])
         assert cite_name(src, _STYLE) == org
-        assert cat.cite([{"source_id": "s1"}]) == f"({org}, 2024)"
+        assert harvard_cite([src], [{"source_id": "s1"}]) == f"({org}, 2024)"
         assert format_harvard_author(org) == org
         assert sort_name(src) == org
 

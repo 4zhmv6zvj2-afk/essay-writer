@@ -8,7 +8,9 @@ from pathlib import Path
 from docx import Document
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
+from helpers import harvard_cite, harvard_reference_entries
 
+from camp_cite.styles.harvard_ctr import style_reference_line
 from essay_writer.brief.assignment_gate import (
     _brief_without_scheme,
     _format_of,
@@ -25,7 +27,6 @@ from essay_writer.brief.cover_spec import (
 )
 from essay_writer.brief.diary import entry_count, named_entries
 from essay_writer.citations.cite_open import _printed_numbers
-from essay_writer.citations.harvard import HarvardCatalog, ReferenceDocument
 from essay_writer.domain.ir import (
     AssignmentContract,
     CoverSpec,
@@ -222,18 +223,19 @@ def test_harvard_comma_organisations_book_editions_and_edited_chapters() -> None
             "pages": "45-62",
         },
     ]
-    cat = HarvardCatalog.from_sources(sources)
     assert (
-        cat.cite({"source_id": "s1"})
+        harvard_cite(sources, {"source_id": "s1"})
         == "(Department for Environment, Food and Rural Affairs, 2024)"
     )
-    entries = cat.reference_entries()
+    entries = harvard_reference_entries(sources)
     assert entries[0].source_id == "s1"  # Sorted under D, not E!
     assert "2nd edn." in next(e.text for e in entries if e.source_id == "b1")
     ch_line = next(e.text for e in entries if e.source_id == "ch1")
     assert "3rd edn." in ch_line and "London: Routledge" in ch_line
-    report = cat.verify(ReferenceDocument.from_entries(entries))
-    assert report.ok, report.misses
+    for entry in entries:
+        assert "".join(r.text for r in entry.runs) == entry.text
+        assert any(r.italic for r in entry.runs)
+        assert style_reference_line(entry.text, sources).text == entry.text
 
 
 def test_pdf_printed_pages_survive_jstor_cover_and_sentence_case_headers() -> None:
@@ -431,13 +433,12 @@ def test_harvard_year_letters_handle_mixed_initials_and_et_al_collisions() -> No
         },
         {"id": "s5", "author": "Smith, A.", "year": "2022", "title": "Different initial"},
     ]
-    cat = HarvardCatalog.from_sources(sources)
-    assert cat.cite({"source_id": "s1"}) == "(J. Smith, 2022a)"
-    assert cat.cite({"source_id": "s2"}) == "(J. Smith, 2022b)"
-    assert cat.cite({"source_id": "s3"}) == "(Jones et al., 2022a)"
-    assert cat.cite({"source_id": "s4"}) == "(Jones et al., 2022b)"
+    assert harvard_cite(sources, {"source_id": "s1"}) == "(J. Smith, 2022a)"
+    assert harvard_cite(sources, {"source_id": "s2"}) == "(J. Smith, 2022b)"
+    assert harvard_cite(sources, {"source_id": "s3"}) == "(Jones et al., 2022a)"
+    assert harvard_cite(sources, {"source_id": "s4"}) == "(Jones et al., 2022b)"
     # Distinct initial (Smith, A.) stays separate from Smith, J. (no year letter, initial shown)
-    assert cat.cite({"source_id": "s5"}) == "(A. Smith, 2022)"
+    assert harvard_cite(sources, {"source_id": "s5"}) == "(A. Smith, 2022)"
 
 
 def test_unfilled_programme_cover_ask_prints_blank_label_not_house_placeholders() -> None:

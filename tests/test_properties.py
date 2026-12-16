@@ -29,9 +29,9 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from helpers import open_sequence
+from helpers import harvard_cite, open_sequence
 
-from essay_writer.citations.harvard import HarvardCatalog, format_reference
+from camp_cite.styles.harvard_ctr import format_reference
 from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.research.min_sources import cap_for_words, rate_for_words
 from essay_writer.research.papers_to_download import essay_cite_bounds
@@ -52,15 +52,16 @@ def reference_line(source: dict) -> str:
 
 
 def reference_parts(source: dict) -> list[tuple[str, bool]]:
-    return list(format_reference(source).runs)
+    return [(run.text, run.italic) for run in format_reference(source).runs]
 
 
 def in_text_uses_et_al(author_count: int, brief: str = "") -> bool:
     del brief
     names = [{"family": f"Author{i}", "given": "A."} for i in range(author_count)]
-    cited = HarvardCatalog.from_sources(
-        [{"source_id": "s1", "authors": names, "year": "2020", "title": "Work"}]
-    ).cite({"source_id": "s1"})
+    cited = harvard_cite(
+        [{"source_id": "s1", "authors": names, "year": "2020", "title": "Work"}],
+        {"source_id": "s1"},
+    )
     return "et al." in cited
 
 

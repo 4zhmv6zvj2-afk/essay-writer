@@ -108,8 +108,8 @@ def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
 
 def test_lookup_container_issue_place_and_accessed_are_not_retyped(workspace):
     """A look-up fills a blank field. A different value is still invented."""
+    from camp_cite.styles.harvard_ctr import format_reference
     from essay_writer.citations.cite_open import apply_opened_citation
-    from essay_writer.citations.harvard import format_reference
     from essay_writer.citations.not_in_sources import gather_source
     from essay_writer.workspace.state import load_state, save_state
 

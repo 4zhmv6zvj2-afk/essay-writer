@@ -23,12 +23,12 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer.citations.harvard._docx import _parse_citation_ids
 from essay_writer.research.saved_sources import (
     all_gathered,
     load_citation_list,
     receive_sources,
 )
+from essay_writer.word.render import _parse_citation_instruction
 from essay_writer.workspace.paths import (
     essay_dir,
     relative,
@@ -308,13 +308,13 @@ def test_receive_sources_preserves_populated_fields_and_rejects_unverified_model
 
 
 def test_parse_citation_ids_handles_escaped_quotes_and_unclosed_backslashes_linearly() -> None:
-    """_parse_citation_ids unescapes quoted tokens and avoids ReDoS on unclosed escapes."""
+    """_parse_citation_instruction unescapes quoted tokens and avoids ReDoS on unclosed escapes."""
     instr = r'CITATION "doi:10.1000/\"quoted\"\\id" \p 12 \m "src-2" \l 1033'
-    assert _parse_citation_ids(instr) == [r'doi:10.1000/"quoted"\id', "src-2"]
+    assert _parse_citation_instruction(instr) == [(r'doi:10.1000/"quoted"\id', "12"), ("src-2", "")]
 
     unclosed_bare = '"' + r"\!" * 40
     unclosed_citation = "CITATION " + unclosed_bare
     started = time.perf_counter()
-    assert _parse_citation_ids(unclosed_bare) == []
-    assert _parse_citation_ids(unclosed_citation) == [unclosed_bare]
+    assert _parse_citation_instruction(unclosed_bare) == []
+    assert _parse_citation_instruction(unclosed_citation) == [(unclosed_bare, "")]
     assert time.perf_counter() - started < 0.5

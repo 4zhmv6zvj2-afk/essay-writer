@@ -18,9 +18,8 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import docx_citation_fields, recorded_marker_draft
+from helpers import docx_citation_fields, harvard_reference_entries, recorded_marker_draft
 
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.domain.ir import (
@@ -347,7 +346,7 @@ def _share_lettering_author(left: dict[str, object], right: dict[str, object]) -
         {**left, "source_id": "left", "year": "2020", "title": "Alpha"},
         {**right, "source_id": "right", "year": "2020", "title": "Beta"},
     ]
-    years = [entry.year_display for entry in HarvardCatalog.from_sources(pair).reference_entries()]
+    years = [entry.year_display for entry in harvard_reference_entries(pair)]
     return years == ["2020a", "2020b"]
 
 

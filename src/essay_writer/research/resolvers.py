@@ -14,9 +14,9 @@ import urllib.parse
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final
 
+from camp_cite import page_value_kind
 from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
-from essay_writer.citations.harvard import page_value_kind
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.source_relevance import (
     RelevanceContext,

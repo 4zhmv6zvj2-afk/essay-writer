@@ -14,10 +14,10 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from lxml import etree
 
+from camp_cite import read_docx as camp_read_docx
 from essay_writer import student_voice
 from essay_writer.brief.assignment_gate import top_column_quote
 from essay_writer.citations import not_in_sources
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.word import docx_primitives, render
 from essay_writer.word.docx_primitives import MAX_DOCX_MEMBER_BYTES, open_docx_safe
 
@@ -109,8 +109,8 @@ def test_docx_readers_handle_xpath_hostile_style_ids(tmp_path: Path) -> None:
     styles = docx_primitives.docx_style_names(doc)
     assert docx_primitives.paragraph_style_name(doc.paragraphs[0], styles).startswith("Heading")
 
-    report = HarvardCatalog.from_sources(()).verify(bad_docx)
-    assert report.ok is True, report.misses
+    snapshot = camp_read_docx(bad_docx)
+    assert snapshot.body_paragraphs and snapshot.body_paragraphs[0].text == "Introduction"
     assert render.read_citation_fields(doc, []).paragraphs[0] == "Introduction"
 
 

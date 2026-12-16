@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.writer_markers import (
     check_writer_text,
     marker_ids,
@@ -449,10 +448,13 @@ def test_word_render_secondary_citation_and_excludes_primary_from_references(
     assert "(2022)" in ref_lines[0]
     assert all("Bloggs" not in line for line in ref_lines)
 
-    # Harvard bibliography verification passes cleanly on the compiled .docx.
-    catalog = HarvardCatalog.from_sources(sources, cited_ids=["S1"])
-    compliance = catalog.verify(docx_path, accounted_only=True)
-    assert compliance.ok is True, compliance.miss_dicts()
+    # Rendered reference paragraph italicises the journal title cleanly.
+    ref_heading_idx = next(
+        i for i, p in enumerate(doc.paragraphs) if p.text.strip() == "References"
+    )
+    ref_paras = [p for p in doc.paragraphs[ref_heading_idx + 1 :] if p.text.strip()]
+    assert len(ref_paras) == 1
+    assert any(r.italic and "Transport Policy" in (r.text or "") for r in ref_paras[0].runs)
 
     # read_citation_fields preserves secondary citation markers.
     field_read = read_citation_fields(docx_path, sources)

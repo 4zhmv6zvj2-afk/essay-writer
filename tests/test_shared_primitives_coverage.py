@@ -1,4 +1,4 @@
-"""Focused unit tests for surviving shared primitives: docx_primitives, harvard._runs, textutil, draft_from_review, files."""
+"""Focused unit tests for surviving shared primitives: docx_primitives, camp_cite harvard_ctr runs, textutil, draft_from_review, files."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from helpers import ESSAY, open_sequence
 
+from camp_cite.styles import harvard_ctr as harvard_runs
 from essay_writer.citations import textutil
-from essay_writer.citations.harvard import _runs as harvard_runs
 from essay_writer.word import docx_primitives, draft_from_review
 from essay_writer.workspace import files
 from essay_writer.workspace.paths import essay_dir, kb1_module_dir, uploads_dir, work_dir
@@ -119,9 +119,9 @@ def test_docx_primitives_extract_body_and_rewrite_token(tmp_path: Path) -> None:
 def test_harvard_runs_styles_saved_and_known_reference_lines() -> None:
     """style_reference_line handles books, chapters, journals, reviews, abbreviations, and known sources."""
     assert harvard_runs.style_reference_line("").runs == ()
-    assert harvard_runs._runs_for_saved_line("").runs == ()
-    assert harvard_runs._mark_span("Line", "   ") is None
-    assert harvard_runs._mark_span("Line", "Missing") is None
+    assert harvard_runs.runs_for_saved_line("").runs == ()
+    assert harvard_runs.mark_span("Line", "   ") is None
+    assert harvard_runs.mark_span("Line", "Missing") is None
 
     # Book chapter with editor
     chap = (

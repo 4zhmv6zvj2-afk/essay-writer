@@ -12,7 +12,7 @@ When broadening a parser, matcher, or regex for a new phrasing (cover-page field
 
 ## 3. Single-owner consolidation completeness
 
-When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/harvard/`, or `research/sources.py`), grep across `src/essay_writer/` for shadow copies of constants, tables, or direct file writers left behind in callers.
+When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/camp_cite_adapter.py`, or `research/sources.py`), grep across `src/essay_writer/` for shadow copies of constants, tables, or direct file writers left behind in callers.
 
 ## 4. Observable-artifact assertions
 
