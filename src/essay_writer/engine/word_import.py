@@ -36,6 +36,7 @@ from essay_writer.citations.camp_cite_adapter import (
     org_acronyms,
     plan_citation_surfaces,
     quote_spans,
+    split_trailing_org_acronym,
     strip_possessive_suffix,
 )
 from essay_writer.citations.textutil import fold_name
@@ -198,26 +199,25 @@ _CITE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _ET_AL_NORM_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:,\s*|\s+)\b(?:et\.?\s+al\.?|and\s+others)\b\.?", re.IGNORECASE
+    r"(?:,\s*+|\s++)\b(?:et\.?\s++al\.?|and\s++others)\b\.?", re.IGNORECASE
 )
-_TRAILING_ED_QUAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?>(?:\s*\(\s*(?:eds?|comp|trans)\.?\s*\)|\s*,?\s*\b(?:eds?|comp|trans)\.?\s*)+)$",
+_TRAILING_ED_QUAL_ONE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\(\s*+(?:eds?|comp|trans)\.?\s*+\)|\b(?:eds?|comp|trans)\.?)$",
     re.IGNORECASE,
 )
-_TRAILING_ORG_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*\(([A-Z][A-Z0-9&.\-]{1,15})\)\s*$"
-)
 _TRAILING_ORG_BRACKET_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*\[([A-Z][A-Z0-9&.\-]{1,15})\]\s*$"
+    r"\[([A-Z][A-Z0-9&.\-]{1,15})\]$"
 )
 _DOTTED_ACRONYM_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:[A-Z]\.){2,}")
-_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)\s*$")
+_GEN_SUFFIX_END_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,[ \t]*+|[ \t]++)(?:Jr\.?|Sr\.?|II|III|IV)$"
+)
 _INLINE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:,\s*|\s+)(?:Jr\.?|Sr\.?|II|III|IV)(?=\s*(?:&|\band\b)|$)"
+    r"(?:,\s*+|\s++)(?:Jr\.?|Sr\.?|II|III|IV)(?=\s*+(?:&|\band\b)|$)"
 )
 _BARE_GEN_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV)$")
-_AND_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*(?:&|\band\b)\s*", re.IGNORECASE)
-_OXFORD_COMMA_AND_RE: Final[re.Pattern[str]] = re.compile(r",\s+and\s+")
+_AND_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t]*+(?:&|\band\b)[ \t]*+", re.IGNORECASE)
+_OXFORD_COMMA_AND_RE: Final[re.Pattern[str]] = re.compile(r",\s++and\s++")
 _INSTITUTION_CONNECTORS: Final[frozenset[str]] = frozenset(
     {"of", "the", "for", "and", "&", "in", "on", "to", "at", "by", "with"}
 )
@@ -354,19 +354,59 @@ def _fold_diacritics(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+def _strip_trailing_ed_qualifiers(text: str) -> str:
+    """Strip trailing editorial/translator qualifiers (``(ed.)``, ``, eds.``) in strict O(N)."""
+    working = " ".join(text.split())
+    while working:
+        if not working.endswith((")", ".", "d", "D", "s", "S", "p", "P")):
+            break
+        tail_start = max(0, len(working) - 32)
+        match = _TRAILING_ED_QUAL_ONE_RE.search(working, tail_start)
+        if match is None:
+            break
+        working = working[: match.start()].rstrip(" \t\r\n,")
+    return working
+
+
+def _strip_trailing_bracket_acronym(text: str) -> str:
+    """Strip a trailing square-bracketed acronym ``Name [ACR]`` in strict O(1) tail time."""
+    cleaned = text.rstrip()
+    if not cleaned or not cleaned.endswith("]"):
+        return cleaned
+    tail_start = max(0, len(cleaned) - 24)
+    match = _TRAILING_ORG_BRACKET_ACRONYM_RE.search(cleaned, tail_start)
+    if match is None:
+        return cleaned
+    return cleaned[: match.start()].rstrip()
+
+
+def _strip_trailing_gen_suffix(text: str) -> str:
+    """Strip a trailing generational suffix (``Jr.``, ``III``, etc.) in strict O(1) tail time."""
+    cleaned = text.rstrip()
+    if not cleaned or not cleaned.endswith((".", "r", "I", "V")):
+        return cleaned
+    tail_start = max(0, len(cleaned) - 24)
+    match = _GEN_SUFFIX_END_RE.search(cleaned, tail_start)
+    if match is None:
+        return cleaned
+    return cleaned[: match.start()].rstrip()
+
+
 def _normalize_author_key(text: str) -> str:
-    folded = _fold_diacritics(text)
+    folded = " ".join(_fold_diacritics(text).split())
+    if not folded:
+        return ""
     folded = folded.replace("\u2018", "'").replace("\u2019", "'")
-    folded = _TRAILING_ED_QUAL_RE.sub("", folded)
-    folded = _TRAILING_ORG_ACRONYM_RE.sub("", folded)
-    folded = _TRAILING_ORG_BRACKET_ACRONYM_RE.sub("", folded)
+    folded = _strip_trailing_ed_qualifiers(folded)
+    folded, _ = split_trailing_org_acronym(folded)
+    folded = _strip_trailing_bracket_acronym(folded)
     if not _is_corporate_author(folded):
         folded = _INLINE_GEN_SUFFIX_RE.sub("", folded)
     folded = _DOTTED_ACRONYM_RE.sub(lambda m: m.group(0).replace(".", ""), folded)
     folded = _ET_AL_NORM_RE.sub(" et al", folded)
     folded = _AND_SEP_RE.sub(" and ", folded)
     folded = _OXFORD_COMMA_AND_RE.sub(" and ", folded)
-    folded = re.sub(r"\s*,\s*", ", ", folded)
+    folded = re.sub(r"[ \t]*+,[ \t]*+", ", ", folded)
     folded = " ".join(folded.split()).strip(" ,.;:'\"")
     return folded.casefold()
 
@@ -424,14 +464,14 @@ def _evidence_to_harvard_sources(records: Sequence[EvidenceRecord]) -> list[dict
 
 
 def _is_corporate_author(raw_author: str) -> bool:
-    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
+    cleaned = _strip_trailing_ed_qualifiers(ET_AL_TAIL.sub("", raw_author.strip())).strip()
     if not cleaned:
         return False
     if is_organisation_name(cleaned):
         return True
     if "," in cleaned:
         return False
-    if _TRAILING_ORG_ACRONYM_RE.search(cleaned):
+    if split_trailing_org_acronym(cleaned)[1]:
         return True
     words = cleaned.split()
     if len(words) == 1:
@@ -460,14 +500,14 @@ def _org_spelling_variants(org_name: str) -> set[str]:
 
 
 def _split_person_entry(raw_author: str) -> tuple[str, str]:
-    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
-    cleaned = _GEN_SUFFIX_RE.sub("", cleaned).strip()
+    cleaned = _strip_trailing_ed_qualifiers(ET_AL_TAIL.sub("", raw_author.strip())).strip()
+    cleaned = _strip_trailing_gen_suffix(cleaned).strip()
     if not cleaned:
         return "", ""
     if "," in cleaned:
         family, given = cleaned.split(",", 1)
-        family = _GEN_SUFFIX_RE.sub("", family.strip()).strip()
-        given = _GEN_SUFFIX_RE.sub("", given.strip()).strip()
+        family = _strip_trailing_gen_suffix(family.strip()).strip()
+        given = _strip_trailing_gen_suffix(given.strip()).strip()
         if ";" in given or _AND_SEP_RE.search(given):
             return family, ""
         return family, given
@@ -525,12 +565,12 @@ def _given_initial_forms(given: str) -> tuple[list[str], list[str]]:
 
 def _single_author_forms(raw_author: str) -> tuple[str, list[str]]:
     """Return (primary_surface, all_surface_forms) for one author entry."""
-    cleaned = _TRAILING_ED_QUAL_RE.sub("", ET_AL_TAIL.sub("", raw_author.strip())).strip()
+    cleaned = _strip_trailing_ed_qualifiers(ET_AL_TAIL.sub("", raw_author.strip())).strip()
     if not cleaned:
         return "", []
     if _is_corporate_author(cleaned):
         forms: list[str] = []
-        base = _TRAILING_ORG_ACRONYM_RE.sub("", cleaned).strip()
+        base, _ = split_trailing_org_acronym(cleaned)
         for cand in (cleaned, base):
             if cand:
                 for sp in _org_spelling_variants(cand):
@@ -1671,9 +1711,16 @@ def _relink_narrative_citations(
             ]
             # Drop trailing "[ABBR]" from prose before replacing "(2023, p. 5)" -> "[@S11, p. 5]"
             author_slice = text[abs_author_start:p_start]
-            bracket_abbr = _TRAILING_ORG_BRACKET_ACRONYM_RE.search(author_slice.rstrip())
+            trimmed_author = author_slice.rstrip()
+            bracket_abbr = (
+                _TRAILING_ORG_BRACKET_ACRONYM_RE.search(
+                    trimmed_author, max(0, len(trimmed_author) - 24)
+                )
+                if trimmed_author.endswith("]")
+                else None
+            )
             replace_start = (
-                abs_author_start + bracket_abbr.start() + 1
+                abs_author_start + bracket_abbr.start()
                 if bracket_abbr is not None and not is_possessive
                 else p_start
             )

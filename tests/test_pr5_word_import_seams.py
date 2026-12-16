@@ -30,6 +30,7 @@ from essay_writer.citations.camp_cite_adapter import (
     parse_author_date_citations,
     plan_citation_surfaces,
     quote_spans,
+    split_trailing_org_acronym,
     strip_possessive_suffix,
 )
 from essay_writer.domain.ir import (
@@ -41,11 +42,7 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.domain.manuscript_codec import manuscript_to_markdown
-from essay_writer.engine.word_import import (
-    _build_citation_lookup,
-    _relink_paragraph_citations,
-    import_edited_word_manuscript,
-)
+from essay_writer.engine.word_import import import_edited_word_manuscript
 from essay_writer.word.docx_primitives import (
     MAX_COMMENTS_XML_BYTES,
     TutorComment,
@@ -572,29 +569,76 @@ def test_word_import_round_trip_across_all_three_styles(
     assert result.tutor_comments[0].resolved is False
 
 
-def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs() -> None:
-    """Repeated parenthetical spans and whitespace-only org strings stay strictly linear."""
-    lookup = _build_citation_lookup(_sample_evidence(), referencing_style="harvard_ctr")
+def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
+    tmp_path: Path,
+) -> None:
+    """Adversarial whitespace, repeated parentheticals, and author qualifiers stay strictly linear."""
+    evidence = EvidenceCatalog(
+        records=(
+            *_sample_evidence().records,
+            EvidenceRecord(
+                source_id="S6",
+                title="Edited Urban Reader",
+                authors=("Brown, Alice (ed.)",),
+                year="2018",
+            ),
+            EvidenceRecord(
+                source_id="S7",
+                title="Global Standards",
+                authors=("World Health Organization (WHO)",),
+                year="2023",
+            ),
+            EvidenceRecord(
+                source_id="S8",
+                title="Generational Suffix Study",
+                authors=("King, Martin Jr.",),
+                year="2017",
+            ),
+            EvidenceRecord(
+                source_id="S9",
+                title="Whitespace-Padded Author Source",
+                authors=((" " * 2_000) + "Taylor" + (" " * 2_000),),
+                year="2016",
+            ),
+        )
+    )
 
-    for payload in (". (2020) " * 5_000, "a (2020) " * 5_000):
+    for payload in (". (2020) " * 2_000, "a (2020) " * 2_000):
         t0 = time.perf_counter()
         pos = payload.find("(2020)")
         while pos != -1:
             floor = clause_floor_before(payload, pos)
             assert pos - floor <= 512
             pos = payload.find("(2020)", pos + 6)
-        relinked_text, relinked_n, _unrec = _relink_paragraph_citations(payload, lookup)
-        elapsed = time.perf_counter() - t0
-        assert elapsed < 0.5, f"Non-linear runtime on adversarial input: {elapsed:.3f}s"
-        assert relinked_n == 0
-        assert relinked_text == payload
+        assert (time.perf_counter() - t0) < 0.2
+
+    adversarial_docx = _build_base_docx(
+        tmp_path / "adversarial.docx",
+        [
+            ("Introduction", (" " * 5_000) + "Lead text. " + (". (2020) " * 2_000)),
+            ("Discussion", "a (2020) " * 2_000),
+        ],
+    )
+    t0 = time.perf_counter()
+    adv_res = import_edited_word_manuscript(
+        adversarial_docx,
+        sequence_id="seq-pr5-adv",
+        contract=_sample_contract("harvard_ctr"),
+        evidence=evidence,
+        parent_manuscript=None,
+        referencing_style="harvard_ctr",
+    )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.5, f"Non-linear runtime on adversarial .docx: {elapsed:.3f}s"
+    assert adv_res.relinked_citations == 0
 
     # Whitespace-only organisation input must not backtrack.
     t0 = time.perf_counter()
     assert org_acronyms(" " * 50_000) == set()
+    assert split_trailing_org_acronym(" " * 50_000) == ("", "")
     assert (time.perf_counter() - t0) < 0.1
 
-    # Abbreviations (et al., Dr., U.S.) remain intact across clause_floor_before and narrative relinking.
+    # Abbreviations (et al., Dr., U.S.) remain intact across clause_floor_before.
     for sample, expected_prefix in (
         ("Earlier note. Dr. Smith (2020) argued this.", "Dr. Smith"),
         ("Earlier note. Smith et al. (2020) argued this.", "Smith et al."),
@@ -607,8 +651,32 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs() -> N
         floor = clause_floor_before(sample, p_start)
         assert sample[floor:p_start].strip() == expected_prefix
 
-    abbr_para = "Background. Dr. Smith (2020) and Smith and Jones (2021) confirmed the trend."
-    out_para, relinked_count, _unrec = _relink_paragraph_citations(abbr_para, lookup)
-    assert "@S1" in out_para
-    assert "@S2" in out_para
-    assert relinked_count == 2
+    # Normal narrative, editorial, org-acronym, and generational-suffix citations still re-link cleanly.
+    qual_docx = _build_base_docx(
+        tmp_path / "qualifiers.docx",
+        [
+            (
+                "Introduction",
+                "Background. Dr. Smith (2020) and Smith and Jones (2021) confirmed the trend. "
+                "Further analysis (Brown, 2018; WHO, 2023; King, 2017) aligns with Brown (2018) "
+                "and King Jr. (2017).",
+            ),
+            ("Discussion", "Closing synthesis (Smith, 2020)."),
+        ],
+    )
+    qual_res = import_edited_word_manuscript(
+        qual_docx,
+        sequence_id="seq-pr5-qual",
+        contract=_sample_contract("harvard_ctr"),
+        evidence=evidence,
+        parent_manuscript=None,
+        referencing_style="harvard_ctr",
+    )
+    intro_out = "\n\n".join(
+        " ".join(s.text for s in para) for para in qual_res.manuscript.sections[0].paragraphs
+    )
+    assert "@S1" in intro_out
+    assert "@S2" in intro_out
+    assert "[@S6; @S7; @S8]" in intro_out
+    assert "@S6" in intro_out
+    assert "@S8" in intro_out

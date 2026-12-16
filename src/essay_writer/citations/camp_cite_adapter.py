@@ -78,6 +78,7 @@ __all__ = [
     "quote_spans",
     "sort_name",
     "source_mapping_to_card",
+    "split_trailing_org_acronym",
     "strip_possessive_suffix",
     "style_display_name",
     "style_saved_reference_line",
@@ -541,18 +542,26 @@ def no_date_year_key() -> str:
     return normalize_year_token("n.d.")[0]
 
 
+def split_trailing_org_acronym(org_name: str) -> tuple[str, str]:
+    """Split a trailing parenthetical acronym ``Name (ACR)`` into ``(base, acronym)`` in O(N)."""
+    cleaned = org_name.strip()
+    if not cleaned or not cleaned.endswith(")"):
+        return cleaned, ""
+    tail_start = max(0, len(cleaned) - 24)
+    match = _TRAILING_ORG_ACRONYM_RE.search(cleaned, tail_start)
+    if match is None:
+        return cleaned, ""
+    return cleaned[: match.start()].rstrip(), match.group(1)
+
+
 def org_acronyms(org_name: str) -> set[str]:
     """Derive plausible uppercase/mixed acronyms for an organisation name via ``camp_cite``."""
     out: set[str] = set()
-    cleaned = org_name.strip()
-    if not cleaned:
+    base, explicit_acr = split_trailing_org_acronym(org_name)
+    if explicit_acr:
+        out.add(explicit_acr)
+    if not base:
         return out
-    explicit = _TRAILING_ORG_ACRONYM_RE.search(cleaned) if cleaned.endswith(")") else None
-    if explicit is not None:
-        out.add(explicit.group(1))
-        base = cleaned[: explicit.start()].rstrip()
-    else:
-        base = cleaned
     camp_base = _camp_org_acronym(base)
     if len(camp_base) >= 2:
         out.add(camp_base.upper())
