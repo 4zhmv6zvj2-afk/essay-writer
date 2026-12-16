@@ -15,6 +15,7 @@ from camp_cite.model import (
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
+    SourceType,
     StyleCapabilities,
     StyleMetadata,
     TextRun,
@@ -45,7 +46,11 @@ from camp_cite.styles.harvard_ctr._authors import (
     sort_name,
     structured_author_text,
 )
-from camp_cite.styles.harvard_ctr._common import merge_runs
+from camp_cite.styles.harvard_ctr._common import (
+    extract_embedded_year,
+    merge_runs,
+    resolve_mapping_source_type,
+)
 from camp_cite.styles.harvard_ctr._extended import ctr_in_text_name_and_year
 from camp_cite.styles.harvard_ctr._format import (
     StyledLine,
@@ -122,6 +127,10 @@ __all__ = [
 ]
 
 _YEAR_NUMBER = re.compile(r"(\d{4})")
+_ONGOING_YEAR_RE = re.compile(
+    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
+    re.IGNORECASE,
+)
 
 
 def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
@@ -137,7 +146,24 @@ def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     yr = clean_text(source.get("year"))
     if yr:
+        ongoing = _ONGOING_YEAR_RE.fullmatch(yr)
+        if ongoing is not None:
+            prefix = "ca. " if yr.casefold().startswith("ca.") else ""
+            return f"{prefix}{int(ongoing.group(1))}\u2013{ongoing.group(2).lower()}"
         return yr
+    raw_pub = clean_text(source.get("published_date")) or clean_text(source.get("date"))
+    if raw_pub:
+        ongoing_pub = _ONGOING_YEAR_RE.fullmatch(raw_pub)
+        if ongoing_pub is not None:
+            prefix = "ca. " if raw_pub.casefold().startswith("ca.") else ""
+            return f"{prefix}{int(ongoing_pub.group(1))}\u2013{ongoing_pub.group(2).lower()}"
+    stype = resolve_mapping_source_type(source)
+    if stype in {SourceType.CASE_LAW, SourceType.LEGISLATION}:
+        embedded = extract_embedded_year(
+            clean_str(source.get("legal_citation"))
+        ) or extract_embedded_year(clean_str(source.get("title")))
+        if embedded:
+            return embedded
     conf_date = source.get("conference_date")
     if isinstance(conf_date, Mapping) and isinstance(conf_date.get("year"), int):
         return str(conf_date["year"])
@@ -453,6 +479,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 str,
                 str,
                 str,
+                str,
                 str | None,
                 str | None,
             ]
@@ -495,6 +522,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                     name_runs,
                     s_name,
                     year,
+                    raw_year,
                     loc,
                     item.prefix.strip(),
                     item.suffix.strip(),
@@ -506,8 +534,8 @@ class HarvardCtrPlugin(BaseStylePlugin):
         if len(rendered_rows) > 1:
             rendered_rows.sort(
                 key=lambda row: (
-                    year_sort_key(row[9] or row[4]),
-                    fold_sort_text(row[8] or row[3]),
+                    year_sort_key(row[10] or row[5]),
+                    fold_sort_text(row[9] or row[3]),
                     fold_sort_text(row[1]),
                     row[0],
                 )
@@ -559,9 +587,19 @@ class HarvardCtrPlugin(BaseStylePlugin):
 
         final_runs: list[TextRun] = []
         if len(rendered_rows) == 1:
-            _idx, _name, name_runs, _sname, year, loc, prefix, suffix, prim_author, prim_year = (
-                rendered_rows[0]
-            )
+            (
+                _idx,
+                _name,
+                name_runs,
+                _sname,
+                year,
+                _sort_year,
+                loc,
+                prefix,
+                suffix,
+                prim_author,
+                prim_year,
+            ) = rendered_rows[0]
             if form == "narrative" and not cluster.suppress_author and prim_author:
                 final_runs.append(TextRun(f"{prim_author} ("))
                 if prefix:
@@ -622,11 +660,11 @@ class HarvardCtrPlugin(BaseStylePlugin):
                     _inside_runs(
                         row[2],
                         row[4],
-                        row[5],
                         row[6],
                         row[7],
                         row[8],
                         row[9],
+                        row[10],
                         suppress_author=cluster.suppress_author,
                     )
                 )

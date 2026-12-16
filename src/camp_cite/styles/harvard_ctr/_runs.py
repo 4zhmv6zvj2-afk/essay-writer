@@ -39,10 +39,12 @@ _POST_TITLE_REST = re.compile(
     r"^(?:available\s++at:|translated\s++by\b|directed\s++by\b|\d+(?:st|nd|rd|th)\s++edn\.?\b)",
     re.IGNORECASE,
 )
-_SOCIAL_PLATFORM_BRACKET = re.compile(
-    r"^['‘][^'’]{1,400}['’]\s++\[[^\]]{1,60}\]",
+_SOCIAL_PLATFORM_TAIL = re.compile(r"['’]\s++\[[^\]]{1,60}\]")
+_SAVED_TITLE_LED_PREFIX = re.compile(
+    r"^(?:Directed\s++by\b|\[(?:Film|Podcast|Webinar|Computer\s++program|Mobile\s++app|Large\s++language\s++model|Dataset)\])",
+    re.IGNORECASE,
 )
-_SAVED_FILM_PREFIX = re.compile(r"^Directed\s++by\b", re.IGNORECASE)
+_SAVED_TRANSLATED_SUFFIX = re.compile(r"^(.*?\S)\s++(\[[^\]]{1,120}\])$")
 _SAVED_UK_ACT_LINE = re.compile(
     r"^([^.]{3,160}\b(?:Act|Ordinance|Regulations?|Order)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+[A-Za-z]?)?)(?=\.\s++Available\s++at:|\.$)",
     re.IGNORECASE,
@@ -52,16 +54,35 @@ _SAVED_HK_ORDINANCE_LINE = re.compile(
     re.IGNORECASE,
 )
 _SAVED_EU_REGULATION_LINE = re.compile(
-    r"^(Regulation\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5})(?=\.\s++Available\s++at:|\.$)",
+    r"^((?:Regulation|Directive|Decision)\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5})(?=\s++\[|\.\s++Available\s++at:|\.$)",
     re.IGNORECASE,
 )
-_SAVED_CASE_NEUTRAL_DB = re.compile(
-    r"^(['‘][^'’]{2,200}['’](?:\s++\[[^\]]{1,120}\])?(?:\s++\(\d{4}[a-z]?\))?\s++"
-    r"[^.]{0,120}(?:\[(?:1[89]\d{2}|20\d{2})\]|（(?:1[89]\d{2}|20\d{2})）|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|U\.S\.|ECLI:EU:)\b)[^.]{0,120}\.\s++)"
-    r"([^.]{2,120})(?=\.\s++Available\s++at:|\.$)",
+_SAVED_AU_ACT_LINE = re.compile(
+    r"^([^.]{3,160}\b(?:Act|Ordinance|Code|Bill|Law)\s++(?:1[6-9]\d{2}|20\d{2}))(?=\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\))",
+    re.IGNORECASE,
+)
+_SAVED_US_STATUTE_LINE = re.compile(
+    r"^([^.,]{3,160})(?=,\s++(?:\d{1,3}\s++U\.S\.C\.|\d{1,3}\s++Stat\.|\d{1,3}\s++C\.F\.R\.|Pub\.\s*+L\.))",
+    re.IGNORECASE,
+)
+_SAVED_AFTER_YEAR_LEGAL_CIT = re.compile(
+    r"^,\s++(?:Order\s++No\.\s*+\d+|\d{1,3}\s++(?:U\.S\.C\.|Stat\.|C\.F\.R\.)|Pub\.\s*+L\.|c\.\s*+\d+|Cap\.\s*+\d+)",
+    re.IGNORECASE,
+)
+_SAVED_CASE_TAIL_META = re.compile(
+    r"^(?:\s++\[[^\]]{1,120}\])?(?:\s++\(\d{4}[a-z]?\))?\s++",
+)
+_SAVED_CASE_LEGAL_MARKER = re.compile(
+    r"(?:\[(?:1[89]\d{2}|20\d{2})\]|（(?:1[89]\d{2}|20\d{2})）|\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b"
+    r"|\b\d{1,4}\s++F\.(?:2d|3d|4th)\s++\d{1,5}\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|ECLI:EU:)\b"
+    r"|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b)"
 )
 _SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
-    r"(?:\(Version\s++[^)]{1,40}\)|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
+    r"(?:\([^)]{1,40}\)\s++(?=\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])"
+    r"|\(Version\s++[^)]{1,40}\)"
+    r"|\([^)]{1,40}\bversion\)"
+    r"|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
     re.IGNORECASE,
 )
 
@@ -174,7 +195,8 @@ def _runs_for_known_source(
 
 def _style_container_rest(text: str, start: int) -> StyledLine | None:
     rest = text[start:]
-    if _CHAPTER_LEAD.match(rest):
+    chapter_m = _CHAPTER_LEAD.match(rest)
+    if chapter_m is not None:
         editor = _EDITOR_END.search(rest)
         if editor:
             title_start = editor.end()
@@ -189,8 +211,34 @@ def _style_container_rest(text: str, start: int) -> StyledLine | None:
                         (rest[title_start + end :], False),
                     ),
                 )
+        lead_end = chapter_m.end()
+        body = rest[lead_end:]
+        dot_end = _title_break_end(body)
+        break_at = _CONTAINER_BREAK.search(body)
+        if break_at is not None and (
+            dot_end <= 0 or break_at.start() < dot_end or body[break_at.start() - 1] == "."
+        ):
+            end = break_at.start()
+        else:
+            end = dot_end if dot_end > 0 else len(body)
+        container_part = body[:end]
+        if container_part.strip():
+            return _to_styled(
+                text,
+                (
+                    (text[: start + lead_end], False),
+                    (container_part, True),
+                    (body[end:], False),
+                ),
+            )
     break_at = _CONTAINER_BREAK.search(rest)
-    end = break_at.start() if break_at else _title_break_end(rest)
+    dot_end = _title_break_end(rest)
+    if break_at is not None and (
+        dot_end <= 0 or break_at.start() < dot_end or rest[break_at.start() - 1] == "."
+    ):
+        end = break_at.start()
+    else:
+        end = dot_end
     if end < 0:
         end = len(rest)
     journal = rest[:end]
@@ -213,7 +261,94 @@ def _looks_like_post_title_metadata(rest: str) -> bool:
         return True
     first_dot = rest.find(".")
     first_colon = rest.find(":")
-    return 0 < first_colon and (first_dot < 0 or first_colon < first_dot)
+    if 0 < first_colon and (first_dot < 0 or first_colon < first_dot):
+        return True
+    # Standalone TV / title-led publisher tail (e.g. "BBC." or "HBO. Available at: ...")
+    if first_dot > 0:
+        after_first = rest[first_dot + 1 :].lstrip()
+        if not after_first or after_first.casefold().startswith("available at:"):
+            return True
+    return False
+
+
+def _find_quoted_prefix_end(text: str) -> int:
+    """Return index of closing single quote for a single-quoted prefix, skipping inner apostrophes."""
+    if not text or text[0] not in ("'", "\u2018"):
+        return -1
+    limit = min(len(text), 420)
+    for idx in range(2, limit):
+        ch = text[idx]
+        if ch in ("'", "\u2019"):
+            nxt = text[idx + 1] if idx + 1 < len(text) else ""
+            if not nxt or nxt in " \t.,;:!?)]":
+                return idx
+    return -1
+
+
+def _is_social_media_rest(rest: str) -> bool:
+    if not rest or rest[0] not in ("'", "\u2018"):
+        return False
+    avail_idx = rest.casefold().find("available at:")
+    window = rest[:avail_idx] if avail_idx > 0 else rest
+    return _SOCIAL_PLATFORM_TAIL.search(window) is not None
+
+
+def _style_prefix_with_optional_translated(text: str, prefix: str) -> StyledLine:
+    m = _SAVED_TRANSLATED_SUFFIX.match(prefix)
+    if m is not None:
+        title_part = m.group(1)
+        return _to_styled(text, ((title_part, True), (text[len(title_part) :], False)))
+    return _to_styled(text, ((prefix, True), (text[len(prefix) :], False)))
+
+
+def _try_style_saved_ctr_case(text: str) -> StyledLine | None:
+    """Handle CTR case lines (with or without database, and with inner apostrophes)."""
+    q_end = _find_quoted_prefix_end(text)
+    if q_end < 2:
+        return None
+    after_q = text[q_end + 1 :]
+    meta_m = _SAVED_CASE_TAIL_META.match(after_q)
+    if meta_m is None:
+        return None
+    tail_start = q_end + 1 + meta_m.end()
+    tail = text[tail_start:]
+    if _SAVED_CASE_LEGAL_MARKER.search(tail) is None:
+        return None
+    # Locate the sentence period ending the legal citation (ignoring abbreviations like U.S. / F.3d)
+    cit_end = -1
+    for dot_m in re.finditer(r"\.", tail):
+        pos = dot_m.start()
+        nxt = tail[pos + 1 :]
+        if not nxt or nxt.startswith(" "):
+            before_dot = tail[:pos]
+            if re.search(r"(?:\bU\.S|\bS|\bCt|\bNo|\bv|\bSt)$", before_dot):
+                continue
+            cit_end = pos
+            break
+    if cit_end < 0:
+        return _to_styled(text, ((text, False),))
+    after_cit = tail[cit_end + 1 :].lstrip()
+    if not after_cit or after_cit.casefold().startswith("available at:"):
+        return _to_styled(text, ((text, False),))
+    # Optional italic database name immediately following the legal citation period
+    db_offset = tail_start + cit_end + 1
+    ws_len = len(text[db_offset:]) - len(text[db_offset:].lstrip())
+    db_start = db_offset + ws_len
+    db_rest = text[db_start:]
+    db_dot = db_rest.find(".")
+    if db_dot > 0:
+        db_name = db_rest[:db_dot]
+        after_db = db_rest[db_dot + 1 :].lstrip()
+        if db_name.strip() and (not after_db or after_db.casefold().startswith("available at:")):
+            return _to_styled(
+                text,
+                (
+                    (text[:db_start], False),
+                    (db_name, True),
+                    (text[db_start + db_dot :], False),
+                ),
+            )
+    return _to_styled(text, ((text, False),))
 
 
 def runs_for_saved_line(text: str) -> StyledLine:
@@ -221,7 +356,7 @@ def runs_for_saved_line(text: str) -> StyledLine:
     if not text:
         return StyledLine(text="", runs=())
 
-    # Saved CTR legislation without year parens: UK Act / HK Ordinance / EU Regulation
+    # Saved CTR legislation without year parens: UK Act / HK Ordinance / EU Regulation / AU Act / US Statute
     uk_act = _SAVED_UK_ACT_LINE.match(text)
     if uk_act is not None:
         return _to_styled(text, ((uk_act.group(1), True), (text[uk_act.end(1) :], False)))
@@ -231,24 +366,31 @@ def runs_for_saved_line(text: str) -> StyledLine:
     eu_reg = _SAVED_EU_REGULATION_LINE.match(text)
     if eu_reg is not None:
         return _to_styled(text, ((eu_reg.group(1), True), (text[eu_reg.end(1) :], False)))
+    au_act = _SAVED_AU_ACT_LINE.match(text)
+    if au_act is not None:
+        return _to_styled(text, ((au_act.group(1), True), (text[au_act.end(1) :], False)))
+    us_stat = _SAVED_US_STATUTE_LINE.match(text)
+    if us_stat is not None:
+        return _to_styled(text, ((us_stat.group(1), True), (text[us_stat.end(1) :], False)))
 
-    # Saved CTR case with neutral citation + italic database: 'Case' [2019] UKSC 41. *BAILII*.
-    case_db = _SAVED_CASE_NEUTRAL_DB.match(text)
-    if case_db is not None and not case_db.group(2).casefold().startswith("available at:"):
-        return _to_styled(
-            text,
-            (
-                (case_db.group(1), False),
-                (case_db.group(2), True),
-                (text[case_db.end(2) :], False),
-            ),
-        )
+    # Saved CTR case with neutral/reporter citation (with or without italic database, apostrophe-safe)
+    case_styled = _try_style_saved_ctr_case(text)
+    if case_styled is not None:
+        return case_styled
 
     year = _YEAR_PAREN.search(text)
     if year is not None:
         prefix_raw = text[: year.start()]
         prefix = prefix_raw.rstrip()
         after_year = text[year.end() :]
+
+        # Dated legislation with trailing legal citation (e.g. CN Law [translated] (2021), Order No. 91.)
+        if (
+            prefix
+            and not prefix.startswith(("'", "\u2018"))
+            and _SAVED_AFTER_YEAR_LEGAL_CIT.match(after_year)
+        ):
+            return _style_prefix_with_optional_translated(text, prefix)
 
         # Anonymous quoted article or CTR case law: 'Title' (2024), Journal / 'Case' (2018) Law Report
         if prefix.startswith(("'", "‘")) and prefix.endswith(("'", "’")):
@@ -272,12 +414,12 @@ def runs_for_saved_line(text: str) -> StyledLine:
         start = body_offset + ws_len
         rest = text[start:]
 
-        # CTR film: Title (2019) Directed by B. Joon-ho [Film]. ...
-        if prefix and not prefix.startswith(("'", "‘")) and _SAVED_FILM_PREFIX.match(rest):
-            return _to_styled(text, ((prefix, True), (text[len(prefix) :], False)))
+        # CTR title-led film / podcast / webinar: Title [Translated] (2019) Directed by ... / [Film] / [Podcast]
+        if prefix and not prefix.startswith(("'", "‘")) and _SAVED_TITLE_LED_PREFIX.match(rest):
+            return _style_prefix_with_optional_translated(text, prefix)
 
         # CTR social media: Author (2024) 'Post text' [X] 14 May. Available at: ... (NO italics!)
-        if _SOCIAL_PLATFORM_BRACKET.match(rest):
+        if _is_social_media_rest(rest):
             return _to_styled(text, ((text, False),))
 
         # Quoted article or chapter after (year)

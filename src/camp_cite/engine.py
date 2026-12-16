@@ -59,6 +59,7 @@ from camp_cite.styles._parse_common import (
     PAGE_SPAN_PATTERN,
     extract_narrative_author_span,
     find_double_quoted_spans,
+    is_plausible_author_phrase,
     is_strictly_inside_quotes,
     lead_author_key,
     normalize_year_token,
@@ -318,16 +319,91 @@ _APA_LEGAL_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"|\bRegulation\s++\(EU\)\s++\d{4}/\d{1,5}\b"
     r"|^[A-Z][A-Za-z0-9\s().'-]{1,60}\s++v\.?\s++[A-Z][A-Za-z0-9\s().'-]{1,60},)",
 )
-_CTR_SOCIAL_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"['‘][^'’]{1,400}['’]\s++\[(?:X|Twitter|Instagram|TikTok|Facebook|LinkedIn|Reddit|Threads|Bluesky|Mastodon|Weibo|WeChat)\]",
+_CTR_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\d{4}[a-z]?\)\s++['\u2018]",
+)
+_CTR_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"['\u2019]\s++\[[^\]\n]{1,60}\]",
+)
+_FREE_TEXT_EXTENDED_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[(?:Film|Computer\s++program|Computer\s++software|Mobile\s++app"
+    r"|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Data\s?set"
+    r"|Audio\s++podcast(?:\s++episode)?|Podcast|TV\s++series(?:\s++episode)?"
+    r"|Video|Webinar|Post|Status\s++update|Image\s++attached|Video\s++attached"
+    r"|Conference\s++presentation|Poster\s++(?:session|presentation))\]",
+    re.IGNORECASE,
+)
+_FREE_TEXT_EXTENDED_AV_ROLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\bDirected\s++by\b|\((?:Directors?|Executive\s++Producers?|Producers?|Hosts?|Writers?|Writer\s++&\s++Director)\))",
     re.IGNORECASE,
 )
 _FREE_TEXT_SOCIAL_OR_LEGAL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:^@[A-Za-z0-9_.-]{1,60}\.?\s++\("
     r"|\[@[^\s\]]{1,60}\]|\b(?:u|r)/[A-Za-z0-9_-]{2,40}\b"
-    r"|\b(?:UKSC|UKHL|EWCA|EWHC|HKCFA|HKCFAR|HCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+)\b"
-    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号)",
+    r"|\b\d{1,4}\s++(?:U\.S\.|Stat\.|F\.(?:2d|3d|4th))\s++\d{1,5}\b"
+    r"|\bPub\.\s*+L\.\s*+(?:No\.\s*+)?\d+"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+|Order\s++No\.\s*+\d+)\b"
+    r"|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b"
+    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
+    r"|^(?:Regulation|Directive)\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5}\b"
+    r"|^['\u2018]?[A-Z][^.\n]{1,120}\b(?:Act|Ordinance)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+|\s++\((?:Cth|NSW|Vic|Qld)\))"
+    r"|^['\u2018][^\n]{1,200}\s++v\.?\s++)",
 )
+
+
+def _strip_trailing_bracket_qual(text: str) -> str:
+    """Strip a trailing ``[...]`` qualifier (e.g. ``[@NASA]``, ``[Shoplifters]``) in O(1) time."""
+    s = text.rstrip()
+    if not s.endswith("]"):
+        return s
+    open_idx = s.rfind("[", max(0, len(s) - 122), len(s) - 1)
+    if open_idx <= 0:
+        return s
+    return s[:open_idx].rstrip()
+
+
+_STATUTE_TAIL_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
+    r",\s*+(?:§{1,2}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|paras?\.|pp?\.)\s*+[\w.\-–—()]+$",
+    re.IGNORECASE,
+)
+_LEGAL_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:[\[\(（]\s*+(1[5-9]\d{2}|20\d{2})\s*+[\]\)）]|:(1[5-9]\d{2}|20\d{2}):|\b(1[5-9]\d{2}|20\d{2})\b)"
+)
+
+
+def _is_ctr_social_ref_line(text: str) -> bool:
+    m = _CTR_SOCIAL_AFTER_YEAR_RE.search(text)
+    if m is None:
+        return False
+    rest = text[m.end() - 1 :]
+    avail_idx = rest.casefold().find("available at:")
+    window = rest[:avail_idx] if avail_idx > 0 else rest
+    tail_m = _CTR_SOCIAL_PLATFORM_TAIL_RE.search(window)
+    if tail_m is None:
+        return False
+    # Exclude [Preprint] / thesis brackets which are normal academic works
+    bracket_low = tail_m.group(0).casefold()
+    if any(tok in bracket_low for tok in ("preprint", "thesis", "dissertation")):
+        return False
+    return True
+
+
+def _is_ctr_roman_case_line(text: str) -> bool:
+    if not text.startswith(("'", "\u2018")):
+        return False
+    return bool(_APA_LEGAL_REF_RE.search(text)) or bool(re.search(r"\bv\.?\s++[A-Z]", text[:220]))
+
+
+def _is_unparsed_extended_reference(text: str) -> bool:
+    """True when a free-text reference line has extended-type cues that free-text parsers cannot reconstruct cleanly."""
+    return bool(
+        _FREE_TEXT_SOCIAL_OR_LEGAL_RE.search(text)
+        or _FREE_TEXT_EXTENDED_BRACKET_RE.search(text)
+        or _FREE_TEXT_EXTENDED_AV_ROLE_RE.search(text)
+        or _is_ctr_social_ref_line(text)
+    )
+
+
 _EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\d)(?:1[5-9]\d{2}|20\d{2})(?!\d)"
 )
@@ -420,16 +496,50 @@ def _tag_user_provenance(card: SourceCard) -> SourceCard:
     checks: tuple[tuple[str, bool], ...] = (
         ("authors", bool(card.authors)),
         ("editors", bool(card.editors)),
+        ("translators", bool(card.translators)),
+        ("other_contributors", bool(card.other_contributors)),
         ("published_date", card.published_date is not None),
+        ("accessed_date", card.accessed_date is not None),
+        ("original_date", card.original_date is not None),
+        ("conference_date", card.conference_date is not None),
         ("title", bool(card.title.strip())),
+        ("subtitle", bool(card.subtitle.strip())),
+        ("original_title", bool(card.original_title.strip())),
+        ("short_title", bool(card.short_title.strip())),
+        ("translated_title", bool(card.translated_title.strip())),
         ("container_title", bool(card.container_title.strip())),
+        ("container_title_short", bool(card.container_title_short.strip())),
+        ("collection_title", bool(card.collection_title.strip())),
+        ("volume_title", bool(card.volume_title.strip())),
         ("volume", bool(card.volume.strip())),
         ("issue", bool(card.issue.strip())),
+        ("supplement", bool(card.supplement.strip())),
         ("pages", bool(card.pages.strip())),
+        ("article_number", bool(card.article_number.strip())),
+        ("edition", bool(card.edition.strip())),
         ("publisher", bool(card.publisher.strip())),
         ("publisher_place", bool(card.publisher_place.strip())),
+        ("institution", bool(card.institution.strip())),
+        ("genre", bool(card.genre.strip())),
+        ("report_number", bool(card.report_number.strip())),
+        ("version", bool(card.version.strip())),
+        ("archive", bool(card.archive.strip())),
+        ("archive_id", bool(card.archive_id.strip())),
+        ("conference_name", bool(card.conference_name.strip())),
+        ("conference_location", bool(card.conference_location.strip())),
+        ("handle", bool(card.handle.strip())),
+        ("descriptors", bool(card.descriptors)),
+        ("part_label", bool(card.part_label.strip())),
+        ("jurisdiction", bool(card.jurisdiction.strip())),
+        ("legal_citation", bool(card.legal_citation.strip())),
+        ("court", bool(card.court.strip())),
         ("doi", bool(card.doi.strip())),
         ("url", bool(card.url.strip())),
+        ("isbn", bool(card.isbn.strip())),
+        ("issn", bool(card.issn.strip())),
+        ("pmid", bool(card.pmid.strip())),
+        ("pmcid", bool(card.pmcid.strip())),
+        ("arxiv_id", bool(card.arxiv_id.strip())),
     )
     for key, present in checks:
         if present and key not in prov:
@@ -595,6 +705,7 @@ def _missing_fields_for_style(
                 "raw_source_type": card.raw_source_type,
                 "genre": card.genre,
                 "container": card.container_title,
+                "part_label": card.part_label,
                 "other_contributors": [{"role": c.role} for c in card.other_contributors],
             }
         )
@@ -602,7 +713,7 @@ def _missing_fields_for_style(
     has_creator = bool(
         card.authors
         or card.editors
-        or (stype == SourceType.AUDIOVISUAL and card.other_contributors)
+        or (stype == SourceType.AUDIOVISUAL and (card.other_contributors or card.handle.strip()))
         or (stype == SourceType.SOCIAL_MEDIA and card.handle.strip())
     )
     if not is_legal and not is_ctr_film and not has_creator:
@@ -619,7 +730,11 @@ def _missing_fields_for_style(
     has_embedded_legal_year = is_legal and (
         bool(card.legal_citation.strip()) or bool(_EMBEDDED_YEAR_SIMPLE_RE.search(card.title))
     )
-    has_conf_date = stype == SourceType.CONFERENCE_PAPER and card.conference_date is not None
+    has_conf_date = (
+        stype == SourceType.CONFERENCE_PAPER
+        and card.conference_date is not None
+        and card.conference_date.year is not None
+    )
     if (
         not has_embedded_legal_year
         and not has_conf_date
@@ -693,7 +808,7 @@ def _missing_fields_for_style(
         if not card.url.strip() and not card.doi.strip():
             missing.append("url")
             checklist.append(
-                f"{label}: Missing URL for social media post — unarchived/ephemeral posts without a recoverable URL are treated as in-text personal communications in APA rather than reference-list entries."
+                f"{label}: Missing URL for social media post — unarchived/ephemeral posts without a recoverable URL are generally treated as in-text personal communications rather than reference-list entries."
             )
         elif (
             style_id == "harvard_ctr"
@@ -710,6 +825,16 @@ def _missing_fields_for_style(
             missing.append("legal_citation")
             checklist.append(
                 f"{label}: Missing official statutory, neutral, reporter, or docket citation ('legal_citation') — verify against the primary legal source."
+            )
+        if (
+            style_id == "harvard_ctr"
+            and card.url.strip()
+            and not card.doi.strip()
+            and card.accessed_date is None
+        ):
+            missing.append("accessed_date")
+            checklist.append(
+                f"{label}: Missing accessed date for online legal source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
             )
     elif stype == SourceType.THESIS:
         if not card.institution.strip() and not card.publisher.strip():
@@ -1022,25 +1147,45 @@ def _count_listed_authors_in_text(author_text: str) -> int:
 
 def _is_plausible_author_phrase(author_text: str) -> bool:
     """Guard against ordinary prose parentheticals triggering citation extraction."""
-    cleaned = author_text.strip(" ,.;:")
-    if not cleaned or len(cleaned) > 100:
-        return False
-    low_padded = f" {cleaned.casefold()} "
-    if any(marker in low_padded for marker in _PROSE_CLAUSE_MARKERS):
-        return False
-    words = _WORD_TOKEN_RE.findall(cleaned)
-    if not words or len(words) > 12:
-        return False
-    first_low = words[0].casefold()
-    if first_low in _NON_AUTHOR_FIRST_WORDS:
-        return False
-    # Must contain at least one capitalized word (surname or organisation)
-    if not any(w[0].isupper() for w in words):
-        return False
-    # Reject standalone numbers inside the author phrase (e.g. "Figure 1", "Section 3", "Phase 2")
-    if re.search(r"(?<![A-Za-z0-9])\d", cleaned):
-        return False
-    return True
+    return is_plausible_author_phrase(author_text)
+
+
+def _iter_balanced_paren_spans(
+    text: str, *, min_inner: int = 4, max_inner: int = 220
+) -> list[tuple[int, int, str]]:
+    """Linear-time scanner for top-level parenthesized spans allowing one level of nested parens."""
+    spans: list[tuple[int, int, str]] = []
+    n = len(text)
+    idx = 0
+    while idx < n:
+        if text[idx] != "(":
+            idx += 1
+            continue
+        depth = 1
+        pos = idx + 1
+        limit = min(n, idx + max_inner + 2)
+        valid = True
+        while pos < limit and depth > 0:
+            ch = text[pos]
+            if ch == "\n":
+                valid = False
+                break
+            if ch == "(":
+                depth += 1
+                if depth > 2:
+                    valid = False
+                    break
+            elif ch == ")":
+                depth -= 1
+            pos += 1
+        if valid and depth == 0:
+            inner = text[idx + 1 : pos - 1]
+            if len(inner) >= min_inner:
+                spans.append((idx, pos, inner))
+            idx = pos
+        else:
+            idx += 1
+    return spans
 
 
 def _extract_collapsed_extra_years(after_yr: str) -> list[str]:
@@ -1060,13 +1205,18 @@ def _extract_collapsed_extra_years(after_yr: str) -> list[str]:
     return extra
 
 
-def _extract_citations_from_paragraph(text: str, location: str) -> list[_ExtractedCitation]:
+def _extract_citations_from_paragraph(
+    text: str,
+    location: str,
+    *,
+    known_yearless_keys: frozenset[str] = frozenset(),
+) -> list[_ExtractedCitation]:
     found: list[_ExtractedCitation] = []
     quote_spans = find_double_quoted_spans(text)
-    for match in _PAREN_WINDOW_RE.finditer(text):
-        if is_strictly_inside_quotes(match.start(), match.end(), quote_spans):
+    for p_start, p_end, raw_inner in _iter_balanced_paren_spans(text):
+        if is_strictly_inside_quotes(p_start, p_end, quote_spans):
             continue
-        inner = match.group(1).strip()
+        inner = raw_inner.strip()
         if not inner:
             continue
 
@@ -1074,7 +1224,7 @@ def _extract_citations_from_paragraph(text: str, location: str) -> list[_Extract
         narr_m = _NARRATIVE_YEAR_START_RE.match(inner)
         if narr_m is not None and _SECONDARY_IN_RE.search(inner) is None:
             abbr = (narr_m.group("abbr") or "").strip()
-            narr_span = extract_narrative_author_span(text, match.start(), expected_abbr=abbr)
+            narr_span = extract_narrative_author_span(text, p_start, expected_abbr=abbr)
             if narr_span is not None:
                 a_start, author_cand, _poss = narr_span
                 if abbr and not (
@@ -1084,7 +1234,7 @@ def _extract_citations_from_paragraph(text: str, location: str) -> list[_Extract
                     narr_span = None
             if narr_span is not None:
                 a_start, author_cand, _poss = narr_span
-                if is_strictly_inside_quotes(a_start, match.end(), quote_spans):
+                if is_strictly_inside_quotes(a_start, p_end, quote_spans):
                     continue
                 first_year_raw = narr_m.group("year").strip()
                 after_narr_yr = inner[narr_m.end() :]
@@ -1127,6 +1277,24 @@ def _extract_citations_from_paragraph(text: str, location: str) -> list[_Extract
 
             yr_m = _YEAR_TOKEN_RE.search(working)
             if yr_m is None:
+                if known_yearless_keys:
+                    cand_title = _STATUTE_TAIL_LOCATOR_RE.sub("", working).strip(" ,")
+                    cand_key = _lead_author_key(cand_title) if cand_title else ""
+                    if cand_key and cand_key in known_yearless_keys:
+                        found.append(
+                            _ExtractedCitation(
+                                raw=f"({item_raw})",
+                                form="parenthetical",
+                                author_text=cand_title,
+                                lead_key=cand_key,
+                                year_norm="",
+                                year_raw="",
+                                locator_raw="",
+                                location=location,
+                                is_secondary=is_secondary,
+                                secondary_connector=sec_conn,
+                            )
+                        )
                 continue
             first_year_raw = yr_m.group(1) or yr_m.group(2) or ""
             before_yr = working[: yr_m.start()].strip(" ,")
@@ -1166,31 +1334,95 @@ def _extract_trailing_narrative_author(segment: str) -> str:
     return found[1] if found is not None else ""
 
 
+def _strip_sort_prefix(text: str) -> str:
+    """Strip outer quotes and leading social handle sigils (@, u/, r/) for alphabetical sort."""
+    s = _strip_trailing_bracket_qual(text).strip()
+    s = s.lstrip("'\"\u2018\u201c").rstrip("'\"\u2019\u201d")
+    if s.startswith("@"):
+        return s[1:]
+    if s.casefold().startswith(("u/", "r/")):
+        return s[2:]
+    return s
+
+
+def _apa_fold_sort(text: str) -> str:
+    return fold_sort_text(_strip_sort_prefix(text)).replace("'", "").replace("\u2019", "")
+
+
 def _build_reference_sort_author_key(author_slot: str, *, style_id: str) -> tuple[Any, ...]:
     """Compute a style-consistent author sort key matching the style plugin's bibliography order."""
-    contribs, _is_ed, has_et_al, _warns = parse_reference_author_slot(author_slot)
+    cleaned_slot = _strip_trailing_bracket_qual(author_slot).strip()
+    is_handle_or_quoted = cleaned_slot.startswith(
+        ("@", "'", "\u2018")
+    ) or cleaned_slot.casefold().startswith(("u/", "r/"))
+    contribs, _is_ed, has_et_al, _warns = (
+        ((), False, False, ()) if is_handle_or_quoted else parse_reference_author_slot(cleaned_slot)
+    )
     if style_id == "apa7":
         if contribs:
             return tuple(
-                (_apa_strip_leading_article(fold_sort_text(c.literal or c.family)), "")
+                (_apa_strip_leading_article(_apa_fold_sort(c.literal or c.family)), "")
                 if c.is_organisation
-                else (fold_sort_text(c.family), fold_sort_text(_apa_format_initials(c.given)))
+                else (_apa_fold_sort(c.family), fold_sort_text(_apa_format_initials(c.given)))
                 for c in contribs
             )
-        return ((_apa_strip_leading_article(fold_sort_text(author_slot)), ""),)
+        return ((_apa_strip_leading_article(_apa_fold_sort(cleaned_slot)), ""),)
 
     # Harvard CTR: ((lead_main, lead_particle, lead_initials), author_count, rest_tuples)
     if contribs:
         tuples: list[tuple[str, str, str]] = []
         for c in contribs:
             if c.is_organisation:
-                tuples.append((fold_sort_text(c.literal or c.family), "", ""))
+                tuples.append((fold_sort_text(_strip_sort_prefix(c.literal or c.family)), "", ""))
             else:
-                main, particle = _harvard_demote_particles(c.family)
+                main, particle = _harvard_demote_particles(_strip_sort_prefix(c.family))
                 tuples.append((main, particle, fold_sort_text(_harvard_given_initials(c.given))))
         count = 4 if (has_et_al and len(tuples) < 4) else len(tuples)
         return (tuples[0], count, tuple(tuples[1:]))
-    return ((fold_sort_text(author_slot), "", ""), 1, ())
+    return ((fold_sort_text(_strip_sort_prefix(cleaned_slot)), "", ""), 1, ())
+
+
+def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str]:
+    """Extract ``(title_or_case_slot, embedded_year)`` from a legal reference without ``(YYYY)``."""
+    # Strip trailing retrieval/URL clauses so accessed-date years never masquerade as publication years
+    core = re.split(
+        r"(?:\.\s++Available\s++at:|https?://|\(\s*+Accessed\s*+:)",
+        raw,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    # 1. CTR single-quoted case: 'R (Miller) v Prime Minister' Supreme Court, [2019] UKSC 41.
+    if core.startswith(("'", "\u2018")):
+        limit = min(len(core), 420)
+        q_end = -1
+        for idx in range(2, limit):
+            if core[idx] in ("'", "\u2019"):
+                nxt = core[idx + 1] if idx + 1 < len(core) else ""
+                if not nxt or nxt in " \t.,;:!?)]":
+                    q_end = idx
+                    break
+        if q_end > 1:
+            slot = core[: q_end + 1]
+            tail = core[q_end + 1 :]
+            yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(tail)
+            yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
+            return (slot, yr)
+    # 2. APA case or legislation without (YYYY): split before legal citation delimiter
+    cut_m = re.search(
+        r"(?:,\s++(?:\[\d{4}\]|\(\d{4}\)|（\d{4}）|c\.\s*+\d+|Cap\.\s*+\d+|Case\s++[CT]-|Order\s++No\.|\d+\s++U\.S\.C\.)"
+        r"|\((?:Cap\.\s*+\d+|Cth|NSW|Vic|Qld)\))",
+        core,
+        re.IGNORECASE,
+    )
+    if cut_m is not None:
+        slot = core[: cut_m.start()].strip(" .,")
+        yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(core)
+        yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
+        return (slot, yr)
+    slot = core.split(".", 1)[0].strip()
+    yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(core)
+    yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
+    return (slot, yr)
 
 
 def _parse_reference_line(
@@ -1203,17 +1435,20 @@ def _parse_reference_line(
     location = f"References entry #{index + 1}"
     m = _REF_DATE_PAREN_RE.search(raw)
     if m is not None:
-        author_slot = raw[: m.start()].strip(" .")
+        author_slot = raw[: m.start()].strip(" .,")
         after_date = raw[m.end() :].lstrip(" .")
         year_raw = m.group(1)
         year_norm, date_status, year_int = _normalize_year_token(year_raw)
     else:
-        author_slot = raw.split(".", 1)[0].strip()
+        author_slot, embedded_yr = _extract_legal_ref_slot_and_year(raw)
         after_date = raw
-        year_raw = ""
-        year_norm = ""
-        date_status = "no_date"
-        year_int = None
+        year_raw = embedded_yr
+        if embedded_yr:
+            year_norm, date_status, year_int = _normalize_year_token(embedded_yr)
+        else:
+            year_norm = ""
+            date_status = "no_date"
+            year_int = None
 
     lead_key = _lead_author_key(author_slot)
     org_abbr = _org_acronym(author_slot)
@@ -1404,7 +1639,8 @@ def _check_reference_formatting(
         )
 
     is_italic_exempt = (style_id == "apa7" and bool(_APA_LEGAL_REF_RE.search(ref.raw))) or (
-        style_id == "harvard_ctr" and bool(_CTR_SOCIAL_REF_RE.search(ref.raw))
+        style_id == "harvard_ctr"
+        and (_is_ctr_social_ref_line(ref.raw) or _is_ctr_roman_case_line(ref.raw))
     )
     if from_docx and not ref.has_italics and not is_italic_exempt:
         issues.append(
@@ -1561,14 +1797,17 @@ def _reference_matches_citation(ref: _ParsedReference, cit: _ExtractedCitation) 
     author_match = ref.lead_key == cit.lead_key or (
         bool(ref.org_acronym) and ref.org_acronym == cit.lead_key
     )
+    if not author_match and len(cit.year_norm) >= 4 and cit.year_norm[:4].isdigit():
+        # Match statutes/regulations where the citation embedded year was split out (e.g. Equality Act 2010)
+        embedded_prefix = f"{cit.lead_key} {cit.year_norm[:4]}"
+        if ref.lead_key == embedded_prefix or ref.lead_key.startswith(f"{embedded_prefix}/"):
+            author_match = True
     if not author_match:
         return False
     if not ref.year_norm or not cit.year_norm:
         return True
     if ref.year_norm == cit.year_norm:
         return True
-    # Allow bare 4-digit year match if one has a suffix or not? Strict on suffix when both have suffix,
-    # otherwise match exact year_norm so 2020a != 2020b.
     return False
 
 
@@ -1767,15 +2006,22 @@ def check(
     org_ref_keys = frozenset(org_ref_keys_set)
 
     # 3. Extract and check in-text citations across body + tables
+    known_yearless_keys = frozenset(
+        ref.lead_key for ref in parsed_refs if ref.lead_key and not ref.year_norm
+    )
     citations: list[_ExtractedCitation] = []
     for p in body_paras:
         if p.is_heading:
             continue
         loc = f"Body paragraph {p.index + 1}"
-        citations.extend(_extract_citations_from_paragraph(p.text, loc))
+        citations.extend(
+            _extract_citations_from_paragraph(p.text, loc, known_yearless_keys=known_yearless_keys)
+        )
     for p in table_paras:
         loc = f"Table cell {p.index + 1}"
-        citations.extend(_extract_citations_from_paragraph(p.text, loc))
+        citations.extend(
+            _extract_citations_from_paragraph(p.text, loc, known_yearless_keys=known_yearless_keys)
+        )
 
     for cit in citations:
         _check_in_text_citation(
@@ -1912,8 +2158,8 @@ def check(
                     severity="warning",
                     message=(
                         f"{card.source_id}: Social media post has no URL — unarchived/ephemeral "
-                        "posts (stories/livestreams) are treated as in-text personal communications "
-                        "in APA rather than reference-list entries."
+                        "posts (stories/livestreams) are generally treated as in-text personal "
+                        "communications rather than reference-list entries."
                     ),
                     source_id=card.source_id,
                     suggestion="Add a recoverable post URL or cite as an in-text personal communication.",
@@ -2881,7 +3127,7 @@ def convert(
             SourceType.LEGISLATION,
             SourceType.CASE_LAW,
             SourceType.SOCIAL_MEDIA,
-        } and _FREE_TEXT_SOCIAL_OR_LEGAL_RE.search(orig_para.text):
+        } and _is_unparsed_extended_reference(orig_para.text):
             unparsed_refs.append((idx, orig_para, cand))
             continue
         card = cand.card

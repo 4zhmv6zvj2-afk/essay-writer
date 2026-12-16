@@ -29,10 +29,13 @@ from camp_cite.coerce import (
 from camp_cite.model import SourceType, TextRun
 from camp_cite.pages import page_label, page_prefix
 from camp_cite.styles.harvard_ctr._authors import (
+    clean_genre_key,
     clean_str,
     clean_text,
     format_natural_initials_list,
     is_ctr_film_or_tv_title_led,
+    is_ctr_tv_source,
+    normalize_role_ctr,
 )
 from camp_cite.styles.harvard_ctr._common import (
     StyledLine,
@@ -72,13 +75,24 @@ EXTENDED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
 _CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 _UK_ACT_CHAPTER_RE: Final[re.Pattern[str]] = re.compile(r"^c\.\s*+\d+", re.IGNORECASE)
 _HK_CAP_RE: Final[re.Pattern[str]] = re.compile(r"^\(?Cap\.\s*+\d+", re.IGNORECASE)
-_MISSING_YEAR_TOKENS: Final[frozenset[str]] = frozenset({"no date", "n.d.", "n.d", "nd"})
+_MISSING_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:no\s++date|n\.d\.?|nd)(?:[-\s]+[a-z])?$",
+    re.IGNORECASE,
+)
+_YEAR_WITH_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}[a-z]$")
 
 
 def _strip_end_dot(text: str) -> str:
     s = text.strip()
     if s.endswith(".") and not s.endswith(".."):
         return s[:-1].rstrip()
+    return s
+
+
+def _strip_balanced_single_quotes(text: str) -> str:
+    s = text.strip()
+    if len(s) >= 2 and s[0] in ("'", "\u2018") and s[-1] in ("'", "\u2019"):
+        return s[1:-1].strip()
     return s
 
 
@@ -178,7 +192,12 @@ def _resolve_year(
 
 
 def _is_explicit_year(year: str) -> bool:
-    return bool(year) and year.strip().casefold() not in _MISSING_YEAR_TOKENS
+    s = year.strip()
+    return bool(s) and _MISSING_YEAR_PREFIX_RE.fullmatch(s) is None
+
+
+def _has_year_suffix(year: str) -> bool:
+    return bool(_YEAR_WITH_SUFFIX_RE.fullmatch(year.strip()))
 
 
 def _contributors_by_role(source: Mapping[str, Any], roles: frozenset[str]) -> list[Any]:
@@ -188,7 +207,7 @@ def _contributors_by_role(source: Mapping[str, Any], roles: frozenset[str]) -> l
     matched: list[Any] = []
     for item in other:
         if isinstance(item, Mapping):
-            r = clean_str(item.get("role")).casefold().replace(" ", "_")
+            r = normalize_role_ctr(item.get("role"))
             if r in roles:
                 matched.append(item)
     return matched
@@ -207,7 +226,7 @@ def _promote_other_contributors_author(
             for item in other
             if not (
                 isinstance(item, Mapping)
-                and clean_str(item.get("role")).casefold().replace(" ", "_") == "executive_producer"
+                and normalize_role_ctr(item.get("role")) == "executive_producer"
             )
         ]
         chosen = non_ep or list(other)
@@ -237,9 +256,21 @@ def _format_software_ctr(
     url = clean_text(source.get("url"))
     accessed = clean_text(source.get("accessed"))
 
+    raw_sw = (
+        clean_str(source.get("raw_source_type") or source.get("type"))
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    if raw_sw == "mobile_app":
+        default_sw_label = "Mobile app"
+    elif raw_sw in {"llm", "generative_ai", "ai"}:
+        default_sw_label = "Large language model"
+    else:
+        default_sw_label = "Computer program"
     brackets = _stacked_brackets_ctr(
         source,
-        default_label="Computer program",
+        default_label=default_sw_label,
         normalize_map={
             "computer software": "Computer program",
             "generative ai chat": "Large language model",
@@ -302,7 +333,9 @@ def _format_social_media_ctr(
 ) -> StyledLine:
     author = resolve_author_string(source, style)
     handle = normalize_handle(clean_str(source.get("handle")))
-    title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    title = _strip_balanced_single_quotes(
+        _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    )
     platform = sanitize_text_field(
         clean_str(source.get("container")) or clean_str(source.get("publisher")), max_len=120
     )
@@ -344,9 +377,15 @@ def _format_audiovisual_ctr(
 ) -> StyledLine:
     title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
     container = _strip_end_dot(sanitize_text_field(clean_str(source.get("container"))))
-    genre_low = clean_str(source.get("genre")).casefold()
-    raw_type = clean_str(source.get("raw_source_type") or source.get("type")).casefold()
+    genre_low = clean_genre_key(source.get("genre"))
+    raw_type = (
+        clean_str(source.get("raw_source_type") or source.get("type"))
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
     part_label = sanitize_text_field(clean_str(source.get("part_label")), max_len=160)
+    translated = _strip_end_dot(sanitize_text_field(clean_str(source.get("translated_title"))))
     place = sanitize_text_field(clean_str(source.get("place")), max_len=240)
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
@@ -358,14 +397,8 @@ def _format_audiovisual_ctr(
 
     parts: list[tuple[str, bool]] = []
 
-    # 1. TV programme / episode
-    is_tv = (
-        "tv" in genre_low
-        or "television" in genre_low
-        or raw_type in {"tv_episode", "tv-episode", "tv_programme", "tv-programme", "broadcast"}
-        or ("season" in part_label.casefold() and "episode" in part_label.casefold())
-    )
-    if is_tv:
+    # 1. TV programme / episode / broadcast
+    if is_ctr_tv_source(source):
         same_tv_title = bool(container and title and container.casefold() == title.casefold())
         if container and title and not same_tv_title:
             parts.append((f"'{title}'", False))
@@ -392,6 +425,8 @@ def _format_audiovisual_ctr(
     if is_ctr_film_or_tv_title_led(source):
         if title:
             parts.append((title, True))
+        if translated:
+            parts.append((f" [{translated}]", False))
         if year:
             parts.append((f" ({year})", False))
         directors = _contributors_by_role(source, frozenset({"director"}))
@@ -496,7 +531,7 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
     eff_year = year if _is_explicit_year(year) else ""
     if not eff_year and not legal_cit and not extract_embedded_year(title):
         eff_year = year  # keep "no date" only if no legal_citation and no year in title
-    if eff_year and text_contains_year(combined, eff_year):
+    if eff_year and not _has_year_suffix(eff_year) and text_contains_year(combined, eff_year):
         eff_year = ""
 
     show_juris = bool(jurisdiction) and not _jurisdiction_is_obvious(jurisdiction, combined)
@@ -561,31 +596,35 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
     accessed = clean_text(source.get("accessed"))
 
     eff_year = year if _is_explicit_year(year) else ""
-    if eff_year and text_contains_year(legal_cit, eff_year):
+    if eff_year and not _has_year_suffix(eff_year) and text_contains_year(legal_cit, eff_year):
         eff_year = ""
 
     show_court = bool(court) and (not legal_cit or court.casefold() not in legal_cit.casefold())
 
     parts: list[tuple[str, bool]] = []
     if case_name:
-        parts.append((f"'{case_name}'", False))
+        clean_case = _strip_balanced_single_quotes(case_name)
+        parts.append((f"'{clean_case}'", False))
     if translated:
-        parts.append((f" [{translated}]", False))
+        parts.append((f"{' ' if parts else ''}[{translated}]", False))
     if eff_year:
-        parts.append((f" ({eff_year})", False))
+        parts.append((f"{' ' if parts else ''}({eff_year})", False))
 
+    lead_sp = " " if parts else ""
     if legal_cit:
         if show_court:
-            parts.append((f" {court}, {legal_cit}", False))
+            parts.append((f"{lead_sp}{court}, {legal_cit}", False))
         else:
-            parts.append((f" {legal_cit}", False))
+            parts.append((f"{lead_sp}{legal_cit}", False))
         if container:
             parts.append((". ", False))
             parts.append((container, True))
     elif container:
         if show_court:
-            parts.append((f" {court},", False))
-        parts.append((" ", False))
+            parts.append((f"{lead_sp}{court},", False))
+            parts.append((" ", False))
+        elif lead_sp:
+            parts.append((lead_sp, False))
         parts.append((container, True))
         detail = ""
         if vol:
@@ -595,7 +634,7 @@ def _format_case_law_ctr(source: Mapping[str, Any], *, year: str) -> StyledLine:
         if detail:
             parts.append((detail, False))
     elif show_court:
-        parts.append((f" {court}", False))
+        parts.append((f"{lead_sp}{court}", False))
 
     web = not bool(doi) and bool(url)
     _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
@@ -657,7 +696,7 @@ def _format_conference_paper_ctr(
         parts.append((italic_container, True))
 
         conf_meta: list[str] = []
-        if conf_name:
+        if conf_name and conf_name.casefold() not in italic_container.casefold():
             conf_meta.append(conf_name)
         if conf_loc:
             conf_meta.append(conf_loc)
@@ -690,6 +729,18 @@ def _format_conference_paper_ctr(
             parts.append((f"'{title}' ({year})", False))
         else:
             parts.append((f"'{title}'", False))
+    raw_cp = (
+        clean_str(source.get("raw_source_type") or source.get("type"))
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    if (
+        raw_cp == "poster"
+        and not clean_genre_key(source.get("genre"))
+        and not normalize_descriptors(source.get("descriptors"))
+    ):
+        parts.append((" [Poster]", False))
     if conf_name:
         if parts:
             parts.append((", ", False))
@@ -886,7 +937,7 @@ def ctr_in_text_name_and_year(
             base_name or clean_str(mapping.get("title")) or clean_str(mapping.get("legal_citation"))
         )
         eff_year = year if _is_explicit_year(year) else ""
-        if eff_year and text_contains_year(label, eff_year):
+        if eff_year and not _has_year_suffix(eff_year) and text_contains_year(label, eff_year):
             eff_year = ""
         elif (
             not eff_year
@@ -905,13 +956,18 @@ def ctr_in_text_name_and_year(
             embedded = extract_embedded_year(clean_str(mapping.get("legal_citation")))
             if embedded:
                 eff_year = embedded
-        quoted = (
-            f"'{label}'" if label and not (label.startswith("'") and label.endswith("'")) else label
-        )
+        clean_lbl = _strip_balanced_single_quotes(label) if label else ""
+        quoted = f"'{clean_lbl}'" if clean_lbl else ""
         return ((TextRun(quoted, italic=False),) if quoted else (), eff_year)
 
     if is_ctr_film_or_tv_title_led(mapping):
         label = base_name or clean_str(mapping.get("title"))
+        if is_ctr_tv_source(mapping):
+            container = _strip_end_dot(sanitize_text_field(clean_str(mapping.get("container"))))
+            title_clean = _strip_end_dot(sanitize_text_field(clean_str(mapping.get("title"))))
+            if container and title_clean and container.casefold() != title_clean.casefold():
+                quoted = f"'{_strip_balanced_single_quotes(label)}'" if label else ""
+                return ((TextRun(quoted, italic=False),) if quoted else (), year)
         return ((TextRun(label, italic=True),) if label else (), year)
 
     if not base_name:

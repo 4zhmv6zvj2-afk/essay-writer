@@ -125,7 +125,9 @@ _AUTHOR_JOIN_RE: Final[re.Pattern[str]] = re.compile(r",?\s++(?:&|and)\s++")
 _PLACEHOLDER_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
     r"\[missing[^\]]{0,60}\]", re.IGNORECASE
 )
-_TRAILING_ORG_ABBR_RE: Final[re.Pattern[str]] = re.compile(r"\s*+\[([A-Z][A-Z0-9&.-]{1,15})\]\s*+$")
+_TRAILING_ORG_ABBR_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[(?:@[^\s\]]{1,60}|[ur]/[A-Za-z0-9_-]{1,60}|[A-Z][A-Z0-9&.-]{1,15}|[^\]\n]{1,120})\]$"
+)
 
 _MONTH_MAP: Final[dict[str, int]] = {
     "jan": 1,
@@ -853,6 +855,13 @@ def lead_author_key(author_text: str) -> str:
     if not cleaned:
         return ""
     cleaned = _TRAILING_ORG_ABBR_RE.sub("", cleaned).strip(" ,.;:")
+    if len(cleaned) >= 2 and (
+        (cleaned[0] in ("'", "\u2018") and cleaned[-1] in ("'", "\u2019"))
+        or (cleaned[0] in ('"', "\u201c") and cleaned[-1] in ('"', "\u201d"))
+    ):
+        cleaned = cleaned[1:-1].strip(" ,.;:")
+    if re.fullmatch(r"(?:@[A-Za-z0-9_.-]{1,60}|[ur]/[A-Za-z0-9_-]{1,60})", cleaned):
+        return cleaned.casefold()
     cleaned, _poss = strip_possessive_suffix(cleaned)
     first = _AUTHOR_JOIN_RE.split(cleaned, maxsplit=1)[0].strip(" ,.;:")
     first, _poss2 = strip_possessive_suffix(first)
@@ -1076,6 +1085,38 @@ def _is_strong_narrative_org(candidate: str, expected_abbr: str = "") -> bool:
     return any(w in _STRONG_ORG_EXT_WORDS for w in words)
 
 
+def _find_last_sentence_cut(scan_prefix: str) -> int:
+    """Find last sentence/clause cut in ``scan_prefix`` without splitting ``v.`` or balanced ``(Name)``."""
+    paren_balance = 0
+    for idx in range(len(scan_prefix) - 1, -1, -1):
+        ch = scan_prefix[idx]
+        if ch == ")":
+            paren_balance += 1
+            continue
+        if ch == "(":
+            if paren_balance > 0:
+                paren_balance -= 1
+                continue
+            return idx
+        if ch in "?!;:\n":
+            return idx
+        if ch == ".":
+            # Do not split narrative case names at 'v.' (e.g. "Brown v. Board of Education (1954)")
+            if (
+                idx >= 1
+                and scan_prefix[idx - 1] in ("v", "V")
+                and (idx == 1 or scan_prefix[idx - 2].isspace())
+            ):
+                continue
+            return idx
+    return -1
+
+
+_NARRATIVE_HANDLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:@[A-Za-z0-9_.-]{1,60}|[ur]/[A-Za-z0-9_-]{1,60})$"
+)
+
+
 def extract_narrative_author_span(
     text: str,
     paren_start: int,
@@ -1092,18 +1133,10 @@ def extract_narrative_author_span(
     win_start = max(0, ws_start - 110)
     preceding = text[win_start:ws_start]
 
-    # Cut at the most recent sentence boundary, keeping 'et al.' (including NBSP) intact
+    # Cut at the most recent sentence boundary, keeping 'et al.', 'v.', and balanced '(Name)' intact
     et_m = _TRAILING_ET_AL_RE.search(preceding)
     scan_prefix = preceding[: et_m.start()] if et_m is not None else preceding
-    cut_rel = max(
-        scan_prefix.rfind("."),
-        scan_prefix.rfind("?"),
-        scan_prefix.rfind("!"),
-        scan_prefix.rfind(";"),
-        scan_prefix.rfind(":"),
-        scan_prefix.rfind("\n"),
-        scan_prefix.rfind("("),
-    )
+    cut_rel = _find_last_sentence_cut(scan_prefix)
 
     seg_start = win_start + cut_rel + 1 if cut_rel >= 0 else win_start
     seg = text[seg_start:ws_start]
@@ -1130,6 +1163,10 @@ def extract_narrative_author_span(
     # Walk backwards collecting valid author tokens (strictly bounded O(1) per paren)
     collected_indices: list[int] = []
     seen_conj_or_et_al = False
+    seen_v_connector = False
+    in_single_quote = last_tok.endswith(("'", "\u2019")) and not last_tok.endswith(
+        ("'s", "\u2019s")
+    )
     idx = len(tok_spans) - 1
     max_tokens = 12
     while idx >= 0 and len(collected_indices) < max_tokens:
@@ -1140,7 +1177,17 @@ def extract_narrative_author_span(
             bare_check, _ = strip_possessive_suffix(bare)
         else:
             bare_check = bare
-        low = bare_check.casefold()
+        unquoted_head = bare_check.lstrip("'\u2018")
+        opens_single_quote = bare_check.startswith(("'", "\u2018")) and len(unquoted_head) > 0
+        low = unquoted_head.rstrip("'\u2019").casefold()
+
+        if (
+            not collected_indices
+            and not has_trailing_comma
+            and _NARRATIVE_HANDLE_RE.fullmatch(bare_check) is not None
+        ):
+            collected_indices.append(idx)
+            break
 
         if low in {"al.", "al"} and idx > 0 and tok_spans[idx - 1][2].casefold() == "et":
             collected_indices.append(idx)
@@ -1153,11 +1200,26 @@ def extract_narrative_author_span(
             seen_conj_or_et_al = True
             idx -= 1
             continue
+        if low in {"v", "v."} and not has_trailing_comma and collected_indices:
+            collected_indices.append(idx)
+            seen_v_connector = True
+            idx -= 1
+            continue
         if low in AUTHOR_PARTICLES and not has_trailing_comma and collected_indices:
             collected_indices.append(idx)
             idx -= 1
             continue
-        if bare_check and bare_check[0].isupper():
+        if (
+            bare_check.startswith("(")
+            and bare_check.endswith(")")
+            and len(bare_check) >= 3
+            and bare_check[1].isupper()
+            and collected_indices
+        ):
+            collected_indices.append(idx)
+            idx -= 1
+            continue
+        if unquoted_head and unquoted_head[0].isupper():
             if has_trailing_comma:
                 # Two narrative authors are never comma-separated without 'and'/'&' or 'et al.'
                 if (
@@ -1169,14 +1231,18 @@ def extract_narrative_author_span(
                 collected_indices.append(idx)
                 idx -= 1
                 continue
-            if low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS:
+            if not opens_single_quote and (
+                low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS
+            ):
                 break
             collected_indices.append(idx)
             idx -= 1
+            if opens_single_quote:
+                break
             continue
 
-        # Bounded lookback for lowercase connector words inside multi-word organisations
-        # (e.g. "Office for National Statistics", "Bank of England", "Department of Health and Social Care")
+        # Bounded lookback for lowercase connector words inside multi-word organisations or case names
+        # (e.g. "Office for National Statistics", "Brown v. Board of Education")
         if (
             low in _ORG_CONNECTOR_WORDS
             and tok == tok.lower()
@@ -1185,20 +1251,33 @@ def extract_narrative_author_span(
         ):
             tentative: list[int] = list(collected_indices)
             t_idx = idx
+            found_v_or_quote = seen_v_connector or in_single_quote
             while t_idx >= 0 and len(tentative) < max_tokens:
                 t_tok = tok_spans[t_idx][2]
                 t_comma = t_tok.endswith((",", ";", ":"))
                 t_bare = t_tok.strip(",;:")
-                t_low = t_bare.casefold()
+                t_unq = t_bare.lstrip("'\u2018")
+                t_opens_q = t_bare.startswith(("'", "\u2018")) and len(t_unq) > 0
+                t_low = t_unq.rstrip("'\u2019").casefold()
                 if t_low in _ORG_CONNECTOR_WORDS and t_tok == t_tok.lower() and not t_comma:
                     tentative.append(t_idx)
                     t_idx -= 1
                     continue
-                if t_bare and t_bare[0].isupper() and not t_comma:
-                    if t_low in _NARRATIVE_LEADIN_STOPWORDS or t_low in _NON_AUTHOR_FIRST_WORDS:
+                if t_low in {"v", "v."} and not t_comma:
+                    found_v_or_quote = True
+                    tentative.append(t_idx)
+                    t_idx -= 1
+                    continue
+                if t_unq and t_unq[0].isupper() and not t_comma:
+                    if not t_opens_q and (
+                        t_low in _NARRATIVE_LEADIN_STOPWORDS or t_low in _NON_AUTHOR_FIRST_WORDS
+                    ):
                         break
                     tentative.append(t_idx)
                     t_idx -= 1
+                    if t_opens_q:
+                        found_v_or_quote = True
+                        break
                     continue
                 break
             tentative_asc = list(reversed(tentative))
@@ -1211,9 +1290,13 @@ def extract_narrative_author_span(
                 t_start = tok_spans[tentative_asc[0]][0]
                 t_end = tok_spans[tentative_asc[-1]][1]
                 t_cand, _ = strip_possessive_suffix(text[t_start:t_end].strip(" ,;:"))
-                if _is_strong_narrative_org(t_cand, expected_abbr=expected_abbr):
+                if found_v_or_quote or _is_strong_narrative_org(
+                    t_cand, expected_abbr=expected_abbr
+                ):
                     collected_indices = list(reversed(tentative_asc))
                     idx = tentative_asc[0] - 1
+                    if text[t_start] in ("'", "\u2018"):
+                        break
                     continue
         break
 

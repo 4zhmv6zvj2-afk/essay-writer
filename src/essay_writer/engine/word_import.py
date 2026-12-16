@@ -29,7 +29,7 @@ from typing import Any, Final
 
 from lxml import etree
 
-from camp_cite import CitationCluster, CitationItem
+from camp_cite import CitationCluster, CitationItem, SourceType, normalize_source_type
 from essay_writer.brief.cover_spec import cover_residue_line
 from essay_writer.citations.camp_cite_adapter import (
     evidence_record_to_source_card,
@@ -268,6 +268,7 @@ _NON_CLAUSE_BREAK_ABBRS: Final[frozenset[str]] = frozenset(
         "eg",
         "ie",
         "cf",
+        "v",
         "vs",
         "co",
         "corp",
@@ -806,7 +807,10 @@ def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> se
     if not rec.authors and rec.other_contributors:
         other_forms: list[tuple[str, list[str]]] = []
         for c_name, c_role in rec.other_contributors:
-            if c_role.strip().casefold().replace(" ", "_") == "executive_producer":
+            if (
+                c_role.strip().casefold().replace("-", "_").replace(" ", "_")
+                == "executive_producer"
+            ):
                 continue
             primary, forms = _single_author_forms(c_name)
             if primary:
@@ -946,8 +950,8 @@ def _build_citation_lookup(
             ) != _normalize_year_key(base_year):
                 _register(variant, embedded_title_year, rec.source_id)
 
-        # Register consolidated/yearless legal titles (e.g. Personal Data (Privacy) Ordinance)
-        if (rec.source_type or "").casefold() in {"legislation", "statute", "ordinance", "act"}:
+        # Register consolidated/yearless legal titles (e.g. Personal Data (Privacy) Ordinance, GDPR)
+        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
             for legal_surface in (rec.short_title.strip(), rec.title.strip()):
                 if legal_surface:
                     _register_title_only(legal_surface, rec.source_id)
@@ -1558,7 +1562,11 @@ def _match_narrative_primary_author(
                 continue
         if first_clean in _PROSE_LEAD_STOPWORDS and not _is_corporate_author(raw_phrase):
             continue
-        if not raw_phrase[0].isupper() and not is_surname_particle(words[0]):
+        if (
+            not raw_phrase[0].isupper()
+            and not raw_phrase.startswith(("'", "\u2018", "@", "u/", "r/"))
+            and not is_surname_particle(words[0])
+        ):
             continue
         cand, _ = _strip_possessive_suffix(raw_phrase)
         if not cand:
@@ -1735,7 +1743,10 @@ def _relink_parenthetical_citations(
                     sec_author = sec_tail[: sec_match.start()].strip()
                     sec_year = sec_match.group("year").strip()
                     sec_page = _extract_tail_locator(sec_match)
-                    if sec_author and any(ch.isupper() for ch in sec_author):
+                    if sec_author and (
+                        any(ch.isupper() for ch in sec_author)
+                        or sec_author.startswith(("@", "u/", "r/"))
+                    ):
                         saw_any_citation = True
                         last_author_part = None
                         sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
@@ -1862,7 +1873,11 @@ def _match_preceding_author(
         if not phrase:
             continue
         first_tok = phrase.split()[0]
-        if not phrase[0].isupper() and not is_surname_particle(first_tok):
+        if (
+            not phrase[0].isupper()
+            and not phrase.startswith(("'", "\u2018", "@", "u/", "r/"))
+            and not is_surname_particle(first_tok)
+        ):
             continue
         clean_phrase, is_possessive = _strip_possessive_suffix(phrase)
         if not clean_phrase:

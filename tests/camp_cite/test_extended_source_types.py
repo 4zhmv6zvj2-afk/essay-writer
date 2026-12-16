@@ -442,9 +442,9 @@ def test_audiovisual_apa_and_ctr_rules() -> None:
     assert _italic_spans(by_apa["av3"].runs) == ["The Mandalorian"]
     assert (
         by_apa["av4"].text
-        == "Vedantam, S. (Host). (2024, May 14). The hidden brain (No. 443) [Audio podcast episode]. In Hidden Brain. NPR. https://example.org/hidden-brain/443"
+        == "Vedantam, S. (Host). (2024, May 14). The hidden brain (No. 443) [Audio podcast episode]. In Hidden brain. NPR. https://example.org/hidden-brain/443"
     )
-    assert _italic_spans(by_apa["av4"].runs) == ["Hidden Brain"]
+    assert _italic_spans(by_apa["av4"].runs) == ["Hidden brain"]
 
     # Timestamp locator in APA
     apa_plugin = get_style("apa7")
@@ -460,7 +460,7 @@ def test_audiovisual_apa_and_ctr_rules() -> None:
     cites_ctr = {c.source_id: c for c in res_ctr.citations}
     assert (
         by_ctr["av1"].text
-        == "Gisaengchung (2019) Directed by J.-H. Bong [Film]. Seoul: Barunson E&A."
+        == "Gisaengchung [Parasite] (2019) Directed by J.-H. Bong [Film]. Seoul: Barunson E&A."
     )
     assert _italic_spans(by_ctr["av1"].runs) == ["Gisaengchung"]
     assert cites_ctr["av1"].parenthetical == "(Gisaengchung, 2019)"

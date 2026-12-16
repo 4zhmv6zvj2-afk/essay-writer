@@ -60,8 +60,17 @@ _ISO_DATE_RANGE: Final[re.Pattern[str]] = re.compile(
 )
 _ET_AL_RUN: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.")
 _EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
+_V_PREFIX_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[Vv](\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?)$",
+    re.ASCII,
+)
 _NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[Vv]?\d{1,4}(?:\.\d{1,4}){0,4}(?:[A-Za-z0-9._-]{0,16})?$", re.ASCII
+    r"^\d{1,4}(?:\.\d{1,4}){0,4}(?:-(?:alpha|beta|rc|dev|pre)(?:[.\-]\d{1,4})?)?$",
+    re.ASCII,
+)
+_ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(present|ongoing)$",
+    re.IGNORECASE,
 )
 _LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
 _JOURNAL_TYPES: Final[frozenset[str]] = frozenset({"article-journal", "journal-article", "journal"})
@@ -373,6 +382,8 @@ def format_day_month_str(raw: str, year: str | None) -> str:
         return ""
     if year and raw == year:
         return ""
+    if _ONGOING_YEAR_RANGE_RE.fullmatch(raw.strip()):
+        return ""
     iso_range = _ISO_DATE_RANGE.fullmatch(raw)
     if iso_range is not None:
         m1, d1 = int(iso_range.group(2)), int(iso_range.group(3))
@@ -392,13 +403,14 @@ def format_day_month_str(raw: str, year: str | None) -> str:
             if year and year.startswith(iso_year):
                 return day_month
             return f"{day_month} {iso_year}"
+    normalized = _UNICODE_DASH_SPLIT_RE.sub("-", raw)
     if year:
         base_year = year[:4] if len(year) >= 4 and year[:4].isdigit() else year
-        if raw.endswith(f" {base_year}"):
-            trimmed = raw[: -(len(base_year) + 1)].rstrip(", ")
+        if normalized.endswith(f" {base_year}"):
+            trimmed = normalized[: -(len(base_year) + 1)].rstrip(", ")
             if trimmed:
                 return trimmed
-    return raw
+    return normalized
 
 
 def published_day_month(source: Mapping[str, Any], year: str | None) -> str:
@@ -484,6 +496,9 @@ def format_version_ctr(value: object) -> str:
         return ""
     if _LEADING_VERSION_WORD_RE.match(cleaned):
         return cleaned[0].upper() + cleaned[1:]
+    v_pref = _V_PREFIX_SEMVER_RE.fullmatch(cleaned)
+    if v_pref is not None:
+        return f"Version {v_pref.group(1)}"
     if _NUMERIC_VERSION_RE.fullmatch(cleaned):
         return f"Version {cleaned}"
     return cleaned
