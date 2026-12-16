@@ -1670,16 +1670,25 @@ def _evidence_record_as_candidate(rec: EvidenceRecord) -> dict[str, Any]:
     }
 
 
-def _extract_explicit_quoted_spans(text: str, *, min_non_ws_chars: int = 15) -> list[str]:
-    """Linear-time scan returning explicit straight or curly quoted spans of >= 15 non-ws chars."""
-    if not text or ('"' not in text and "\u201c" not in text):
+def _extract_explicit_quoted_spans(
+    text: str,
+    *,
+    min_non_ws_chars: int = 15,
+    max_spans: int = 20,
+) -> list[str]:
+    """True O(N) scan returning up to ``max_spans`` straight or curly quoted spans of >= 15 non-ws chars."""
+    if not text or max_spans <= 0 or ('"' not in text and "\u201c" not in text):
         return []
     spans: list[str] = []
     pos = 0
     n = len(text)
-    while pos < n:
-        q1 = text.find('"', pos)
-        q2 = text.find("\u201c", pos)
+    q1 = text.find('"', 0)
+    q2 = text.find("\u201c", 0)
+    while pos < n and len(spans) < max_spans:
+        if q1 != -1 and q1 < pos:
+            q1 = text.find('"', pos)
+        if q2 != -1 and q2 < pos:
+            q2 = text.find("\u201c", pos)
         if q1 < 0:
             if q2 < 0:
                 break
@@ -1741,6 +1750,7 @@ def audit_claim_graph_evidence(
     contract_profile = _prepare_context_profile(contract_ctx) if contract_ctx is not None else None
 
     candidate_by_id: dict[str, dict[str, Any]] = {}
+    safe_title_by_id: dict[str, str] = {}
     printed_pages_by_id: dict[str, frozenset[str]] = {}
     contract_off_by_id: dict[str, bool] = {}
     norm_source_cache: dict[str, tuple[str, str]] = {}
@@ -1777,6 +1787,11 @@ def audit_claim_graph_evidence(
                 )
                 continue
 
+            safe_title = safe_title_by_id.get(sid)
+            if safe_title is None:
+                safe_title = _clamp_text(_sanitize_remote_text(rec.title), 120)
+                safe_title_by_id[sid] = safe_title
+
             if rec.retracted:
                 findings.append(
                     GateFinding(
@@ -1786,7 +1801,7 @@ def audit_claim_graph_evidence(
                         section_id=node.section_id,
                         excerpt=sid,
                         message=(
-                            f"Planned claim cites {sid} ({rec.title}), which is flagged as "
+                            f"Planned claim cites {sid} ({safe_title}), which is flagged as "
                             "retracted."
                         ),
                         remediation=(
@@ -1805,16 +1820,17 @@ def audit_claim_graph_evidence(
                     printed_pages_by_id[sid] = printed_set
                 missing = missing_printed_pages(page_spec, printed_set)
                 if missing:
-                    missing_str = ", ".join(missing[:5])
+                    safe_page = _clamp_text(_sanitize_remote_text(page_spec), 60)
+                    missing_str = ", ".join(_sanitize_remote_text(m) for m in missing[:5])
                     findings.append(
                         GateFinding(
                             code="plan-evidence-unprinted-page",
                             severity="advisory",
                             gate_group="claim_graph",
                             section_id=node.section_id,
-                            excerpt=f"{sid}, p. {page_spec}",
+                            excerpt=f"{sid}, p. {safe_page}",
                             message=(
-                                f"Planned page {page_spec} for {sid} ({rec.title}) was not found "
+                                f"Planned page {safe_page} for {sid} ({safe_title}) was not found "
                                 f"among its verified printed pages (missing: {missing_str})."
                             ),
                             remediation=(
@@ -1850,9 +1866,9 @@ def audit_claim_graph_evidence(
                         severity="advisory",
                         gate_group="claim_graph",
                         section_id=node.section_id,
-                        excerpt=_clamp_text(f"{sid}: {rec.title}", 180),
+                        excerpt=_clamp_text(f"{sid}: {safe_title}", 180),
                         message=(
-                            f"Source {sid} ({rec.title}) appears off-topic for both the "
+                            f"Source {sid} ({safe_title}) appears off-topic for both the "
                             "assignment question and this planned claim."
                         ),
                         remediation=(
@@ -1892,15 +1908,16 @@ def audit_claim_graph_evidence(
                             if norm_q and not quote_appears_in_normalized(
                                 norm_q, norm_plain, extra_norm_sources=extra
                             ):
+                                safe_span = _clamp_text(_sanitize_remote_text(span), 140)
                                 findings.append(
                                     GateFinding(
                                         code="plan-evidence-ungrounded-quote",
                                         severity="advisory",
                                         gate_group="claim_graph",
                                         section_id=node.section_id,
-                                        excerpt=f'{sid}: "{_clamp_text(span.strip(), 140)}"',
+                                        excerpt=f'{sid}: "{safe_span}"',
                                         message=(
-                                            f"A quoted wording planned for {sid} ({rec.title}) "
+                                            f"A quoted wording planned for {sid} ({safe_title}) "
                                             "could not be matched in the opened source text."
                                         ),
                                         remediation=(
@@ -1912,6 +1929,7 @@ def audit_claim_graph_evidence(
 
     for sec_id, (known_active, on_topic) in section_stats.items():
         if known_active > 0 and on_topic == 0:
+            safe_sec_id = _clamp_text(_sanitize_remote_text(sec_id), 80)
             findings.append(
                 GateFinding(
                     code="plan-evidence-section-weak-coverage",
@@ -1919,11 +1937,11 @@ def audit_claim_graph_evidence(
                     gate_group="claim_graph",
                     section_id=sec_id,
                     message=(
-                        f"Section '{sec_id}' currently relies only on sources that appear "
+                        f"Section '{safe_sec_id}' currently relies only on sources that appear "
                         "off-topic for both the assignment question and its planned claims."
                     ),
                     remediation=(
-                        f"Link at least one closely aligned saved source to section '{sec_id}' "
+                        f"Link at least one closely aligned saved source to section '{safe_sec_id}' "
                         "before drafting."
                     ),
                 )

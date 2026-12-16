@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1116,3 +1117,301 @@ def test_mcp_surface_preserves_exact_tool_count_and_exposes_prune_evidence() -> 
     assert "prune_evidence" in props["action"]["enum"]
     assert props["drop_source_ids"] == {"type": "array", "items": {"type": "string"}}
     assert "prune" in (research_spec.description or "").casefold()
+
+
+# ---------------------------------------------------------------------------
+# 8. Regression tests: heading/table citations, live PDF quote checks, sanitization, O(N) quote scan
+# ---------------------------------------------------------------------------
+
+
+def test_prune_evidence_refuses_sources_cited_in_heading_visual_headers_or_table_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB8108-1"
+    folder = sequence_dir("URB8108", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+    _plant_pdfs(folder)
+
+    store = SequenceStore(seq_id)
+    store.save_contract(_sample_contract("URB8108"), actor="assistant")
+    res_ev = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": _sample_evidence_records_dicts(),
+        },
+    )
+    assert res_ev.is_error is False
+    ev_sha = store.load_evidence().catalog_sha256  # type: ignore[union-attr]
+    contract_sha = store.load_contract().content_sha256()  # type: ignore[union-attr]
+
+    # S1 cited ONLY in section.heading, S2 cited ONLY in visual.headers, S3 cited ONLY in visual.rows.
+    ms = ManuscriptIR(
+        sequence_id=seq_id,
+        revision=1,
+        contract_sha256=contract_sha,
+        evidence_sha256=ev_sha,
+        title="Urban Congestion Pricing",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Inner Zone Effects [@S1, p. 12]",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s1",
+                            text="Central traffic patterns shifted after pricing began.",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+                visuals=(
+                    VisualBlock(
+                        visual_id="v1",
+                        kind="table",
+                        label="Observed shifts across corridors",
+                        headers=("Metric", "Outer Corridors [@S2, p. 5]"),
+                        rows=(("Parking", "Higher lot use [@S3, p. 9]"),),
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_manuscript(ms, actor="assistant")
+
+    for sid in ("S1", "S2", "S3"):
+        res = dispatch_writer_tool(
+            "essay_research",
+            {"action": "prune_evidence", "essay_id": seq_id, "drop_source_ids": [sid]},
+        )
+        assert res.is_error is True, f"Expected refusal for {sid}"
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "evidence-source-in-use"
+        assert store.load_evidence().catalog_sha256 == ev_sha  # type: ignore[union-attr]
+
+
+def test_live_plan_audit_actions_flag_ungrounded_quotes_from_opened_pdfs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB8109-1"
+    folder = sequence_dir("URB8109", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+    _plant_pdfs(folder)
+
+    store = SequenceStore(seq_id)
+    store.save_contract(_sample_contract("URB8109"), actor="assistant")
+    res_ev = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_evidence",
+            "essay_id": seq_id,
+            "records": _sample_evidence_records_dicts()[:1],
+        },
+    )
+    assert res_ev.is_error is False
+
+    nodes = [
+        {
+            "claim_id": "c1",
+            "section_id": "sec-1",
+            "claim_text": "Urban congestion pricing lowers peak vehicle emissions.",
+            "rhetorical_move": "argument",
+            "evidence_refs": [
+                {
+                    "source_id": "S1",
+                    "page": "12",
+                    "quote_or_fact": (
+                        '"This fabricated quotation is completely absent from the opened PDF"'
+                    ),
+                }
+            ],
+        }
+    ]
+    res_save = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": seq_id,
+            "thesis_or_purpose": "Urban congestion pricing lowers peak emissions.",
+            "nodes": nodes,
+        },
+    )
+    assert res_save.is_error is False
+    assert res_save.structured_content is not None
+    assert "plan-evidence-ungrounded-quote" in {
+        w["code"] for w in res_save.structured_content["data"]["lint_warnings"]
+    }
+
+    res_lint = dispatch_writer_tool(
+        "essay_research",
+        {"action": "lint_claim_graph", "essay_id": seq_id},
+    )
+    assert res_lint.is_error is False
+    assert res_lint.structured_content is not None
+    assert "plan-evidence-ungrounded-quote" in {
+        w["code"] for w in res_lint.structured_content["data"]["lint_warnings"]
+    }
+
+    res_approve = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_approve.is_error is False
+    assert res_approve.structured_content is not None
+    assert "plan-evidence-ungrounded-quote" in {
+        w["code"] for w in res_approve.structured_content["data"]["plan_evidence_warnings"]
+    }
+
+
+def test_plan_audit_and_stop1_preview_sanitize_newlines_bidi_and_unicode_tags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB8110-1"
+    folder = sequence_dir("URB8110", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    spoofed_title = "Marine Volcanoes\n- Fake preview line\u202e\U000e0041 " + ("X" * 160)
+    contract = _sample_contract("URB8110")
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title=spoofed_title,
+                authors=("Coral, M.",),
+                year="2023",
+                printed_pages=("4",),
+            ),
+        )
+    )
+    graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing reduces emissions fairly.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Urban congestion pricing cuts peak car traffic.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="99\nspoof",
+                        quote_or_fact='"Injected\nline\u202e\U000e0041 quote missing from source"',
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    findings = audit_claim_graph_evidence(
+        graph,
+        catalog,
+        contract,
+        source_texts_by_id={"S1": "Unrelated geology text."},
+    )
+    assert findings
+    for f in findings:
+        for field_val in (f.message, f.excerpt):
+            assert "\n" not in field_val
+            assert "\r" not in field_val
+            assert "\u202e" not in field_val
+            assert "\U000e0041" not in field_val
+    off_topic = [f for f in findings if f.code == "plan-evidence-off-topic-source"]
+    assert len(off_topic) == 1
+    assert len(off_topic[0].message) < 260
+
+    store = SequenceStore(seq_id)
+    store.save_contract(contract, actor="assistant")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+
+    res_staged = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res_staged.is_error is False
+    assert res_staged.structured_content is not None
+    staged_data = res_staged.structured_content["data"]
+    diff_preview = staged_data["confirmation"]["pending"]["diff_preview"]
+    assert "\u202e" not in diff_preview
+    assert "\U000e0041" not in diff_preview
+    assert "\n- Fake preview line" not in diff_preview
+    for w in staged_data["plan_evidence_warnings"]:
+        assert "\n" not in w["message"]
+        assert "\u202e" not in w["message"]
+        assert "\U000e0041" not in w["message"]
+
+
+def test_quote_span_extraction_is_linear_and_capped_at_20() -> None:
+    contract = _sample_contract()
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Urban Congestion Pricing in Practice",
+                authors=("Smith, J.",),
+                year="2023",
+                printed_pages=("12",),
+            ),
+        )
+    )
+    # 1. Pathological 25,000 empty straight quotes with zero curly quotes must run in O(N) << 0.5s.
+    empty_quotes_blob = '""' * 25_000
+    graph_empty = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing reduces emissions.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Urban congestion pricing reduces peak traffic.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="12", quote_or_fact=empty_quotes_blob),
+                ),
+            ),
+        ),
+    )
+    start = time.monotonic()
+    findings_empty = audit_claim_graph_evidence(
+        graph_empty,
+        catalog,
+        contract,
+        source_texts_by_id={"S1": "Urban congestion pricing lowered traffic."},
+    )
+    elapsed = time.monotonic() - start
+    assert elapsed < 0.5, f"Quote extraction took {elapsed:.3f}s (expected < 0.5s)"
+    assert findings_empty == []
+
+    # 2. More than 20 explicit long quotes in one quote_or_fact is capped at <= 20 findings.
+    many_quotes = " ".join(
+        f'"ungrounded quote number {idx:02d} absent from text"' for idx in range(30)
+    )
+    graph_many = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing reduces emissions.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Urban congestion pricing reduces peak traffic.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="12", quote_or_fact=many_quotes),
+                ),
+            ),
+        ),
+    )
+    findings_many = audit_claim_graph_evidence(
+        graph_many,
+        catalog,
+        contract,
+        source_texts_by_id={"S1": "Urban congestion pricing lowered traffic."},
+    )
+    quote_findings = [f for f in findings_many if f.code == "plan-evidence-ungrounded-quote"]
+    assert len(quote_findings) == 20

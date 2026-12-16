@@ -32,6 +32,7 @@ from essay_writer.engine.evidence_verify import (
     build_source_provenance_badge,
     check_downloaded_pdfs,
     inspect_downloaded_source,
+    load_verified_source_texts,
     verify_and_open_evidence,
 )
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
@@ -906,6 +907,8 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     manuscript = store.load_latest_manuscript()
     if manuscript is not None:
         for section in manuscript.sections:
+            for anchor in extract_citation_anchors(section.heading):
+                cited_ids.add(anchor.source_id)
             for para in section.paragraphs:
                 for unit in para:
                     for anchor in unit.locked_citations:
@@ -917,6 +920,13 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
                     cited_ids.add(anchor.source_id)
                 for anchor in extract_citation_anchors(visual.label):
                     cited_ids.add(anchor.source_id)
+                for header in visual.headers:
+                    for anchor in extract_citation_anchors(header):
+                        cited_ids.add(anchor.source_id)
+                for row in visual.rows:
+                    for cell in row:
+                        for anchor in extract_citation_anchors(cell):
+                            cited_ids.add(anchor.source_id)
 
     in_use = [sid for sid in requested_ids if sid in cited_ids]
     if in_use:
@@ -993,6 +1003,28 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     )
 
 
+def _load_plan_source_texts_best_effort(
+    seq_id: str,
+    graph: ClaimGraph,
+    evidence: EvidenceCatalog | None,
+) -> Mapping[str, str] | None:
+    if evidence is None or not evidence.records:
+        return None
+    has_explicit_quote = any(
+        ('"' in ref.quote_or_fact or "\u201c" in ref.quote_or_fact)
+        for node in graph.nodes
+        for ref in node.evidence_refs
+        if ref.quote_or_fact
+    )
+    if not has_explicit_quote:
+        return None
+    try:
+        loaded = load_verified_source_texts(seq_id, evidence)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return loaded.texts_by_source_id
+
+
 def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     graph = _build_claim_graph_from_args(ctx.args)
     warnings = lint_claim_graph(graph)
@@ -1000,7 +1032,13 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
     store.save_claim_graph(graph, actor="assistant")
     evidence = store.load_evidence()
     contract = store.load_contract()
-    plan_warnings = audit_claim_graph_evidence(graph, evidence, contract)
+    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, graph, evidence)
+    plan_warnings = audit_claim_graph_evidence(
+        graph,
+        evidence,
+        contract,
+        source_texts_by_id=source_texts,
+    )
     all_warnings = [*warnings, *plan_warnings]
     disagreements = extract_source_disagreements(evidence, graph)
     phase = compute_phase(store).value
@@ -1056,7 +1094,13 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
 
     evidence = store.load_evidence()
     disagreements = extract_source_disagreements(evidence, loaded_graph)
-    plan_evidence_warnings = audit_claim_graph_evidence(loaded_graph, evidence, contract)
+    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, loaded_graph, evidence)
+    plan_evidence_warnings = audit_claim_graph_evidence(
+        loaded_graph,
+        evidence,
+        contract,
+        source_texts_by_id=source_texts,
+    )
     plan_evidence_warning_dicts = [w.to_dict() for w in plan_evidence_warnings]
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -1082,7 +1126,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
         if plan_evidence_warnings:
             preview_lines.append("Plan evidence checks to review:")
             for warning in plan_evidence_warnings[:3]:
-                line = warning.message.strip()
+                line = " ".join(warning.message.split())
                 if line:
                     if len(line) > 190:
                         line = line[:187].rstrip() + "..."
@@ -1150,7 +1194,13 @@ def _action_lint_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
             raise ValueError("No argument plan is saved yet. Save your section plan first.")
         graph = loaded
     warnings = lint_claim_graph(graph)
-    plan_warnings = audit_claim_graph_evidence(graph, evidence, contract)
+    source_texts = _load_plan_source_texts_best_effort(ctx.seq_id, graph, evidence)
+    plan_warnings = audit_claim_graph_evidence(
+        graph,
+        evidence,
+        contract,
+        source_texts_by_id=source_texts,
+    )
     all_warnings = [*warnings, *plan_warnings]
     disagreements = extract_source_disagreements(evidence, graph)
     if all_warnings:
