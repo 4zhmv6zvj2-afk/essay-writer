@@ -7,6 +7,7 @@ import re
 from camp_cite.model import StyleMetadata
 from camp_cite.styles.apa7 import Apa7Plugin
 from camp_cite.styles.base import StylePlugin
+from camp_cite.styles.harvard_au import HarvardAuPlugin
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 
 _ALIAS_SEP = re.compile(r"[\s_\-(),]+")
@@ -68,3 +69,4 @@ def list_styles() -> tuple[StyleMetadata, ...]:
 # Register built-in styles.
 register_style(HarvardCtrPlugin())
 register_style(Apa7Plugin())
+register_style(HarvardAuPlugin())

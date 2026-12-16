@@ -376,9 +376,17 @@ jobs:
           from essay_writer.citations.referencing_guide import read_handbook
 
           camp_pkg = pathlib.Path(camp_cite.__file__).parent
-          for name in ("py.typed", "styles/harvard_ctr/style.json"):
+          for name in (
+              "py.typed",
+              "styles/harvard_ctr/style.json",
+              "styles/apa7/style.json",
+              "styles/harvard_au/style.json",
+          ):
               assert (camp_pkg / name).is_file(), f"wheel is missing camp_cite/{name}"
           assert camp_cite.get_style("harvard_ctr").metadata.style_id == "harvard_ctr"
+          assert camp_cite.get_style("apa7").metadata.style_id == "apa7"
+          assert camp_cite.get_style("harvard_au").metadata.style_id == "harvard_au"
+          assert camp_cite.get_style("unsw_harvard").metadata.style_id == "harvard_au"
 
           package = pathlib.Path(essay_writer.__file__).parent
           for name in (
