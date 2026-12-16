@@ -370,6 +370,32 @@ def _strip_trailing_conjunctions(text: str) -> str:
     return text[:end]
 
 
+def _has_ambiguous_comma_join(items: Sequence[str]) -> bool:
+    """True when joining ``items[:-1]`` with commas would mimic an inverted ``Family, Given`` pair."""
+    if len(items) < 3:
+        return False
+    prefix = items[:-1]
+    for idx in range(len(prefix) - 1):
+        first = prefix[idx]
+        second = prefix[idx + 1]
+        if "," in first or "," in second:
+            continue
+        if is_organisation_name(first) or is_organisation_name(second):
+            continue
+        if is_generational_suffix(first) or _is_loose_initial_part(first):
+            continue
+        if any(ch.isdigit() or ch in "()[]" for ch in first):
+            continue
+        given_core, _ = split_given_suffix(second)
+        if not given_core or is_generational_suffix(given_core):
+            continue
+        if _is_loose_initial_part(given_core) or all(
+            _is_personal_given_token(tok) for tok in given_core.split()
+        ):
+            return True
+    return False
+
+
 def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     """Format personal authors as ``Family, Initials.`` while keeping organisations intact."""
     if not isinstance(author, str) or not author.strip():
@@ -389,7 +415,10 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     suffix = ""
     et_al = _ET_AL.search(body)
     if et_al is not None:
-        head = _strip_trailing_conjunctions(body[: et_al.start()])
+        raw_head = body[: et_al.start()].strip()
+        head = _strip_trailing_conjunctions(raw_head)
+        if head != raw_head:
+            head = normalize_author(head, organisation=False)
         suffix = " et al."
     else:
         head = body
@@ -401,6 +430,8 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
         if not semi_pieces:
             return normalized
         formatted_pieces = [format_harvard_author(piece) for piece in semi_pieces]
+        if _has_ambiguous_comma_join(formatted_pieces):
+            return "; ".join(formatted_pieces) + tail_suffix
         return join_authors(formatted_pieces) + tail_suffix
     if "," in head:
         raw_chunks = [c.strip().rstrip(",").strip() for c in _CONJUNCTION.split(head) if c.strip()]
@@ -443,7 +474,7 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
                 converted = True
                 continue
             return f"{head}{tail_suffix}" if tail_suffix else normalized
-        if not rendered_items or not converted:
+        if not rendered_items or not converted or _has_ambiguous_comma_join(rendered_items):
             return f"{head}{tail_suffix}" if tail_suffix else normalized
         return join_authors(rendered_items) + tail_suffix
 
@@ -466,12 +497,7 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
             rendered.append(chunk)
             continue
         return f"{head}{tail_suffix}" if tail_suffix else normalized
-    if not converted:
-        return f"{head}{tail_suffix}" if tail_suffix else normalized
-    if any(
-        is_all_caps_surname_word(rendered[idx]) and _is_loose_initial_part(rendered[idx + 1])
-        for idx in range(len(rendered) - 1)
-    ):
+    if not converted or _has_ambiguous_comma_join(rendered):
         return f"{head}{tail_suffix}" if tail_suffix else normalized
     return join_authors(rendered) + tail_suffix
 
