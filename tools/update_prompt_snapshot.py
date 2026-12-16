@@ -1,4 +1,4 @@
-"""Regenerate or check ``tests/snapshots/prompts.json`` from the live 7-tool vNext sources.
+"""Regenerate or check ``tests/snapshots/prompts.json`` from the live 8-tool vNext sources.
 
 The snapshot freezes the composed runtime prompt text so an extraction change
 cannot drift it silently:
@@ -31,7 +31,7 @@ if str(REPO / "src") not in sys.path:
 
 
 def build_snapshot() -> dict:
-    """Collect the current composed prompt text from the live 7-tool vNext modules."""
+    """Collect the current composed prompt text from the live 8-tool vNext modules."""
     from essay_writer.install.antigravity_plugin import render_plugin_skill
     from essay_writer.install.setup import SETUP_PROMPT
     from essay_writer.mcp.server_vnext import (

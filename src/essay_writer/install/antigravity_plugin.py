@@ -38,9 +38,10 @@ def antigravity_launch_entry(
 ) -> dict[str, Any]:
     """Build a local stdio MCP entry with an absolute executable path.
 
-    Bare ``essay-writer`` and ``essay-writer --reviewer`` launch the 7-tool
-    servers by default everywhere (``--vnext`` remains an accepted CLI alias),
-    so emitted args stay clean without ``--vnext``.
+    Bare ``essay-writer`` and ``essay-writer --reviewer`` launch the 8-tool
+    MCP surface (7 writer tools + 1 isolated reviewer tool) by default everywhere
+    (``--vnext`` remains an accepted CLI alias), so emitted args stay clean
+    without ``--vnext``.
     macOS GUI apps often launch with a minimal PATH, so relative commands fail.
     Never emits remote URL fields (`url`, `uri`, or `serverUrl`).
     """

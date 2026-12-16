@@ -417,3 +417,170 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", _raise_http)
     assert resolvers._lookup_json("https://example.org/bad2") is None
+
+
+def test_crossref_and_openalex_records_include_title_and_authors_without_overwriting_gathered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    cr_msg = {
+        "DOI": "10.1000/cr-1",
+        "type": "book",
+        "title": ["Urban Economics"],
+        "author": [{"family": "Clark", "given": "Elena"}, {"name": "World Bank"}],
+        "publisher": "Academic Press",
+        "publisher-location": "London",
+        "edition-number": "3",
+        "issued": {"date-parts": [[2020]]},
+    }
+    cr_rec = resolvers._record_from_crossref_message(cr_msg)
+    assert cr_rec["title"] == "Urban Economics"
+    assert cr_rec["authors"] == ["Clark, Elena", "World Bank"]
+    assert cr_rec["edition"] == "3"
+    assert cr_rec["publisher"] == "Academic Press"
+    assert cr_rec["place"] == "London"
+    assert cr_rec["source_type"] == "book"
+
+    oa_work = {
+        "title": "Deep Learning in Practice",
+        "publication_year": 2022,
+        "doi": "https://doi.org/10.1000/oa-1",
+        "authorships": [
+            {"author": {"display_name": "Ada Lovelace"}},
+            {"raw_author_name": "Grace Hopper"},
+        ],
+    }
+    oa_rec = resolvers._record_from_openalex_work(oa_work)
+    assert oa_rec["title"] == "Deep Learning in Practice"
+    assert oa_rec["authors"] == ["Ada Lovelace", "Grace Hopper"]
+    assert oa_rec["year"] == "2022"
+    assert oa_rec["doi"] == "10.1000/oa-1"
+
+    # Sparse records never invent missing title/authors/year/edition
+    assert "title" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "authors" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "edition" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
+    assert "title" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "authors" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "year" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+
+    # apply_lookup_fields still never injects title/authors/year onto Essay Writer gathered sources
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda url: {"message": cr_msg} if "api.crossref.org/works/10.1000" in url else None,
+    )
+    gathered = {
+        "id": "src-1",
+        "locator": "uploads/MOD1/paper.pdf",
+        "doi": "10.1000/cr-1",
+    }
+    updated, _calls, _prov = resolvers.apply_lookup_fields(
+        gathered, "Paper text with 10.1000/cr-1."
+    )
+    assert updated["publisher"] == "Academic Press"
+    assert "title" not in updated
+    assert "authors" not in updated
+    assert "year" not in updated
+
+
+def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
+    from essay_writer.research import resolvers
+
+    for bad_year in ("9" * 10000, "\u00b2", "\u0662\u0660\u0662\u0660", "12345", True, False):
+        assert resolvers._year_int(bad_year) is None, repr(bad_year)
+
+    assert resolvers._year_int("2024") == 2024
+    assert resolvers._year_int(" 6 ") == 6
+    assert resolvers._year_int(2020) == 2020
+
+    oa_huge = resolvers._record_from_openalex_work({"publication_year": "9" * 10000})
+    assert "year" not in oa_huge
+    oa_unicode = resolvers._record_from_openalex_work({"publication_year": "\u00b2"})
+    assert "year" not in oa_unicode
+    cr_huge = resolvers._record_from_crossref_message({"issued": {"date-parts": [["9" * 10000]]}})
+    assert "published_date" not in cr_huge
+    cr_unicode = resolvers._record_from_crossref_message({"issued": {"date-parts": [["\u00b2"]]}})
+    assert "published_date" not in cr_unicode
+
+
+def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_lengths() -> None:
+    from essay_writer.research import resolvers
+
+    cr_dirty = {
+        "DOI": "10.1000/clean\x00doi\u202e",
+        "title": ["Safe\x00Title\x0b\x1f\u202e\u2066" + ("T" * 2500)],
+        "subtitle": ["Sub\x07title\u200f"],
+        "container-title": ["Jour\x00nal\u202a"],
+        "publisher": "Pub\x0clisher\u200e" + ("P" * 250),
+        "publisher-location": "Lon\x08don\u2069",
+        "edition-number": "2\x00nd\u202c" + ("E" * 250),
+        "institution": [{"name": "Uni\x00versity\u202d"}],
+        "author": [
+            {"family": {"a": 1}, "given": True},
+            {"family": ["bad"], "given": 123},
+            {"name": 42, "literal": {"x": "y"}},
+            {"family": "Sm\x00ith\u202e", "given": "A\x07da\u200e"},
+            *[{"family": f"Author{i:03d}", "given": "Test"} for i in range(1, 130)],
+            {"family": "ZetaFinal", "given": "Last"},
+        ],
+        "editor": [{"family": "Ed\x00itor\u202e", "given": "One"}, {"family": 999}],
+        "translator": [{"family": "Trans\x07lator\u2066", "given": "Two"}, {"given": ["no"]}],
+        "updated-by": [
+            {
+                "DOI": "10.1000/ret\x00\u202e",
+                "type": "retraction",
+                "label": "Retraction",
+            }
+        ],
+    }
+    cr_rec = resolvers._record_from_crossref_message(cr_dirty)
+    assert "\x00" not in cr_rec["title"] and "\x0b" not in cr_rec["title"]
+    assert "\u202e" not in cr_rec["title"] and "\u2066" not in cr_rec["title"]
+    assert len(cr_rec["title"]) == 2000
+    assert cr_rec["subtitle"] == "Subtitle"
+    assert cr_rec["container"] == "Journal"
+    assert len(cr_rec["publisher"]) == 200
+    assert cr_rec["publisher"].startswith("Publisher")
+    assert cr_rec["place"] == "London"
+    assert len(cr_rec["edition"]) == 200
+    assert cr_rec["edition"].startswith("2nd")
+    assert cr_rec["institution"] == "University"
+    assert cr_rec["retraction_doi"] == "10.1000/ret"
+    assert len(cr_rec["authors"]) == 100
+    assert cr_rec["authors"][0] == "Smith, Ada"
+    assert cr_rec["authors"][-1] == "ZetaFinal, Last"
+    assert all("{" not in a and "True" not in a for a in cr_rec["authors"])
+    assert cr_rec["editors"] == ["Editor, One"]
+    assert cr_rec["translators"] == ["Translator, Two"]
+
+    oa_dirty = {
+        "title": "OA\x00Title\u202e" + ("X" * 2500),
+        "publication_year": 2023,
+        "doi": "https://doi.org/10.1000/oa\x00clean",
+        "authorships": [
+            {"author": {"display_name": {"not": "str"}}, "raw_author_name": 123},
+            {"author": {"display_name": "Ada\x00 Lovelace\u202e"}},
+            *[{"author": {"display_name": f"Person {i:03d}"}} for i in range(1, 120)],
+            {"author": {"display_name": "Final Author"}},
+        ],
+        "primary_location": {
+            "source": {
+                "display_name": "Open\x07 Journal\u200f",
+                "host_organization_name": "Host\x0c Org\u2066",
+            }
+        },
+    }
+    oa_rec = resolvers._record_from_openalex_work(oa_dirty)
+    assert len(oa_rec["title"]) == 2000
+    assert oa_rec["title"].startswith("OATitle")
+    assert "\x00" not in oa_rec["title"] and "\u202e" not in oa_rec["title"]
+    assert len(oa_rec["authors"]) == 100
+    assert oa_rec["authors"][0] == "Ada Lovelace"
+    assert oa_rec["authors"][-1] == "Final Author"
+    assert oa_rec["container"] == "Open Journal"
+    assert oa_rec["publisher"] == "Host Org"

@@ -91,6 +91,14 @@ def _clean_str(value: object) -> str:
     return ""
 
 
+def _is_truthy_flag(value: object) -> bool:
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().casefold() == "true"
+    return False
+
+
 def _resolve_source_type(raw_type: str) -> SourceType:
     key = raw_type.strip().casefold().replace(" ", "_")
     if key in _SOURCE_TYPE_MAP:
@@ -206,8 +214,14 @@ def source_mapping_to_card(
     raw_type = _clean_str(source.get("source_type")) or _clean_str(source.get("type"))
     if raw_type:
         normalized["type"] = raw_type
-    if not _clean_str(normalized.get("container")) and _clean_str(source.get("journal")):
-        normalized["container"] = _clean_str(source.get("journal"))
+    if not _clean_str(normalized.get("container")):
+        for alias in ("container_title", "journal"):
+            val = _clean_str(source.get(alias))
+            if val:
+                normalized["container"] = val
+                break
+    if not _clean_str(normalized.get("place")) and _clean_str(source.get("publisher_place")):
+        normalized["place"] = _clean_str(source.get("publisher_place"))
     if not _clean_str(normalized.get("number")) and _clean_str(source.get("report_number")):
         normalized["number"] = _clean_str(source.get("report_number"))
 
@@ -222,7 +236,7 @@ def source_mapping_to_card(
     authors = _apply_org_abbreviation(base_card.authors, org_abbr)
 
     is_dynamic = source.get("is_dynamic_web") is True
-    retracted = source.get("retracted") is True
+    retracted = _is_truthy_flag(source.get("retracted"))
     retraction_doi = _clean_str(source.get("retraction_doi")) or None
 
     return replace(

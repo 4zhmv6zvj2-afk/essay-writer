@@ -62,7 +62,7 @@ def test_render_plugin_manifest_uses_only_valid_fields():
     ]
 
 
-def test_render_plugin_vnext_default_skill_and_rules_use_seven_tool_surface():
+def test_render_plugin_vnext_default_skill_and_rules_use_essay_workflow_surface():
     rules = render_plugin_rules()
     skill = render_plugin_skill()
 
@@ -83,7 +83,7 @@ def test_render_plugin_vnext_default_skill_and_rules_use_seven_tool_surface():
     assert body.startswith("\n")
     assert body.lstrip("\n") == rules
 
-    # All 7 vNext tools are documented.
+    # All 7 essay workflow tools (the 6 essay tools on the 7-tool writer server plus essay_review) are documented.
     for tool_name in (
         "essay_project",
         "essay_intake",

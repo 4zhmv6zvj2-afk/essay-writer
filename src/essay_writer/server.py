@@ -1,4 +1,4 @@
-"""stdio MCP server and CLI entry point for Essay Writer (7-tool vNext server)."""
+"""stdio MCP server and CLI entry point for Essay Writer (8-tool vNext surface: 7 writer + 1 reviewer)."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ _FIRST_RUN_FLAGS = frozenset(
 
 
 def build_vnext_server() -> Any:
-    """Build the 6-tool stateless writer MCP server."""
+    """Build the 7-tool stateless writer MCP server (6 essay workflow tools + standalone camp_cite)."""
     return build_vnext_writer_server()
 
 
