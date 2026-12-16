@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1 — 2026-12-16
+
+- Expanded referencing support to all **17 official-handbook source types** (`journal_article`, `book`, `book_chapter`, `report`, `thesis`, `webpage`, `news_article`, `preprint`, `other`, `software` including generative AI/LLMs, `social_media`, `audiovisual`, `legislation`, `case_law`, `conference_paper`, `dataset`, `standard`) across APA 7th Edition, UK Cite Them Right Harvard, and Australian Harvard, with unified coercion (`camp_cite.coerce`), statute pinpoint locators (`s.`, `ss.`, `art.`, `cl.`, `sch.`, `§`/`§§`), sparse `EvidenceRecord` extensions preserving legacy hashes, and updated official-handbook referencing guides.
+- Added full **Australian Harvard (`harvard_au`, UNSW / Classic Australian)** support as an isolated Camp Cite style plugin with 3-way `generate`, `check`, and `convert` (`harvard_ctr ↔ apa7 ↔ harvard_au` across all 6 conversion pairs), plus [docs/referencing-harvard-au.md](docs/referencing-harvard-au.md).
+- Integrated 3-style referencing across Essay Writer: guarded UK/HK/AU brief auto-detection (reading-list pre-filtering, unified negation, institutional header/rubric scoping, keeping bare `Harvard` defaulting to UK Cite Them Right), style-aware Word `.docx` rendering, and Version 2+ edited-Word re-linking (comma-free narrative stripping, Australian legislation re-linking, secondary-citation primary locators, `n.d.`/`n.d.a`, dash-normalized page ranges, UNSW reference recognition, and style-aware critical-review deliverables).
+- Hardened referencing compliance and parser safety across all 3 styles: line-by-line CSL and handbook compliance fixes, linear-time regex and parser bounds, control/bidi character sanitization, and zero contract-pin growth (`MAX_PINS = 53`).
+
 ## 0.13.0 — 2026-12-16
 
 - Added **Camp Cite** (`src/camp_cite/`), an isolated, stdlib-only multi-style referencing engine built on `SourceCard` and a two-pass `StylePlugin` architecture, shipping UK Cite Them Right Harvard (`harvard_ctr`) and lazy-loaded `.docx` I/O with zero `essay_writer` imports.

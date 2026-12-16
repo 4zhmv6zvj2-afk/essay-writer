@@ -34,7 +34,7 @@ When inspecting older fixtures (`tests/fixtures/state/`), read-only loaders fill
 From the repository root, on the commit you are about to call the release:
 
 ```bash
-uv run python tools/check_release_version.py --tag v0.13.0
+uv run python tools/check_release_version.py --tag v0.13.1
 uv run essay-writer --health
 ```
 

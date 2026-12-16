@@ -6,7 +6,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)
 
-Essay Writer helps university students research real opened papers, write in their own voice, verify UK Harvard and APA 7th Edition citations and quotes against the opened PDFs, and build a clean Microsoft Word file — all locally on their computer. It also includes **Camp Cite**, a standalone referencing tool for generating, checking, and converting citations between Harvard (Cite Them Right, UK) and APA 7th Edition.
+Essay Writer helps university students research real opened papers, write in their own voice, verify UK Cite Them Right Harvard, Australian Harvard (UNSW), and APA 7th Edition citations and quotes against the opened PDFs, and build a clean Microsoft Word file — all locally on their computer. It also includes **Camp Cite**, a standalone referencing tool for generating, checking, and converting citations across all 3 styles and 17 official-handbook source types.
 
 ## Quick Start on Mac
 
@@ -25,8 +25,8 @@ For the offline archive fallback or full operator notes (`--attach-antigravity`)
 - **Real opened papers, checked page-by-page:** Every cited source is read from a real file in your essay folder. Free OpenAlex citation snowballing expands your reading list, descriptive study-quality notes summarize each study's design, and non-blocking public-registry badges (`Crossref`, `OpenAlex`, `Semantic Scholar`) record lookup provenance.
 - **Your own natural voice:** Save an optional Voice Profile once and jot a few rough points (by typing or Microsoft Word Dictate) on a 1-page `writing-sheet.docx` so drafting and revision stay in your own words and headings.
 - **Honest verification and examiner feedback:** Verification clearly separates the mechanical **File check** (opened PDFs, quotes, page numbers, word band) from the **Claim check** (paraphrased claims checked against opened PDF excerpts). A separate read-only reviewer inspects the finished draft and provides qualitative rubric feedback — never invented numeric marks out of 100 or predicted grades.
-- **Clean Microsoft Word output in UK Harvard or APA 7th Edition:** Produces `<module>-final.docx` with deterministic per-essay **Harvard (Cite Them Right, UK)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)) or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) citations (including secondary `"cited in"` / `"as cited in"` citations that list only the opened paper in **References**), anytime pre-compile style switching, zero-LLM mechanical consistency advisories (UK/US spelling, hyphenation, undefined acronyms), citation-safe trim checks, and an optional chat-only AI-Use Declaration kept strictly out of your submission file.
-- **Standalone Camp Cite referencing (`camp_cite`):** Generate, check, and convert citations and `.docx` reference lists between UK Cite Them Right Harvard (`harvard_ctr`) and APA 7th Edition (`apa7`) directly from chat — offline by default (with optional opt-in Crossref/OpenAlex lookup), zero placeholder brackets, explicit coverage reporting, and surgical Word conversion that preserves your original file.
+- **Clean Microsoft Word output in UK Harvard, Australian Harvard, or APA 7th Edition:** Produces `<module>-final.docx` with deterministic per-essay **Harvard (Cite Them Right, UK)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) citations across 17 official-handbook source types (including secondary `"cited in"` / `"as cited in"` citations that list only the opened paper in **References**), anytime pre-compile style switching, zero-LLM mechanical consistency advisories (UK/US spelling, hyphenation, undefined acronyms), citation-safe trim checks, and an optional chat-only AI-Use Declaration kept strictly out of your submission file.
+- **Standalone Camp Cite referencing (`camp_cite`):** Generate, check, and convert citations and `.docx` reference lists across UK Cite Them Right Harvard (`harvard_ctr`), Australian Harvard / UNSW (`harvard_au`), and APA 7th Edition (`apa7`) for all 17 official-handbook source types directly from chat — offline by default (with optional opt-in Crossref/OpenAlex lookup), zero placeholder brackets, explicit coverage reporting, and surgical Word conversion that preserves your original file.
 - **Easy revision rounds and tutor feedback:** Completed versions archive automatically. When you edit your Word file or want another pass, roll forward cleanly to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise). Tutor or supervisor Word margin comments (`word/comments.xml`) are extracted into a revision checklist, and Version 2+ builds automatically create a companion Word Track Changes copy (`<module>-track-changes-v<N-1>-to-v<N>.docx`) while keeping `<module>-final.docx` clean.
 - **You stay in charge:** Essay Writer never submits coursework. You approve the plan, review the draft, and own what you submit.
 
@@ -42,7 +42,7 @@ In a session, you move through five clear phases with 3–4 short check-ins:
 4. **Phase 4 — Verification, feedback & revision (`VERIFY_AND_REVISE`):** Deterministic checks verify opened PDFs, quotes, word band, student-voice preservation, mechanical consistency, and paraphrased claims against opened excerpts. Then the separate read-only reviewer (`essay_review`) inspects the draft and gives qualitative rubric feedback before sealing a `PASS`. When revising a completed or edited essay, roll forward to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise) with any Word tutor margin comments turned into a checklist.
 5. **Phase 5 — Approval & Word file (`COMPILE`):** **Stop 4:** Read the reviewed draft and approve it (`essay_compile(action="approve_draft")`). Deterministic compilation builds `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` (plus a V2+ Track Changes copy when rolling forward, and an optional chat-only AI-Use Declaration kept out of `<module>-final.docx`) — and never submits work.
 
-The finished essay is a Word file (`.docx`) using per-essay **Harvard (Cite Them Right, UK)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)) or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) referencing. Output is Word only.
+The finished essay is a Word file (`.docx`) using per-essay **Harvard (Cite Them Right, UK)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) referencing. Output is Word only.
 
 The chat names the exact folder where the file was written and does not invent a Documents path:
 
@@ -82,7 +82,7 @@ If you run from a git checkout, update with `git pull`; `--update` refuses a sou
 - **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. The writer server refuses final Word compilation until that separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
 - **Durable confirmations with native popups.** Stops 1, 3, and 4, plus roll-forward and archived-module reopen, open native MCP Form Elicitation popups on popup-capable hosts backed by durable `pending_tx` previews in `sequence.db` (and support staged `pending_tx` previews on any host with no time expiry so multi-day pauses or app restarts resume cleanly via `essay_project(action="resume")`; non-elicitation hosts confirm with the student in chat/UI cards first, and if the underlying draft changes, stale confirmations refuse cleanly with `tx-stale`). See [docs/workflow.md](docs/workflow.md) for the full 5-phase workflow.
 - **Single-file persistence and read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus ordinary visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`).
-- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and Harvard/APA referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
+- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and Harvard (UK and Australian) and APA referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
 - **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
 
 ## Why this is public
@@ -102,7 +102,7 @@ This repository is maintained in the open by one person primarily for bug report
 
 When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
 
-Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right) or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
+Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
 
 ## Setting up Grok Bot (operators)
 
@@ -172,7 +172,7 @@ Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pin
 
 From 0.9.19 onward, each GitHub release ships the wheel, the source distribution (`.tar.gz`), `SHA256SUMS`, a `.sigstore.json` bundle for each of those three files, and `provenance.intoto.jsonl`. (Releases 0.9.15 through 0.9.18 shipped only the wheel, sdist, and `SHA256SUMS` without signatures or attestations.)
 
-Download all `0.13.0` release files into one directory (`essay_writer-0.13.0-py3-none-any.whl`, `essay_writer-0.13.0.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
+Download all `0.13.1` release files into one directory (`essay_writer-0.13.1-py3-none-any.whl`, `essay_writer-0.13.1.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
 
 ```bash
 # 1. Verify SHA-256 checksums
@@ -180,16 +180,16 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
-  --bundle essay_writer-0.13.0-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.13.1-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.13.0-py3-none-any.whl
+  essay_writer-0.13.1-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.13.0.tar.gz.sigstore.json \
+  --bundle essay_writer-0.13.1.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.13.0.tar.gz
+  essay_writer-0.13.1.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -198,11 +198,11 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
-gh attestation verify essay_writer-0.13.0-py3-none-any.whl \
+gh attestation verify essay_writer-0.13.1-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
-gh attestation verify essay_writer-0.13.0.tar.gz \
+gh attestation verify essay_writer-0.13.1.tar.gz \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
@@ -211,7 +211,7 @@ gh attestation verify essay_writer-0.13.0.tar.gz \
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:
 
 ```bash
-git checkout v0.13.0
+git checkout v0.13.1
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild
