@@ -1000,6 +1000,18 @@ def validate_upload_source_path(
     return src
 
 
+def _relative_upload_parts(raw: str, *, error_message: str) -> tuple[str, tuple[str, ...]]:
+    normalized = raw.replace("\\", "/")
+    if normalized.startswith("/") or normalized.startswith("~"):
+        raise ValueError("absolute paths are not allowed")
+    parts = tuple(part for part in normalized.split("/") if part not in ("", "."))
+    if not parts:
+        raise ValueError(error_message)
+    if any(part == ".." for part in parts):
+        raise ValueError("File paths cannot climb out of their folder.")
+    return normalized, parts
+
+
 def resolve_upload_source_path(
     *,
     source_path: str | None = None,
@@ -1023,43 +1035,48 @@ def resolve_upload_source_path(
     if source_raw is not None:
         if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
             raise ValueError("That file path is not valid.")
-        if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
+        norm_source = source_raw.replace("\\", "/")
+        if any(part == ".." for part in norm_source.split("/")):
             raise ValueError("File paths cannot climb out of their folder.")
-        raw_path = Path(source_raw).expanduser()
+        raw_path = Path(norm_source).expanduser()
         if raw_path.is_absolute():
             refuse_absolute_symlink_chain(raw_path)
             src = raw_path
         else:
+            norm_rel, rel_parts = _relative_upload_parts(
+                norm_source, error_message="That file path is not valid."
+            )
             loose_root = unassigned_dir()
             ws_root = workspace_root()
             if loose_root.is_symlink() or ws_root.is_symlink():
                 raise OSError("The uploads folder cannot be a symlink.")
             refuse_absolute_symlink_chain(loose_root)
             refuse_absolute_symlink_chain(ws_root)
-            raw_loose = loose_root / source_raw
+            raw_loose = loose_root.joinpath(*rel_parts)
             if (
                 raw_loose.exists()
                 or raw_loose.is_symlink()
                 or _first_symlink_ancestor(raw_loose, stop_at=loose_root) is not None
             ):
                 refuse_symlink_chain(raw_loose, loose_root)
-                src = confine(loose_root, source_raw)
+                src = confine(loose_root, norm_rel)
             else:
-                raw_ws = ws_root / source_raw
+                raw_ws = ws_root.joinpath(*rel_parts)
                 refuse_symlink_chain(raw_ws, ws_root)
-                src = confine(ws_root, source_raw)
+                src = confine(ws_root, norm_rel)
     elif name_raw is not None:
         if "\x00" in name_raw or "\n" in name_raw or "\r" in name_raw:
             raise ValueError("That file name is not valid.")
-        if any(part == ".." for part in name_raw.replace("\\", "/").split("/")):
-            raise ValueError("File paths cannot climb out of their folder.")
+        norm_name, name_parts = _relative_upload_parts(
+            name_raw, error_message="That file name is not valid."
+        )
         loose_root = unassigned_dir()
         if loose_root.is_symlink():
             raise OSError("The loose uploads folder cannot be a symlink.")
         refuse_absolute_symlink_chain(loose_root)
-        raw_loose = loose_root / name_raw
+        raw_loose = loose_root.joinpath(*name_parts)
         refuse_symlink_chain(raw_loose, loose_root)
-        src = confine(loose_root, name_raw)
+        src = confine(loose_root, norm_name)
     else:
         raise ValueError(missing_source_message)
 

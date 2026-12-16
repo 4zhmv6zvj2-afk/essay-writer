@@ -285,7 +285,7 @@ def _resolve_roll_forward_tx(
     elicitation_resolved: bool,
 ) -> types.CallToolResult:
     raw_override = override_stage
-    if raw_override is None:
+    if raw_override is None and not elicitation_resolved:
         raw_override = (
             raw_args.get("start_stage")
             if raw_args.get("start_stage") is not None
@@ -402,7 +402,7 @@ def _resolve_db_pending_tx(
     cleaned_tx = tx_id.strip()
     pending_before = store.load_pending_tx(cleaned_tx) if cleaned_tx else None
     clean_note = note.strip() if isinstance(note, str) and note.strip() else ""
-    if not clean_note:
+    if not clean_note and not elicitation_resolved:
         clean_note = optional_str(raw_args, "note") or ""
 
     def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
@@ -411,7 +411,9 @@ def _resolve_db_pending_tx(
             pending_before is not None and pending_before.action == "writing_sheet_skip"
         ) or str(payload.get("kind") or "") == "writing_sheet_skip"
         if is_ws_skip:
-            reason_note = clean_note or (optional_str(raw_args, "reason") or "")
+            reason_note = clean_note or (
+                "" if elicitation_resolved else (optional_str(raw_args, "reason") or "")
+            )
             if reason_note and not str(payload.get("reason") or "").strip():
                 effective_payload = {**payload, "reason": reason_note}
         return execute_confirmed_payload(

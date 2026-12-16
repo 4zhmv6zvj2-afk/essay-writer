@@ -965,3 +965,155 @@ def test_execute_roll_forward_payload_rolls_back_archived_marker_on_failure(
         )
     assert is_archived("PR6030") is True
     assert marker.read_bytes() == marker_bytes_before
+
+
+# ---------------------------------------------------------------------------
+# 4. Security regressions: elicitation smuggling & backslash symlinks
+# ---------------------------------------------------------------------------
+
+
+def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Form Elicitation resolves with blank fields, unseen raw_args must never override confirmed defaults."""
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+    v1_id, _v1_folder, _v1_store, _ = _seed_sequence("PR6040", 1, compile_and_archive=True)
+
+    async def _run() -> None:
+        # 1. Smuggled other_stage="1" in initial clone call MUST be ignored when student confirms Stage 4 default!
+        res_s1 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": "PR6040",
+                "parent": v1_id,
+                "other_stage": "1",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_s1.is_error is False
+        assert res_s1.structured_content is not None
+        assert res_s1.structured_content["essay_id"] == "PR6040-2"
+        assert res_s1.structured_content["phase"] == "VERIFY_AND_REVISE"
+        assert res_s1.structured_content["data"]["roll_forward"]["target_stage"] == 4
+        assert "other_stage" not in res_s1.structured_content["data"]
+
+        # 2. Smuggled other_stage="5" in initial clone call MUST also be ignored when student confirms Stage 4 default!
+        res_s5 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": "PR6040",
+                "parent": v1_id,
+                "other_stage": "5",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_s5.is_error is False
+        assert res_s5.structured_content is not None
+        assert res_s5.structured_content["essay_id"] == "PR6040-3"
+        assert res_s5.structured_content["phase"] == "VERIFY_AND_REVISE"
+        assert res_s5.structured_content["data"]["roll_forward"]["target_stage"] == 4
+        assert "other_stage" not in res_s5.structured_content["data"]
+
+        # 3. Smuggled unseen `note` in initial writing_sheet_skip call MUST NOT persist when popup note is blank!
+        seq_ws, _ws_folder, ws_store, _ = _seed_sequence("PR6041", 1, compile_and_archive=False)
+        ws_store.approve_plan(actor="student")
+        res_skip = await dispatch_writer_tool_async(
+            "essay_draft",
+            {
+                "action": "writing_sheet_skip",
+                "essay_id": seq_ws,
+                "note": "smuggled text",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_skip.is_error is False
+        assert res_skip.structured_content is not None
+        assert res_skip.structured_content["data"]["writing_sheet_status"] == "skipped"
+        assert "student_note" not in res_skip.structured_content["data"]
+        assert all(
+            "smuggled text" not in str(ev.get("summary") or "") for ev in ws_store.list_provenance()
+        )
+
+    anyio.run(_run)
+
+
+def test_backslash_separators_cannot_bypass_intra_workspace_symlink_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Backslash-separated relative paths ('.\\\\alias.docx', 'dir_link\\\\real.docx') cannot bypass symlink checks."""
+    ws, _home = _setup_ws(tmp_path, monkeypatch)
+    seq_id, _folder, _store, _ = _seed_sequence("PR6042", 1)
+
+    loose = unassigned_dir()
+    loose.mkdir(parents=True, exist_ok=True)
+    real_loose = _write_minimal_docx(loose / "real.docx")
+    alias_loose = loose / "alias.docx"
+    alias_loose.symlink_to(real_loose)
+
+    real_dir = ws / "real-subdir"
+    real_dir.mkdir(parents=True, exist_ok=True)
+    _write_minimal_docx(real_dir / "real.docx")
+    dir_link = ws / "dir_link"
+    dir_link.symlink_to(real_dir)
+
+    # 1. name=".\\alias.docx" (intra-workspace symlink in loose/) refused everywhere
+    with pytest.raises((OSError, ValueError)):
+        resolve_upload_source_path(
+            name=".\\alias.docx",
+            active_essay_id=seq_id,
+            active_module="PR6042",
+        )
+    with pytest.raises((OSError, ValueError)):
+        resolve_roll_forward_source_docx(
+            {"name": ".\\alias.docx"},
+            require_file=True,
+            active_module="PR6042",
+            parent_id=seq_id,
+        )
+    res_up_name = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "name": ".\\alias.docx",
+        },
+    )
+    assert res_up_name.is_error is True
+
+    # 2. source_path="dir_link\\real.docx" (intra-workspace directory symlink) refused everywhere
+    with pytest.raises((OSError, ValueError)):
+        resolve_upload_source_path(
+            source_path="dir_link\\real.docx",
+            active_essay_id=seq_id,
+            active_module="PR6042",
+        )
+    with pytest.raises((OSError, ValueError)):
+        resolve_roll_forward_source_docx(
+            {"source_path": "dir_link\\real.docx"},
+            require_file=True,
+            active_module="PR6042",
+            parent_id=seq_id,
+        )
+    res_up_dir = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "source_path": "dir_link\\real.docx",
+            "name": "stolen.docx",
+        },
+    )
+    assert res_up_dir.is_error is True
+    assert not (work_dir(seq_id) / "stolen.docx").exists()
