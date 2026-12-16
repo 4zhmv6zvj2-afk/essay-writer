@@ -294,6 +294,7 @@ def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_r
         to_sentence_case("Estuary storm surge preparedness in southern Europe")
         == "Estuary storm surge preparedness in southern Europe"
     )
+    assert to_sentence_case("The impact of Amazon on Brazil") == "The impact of Amazon on Brazil"
     assert (
         to_sentence_case("Coastal wetlands in the Amazon basin: a review of Freud")
         == "Coastal wetlands in the Amazon basin: A review of Freud"
@@ -301,8 +302,17 @@ def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_r
     assert (
         to_sentence_case("climate change in northern Europe") == "Climate change in northern Europe"
     )
+    # Title Case inputs still convert cleanly to sentence case
+    assert (
+        to_sentence_case("The Impact of Carbon Pricing on UK Industry")
+        == "The impact of carbon pricing on UK industry"
+    )
+    assert to_sentence_case("Climate in Transition") == "Climate in transition"
+    assert (
+        to_sentence_case("The A to Z of Modern Architecture") == "The A to Z of modern architecture"
+    )
 
-    # Opening straight and curly quotes act as clause openers in sentence case
+    # Opening straight/curly double and single quotes act as clause openers in sentence case
     assert to_sentence_case('Why ask "Who owns the coast?"') == 'Why ask "Who owns the coast?"'
     assert to_sentence_case('Why Ask "Who Owns the Coast?"') == 'Why ask "Who owns the coast?"'
     assert (
@@ -310,6 +320,13 @@ def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_r
         == "Why ask \u201cWho owns the coast?\u201d"
     )
     assert to_sentence_case('WHY ASK "WHAT OWNS THE COAST?"') == 'Why ask "What owns the coast?"'
+    assert to_sentence_case("Why Ask 'Who Owns The Coast?'") == "Why ask 'Who owns the coast?'"
+    assert (
+        to_sentence_case("Why Ask \u2018Who Owns The Coast?\u2019")
+        == "Why ask \u2018Who owns the coast?\u2019"
+    )
+    # Mid-word apostrophes are never treated as clause openers
+    assert to_sentence_case("What Don't Models Predict?") == "What don't models predict?"
 
     # Single-letter ranges (A to Z, A–Z, A-Z) stay uppercase in both sentence and title case
     assert to_sentence_case("The A to Z of coastal ecology") == "The A to Z of coastal ecology"
@@ -874,6 +891,23 @@ def test_collective_group_nouns_stay_organisations_without_personal_false_positi
     )
     assert res.entries[0].text.startswith("Coastal Engineering Collective. (2023).")
     assert "Collective, C. E." not in res.entries[0].text
+
+
+def test_format_harvard_author_linear_time_trailing_conjunctions() -> None:
+    from camp_cite.styles.harvard_ctr import format_harvard_author
+
+    long_and = "Smith" + " and" * 4000 + " X et al."
+    long_comma_and = "A" + ", and" * 4000 + " X et al."
+    for text in (long_and, long_comma_and):
+        formatted = format_harvard_author(text)
+        assert formatted.endswith("et al.")
+        assert format_harvard_author(formatted) == formatted
+
+    assert format_harvard_author("Smith and Smith and Smith and et al.") == (
+        "Smith and Smith and Smith et al."
+    )
+    assert format_harvard_author("Ada Smith and et al.") == "Smith, A. et al."
+    assert format_harvard_author("Smith, J., and et al.") == "Smith, J. et al."
 
 
 def test_harvard_preserves_balanced_parenthesis_url_end_to_end() -> None:

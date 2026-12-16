@@ -184,13 +184,16 @@ def _parse_partial_date(raw_year: str, raw_published_date: str) -> PartialDate |
     yr_range = _YEAR_RANGE_RE.fullmatch(yr or pub)
     if yr_range is not None:
         raw_r = yr or pub
-        return PartialDate(
-            year=int(yr_range.group(1)),
-            end_year=int(yr_range.group(2)),
-            circa=raw_r.casefold().startswith("ca."),
-            status="published",
-            raw=raw_r,
-        )
+        y1_s, y2_s = yr_range.group(1), yr_range.group(2)
+        y1, y2 = int(y1_s), int(y2_s)
+        if y2 >= y1 and (len(y1_s) < 4 or len(y2_s) == 4):
+            return PartialDate(
+                year=y1,
+                end_year=y2,
+                circa=raw_r.casefold().startswith("ca."),
+                status="published",
+                raw=raw_r,
+            )
 
     circa_m = _CIRCA_YEAR_RE.match(yr or pub)
     if circa_m is not None:

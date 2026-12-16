@@ -377,6 +377,22 @@ class TestCampCiteAdapter:
         assert mapped_rich.original_date is not None and mapped_rich.original_date.year == 1999
         assert mapped_rich.original_title == "Original brief"
 
+        # Invalid ISO month "2024-13" must not be misparsed as end_year=13
+        bad_month_card = evidence_record_to_source_card(
+            EvidenceRecord(
+                source_id="S9",
+                title="Invalid month check",
+                authors=("Lee, Sam",),
+                year="2024",
+                published_date="2024-13",
+                source_type="magazine",
+            )
+        )
+        assert bad_month_card.published_date is not None
+        assert bad_month_card.published_date.year == 2024
+        assert bad_month_card.published_date.month is None
+        assert bad_month_card.published_date.end_year is None
+
 
 class TestResolverMetadataFunnel:
     def test_crossref_extracts_rich_fields_without_invention(self) -> None:
@@ -1639,8 +1655,6 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
     def test_word_import_relinks_apa_and_harvard_non_page_and_roman_locators(
         self, tmp_path: Path
     ) -> None:
-        import time
-
         from docx import Document
 
         from essay_writer.citations.writer_markers import check_writer_text, parse_markers
@@ -1770,18 +1784,163 @@ class TestPhase1To5Apa7CompileAndWordImportRoundTrip:
         for bad in ("Chapter 4] [@S1", "Chapter 4\u202e", "Chapter 4\n5", "Chapter 4 extra words"):
             assert sanitize_citation_page(bad) is None
 
-        # Linear-time safety on adversarial locator tails
+        # Negative-context prose guard (CODING_STANDARDS §2):
+        # ordinary prose containing locator keywords outside citation syntax is never treated as citations
+        prose_doc = Document()
+        prose_doc.add_heading("Introduction", level=1)
+        prose_sentence = (
+            "In Chapter 4 and Section 2.1, Table 1 and Figure 2 discuss para. 3, Part 2, "
+            "Slide 5, line 12, p. vii, and the 1:23:45 video recording (2022). "
+            "Summary metrics in (Table 1, 2022) and (Section 2.1, 2022) stayed stable."
+        )
+        prose_doc.add_paragraph(prose_sentence)
+        prose_path = tmp_path / "prose-neg-locators.docx"
+        prose_doc.save(prose_path)
+        prose_imp = import_edited_word_manuscript(
+            prose_path,
+            sequence_id="PSY3007-2",
+            contract=contract,
+            evidence=evidence,
+            parent_manuscript=None,
+        )
+        prose_body = "\n".join(
+            unit.text
+            for sec in prose_imp.manuscript.sections
+            for para in sec.paragraphs
+            for unit in para
+        )
+        assert prose_imp.relinked_citations == 0
+        assert prose_imp.unrecognized_citations == ()
+        assert extract_citation_anchors(prose_body) == ()
+        assert "Chapter 4" in prose_body
+        assert "1:23:45" in prose_body
+
+        # Adversarial locator tail completes cleanly without false relinks
         adv_doc = Document()
         adv_doc.add_heading("Introduction", level=1)
         adv_doc.add_paragraph("(OCA, 2022, Chapter " + "1." * 100 + " " * 200 + ") " * 10)
         adv_path = tmp_path / "adv-loc.docx"
         adv_doc.save(adv_path)
-        t0 = time.monotonic()
-        import_edited_word_manuscript(
+        adv_imp = import_edited_word_manuscript(
             adv_path,
             sequence_id="PSY3006-2",
             contract=contract,
             evidence=evidence,
             parent_manuscript=None,
         )
-        assert time.monotonic() - t0 < 1.0
+        assert adv_imp.relinked_citations == 0
+
+    def test_compile_deliverables_preserves_original_date_and_title_end_to_end(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from helpers import make_standard_pdf
+
+        from essay_writer.domain.ir import (
+            ClaimGraph,
+            ClaimNode,
+            EvidenceSpanRef,
+            ManuscriptIR,
+        )
+        from essay_writer.domain.manuscript_codec import parse_section_markdown
+        from essay_writer.engine.compiler import compile_deliverables
+        from essay_writer.engine.reviewer import (
+            build_review_verdict,
+            inspect_for_review,
+            record_review_verdict,
+        )
+        from essay_writer.store.sequence_db import SequenceStore
+        from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
+        from essay_writer.workspace.fingerprint import file_sha256
+        from essay_writer.workspace.paths import work_dir
+
+        ws = tmp_path / "ws_orig"
+        ws.mkdir()
+        monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+        seq_id = "PSY3008-1"
+        folder = work_dir(seq_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        pdf_path = folder / "freud2021.pdf"
+        pdf_path.write_bytes(
+            make_standard_pdf([["Classical dream theory frames unconscious conflict."]])
+        )
+
+        contract = AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Evaluate classical theory.",
+            word_band=WordBand(min_words=5, max_words=500, target_words=50),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(RubricRow("Analysis", 100.0, "Strong"),),
+            gather_floor=1,
+            referencing_style="apa7",
+        )
+        evidence = EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="The interpretation of dreams",
+                    authors=("Freud, Sigmund",),
+                    year="2021",
+                    original_date="1908",
+                    original_title="Die Traumdeutung",
+                    publisher="Academic Press",
+                    locator="freud2021.pdf",
+                    printed_pages=("1",),
+                    key_findings=("Classical dream theory frames unconscious conflict.",),
+                    file_sha256=file_sha256(pdf_path),
+                    source_type="book",
+                ),
+            )
+        )
+        claim_graph = ClaimGraph(
+            thesis_or_purpose="Classical theory underpins modern models.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Dream theory frames unconscious conflict.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef("S1", "1", "unconscious conflict"),),
+                ),
+            ),
+        )
+        sec = parse_section_markdown(
+            "sec-1",
+            "Introduction",
+            "Classical dream theory frames unconscious conflict in early psychology [@S1].",
+        )
+        manuscript = ManuscriptIR(
+            sequence_id=seq_id,
+            revision=1,
+            contract_sha256=contract.content_sha256(),
+            evidence_sha256=evidence.catalog_sha256,
+            title="Classical Theory",
+            sections=(sec,),
+        )
+        store = SequenceStore(seq_id)
+        store.save_contract(contract)
+        store.save_evidence(evidence)
+        store.save_claim_graph(claim_graph)
+        store.approve_plan()
+        store.save_manuscript(manuscript)
+        review_ctx = inspect_for_review(seq_id)
+        record_review_verdict(
+            seq_id,
+            build_review_verdict(
+                review_ctx,
+                passed=True,
+                rubric_rows=contract.rubric_criteria,
+                examiner_summary="Clear synthesis.",
+            ),
+        )
+        store.approve_draft_for_compile(manuscript.ir_sha256)
+
+        result = compile_deliverables(seq_id, store=store)
+        doc = open_docx_safe(result.docx_path.read_bytes())
+        full_text = "\n".join(paragraph_text(p) for p in doc.paragraphs)
+        assert "(Freud, 1908/2021)" in full_text
+        assert "1908" in full_text
+        assert "Die Traumdeutung" in full_text

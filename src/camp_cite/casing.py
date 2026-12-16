@@ -188,7 +188,7 @@ _TITLE_CASE_MINOR = _MINOR_WORDS | frozenset(
         "without",
     }
 )
-_OPENING_DOUBLE_QUOTES = frozenset({'"', "\u201c"})
+_OPENING_QUOTES = frozenset({'"', "\u201c", "'", "\u2018"})
 _RANGE_DASHES = frozenset({"-", "\u2010", "\u2011", "\u2013", "\u2014"})
 _LEAD_PUNCT = "([{\"'‘“"
 _TRAIL_PUNCT = ")]}\"'’”,.;:!?"
@@ -243,14 +243,13 @@ def _is_already_sentence_case(
     if all_caps:
         return False
     lower_content = 0
-    cap_content = 0
     cap_next = True
     prev_core = ""
     for idx, chunk in enumerate(chunks):
         if not chunk or chunk.isspace():
             continue
         lead, word_core, trail = _split_affixes(chunk)
-        is_quote_start = any(ch in _OPENING_DOUBLE_QUOTES for ch in lead)
+        is_quote_start = any(ch in _OPENING_QUOTES for ch in lead)
         if not cap_next and not is_quote_start and idx not in protected_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
@@ -266,12 +265,10 @@ def _is_already_sentence_case(
                 ):
                     if sub_core[0].islower():
                         lower_content += 1
-                    elif sub_core[0].isupper() and not sub_core.isupper():
-                        cap_content += 1
         if word_core:
             prev_core = word_core
         cap_next = _ends_sentence_clause(chunk, word_core, trail)
-    return lower_content >= 2 or (lower_content == 1 and lower_content >= cap_content)
+    return lower_content >= 1
 
 
 def _is_roman_token(token: str) -> bool:
@@ -508,7 +505,7 @@ def to_sentence_case(
                     local_prev = core_now
                     seg_cap = False
                 continue
-            if any(ch in _OPENING_DOUBLE_QUOTES for ch in lead_s):
+            if si == 0 and any(ch in _OPENING_QUOTES for ch in lead_s):
                 seg_cap = True
             transformed = _transform_segment_sentence(
                 sub,
