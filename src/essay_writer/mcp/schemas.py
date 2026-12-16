@@ -230,8 +230,8 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         title="Essay Research",
         description=(
             "Search academic catalogs, download remaining papers, check and open downloaded "
-            "sources, summarize and critically review sources, save verified evidence, and "
-            "save/lint the non-templated claim graph."
+            "sources, summarize and critically review sources, save or prune verified evidence, "
+            "and save/lint the non-templated claim graph."
         ),
         input_schema={
             "type": "object",
@@ -247,6 +247,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                         "summarize",
                         "critical_review",
                         "save_evidence",
+                        "prune_evidence",
                         "save_claim_graph",
                         "approve_plan",
                         "lint_claim_graph",
@@ -257,6 +258,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "smallerQuestions": {"type": "array", "items": {"type": "string"}},
                 "seed_dois": {"type": "array", "items": {"type": "string"}},
                 "source_ids": {"type": "array", "items": {"type": "string"}},
+                "drop_source_ids": {"type": "array", "items": {"type": "string"}},
                 "max_prior": {"type": "integer", "minimum": 0, "maximum": 20},
                 "max_later": {"type": "integer", "minimum": 0, "maximum": 20},
                 "target_words": {"type": "integer", "minimum": 1},

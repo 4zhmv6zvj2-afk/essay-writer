@@ -1,7 +1,7 @@
-"""Pure, zero-I/O source relevance scoring, deduping, compact candidate summaries, and passage extraction.
+"""Pure, zero-I/O source relevance scoring, deduping, compact candidate summaries, plan auditing, and passage extraction.
 
 Zero file I/O, zero network, zero MCP/engine/research imports — depends solely on
-stdlib and ``essay_writer.domain.manuscript_codec``.
+stdlib and ``essay_writer.domain.*``.
 """
 
 from __future__ import annotations
@@ -13,10 +13,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    EvidenceCatalog,
+    EvidenceRecord,
+    GateFinding,
+)
 from essay_writer.domain.manuscript_codec import (
     ZERO_WIDTH_TRANS,
     format_roman_page,
+    is_non_page_locator,
+    missing_printed_pages,
+    normalize_quote_text,
+    normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
+    quote_appears_in_normalized,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
@@ -514,13 +526,14 @@ _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
 
 @dataclass(frozen=True)
 class RelevanceContext:
-    """Immutable query/rubric context for source relevance filtering and summaries."""
+    """Immutable query/rubric/plan context for source relevance filtering and summaries."""
 
     question: str
     sub_questions: tuple[str, ...] = ()
     rubric_criteria: tuple[str, ...] = ()
     skip_off_topic: bool = True
     max_downloads: int | None = None
+    section_claims: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         q = self.question.strip() if isinstance(self.question, str) else ""
@@ -529,6 +542,9 @@ class RelevanceContext:
         )
         rubric = tuple(
             item.strip() for item in self.rubric_criteria if isinstance(item, str) and item.strip()
+        )
+        claims = tuple(
+            item.strip() for item in self.section_claims if isinstance(item, str) and item.strip()
         )
         cap: int | None = None
         if (
@@ -542,6 +558,7 @@ class RelevanceContext:
         object.__setattr__(self, "rubric_criteria", rubric)
         object.__setattr__(self, "skip_off_topic", bool(self.skip_off_topic))
         object.__setattr__(self, "max_downloads", cap)
+        object.__setattr__(self, "section_claims", claims)
 
 
 @dataclass(frozen=True)
@@ -767,16 +784,18 @@ def _candidate_url_priority(candidate: Mapping[str, Any]) -> int:
     return 0
 
 
-def _prepare_context_profile(
-    context: RelevanceContext,
-) -> tuple[
+_ContextProfile = tuple[
     dict[str, float],
+    frozenset[str],
     frozenset[str],
     frozenset[str],
     frozenset[str],
     set[tuple[str, str]],
     float,
-]:
+]
+
+
+def _prepare_context_profile(context: RelevanceContext) -> _ContextProfile:
     disabled_boilerplate = _boilerplate_disabled_terms(context)
     raw_q_tokens = tokenize_academic_terms(context.question)
     q_tokens = [tok for tok in raw_q_tokens if tok not in _ESSAY_TASK_VERBS] or raw_q_tokens
@@ -792,6 +811,16 @@ def _prepare_context_profile(
             sub_set_mut.update(s_tokens)
     sub_set = frozenset(sub_set_mut)
 
+    claim_token_lists: list[list[str]] = []
+    claim_set_mut: set[str] = set()
+    for claim in context.section_claims:
+        raw_c = tokenize_academic_terms(claim)
+        c_tokens = [tok for tok in raw_c if tok not in _ESSAY_TASK_VERBS] or raw_c
+        if c_tokens:
+            claim_token_lists.append(c_tokens)
+            claim_set_mut.update(c_tokens)
+    claim_set = frozenset(claim_set_mut)
+
     rubric_set_mut: set[str] = set()
     for row in context.rubric_criteria:
         for tok in tokenize_academic_terms(row):
@@ -805,6 +834,10 @@ def _prepare_context_profile(
     for tok in sub_set:
         if tok not in query_weights:
             query_weights[tok] = 0.75 * _term_weight(tok, disabled_boilerplate)
+    for tok in claim_set:
+        if tok not in query_weights:
+            # Plan-level section claims add secondary relevance weight and content bigrams.
+            query_weights[tok] = 0.55 * _term_weight(tok, disabled_boilerplate)
     for tok in rubric_set:
         if tok not in query_weights:
             # Rubric terms add secondary relevance weight when core topic matches.
@@ -813,30 +846,32 @@ def _prepare_context_profile(
     query_bigrams = _adjacent_bigrams(q_tokens)
     for s_tokens in sub_token_lists:
         query_bigrams.update(_adjacent_bigrams(s_tokens))
+    for c_tokens in claim_token_lists:
+        query_bigrams.update(_adjacent_bigrams(c_tokens))
 
     core_weight = sum(query_weights[tok] for tok in q_set)
     if core_weight <= 0.0:
         core_weight = sum(query_weights.values())
     denom = max(1.0, min(core_weight, 6.0) + 0.25 * max(0.0, core_weight - 6.0))
-    return query_weights, q_set, sub_set, disabled_boilerplate, query_bigrams, denom
+    return query_weights, q_set, sub_set, claim_set, disabled_boilerplate, query_bigrams, denom
 
 
 def _evaluate_candidate(
     candidate: Mapping[str, Any],
     context: RelevanceContext,
-    profile: tuple[
-        dict[str, float],
-        frozenset[str],
-        frozenset[str],
-        frozenset[str],
-        set[tuple[str, str]],
-        float,
-    ]
-    | None = None,
+    profile: _ContextProfile | None = None,
 ) -> tuple[RelevanceVerdict, float, int]:
     if profile is None:
         profile = _prepare_context_profile(context)
-    query_weights, q_set, sub_set, disabled_boilerplate, query_bigrams, denom = profile
+    (
+        query_weights,
+        q_set,
+        sub_set,
+        claim_set,
+        disabled_boilerplate,
+        query_bigrams,
+        denom,
+    ) = profile
 
     if not query_weights:
         return (
@@ -874,7 +909,7 @@ def _evaluate_candidate(
         if term not in all_cand_terms:
             continue
         matched_list.append(term)
-        if term in q_set or term in sub_set:
+        if term in q_set or term in sub_set or term in claim_set:
             core_topic_hits += 1
             if term not in _ACADEMIC_BOILERPLATE_TERMS or term in disabled_boilerplate:
                 non_boilerplate_core_hits += 1
@@ -909,7 +944,7 @@ def _evaluate_candidate(
 
     score = (weighted_sum / effective_denom) + bigram_bonus
 
-    has_core_query = bool(q_set or sub_set)
+    has_core_query = bool(q_set or sub_set or claim_set)
     qualifies_topic = (
         (non_boilerplate_core_hits >= 1) if has_core_query else (len(matched_list) >= 1)
     )
@@ -1595,3 +1630,324 @@ def extract_best_passage(
         matched_terms=best_terms,
         truncated=was_truncated,
     )
+
+
+# ---------------------------------------------------------------------------
+# Plan-level ClaimGraph <-> EvidenceCatalog auditing
+# ---------------------------------------------------------------------------
+
+
+def _contract_rubric_criteria_texts(contract: AssignmentContract) -> tuple[str, ...]:
+    items: list[str] = []
+    for row in contract.rubric_criteria:
+        criterion = row.criterion.strip()
+        desc = row.top_band_description.strip()
+        if criterion and desc:
+            items.append(f"{criterion}: {desc}")
+        elif criterion:
+            items.append(criterion)
+        elif desc:
+            items.append(desc)
+    return tuple(items)
+
+
+def _evidence_record_as_candidate(rec: EvidenceRecord) -> dict[str, Any]:
+    title = rec.title.strip()
+    subtitle = rec.subtitle.strip()
+    if subtitle:
+        title = f"{title}: {subtitle}" if title else subtitle
+    notes = " ".join(
+        part.strip()
+        for part in (*rec.key_findings, *rec.quotes)
+        if isinstance(part, str) and part.strip()
+    )
+    topic = " ".join(d.strip() for d in rec.descriptors if isinstance(d, str) and d.strip())
+    return {
+        "title": title,
+        "abstract": notes,
+        "primary_topic": topic,
+        "journal": rec.journal or "",
+    }
+
+
+def _extract_explicit_quoted_spans(text: str, *, min_non_ws_chars: int = 15) -> list[str]:
+    """Linear-time scan returning explicit straight or curly quoted spans of >= 15 non-ws chars."""
+    if not text or ('"' not in text and "\u201c" not in text):
+        return []
+    spans: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        q1 = text.find('"', pos)
+        q2 = text.find("\u201c", pos)
+        if q1 < 0:
+            if q2 < 0:
+                break
+            open_pos = q2 + 1
+            close_ch = "\u201d"
+        elif q2 < 0 or q1 < q2:
+            open_pos = q1 + 1
+            close_ch = '"'
+        else:
+            open_pos = q2 + 1
+            close_ch = "\u201d"
+        close_pos = text.find(close_ch, open_pos)
+        if close_pos < 0:
+            break
+        inner = text[open_pos:close_pos]
+        if sum(1 for ch in inner if not ch.isspace()) >= min_non_ws_chars:
+            spans.append(inner)
+        pos = close_pos + 1
+    return spans
+
+
+def audit_claim_graph_evidence(
+    graph: ClaimGraph,
+    evidence: EvidenceCatalog | None,
+    contract: AssignmentContract | None = None,
+    *,
+    source_texts_by_id: Mapping[str, str] | None = None,
+) -> list[GateFinding]:
+    """Audit a ClaimGraph against its saved EvidenceCatalog and AssignmentContract.
+
+    All findings are advisory ``claim_graph`` notes in plain student English with
+    zero numeric relevance scores.
+    """
+    if evidence is None:
+        return [
+            GateFinding(
+                code="plan-evidence-unverifiable-no-catalog",
+                severity="advisory",
+                gate_group="claim_graph",
+                message=(
+                    "Your verified source list is not saved yet, so cited sources and page "
+                    "numbers in this argument plan could not be checked."
+                ),
+                remediation=(
+                    "Save your verified sources first, then review this argument plan again."
+                ),
+            )
+        ]
+
+    findings: list[GateFinding] = []
+    contract_ctx = (
+        RelevanceContext(
+            question=contract.question,
+            rubric_criteria=_contract_rubric_criteria_texts(contract),
+        )
+        if contract is not None
+        else None
+    )
+    contract_profile = _prepare_context_profile(contract_ctx) if contract_ctx is not None else None
+
+    candidate_by_id: dict[str, dict[str, Any]] = {}
+    printed_pages_by_id: dict[str, frozenset[str]] = {}
+    contract_off_by_id: dict[str, bool] = {}
+    norm_source_cache: dict[str, tuple[str, str]] = {}
+
+    referenced_source_ids: set[str] = set()
+    section_stats: dict[str, list[int]] = {}
+
+    for node in graph.nodes:
+        stats = section_stats.setdefault(node.section_id, [0, 0])
+        # Score strictly against node.claim_text — never mix ref.quote_or_fact into the query.
+        claim_ctx = RelevanceContext(question=node.claim_text)
+        claim_profile = _prepare_context_profile(claim_ctx)
+
+        for ref in node.evidence_refs:
+            sid = ref.source_id
+            referenced_source_ids.add(sid)
+            rec = evidence.get(sid)
+            if rec is None:
+                findings.append(
+                    GateFinding(
+                        code="plan-evidence-unknown-source",
+                        severity="advisory",
+                        gate_group="claim_graph",
+                        section_id=node.section_id,
+                        excerpt=sid,
+                        message=(
+                            f"Planned claim cites {sid}, which is not in your saved source list."
+                        ),
+                        remediation=(
+                            f"Save {sid} to your verified sources or replace it with an existing "
+                            "saved source."
+                        ),
+                    )
+                )
+                continue
+
+            if rec.retracted:
+                findings.append(
+                    GateFinding(
+                        code="plan-evidence-retracted-source",
+                        severity="advisory",
+                        gate_group="claim_graph",
+                        section_id=node.section_id,
+                        excerpt=sid,
+                        message=(
+                            f"Planned claim cites {sid} ({rec.title}), which is flagged as "
+                            "retracted."
+                        ),
+                        remediation=(
+                            f"Remove {sid} from this argument plan and replace it with an "
+                            "unretracted source."
+                        ),
+                    )
+                )
+                continue
+
+            page_spec = ref.page.strip() if isinstance(ref.page, str) else ""
+            if page_spec and not is_non_page_locator(page_spec) and rec.printed_pages:
+                printed_set = printed_pages_by_id.get(sid)
+                if printed_set is None:
+                    printed_set = frozenset(p.strip() for p in rec.printed_pages if p.strip())
+                    printed_pages_by_id[sid] = printed_set
+                missing = missing_printed_pages(page_spec, printed_set)
+                if missing:
+                    missing_str = ", ".join(missing[:5])
+                    findings.append(
+                        GateFinding(
+                            code="plan-evidence-unprinted-page",
+                            severity="advisory",
+                            gate_group="claim_graph",
+                            section_id=node.section_id,
+                            excerpt=f"{sid}, p. {page_spec}",
+                            message=(
+                                f"Planned page {page_spec} for {sid} ({rec.title}) was not found "
+                                f"among its verified printed pages (missing: {missing_str})."
+                            ),
+                            remediation=(
+                                f"Open {sid} and check the exact printed page number before drafting."
+                            ),
+                        )
+                    )
+
+            cand = candidate_by_id.get(sid)
+            if cand is None:
+                cand = _evidence_record_as_candidate(rec)
+                candidate_by_id[sid] = cand
+
+            claim_verdict, _c_score, _c_cites = _evaluate_candidate(cand, claim_ctx, claim_profile)
+            claim_off = claim_verdict.band == "off_topic"
+            if contract_ctx is not None and contract_profile is not None:
+                contract_off = contract_off_by_id.get(sid)
+                if contract_off is None:
+                    c_verdict, _s, _c = _evaluate_candidate(cand, contract_ctx, contract_profile)
+                    contract_off = c_verdict.band == "off_topic"
+                    contract_off_by_id[sid] = contract_off
+                is_off_topic = contract_off and claim_off
+            else:
+                is_off_topic = claim_off
+
+            stats[0] += 1
+            if not is_off_topic:
+                stats[1] += 1
+            else:
+                findings.append(
+                    GateFinding(
+                        code="plan-evidence-off-topic-source",
+                        severity="advisory",
+                        gate_group="claim_graph",
+                        section_id=node.section_id,
+                        excerpt=_clamp_text(f"{sid}: {rec.title}", 180),
+                        message=(
+                            f"Source {sid} ({rec.title}) appears off-topic for both the "
+                            "assignment question and this planned claim."
+                        ),
+                        remediation=(
+                            f"Check whether {sid} directly supports this claim, or swap in a "
+                            "more closely aligned source."
+                        ),
+                    )
+                )
+
+            if (
+                source_texts_by_id is not None
+                and ref.quote_or_fact
+                and ('"' in ref.quote_or_fact or "\u201c" in ref.quote_or_fact)
+            ):
+                raw_opened = source_texts_by_id.get(sid)
+                if isinstance(raw_opened, str) and raw_opened.strip():
+                    quoted_spans = _extract_explicit_quoted_spans(ref.quote_or_fact)
+                    if quoted_spans:
+                        cached_norms = norm_source_cache.get(sid)
+                        if cached_norms is None:
+                            norm_plain = normalize_quote_text(raw_opened)
+                            norm_hyphen = (
+                                normalize_quote_text_with_hyphen_wraps(raw_opened)
+                                if (
+                                    "-" in raw_opened
+                                    or "\u2010" in raw_opened
+                                    or "\u2011" in raw_opened
+                                )
+                                else norm_plain
+                            )
+                            cached_norms = (norm_plain, norm_hyphen)
+                            norm_source_cache[sid] = cached_norms
+                        norm_plain, norm_hyphen = cached_norms
+                        extra = (norm_hyphen,) if norm_hyphen != norm_plain else ()
+                        for span in quoted_spans:
+                            norm_q = normalize_quote_text(span)
+                            if norm_q and not quote_appears_in_normalized(
+                                norm_q, norm_plain, extra_norm_sources=extra
+                            ):
+                                findings.append(
+                                    GateFinding(
+                                        code="plan-evidence-ungrounded-quote",
+                                        severity="advisory",
+                                        gate_group="claim_graph",
+                                        section_id=node.section_id,
+                                        excerpt=f'{sid}: "{_clamp_text(span.strip(), 140)}"',
+                                        message=(
+                                            f"A quoted wording planned for {sid} ({rec.title}) "
+                                            "could not be matched in the opened source text."
+                                        ),
+                                        remediation=(
+                                            f"Re-open {sid} to verify the exact wording verbatim "
+                                            "or record it as a paraphrase without quotation marks."
+                                        ),
+                                    )
+                                )
+
+    for sec_id, (known_active, on_topic) in section_stats.items():
+        if known_active > 0 and on_topic == 0:
+            findings.append(
+                GateFinding(
+                    code="plan-evidence-section-weak-coverage",
+                    severity="advisory",
+                    gate_group="claim_graph",
+                    section_id=sec_id,
+                    message=(
+                        f"Section '{sec_id}' currently relies only on sources that appear "
+                        "off-topic for both the assignment question and its planned claims."
+                    ),
+                    remediation=(
+                        f"Link at least one closely aligned saved source to section '{sec_id}' "
+                        "before drafting."
+                    ),
+                )
+            )
+
+    unused_ids = [
+        rec.source_id
+        for rec in evidence.active_records()
+        if rec.source_id not in referenced_source_ids
+    ]
+    if unused_ids:
+        listed = ", ".join(unused_ids)
+        findings.append(
+            GateFinding(
+                code="plan-evidence-unused-sources",
+                severity="advisory",
+                gate_group="claim_graph",
+                excerpt=_clamp_text(listed, 180),
+                message=f"Saved source(s) not yet referenced in this argument plan: {listed}.",
+                remediation=(
+                    "Link these sources to planned section claims if you expect to cite them, "
+                    "or remove unused sources from your saved source list before drafting."
+                ),
+            )
+        )
+
+    return findings
