@@ -162,6 +162,15 @@ def test_identifiers_normalization_and_validation() -> None:
 
     assert canonical_url("https://Example.COM:443/path/page.") == "https://example.com/path/page"
     assert canonical_url("http://example.org:80/a") == "http://example.org/a"
+    assert (
+        canonical_url("https://en.wikipedia.org/wiki/Mercury_(planet)")
+        == "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    )
+    assert (
+        canonical_url("https://en.wikipedia.org/wiki/Mercury_(planet)).")
+        == "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    )
+    assert canonical_url("https://example.com/path).") == "https://example.com/path"
     assert canonical_url("javascript:alert(1)") == ""
     assert canonical_url("https://example.com/has space") == ""
 
@@ -524,3 +533,28 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
         suppress_author=True,
     )
     assert plugin.render_cluster(suppressed, mapped_plan).inline_text == "(2020a, p. 19)"
+
+
+def test_harvard_preserves_balanced_parenthesis_url_end_to_end() -> None:
+    from camp_cite.engine import generate
+
+    wiki = SourceCard(
+        source_id="wiki_mercury",
+        source_type=SourceType.WEBPAGE,
+        published_date=PartialDate(year=2020, month=5, day=14),
+        title="Mercury (planet)",
+        container_title="Wikipedia",
+        url="https://en.wikipedia.org/wiki/Mercury_(planet)",
+    )
+    plugin = get_style("harvard_ctr")
+    plan = plugin.plan_document((wiki,))
+    bib = plugin.render_bibliography(plan)
+    assert len(bib) == 1
+    assert "Available at: https://en.wikipedia.org/wiki/Mercury_(planet)." in bib[0].text
+
+    generated = generate((wiki,), style_id="harvard_ctr")
+    assert "https://en.wikipedia.org/wiki/Mercury_(planet)" in generated.entries[0].text
+
+    parsed = plugin.parse_references(bib[0].text)
+    assert parsed and parsed[0].card is not None
+    assert parsed[0].card.url == "https://en.wikipedia.org/wiki/Mercury_(planet)"

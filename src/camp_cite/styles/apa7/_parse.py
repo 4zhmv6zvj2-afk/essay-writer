@@ -45,7 +45,7 @@ _ORIGINAL_WORK_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>()\"']{4,300})\.?$",
+    r"\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>\"']{4,300})\.?$",
     re.IGNORECASE,
 )
 _ADVANCE_ONLINE_RE: Final[re.Pattern[str]] = re.compile(
@@ -70,7 +70,9 @@ _EDITION_APA_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d{1,3}(?:st|nd|rd|th)|revised|rev\.)\s++(?:ed\.?|edn\.?|edition)$",
     re.IGNORECASE,
 )
-_VOL_APA_RE: Final[re.Pattern[str]] = re.compile(r"^Vol\.\s*+([A-Za-z0-9-]{1,16})$", re.IGNORECASE)
+_VOL_APA_RE: Final[re.Pattern[str]] = re.compile(
+    r"^Vols?\.\s*+([A-Za-z0-9\u2013-]{1,16})$", re.IGNORECASE
+)
 _PAGES_APA_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
     rf"^pp?\.\s*+({PAGE_SPAN_PATTERN})$",
     re.IGNORECASE,

@@ -30,13 +30,18 @@ def is_group_author(contributor: Contributor) -> bool:
     return bool(contributor.is_organisation)
 
 
+def apa_sort_text(text: str) -> str:
+    """Fold text for APA alphabetical sorting, disregarding apostrophes (``'`` / ``’``)."""
+    return fold_sort_text(text).replace("'", "").replace("\u2019", "")
+
+
 def group_display_name(contributor: Contributor) -> str:
-    """Full display name of a group/organisation contributor."""
-    name = clean_str(contributor.literal) or clean_str(contributor.family)
-    parent = clean_str(contributor.parent_organisation)
-    if parent and name and fold_sort_text(parent) not in fold_sort_text(name):
-        return f"{parent}, {name}"
-    return name
+    """Specific agency/organisation display name for the APA 7th author slot (APA 9.11 & 9.44).
+
+    Any ``parent_organisation`` is emitted in the publisher slot rather than prepended
+    to the author name so reference-list ordering matches in-text citations.
+    """
+    return clean_str(contributor.literal) or clean_str(contributor.family)
 
 
 def group_in_text_name(contributor: Contributor) -> str:
@@ -208,11 +213,18 @@ def format_reference_authors(
     return f"{head}{ellipsis}{formatted[-1]}"
 
 
-def format_natural_contributors_list(contributors: Sequence[Contributor]) -> str:
+def format_natural_contributors_list(
+    contributors: Sequence[Contributor],
+    *,
+    max_authors: int = 20,
+    use_first: int = 19,
+    ellipsis: str = ", ... ",
+) -> str:
     """Join natural-order contributors (e.g. chapter editors).
 
-    APA 7th uses ``E. Editor & F. Editor`` (no comma for 2) and
-    ``E. Editor, F. Editor, & G. Editor`` (serial comma for 3+).
+    APA 7th uses ``E. Editor & F. Editor`` (no comma for 2),
+    ``E. Editor, F. Editor, & G. Editor`` (serial comma for 3–20), and
+    first 19 ``, ... `` final contributor for 21+ (matching ``apa.csl``).
     """
     formatted = [format_natural_contributor(c) for c in contributors]
     formatted = [name for name in formatted if name]
@@ -222,7 +234,10 @@ def format_natural_contributors_list(contributors: Sequence[Contributor]) -> str
         return formatted[0]
     if len(formatted) == 2:
         return f"{formatted[0]} & {formatted[1]}"
-    return ", ".join(formatted[:-1]) + ", & " + formatted[-1]
+    if len(formatted) <= max_authors:
+        return ", ".join(formatted[:-1]) + ", & " + formatted[-1]
+    head = ", ".join(formatted[:use_first])
+    return f"{head}{ellipsis}{formatted[-1]}"
 
 
 def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
@@ -253,14 +268,15 @@ def single_author_sort_key(contributor: Contributor) -> tuple[str, str]:
 
     Per ``apa.csl`` ``demote-non-dropping-particle="never"``, non-dropping particles
     stay at the front of the surname (so ``van der Berg`` sorts under ``V``).
+    Apostrophes are disregarded per APA 7th alphabetical sorting (``Oakley`` before ``O'Connor``).
     """
     if contributor.is_organisation:
-        folded = strip_leading_article(fold_sort_text(group_display_name(contributor)))
+        folded = strip_leading_article(apa_sort_text(group_display_name(contributor)))
         return (folded, "")
     if contributor.is_mononym or contributor.static_ordering:
-        return (fold_sort_text(surname_block(contributor)), "")
+        return (apa_sort_text(surname_block(contributor)), "")
     return (
-        fold_sort_text(surname_block(contributor)),
+        apa_sort_text(surname_block(contributor)),
         fold_sort_text(format_initials(contributor.given)),
     )
 
@@ -269,21 +285,31 @@ def author_list_sort_key(
     card: SourceCard,
     fallback_title_sort: str = "",
 ) -> tuple[tuple[str, str], ...]:
-    """APA 7th author sort key ensuring single-author works precede multi-author works."""
+    """APA 7th author sort key ensuring single-author works precede multi-author works.
+
+    ``fallback_title_sort`` is expected to already be article-stripped (from ``title_sort_key``)
+    so leading articles are never stripped twice.
+    """
     creators, _role = primary_creators(card)
     if creators:
         return tuple(single_author_sort_key(c) for c in creators)
-    return ((strip_leading_article(fold_sort_text(fallback_title_sort)), ""),)
+    if fallback_title_sort:
+        return ((apa_sort_text(fallback_title_sort), ""),)
+    return ((strip_leading_article(apa_sort_text(card.title)), ""),)
 
 
 def author_identity_key(card: SourceCard) -> str:
-    """Canonical identity key for full author list comparison (year-suffix & collision grouping)."""
-    creators, role = primary_creators(card)
+    """Canonical identity key for full author list comparison (year-suffix & collision grouping).
+
+    Ignores contributor role (author vs. editor) so the same person as author of one
+    work and editor of another shares one identity and collapse group per APA 7th.
+    """
+    creators, _role = primary_creators(card)
     if not creators:
-        return f"__title__:{strip_leading_article(fold_sort_text(card.title))}"
+        return f"__title__:{strip_leading_article(apa_sort_text(card.title))}"
     parts = [f"{k[0]}|{k[1]}" for k in (single_author_sort_key(c) for c in creators)]
     suffix = "|et_al" if card.has_et_al else ""
-    return f"{role}:" + ";".join(parts) + suffix
+    return ";".join(parts) + suffix
 
 
 def lead_author_surname_and_initials(card: SourceCard) -> tuple[str, str] | None:
@@ -318,8 +344,9 @@ def in_text_author_name(
     sur = surname_block(contributor)
     if include_initials:
         inits = format_initials(contributor.given)
+        dp = clean_str(contributor.dropping_particle)
         if inits:
-            return f"{inits} {sur}"
+            return f"{inits} {dp} {sur}" if dp else f"{inits} {sur}"
     return sur
 
 
