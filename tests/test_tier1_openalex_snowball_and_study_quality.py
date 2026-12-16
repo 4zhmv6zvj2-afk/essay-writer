@@ -622,6 +622,7 @@ def test_mcp_open_source_save_evidence_and_snowball_wiring(
         *,
         max_prior: int = 8,
         max_later: int = 8,
+        **_extra: Any,
     ) -> dict[str, Any]:
         seen_seed_calls.append(list(seed_dois))
         return {
@@ -645,7 +646,7 @@ def test_mcp_open_source_save_evidence_and_snowball_wiring(
             "errors": [],
         }
 
-    monkeypatch.setattr("essay_writer.mcp.tool_research.openalex_snowball", _stub_snowball)
+    monkeypatch.setattr("essay_writer.mcp.server_vnext.openalex_snowball", _stub_snowball)
 
     auto_sb = dispatch_writer_tool(
         "essay_research",

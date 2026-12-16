@@ -778,7 +778,7 @@ def test_provenance_badge_edge_cases_and_save_evidence_refusal_skips_network(
 
     # Unexpected exception from check_two_registry_existence must NEVER block valid save_evidence
     monkeypatch.setattr(
-        "essay_writer.mcp.tool_research.check_two_registry_existence",
+        "essay_writer.mcp.server_vnext.check_two_registry_existence",
         lambda **_kw: (_ for _ in ()).throw(RuntimeError("unexpected boom")),
     )
     ok_res = dispatch_writer_tool(

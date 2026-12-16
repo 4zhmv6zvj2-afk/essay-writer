@@ -1,22 +1,281 @@
 """Single owner of sequence ``search-results.json`` persistence and lookup queries.
 
 Mirrors ``research/download_state.py`` so search, downloads, gather-floor
-checks, saved-source lookups, and DOI reconciliation never parse
-``search-results.json`` directly or drift in how they match verified DOIs.
+checks, saved-source lookups, metadata indexing, candidate enrichment, and DOI
+reconciliation never parse ``search-results.json`` directly or drift in which
+buckets they inspect.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, NamedTuple
 
-from essay_writer.research.sources import LOOKUP, canonical_doi
+from essay_writer.domain.source_relevance import tokenize_academic_terms
+from essay_writer.research.download_state import web_address
+from essay_writer.research.sources import LOOKUP, canonical_doi, is_retracted_source
 from essay_writer.workspace.durable import read_json, write_json
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import load_state, research_index
 
 SEARCH_RESULTS_FILENAME = "search-results.json"
+
+SEARCH_CARD_BUCKETS: Final[tuple[str, ...]] = (
+    "openalex",
+    "crossref",
+    "consensus",
+    "papers",
+    "results",
+    "unpaywall",
+    "pdf_files",
+    "abstract_files",
+    "candidate_summary",
+)
+
+
+def normalized_title_lookup_key(title: object) -> str:
+    """Canonical academic-term title key used for search-card metadata lookups."""
+    if not isinstance(title, str) or not title.strip():
+        return ""
+    tokens = tokenize_academic_terms(title)
+    if tokens:
+        return " ".join(tokens)
+    return " ".join(title.casefold().split())
+
+
+def extract_primary_topic_text(raw: object) -> str:
+    """Extract a clean primary topic string from a raw topic string or OpenAlex topic dict."""
+    if isinstance(raw, str):
+        return raw.strip()[:120]
+    if isinstance(raw, Mapping):
+        display = raw.get("display_name")
+        if isinstance(display, str):
+            return display.strip()[:120]
+    return ""
+
+
+class SearchCardMetadataIndex(NamedTuple):
+    """Best-effort index of ``cited_by_count``, ``abstract``, and ``primary_topic`` by DOI and title."""
+
+    by_doi: dict[str, dict[str, Any]]
+    by_title: dict[str, dict[str, Any]]
+
+    def lookup(
+        self,
+        *,
+        doi: str | None = None,
+        title: str | None = None,
+    ) -> Mapping[str, Any]:
+        """Look up merged metadata by canonical DOI first, then normalized title."""
+        doi_key = canonical_doi(doi)
+        if doi_key:
+            found = self.by_doi.get(doi_key)
+            if found:
+                return found
+        title_key = normalized_title_lookup_key(title)
+        if title_key:
+            found = self.by_title.get(title_key)
+            if found:
+                return found
+        return {}
+
+
+def _resolve_search_card(card_or_essay_id: Mapping[str, Any] | str) -> Mapping[str, Any]:
+    if isinstance(card_or_essay_id, str):
+        try:
+            loaded = load_search_card(card_or_essay_id)
+        except Exception:  # noqa: BLE001 - search card enrichment is strictly best-effort
+            return {}
+        return loaded if isinstance(loaded, Mapping) else {}
+    return card_or_essay_id if isinstance(card_or_essay_id, Mapping) else {}
+
+
+def iter_search_card_bucket_hits(
+    card_or_essay_id: Mapping[str, Any] | str,
+) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Yield ``(bucket_name, hit)`` for every mapping hit across the canonical 9 ``SEARCH_CARD_BUCKETS``."""
+    card = _resolve_search_card(card_or_essay_id)
+    if not card:
+        return
+    for bucket_name in SEARCH_CARD_BUCKETS:
+        bucket = card.get(bucket_name)
+        items: Sequence[Any] = ()
+        if isinstance(bucket, Mapping):
+            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
+            if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes)):
+                items = raw_items
+        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
+            items = bucket
+        for hit in items:
+            if isinstance(hit, Mapping):
+                yield bucket_name, hit
+
+
+def iter_search_card_hits(card_or_essay_id: Mapping[str, Any] | str) -> Iterator[Mapping[str, Any]]:
+    """Yield every mapping hit across the canonical 9 ``SEARCH_CARD_BUCKETS`` in order."""
+    for _bucket_name, hit in iter_search_card_bucket_hits(card_or_essay_id):
+        yield hit
+
+
+def retracted_dois_in_search_card(card_or_essay_id: Mapping[str, Any] | str) -> set[str]:
+    """Return canonical DOIs marked retracted in any of the 9 ``SEARCH_CARD_BUCKETS``."""
+    retracted: set[str] = set()
+    for hit in iter_search_card_hits(card_or_essay_id):
+        if is_retracted_source(hit):
+            r_doi = canonical_doi(hit.get("doi"))
+            if r_doi:
+                retracted.add(r_doi)
+    return retracted
+
+
+def _merge_metadata_entry(
+    target: dict[str, dict[str, Any]],
+    key: str,
+    hit: Mapping[str, Any],
+) -> None:
+    if not key:
+        return
+    slot = target.setdefault(key, {})
+    raw_cited = hit.get("cited_by_count")
+    if (
+        isinstance(raw_cited, int)
+        and not isinstance(raw_cited, bool)
+        and raw_cited >= 0
+        and "cited_by_count" not in slot
+    ):
+        slot["cited_by_count"] = raw_cited
+    raw_abs = hit.get("abstract") or hit.get("abstract_snippet")
+    if isinstance(raw_abs, str) and raw_abs.strip() and not slot.get("abstract"):
+        slot["abstract"] = raw_abs.strip()
+    topic = extract_primary_topic_text(hit.get("primary_topic"))
+    if topic and not slot.get("primary_topic"):
+        slot["primary_topic"] = topic
+
+
+def index_search_card_metadata(
+    card_or_essay_id: Mapping[str, Any] | str,
+) -> SearchCardMetadataIndex:
+    """Build a best-effort metadata index across all canonical search-card buckets."""
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    for hit in iter_search_card_hits(card_or_essay_id):
+        doi_key = canonical_doi(hit.get("doi"))
+        if doi_key:
+            _merge_metadata_entry(by_doi, doi_key, hit)
+        title_key = normalized_title_lookup_key(hit.get("title"))
+        if title_key:
+            _merge_metadata_entry(by_title, title_key, hit)
+    return SearchCardMetadataIndex(by_doi=by_doi, by_title=by_title)
+
+
+def _merge_candidate_slot(slot: dict[str, Any], hit: Mapping[str, Any]) -> None:
+    raw_abs = hit.get("abstract") or hit.get("abstract_snippet")
+    if isinstance(raw_abs, str) and raw_abs.strip() and "abstract" not in slot:
+        slot["abstract"] = raw_abs.strip()
+    if "primary_topic" not in slot and extract_primary_topic_text(hit.get("primary_topic")):
+        slot["primary_topic"] = hit["primary_topic"]
+    raw_cited = hit.get("cited_by_count")
+    if (
+        isinstance(raw_cited, int)
+        and not isinstance(raw_cited, bool)
+        and raw_cited >= 0
+        and "cited_by_count" not in slot
+    ):
+        slot["cited_by_count"] = raw_cited
+    raw_title = hit.get("title")
+    if isinstance(raw_title, str) and raw_title.strip() and "title" not in slot:
+        slot["title"] = raw_title.strip()
+    pdf_url = web_address(hit.get("pdf_url"))
+    if pdf_url and "pdf_url" not in slot:
+        slot["pdf_url"] = pdf_url
+    oa_url = web_address(hit.get("oa_url")) or web_address(hit.get("open_access_url"))
+    if oa_url and "oa_url" not in slot:
+        slot["oa_url"] = oa_url
+
+
+def enrich_candidate_rows(
+    card_or_essay_id: Mapping[str, Any] | str,
+    rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Enrich candidate download rows using non-retracted hits across all 9 search-card buckets."""
+    card = _resolve_search_card(card_or_essay_id)
+    hits = list(iter_search_card_hits(card))
+    retracted_dois = retracted_dois_in_search_card(card)
+
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_url: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    pdf_urls: set[str] = set()
+    oa_urls: set[str] = set()
+
+    for hit in hits:
+        if is_retracted_source(hit):
+            continue
+        doi_key = canonical_doi(hit.get("doi"))
+        if doi_key and doi_key in retracted_dois:
+            continue
+        if doi_key:
+            _merge_candidate_slot(by_doi.setdefault(doi_key, {}), hit)
+        title_key = normalized_title_lookup_key(hit.get("title"))
+        if title_key:
+            _merge_candidate_slot(by_title.setdefault(title_key, {}), hit)
+        pdf_url = web_address(hit.get("pdf_url"))
+        if pdf_url:
+            pdf_urls.add(pdf_url)
+            _merge_candidate_slot(by_url.setdefault(pdf_url, {}), hit)
+        for oa_key in ("oa_url", "open_access_url"):
+            oa_url = web_address(hit.get(oa_key))
+            if oa_url:
+                oa_urls.add(oa_url)
+                _merge_candidate_slot(by_url.setdefault(oa_url, {}), hit)
+        raw_url = web_address(hit.get("url"))
+        if raw_url:
+            _merge_candidate_slot(by_url.setdefault(raw_url, {}), hit)
+
+    enriched: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = dict(row)
+        doi_key = canonical_doi(row.get("doi"))
+        raw_row_url = row.get("url")
+        row_url = raw_row_url if isinstance(raw_row_url, str) else ""
+        matched: Mapping[str, Any] | None = by_doi.get(doi_key) if doi_key else None
+        if matched is None and row_url:
+            matched = by_url.get(row_url)
+        if matched is None:
+            title_key = normalized_title_lookup_key(row.get("title"))
+            if title_key:
+                matched = by_title.get(title_key)
+        if matched is not None:
+            for field in ("abstract", "primary_topic", "cited_by_count"):
+                if field in matched and field not in item:
+                    item[field] = matched[field]
+            if (
+                not item.get("title")
+                and isinstance(matched.get("title"), str)
+                and matched["title"].strip()
+            ):
+                item["title"] = matched["title"].strip()
+        hit_pdf_url = web_address(matched.get("pdf_url")) if matched is not None else ""
+        hit_oa_url = (
+            (web_address(matched.get("oa_url")) or web_address(matched.get("open_access_url")))
+            if matched is not None
+            else ""
+        )
+        if row_url:
+            if row_url == hit_pdf_url or row_url in pdf_urls:
+                item["pdf_url"] = row_url
+            elif row_url == hit_oa_url or row_url in oa_urls:
+                item.pop("pdf_url", None)
+                item["oa_url"] = row_url
+        else:
+            if hit_pdf_url:
+                item["pdf_url"] = hit_pdf_url
+            elif hit_oa_url:
+                item["oa_url"] = hit_oa_url
+        enriched.append(item)
+    return enriched
 
 
 def search_results_path(essay_id: str) -> Path:

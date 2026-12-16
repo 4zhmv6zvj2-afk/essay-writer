@@ -59,7 +59,12 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
-from essay_writer.research.search_state import load_search_card
+from essay_writer.research.search_state import (
+    enrich_candidate_rows,
+    iter_search_card_bucket_hits,
+    load_search_card,
+    retracted_dois_in_search_card,
+)
 from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
@@ -1068,83 +1073,6 @@ def _save_pdf(
     return _paper_row(candidate, path)
 
 
-def _enrich_leftovers_from_card(
-    card: Mapping[str, Any],
-    rows: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    by_doi: dict[str, Mapping[str, Any]] = {}
-    by_url: dict[str, Mapping[str, Any]] = {}
-    pdf_urls: set[str] = set()
-    oa_urls: set[str] = set()
-
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
-        bucket = card.get(bucket_name)
-        items: Sequence[Any]
-        if isinstance(bucket, Mapping):
-            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            items = (
-                raw_items
-                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
-                else ()
-            )
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            items = bucket
-        else:
-            items = ()
-        for hit in items:
-            if not isinstance(hit, Mapping) or is_retracted_source(hit):
-                continue
-            doi_key = canonical_doi(hit.get("doi"))
-            if doi_key and doi_key not in by_doi:
-                by_doi[doi_key] = hit
-            pdf_url = web_address(hit.get("pdf_url"))
-            if pdf_url:
-                pdf_urls.add(pdf_url)
-                by_url.setdefault(pdf_url, hit)
-            for oa_key in ("oa_url", "open_access_url"):
-                oa_url = web_address(hit.get(oa_key))
-                if oa_url:
-                    oa_urls.add(oa_url)
-                    by_url.setdefault(oa_url, hit)
-            raw_url = web_address(hit.get("url"))
-            if raw_url:
-                by_url.setdefault(raw_url, hit)
-
-    enriched: list[dict[str, Any]] = []
-    for row in rows:
-        item: dict[str, Any] = dict(row)
-        doi_key = canonical_doi(row.get("doi"))
-        row_url = row.get("url", "")
-        hit = by_doi.get(doi_key) if doi_key else None
-        if hit is None and row_url:
-            hit = by_url.get(row_url)
-        if hit is not None:
-            for field in ("abstract", "primary_topic", "cited_by_count"):
-                if field in hit and field not in item:
-                    item[field] = hit[field]
-            if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
-                item["title"] = hit["title"].strip()
-        hit_pdf_url = web_address(hit.get("pdf_url")) if hit is not None else None
-        hit_oa_url = (
-            (web_address(hit.get("oa_url")) or web_address(hit.get("open_access_url")))
-            if hit is not None
-            else None
-        )
-        if row_url:
-            if row_url == hit_pdf_url or row_url in pdf_urls:
-                item["pdf_url"] = row_url
-            elif row_url == hit_oa_url or row_url in oa_urls:
-                item.pop("pdf_url", None)
-                item["oa_url"] = row_url
-        else:
-            if hit_pdf_url:
-                item["pdf_url"] = hit_pdf_url
-            elif hit_oa_url:
-                item["oa_url"] = hit_oa_url
-        enriched.append(item)
-    return enriched
-
-
 def leftover_addresses(
     essay_id: str,
     *,
@@ -1183,62 +1111,27 @@ def leftover_addresses(
         dest_seen.add(text)
         dest.append(row)
 
-    retracted_dois: set[str] = set()
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results", "unpaywall"):
-        bucket = card.get(bucket_name)
-        b_items: Sequence[Any] = ()
-        if isinstance(bucket, Mapping):
-            raw_b = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            if isinstance(raw_b, Sequence) and not isinstance(raw_b, (str, bytes)):
-                b_items = raw_b
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            b_items = bucket
-        for hit in b_items:
-            if isinstance(hit, Mapping) and is_retracted_source(hit):
-                r_doi = canonical_doi(hit.get("doi"))
-                if r_doi:
-                    retracted_dois.add(r_doi)
+    retracted_dois = retracted_dois_in_search_card(card)
 
     for item in state.get("failures") or []:
         if isinstance(item, dict) and not is_retracted_source(item):
             item_doi = canonical_doi(item.get("doi"))
             if not (item_doi and item_doi in retracted_dois):
                 add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
-    for item in card.get("unpaywall") or []:
-        if isinstance(item, dict) and not is_retracted_source(item):
-            item_doi = canonical_doi(item.get("doi"))
-            if not (item_doi and item_doi in retracted_dois):
-                add(item.get("oa_url"), doi=item.get("doi"))
 
-    for bucket_name in ("openalex", "crossref", "consensus", "papers", "results"):
-        bucket = card.get(bucket_name)
-        items: Sequence[Any]
-        if isinstance(bucket, Mapping):
-            raw_items = bucket.get("hits") or bucket.get("items") or bucket.get("results") or ()
-            items = (
-                raw_items
-                if isinstance(raw_items, Sequence) and not isinstance(raw_items, (str, bytes))
-                else ()
-            )
-        elif isinstance(bucket, Sequence) and not isinstance(bucket, (str, bytes)):
-            items = bucket
-        else:
-            items = ()
-        url_keys = (
-            ("pdf_url", "oa_url", "open_access_url")
-            if bucket_name in {"openalex", "consensus"}
-            else ("pdf_url", "oa_url", "open_access_url", "url")
+    for bucket_name, hit in iter_search_card_bucket_hits(card):
+        if is_retracted_source(hit):
+            continue
+        hit_doi = canonical_doi(hit.get("doi"))
+        if hit_doi and hit_doi in retracted_dois:
+            continue
+        url_keys: tuple[str, ...] = (
+            ("pdf_url", "oa_url", "open_access_url", "url")
+            if bucket_name in {"crossref", "papers", "results"}
+            else ("pdf_url", "oa_url", "open_access_url")
         )
-        for hit in items:
-            if not isinstance(hit, Mapping):
-                continue
-            if is_retracted_source(hit):
-                continue
-            hit_doi = canonical_doi(hit.get("doi"))
-            if hit_doi and hit_doi in retracted_dois:
-                continue
-            for url_key in url_keys:
-                add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
+        for url_key in url_keys:
+            add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
 
     if extra_candidates:
         for item in extra_candidates:
@@ -1279,7 +1172,7 @@ def leftover_addresses(
     auto_kept = without_keepers(essay_id, found)
     explicit_kept = without_keepers(essay_id, explicit_found)
 
-    enriched_auto = _enrich_leftovers_from_card(card, auto_kept)
+    enriched_auto = enrich_candidate_rows(card, auto_kept)
     ranked_auto = rank_and_filter_candidates(
         enriched_auto,
         relevance_context,

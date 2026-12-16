@@ -1090,6 +1090,46 @@ def test_mcp_does_not_import_run_unified_gates_directly() -> None:
     assert violations == []
 
 
+@pytest.mark.contract
+def test_mcp_does_not_import_evidence_verify_directly() -> None:
+    """src/essay_writer/mcp/ routes evidence opening and verification through engine.research_ops."""
+    graph = import_graph()
+    assert "engine.research_ops" in graph.modules
+    all_edges = graph.load_edges | graph.deferred_edges
+    edge_violations = sorted(
+        (source, target)
+        for source, target in all_edges
+        if (source == "mcp" or source.startswith("mcp.")) and target == "engine.evidence_verify"
+    )
+    assert edge_violations == []
+
+    mcp_dir = PACKAGE / "mcp"
+    ast_violations: list[tuple[str, str]] = []
+    for path in sorted(mcp_dir.rglob("*.py")):
+        mod_id = _module_id(path)
+        tree = _parse_module(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "essay_writer.engine.evidence_verify" or alias.name.startswith(
+                        "essay_writer.engine.evidence_verify."
+                    ):
+                        ast_violations.append((mod_id, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "essay_writer.engine.evidence_verify" or mod.startswith(
+                    "essay_writer.engine.evidence_verify."
+                ):
+                    ast_violations.append((mod_id, mod))
+                elif mod == "essay_writer.engine" and any(
+                    alias.name == "evidence_verify" for alias in node.names
+                ):
+                    ast_violations.append(
+                        (mod_id, "from essay_writer.engine import evidence_verify")
+                    )
+    assert ast_violations == []
+
+
 _VNEXT_RUNTIME_ROOT_PREFIXES = (
     "mcp.server_vnext",
     "engine",

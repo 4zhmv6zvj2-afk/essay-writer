@@ -875,7 +875,7 @@ def test_mcp_snowball_passes_context_exclusions_title_seeds_and_untrusted_fence(
             "errors": [],
         }
 
-    monkeypatch.setattr("essay_writer.mcp.tool_research.openalex_snowball", _spy_snowball)
+    monkeypatch.setattr("essay_writer.mcp.server_vnext.openalex_snowball", _spy_snowball)
 
     res = dispatch_writer_tool(
         "essay_research",
@@ -906,12 +906,13 @@ def test_mcp_snowball_passes_context_exclusions_title_seeds_and_untrusted_fence(
         for t in call["exclude_titles"]
     )
 
-    # 3-arg legacy stub compatibility must still pass and attach UNTRUSTED_FENCE!
-    def _legacy_3arg_stub(
+    # Minimal snowball provider stub must still pass and attach UNTRUSTED_FENCE!
+    def _minimal_stub(
         seed_dois: Any,
         *,
         max_prior: int = 8,
         max_later: int = 8,
+        **_extra: Any,
     ) -> dict[str, Any]:
         return {
             "mode": "live",
@@ -923,7 +924,7 @@ def test_mcp_snowball_passes_context_exclusions_title_seeds_and_untrusted_fence(
             "errors": [],
         }
 
-    monkeypatch.setattr("essay_writer.mcp.tool_research.openalex_snowball", _legacy_3arg_stub)
+    monkeypatch.setattr("essay_writer.mcp.server_vnext.openalex_snowball", _minimal_stub)
     res_stub = dispatch_writer_tool(
         "essay_research",
         {"action": "snowball", "essay_id": seq_id, "seed_dois": ["10.1000/seed-1"]},
