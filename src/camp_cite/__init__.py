@@ -64,7 +64,13 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.pages import format_locator, page_value_kind, parse_locator, validate_locator
-from camp_cite.registry import get_style, list_styles, register_style, resolve_style_alias
+from camp_cite.registry import (
+    get_style,
+    list_styles,
+    register_style,
+    resolve_style_alias,
+    unregister_style,
+)
 from camp_cite.styles.base import BaseStylePlugin, StylePlugin
 
 __all__ = [
@@ -129,6 +135,7 @@ __all__ = [
     "source_card_to_mapping",
     "to_sentence_case",
     "to_title_case",
+    "unregister_style",
     "validate_locator",
     "write_references_docx",
 ]

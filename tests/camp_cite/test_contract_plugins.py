@@ -400,3 +400,470 @@ def test_fake_note_plugin_exercises_footnote_first_subsequent_and_ibid() -> None
         plugin.parse_citations("some text")
     with pytest.raises(NotImplementedError):
         plugin.parse_references("some ref")
+
+
+def test_builtin_plugins_satisfy_deepened_style_plugin_contract() -> None:
+    """All built-in styles implement the deepened StylePlugin hooks cleanly."""
+    from camp_cite.registry import get_style, list_styles
+    from camp_cite.styles.base import (
+        ExtractedCitationInfo,
+        InTextCheckContext,
+        ParsedReferenceInfo,
+        StyleDetectionSignals,
+    )
+
+    builtin_ids = [meta.style_id for meta in list_styles()]
+    assert {"apa7", "harvard_au", "harvard_ctr"} <= set(builtin_ids)
+
+    sample_card = _sample_cards()[0]
+    sample_cit = ExtractedCitationInfo(
+        raw="(Zhao, 2022)",
+        form="parenthetical",
+        author_text="Zhao",
+        lead_key="zhao",
+        year_norm="2022",
+        year_raw="2022",
+        locator_raw="",
+        location="Body paragraph 1",
+        has_author_year_comma=True,
+    )
+    sample_ref = ParsedReferenceInfo(
+        index=0,
+        raw="Zhao, L. (2022). Systems governance. Oxford University Press.",
+        author_slot="Zhao, L.",
+        after_date="Systems governance. Oxford University Press.",
+        lead_key="zhao",
+        org_acronym="",
+        year_raw="2022",
+        year_norm="2022",
+        date_status="dated",
+        date_year_int=2022,
+        has_italics=True,
+        location="References entry #1",
+        has_paren_year=True,
+    )
+
+    for sid in ("apa7", "harvard_au", "harvard_ctr"):
+        plugin = get_style(sid)
+        assert isinstance(plugin, StylePlugin)
+        assert plugin.metadata.capabilities.supports_convert is True
+        assert plugin.metadata.capabilities.in_text_et_al_from in {3, 4}
+
+        missing, notes = plugin.check_missing_fields(sample_card)
+        assert isinstance(missing, tuple)
+        assert isinstance(notes, tuple)
+
+        split = plugin.split_reference_author_year(sample_ref.raw)
+        assert split is not None
+        assert split.year_raw == "2022"
+
+        author_key = plugin.reference_sort_author_key(sample_ref.author_slot)
+        assert isinstance(author_key, tuple)
+        sort_key = plugin.reference_sort_key(sample_ref)
+        assert isinstance(sort_key, tuple)
+
+        cit_issues = plugin.check_in_text_citation(sample_cit, context=InTextCheckContext())
+        assert isinstance(cit_issues, tuple)
+
+        exempt = plugin.is_reference_italic_exempt(sample_ref)
+        assert isinstance(exempt, bool)
+
+        ref_issues = plugin.check_reference_entry(sample_ref)
+        assert isinstance(ref_issues, tuple)
+
+        det_score = plugin.score_style_detection(StyleDetectionSignals())
+        assert det_score.body_compatible is True
+
+        prepped = plugin.prepare_converted_card(sample_card)
+        assert isinstance(prepped, SourceCard)
+
+        conv_issues, conv_notes = plugin.check_conversion_warnings(
+            sample_card,
+            source_style=plugin.metadata,
+        )
+        assert isinstance(conv_issues, tuple)
+        assert isinstance(conv_notes, tuple)
+
+
+def test_synthetic_fourth_style_plugin_dispatched_polymorphically_by_engine() -> None:
+    """Registering a synthetic 4th StylePlugin works across generate, check, convert, and auto-detect without editing engine.py."""
+    import re
+
+    from camp_cite.engine import TextDraftInput, check, convert, generate
+    from camp_cite.model import CheckIssue, ParseCandidate
+    from camp_cite.registry import get_style, register_style, unregister_style
+    from camp_cite.styles._parse_common import parse_author_date_citations
+    from camp_cite.styles.base import (
+        ExtractedCitationInfo,
+        InTextCheckContext,
+        ParsedReferenceInfo,
+        ReferenceAuthorYearSplit,
+        StyleDetectionScore,
+        StyleDetectionSignals,
+    )
+
+    _SYNTH_REF_RE = re.compile(
+        r"^([A-Z][A-Za-z-]+),\s+([A-Z])\.\s+\[(\d{4})\]\s+(.+?)\.\s+SYNTH-PUB\.$"
+    )
+    _SYNTH_SPLIT_RE = re.compile(r"^(.+?)\s+\[(\d{4})\]\s+(.+)$")
+
+    class _SyntheticFourthPlugin(BaseStylePlugin):
+        """Synthetic 4th author-date style using bracketed year refs '[YYYY]' and 'SYNTH-PUB.'."""
+
+        @property
+        def metadata(self) -> StyleMetadata:
+            return StyleMetadata(
+                style_id="synthetic_fourth",
+                display_name="Synthetic Fourth Style",
+                family="author_date",
+                aliases=("synth4",),
+                default_heading="Synthetic References",
+                capabilities=StyleCapabilities(
+                    supports_parse=True,
+                    supports_check=True,
+                    supports_convert=True,
+                    supports_secondary_citations=True,
+                    supports_disambiguation_letters=True,
+                    supports_group_abbreviations=False,
+                    supports_original_date=False,
+                    supports_elided_authors=False,
+                    in_text_et_al_from=5,
+                ),
+            )
+
+        def plan_document(
+            self,
+            cards: Sequence[SourceCard],
+            clusters: Sequence[CitationCluster] = (),
+        ) -> DocumentCitationPlan:
+            del clusters
+            card_map = {c.source_id: c for c in cards}
+            ordered = sorted(
+                card_map,
+                key=lambda sid: (
+                    card_map[sid].authors[0].family.casefold() if card_map[sid].authors else "",
+                    card_map[sid].title.casefold(),
+                ),
+            )
+            return DocumentCitationPlan(
+                style_id=self.metadata.style_id,
+                cards=card_map,
+                bibliography_order=tuple(ordered),
+            )
+
+        def render_cluster(
+            self,
+            cluster: CitationCluster,
+            plan: DocumentCitationPlan,
+        ) -> RenderedCitation:
+            parts: list[str] = []
+            for item in cluster.items:
+                card = plan.cards[item.source_id]
+                lead = card.authors[0].family if card.authors else "Anon"
+                yr = (
+                    str(card.published_date.year)
+                    if card.published_date and card.published_date.year
+                    else "n.d."
+                )
+                parts.append(f"{lead}, {yr}")
+            if cluster.form == "narrative" and len(cluster.items) == 1:
+                card = plan.cards[cluster.items[0].source_id]
+                lead = card.authors[0].family if card.authors else "Anon"
+                yr = (
+                    str(card.published_date.year)
+                    if card.published_date and card.published_date.year
+                    else "n.d."
+                )
+                return RenderedCitation(inline_runs=(TextRun(f"{lead} ({yr})"),))
+            return RenderedCitation(inline_runs=(TextRun(f"({'; '.join(parts)})"),))
+
+        def render_bibliography(self, plan: DocumentCitationPlan) -> tuple[ReferenceEntry, ...]:
+            out: list[ReferenceEntry] = []
+            for sid in plan.bibliography_order:
+                card = plan.cards[sid]
+                author = card.authors[0]
+                initial = author.given[0].upper() if author.given else "A"
+                yr = (
+                    str(card.published_date.year)
+                    if card.published_date and card.published_date.year
+                    else "n.d."
+                )
+                runs = (
+                    TextRun(f"{author.family}, {initial}. [{yr}] "),
+                    TextRun(card.title, italic=True),
+                    TextRun(". SYNTH-PUB."),
+                )
+                out.append(
+                    ReferenceEntry(
+                        source_id=sid,
+                        text="".join(r.text for r in runs),
+                        runs=runs,
+                        year_display=yr,
+                    )
+                )
+            return tuple(out)
+
+        def check_missing_fields(
+            self,
+            card: SourceCard,
+            *,
+            was_bare_offline: bool = False,
+            ignore_explicit_no_date: bool = False,
+        ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+            missing, notes = super().check_missing_fields(
+                card,
+                was_bare_offline=was_bare_offline,
+                ignore_explicit_no_date=ignore_explicit_no_date,
+            )
+            m_list = list(missing)
+            n_list = list(notes)
+            if not card.isbn.strip():
+                m_list.append("isbn")
+                n_list.append(f"{card.source_id}: Synthetic Fourth Style requires an ISBN.")
+            return tuple(m_list), tuple(n_list)
+
+        def split_reference_author_year(self, raw: str) -> ReferenceAuthorYearSplit | None:
+            m = _SYNTH_SPLIT_RE.match(raw)
+            if m is not None:
+                return ReferenceAuthorYearSplit(
+                    author_slot=m.group(1).strip(),
+                    year_raw=m.group(2),
+                    after_date=m.group(3).strip(),
+                    has_unparen_year=True,
+                )
+            return super().split_reference_author_year(raw)
+
+        def check_in_text_citation(
+            self,
+            citation: ExtractedCitationInfo,
+            *,
+            context: InTextCheckContext,
+        ) -> tuple[CheckIssue, ...]:
+            del context
+            if "FORBIDDEN" in citation.raw:
+                return (
+                    CheckIssue(
+                        code="synth4-forbidden-intext",
+                        severity="error",
+                        message="Forbidden marker in synthetic fourth citation.",
+                        location=citation.location,
+                    ),
+                )
+            return ()
+
+        def check_reference_entry(
+            self,
+            ref: ParsedReferenceInfo,
+            *,
+            from_docx: bool = False,
+        ) -> tuple[CheckIssue, ...]:
+            del from_docx
+            if "SYNTH-PUB." not in ref.raw:
+                return (
+                    CheckIssue(
+                        code="synth4-missing-marker",
+                        severity="error",
+                        message=f"{ref.location} is missing 'SYNTH-PUB.' marker.",
+                        location=ref.location,
+                    ),
+                )
+            return ()
+
+        def score_style_detection(self, signals: StyleDetectionSignals) -> StyleDetectionScore:
+            hits = sum(1 for line in signals.reference_lines if "SYNTH-PUB." in line)
+            return StyleDetectionScore(
+                body_compatible=not (signals.cit_amp > 0 and signals.cit_and > 0),
+                body_score=0,
+                has_body_signal=False,
+                ref_strong=hits,
+                ref_soft=hits,
+            )
+
+        def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
+            return parse_author_date_citations(text, style_id=self.metadata.style_id)
+
+        def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
+            lines = [text] if isinstance(text, str) else list(text)
+            out: list[ParseCandidate] = []
+            for idx, line in enumerate(lines, 1):
+                m = _SYNTH_REF_RE.match(line.strip())
+                if m is None:
+                    out.append(ParseCandidate(raw_text=line, kind="reference", confidence="low"))
+                    continue
+                card = SourceCard(
+                    source_id=f"S{idx}",
+                    source_type="book",
+                    authors=(Contributor(family=m.group(1), given=m.group(2)),),
+                    published_date=PartialDate(year=int(m.group(3))),
+                    title=m.group(4),
+                    publisher="Synth Press",
+                    publisher_place="London",
+                    isbn="978-0-00-000000-0",
+                )
+                out.append(
+                    ParseCandidate(
+                        raw_text=line,
+                        kind="reference",
+                        confidence="high",
+                        card=card,
+                        extra={"year_norm": m.group(3), "year_suffix": ""},
+                    )
+                )
+            return tuple(out)
+
+        def check_conversion_warnings(
+            self,
+            card: SourceCard,
+            *,
+            source_style: StyleMetadata,
+            has_elided_authors: bool = False,
+        ) -> tuple[tuple[CheckIssue, ...], tuple[str, ...]]:
+            issues, notes = super().check_conversion_warnings(
+                card,
+                source_style=source_style,
+                has_elided_authors=has_elided_authors,
+            )
+            extra_note = (
+                f"{card.source_id}: Verified synthetic conversion from {source_style.display_name}."
+            )
+            extra_issue = CheckIssue(
+                code="synth4-conversion-note",
+                severity="info",
+                message=extra_note,
+                source_id=card.source_id,
+            )
+            return (*issues, extra_issue), notes
+
+    plugin = _SyntheticFourthPlugin()
+    register_style(plugin)
+    try:
+        assert get_style("synth4") is plugin
+
+        # 1. generate() dispatches check_missing_fields polymorphically
+        gen_res = generate((_sample_cards()[0],), style_id="synthetic_fourth")
+        assert gen_res.style_id == "synthetic_fourth"
+        assert "isbn" in gen_res.citations[0].missing_fields
+        assert any("requires an ISBN" in item for item in gen_res.before_you_submit)
+        assert "SYNTH-PUB." in gen_res.entries[0].text
+
+        # 2. check() dispatches split_reference_author_year, check_reference_entry, and sort key
+        chk_ok = check(
+            TextDraftInput(
+                body="Results hold (Zhao, 2022).",
+                references="Zhao, L. [2022] Systems Governance. SYNTH-PUB.",
+            ),
+            style_id="synthetic_fourth",
+        )
+        assert chk_ok.verdict == "ready", chk_ok.issues
+
+        chk_bad = check(
+            TextDraftInput(
+                body="Results hold (Zhao, 2022) and (FORBIDDEN, 2022).",
+                references=(
+                    "Zhao, L. [2022] Systems Governance. WRONG-PUB.\n"
+                    "Adams, C. [2020] Public Finance. SYNTH-PUB."
+                ),
+            ),
+            style_id="synthetic_fourth",
+        )
+        assert chk_bad.verdict == "needs_input"
+        bad_codes = {i.code for i in chk_bad.issues}
+        assert "synth4-missing-marker" in bad_codes
+        assert "synth4-forbidden-intext" in bad_codes
+        assert "ref-alphabetical-order" in bad_codes
+
+        # 3. convert() auto-detects synthetic_fourth via score_style_detection and converts to apa7
+        conv_from = convert(
+            TextDraftInput(
+                body="Results hold (Zhao, 2022).",
+                references="Zhao, L. [2022] Systems Governance. SYNTH-PUB.",
+            ),
+            target_style="apa7",
+            source_style="auto",
+        )
+        assert conv_from.verdict != "refused", (conv_from.summary, conv_from.issues)
+        assert conv_from.source_style_id == "synthetic_fourth"
+        assert conv_from.target_style_id == "apa7"
+        assert conv_from.citations_converted == 1
+        assert conv_from.references_converted == 1
+
+        # 4. convert() to synthetic_fourth dispatches check_conversion_warnings polymorphically
+        conv_to = convert(
+            TextDraftInput(
+                body="Results hold (Zhao, 2022).",
+                references="Zhao, L. (2022). Systems governance. Oxford University Press.",
+            ),
+            target_style="synthetic_fourth",
+            source_style="apa7",
+        )
+        assert conv_to.verdict != "refused", (conv_to.summary, conv_to.issues)
+        assert "SYNTH-PUB." in conv_to.converted_text
+        assert "synth4-conversion-note" in {i.code for i in conv_to.issues}
+    finally:
+        unregister_style("synthetic_fourth")
+
+    # Verify unregister_style cleaned up both canonical id and alias, and refuses unknown names
+    with pytest.raises(KeyError):
+        get_style("synthetic_fourth")
+    with pytest.raises(KeyError):
+        get_style("synth4")
+    with pytest.raises(KeyError):
+        unregister_style("synthetic_fourth")
+
+    # Verify non-convertible registered plugin is refused cleanly by convert()
+    numeric_plugin = _FakeNumericPlugin()
+    register_style(numeric_plugin)
+    try:
+        ref_tgt = convert(
+            TextDraftInput(
+                body="See (Zhao, 2022).",
+                references="Zhao, L. (2022). Systems governance. Oxford University Press.",
+            ),
+            target_style="fake_numeric",
+            source_style="apa7",
+        )
+        assert ref_tgt.verdict == "refused"
+        assert ref_tgt.issues[0].code == "unsupported-style"
+
+        ref_src = convert(
+            TextDraftInput(body="See [1].", references="[1] Zhao. Systems Governance. 2022."),
+            target_style="apa7",
+            source_style="fake_numeric",
+        )
+        assert ref_src.verdict == "refused"
+        assert ref_src.issues[0].code == "unsupported-style"
+    finally:
+        unregister_style("fake_numeric")
+
+
+def test_harvard_au_direct_check_shares_single_owner_rules_with_engine() -> None:
+    """HarvardAuPlugin.check() delegates to the exact same UNSW reference-check rules as engine.check()."""
+    from camp_cite.engine import TextDraftInput, check
+    from camp_cite.styles.harvard_au import HarvardAuPlugin
+
+    plugin = HarvardAuPlugin()
+    bad_refs = (
+        "Smith, A. and Jones, B. (2020) Bad ref. Available at: https://example.org (Accessed: 1 May 2024)",
+        "Brown, C no date, Undated ref.",
+    )
+    direct_rep = plugin.check((), references=bad_refs)
+    engine_rep = check(
+        TextDraftInput(body="", references="\n".join(bad_refs)),
+        style_id="harvard_au",
+    )
+
+    direct_ref_codes = {i.code for i in direct_rep.issues if i.code.startswith("ref-")}
+    engine_ref_codes = {
+        i.code
+        for i in engine_rep.issues
+        if i.code.startswith("ref-") and i.code != "ref-alphabetical-order"
+    }
+    assert direct_ref_codes == engine_ref_codes
+    assert {
+        "ref-parenthesized-year-harvard-au",
+        "ref-nodate-format-harvard-au",
+        "ref-and-in-harvard-au",
+        "ref-available-at-in-harvard-au",
+        "ref-paren-accessed-in-harvard-au",
+        "ref-missing-terminal-period-harvard-au",
+    } <= direct_ref_codes

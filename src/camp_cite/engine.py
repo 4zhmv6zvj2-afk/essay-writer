@@ -49,53 +49,34 @@ from camp_cite.model import (
     Verdict,
 )
 from camp_cite.names import (
-    AUTHOR_PARTICLES,
     fold_sort_text,
     is_organisation_name,
-    is_surname_particle,
 )
 from camp_cite.pages import parse_locator
-from camp_cite.registry import get_style
+from camp_cite.registry import get_style, list_styles
 from camp_cite.styles._parse_common import (
     PAGE_SPAN_PATTERN,
+    base_year_key,
     extract_narrative_author_span,
     find_double_quoted_spans,
     is_plausible_author_phrase,
     is_strictly_inside_quotes,
     iter_balanced_paren_spans,
     lead_author_key,
+    looks_like_legal_in_text_title,
+    looks_like_legal_reference_line,
     normalize_year_token,
     org_acronym,
-    parse_reference_author_slot,
+    parse_author_date_citations,
 )
-from camp_cite.styles.apa7 import RESERVED_SOURCE_TYPES, is_supported_source_type
-from camp_cite.styles.apa7._authors import (
-    format_initials as _apa_format_initials,
-)
-from camp_cite.styles.apa7._authors import (
-    strip_leading_article as _apa_strip_leading_article,
-)
-from camp_cite.styles.base import BaseStylePlugin
-from camp_cite.styles.harvard_au._authors import (
-    format_initials_stacked as _unsw_format_initials,
-)
-from camp_cite.styles.harvard_au._authors import (
-    is_unsw_title_led_av as _is_unsw_title_led_av,
-)
-from camp_cite.styles.harvard_au._authors import (
-    strip_leading_article as _unsw_strip_leading_article,
-)
-from camp_cite.styles.harvard_au._extended import (
-    _resolve_au_jurisdiction_label as _unsw_resolve_au_jurisdiction,
-)
-from camp_cite.styles.harvard_au._parse import (
-    split_unsw_author_year as _split_unsw_author_year,
-)
-from camp_cite.styles.harvard_ctr._authors import (
-    given_initials as _harvard_given_initials,
-)
-from camp_cite.styles.harvard_ctr._authors import (
-    is_ctr_film_or_tv_title_led as _is_ctr_film_or_tv_title_led,
+from camp_cite.styles.base import (
+    DetectionReferenceLine,
+    ExtractedCitationInfo,
+    InTextCheckContext,
+    ParsedReferenceInfo,
+    ReferenceAuthorYearSplit,
+    StyleDetectionSignals,
+    StylePlugin,
 )
 
 # ---------------------------------------------------------------------------
@@ -140,87 +121,16 @@ _PAGE_PINPOINT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _DOUBLE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r",,|(?<!\.)\.\.(?!\.)|,\s*+\)|\(\s*+,")
-_AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(r"\bAvailable\s++at\s*+:", re.IGNORECASE)
-_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+Accessed\s*+:[^()]{1,60}\)",
-    re.IGNORECASE,
-)
-_RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++[^.\n]{0,40}\bfrom\s++https?://",
-    re.IGNORECASE,
-)
-_UNSW_AI_RETRIEVED_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bRetrieved\s++[^.\n]{1,40},\s*+from\s++https?://[^\s<>\"']{4,300}$",
-    re.IGNORECASE,
-)
-_UNSW_AI_BARE_URL_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[(?:Large\s++language\s++model|Generative\s++AI[^\]]{0,40})\][^\n]{0,200},\s*+https?://[^\s<>\"']{4,300}$",
-    re.IGNORECASE,
-)
-_UNSW_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+(?:accessed|viewed)\s++(?:\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})\b",
-    re.IGNORECASE,
-)
-_UNSW_ANGLE_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"<(https?://[^\s<>\"']{4,300})>",
-    re.IGNORECASE,
-)
-_UNSW_VOL_NO_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+vol\.\s*+\d{1,5}(?:,\s*+no\.\s*+[A-Za-z0-9/-]{1,20})?",
-    re.IGNORECASE,
-)
-_UNSW_DOI_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+doi:\s*+10\.\d{4,9}/",
-    re.IGNORECASE,
-)
-_UNSW_ITALIC_EXEMPT_THESIS_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+(?:unpublished\s++)?(?:phd|dphil|doctoral|master'?s|masters|honours|ma|msc|mphil|undergraduate)\s++(?:thesis|dissertation)\b",
-    re.IGNORECASE,
-)
-_UNSW_ITALIC_EXEMPT_CONF_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2019],\s*+(?:paper\s++presented\s++at\b|conference\s++paper(?=[,.]|$))",
-    re.IGNORECASE,
-)
-_UNSW_PROCEEDINGS_IN_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2019],\s*+in\s++",
-    re.IGNORECASE,
-)
-_UNSW_ITALIC_EXEMPT_SOCIAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+(?:(?i:social\s++media)|[A-Za-z0-9/ .-]{1,40})\s++(?-i:post|tweet|status\s++update|reel|video)(?=[,.\s]|$)",
-)
-_UNSW_FILM_AFTER_DATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:motion\s++picture|feature\s++film|film|movie|documentary)(?=[,.]|$)",
-    re.IGNORECASE,
-)
 _LEGAL_CASE_REPORTER_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?!['\u2018])[^\n]{2,160}?\bv\.?\s++[^\n]{2,120}?\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z]|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z][A-Za-z0-9]{1,14}\b)"
-)
-_AU_LEGAL_CASE_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?!['\u2018])[^\n]{2,160}?\bv\.?\s++[^,\n]{2,120}?\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++|\[(?:1[5-9]\d{2}|20\d{2})\]\s++)(?:CLR|HCA|FCA|FCAFC|ALR|FCR|FLR|NSWLR|NSWCA|NSWSC|VR|VSCA|VSC|Qd\s++R|QCA|QSC|SASR|SASC|WAR|WASCA|Tas\s++R|ACTLR|NTLR|FamCA|FedCFamC1F|FedCFamC2F|FedCFamC1A|AATA)\b"
-)
-_AU_LEGAL_STATUTE_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[A-Z][^\n]{2,160}\b(?:Act|Ordinance|Regulations?|Bill)\b[^\n]{0,40}\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)\.?$",
-    re.IGNORECASE,
-)
-_AU_JURIS_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\s*+\)$",
-    re.IGNORECASE,
 )
 _JURIS_TAIL_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT|UK|HK|US|EU|CN)\s*+\)",
     re.IGNORECASE,
 )
-_BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
-_URL_TRAILING_PERIOD_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://[^\s()]{4,180}\.(?:\s*+$|\s*+\(Accessed)",
-    re.IGNORECASE,
-)
-_PUBLISHER_CITY_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|\.\s++)([A-Z][A-Za-z.\s-]{1,28}(?:,\s*+[A-Z]{2})?)\s*+:\s++([A-Z][A-Za-z0-9&'\s-]{1,48})\.",
-)
-_AUTHOR_AND_RE: Final[re.Pattern[str]] = re.compile(r"\band\b")
-_AUTHOR_AMP_RE: Final[re.Pattern[str]] = re.compile(r"&")
 _ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
+_INIT_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[\s.\-\u2010\u2011\u2012\u2013]+")
+_STACKED_CAPS_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,5}$")
 _NARRATIVE_YEAR_START_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
     r"(?P<year>(?:(?:(?i:ca\.)\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?))"
@@ -388,19 +298,10 @@ _NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
     }
 )
 
-_APA_LEGAL_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\bU\.S\.C\.|\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b|\bc\.\s*+\d{1,4}\b|\bCap\.\s*+\d{1,5}\b"
-    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|CLR|FCAFC|FCR|NSWLR|VR|ALR|FLR|SASR|WAR|QCA|NSWCA|VSCA|FamCA|FedCFamC1F|FedCFamC2F|FedCFamC1A)\b"
-    r"|\bECLI:EU:[CT]:|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b|\bOrder\s++No\.\s*+\d{1,5}\b"
-    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
-    r"|\b(?:Act|Ordinance|Regulations?)\s++(?:1[6-9]\d{2}|20\d{2})\b"
-    r"|\bRegulation\s++\(EU\)\s++\d{4}/\d{1,5}\b"
-    r"|^[A-Z][A-Za-z0-9\s().'-]{1,60}\s++v\.?\s++[A-Z][A-Za-z0-9\s().'-]{1,60},)",
-)
-_CTR_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(
+_QUOTED_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\d{4}[a-z]?\)\s++['\u2018]",
 )
-_CTR_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+_QUOTED_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"['\u2019]\s++\[[^\]\n]{1,60}\]",
 )
 _FREE_TEXT_EXTENDED_BRACKET_RE: Final[re.Pattern[str]] = re.compile(
@@ -427,19 +328,6 @@ _FREE_TEXT_SOCIAL_OR_LEGAL_RE: Final[re.Pattern[str]] = re.compile(
     r"|^['\u2018]?[A-Z][^.\n]{1,120}\b(?:Act|Ordinance)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+|\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\))"
     r"|^['\u2018][^\n]{1,200}\s++v\.?\s++)",
 )
-
-
-def _strip_trailing_bracket_qual(text: str) -> str:
-    """Strip a trailing ``[...]`` qualifier (e.g. ``[@NASA]``, ``[Shoplifters]``) in O(1) time."""
-    s = text.rstrip()
-    if not s.endswith("]"):
-        return s
-    open_idx = s.rfind("[", max(0, len(s) - 122), len(s) - 1)
-    if open_idx <= 0:
-        return s
-    return s[:open_idx].rstrip()
-
-
 _STATUTE_TAIL_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
     r",\s*+(?:§{1,2}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|paras?\.|pp?\.)\s*+[\w.\-–—()]+$",
     re.IGNORECASE,
@@ -459,27 +347,26 @@ _INVERTED_INITS_ONLY_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def _is_ctr_social_ref_line(text: str) -> bool:
-    m = _CTR_SOCIAL_AFTER_YEAR_RE.search(text)
+def _has_quoted_platform_social_ref(text: str) -> bool:
+    m = _QUOTED_SOCIAL_AFTER_YEAR_RE.search(text)
     if m is None:
         return False
     rest = text[m.end() - 1 :]
     avail_idx = rest.casefold().find("available at:")
     window = rest[:avail_idx] if avail_idx > 0 else rest
-    tail_m = _CTR_SOCIAL_PLATFORM_TAIL_RE.search(window)
+    tail_m = _QUOTED_SOCIAL_PLATFORM_TAIL_RE.search(window)
     if tail_m is None:
         return False
-    # Exclude [Preprint] / thesis brackets which are normal academic works
     bracket_low = tail_m.group(0).casefold()
     if any(tok in bracket_low for tok in ("preprint", "thesis", "dissertation")):
         return False
     return True
 
 
-def _is_ctr_roman_case_line(text: str) -> bool:
+def _is_quoted_roman_case_line(text: str) -> bool:
     if not text.startswith(("'", "\u2018")):
         return False
-    return bool(_APA_LEGAL_REF_RE.search(text)) or bool(re.search(r"\bv\.?\s++[A-Z]", text[:220]))
+    return looks_like_legal_reference_line(text) or bool(re.search(r"\bv\.?\s++[A-Z]", text[:220]))
 
 
 def _is_unparsed_extended_reference(text: str) -> bool:
@@ -488,13 +375,8 @@ def _is_unparsed_extended_reference(text: str) -> bool:
         _FREE_TEXT_SOCIAL_OR_LEGAL_RE.search(text)
         or _FREE_TEXT_EXTENDED_BRACKET_RE.search(text)
         or _FREE_TEXT_EXTENDED_AV_ROLE_RE.search(text)
-        or _is_ctr_social_ref_line(text)
+        or _has_quoted_platform_social_ref(text)
     )
-
-
-_EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\d)(?:1[5-9]\d{2}|20\d{2})(?!\d)"
-)
 
 
 # ---------------------------------------------------------------------------
@@ -759,234 +641,6 @@ def _needs_resolution(card: SourceCard) -> bool:
     )
 
 
-def _missing_fields_for_style(
-    card: SourceCard,
-    *,
-    style_id: str,
-    was_bare_offline: bool,
-    ignore_explicit_no_date: bool = False,
-) -> tuple[tuple[str, ...], list[str]]:
-    """Return ``(missing_field_names, before_you_submit_items)`` for one card."""
-    missing: list[str] = []
-    checklist: list[str] = []
-    label = card.source_id
-    stype = normalize_source_type(card.source_type)
-
-    if card.retracted:
-        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
-        checklist.append(
-            f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
-        )
-
-    if was_bare_offline:
-        checklist.append(
-            f"{label}: Generated offline from an identifier/title only — supply full bibliographic details or enable online lookup."
-        )
-
-    is_legal = stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
-    is_ctr_film = (
-        style_id == "harvard_ctr"
-        and stype == SourceType.AUDIOVISUAL
-        and _is_ctr_film_or_tv_title_led(
-            {
-                "source_type": stype.value,
-                "raw_source_type": card.raw_source_type,
-                "genre": card.genre,
-                "container": card.container_title,
-                "part_label": card.part_label,
-                "other_contributors": [{"role": c.role} for c in card.other_contributors],
-            }
-        )
-    )
-    is_unsw_title_led = (
-        style_id == "harvard_au" and stype == SourceType.AUDIOVISUAL and _is_unsw_title_led_av(card)
-    )
-    has_creator = bool(
-        card.authors
-        or card.editors
-        or (stype == SourceType.AUDIOVISUAL and (card.other_contributors or card.handle.strip()))
-        or (stype == SourceType.SOCIAL_MEDIA and card.handle.strip())
-    )
-    if not is_legal and not is_ctr_film and not is_unsw_title_led and not has_creator:
-        missing.append("authors")
-        if stype in {SourceType.WEBPAGE, SourceType.NEWS_ARTICLE, SourceType.SOCIAL_MEDIA}:
-            checklist.append(
-                f"{label}: No author or organisation provided — confirm whether an author or organisation should be credited."
-            )
-        else:
-            checklist.append(
-                f"{label}: Missing author or organisation name — add the author(s) before submitting."
-            )
-
-    has_embedded_legal_year = is_legal and (
-        bool(card.legal_citation.strip()) or bool(_EMBEDDED_YEAR_SIMPLE_RE.search(card.title))
-    )
-    has_conf_date = (
-        stype == SourceType.CONFERENCE_PAPER
-        and card.conference_date is not None
-        and card.conference_date.year is not None
-    )
-    if (
-        not has_embedded_legal_year
-        and not has_conf_date
-        and (
-            card.published_date is None
-            or (card.published_date.status == "no_date" and not ignore_explicit_no_date)
-        )
-    ):
-        missing.append("year")
-        checklist.append(
-            f"{label}: Missing publication year — confirm the date or verify that 'no date' / 'n.d.' is intended."
-        )
-
-    if not card.title.strip() and not (is_legal and card.legal_citation.strip()):
-        missing.append("title")
-        checklist.append(f"{label}: Missing title — add the full title of the work.")
-
-    if stype == SourceType.JOURNAL_ARTICLE:
-        if not card.container_title.strip():
-            missing.append("journal")
-            checklist.append(f"{label}: Missing journal name.")
-        is_unpublished_status = card.published_date is not None and card.published_date.status in {
-            "in_press",
-            "forthcoming",
-            "advance_online",
-        }
-        if not card.volume.strip() and not card.doi.strip() and not is_unpublished_status:
-            missing.append("volume")
-            checklist.append(
-                f"{label}: Missing volume/pages or DOI — check the published article details."
-            )
-    elif stype == SourceType.BOOK:
-        if style_id in {"harvard_ctr", "harvard_au"} and not card.publisher_place.strip():
-            missing.append("publisher_place")
-            style_lbl = (
-                "Harvard (Australian / UNSW)"
-                if style_id == "harvard_au"
-                else "Harvard (Cite Them Right, UK)"
-            )
-            checklist.append(
-                f"{label}: Missing city/place of publication (required for books in {style_lbl})."
-            )
-        if not card.publisher.strip():
-            missing.append("publisher")
-            checklist.append(f"{label}: Missing publisher name.")
-    elif stype == SourceType.BOOK_CHAPTER:
-        if not card.container_title.strip():
-            missing.append("book_title")
-            checklist.append(f"{label}: Missing edited book title for this book chapter.")
-        if not card.editors:
-            missing.append("editors")
-            checklist.append(f"{label}: Missing book editor(s) for this chapter.")
-        if not card.pages.strip():
-            missing.append("pages")
-            checklist.append(f"{label}: Missing chapter page range.")
-        if style_id in {"harvard_ctr", "harvard_au"} and not card.publisher_place.strip():
-            missing.append("publisher_place")
-            style_lbl = (
-                "Harvard (Australian / UNSW)"
-                if style_id == "harvard_au"
-                else "Harvard (Cite Them Right, UK)"
-            )
-            checklist.append(
-                f"{label}: Missing city/place of publication (required in {style_lbl})."
-            )
-        if not card.publisher.strip():
-            missing.append("publisher")
-            checklist.append(f"{label}: Missing publisher name.")
-    elif stype == SourceType.WEBPAGE:
-        if (
-            style_id == "harvard_ctr"
-            and card.url.strip()
-            and not card.doi.strip()
-            and card.accessed_date is None
-        ):
-            missing.append("accessed_date")
-            checklist.append(
-                f"{label}: Missing accessed date for webpage (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-            )
-    elif stype == SourceType.SOCIAL_MEDIA:
-        if not card.url.strip() and not card.doi.strip():
-            missing.append("url")
-            checklist.append(
-                f"{label}: Missing URL for social media post — unarchived/ephemeral posts without a recoverable URL are generally treated as in-text personal communications rather than reference-list entries."
-            )
-        elif (
-            style_id == "harvard_ctr"
-            and card.url.strip()
-            and not card.doi.strip()
-            and card.accessed_date is None
-        ):
-            missing.append("accessed_date")
-            checklist.append(
-                f"{label}: Missing accessed date for online social media post (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-            )
-    elif is_legal:
-        is_au_statute_complete = (
-            style_id == "harvard_au"
-            and stype == SourceType.LEGISLATION
-            and bool(card.title.strip())
-            and _unsw_resolve_au_jurisdiction(card.jurisdiction)[1]
-        )
-        if not card.legal_citation.strip() and not is_au_statute_complete:
-            missing.append("legal_citation")
-            checklist.append(
-                f"{label}: Missing official statutory, neutral, reporter, or docket citation ('legal_citation') — verify against the primary legal source."
-            )
-        if (
-            style_id == "harvard_ctr"
-            and card.url.strip()
-            and not card.doi.strip()
-            and card.accessed_date is None
-        ):
-            missing.append("accessed_date")
-            checklist.append(
-                f"{label}: Missing accessed date for online legal source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-            )
-    elif stype == SourceType.THESIS:
-        if not card.institution.strip() and not card.publisher.strip():
-            missing.append("institution")
-            checklist.append(f"{label}: Missing awarding university/institution.")
-    elif stype in {
-        SourceType.SOFTWARE,
-        SourceType.AUDIOVISUAL,
-        SourceType.DATASET,
-        SourceType.STANDARD,
-        SourceType.CONFERENCE_PAPER,
-    }:
-        if (
-            style_id == "harvard_ctr"
-            and card.url.strip()
-            and not card.doi.strip()
-            and card.accessed_date is None
-        ):
-            missing.append("accessed_date")
-            checklist.append(
-                f"{label}: Missing accessed date for online source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-            )
-
-    if (
-        style_id == "harvard_au"
-        and card.url.strip()
-        and not card.doi.strip()
-        and card.accessed_date is None
-        and "accessed_date" not in missing
-    ):
-        missing.append("accessed_date")
-        checklist.append(
-            f"{label}: Missing accessed date for online source (Harvard (Australian / UNSW) includes ', accessed Day Month Year, <URL>.')."
-        )
-
-    if style_id == "apa7" and (
-        stype in RESERVED_SOURCE_TYPES or not is_supported_source_type(stype)
-    ):
-        checklist.append(
-            f"{label}: Source type '{stype.value}' used the general APA 7th fallback template — verify formatting against the APA 7th manual."
-        )
-
-    return tuple(missing), checklist
-
-
 # ---------------------------------------------------------------------------
 # Standalone generate()
 # ---------------------------------------------------------------------------
@@ -1093,9 +747,8 @@ def generate(
         )
         rendered_p = plugin.render_cluster(paren_cluster, plan)
         rendered_n = plugin.render_cluster(narr_cluster, plan)
-        missing, checklist_items = _missing_fields_for_style(
+        missing, checklist_items = plugin.check_missing_fields(
             card,
-            style_id=meta.style_id,
             was_bare_offline=sid in bare_offline_ids,
         )
         before_you_submit.extend(checklist_items)
@@ -1156,44 +809,6 @@ def generate(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _ExtractedCitation:
-    raw: str
-    form: str  # "parenthetical" | "narrative"
-    author_text: str
-    lead_key: str
-    year_norm: str
-    year_raw: str
-    locator_raw: str
-    location: str
-    is_secondary: bool = False
-    secondary_connector: str = ""
-    is_collapsed_continuation: bool = False
-    has_author_year_comma: bool = False
-
-
-@dataclass(frozen=True)
-class _ParsedReference:
-    index: int
-    raw: str
-    author_slot: str
-    lead_key: str
-    org_acronym: str
-    year_raw: str
-    year_norm: str
-    date_status: str  # "dated" | "no_date" | "in_press"
-    date_year_int: int | None
-    sort_author_key: tuple[Any, ...]
-    title_sort_key: str
-    has_italics: bool
-    location: str
-    is_corporate_author: bool = False
-    has_paren_year: bool = False
-    has_unparen_year: bool = False
-    is_unsw_film: bool = False
-    alt_year_norms: tuple[str, ...] = ()
-
-
 def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
     """Return ``(normalized_year, status, year_int)``."""
     y_norm, status, y_int, _suf = normalize_year_token(raw)
@@ -1204,41 +819,7 @@ def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
 
 def _base_year_key(year_norm: str) -> str:
     """Strip a disambiguation suffix (``2020a`` -> ``2020``, ``nda`` -> ``nd``) for grouping."""
-    if not year_norm:
-        return ""
-    if len(year_norm) == 5 and year_norm[:4].isdigit() and year_norm[4].isalpha():
-        return year_norm[:4]
-    if year_norm.startswith("nd") and len(year_norm) == 3:
-        return "nd"
-    if year_norm.startswith("inpress") and len(year_norm) == 8:
-        return "inpress"
-    if year_norm.startswith("forthcoming") and len(year_norm) == 12:
-        return "forthcoming"
-    return year_norm
-
-
-def _strip_particles_for_sort(folded_text: str) -> str:
-    parts = folded_text.split()
-    idx = 0
-    while idx < len(parts) - 1 and parts[idx] in AUTHOR_PARTICLES:
-        idx += 1
-    return " ".join(parts[idx:]) if parts else folded_text
-
-
-def _harvard_demote_particles(family: str) -> tuple[str, str]:
-    """Demote only lowercase surname particles (e.g. ``van der Berg`` -> ``berg``, ``De Vries`` stays ``de vries``)."""
-    words = family.split()
-    if len(words) <= 1:
-        return (fold_sort_text(family), "")
-    idx = 0
-    while idx < len(words) - 1 and is_surname_particle(words[idx]):
-        idx += 1
-    if idx == 0:
-        return (fold_sort_text(family), "")
-    return (
-        fold_sort_text(" ".join(words[idx:])),
-        fold_sort_text(" ".join(words[:idx])),
-    )
+    return base_year_key(year_norm)
 
 
 def _lead_author_key(author_text: str) -> str:
@@ -1303,8 +884,8 @@ def _extract_citations_from_paragraph(
     location: str,
     *,
     known_yearless_keys: frozenset[str] = frozenset(),
-) -> list[_ExtractedCitation]:
-    found: list[_ExtractedCitation] = []
+) -> list[ExtractedCitationInfo]:
+    found: list[ExtractedCitationInfo] = []
     quote_spans = find_double_quoted_spans(text)
     for p_start, p_end, raw_inner in _iter_balanced_paren_spans(text):
         if is_strictly_inside_quotes(p_start, p_end, quote_spans):
@@ -1337,7 +918,7 @@ def _extract_citations_from_paragraph(
                 for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
                     year_norm, _st, _yi = _normalize_year_token(yr_raw)
                     found.append(
-                        _ExtractedCitation(
+                        ExtractedCitationInfo(
                             raw=f"{author_cand} ({inner})",
                             form="narrative",
                             author_text=author_cand,
@@ -1375,7 +956,7 @@ def _extract_citations_from_paragraph(
                     cand_key = _lead_author_key(cand_title) if cand_title else ""
                     if cand_key and cand_key in known_yearless_keys:
                         found.append(
-                            _ExtractedCitation(
+                            ExtractedCitationInfo(
                                 raw=f"({item_raw})",
                                 form="parenthetical",
                                 author_text=cand_title,
@@ -1406,7 +987,7 @@ def _extract_citations_from_paragraph(
             for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
                 year_norm, _st, _yi = _normalize_year_token(yr_raw)
                 found.append(
-                    _ExtractedCitation(
+                    ExtractedCitationInfo(
                         raw=f"({item_raw})",
                         form="parenthetical",
                         author_text=before_yr,
@@ -1432,74 +1013,6 @@ def _extract_trailing_narrative_author(segment: str) -> str:
     synthetic = f"{trimmed} (2020)"
     found = extract_narrative_author_span(synthetic, len(trimmed) + 1)
     return found[1] if found is not None else ""
-
-
-def _strip_sort_prefix(text: str) -> str:
-    """Strip outer quotes and leading social handle sigils (@, u/, r/) for alphabetical sort."""
-    s = _strip_trailing_bracket_qual(text).strip()
-    s = s.lstrip("'\"\u2018\u201c").rstrip("'\"\u2019\u201d")
-    if s.startswith("@"):
-        return s[1:]
-    if s.casefold().startswith(("u/", "r/")):
-        return s[2:]
-    return s
-
-
-def _apa_fold_sort(text: str) -> str:
-    return fold_sort_text(_strip_sort_prefix(text)).replace("'", "").replace("\u2019", "")
-
-
-def _build_reference_sort_author_key(author_slot: str, *, style_id: str) -> tuple[Any, ...]:
-    """Compute a style-consistent author sort key matching the style plugin's bibliography order."""
-    cleaned_slot = _strip_trailing_bracket_qual(author_slot).strip()
-    is_handle_or_quoted = cleaned_slot.startswith(
-        ("@", "'", "\u2018")
-    ) or cleaned_slot.casefold().startswith(("u/", "r/"))
-    contribs, _is_ed, has_et_al, _warns = (
-        ((), False, False, ()) if is_handle_or_quoted else parse_reference_author_slot(cleaned_slot)
-    )
-    if style_id == "apa7":
-        if contribs:
-            return tuple(
-                (_apa_strip_leading_article(_apa_fold_sort(c.literal or c.family)), "")
-                if c.is_organisation
-                else (_apa_fold_sort(c.family), fold_sort_text(_apa_format_initials(c.given)))
-                for c in contribs
-            )
-        return ((_apa_strip_leading_article(_apa_fold_sort(cleaned_slot)), ""),)
-
-    if style_id == "harvard_au":
-        if contribs:
-            return tuple(
-                (
-                    _unsw_strip_leading_article(
-                        fold_sort_text(_strip_sort_prefix(c.literal or c.family))
-                    ),
-                    "",
-                )
-                if c.is_organisation
-                else (
-                    fold_sort_text(_strip_sort_prefix(c.family)),
-                    fold_sort_text(_unsw_format_initials(c.given)),
-                )
-                for c in contribs
-            )
-        return (
-            (_unsw_strip_leading_article(fold_sort_text(_strip_sort_prefix(cleaned_slot))), ""),
-        )
-
-    # Harvard CTR: ((lead_main, lead_particle, lead_initials), author_count, rest_tuples)
-    if contribs:
-        tuples: list[tuple[str, str, str]] = []
-        for c in contribs:
-            if c.is_organisation:
-                tuples.append((fold_sort_text(_strip_sort_prefix(c.literal or c.family)), "", ""))
-            else:
-                main, particle = _harvard_demote_particles(_strip_sort_prefix(c.family))
-                tuples.append((main, particle, fold_sort_text(_harvard_given_initials(c.given))))
-        count = 4 if (has_et_al and len(tuples) < 4) else len(tuples)
-        return (tuples[0], count, tuple(tuples[1:]))
-    return ((fold_sort_text(_strip_sort_prefix(cleaned_slot)), "", ""), 1, ())
 
 
 def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str, tuple[str, ...]]:
@@ -1556,140 +1069,100 @@ def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str, tuple[str, ...
     return (slot, yr, alts)
 
 
+def _split_reference_with_fallback(
+    raw: str,
+    *,
+    plugin: StylePlugin,
+) -> ReferenceAuthorYearSplit | None:
+    """Try ``plugin.split_reference_author_year(raw)``, falling back to other registered styles."""
+    split = plugin.split_reference_author_year(raw)
+    if split is not None:
+        return split
+    primary_id = plugin.metadata.style_id
+    for meta in list_styles():
+        if meta.style_id == primary_id:
+            continue
+        other_split = get_style(meta.style_id).split_reference_author_year(raw)
+        if other_split is not None:
+            return other_split
+    return None
+
+
 def _parse_reference_line(
     para: DocxParagraph,
     *,
     index: int,
-    style_id: str,
-) -> _ParsedReference:
+    plugin: StylePlugin,
+) -> ParsedReferenceInfo:
     raw = " ".join(para.text.strip().split())
     location = f"References entry #{index + 1}"
     has_paren_year = False
     has_unparen_year = False
-    is_unsw_film = False
+    is_title_led_film = False
     alt_year_norms: list[str] = []
 
-    unsw_split = _split_unsw_author_year(raw) if style_id == "harvard_au" else None
-    paren_m = _REF_DATE_PAREN_RE.search(raw)
-
-    if style_id == "harvard_au" and unsw_split is not None:
-        author_slot, year_raw, after_date = unsw_split
+    split = _split_reference_with_fallback(raw, plugin=plugin)
+    if split is not None:
+        author_slot = split.author_slot
+        year_raw = split.year_raw
+        after_date = split.after_date
         year_norm, date_status, year_int = _normalize_year_token(year_raw)
-        has_unparen_year = True
-        is_unsw_film = _UNSW_FILM_AFTER_DATE_RE.match(after_date) is not None
-    elif paren_m is not None:
-        author_slot = raw[: paren_m.start()].strip(" .,")
-        after_date = raw[paren_m.end() :].lstrip(" .")
-        year_raw = paren_m.group(1)
-        year_norm, date_status, year_int = _normalize_year_token(year_raw)
-        has_paren_year = True
-        # For legal cases with both an earlier docket year (2013) and a trailing court/decision year
-        # e.g. (Supreme People's Court 2014), prefer the trailing decision year and retain the docket year.
-        if re.search(r"\bv\.?\s++[A-Z]", author_slot):
-            trail_m = _TRAILING_COURT_YEAR_RE.search(raw)
-            if trail_m is not None:
-                trail_norm, trail_st, trail_int = _normalize_year_token(trail_m.group(1))
-                if trail_norm and trail_norm != year_norm:
-                    if year_norm:
-                        alt_year_norms.append(year_norm)
-                    year_raw = trail_m.group(1)
-                    year_norm, date_status, year_int = trail_norm, trail_st, trail_int
+        has_paren_year = split.has_paren_year
+        has_unparen_year = split.has_unparen_year
+        is_title_led_film = split.is_title_led_film
+        for ay in split.alt_year_raws:
+            ay_norm, _ast, _ayi = _normalize_year_token(ay)
+            if ay_norm and ay_norm != year_norm:
+                alt_year_norms.append(ay_norm)
     else:
-        fallback_unsw = _split_unsw_author_year(raw) if style_id != "harvard_au" else None
-        if fallback_unsw is not None:
-            author_slot, year_raw, after_date = fallback_unsw
-            year_norm, date_status, year_int = _normalize_year_token(year_raw)
-            has_unparen_year = True
-            is_unsw_film = _UNSW_FILM_AFTER_DATE_RE.match(after_date) is not None
+        author_slot, embedded_yr, alt_yrs = _extract_legal_ref_slot_and_year(raw)
+        after_date = raw
+        year_raw = embedded_yr
+        if embedded_yr:
+            year_norm, date_status, year_int = _normalize_year_token(embedded_yr)
         else:
-            author_slot, embedded_yr, alt_yrs = _extract_legal_ref_slot_and_year(raw)
-            after_date = raw
-            year_raw = embedded_yr
-            if embedded_yr:
-                year_norm, date_status, year_int = _normalize_year_token(embedded_yr)
-            else:
-                year_norm = ""
-                date_status = "no_date"
-                year_int = None
-            for ay in alt_yrs:
-                ay_norm, _ast, _ayi = _normalize_year_token(ay)
-                if ay_norm and ay_norm != year_norm:
-                    alt_year_norms.append(ay_norm)
+            year_norm = ""
+            date_status = "no_date"
+            year_int = None
+        for ay in alt_yrs:
+            ay_norm, _ast, _ayi = _normalize_year_token(ay)
+            if ay_norm and ay_norm != year_norm:
+                alt_year_norms.append(ay_norm)
 
     lead_key = _lead_author_key(author_slot)
     org_abbr = _org_acronym(author_slot)
-    sort_author = _build_reference_sort_author_key(author_slot, style_id=style_id)
-    title_sort = fold_sort_text(after_date)
-    if style_id == "apa7":
-        title_sort = _apa_strip_leading_article(title_sort)
-    elif style_id == "harvard_au":
-        title_sort = _unsw_strip_leading_article(title_sort.lstrip("'\u2018"))
     is_corp = bool(author_slot) and (
         is_organisation_name(author_slot)
         or ("," not in author_slot and len(author_slot.split()) >= 2)
     )
     has_italics = any(r.italic and r.text.strip() for r in para.runs)
-    return _ParsedReference(
+    return ParsedReferenceInfo(
         index=index,
         raw=raw,
         author_slot=author_slot,
+        after_date=after_date,
         lead_key=lead_key,
         org_acronym=org_abbr,
         year_raw=year_raw,
         year_norm=year_norm,
         date_status=date_status,
         date_year_int=year_int,
-        sort_author_key=sort_author,
-        title_sort_key=title_sort,
         has_italics=has_italics,
         location=location,
         is_corporate_author=is_corp,
         has_paren_year=has_paren_year,
         has_unparen_year=has_unparen_year,
-        is_unsw_film=is_unsw_film,
+        is_title_led_film=is_title_led_film,
         alt_year_norms=tuple(alt_year_norms),
     )
 
 
-def _reference_sort_tuple(ref: _ParsedReference, *, style_id: str) -> tuple[Any, ...]:
-    if style_id == "apa7":
-        # APA 7th: n.d. (0) < dated year (1, yr) < in press (2)
-        if ref.date_status == "no_date":
-            date_key = (0, 0, ref.year_norm)
-        elif ref.date_status == "in_press":
-            date_key = (2, 0, ref.year_norm)
-        else:
-            date_key = (1, ref.date_year_int or 0, ref.year_norm)
-    elif style_id == "harvard_au":
-        # UNSW Harvard: dated year (0, yr) < undated (1, 0) < in press / forthcoming (1, 1)
-        if ref.date_status == "dated" and ref.date_year_int is not None:
-            date_key = (0, ref.date_year_int, ref.year_norm)
-        elif ref.date_status == "in_press":
-            date_key = (1, 1, ref.year_norm)
-        else:
-            date_key = (1, 0, ref.year_norm)
-    elif style_id == "harvard_ctr":
-        # Harvard CTR: dated year (0, yr) < undated (1)
-        if ref.date_status == "dated" and ref.date_year_int is not None:
-            date_key = (0, ref.date_year_int, ref.year_norm)
-        else:
-            date_key = (1, 0, ref.year_norm)
-    else:
-        if ref.date_status == "dated" and ref.date_year_int is not None:
-            date_key = (0, ref.date_year_int, ref.year_norm)
-        else:
-            date_key = (1, 0, ref.year_norm)
-    return (ref.sort_author_key, date_key, ref.title_sort_key)
-
-
 def _check_in_text_citation(
-    cit: _ExtractedCitation,
+    cit: ExtractedCitationInfo,
     *,
-    style_id: str,
+    plugin: StylePlugin,
+    context: InTextCheckContext,
     issues: list[CheckIssue],
-    colliding_lead_years: frozenset[tuple[str, str]] = frozenset(),
-    org_ref_keys: frozenset[str] = frozenset(),
-    title_led_film_keys: frozenset[str] = frozenset(),
 ) -> None:
     safe_raw = strip_control_and_bidi(cit.raw)
     if not cit.is_collapsed_continuation and _DOUBLE_PUNCT_RE.search(safe_raw):
@@ -1702,186 +1175,13 @@ def _check_in_text_citation(
                 suggestion="Remove the duplicated punctuation mark.",
             )
         )
-
-    is_org = is_organisation_name(cit.author_text) or (
-        bool(cit.lead_key) and cit.lead_key in org_ref_keys
-    )
-    listed_count = 1 if is_org else _count_listed_authors_in_text(cit.author_text)
-    has_amp = _AUTHOR_AMP_RE.search(cit.author_text) is not None
-    has_and = _AUTHOR_AND_RE.search(cit.author_text) is not None
-
-    if style_id == "harvard_ctr":
-        if not cit.is_collapsed_continuation:
-            if has_amp and not is_org:
-                issues.append(
-                    CheckIssue(
-                        code="intext-ampersand-in-harvard",
-                        severity="error",
-                        message=f"Citation {safe_raw} uses '&' instead of 'and'.",
-                        location=cit.location,
-                        suggestion="Use 'and' between authors in Harvard (Cite Them Right, UK).",
-                    )
-                )
-            if listed_count >= 4:
-                issues.append(
-                    CheckIssue(
-                        code="intext-et-al-cutoff-harvard",
-                        severity="error",
-                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
-                        location=cit.location,
-                        suggestion="Harvard (Cite Them Right, UK) shortens 4 or more authors to 'FirstAuthor et al.'.",
-                    )
-                )
-            if cit.is_secondary and cit.secondary_connector == "as cited in":
-                issues.append(
-                    CheckIssue(
-                        code="intext-secondary-connector-harvard",
-                        severity="error",
-                        message=f"Citation {safe_raw} uses 'as cited in'.",
-                        location=cit.location,
-                        suggestion="Use 'cited in' (without 'as') in Harvard (Cite Them Right, UK).",
-                    )
-                )
-        if cit.year_raw.strip().casefold().startswith("n.d"):
-            issues.append(
-                CheckIssue(
-                    code="intext-nodate-format-harvard",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'n.d.' instead of 'no date'.",
-                    location=cit.location,
-                    suggestion="Use 'no date' in Harvard (Cite Them Right, UK).",
-                )
-            )
-    elif style_id == "apa7":
-        is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(cit.author_text) is not None
-        if not cit.is_collapsed_continuation:
-            if cit.form == "parenthetical" and has_and and not is_org and not is_legal_t:
-                issues.append(
-                    CheckIssue(
-                        code="intext-and-in-apa-parenthetical",
-                        severity="error",
-                        message=f"Parenthetical citation {safe_raw} uses 'and' instead of '&'.",
-                        location=cit.location,
-                        suggestion="Use '&' inside APA 7th parenthetical citations.",
-                    )
-                )
-            if cit.form == "narrative" and has_amp and not is_org:
-                issues.append(
-                    CheckIssue(
-                        code="intext-ampersand-in-apa-narrative",
-                        severity="error",
-                        message=f"Narrative citation {safe_raw} uses '&' instead of 'and'.",
-                        location=cit.location,
-                        suggestion="Spell out 'and' in APA 7th narrative citations.",
-                    )
-                )
-            cit_collision_key = (cit.lead_key, _base_year_key(cit.year_norm))
-            if listed_count >= 3 and cit_collision_key not in colliding_lead_years:
-                issues.append(
-                    CheckIssue(
-                        code="intext-et-al-cutoff-apa",
-                        severity="error",
-                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
-                        location=cit.location,
-                        suggestion="APA 7th uses 'FirstAuthor et al.' from 3 or more authors on the first citation.",
-                    )
-                )
-            if cit.is_secondary and cit.secondary_connector == "cited in":
-                issues.append(
-                    CheckIssue(
-                        code="intext-secondary-connector-apa",
-                        severity="error",
-                        message=f"Citation {safe_raw} uses 'cited in' instead of 'as cited in'.",
-                        location=cit.location,
-                        suggestion="Use 'as cited in' for secondary sources in APA 7th Edition.",
-                    )
-                )
-        if cit.year_raw.strip().casefold().startswith("no date"):
-            issues.append(
-                CheckIssue(
-                    code="intext-nodate-format-apa",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
-                    location=cit.location,
-                    suggestion="Use 'n.d.' in APA 7th Edition.",
-                )
-            )
-    elif style_id == "harvard_au":
-        is_title_led_film = bool(cit.lead_key) and cit.lead_key in title_led_film_keys
-        is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(cit.author_text) is not None
-        if not cit.is_collapsed_continuation:
-            if cit.form == "parenthetical" and cit.has_author_year_comma and not is_title_led_film:
-                issues.append(
-                    CheckIssue(
-                        code="intext-comma-in-harvard-au",
-                        severity="error",
-                        message=f"Citation {safe_raw} places a comma between author and year.",
-                        location=cit.location,
-                        suggestion="Omit the comma between author and year in Harvard (Australian / UNSW), e.g. '(Smith 2020)'.",
-                    )
-                )
-            if (
-                cit.form == "parenthetical"
-                and has_and
-                and not is_org
-                and not is_title_led_film
-                and not is_legal_t
-            ):
-                issues.append(
-                    CheckIssue(
-                        code="intext-and-in-harvard-au-parenthetical",
-                        severity="error",
-                        message=f"Parenthetical citation {safe_raw} uses 'and' instead of '&'.",
-                        location=cit.location,
-                        suggestion="Use '&' inside Harvard (Australian / UNSW) parenthetical citations.",
-                    )
-                )
-            if cit.form == "narrative" and has_amp and not is_org:
-                issues.append(
-                    CheckIssue(
-                        code="intext-ampersand-in-harvard-au-narrative",
-                        severity="error",
-                        message=f"Narrative citation {safe_raw} uses '&' instead of 'and'.",
-                        location=cit.location,
-                        suggestion="Spell out 'and' in Harvard (Australian / UNSW) narrative citations.",
-                    )
-                )
-            if listed_count >= 4:
-                issues.append(
-                    CheckIssue(
-                        code="intext-et-al-cutoff-harvard-au",
-                        severity="error",
-                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
-                        location=cit.location,
-                        suggestion="Harvard (Australian / UNSW) shortens 4 or more authors to roman 'FirstAuthor et al.'.",
-                    )
-                )
-            if cit.is_secondary and cit.secondary_connector == "as cited in":
-                issues.append(
-                    CheckIssue(
-                        code="intext-secondary-connector-harvard-au",
-                        severity="error",
-                        message=f"Citation {safe_raw} uses 'as cited in'.",
-                        location=cit.location,
-                        suggestion="Use 'cited in' (without 'as') in Harvard (Australian / UNSW).",
-                    )
-                )
-        if cit.year_raw.strip().casefold().startswith("no date"):
-            issues.append(
-                CheckIssue(
-                    code="intext-nodate-format-harvard-au",
-                    severity="error",
-                    message=f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
-                    location=cit.location,
-                    suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
-                )
-            )
+    issues.extend(plugin.check_in_text_citation(cit, context=context))
 
 
 def _check_reference_formatting(
-    ref: _ParsedReference,
+    ref: ParsedReferenceInfo,
     *,
-    style_id: str,
+    plugin: StylePlugin,
     from_docx: bool,
     issues: list[CheckIssue],
 ) -> None:
@@ -1896,25 +1196,7 @@ def _check_reference_formatting(
             )
         )
 
-    is_italic_exempt = (
-        (style_id == "apa7" and bool(_APA_LEGAL_REF_RE.search(ref.raw)))
-        or (
-            style_id == "harvard_ctr"
-            and (_is_ctr_social_ref_line(ref.raw) or _is_ctr_roman_case_line(ref.raw))
-        )
-        or (
-            style_id == "harvard_au"
-            and (
-                _UNSW_ITALIC_EXEMPT_THESIS_RE.search(ref.raw) is not None
-                or (
-                    _UNSW_ITALIC_EXEMPT_CONF_RE.search(ref.raw) is not None
-                    and _UNSW_PROCEEDINGS_IN_RE.search(ref.raw) is None
-                )
-                or _UNSW_ITALIC_EXEMPT_SOCIAL_RE.search(ref.raw) is not None
-            )
-        )
-    )
-    if from_docx and not ref.has_italics and not is_italic_exempt:
+    if from_docx and not ref.has_italics and not plugin.is_reference_italic_exempt(ref):
         issues.append(
             CheckIssue(
                 code="ref-missing-italics",
@@ -1925,218 +1207,10 @@ def _check_reference_formatting(
             )
         )
 
-    if style_id == "apa7":
-        if _AVAILABLE_AT_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-available-at-in-apa",
-                    severity="error",
-                    message=f"{ref.location} includes 'Available at:' (Harvard style).",
-                    location=ref.location,
-                    suggestion="Remove 'Available at:' and provide the direct https://doi.org/... or URL.",
-                )
-            )
-        if _ACCESSED_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-accessed-in-apa",
-                    severity="error",
-                    message=f"{ref.location} includes '(Accessed: ...)' (forbidden on static pages in APA 7th).",
-                    location=ref.location,
-                    suggestion="Remove '(Accessed: ...)'; APA 7th only uses 'Retrieved Month Day, Year, from ...' for dynamic pages.",
-                )
-            )
-        if _BARE_DOI_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-bare-doi-in-apa",
-                    severity="error",
-                    message=f"{ref.location} uses a bare 'doi:' label instead of an https://doi.org/ link.",
-                    location=ref.location,
-                    suggestion="Format DOIs as full 'https://doi.org/...' URLs in APA 7th.",
-                )
-            )
-        if _URL_TRAILING_PERIOD_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-url-trailing-period-apa",
-                    severity="error",
-                    message=f"{ref.location} ends a DOI or URL with a trailing period.",
-                    location=ref.location,
-                    suggestion="Remove the trailing period after a DOI or URL in APA 7th Edition.",
-                )
-            )
-        if ref.year_raw.strip().casefold().startswith("no date"):
-            issues.append(
-                CheckIssue(
-                    code="ref-nodate-format-apa",
-                    severity="error",
-                    message=f"{ref.location} uses '(no date)' instead of '(n.d.)'.",
-                    location=ref.location,
-                    suggestion="Use '(n.d.).' in APA 7th Edition.",
-                )
-            )
-        if (
-            _AUTHOR_AND_RE.search(ref.author_slot)
-            and "," in ref.author_slot
-            and not is_organisation_name(ref.author_slot)
-        ):
-            issues.append(
-                CheckIssue(
-                    code="ref-and-in-apa",
-                    severity="error",
-                    message=f"{ref.location} joins authors with 'and' instead of '&'.",
-                    location=ref.location,
-                    suggestion="Use '&' before the final author in APA 7th references.",
-                )
-            )
-        # Check publisher city in publisher segment (after the title sentence, excluding URLs/Available at)
-        date_m = _REF_DATE_PAREN_RE.search(ref.raw)
-        if date_m is not None:
-            after_date = ref.raw[date_m.end() :].lstrip(". ")
-            # Skip title (first sentence up to period) and strip URLs
-            if "." in after_date:
-                post_title = after_date.split(".", 1)[1]
-                post_title_no_url = re.sub(r"https?://\S+", "", post_title)
-                post_title_no_url = _AVAILABLE_AT_RE.sub("", post_title_no_url)
-                post_title_no_url = _ACCESSED_RE.sub("", post_title_no_url)
-                city_m = _PUBLISHER_CITY_RE.search(post_title_no_url)
-                if city_m is not None and city_m.group(1).strip().casefold() not in {
-                    "available at",
-                    "accessed",
-                    "doi",
-                    "in",
-                }:
-                    issues.append(
-                        CheckIssue(
-                            code="ref-publisher-city-in-apa",
-                            severity="error",
-                            message=f"{ref.location} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
-                            location=ref.location,
-                            suggestion="Omit publisher location/city in APA 7th Edition.",
-                        )
-                    )
-    elif style_id == "harvard_ctr":
-        if ref.year_raw.strip().casefold().startswith("n.d"):
-            issues.append(
-                CheckIssue(
-                    code="ref-nodate-format-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses '(n.d.)' instead of '(no date)'.",
-                    location=ref.location,
-                    suggestion="Use '(no date)' in Harvard (Cite Them Right, UK).",
-                )
-            )
-        if (
-            _AUTHOR_AMP_RE.search(ref.author_slot)
-            and "," in ref.author_slot
-            and not is_organisation_name(ref.author_slot)
-        ):
-            issues.append(
-                CheckIssue(
-                    code="ref-ampersand-in-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses '&' between authors.",
-                    location=ref.location,
-                    suggestion="Use 'and' instead of '&' in Harvard (Cite Them Right, UK).",
-                )
-            )
-        if _RETRIEVED_FROM_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-retrieved-from-in-harvard",
-                    severity="error",
-                    message=f"{ref.location} uses APA-style 'Retrieved ... from'.",
-                    location=ref.location,
-                    suggestion="Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
-                )
-            )
-        if ref.raw and ref.raw[-1] not in ".?!":
-            issues.append(
-                CheckIssue(
-                    code="ref-missing-terminal-period-harvard",
-                    severity="warning",
-                    message=f"{ref.location} is missing a closing full stop.",
-                    location=ref.location,
-                    suggestion="End each Harvard (Cite Them Right, UK) reference entry with a full stop.",
-                )
-            )
-    elif style_id == "harvard_au":
-        is_legal_reporter = bool(_APA_LEGAL_REF_RE.search(ref.raw)) or bool(
-            re.search(r"\bv\.?\s++[A-Z]", ref.author_slot)
-        )
-        if ref.has_paren_year and not ref.has_unparen_year and not is_legal_reporter:
-            issues.append(
-                CheckIssue(
-                    code="ref-parenthesized-year-harvard-au",
-                    severity="error",
-                    message=f"{ref.location} encloses the publication year in parentheses.",
-                    location=ref.location,
-                    suggestion="Use an unparenthesized year followed by a comma in Harvard (Australian / UNSW), e.g. 'Smith, A 2020,'.",
-                )
-            )
-        if ref.year_raw.strip().casefold().startswith("no date"):
-            issues.append(
-                CheckIssue(
-                    code="ref-nodate-format-harvard-au",
-                    severity="error",
-                    message=f"{ref.location} uses 'no date' instead of 'n.d.'.",
-                    location=ref.location,
-                    suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
-                )
-            )
-        if (
-            _AUTHOR_AND_RE.search(ref.author_slot)
-            and "," in ref.author_slot
-            and not is_organisation_name(ref.author_slot)
-        ):
-            issues.append(
-                CheckIssue(
-                    code="ref-and-in-harvard-au",
-                    severity="error",
-                    message=f"{ref.location} joins authors with 'and' instead of '&'.",
-                    location=ref.location,
-                    suggestion="Use '&' before the final author in Harvard (Australian / UNSW) references.",
-                )
-            )
-        if _AVAILABLE_AT_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-available-at-in-harvard-au",
-                    severity="error",
-                    message=f"{ref.location} includes 'Available at:' (UK CTR style).",
-                    location=ref.location,
-                    suggestion="Use ', accessed Day Month Year, <URL>.' or ', DOI:10.xxxx.' in Harvard (Australian / UNSW).",
-                )
-            )
-        if _ACCESSED_RE.search(ref.raw):
-            issues.append(
-                CheckIssue(
-                    code="ref-paren-accessed-in-harvard-au",
-                    severity="error",
-                    message=f"{ref.location} uses parenthesized '(Accessed: ...)' (UK CTR style).",
-                    location=ref.location,
-                    suggestion="Use unparenthesized ', accessed Day Month Year, <URL>.' in Harvard (Australian / UNSW).",
-                )
-            )
-        if (
-            ref.raw
-            and ref.raw[-1] not in ".?!"
-            and _UNSW_AI_RETRIEVED_END_RE.search(ref.raw) is None
-            and _UNSW_AI_BARE_URL_END_RE.search(ref.raw) is None
-        ):
-            issues.append(
-                CheckIssue(
-                    code="ref-missing-terminal-period-harvard-au",
-                    severity="warning",
-                    message=f"{ref.location} is missing a closing full stop.",
-                    location=ref.location,
-                    suggestion="End each Harvard (Australian / UNSW) reference entry with a full stop.",
-                )
-            )
+    issues.extend(plugin.check_reference_entry(ref, from_docx=from_docx))
 
 
-def _reference_matches_citation(ref: _ParsedReference, cit: _ExtractedCitation) -> bool:
+def _reference_matches_citation(ref: ParsedReferenceInfo, cit: ExtractedCitationInfo) -> bool:
     if not cit.lead_key:
         return False
     author_match = ref.lead_key == cit.lead_key or (
@@ -2346,7 +1420,7 @@ def check(
 
     # 2. Parse References upfront for collision / corporate-author awareness
     parsed_refs = [
-        _parse_reference_line(p, index=idx, style_id=canon_style) for idx, p in enumerate(ref_paras)
+        _parse_reference_line(p, index=idx, plugin=plugin) for idx, p in enumerate(ref_paras)
     ]
     lead_year_counts: dict[tuple[str, str], int] = {}
     org_ref_keys_set: set[str] = set()
@@ -2362,14 +1436,19 @@ def check(
     colliding_lead_years = frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2)
     org_ref_keys = frozenset(org_ref_keys_set)
     title_led_film_keys = frozenset(
-        ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_unsw_film
+        ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_title_led_film
+    )
+    in_text_ctx = InTextCheckContext(
+        colliding_lead_years=colliding_lead_years,
+        org_ref_keys=org_ref_keys,
+        title_led_film_keys=title_led_film_keys,
     )
 
     # 3. Extract and check in-text citations across body + tables
     known_yearless_keys = frozenset(
         ref.lead_key for ref in parsed_refs if ref.lead_key and not ref.year_norm
     )
-    citations: list[_ExtractedCitation] = []
+    citations: list[ExtractedCitationInfo] = []
     for p in body_paras:
         if p.is_heading:
             continue
@@ -2386,26 +1465,24 @@ def check(
     for cit in citations:
         _check_in_text_citation(
             cit,
-            style_id=canon_style,
+            plugin=plugin,
+            context=in_text_ctx,
             issues=issues,
-            colliding_lead_years=colliding_lead_years,
-            org_ref_keys=org_ref_keys,
-            title_led_film_keys=title_led_film_keys,
         )
 
     for ref in parsed_refs:
         _check_reference_formatting(
             ref,
-            style_id=canon_style,
+            plugin=plugin,
             from_docx=from_docx,
             issues=issues,
         )
 
     # Alphabetical order check
-    prev_ref: _ParsedReference | None = None
+    prev_ref: ParsedReferenceInfo | None = None
     prev_key: tuple[Any, ...] | None = None
     for ref in parsed_refs:
-        cur_key = _reference_sort_tuple(ref, style_id=canon_style)
+        cur_key = plugin.reference_sort_key(ref)
         if prev_key is not None and prev_ref is not None and cur_key < prev_key:
             issues.append(
                 CheckIssue(
@@ -2601,29 +1678,50 @@ def check(
 
 
 # ---------------------------------------------------------------------------
-# Scoped, Zero-Hallucination 3-Way convert() (harvard_ctr <-> apa7 <-> harvard_au)
+# Scoped, Zero-Hallucination Multi-Style convert()
 # ---------------------------------------------------------------------------
 
-_SUPPORTED_CONVERT_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7", "harvard_au"})
-_LEGAL_INTEXT_TITLE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:Act|Ordinance|Regulations?|Directive|Statute|Constitution)\b|\bv\.?\s++[A-Z])",
-    re.IGNORECASE,
-)
 _NUMERIC_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9])\[(?:\d{1,3}(?:\s*+[-\u2013,]\s*+\d{1,3}){0,6})\](?!\()",
 )
-_HARVARD_REF_DATE_NO_DOT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|no\s++date|in\s++press)[a-z]?\s*+\)\s++(?!\.)",
-    re.IGNORECASE,
-)
-_APA_REF_DATE_DOT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|n\.d\.|in\s++press)[a-z]?(?:,\s*+[^()]{1,35})?\s*+\)\.\s++",
-    re.IGNORECASE,
-)
-_SINGLE_QUOTED_REF_TITLE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\)\s++['\u2018][^'\u2018\u2019]{2,200}['\u2019]",
-)
 _PLAIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9\u00C0-\u024F']+")
+
+
+def _convertible_plugins() -> tuple[StylePlugin, ...]:
+    """Return every registered style plugin advertising author-date conversion support."""
+    return tuple(
+        get_style(meta.style_id)
+        for meta in list_styles()
+        if meta.capabilities.supports_convert and meta.capabilities.supports_parse
+    )
+
+
+def _format_style_id_choices(
+    plugins: Sequence[StylePlugin],
+    *,
+    include_auto: bool = False,
+) -> str:
+    ids = [f"'{p.metadata.style_id}'" for p in plugins]
+    if include_auto:
+        ids.insert(0, "'auto'")
+    if not ids:
+        return "a supported style"
+    if len(ids) == 1:
+        return ids[0]
+    if len(ids) == 2:
+        return f"{ids[0]} or {ids[1]}"
+    return ", ".join(ids[:-1]) + f", or {ids[-1]}"
+
+
+def _format_style_display_names(plugins: Sequence[StylePlugin]) -> str:
+    names = [p.metadata.display_name for p in plugins]
+    if not names:
+        return "supported styles"
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return ", ".join(names[:-1]) + f", and {names[-1]}"
 
 
 def _refuse_convert(
@@ -2694,6 +1792,21 @@ def _has_unquoted_numeric_citations(paragraphs: Sequence[DocxParagraph]) -> bool
     return False
 
 
+def _earliest_unparen_split(
+    raw: str,
+    plugins: Sequence[StylePlugin],
+) -> ReferenceAuthorYearSplit | None:
+    """Return the earliest unparenthesized author-year split recognized by any registered plugin."""
+    best: ReferenceAuthorYearSplit | None = None
+    for plugin in plugins:
+        split = plugin.split_reference_author_year(raw)
+        if split is None or not split.has_unparen_year:
+            continue
+        if best is None or len(split.author_slot) < len(best.author_slot):
+            best = split
+    return best
+
+
 def _detect_source_style_and_check_mixing(
     body_paras: Sequence[DocxParagraph],
     table_paras: Sequence[DocxParagraph],
@@ -2702,52 +1815,82 @@ def _detect_source_style_and_check_mixing(
     requested_source: str,
     target_style_id: str,
 ) -> tuple[str | None, tuple[str, str, str] | None]:
-    """Detect source style across ``harvard_ctr``, ``apa7``, and ``harvard_au`` and refuse mixed inputs.
+    """Detect source style polymorphically across registered convertible plugins and refuse mixed inputs.
 
-    Uses orthogonal 3-way compatibility sets rather than binary assumptions, so clean
-    ``harvard_au`` (``&`` + ``n.d.`` + ``cited in`` + no author-year comma) is never
-    falsely flagged as ``mixed-source-style`` and ambiguous inputs never guess "the other style".
+    Uses orthogonal per-plugin compatibility sets rather than binary assumptions, so clean
+    styles sharing overlapping cues are never falsely flagged as ``mixed-source-style`` and
+    ambiguous inputs never guess a style.
     """
-    all_prose = [*body_paras, *table_paras]
-    has_numeric = _has_unquoted_numeric_citations(all_prose)
-
-    harvard_plugin = get_style("harvard_ctr")
-    if not isinstance(harvard_plugin, BaseStylePlugin):
+    convertible = _convertible_plugins()
+    if not convertible:
         return (
             None,
             (
                 "unsupported-style",
-                "Author-date citation parser is unavailable.",
+                "No convertible citation style plugins are registered.",
                 "Ensure Camp Cite style plugins are properly registered.",
             ),
         )
+    style_choices = _format_style_id_choices(convertible)
+    style_names = _format_style_display_names(convertible)
 
-    # Pre-scan corporate authors and UNSW title-led films in References
+    all_prose = [*body_paras, *table_paras]
+    has_numeric = _has_unquoted_numeric_citations(all_prose)
+
+    # Pre-scan corporate authors, title-led films, and reference date structure across plugins
     ref_org_keys: set[str] = set()
     ref_film_keys: set[str] = set()
+    normalized_ref_lines: list[str] = []
+    parsed_ref_lines: list[DetectionReferenceLine] = []
+
     for rp in ref_paras:
         raw_rp = " ".join(rp.text.strip().split())
         if not raw_rp:
             continue
-        dm = _REF_DATE_PAREN_RE.search(raw_rp)
-        unsw_sp = _split_unsw_author_year(raw_rp)
-        if dm is not None and (unsw_sp is None or dm.start() < len(unsw_sp[0])):
-            a_slot = raw_rp[: dm.start()].strip(" .")
-            after_d = ""
-        elif unsw_sp is not None:
-            a_slot = unsw_sp[0].strip(" .")
-            after_d = unsw_sp[2]
-        else:
-            a_slot = ""
-            after_d = ""
-        if a_slot:
-            lk = _lead_author_key(a_slot)
-            if after_d and _UNSW_FILM_AFTER_DATE_RE.match(after_d) is not None and lk:
+        normalized_ref_lines.append(raw_rp)
+        is_legal_reporter_ref = _LEGAL_CASE_REPORTER_REF_RE.search(
+            raw_rp
+        ) is not None or _is_quoted_roman_case_line(raw_rp)
+        date_m = None if is_legal_reporter_ref else _REF_DATE_PAREN_RE.search(raw_rp)
+        unparen_sp = None if is_legal_reporter_ref else _earliest_unparen_split(raw_rp, convertible)
+        has_unparen_date = unparen_sp is not None and (
+            date_m is None or len(unparen_sp.author_slot) < date_m.start()
+        )
+        has_paren_date = date_m is not None and not has_unparen_date
+
+        author_slot = (
+            raw_rp[: date_m.start()].strip()
+            if (has_paren_date and date_m is not None)
+            else (
+                unparen_sp.author_slot.strip()
+                if (has_unparen_date and unparen_sp is not None)
+                else ""
+            )
+        )
+        paren_token = date_m.group(1) if (has_paren_date and date_m is not None) else ""
+        parsed_ref_lines.append(
+            DetectionReferenceLine(
+                raw=raw_rp,
+                has_paren_date=has_paren_date,
+                has_unparen_date=has_unparen_date,
+                paren_date_token=paren_token,
+                author_slot=author_slot,
+                is_legal_reporter=is_legal_reporter_ref,
+            )
+        )
+
+        # Also inspect author slot / film marker even if legal reporter matched
+        a_slot_clean = author_slot.strip(" .")
+        if a_slot_clean:
+            lk = _lead_author_key(a_slot_clean)
+            if has_unparen_date and unparen_sp is not None and unparen_sp.is_title_led_film and lk:
                 ref_film_keys.add(lk)
-            if is_organisation_name(a_slot) or ("," not in a_slot and len(a_slot.split()) >= 2):
+            if is_organisation_name(a_slot_clean) or (
+                "," not in a_slot_clean and len(a_slot_clean.split()) >= 2
+            ):
                 if lk:
                     ref_org_keys.add(lk)
-                oa = _org_acronym(a_slot)
+                oa = _org_acronym(a_slot_clean)
                 if oa:
                     ref_org_keys.add(oa)
 
@@ -2761,13 +1904,16 @@ def _detect_source_style_and_check_mixing(
     cit_nd = 0
     cit_no_comma = 0
     cit_with_comma = 0
-    cit_au_legal = 0
+    cit_no_comma_case_count = 0
+    jurisdiction_tails: list[str] = []
     total_author_year_cits = 0
+    body_texts: list[str] = []
 
     for p in all_prose:
         if p.is_heading:
             continue
-        for cand in harvard_plugin.parse_citations(p.text):
+        body_texts.append(p.text)
+        for cand in parse_author_date_citations(p.text):
             total_author_year_cits += 1
             if cand.cluster is None:
                 continue
@@ -2778,7 +1924,7 @@ def _detect_source_style_and_check_mixing(
                 juris_tail = str(meta.get("jurisdiction_tail", ""))
                 is_org = is_organisation_name(author_t) or (bool(lead_k) and lead_k in ref_org_keys)
                 is_film = bool(lead_k) and lead_k in ref_film_keys
-                is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(author_t) is not None
+                is_legal_t = looks_like_legal_in_text_title(author_t)
                 is_case_t = re.search(r"\bv\.?\s++[A-Z]", author_t) is not None
                 sec = str(meta.get("secondary_connector", ""))
                 is_paren_ctx = cand.cluster.form == "parenthetical" or bool(sec)
@@ -2793,14 +1939,14 @@ def _detect_source_style_and_check_mixing(
                         and not is_film
                     ):
                         cit_and += 1
-                    if _AU_JURIS_PAREN_RE.fullmatch(juris_tail) is not None:
-                        cit_au_legal += 1
+                    if juris_tail:
+                        jurisdiction_tails.append(juris_tail)
                     if meta.get("has_author_year_comma") is True:
                         if not is_film:
                             cit_with_comma += 1
                     elif meta.get("has_author_year_comma") is False:
                         if is_case_t:
-                            cit_au_legal += 1
+                            cit_no_comma_case_count += 1
                         elif not is_legal_t:
                             cit_no_comma += 1
                 elif cand.cluster.form == "narrative":
@@ -2824,7 +1970,7 @@ def _detect_source_style_and_check_mixing(
                 (
                     "mixed-source-style",
                     "Detected numeric citations (such as '[1]') mixed with author-year referencing.",
-                    "Standardise the document into a single supported source style ('harvard_ctr', 'apa7', or 'harvard_au') before converting.",
+                    f"Standardise the document into a single supported source style ({style_choices}) before converting.",
                 ),
             )
         return (
@@ -2832,162 +1978,50 @@ def _detect_source_style_and_check_mixing(
             (
                 "unsupported-style",
                 "Numeric citation styles are not supported for conversion yet.",
-                "Camp Cite converts between Harvard (Cite Them Right, UK), APA 7th Edition, and Harvard (Australian / UNSW).",
+                f"Camp Cite converts between {style_names}.",
             ),
         )
 
-    # Compute orthogonal body compatibility set and vote scores
-    body_compat: set[str] = set(_SUPPORTED_CONVERT_STYLES)
-    body_scores: dict[str, int] = {"harvard_ctr": 0, "apa7": 0, "harvard_au": 0}
-    has_body_signal = False
+    signals = StyleDetectionSignals(
+        cit_amp=cit_amp,
+        cit_and=cit_and,
+        narrative_amp=narrative_amp,
+        cit_as_cited_in=cit_as_cited_in,
+        cit_cited_in=cit_cited_in,
+        cit_no_date=cit_no_date,
+        cit_nd=cit_nd,
+        cit_no_comma=cit_no_comma,
+        cit_with_comma=cit_with_comma,
+        cit_no_comma_case_count=cit_no_comma_case_count,
+        jurisdiction_tails=tuple(jurisdiction_tails),
+        total_author_year_cits=total_author_year_cits,
+        body_texts=tuple(body_texts),
+        reference_lines=tuple(normalized_ref_lines),
+        parsed_ref_lines=tuple(parsed_ref_lines),
+    )
 
-    if cit_amp > 0:
-        body_compat &= {"apa7", "harvard_au"}
-        body_scores["apa7"] += cit_amp * 2
-        body_scores["harvard_au"] += cit_amp * 2
-        has_body_signal = True
-    if cit_and > 0:
-        body_compat &= {"harvard_ctr"}
-        body_scores["harvard_ctr"] += cit_and * 3
-        has_body_signal = True
-    if cit_as_cited_in > 0:
-        body_compat &= {"apa7"}
-        body_scores["apa7"] += cit_as_cited_in * 3
-        has_body_signal = True
-    if cit_cited_in > 0:
-        body_compat &= {"harvard_ctr", "harvard_au"}
-        body_scores["harvard_ctr"] += cit_cited_in * 2
-        body_scores["harvard_au"] += cit_cited_in * 2
-        has_body_signal = True
-    if cit_no_date > 0:
-        body_compat &= {"harvard_ctr"}
-        body_scores["harvard_ctr"] += cit_no_date * 3
-        has_body_signal = True
-    if cit_nd > 0:
-        body_compat &= {"apa7", "harvard_au"}
-        body_scores["apa7"] += cit_nd * 2
-        body_scores["harvard_au"] += cit_nd * 2
-        has_body_signal = True
-    if cit_no_comma > 0:
-        body_compat &= {"harvard_au"}
-        body_scores["harvard_au"] += cit_no_comma * 3
-        has_body_signal = True
-    if cit_au_legal > 0:
-        body_compat &= {"harvard_au"}
-        body_scores["harvard_au"] += cit_au_legal * 3
-        has_body_signal = True
-    if cit_with_comma > 0:
-        body_compat &= {"harvard_ctr", "apa7"}
-        body_scores["harvard_ctr"] += cit_with_comma
-        body_scores["apa7"] += cit_with_comma
-        has_body_signal = True
+    scores = {p.metadata.style_id: p.score_style_detection(signals) for p in convertible}
+    all_convertible_ids = set(scores)
 
-    # Scan References for orthogonal CTR / APA / UNSW structural markers
-    ref_strong: dict[str, int] = {"harvard_ctr": 0, "apa7": 0, "harvard_au": 0}
-    ref_soft: dict[str, int] = {"harvard_ctr": 0, "apa7": 0, "harvard_au": 0}
-
-    for rp in ref_paras:
-        raw = " ".join(rp.text.strip().split())
-        if not raw:
-            continue
-        is_au_case_ref = _AU_LEGAL_CASE_REF_RE.search(raw) is not None
-        is_au_statute_ref = _AU_LEGAL_STATUTE_REF_RE.search(raw) is not None
-        is_legal_reporter_ref = (
-            is_au_case_ref
-            or _LEGAL_CASE_REPORTER_REF_RE.search(raw) is not None
-            or _is_ctr_roman_case_line(raw)
-        )
-        date_m = None if is_legal_reporter_ref else _REF_DATE_PAREN_RE.search(raw)
-        unsw_sp = None if is_legal_reporter_ref else _split_unsw_author_year(raw)
-        has_unparen_date = unsw_sp is not None and (
-            date_m is None or len(unsw_sp[0]) < date_m.start()
-        )
-        has_paren_date = date_m is not None and not has_unparen_date
-
-        author_slot = (
-            raw[: date_m.start()].strip()
-            if (has_paren_date and date_m is not None)
-            else (unsw_sp[0].strip() if (has_unparen_date and unsw_sp is not None) else "")
-        )
-        author_slot_is_org = is_organisation_name(author_slot)
-
-        has_ctr = False
-        has_apa = False
-        has_au = False
-
-        # Exclusive CTR reference markers
-        if (
-            _AVAILABLE_AT_RE.search(raw) is not None
-            or _ACCESSED_RE.search(raw) is not None
-            or (has_paren_date and _SINGLE_QUOTED_REF_TITLE_RE.search(raw) is not None)
-            or (
-                has_paren_date
-                and date_m is not None
-                and date_m.group(1).casefold().startswith("no date")
-            )
-            or (
-                has_paren_date
-                and "," in author_slot
-                and _AUTHOR_AND_RE.search(author_slot) is not None
-                and not author_slot_is_org
-            )
-        ):
-            has_ctr = True
-
-        # Exclusive APA reference markers (parenthesized year + APA structural cues)
-        if has_paren_date and (
-            _RETRIEVED_FROM_RE.search(raw) is not None
-            or (date_m is not None and date_m.group(1).casefold().startswith("n.d"))
-            or (
-                "," in author_slot
-                and _AUTHOR_AMP_RE.search(author_slot) is not None
-                and not author_slot_is_org
-            )
-            or (
-                _AVAILABLE_AT_RE.search(raw) is None
-                and any(is_doi_url(tok) for tok in re.findall(r"https?://[^\s<>()\"']{4,260}", raw))
-            )
-        ):
-            has_apa = True
-
-        # Exclusive UNSW (harvard_au) reference markers
-        if has_unparen_date or (
-            not has_paren_date
-            and (
-                _UNSW_ACCESSED_RE.search(raw) is not None
-                or _UNSW_ANGLE_URL_RE.search(raw) is not None
-                or _UNSW_VOL_NO_RE.search(raw) is not None
-                or (_AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
-            )
-        ):
-            has_au = True
-
-        if has_ctr:
-            ref_strong["harvard_ctr"] += 1
-        if has_apa:
-            ref_strong["apa7"] += 1
-        if has_au:
-            ref_strong["harvard_au"] += 1
-
-        if has_paren_date and not is_legal_reporter_ref and _HARVARD_REF_DATE_NO_DOT_RE.search(raw):
-            ref_soft["harvard_ctr"] += 1
-        if has_paren_date and not is_legal_reporter_ref and _APA_REF_DATE_DOT_RE.search(raw):
-            ref_soft["apa7"] += 1
-        if has_unparen_date or is_au_case_ref or is_au_statute_ref:
-            ref_soft["harvard_au"] += 1
+    body_compat = {sid for sid, sc in scores.items() if sc.body_compatible}
+    exclusive_body_styles = {sid for sid, sc in scores.items() if sc.exclusive_body}
+    if exclusive_body_styles:
+        body_compat &= exclusive_body_styles
+    has_body_signal = any(sc.has_body_signal for sc in scores.values())
+    any_ref_strong = any(sc.ref_strong > 0 for sc in scores.values())
 
     # Mixed style checks (within body, within references, or body vs references)
-    if not body_compat or (narrative_amp > 0 and (has_body_signal or any(ref_strong.values()))):
+    if not body_compat or (narrative_amp > 0 and (has_body_signal or any_ref_strong)):
         return (
             None,
             (
                 "mixed-source-style",
                 "Detected mixed citation styles in the body text.",
-                "Make the draft consistent in one source style ('harvard_ctr', 'apa7', or 'harvard_au') first, then run convert again.",
+                f"Make the draft consistent in one source style ({style_choices}) first, then run convert again.",
             ),
         )
 
-    active_ref_styles = {st for st, cnt in ref_strong.items() if cnt > 0}
+    active_ref_styles = {sid for sid, sc in scores.items() if sc.ref_strong > 0}
     if len(active_ref_styles) > 1:
         return (
             None,
@@ -2998,9 +2032,7 @@ def _detect_source_style_and_check_mixing(
             ),
         )
 
-    ref_compat: set[str] = (
-        active_ref_styles if active_ref_styles else set(_SUPPORTED_CONVERT_STYLES)
-    )
+    ref_compat: set[str] = active_ref_styles if active_ref_styles else set(all_convertible_ids)
     overall_compat = body_compat & ref_compat
     if not overall_compat:
         return (
@@ -3030,17 +2062,18 @@ def _detect_source_style_and_check_mixing(
     else:
         # Rank ONLY among styles in overall_compat using strong + soft evidence; never guess when tied!
         scored = {
-            st: ref_strong[st] * 4 + body_scores[st] * 2 + ref_soft[st] for st in overall_compat
+            sid: scores[sid].ref_strong * 4 + scores[sid].body_score * 2 + scores[sid].ref_soft
+            for sid in overall_compat
         }
         best_score = max(scored.values())
-        winners = [st for st, sc in scored.items() if sc == best_score]
+        winners = [sid for sid, sc in scored.items() if sc == best_score]
         if best_score == 0 or len(winners) > 1:
             return (
                 None,
                 (
                     "ambiguous-source-style",
                     "Could not uniquely determine the document's source citation style from style-neutral citations.",
-                    "Pass source_style explicitly ('harvard_ctr', 'apa7', or 'harvard_au') and run convert again.",
+                    f"Pass source_style explicitly ({style_choices}) and run convert again.",
                 ),
             )
         detected = winners[0]
@@ -3102,6 +2135,23 @@ def _extract_citation_lead_initials_folded(author_text: str) -> str:
     return ""
 
 
+def _folded_given_initials(given: str) -> str:
+    """Extract folded lower-case initial letters from a personal given-name/initials string."""
+    letters: list[str] = []
+    for tok in _INIT_SPLIT_RE.split(given.strip()):
+        cleaned = tok.strip(",")
+        if not cleaned:
+            continue
+        if _STACKED_CAPS_RE.fullmatch(cleaned):
+            letters.extend(ch.lower() for ch in cleaned)
+        else:
+            for ch in cleaned:
+                if ch.isalpha():
+                    letters.append(ch.lower())
+                    break
+    return "".join(letters)
+
+
 def _card_lead_initials_folded(card: SourceCard) -> str:
     creators = card.authors if card.authors else card.editors
     if not creators:
@@ -3109,22 +2159,22 @@ def _card_lead_initials_folded(card: SourceCard) -> str:
     lead = creators[0]
     if lead.is_organisation or lead.is_mononym or lead.static_ordering:
         return ""
-    return "".join(ch.lower() for ch in _unsw_format_initials(lead.given) if ch.isalpha())
+    return _folded_given_initials(lead.given)
 
 
 def _match_item_to_references(
     meta: Mapping[str, Any],
     ref_records: Sequence[tuple[SourceCard, str, str]],
     *,
-    source_style_id: str,
-    target_style_id: str,
+    source_et_al_from: int,
+    target_et_al_from: int,
 ) -> tuple[str, str]:
     """Match one parsed citation item to parsed references.
 
     Returns ``(status, detail)`` where ``status`` is one of:
     - ``"linked"`` (``detail`` = matched ``source_id``)
     - ``"ambiguous"`` (2+ distinct references match without disambiguation)
-    - ``"ambiguous-et-al"`` (APA ``et al.`` -> Harvard CTR with unknown 3-vs-4 author count)
+    - ``"ambiguous-et-al"`` (source ``et al.`` -> target with higher threshold and unknown author count)
     - ``"orphan"`` (no matching reference found)
     """
     lead_key = str(meta.get("lead_key", ""))
@@ -3133,6 +2183,7 @@ def _match_item_to_references(
     author_text = str(meta.get("author_text", ""))
     has_et_al = bool(meta.get("has_et_al", False))
     named_surnames = _citation_named_surnames_folded(author_text)
+    et_al_expands = 0 < source_et_al_from < target_et_al_from
 
     if not lead_key:
         return ("orphan", "")
@@ -3184,11 +2235,7 @@ def _match_item_to_references(
         candidates.append(card)
 
     if not candidates:
-        if (
-            source_style_id == "apa7"
-            and target_style_id in {"harvard_ctr", "harvard_au"}
-            and has_et_al
-        ):
+        if et_al_expands and has_et_al:
             return ("ambiguous-et-al", "")
         return ("orphan", "")
 
@@ -3224,9 +2271,9 @@ def _match_item_to_references(
         return ("ambiguous", "")
 
     matched = candidates[0]
-    if source_style_id == "apa7" and target_style_id in {"harvard_ctr", "harvard_au"} and has_et_al:
+    if et_al_expands and has_et_al:
         total_listed = len(matched.authors or matched.editors)
-        if matched.has_et_al and total_listed < 4:
+        if matched.has_et_al and total_listed < target_et_al_from:
             return ("ambiguous-et-al", matched.source_id)
 
     return ("linked", matched.source_id)
@@ -3261,13 +2308,12 @@ def _resolver_matches_card(original: SourceCard, resolved: SourceCard) -> bool:
 def _enrich_missing_target_fields(
     card: SourceCard,
     *,
-    target_style_id: str,
+    target_plugin: StylePlugin,
     resolver: MetadataResolver,
 ) -> tuple[SourceCard, int]:
     """Enrich missing target-style fields via ``resolver`` using metadata-only queries."""
-    missing, _chk = _missing_fields_for_style(
+    missing, _chk = target_plugin.check_missing_fields(
         card,
-        style_id=target_style_id,
         was_bare_offline=False,
         ignore_explicit_no_date=True,
     )
@@ -3391,11 +2437,15 @@ def convert(
     overwrite: bool = False,
     allow_flatten_fields: bool = False,
 ) -> ConvertReport:
-    """Convert citations and references across ``harvard_ctr``, ``apa7``, and ``harvard_au`` with zero hallucination.
+    """Convert citations and references between supported author-date styles with zero hallucination.
 
     Only ``pathlib.Path`` targets open a ``.docx`` file from disk; ``str`` and
     ``TextDraftInput`` are always parsed as inline text.
     """
+    convertible = _convertible_plugins()
+    style_choices = _format_style_id_choices(convertible)
+    source_choices = _format_style_id_choices(convertible, include_auto=True)
+
     # 1. Validate target and explicit source styles
     try:
         target_plugin = get_style(target_style)
@@ -3405,17 +2455,17 @@ def convert(
             target_style_id=target_style,
             code="unsupported-style",
             reason=f"Target style '{target_style}' is not supported.",
-            next_step="Choose 'harvard_ctr', 'apa7', or 'harvard_au'.",
+            next_step=f"Choose {style_choices}.",
         )
     target_meta = target_plugin.metadata
     target_style_id = target_meta.style_id
-    if target_style_id not in _SUPPORTED_CONVERT_STYLES:
+    if not target_meta.capabilities.supports_convert:
         return _refuse_convert(
             source_style_id=source_style,
             target_style_id=target_style_id,
             code="unsupported-style",
             reason=f"Target style '{target_meta.display_name}' is not supported for conversion.",
-            next_step="Choose 'harvard_ctr', 'apa7', or 'harvard_au'.",
+            next_step=f"Choose {style_choices}.",
         )
 
     requested_source = source_style.strip().casefold() or "auto"
@@ -3428,10 +2478,10 @@ def convert(
                 target_style_id=target_style_id,
                 code="unsupported-style",
                 reason=f"Source style '{source_style}' is not supported.",
-                next_step="Use 'auto', 'harvard_ctr', 'apa7', or 'harvard_au'.",
+                next_step=f"Use {source_choices}.",
             )
         if (
-            explicit_src_plugin.metadata.style_id not in _SUPPORTED_CONVERT_STYLES
+            not explicit_src_plugin.metadata.capabilities.supports_convert
             or not explicit_src_plugin.metadata.capabilities.supports_parse
         ):
             return _refuse_convert(
@@ -3439,7 +2489,7 @@ def convert(
                 target_style_id=target_style_id,
                 code="unsupported-style",
                 reason=f"Source style '{explicit_src_plugin.metadata.display_name}' does not support conversion parsing.",
-                next_step="Choose 'harvard_ctr', 'apa7', or 'harvard_au' as the source style.",
+                next_step=f"Choose {style_choices} as the source style.",
             )
         requested_source = explicit_src_plugin.metadata.style_id
         if requested_source == target_style_id:
@@ -3620,7 +2670,7 @@ def convert(
         code, reason, next_step = refusal or (
             "unsupported-style",
             "Could not determine a supported source style.",
-            "Specify source_style='harvard_ctr', 'apa7', or 'harvard_au'.",
+            f"Specify source_style as {style_choices}.",
         )
         return _refuse_convert(
             source_style_id=requested_source,
@@ -3633,16 +2683,18 @@ def convert(
 
     source_style_id = detected_source
     source_plugin = get_style(source_style_id)
-    if not isinstance(source_plugin, BaseStylePlugin):
+    if not source_plugin.metadata.capabilities.supports_parse:
         return _refuse_convert(
             source_style_id=source_style_id,
             target_style_id=target_style_id,
             code="unsupported-style",
             reason=f"Source style '{source_style_id}' does not support parsing.",
-            next_step="Choose 'harvard_ctr', 'apa7', or 'harvard_au' as the source style.",
+            next_step=f"Choose {style_choices} as the source style.",
             coverage=snapshot.coverage if snapshot is not None else None,
         )
     source_meta = source_plugin.metadata
+    source_et_al_from = source_meta.capabilities.in_text_et_al_from
+    target_et_al_from = target_meta.capabilities.in_text_et_al_from
 
     # 5. Parse References list
     ref_candidates: list[tuple[DocxParagraph, ParseCandidate]] = []
@@ -3677,16 +2729,15 @@ def convert(
         if "elided-author-list" in cand.warnings:
             elided_ref_ids.add(card.source_id)
         if resolver is not None:
-            missing_before, _ = _missing_fields_for_style(
+            missing_before, _ = target_plugin.check_missing_fields(
                 card,
-                style_id=target_style_id,
                 was_bare_offline=False,
                 ignore_explicit_no_date=True,
             )
             if missing_before:
                 used_online_lookup = True
                 card, filled_now = _enrich_missing_target_fields(
-                    card, target_style_id=target_style_id, resolver=resolver
+                    card, target_plugin=target_plugin, resolver=resolver
                 )
                 fields_enriched_online += filled_now
         parsed_cards.append(card)
@@ -3825,8 +2876,8 @@ def convert(
                 status, detail = _match_item_to_references(
                     meta,
                     parsed_ref_records,
-                    source_style_id=source_style_id,
-                    target_style_id=target_style_id,
+                    source_et_al_from=source_et_al_from,
+                    target_et_al_from=target_et_al_from,
                 )
                 if status == "linked":
                     linked_count += 1
@@ -3845,9 +2896,9 @@ def convert(
                 elif "ambiguous-et-al" in failures:
                     code = "ambiguous-et-al-expansion"
                     msg = (
-                        f"Left {cand.raw_text} untouched at {loc_label}: APA 'et al.' cannot be "
+                        f"Left {cand.raw_text} untouched at {loc_label}: {source_meta.display_name} 'et al.' cannot be "
                         f"safely expanded to {target_meta.display_name} without knowing whether "
-                        "the source has 3 authors (list all 3) or 4+ authors ('et al.')."
+                        f"the source has fewer than {target_et_al_from} authors or {target_et_al_from}+ authors ('et al.')."
                     )
                 elif "ambiguous" in failures:
                     code = "ambiguous-reference-link"
@@ -3908,16 +2959,11 @@ def convert(
         before_you_submit.append(f"{mm.location}: {msg}")
 
     # 8. Two-pass rendering in target_style
-    # For APA 21+ elided author lists converting to Harvard (CTR or AU) offline, render lead author + et al.
-    # rather than emitting malformed "... & LastAuthor et al.", and flag for manual review below.
     bib_cards = [
-        replace(c, authors=c.authors[:1], has_et_al=True)
-        if (
-            target_style_id in {"harvard_ctr", "harvard_au"}
-            and c.source_id in elided_ref_ids
-            and c.authors
+        target_plugin.prepare_converted_card(
+            c,
+            has_elided_authors=(c.source_id in elided_ref_ids),
         )
-        else c
         for c in parsed_cards
     ]
     bib_plan: DocumentCitationPlan = target_plugin.plan_document(bib_cards)
@@ -3977,61 +3023,16 @@ def convert(
         if len(preview_examples) < 3 and orig_raw and orig_raw != cleaned_entry.text:
             preview_examples.append((orig_raw, cleaned_entry.text))
 
-        if cleaned_entry.source_id in elided_ref_ids and target_style_id in {
-            "harvard_ctr",
-            "harvard_au",
-        }:
-            elided_msg = (
-                f"{cleaned_entry.source_id}: Source APA 7th reference elides middle authors "
-                f"('...' / '. . .') which cannot be reconstructed offline for {target_meta.display_name}."
-            )
-            before_you_submit.append(elided_msg)
-            issues.append(
-                CheckIssue(
-                    code="elided-author-list",
-                    severity="warning",
-                    message=elided_msg,
-                    location=f"Reference {cleaned_entry.source_id}",
-                    source_id=cleaned_entry.source_id,
-                    suggestion="Verify whether all authors should be restored from the original publication or kept as 'et al.'.",
-                )
-            )
-
         card = bib_plan.cards[cleaned_entry.source_id]
-        if (
-            target_style_id in {"harvard_ctr", "harvard_au"}
-            and card.original_date is not None
-            and (card.original_date.year is not None or card.original_date.raw.strip())
-        ):
-            orig = card.original_date
-            if orig.year is not None:
-                prefix = "ca. " if orig.circa else ""
-                orig_label = (
-                    f"{prefix}{orig.year}\u2013{orig.end_year}"
-                    if orig.end_year is not None and orig.end_year != orig.year
-                    else f"{prefix}{orig.year}"
-                )
-            else:
-                orig_label = orig.raw.strip()
-            orig_msg = (
-                f"{cleaned_entry.source_id}: Original publication date ({orig_label}) is not "
-                f"rendered in {target_meta.display_name} — verify whether the original work "
-                "date should be noted manually."
-            )
-            before_you_submit.append(orig_msg)
-            issues.append(
-                CheckIssue(
-                    code="original-date-omitted",
-                    severity="warning",
-                    message=orig_msg,
-                    location=f"Reference {cleaned_entry.source_id}",
-                    source_id=cleaned_entry.source_id,
-                    suggestion="Note the original publication date manually if required by your brief.",
-                )
-            )
-        missing_fields, missing_notes = _missing_fields_for_style(
+        conv_issues, conv_notes = target_plugin.check_conversion_warnings(
             card,
-            style_id=target_style_id,
+            source_style=source_meta,
+            has_elided_authors=(cleaned_entry.source_id in elided_ref_ids),
+        )
+        before_you_submit.extend(conv_notes)
+        issues.extend(conv_issues)
+        missing_fields, missing_notes = target_plugin.check_missing_fields(
+            card,
             was_bare_offline=False,
             ignore_explicit_no_date=True,
         )

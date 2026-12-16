@@ -45,6 +45,17 @@ def register_style(plugin: StylePlugin, *, replace: bool = False) -> None:
         _ALIASES[key] = style_id
 
 
+def unregister_style(name: str) -> None:
+    """Remove a registered ``StylePlugin`` and all of its aliases from the global registry."""
+    resolved = resolve_style_alias(name)
+    if resolved is None or resolved not in _PLUGINS:
+        raise KeyError(f"Unknown citation style {name!r}.")
+    del _PLUGINS[resolved]
+    stale_aliases = [alias for alias, target in _ALIASES.items() if target == resolved]
+    for alias in stale_aliases:
+        del _ALIASES[alias]
+
+
 def resolve_style_alias(name: str) -> str | None:
     """Resolve a style id or alias to its canonical ``style_id``, or ``None`` if unknown."""
     if not isinstance(name, str) or not name.strip():

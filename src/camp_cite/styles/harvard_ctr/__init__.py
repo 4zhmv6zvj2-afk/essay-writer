@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from camp_cite.model import (
     BibliographyLayout,
+    CheckIssue,
     CitationCluster,
     DocumentCitationPlan,
     ParseCandidate,
@@ -22,7 +23,24 @@ from camp_cite.model import (
 )
 from camp_cite.names import fold_sort_text
 from camp_cite.pages import format_locator
-from camp_cite.styles.base import BaseStylePlugin
+from camp_cite.styles.base import (
+    BaseStylePlugin,
+    ExtractedCitationInfo,
+    InTextCheckContext,
+    ParsedReferenceInfo,
+    StyleDetectionScore,
+    StyleDetectionSignals,
+)
+from camp_cite.styles.harvard_ctr._audit import (
+    check_ctr_in_text_citation,
+    check_ctr_missing_fields,
+    check_ctr_reference_entry,
+    ctr_reference_sort_author_key,
+    ctr_reference_sort_key,
+    is_ctr_reference_italic_exempt,
+    is_ctr_title_led_without_author,
+    score_ctr_style_detection,
+)
 from camp_cite.styles.harvard_ctr._authors import (
     PARTICLES,
     accepted_author_variants,
@@ -354,9 +372,13 @@ class HarvardCtrPlugin(BaseStylePlugin):
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=False,
+                supports_convert=True,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
                 supports_group_abbreviations=False,
+                supports_original_date=False,
+                supports_elided_authors=False,
+                in_text_et_al_from=int(self._style.get("et_al_from", 4)),
             ),
             edition=str(self._style.get("edition", "")),
             source=str(self._style.get("source", "")),
@@ -711,6 +733,52 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def _is_title_led_without_author(self, card: SourceCard) -> bool:
+        return is_ctr_title_led_without_author(card)
+
+    def check_missing_fields(
+        self,
+        card: SourceCard,
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        missing, notes = super().check_missing_fields(
+            card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+        return check_ctr_missing_fields(card, missing, notes)
+
+    def reference_sort_author_key(self, author_slot: str) -> tuple[Any, ...]:
+        return ctr_reference_sort_author_key(author_slot)
+
+    def reference_sort_key(self, ref: ParsedReferenceInfo) -> tuple[Any, ...]:
+        return ctr_reference_sort_key(ref)
+
+    def check_in_text_citation(
+        self,
+        citation: ExtractedCitationInfo,
+        *,
+        context: InTextCheckContext,
+    ) -> tuple[CheckIssue, ...]:
+        return check_ctr_in_text_citation(citation, context=context)
+
+    def is_reference_italic_exempt(self, ref: ParsedReferenceInfo) -> bool:
+        return is_ctr_reference_italic_exempt(ref)
+
+    def check_reference_entry(
+        self,
+        ref: ParsedReferenceInfo,
+        *,
+        from_docx: bool = False,
+    ) -> tuple[CheckIssue, ...]:
+        del from_docx
+        return check_ctr_reference_entry(ref)
+
+    def score_style_detection(self, signals: StyleDetectionSignals) -> StyleDetectionScore:
+        return score_ctr_style_detection(signals)
 
     def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
         return _parse_harvard_citations(text)

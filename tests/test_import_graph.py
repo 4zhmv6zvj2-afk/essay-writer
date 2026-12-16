@@ -1338,6 +1338,23 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
     assert _cycle_breakers(graph) == set()
     assert _mutual_pairs(graph.load_edges | graph.deferred_edges) == set()
 
+    engine_style_leaks = sorted(
+        (source, target)
+        for source, target in (graph.load_edges | graph.deferred_edges)
+        if source == "engine"
+        and (
+            target == "styles.apa7"
+            or target.startswith("styles.apa7.")
+            or target == "styles.harvard_au"
+            or target.startswith("styles.harvard_au.")
+            or target == "styles.harvard_ctr"
+            or target.startswith("styles.harvard_ctr.")
+        )
+    )
+    assert engine_style_leaks == [], (
+        f"camp_cite.engine must dispatch via StylePlugin instead of importing style packages: {engine_style_leaks}"
+    )
+
     essay_writer_leaks: list[tuple[str, str]] = []
     non_stdlib_leaks: list[tuple[str, str, str]] = []
     for path in sorted(CAMP_CITE_PACKAGE.rglob("*.py")):
