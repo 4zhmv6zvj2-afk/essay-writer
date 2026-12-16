@@ -163,6 +163,10 @@ def default_next_step_for_code(error_code: str | None) -> str:
             "Rewrite the examiner feedback in plain qualitative language tied to the rubric "
             "criteria without marks out of 100 or predicted grades, then record the verdict again."
         ),
+        "evidence-source-in-use": (
+            "Remove or replace citations to that source in your argument plan or saved draft "
+            "first, then try removing the source again."
+        ),
     }
     if error_code and error_code in mapping:
         return mapping[error_code]

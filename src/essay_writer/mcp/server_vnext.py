@@ -418,6 +418,7 @@ async def _maybe_resolve_with_elicitation(
         res_data["student_note"] = outcome.note
     for passthrough_key in (
         "source_disagreements",
+        "plan_evidence_warnings",
         "two_line_check",
         "claim_support_notes",
         "examiner_briefing",
