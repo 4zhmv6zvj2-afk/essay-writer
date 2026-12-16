@@ -439,7 +439,7 @@ def finish_styled_line(parts: list[tuple[str, bool]]) -> StyledLine:
     if text and text[-1] not in ".!?":
         parts.append((".", False))
     raw_runs = tuple(TextRun(piece, italic=italic) for piece, italic in parts if piece)
-    runs = merge_runs(italicize_et_al_runs(raw_runs))
+    runs = italicize_et_al_runs(raw_runs)
     plain = "".join(run.text for run in runs).strip()
     return StyledLine(text=plain, runs=runs)
 
