@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from camp_cite.model import (
     BibliographyLayout,
@@ -84,6 +85,11 @@ __all__ = [
     "load_style",
     "validate_citation_form",
 ]
+
+_UNPAREN_NO_DATE_SLOT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?P<author>[^'\u2018]{2,180}?)\s++(?P<year>no\s++date(?:\s++[a-z])?),\s++(?P<after>.+)$",
+    re.IGNORECASE,
+)
 
 
 def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
@@ -814,12 +820,20 @@ class HarvardAuPlugin(BaseStylePlugin):
                 has_unparen = split.has_unparen_year
                 is_film = split.is_title_led_film
             else:
-                author_slot = text.split(".", 1)[0].strip()
-                year_raw = ""
-                after_date = text
-                year_norm = ""
-                date_status = "no_date"
-                year_int = None
+                no_date_m = _UNPAREN_NO_DATE_SLOT_RE.match(text[:400])
+                if no_date_m is not None:
+                    author_slot = no_date_m.group("author").strip(" ,")
+                    year_raw = no_date_m.group("year").strip()
+                    after_date = text[no_date_m.start("after") :].strip()
+                    year_norm, raw_status, year_int, _suf = normalize_year_token(year_raw)
+                    date_status = "in_press" if raw_status == "forthcoming" else raw_status
+                else:
+                    author_slot = text.split(".", 1)[0].strip()
+                    year_raw = ""
+                    after_date = text
+                    year_norm = ""
+                    date_status = "no_date"
+                    year_int = None
                 has_paren = False
                 has_unparen = False
                 is_film = False

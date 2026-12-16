@@ -854,6 +854,12 @@ class Apa7Plugin(BaseStylePlugin):
     def score_style_detection(self, signals: StyleDetectionSignals) -> StyleDetectionScore:
         return score_apa_style_detection(signals)
 
+    def _conversion_et_al_label(self) -> str:
+        return "APA"
+
+    def elided_author_source_label(self) -> str:
+        return "APA 7th"
+
     def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
         return _parse_apa7_citations(text)
 

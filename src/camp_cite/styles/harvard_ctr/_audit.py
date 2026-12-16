@@ -106,6 +106,24 @@ def is_ctr_title_led_without_author(card: SourceCard) -> bool:
     )
 
 
+def _insert_before_publisher(
+    m_list: list[str],
+    c_list: list[str],
+    *,
+    label: str,
+    note: str,
+) -> None:
+    if "publisher" in m_list:
+        m_list.insert(m_list.index("publisher"), "publisher_place")
+    else:
+        m_list.append("publisher_place")
+    pub_note = f"{label}: Missing publisher name."
+    if pub_note in c_list:
+        c_list.insert(c_list.index(pub_note), note)
+    else:
+        c_list.append(note)
+
+
 def check_ctr_missing_fields(
     card: SourceCard,
     missing: tuple[str, ...],
@@ -119,14 +137,18 @@ def check_ctr_missing_fields(
     needs_accessed = bool(card.url.strip()) and not card.doi.strip() and card.accessed_date is None
 
     if stype == SourceType.BOOK and not card.publisher_place.strip():
-        m_list.append("publisher_place")
-        c_list.append(
-            f"{label}: Missing city/place of publication (required for books in Harvard (Cite Them Right, UK))."
+        _insert_before_publisher(
+            m_list,
+            c_list,
+            label=label,
+            note=f"{label}: Missing city/place of publication (required for books in Harvard (Cite Them Right, UK)).",
         )
     elif stype == SourceType.BOOK_CHAPTER and not card.publisher_place.strip():
-        m_list.append("publisher_place")
-        c_list.append(
-            f"{label}: Missing city/place of publication (required in Harvard (Cite Them Right, UK))."
+        _insert_before_publisher(
+            m_list,
+            c_list,
+            label=label,
+            note=f"{label}: Missing city/place of publication (required in Harvard (Cite Them Right, UK)).",
         )
     elif stype == SourceType.WEBPAGE and needs_accessed:
         m_list.append("accessed_date")

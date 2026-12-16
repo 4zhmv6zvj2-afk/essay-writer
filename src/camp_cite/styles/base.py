@@ -221,12 +221,23 @@ class StylePlugin(Protocol):
         has_elided_authors: bool = False,
     ) -> SourceCard: ...
 
+    def format_ambiguous_et_al_message(
+        self,
+        raw_citation: str,
+        *,
+        location: str,
+        target_style: StyleMetadata,
+    ) -> str: ...
+
+    def elided_author_source_label(self) -> str: ...
+
     def check_conversion_warnings(
         self,
         card: SourceCard,
         *,
         source_style: StyleMetadata,
         has_elided_authors: bool = False,
+        elided_source_label: str = "",
     ) -> tuple[tuple[CheckIssue, ...], tuple[str, ...]]: ...
 
     def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]: ...
@@ -503,12 +514,45 @@ class BaseStylePlugin:
             return replace(card, authors=card.authors[:1], has_et_al=True)
         return card
 
+    def _conversion_et_al_label(self) -> str:
+        """Concise handbook label used in ``ambiguous-et-al-expansion`` warnings."""
+        return self.metadata.display_name
+
+    def format_ambiguous_et_al_message(
+        self,
+        raw_citation: str,
+        *,
+        location: str,
+        target_style: StyleMetadata,
+    ) -> str:
+        """Format the warning emitted when this source style's ``et al.`` cannot safely expand."""
+        src_cutoff = self.metadata.capabilities.in_text_et_al_from
+        tgt_cutoff = target_style.capabilities.in_text_et_al_from
+        if src_cutoff > 0 and tgt_cutoff == src_cutoff + 1:
+            count_clause = (
+                f"the source has {src_cutoff} authors (list all {src_cutoff}) "
+                f"or {tgt_cutoff}+ authors ('et al.')"
+            )
+        else:
+            count_clause = f"the source has fewer than {tgt_cutoff} authors or {tgt_cutoff}+ authors ('et al.')"
+        label = self._conversion_et_al_label()
+        return (
+            f"Left {raw_citation} untouched at {location}: {label} 'et al.' cannot be "
+            f"safely expanded to {target_style.display_name} without knowing whether "
+            f"{count_clause}."
+        )
+
+    def elided_author_source_label(self) -> str:
+        """Concise handbook label used when this source style's references elide middle authors."""
+        return self.metadata.display_name
+
     def check_conversion_warnings(
         self,
         card: SourceCard,
         *,
         source_style: StyleMetadata,
         has_elided_authors: bool = False,
+        elided_source_label: str = "",
     ) -> tuple[tuple[CheckIssue, ...], tuple[str, ...]]:
         """Return ``(issues, before_you_submit_notes)`` for style-pair conversion caveats."""
         issues: list[CheckIssue] = []
@@ -516,8 +560,9 @@ class BaseStylePlugin:
         target_name = self.metadata.display_name
 
         if has_elided_authors and not self.metadata.capabilities.supports_elided_authors:
+            src_label = elided_source_label or source_style.display_name
             elided_msg = (
-                f"{card.source_id}: Source {source_style.display_name} reference elides middle authors "
+                f"{card.source_id}: Source {src_label} reference elides middle authors "
                 f"('...' / '. . .') which cannot be reconstructed offline for {target_name}."
             )
             notes.append(elided_msg)

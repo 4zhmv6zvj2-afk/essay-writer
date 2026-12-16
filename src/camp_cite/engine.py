@@ -837,19 +837,6 @@ def _org_acronym(author_slot: str) -> str:
     return "".join(w[0].lower() for w in words if w.casefold() not in {"of", "the", "and", "for"})
 
 
-def _count_listed_authors_in_text(author_text: str) -> int:
-    """Count distinct authors explicitly named in an in-text citation fragment."""
-    cleaned = author_text.strip(" ,.;:")
-    if not cleaned or _ET_AL_RE.search(cleaned):
-        return 1
-    # Replace ' and ' or ' & ' with a comma separator after stripping optional Oxford comma
-    normalized = re.sub(r",?\s++(?:&|and)\s++", ", ", cleaned)
-    parts = [p.strip() for p in normalized.split(",") if p.strip()]
-    # Ignore initials-only fragments like "J." in "Smith, J."
-    real_authors = [p for p in parts if not re.fullmatch(r"(?:[A-Z]\.?\s*+){1,3}", p)]
-    return max(1, len(real_authors))
-
-
 def _is_plausible_author_phrase(author_text: str) -> bool:
     """Guard against ordinary prose parentheticals triggering citation extraction."""
     return is_plausible_author_phrase(author_text)
@@ -2895,10 +2882,10 @@ def convert(
                     )
                 elif "ambiguous-et-al" in failures:
                     code = "ambiguous-et-al-expansion"
-                    msg = (
-                        f"Left {cand.raw_text} untouched at {loc_label}: {source_meta.display_name} 'et al.' cannot be "
-                        f"safely expanded to {target_meta.display_name} without knowing whether "
-                        f"the source has fewer than {target_et_al_from} authors or {target_et_al_from}+ authors ('et al.')."
+                    msg = source_plugin.format_ambiguous_et_al_message(
+                        cand.raw_text,
+                        location=loc_label,
+                        target_style=target_meta,
                     )
                 elif "ambiguous" in failures:
                     code = "ambiguous-reference-link"
@@ -3028,6 +3015,7 @@ def convert(
             card,
             source_style=source_meta,
             has_elided_authors=(cleaned_entry.source_id in elided_ref_ids),
+            elided_source_label=source_plugin.elided_author_source_label(),
         )
         before_you_submit.extend(conv_notes)
         issues.extend(conv_issues)

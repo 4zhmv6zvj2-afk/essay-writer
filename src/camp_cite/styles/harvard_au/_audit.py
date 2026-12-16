@@ -94,10 +94,6 @@ _AU_JURIS_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _CASE_V_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
-_NO_DATE_SLOT_CHECK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\(\s*+no\s++date(?:\s++[a-z])?\s*+\)|(?<=\s)no\s++date(?:\s++[a-z])?(?=,\s++))",
-    re.IGNORECASE,
-)
 
 
 def is_unsw_title_led_without_author(card: SourceCard) -> bool:
@@ -116,6 +112,24 @@ def is_unsw_legal_citation_optional(card: SourceCard) -> bool:
     )
 
 
+def _insert_before_publisher(
+    m_list: list[str],
+    c_list: list[str],
+    *,
+    label: str,
+    note: str,
+) -> None:
+    if "publisher" in m_list:
+        m_list.insert(m_list.index("publisher"), "publisher_place")
+    else:
+        m_list.append("publisher_place")
+    pub_note = f"{label}: Missing publisher name."
+    if pub_note in c_list:
+        c_list.insert(c_list.index(pub_note), note)
+    else:
+        c_list.append(note)
+
+
 def check_unsw_missing_fields(
     card: SourceCard,
     missing: tuple[str, ...],
@@ -128,14 +142,18 @@ def check_unsw_missing_fields(
     stype = normalize_source_type(card.source_type)
 
     if stype == SourceType.BOOK and not card.publisher_place.strip():
-        m_list.append("publisher_place")
-        c_list.append(
-            f"{label}: Missing city/place of publication (required for books in Harvard (Australian / UNSW))."
+        _insert_before_publisher(
+            m_list,
+            c_list,
+            label=label,
+            note=f"{label}: Missing city/place of publication (required for books in Harvard (Australian / UNSW)).",
         )
     elif stype == SourceType.BOOK_CHAPTER and not card.publisher_place.strip():
-        m_list.append("publisher_place")
-        c_list.append(
-            f"{label}: Missing city/place of publication (required in Harvard (Australian / UNSW))."
+        _insert_before_publisher(
+            m_list,
+            c_list,
+            label=label,
+            note=f"{label}: Missing city/place of publication (required in Harvard (Australian / UNSW)).",
         )
 
     if (
@@ -317,10 +335,7 @@ def check_unsw_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ..
                 suggestion="Use an unparenthesized year followed by a comma in Harvard (Australian / UNSW), e.g. 'Smith, A 2020,'.",
             )
         )
-    has_no_date = ref.year_raw.strip().casefold().startswith("no date") or (
-        not ref.has_unparen_year and _NO_DATE_SLOT_CHECK_RE.search(ref.raw[:400]) is not None
-    )
-    if has_no_date:
+    if ref.year_raw.strip().casefold().startswith("no date"):
         issues.append(
             CheckIssue(
                 code="ref-nodate-format-harvard-au",

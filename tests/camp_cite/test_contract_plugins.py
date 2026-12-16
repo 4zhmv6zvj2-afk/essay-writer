@@ -717,11 +717,13 @@ def test_synthetic_fourth_style_plugin_dispatched_polymorphically_by_engine() ->
             *,
             source_style: StyleMetadata,
             has_elided_authors: bool = False,
+            elided_source_label: str = "",
         ) -> tuple[tuple[CheckIssue, ...], tuple[str, ...]]:
             issues, notes = super().check_conversion_warnings(
                 card,
                 source_style=source_style,
                 has_elided_authors=has_elided_authors,
+                elided_source_label=elided_source_label,
             )
             extra_note = (
                 f"{card.source_id}: Verified synthetic conversion from {source_style.display_name}."
@@ -843,8 +845,7 @@ def test_harvard_au_direct_check_shares_single_owner_rules_with_engine() -> None
 
     plugin = HarvardAuPlugin()
     bad_refs = (
-        "Smith, A. and Jones, B. (2020) Bad ref. Available at: https://example.org (Accessed: 1 May 2024)",
-        "Brown, C no date, Undated ref.",
+        "Smith, A. and Jones, B. (no date) Bad ref. Available at: https://example.org (Accessed: 1 May 2024)",
     )
     direct_rep = plugin.check((), references=bad_refs)
     engine_rep = check(
@@ -867,3 +868,83 @@ def test_harvard_au_direct_check_shares_single_owner_rules_with_engine() -> None
         "ref-paren-accessed-in-harvard-au",
         "ref-missing-terminal-period-harvard-au",
     } <= direct_ref_codes
+
+
+def test_rematch_parity_unsw_nodate_missing_field_order_and_conversion_wording() -> None:
+    """Verify exact parity on UNSW unparsed no-date lines, missing_fields ordering, and conversion warning text."""
+    from camp_cite.engine import TextDraftInput, check, convert, generate
+
+    # 1. Unparsed UNSW "no date," line and legal case with trailing decision year must not emit extra ref-nodate-format-harvard-au
+    rep_unparsed = check(
+        TextDraftInput(body="", references="Jones, B no date, Old ref."),
+        style_id="harvard_au",
+    )
+    assert "ref-nodate-format-harvard-au" not in {i.code for i in rep_unparsed.issues}
+
+    rep_case_trailing = check(
+        TextDraftInput(
+            body="",
+            references="Brown v. Board of Education (no date) (Supreme Court 1954).",
+        ),
+        style_id="harvard_au",
+    )
+    assert "ref-nodate-format-harvard-au" not in {i.code for i in rep_case_trailing.issues}
+
+    # 2. missing_fields ordering: publisher_place precedes publisher for CTR and UNSW books & chapters
+    book_missing = SourceCard(
+        source_id="B1",
+        source_type="book",
+        authors=(Contributor(family="Smith", given="Ada"),),
+        published_date=PartialDate(year=2022),
+        title="Testing Order",
+    )
+    chapter_missing = SourceCard(
+        source_id="C1",
+        source_type="book_chapter",
+        authors=(Contributor(family="Smith", given="Ada"),),
+        editors=(Contributor(family="Jones", given="Ben"),),
+        published_date=PartialDate(year=2022),
+        title="Chapter One",
+        container_title="Edited Collection",
+        pages="1-10",
+    )
+    for sid in ("harvard_ctr", "harvard_au"):
+        gen_book = generate((book_missing,), style_id=sid)
+        assert gen_book.citations[0].missing_fields == ("publisher_place", "publisher"), sid
+        assert "city/place" in gen_book.before_you_submit[0].casefold()
+        assert "publisher name" in gen_book.before_you_submit[1].casefold()
+
+        gen_ch = generate((chapter_missing,), style_id=sid)
+        assert gen_ch.citations[0].missing_fields == ("publisher_place", "publisher"), sid
+        assert "city/place" in gen_ch.before_you_submit[0].casefold()
+        assert "publisher name" in gen_ch.before_you_submit[1].casefold()
+
+    # 3. Conversion warning wording parity for ambiguous-et-al-expansion and elided-author-list
+    apa_et_al = TextDraftInput(
+        body="See (Adams et al., 2021).",
+        references="Adams, A., et al. (2021). Short study. Nature, 500(1), 1\u201310.",
+    )
+    apa_elided = TextDraftInput(
+        body="See (Adams et al., 2021).",
+        references="Adams, A., Baker, B., ... Zeller, Z. (2021). Big study. Nature, 500(1), 1\u201310.",
+    )
+    for tgt, tgt_name in (
+        ("harvard_ctr", "Harvard (Cite Them Right, UK)"),
+        ("harvard_au", "Harvard (Australian / UNSW)"),
+    ):
+        rep_et = convert(apa_et_al, target_style=tgt, source_style="apa7")
+        et_issues = [i for i in rep_et.issues if i.code == "ambiguous-et-al-expansion"]
+        assert len(et_issues) == 1
+        assert et_issues[0].message == (
+            "Left (Adams et al., 2021) untouched at Body paragraph 1: APA 'et al.' cannot be "
+            f"safely expanded to {tgt_name} without knowing whether "
+            "the source has 3 authors (list all 3) or 4+ authors ('et al.')."
+        )
+
+        rep_el = convert(apa_elided, target_style=tgt, source_style="apa7")
+        el_issues = [i for i in rep_el.issues if i.code == "elided-author-list"]
+        assert len(el_issues) == 1
+        assert el_issues[0].message == (
+            f"{el_issues[0].source_id}: Source APA 7th reference elides middle authors "
+            f"('...' / '. . .') which cannot be reconstructed offline for {tgt_name}."
+        )
