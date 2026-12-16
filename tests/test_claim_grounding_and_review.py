@@ -1062,3 +1062,269 @@ def test_section_slice_to_dict_clamps_claims_and_sanitizes_fenced_metadata_and_r
     planned = ctx.to_dict()["planned_claims_by_section"]
     assert "sec-1" in planned
     assert all("\n" not in k and "\x07" not in k for k in planned)
+
+
+# ---------------------------------------------------------------------------
+# 7. Real-PDF standalone-digit footnote/URL guards & explicit vs heuristic pages
+# ---------------------------------------------------------------------------
+
+
+def test_raw_pdf_standalone_footnotes_and_url_footnotes_preserve_page_grounding() -> None:
+    # Raw multi-page PDF text (no explicit "--- Page N ---" headers) with a standalone
+    # footnote ("3\nFootnote: ...") inside page 2 before bottom-of-page findings.
+    raw_footnote_pdf = (
+        "1\n"
+        "Opening review of metropolitan transit governance.\n"
+        "Historical policy context across European cities.\n"
+        "2\n"
+        "Corridor sampling design for urban bus lanes.\n"
+        "3\n"
+        "Footnote: Weekday sensor logs excluded national holidays.\n"
+        "Bottom-of-page empirical finding: biophilic acoustic panels cut ward noise by 34.6%.\n"
+        "3\n"
+        "Subsequent chapter on suburban freight logistics.\n"
+    )
+    page2_fn = extract_full_page_text(raw_footnote_pdf, "2", max_page_chars=12_000)
+    assert page2_fn is not None
+    assert "34.6%" in page2_fn
+    assert "biophilic acoustic panels" in page2_fn
+    assert "suburban freight logistics" not in page2_fn
+
+    res_fn_num = assess_claim_grounding(
+        "Biophilic acoustic panels cut ward noise by 35% [@S1, p. 2].",
+        raw_footnote_pdf,
+        page="2",
+    )
+    assert res_fn_num.support_signal == "grounded"
+    assert res_fn_num.numeric_mismatches == ()
+    assert "34.6%" in res_fn_num.excerpt
+
+    res_fn_terms = assess_claim_grounding(
+        "Biophilic acoustic panels reduced ward noise [@S1, p. 2].",
+        raw_footnote_pdf,
+        page="2",
+    )
+    assert res_fn_terms.support_signal == "grounded"
+
+    # Truly wrong figure (55% vs 34.6%) and unrelated claim still flag on the exact same text.
+    res_fn_wrong_num = assess_claim_grounding(
+        "Biophilic acoustic panels cut ward noise by 55% [@S1, p. 2].",
+        raw_footnote_pdf,
+        page="2",
+    )
+    assert res_fn_wrong_num.support_signal == "number_mismatch"
+    assert res_fn_wrong_num.numeric_mismatches == ("55%",)
+
+    res_fn_off_topic = assess_claim_grounding(
+        "Quantum entanglement accelerates protein folding in superconductors [@S1, p. 2].",
+        raw_footnote_pdf,
+        page="2",
+    )
+    assert res_fn_off_topic.support_signal == "no_overlap"
+    assert res_fn_off_topic.overlap_terms == ()
+
+    # Raw multi-page PDF with URL footnotes ("2\nhttps://example.org/a\n3\nhttps://example.org/b")
+    # both before page 2 (must not hijack standalone_idx for page 2) and inside page 2
+    # (must not prematurely truncate page 2 before bottom-of-page findings).
+    raw_url_pdf = (
+        "1\n"
+        "Opening review of metropolitan transit governance.\n"
+        "Earlier international comparisons relied on municipal reports.\n"
+        "2\n"
+        "https://example.org/a\n"
+        "3\n"
+        "https://example.org/b\n"
+        "2\n"
+        "Corridor sampling design for urban bus lanes.\n"
+        "Sensor placement followed weekday peak schedules.\n"
+        "2\n"
+        "https://example.org/a\n"
+        "3\n"
+        "https://example.org/b\n"
+        "Bottom-of-page empirical finding: biophilic acoustic panels cut ward noise by 34.6%.\n"
+        "3\n"
+        "Subsequent chapter on suburban freight logistics.\n"
+    )
+    page2_url = extract_full_page_text(raw_url_pdf, "2", max_page_chars=12_000)
+    assert page2_url is not None
+    assert "34.6%" in page2_url
+    assert "biophilic acoustic panels" in page2_url
+    assert "suburban freight logistics" not in page2_url
+
+    res_url_ok = assess_claim_grounding(
+        "Biophilic acoustic panels cut ward noise by 35% [@S1, p. 2].",
+        raw_url_pdf,
+        page="2",
+    )
+    assert res_url_ok.support_signal == "grounded"
+    assert res_url_ok.numeric_mismatches == ()
+    assert "34.6%" in res_url_ok.excerpt
+
+    res_url_wrong = assess_claim_grounding(
+        "Biophilic acoustic panels cut ward noise by 55% [@S1, p. 2].",
+        raw_url_pdf,
+        page="2",
+    )
+    assert res_url_wrong.support_signal == "number_mismatch"
+    assert res_url_wrong.numeric_mismatches == ("55%",)
+
+    res_url_off = assess_claim_grounding(
+        "Quantum entanglement accelerates protein folding in superconductors [@S1, p. 2].",
+        raw_url_pdf,
+        page="2",
+    )
+    assert res_url_off.support_signal == "no_overlap"
+    assert res_url_off.overlap_terms == ()
+
+    # Vertical table/axis numbers ("43\n1\n20\n41") inside page 2 do not break extraction on "1".
+    raw_table_axis_pdf = (
+        "1\n"
+        "Opening review of metropolitan transit governance.\n"
+        "Earlier international comparisons relied on municipal reports.\n"
+        "2\n"
+        "Corridor sampling design for urban bus lanes.\n"
+        "Sensor placement followed weekday peak schedules.\n"
+        "43\n"
+        "1\n"
+        "20\n"
+        "41\n"
+        "Bottom-of-page empirical finding: biophilic acoustic panels cut ward noise by 34.6%.\n"
+        "3\n"
+        "Subsequent chapter on suburban freight logistics.\n"
+    )
+    page2_axis = extract_full_page_text(raw_table_axis_pdf, "2", max_page_chars=12_000)
+    assert page2_axis is not None
+    assert "34.6%" in page2_axis
+    assert "suburban freight logistics" not in page2_axis
+
+    # Direct checks on O(1) helper: prefixes, clean end-of-doc footer, and linear-time safety.
+    helper = source_relevance_mod._looks_like_non_page_standalone_digit
+    assert helper(["2", "http://example.org/a"], 0) is True
+    assert helper(["2", "WWW.example.org/a"], 0) is True
+    assert helper(["2", "DOI: 10.1000/test"], 0) is True
+    assert helper(["2", "Note: rounded values."], 0) is True
+    assert helper(["12", "Short final page.", "13"], 0) is False
+    assert helper(["12", "Short final page.", "13"], 2) is False
+
+    t0 = time.perf_counter()
+    assert (
+        extract_full_page_text(("2\nPage two prose.\n" + ("\n" * 25_000) + "3\nBody text."), "2")
+        == "Page two prose."
+    )
+    assert extract_full_page_text(("2\n" + ("43\n" * 25_000) + "Body text."), "2") is not None
+    assert (time.perf_counter() - t0) < 1.0
+
+
+def test_heuristic_standalone_page_falls_back_to_full_source_while_explicit_headers_stay_strict() -> (
+    None
+):
+    # Raw PDF without explicit page headers where a standalone digit ("3") splits page 2
+    # before a bottom-of-page finding (no Footnote:/URL prefix on the interrupting line).
+    raw_ambiguous_pdf = (
+        "1\n"
+        "Opening methodology discussion on urban transit corridors.\n"
+        "2\n"
+        "Initial sampling overview for participating clinics.\n"
+        "Background schedule notes.\n"
+        "3\n"
+        "Biophilic acoustic panels reduced hospital ward noise by 34.6% across evening shifts.\n"
+        "Additional clinical acoustics observations continued on the same sheet.\n"
+    )
+    num_cache: dict[str, frozenset[str]] = {}
+    tok_cache: dict[str, frozenset[str]] = {}
+
+    res_heuristic_num = assess_claim_grounding(
+        "Biophilic acoustic panels reduced hospital ward noise by 35% [@S1, p. 2].",
+        raw_ambiguous_pdf,
+        page="2",
+        source_id="S1",
+        source_numeric_cache=num_cache,
+        source_token_cache=tok_cache,
+    )
+    assert res_heuristic_num.support_signal == "grounded"
+    assert res_heuristic_num.match_mode == "keyword"
+    assert res_heuristic_num.numeric_mismatches == ()
+    assert "34.6%" in res_heuristic_num.excerpt
+    assert "S1" in num_cache
+    assert "S1" in tok_cache
+
+    res_heuristic_overlap = assess_claim_grounding(
+        "Biophilic acoustic panels reduced hospital ward noise [@S1, p. 2].",
+        raw_ambiguous_pdf,
+        page="2",
+        source_id="S1",
+        source_numeric_cache=num_cache,
+        source_token_cache=tok_cache,
+    )
+    assert res_heuristic_overlap.support_signal == "grounded"
+    assert res_heuristic_overlap.match_mode == "keyword"
+    assert "biophilic acoustic panels" in res_heuristic_overlap.excerpt.lower()
+
+    # Gate 1 path (include_excerpt=False) also avoids false alarms on heuristic pages.
+    res_heuristic_gate = assess_claim_grounding(
+        "Biophilic acoustic panels reduced hospital ward noise by 35% [@S1, p. 2].",
+        raw_ambiguous_pdf,
+        page="2",
+        include_excerpt=False,
+        source_id="S1",
+        source_numeric_cache=num_cache,
+        source_token_cache=tok_cache,
+    )
+    assert res_heuristic_gate.support_signal == "grounded"
+    assert res_heuristic_gate.match_mode == "keyword"
+
+    # Truly fabricated figure and off-topic claim still fail on the exact same heuristic PDF.
+    res_heuristic_bad_num = assess_claim_grounding(
+        "Biophilic acoustic panels reduced hospital ward noise by 55% [@S1, p. 2].",
+        raw_ambiguous_pdf,
+        page="2",
+        source_id="S1",
+        source_numeric_cache=num_cache,
+        source_token_cache=tok_cache,
+    )
+    assert res_heuristic_bad_num.support_signal == "number_mismatch"
+    assert res_heuristic_bad_num.numeric_mismatches == ("55%",)
+
+    res_heuristic_off = assess_claim_grounding(
+        "Quantum entanglement accelerates protein folding in superconductors [@S1, p. 2].",
+        raw_ambiguous_pdf,
+        page="2",
+        source_id="S1",
+        source_numeric_cache=num_cache,
+        source_token_cache=tok_cache,
+    )
+    assert res_heuristic_off.support_signal == "no_overlap"
+
+    # Explicit page headers MUST still enforce strict cited-page boundaries.
+    for hdr_fmt in ("--- Page {n} ---", "[p. {n}]", "[Page {n}]", "Page {n}"):
+        explicit_pdf = (
+            f"{hdr_fmt.format(n=1)}\n"
+            "Opening methodology discussion on urban transit corridors with baseline share 12%.\n"
+            f"{hdr_fmt.format(n=2)}\n"
+            "Biophilic acoustic panels reduced hospital ward noise by 34.6% across evening shifts.\n"
+        )
+        res_explicit_wrong_page_num = assess_claim_grounding(
+            "Biophilic acoustic panels reduced hospital ward noise by 35% [@S1, p. 1].",
+            explicit_pdf,
+            page="1",
+        )
+        assert res_explicit_wrong_page_num.match_mode == "page"
+        assert res_explicit_wrong_page_num.support_signal == "number_mismatch"
+        assert res_explicit_wrong_page_num.numeric_mismatches == ("35%",)
+
+        res_explicit_wrong_page_overlap = assess_claim_grounding(
+            "Biophilic acoustic panels reduced hospital ward noise [@S1, p. 1].",
+            explicit_pdf,
+            page="1",
+        )
+        assert res_explicit_wrong_page_overlap.match_mode == "page"
+        assert res_explicit_wrong_page_overlap.support_signal == "no_overlap"
+
+        res_explicit_right_page = assess_claim_grounding(
+            "Biophilic acoustic panels reduced hospital ward noise by 35% [@S1, p. 2].",
+            explicit_pdf,
+            page="2",
+        )
+        assert res_explicit_right_page.match_mode == "page"
+        assert res_explicit_right_page.support_signal == "grounded"
+        assert res_explicit_right_page.numeric_mismatches == ()

@@ -1324,20 +1324,84 @@ def _is_nearby_page_token(found: str, target: str) -> bool:
     return False
 
 
+_NON_PAGE_NEXT_PREFIXES: Final[tuple[str, ...]] = (
+    "http://",
+    "https://",
+    "www.",
+    "doi:",
+    "footnote",
+    "note:",
+)
+_NON_PAGE_LOOKAHEAD_WINDOW: Final[int] = 12
+
+
+def _is_standalone_arabic_digit(line: str) -> bool:
+    stripped = line.strip()
+    return 1 <= len(stripped) <= 5 and stripped.isascii() and stripped.isdigit()
+
+
+def _looks_like_non_page_standalone_digit(lines: Sequence[str], idx: int) -> bool:
+    """Identify standalone numeric lines that are footnotes/URLs/table cells in O(1) time."""
+    if idx < 0 or idx >= len(lines):
+        return False
+    if not _is_standalone_arabic_digit(lines[idx]):
+        return False
+
+    next_non_empty: list[tuple[int, str]] = []
+    limit = min(len(lines), idx + 1 + _NON_PAGE_LOOKAHEAD_WINDOW)
+    for j in range(idx + 1, limit):
+        stripped = lines[j].strip()
+        if stripped:
+            next_non_empty.append((j, stripped))
+            if len(next_non_empty) == 3:
+                break
+
+    if not next_non_empty:
+        return False
+
+    first_text = next_non_empty[0][1]
+    if first_text.casefold().startswith(_NON_PAGE_NEXT_PREFIXES):
+        return True
+
+    # Immediately adjacent standalone numeric line (e.g. vertical table/axis values "43\n1\n20\n41").
+    if _is_standalone_arabic_digit(first_text):
+        return True
+
+    # Another standalone numeric line within the next 2 non-empty lines (e.g. dense footnote list
+    # "2\n...\n3\n..."), unless that second line is a clean footer at the very end of the document.
+    if len(next_non_empty) >= 2:
+        second_idx, second_text = next_non_empty[1]
+        if _is_standalone_arabic_digit(second_text):
+            if len(next_non_empty) >= 3:
+                return True
+            tail_limit = min(len(lines), second_idx + 1 + _NON_PAGE_LOOKAHEAD_WINDOW)
+            for k in range(second_idx + 1, tail_limit):
+                if lines[k].strip():
+                    return True
+            if tail_limit < len(lines):
+                return True
+            return False
+
+    return False
+
+
 def _extract_full_page_text(
     source_text: str,
     page: str,
     *,
     max_page_chars: int,
-) -> tuple[str | None, str | None, bool]:
-    """Extract the full cited page block up to ``max_page_chars`` (rejoined hyphen wraps)."""
+) -> tuple[str | None, str | None, bool, bool]:
+    """Extract the full cited page block up to ``max_page_chars`` (rejoined hyphen wraps).
+
+    Returns ``(page_text, matched_page_token, clipped, page_boundary_explicit)``.
+    """
     target_tok, allowed_tokens = _parse_page_targets(page)
     if target_tok is None:
-        return None, None, False
+        return None, None, False, False
 
     lines = source_text.splitlines()
     if not lines:
-        return None, None, False
+        return None, None, False, False
 
     # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
     explicit_idx: int | None = None
@@ -1358,7 +1422,7 @@ def _extract_full_page_text(
         if explicit_rest:
             if len(explicit_rest) > max_page_chars:
                 collected.append(explicit_rest[:max_page_chars])
-                return "\n".join(collected), target_tok, True
+                return "\n".join(collected), target_tok, True, True
             collected.append(explicit_rest)
             total_chars = len(explicit_rest)
         for idx in range(explicit_idx + 1, len(lines)):
@@ -1387,6 +1451,7 @@ def _extract_full_page_text(
                     standalone is not None
                     and standalone not in allowed_tokens
                     and _is_nearby_page_token(standalone, target_tok)
+                    and not _looks_like_non_page_standalone_digit(lines, idx)
                 ):
                     break
             sep = 1 if collected else 0
@@ -1399,15 +1464,21 @@ def _extract_full_page_text(
             collected.append(stripped)
             total_chars += len(stripped) + sep
         if collected:
-            return "\n".join(collected), target_tok, clipped
+            return "\n".join(collected), target_tok, clipped, True
 
     # 2. Standalone numeric/Roman page lines, detecting footer vs header orientation.
     standalone_idx: int | None = None
+    fallback_standalone_idx: int | None = None
     for idx, line in enumerate(lines):
         tok = _standalone_page_token(line)
         if tok is not None and tok in allowed_tokens:
-            standalone_idx = idx
-            break
+            if fallback_standalone_idx is None:
+                fallback_standalone_idx = idx
+            if not _looks_like_non_page_standalone_digit(lines, idx):
+                standalone_idx = idx
+                break
+    if standalone_idx is None:
+        standalone_idx = fallback_standalone_idx
 
     if standalone_idx is not None:
         non_empty = [(idx, line.strip()) for idx, line in enumerate(lines) if line.strip()]
@@ -1429,7 +1500,12 @@ def _extract_full_page_text(
                 if not stripped:
                     continue
                 tok = _standalone_page_token(stripped)
-                if tok is not None and _is_nearby_page_token(tok, target_tok):
+                if (
+                    tok is not None
+                    and tok not in allowed_tokens
+                    and _is_nearby_page_token(tok, target_tok)
+                    and not _looks_like_non_page_standalone_digit(lines, idx)
+                ):
                     break
                 if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
                     break
@@ -1439,7 +1515,7 @@ def _extract_full_page_text(
                 collected_rev.append(stripped)
                 total_chars += len(stripped) + 1
             if collected_rev:
-                return "\n".join(reversed(collected_rev)), target_tok, clipped
+                return "\n".join(reversed(collected_rev)), target_tok, clipped, False
         elif has_prose_after:
             collected = []
             total_chars = 0
@@ -1453,6 +1529,7 @@ def _extract_full_page_text(
                     tok is not None
                     and tok not in allowed_tokens
                     and _is_nearby_page_token(tok, target_tok)
+                    and not _looks_like_non_page_standalone_digit(lines, idx)
                 ):
                     break
                 if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
@@ -1466,12 +1543,12 @@ def _extract_full_page_text(
                 collected.append(stripped)
                 total_chars += len(stripped) + 1
             if collected:
-                return "\n".join(collected), target_tok, clipped
+                return "\n".join(collected), target_tok, clipped, False
 
     # 3. Inline "Page N" / "p. N" fallback when no standalone page markers exist.
     has_any_standalone = any(_standalone_page_token(line) is not None for line in lines)
     if has_any_standalone:
-        return None, None, False
+        return None, None, False, False
     fallback_re = re.compile(
         rf"(?:\bpages?\s++{re.escape(target_tok)}\b|\bp\.\s*+{re.escape(target_tok)}\b)",
         re.IGNORECASE,
@@ -1482,10 +1559,10 @@ def _extract_full_page_text(
             start_idx = idx
             break
     if start_idx is None:
-        return None, None, False
+        return None, None, False, False
     first_line = lines[start_idx].strip()
     if len(first_line) > max_page_chars:
-        return first_line[:max_page_chars], target_tok, True
+        return first_line[:max_page_chars], target_tok, True, False
     collected = [first_line]
     total_chars = len(first_line)
     clipped = False
@@ -1503,7 +1580,7 @@ def _extract_full_page_text(
             break
         collected.append(stripped)
         total_chars += len(stripped) + 1
-    return "\n".join(collected), target_tok, clipped
+    return "\n".join(collected), target_tok, clipped, False
 
 
 def _split_into_segments(text: str, max_chars: int) -> list[str]:
@@ -1560,7 +1637,7 @@ def extract_best_passage(
     scope_text = source_text
 
     if isinstance(page, str) and page.strip():
-        extracted_page, matched_tok, clipped = _extract_full_page_text(
+        extracted_page, matched_tok, clipped, _explicit = _extract_full_page_text(
             source_text,
             page,
             max_page_chars=page_limit,
@@ -1718,7 +1795,7 @@ def extract_full_page_text(
         return None
     if not isinstance(page, str) or not page.strip() or max_page_chars <= 0:
         return None
-    extracted, _tok, _clipped = _extract_full_page_text(
+    extracted, _tok, _clipped, _explicit = _extract_full_page_text(
         source_text,
         page,
         max_page_chars=max_page_chars,
@@ -1834,8 +1911,15 @@ def assess_claim_grounding(
     )
 
     page_text: str | None = None
+    page_boundary_explicit = False
     if isinstance(page, str) and page.strip() and not is_non_page_locator(page):
-        page_text = extract_full_page_text(source_text, page, max_page_chars=12_000)
+        extracted_page, _tok, _clipped, page_boundary_explicit = _extract_full_page_text(
+            source_text,
+            page,
+            max_page_chars=12_000,
+        )
+        if extracted_page is not None:
+            page_text = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted_page)
 
     match_mode: MatchMode
     excerpt = ""
@@ -1882,6 +1966,7 @@ def assess_claim_grounding(
 
     sent_nums = extract_key_numeric_facts(clean_sentence)
     numeric_mismatches: tuple[str, ...] = ()
+    peer_nums: set[str] | None = None
     if sent_nums:
         if use_full_source_for_nums or page_text is None:
             primary_nums = _cached_full_nums(source_id, source_text)
@@ -1889,12 +1974,60 @@ def assess_claim_grounding(
             primary_nums = frozenset(extract_key_numeric_facts(page_text))
         missing_nums = [num for num in sent_nums if num not in primary_nums]
         if missing_nums and peer_source_texts:
-            peer_nums: set[str] = set()
+            peer_nums = set()
             for peer_sid, peer_text in peer_source_texts:
                 if isinstance(peer_text, str) and peer_text.strip():
                     peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
             missing_nums = [num for num in missing_nums if num not in peer_nums]
         numeric_mismatches = tuple(missing_nums)
+
+    if (
+        page_text is not None
+        and not page_boundary_explicit
+        and (bool(numeric_mismatches) or (bool(unique_q) and not overlap_terms))
+    ):
+        full_tokens = _cached_full_tokens(source_id, source_text)
+        full_overlap = tuple(tok for tok in unique_q if tok in full_tokens)
+        full_substantive = tuple(
+            tok for tok in full_overlap if tok not in _ACADEMIC_BOILERPLATE_TERMS
+        )
+        full_missing: list[str] = []
+        if sent_nums:
+            if use_full_source_for_nums:
+                full_missing = list(numeric_mismatches)
+            else:
+                full_primary_nums = _cached_full_nums(source_id, source_text)
+                full_missing = [num for num in sent_nums if num not in full_primary_nums]
+                if full_missing and peer_source_texts:
+                    if peer_nums is None:
+                        peer_nums = set()
+                        for peer_sid, peer_text in peer_source_texts:
+                            if isinstance(peer_text, str) and peer_text.strip():
+                                peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
+                    full_missing = [num for num in full_missing if num not in peer_nums]
+
+        num_resolved = bool(numeric_mismatches) and len(full_missing) < len(numeric_mismatches)
+        overlap_resolved = bool(unique_q) and not overlap_terms and bool(full_overlap)
+        if num_resolved or overlap_resolved:
+            scope_tokens = full_tokens
+            overlap_terms = full_overlap
+            substantive_overlap = full_substantive
+            numeric_mismatches = tuple(full_missing)
+            if include_excerpt:
+                passage = extract_best_passage(
+                    source_text,
+                    query_text,
+                    page=None,
+                    max_chars=max_excerpt_chars,
+                )
+                excerpt = passage.text
+                match_mode = "keyword" if passage.matched_terms else "leading"
+            elif full_overlap:
+                match_mode = "keyword"
+            else:
+                raw_qt = tokenize_academic_terms(query_text)
+                q_terms = [t for t in raw_qt if t not in _ESSAY_TASK_VERBS] or raw_qt
+                match_mode = "keyword" if any(t in full_tokens for t in q_terms) else "leading"
 
     support_signal: SupportSignal
     if numeric_mismatches:
