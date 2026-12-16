@@ -35,6 +35,11 @@ from essay_writer.mcp.server_vnext import (
     vnext_instructions,
     vnext_reviewer_instructions,
 )
+from essay_writer.mcp.transactions import (
+    StagedTxKind,
+    execute_confirmed_payload,
+    resolve_staged_tx,
+)
 
 __all__ = [
     "REVIEWER_TOOL_NAMES",
@@ -46,6 +51,7 @@ __all__ = [
     "ConfirmResolution",
     "ConfirmStatus",
     "ElicitationOutcome",
+    "StagedTxKind",
     "attempt_form_elicitation",
     "build_confirmation_prompt",
     "build_elicitation_request",
@@ -55,9 +61,11 @@ __all__ = [
     "dispatch_reviewer_tool",
     "dispatch_writer_tool",
     "dispatch_writer_tool_async",
+    "execute_confirmed_payload",
     "load_roll_forward_action",
     "resolve_pending_action",
     "resolve_roll_forward_action",
+    "resolve_staged_tx",
     "run_vnext_reviewer_stdio",
     "run_vnext_writer_stdio",
     "sanitize_student_text",

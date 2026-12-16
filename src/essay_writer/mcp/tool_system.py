@@ -32,8 +32,6 @@ from essay_writer.mcp.common import (
     make_result,
     optional_db_path,
     optional_str,
-    refuse_absolute_symlink_chain,
-    refuse_symlink_chain,
     require_str,
     run_two_step_action,
     store_for,
@@ -51,7 +49,9 @@ from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     confine,
     module_code,
+    refuse_absolute_symlink_chain,
     refuse_internal_volume,
+    refuse_symlink_chain,
     work_dir,
     workspace_root,
 )

@@ -1,0 +1,1119 @@
+"""Focused PR 6 tests for unified confirmation dispatch, roll-forward extraction, and path confinement."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import os
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from docx import Document
+from helpers import make_standard_pdf
+from mcp import types
+
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    RubricRow,
+    WordBand,
+)
+from essay_writer.engine.compiler import compile_deliverables
+from essay_writer.engine.evidence_verify import verify_and_open_evidence
+from essay_writer.engine.fsm import skip_micro_writing_sheet
+from essay_writer.engine.reviewer import (
+    build_review_verdict,
+    inspect_for_review,
+    record_review_verdict,
+)
+from essay_writer.engine.roll_forward import (
+    execute_roll_forward_payload,
+    resolve_roll_forward_parent,
+    resolve_roll_forward_source_docx,
+)
+from essay_writer.mcp.confirm_mw import (
+    load_roll_forward_action,
+)
+from essay_writer.mcp.server_vnext import (
+    dispatch_writer_tool,
+    dispatch_writer_tool_async,
+)
+from essay_writer.mcp.transactions import resolve_staged_tx
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.paths import (
+    OS_ROOT_SYMLINK_NAMES,
+    archived_path,
+    has_symlink_ancestor,
+    is_archived,
+    resolve_upload_source_path,
+    sequence_dir,
+    unassigned_dir,
+    work_dir,
+    workspace_root,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+PACKAGE = REPO / "src" / "essay_writer"
+
+
+def _setup_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    ws = tmp_path / "ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.setenv("HOME", str(home))
+    return ws, home
+
+
+class _FakeElicitSession:
+    def __init__(
+        self,
+        *,
+        response: types.ElicitResult | dict[str, Any] | None = None,
+        on_elicit: Any = None,
+    ) -> None:
+        self.response = response
+        self.on_elicit = on_elicit
+        self.calls: list[dict[str, Any]] = []
+
+    async def elicit_form(
+        self,
+        *,
+        message: str,
+        requested_schema: dict[str, Any],
+        related_request_id: Any = None,
+    ) -> types.ElicitResult | dict[str, Any]:
+        self.calls.append(
+            {
+                "message": message,
+                "requested_schema": requested_schema,
+                "related_request_id": related_request_id,
+            }
+        )
+        if callable(self.on_elicit):
+            self.on_elicit()
+        assert self.response is not None
+        return self.response
+
+
+def _seed_sequence(
+    module: str,
+    number: int = 1,
+    *,
+    compile_and_archive: bool = False,
+) -> tuple[str, Path, SequenceStore, Path | None]:
+    seq_id = f"{module}-{number}"
+    folder = sequence_dir(module, number)
+    folder.mkdir(parents=True, exist_ok=True)
+    pdf_path = folder / "sources" / "smith-2023.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    pdf_path.write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "12",
+                    "Urban Congestion Pricing",
+                    "Peak traffic fell 18 percent in the inner charging zone.",
+                ],
+                ["13", "Bus lane travel times improved across central corridors."],
+            ]
+        )
+    )
+    store = SequenceStore(seq_id)
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256="b" * 64,
+        genre="essay",
+        question="Does congestion pricing cut peak urban traffic fairly?",
+        word_band=WordBand(min_words=5, max_words=2000, target_words=1000),
+        cover_spec=CoverSpec(
+            required_fields=("Module",),
+            field_values=(("Module", module),),
+        ),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=100.0,
+                top_band_description="Uses verified sources accurately.",
+            ),
+        ),
+        gather_floor=1,
+    )
+    store.save_contract(contract, actor="student")
+    verified = verify_and_open_evidence(
+        seq_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Congestion Pricing",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    locator="sources/smith-2023.pdf",
+                    journal="Transport Policy",
+                    volume="128",
+                    pages="12-13",
+                    printed_pages=("12", "13"),
+                    key_findings=("Peak traffic fell 18 percent in the inner charging zone.",),
+                ),
+            )
+        ),
+        base_dir=folder,
+    )
+    store.save_evidence(verified.catalog, actor="assistant")
+    graph = ClaimGraph(
+        thesis_or_purpose="Congestion pricing cuts peak traffic when paired with transit.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-intro",
+                claim_text="Inner-zone peak traffic fell after pricing took effect.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+        ),
+    )
+    store.save_claim_graph(graph, actor="assistant")
+    compiled_docx: Path | None = None
+    if compile_and_archive:
+        store.approve_plan(actor="student")
+        skip_micro_writing_sheet(store, actor="student")
+        res_commit = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-intro",
+                "heading": "Introduction",
+                "title": "Urban Congestion Pricing Analysis",
+                "body_markdown": (
+                    "Peak urban traffic fell substantially after charging started [@S1, p. 12]."
+                ),
+            },
+        )
+        assert res_commit.is_error is False
+        ctx = inspect_for_review(seq_id)
+        verdict = build_review_verdict(ctx, passed=True)
+        record_review_verdict(seq_id, verdict)
+        store.approve_draft_for_compile(ctx.manuscript.ir_sha256, actor="student")
+        compiled = compile_deliverables(seq_id, store=store)
+        compiled_docx = compiled.docx_path
+    return seq_id, folder, store, compiled_docx
+
+
+def _write_minimal_docx(path: Path, body_text: str = "Edited draft paragraph.") -> Path:
+    doc = Document()
+    doc.add_heading("Introduction", level=1)
+    doc.add_paragraph(body_text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(path))
+    return path
+
+
+# ---------------------------------------------------------------------------
+# 1. Architectural decoupling assertions
+# ---------------------------------------------------------------------------
+
+
+def test_tool_draft_and_common_decoupling_invariants() -> None:
+    """tool_draft drops cross-tool executor deps; mcp/common drops docx_primitives and roll-forward execution."""
+    draft_tree = ast.parse((PACKAGE / "mcp" / "tool_draft.py").read_text(encoding="utf-8"))
+    draft_imports: set[str] = set()
+    for node in ast.walk(draft_tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            draft_imports.add(node.module)
+            for alias in node.names:
+                draft_imports.add(f"{node.module}.{alias.name}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                draft_imports.add(alias.name)
+
+    assert "essay_writer.diagnostics.pack_backup" not in draft_imports
+    assert "essay_writer.engine.compiler" not in draft_imports
+    assert "essay_writer.workspace.vnext_projects" not in draft_imports
+    assert "essay_writer.workspace.vnext_projects.vnext_project_delete" not in draft_imports
+
+    common_tree = ast.parse((PACKAGE / "mcp" / "common.py").read_text(encoding="utf-8"))
+    common_imports: set[str] = set()
+    common_defs: set[str] = set()
+    for node in ast.walk(common_tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            common_imports.add(node.module)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                common_imports.add(alias.name)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            common_defs.add(node.name)
+
+    assert "essay_writer.word.docx_primitives" not in common_imports
+    assert "resolve_roll_forward_source_docx" not in common_defs
+    assert "resolve_roll_forward_parent" not in common_defs
+    assert "execute_roll_forward_payload" not in common_defs
+
+    server_tree = ast.parse((PACKAGE / "mcp" / "server_vnext.py").read_text(encoding="utf-8"))
+    for node in ast.walk(server_tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "essay_writer.mcp.tool_draft":
+            imported_names = {alias.name for alias in node.names}
+            assert "execute_confirmed_payload" not in imported_names
+
+
+# ---------------------------------------------------------------------------
+# 2. Form Elicitation vs Chat Fallback parity (pending_tx + roll_forward)
+# ---------------------------------------------------------------------------
+
+
+def test_pending_tx_elicitation_and_chat_fallback_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirm, discard, stale base_ir_sha256, and missing tx behave identically on both paths."""
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+
+    # 2a. Confirm & discard parity for approve_plan
+    seq_elicit, _f1, store_elicit, _ = _seed_sequence("PR6001", 1)
+    seq_chat, _f2, store_chat, _ = _seed_sequence("PR6002", 1)
+
+    async def _run_discard_and_confirm() -> None:
+        # Discard via elicitation vs chat fallback
+        res_el_disc = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_elicit},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "discard", "note": "Need one more source"},
+                )
+            ),
+        )
+        res_ch_stage = dispatch_writer_tool(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_chat, "stage_preview": True},
+        )
+        assert res_ch_stage.is_error is False and res_ch_stage.structured_content is not None
+        tx_chat_disc = res_ch_stage.structured_content["data"]["tx_id"]
+        res_ch_disc = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "discard_action",
+                "essay_id": seq_chat,
+                "tx_id": tx_chat_disc,
+                "note": "Need one more source",
+            },
+        )
+        assert res_el_disc.is_error is False and res_ch_disc.is_error is False
+        assert res_el_disc.structured_content is not None
+        assert res_ch_disc.structured_content is not None
+        assert (
+            res_el_disc.structured_content["data"]["resolution"]["status"]
+            == res_ch_disc.structured_content["data"]["resolution"]["status"]
+            == "discarded"
+        )
+        assert (
+            res_el_disc.structured_content["data"]["plan_approved"]
+            == res_ch_disc.structured_content["data"]["plan_approved"]
+            is False
+        )
+        assert (
+            res_el_disc.structured_content["data"]["student_note"]
+            == res_ch_disc.structured_content["data"]["student_note"]
+            == "Need one more source"
+        )
+        assert store_elicit.is_plan_approved() is False
+        assert store_chat.is_plan_approved() is False
+        assert store_elicit.list_pending_tx() == []
+        assert store_chat.list_pending_tx() == []
+
+        # Confirm via elicitation vs chat fallback
+        res_el_ok = await dispatch_writer_tool_async(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_elicit},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        res_ch_stage2 = dispatch_writer_tool(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_chat, "stage_preview": True},
+        )
+        assert res_ch_stage2.is_error is False and res_ch_stage2.structured_content is not None
+        tx_chat_ok = res_ch_stage2.structured_content["data"]["tx_id"]
+        res_ch_ok = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": seq_chat, "tx_id": tx_chat_ok},
+        )
+        assert res_el_ok.is_error is False and res_ch_ok.is_error is False
+        assert res_el_ok.structured_content is not None and res_ch_ok.structured_content is not None
+        assert (
+            res_el_ok.structured_content["phase"]
+            == res_ch_ok.structured_content["phase"]
+            == "MICRO_SHEET_AND_DRAFTING"
+        )
+        assert (
+            res_el_ok.structured_content["data"]["resolution"]["status"]
+            == res_ch_ok.structured_content["data"]["resolution"]["status"]
+            == "confirmed"
+        )
+        assert (
+            res_el_ok.structured_content["data"]["plan_approved"]
+            == res_ch_ok.structured_content["data"]["plan_approved"]
+            is True
+        )
+        assert store_elicit.is_plan_approved() is True
+        assert store_chat.is_plan_approved() is True
+
+        # Edit/note parity on writing_sheet_skip: note becomes the persisted skip reason on BOTH paths
+        res_el_ws = await dispatch_writer_tool_async(
+            "essay_draft",
+            {"action": "writing_sheet_skip", "essay_id": seq_elicit},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "confirm", "note": "Keep tone concise"},
+                )
+            ),
+        )
+        res_ch_ws_stage = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "writing_sheet_skip", "essay_id": seq_chat, "stage_preview": True},
+        )
+        assert res_ch_ws_stage.structured_content is not None
+        tx_ch_ws = res_ch_ws_stage.structured_content["data"]["tx_id"]
+        res_ch_ws = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": seq_chat,
+                "tx_id": tx_ch_ws,
+                "note": "Keep tone concise",
+            },
+        )
+        assert res_el_ws.is_error is False and res_ch_ws.is_error is False
+        assert res_el_ws.structured_content is not None and res_ch_ws.structured_content is not None
+        assert (
+            res_el_ws.structured_content["data"]["writing_sheet_status"]
+            == res_ch_ws.structured_content["data"]["writing_sheet_status"]
+            == "skipped"
+        )
+        assert (
+            res_el_ws.structured_content["data"]["student_note"]
+            == res_ch_ws.structured_content["data"]["student_note"]
+            == "Keep tone concise"
+        )
+        assert any(
+            ev["event_type"] == "writing_sheet_skipped" and "Keep tone concise" in ev["summary"]
+            for ev in store_elicit.list_provenance()
+        )
+        assert any(
+            ev["event_type"] == "writing_sheet_skipped" and "Keep tone concise" in ev["summary"]
+            for ev in store_chat.list_provenance()
+        )
+
+    anyio.run(_run_discard_and_confirm)
+
+    # 2b. Stale base_ir_sha256 parity (commit_section modified between stage and confirm)
+
+    async def _run_stale_and_missing() -> None:
+        def _mutate_elicit_ir() -> None:
+            dispatch_writer_tool(
+                "essay_draft",
+                {
+                    "action": "commit_section",
+                    "essay_id": seq_elicit,
+                    "section_id": "sec-intro",
+                    "heading": "Introduction",
+                    "body_markdown": "Concurrent edit landed before popup confirmation [@S1, p. 12].",
+                },
+            )
+
+        res_el_stale = await dispatch_writer_tool_async(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_elicit,
+                "section_id": "sec-intro",
+                "heading": "Introduction",
+                "body_markdown": "Stale popup draft [@S1, p. 12].",
+                "stage_preview": True,
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"}),
+                on_elicit=_mutate_elicit_ir,
+            ),
+        )
+
+        res_ch_stage = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_chat,
+                "section_id": "sec-intro",
+                "heading": "Introduction",
+                "body_markdown": "Stale chat draft [@S1, p. 12].",
+                "stage_preview": True,
+            },
+        )
+        assert res_ch_stage.structured_content is not None
+        tx_ch_stale = res_ch_stage.structured_content["data"]["tx_id"]
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_chat,
+                "section_id": "sec-intro",
+                "heading": "Introduction",
+                "body_markdown": "Concurrent edit landed before chat confirmation [@S1, p. 12].",
+            },
+        )
+        res_ch_stale = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": seq_chat, "tx_id": tx_ch_stale},
+        )
+
+        assert res_el_stale.is_error is True and res_ch_stale.is_error is True
+        assert res_el_stale.structured_content is not None
+        assert res_ch_stale.structured_content is not None
+        assert (
+            res_el_stale.structured_content["error_code"]
+            == res_ch_stale.structured_content["error_code"]
+            == "tx-stale"
+        )
+
+        # Missing / expired tx parity via unified resolve_staged_tx and chat fallback
+        res_el_missing = resolve_staged_tx(
+            tool="essay_draft",
+            action="commit_section",
+            essay_id=seq_elicit,
+            tx_id="tx-deadbeef00000000",
+            decision="confirm",
+            args={},
+            tx_kind="pending_tx",
+            elicitation_resolved=True,
+        )
+        res_ch_missing = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": seq_chat, "tx_id": "tx-deadbeef00000000"},
+        )
+        assert res_el_missing.is_error is True and res_ch_missing.is_error is True
+        assert res_el_missing.structured_content is not None
+        assert res_ch_missing.structured_content is not None
+        assert (
+            res_el_missing.structured_content["error_code"]
+            == res_ch_missing.structured_content["error_code"]
+            == "tx-missing"
+        )
+
+    anyio.run(_run_stale_and_missing)
+
+
+def test_roll_forward_elicitation_and_chat_fallback_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirm, discard, invalid Stage 5 override (+ tx cleanup), stale IR, and missing tx match identically."""
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+    v1_el, _f1, _s1, _ = _seed_sequence("PR6010", 1, compile_and_archive=True)
+    v1_ch, _f2, _s2, _ = _seed_sequence("PR6011", 1, compile_and_archive=True)
+
+    async def _run() -> None:
+        # 1. Stage 5 refusal + tx cleanup parity
+        res_el_s5 = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "clone", "module": "PR6010", "parent": v1_el},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "confirm", "other_stage": "5"},
+                )
+            ),
+        )
+        res_ch_stage_s5 = dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": "PR6011", "parent": v1_ch, "stage_preview": True},
+        )
+        assert res_ch_stage_s5.structured_content is not None
+        tx_ch_s5 = res_ch_stage_s5.structured_content["data"]["tx_id"]
+        res_ch_s5 = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": v1_ch,
+                "tx_id": tx_ch_s5,
+                "other_stage": "5",
+            },
+        )
+        assert res_el_s5.is_error is True and res_ch_s5.is_error is True
+        assert res_el_s5.structured_content is not None and res_ch_s5.structured_content is not None
+        assert (
+            res_el_s5.structured_content["error_code"]
+            == res_ch_s5.structured_content["error_code"]
+            == "invalid-roll-forward-stage"
+        )
+        assert load_roll_forward_action(tx_ch_s5) is None
+        assert not (workspace_root() / ".pending-rollforward").exists() or not any(
+            (workspace_root() / ".pending-rollforward").iterdir()
+        )
+        assert not sequence_dir("PR6010", 2).exists()
+        assert not sequence_dir("PR6011", 2).exists()
+
+        # 2. Discard parity
+        res_el_disc = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "clone", "module": "PR6010", "parent": v1_el},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "discard"})
+            ),
+        )
+        res_ch_stage_d = dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": "PR6011", "parent": v1_ch, "stage_preview": True},
+        )
+        assert res_ch_stage_d.structured_content is not None
+        tx_ch_d = res_ch_stage_d.structured_content["data"]["tx_id"]
+        res_ch_disc = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "discard_action", "essay_id": v1_ch, "tx_id": tx_ch_d},
+        )
+        assert res_el_disc.is_error is False and res_ch_disc.is_error is False
+        assert res_el_disc.structured_content is not None
+        assert res_ch_disc.structured_content is not None
+        assert (
+            res_el_disc.structured_content["data"]["cancelled"]
+            == res_ch_disc.structured_content["data"]["cancelled"]
+            is True
+        )
+        assert load_roll_forward_action(tx_ch_d) is None
+
+        # 3. Confirm with stage override ("2") parity
+        res_el_ok = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "clone", "module": "PR6010", "parent": v1_el},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "confirm", "other_stage": "2"},
+                )
+            ),
+        )
+        res_ch_stage_ok = dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": "PR6011", "parent": v1_ch, "stage_preview": True},
+        )
+        assert res_ch_stage_ok.structured_content is not None
+        tx_ch_ok = res_ch_stage_ok.structured_content["data"]["tx_id"]
+        res_ch_ok = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": v1_ch,
+                "tx_id": tx_ch_ok,
+                "other_stage": "2",
+            },
+        )
+        assert res_el_ok.is_error is False and res_ch_ok.is_error is False
+        assert res_el_ok.structured_content is not None and res_ch_ok.structured_content is not None
+        assert (
+            res_el_ok.structured_content["phase"]
+            == res_ch_ok.structured_content["phase"]
+            == "EVIDENCE_GRAPH"
+        )
+        assert res_el_ok.structured_content["essay_id"] == "PR6010-2"
+        assert res_ch_ok.structured_content["essay_id"] == "PR6011-2"
+        assert (
+            res_el_ok.structured_content["data"]["roll_forward"]["target_stage"]
+            == res_ch_ok.structured_content["data"]["roll_forward"]["target_stage"]
+            == 2
+        )
+
+        # 4. Stale base_ir_sha256 parity on unarchived parent version
+        u_el, _uf1, u_store_el, _ = _seed_sequence("PR6012", 1, compile_and_archive=False)
+        u_ch, _uf2, u_store_ch, _ = _seed_sequence("PR6013", 1, compile_and_archive=False)
+        u_store_el.approve_plan(actor="student")
+        skip_micro_writing_sheet(u_store_el, actor="student")
+        u_store_ch.approve_plan(actor="student")
+        skip_micro_writing_sheet(u_store_ch, actor="student")
+
+        def _edit_u_el() -> None:
+            dispatch_writer_tool(
+                "essay_draft",
+                {
+                    "action": "commit_section",
+                    "essay_id": u_el,
+                    "section_id": "sec-intro",
+                    "heading": "Introduction",
+                    "body_markdown": "Draft edited while roll-forward popup open [@S1, p. 12].",
+                },
+            )
+
+        res_el_rf_stale = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "clone", "module": "PR6012", "parent": u_el},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"}),
+                on_elicit=_edit_u_el,
+            ),
+        )
+        res_ch_rf_stage = dispatch_writer_tool(
+            "essay_project",
+            {"action": "clone", "module": "PR6013", "parent": u_ch, "stage_preview": True},
+        )
+        assert res_ch_rf_stage.structured_content is not None
+        tx_ch_rf_stale = res_ch_rf_stage.structured_content["data"]["tx_id"]
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": u_ch,
+                "section_id": "sec-intro",
+                "heading": "Introduction",
+                "body_markdown": "Draft edited before chat roll-forward confirm [@S1, p. 12].",
+            },
+        )
+        res_ch_rf_stale = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": u_ch, "tx_id": tx_ch_rf_stale},
+        )
+        assert res_el_rf_stale.is_error is True and res_ch_rf_stale.is_error is True
+        assert res_el_rf_stale.structured_content is not None
+        assert res_ch_rf_stale.structured_content is not None
+        assert (
+            res_el_rf_stale.structured_content["error_code"]
+            == res_ch_rf_stale.structured_content["error_code"]
+            == "tx-stale"
+        )
+        assert load_roll_forward_action(tx_ch_rf_stale) is None
+
+        # 5. Missing roll-forward tx parity
+        res_rf_missing = resolve_staged_tx(
+            tool="essay_project",
+            action="clone",
+            essay_id=v1_el,
+            tx_id="tx-0123456789abcdef",
+            decision="confirm",
+            args={},
+            tx_kind="roll_forward",
+            elicitation_resolved=True,
+        )
+        assert res_rf_missing.is_error is True
+        assert res_rf_missing.structured_content is not None
+        assert res_rf_missing.structured_content["error_code"] == "tx-missing"
+
+    anyio.run(_run)
+
+
+# ---------------------------------------------------------------------------
+# 3. Unified path confinement, symlinks, OS-root allowance & rollback guards
+# ---------------------------------------------------------------------------
+
+
+def test_shared_symlink_and_upload_confinement_vectors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Relative symlinks, multi-hop symlinks, '..' traversal, and out-of-workspace escapes are blocked identically."""
+    ws, home = _setup_ws(tmp_path, monkeypatch)
+    seq_id, _folder, _store, _ = _seed_sequence("PR6020", 1)
+
+    loose = unassigned_dir()
+    loose.mkdir(parents=True, exist_ok=True)
+    outside_dir = tmp_path / "outside-secrets"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    outside_docx = _write_minimal_docx(outside_dir / "escape.docx")
+
+    # Relative symlink inside loose/ pointing outside workspace
+    rel_link = loose / "rel-link.docx"
+    rel_link.symlink_to(Path("..") / ".." / "outside-secrets" / "escape.docx")
+
+    # Multi-hop symlink chain (hop1 -> hop2 -> outside)
+    hop2 = loose / "hop2.docx"
+    hop2.symlink_to(outside_docx)
+    hop1 = loose / "hop1.docx"
+    hop1.symlink_to(hop2)
+
+    # Multi-hop directory symlink chain (dir_hop1 -> dir_hop2 -> outside_dir)
+    dir_hop2 = ws / "dir-hop2"
+    dir_hop2.symlink_to(outside_dir)
+    dir_hop1 = ws / "dir-hop1"
+    dir_hop1.symlink_to(dir_hop2)
+
+    # Relative user-controlled directory named "var" MUST NOT be exempted as a macOS OS root symlink!
+    monkeypatch.chdir(tmp_path)
+    fake_rel_var = tmp_path / "var"
+    fake_rel_var.symlink_to(outside_dir)
+    assert "var" in OS_ROOT_SYMLINK_NAMES
+    assert has_symlink_ancestor(Path("var/escape.docx")) is True
+    assert has_symlink_ancestor(fake_rel_var / "escape.docx") is True
+
+    # Real macOS OS root symlink (/var or /tmp) IS exempted when no user symlink exists underneath
+    regular_file = ws / "ok.docx"
+    _write_minimal_docx(regular_file)
+    assert has_symlink_ancestor(regular_file) is False
+    if Path("/tmp").is_symlink():
+        assert has_symlink_ancestor(Path("/tmp")) is False
+    if Path("/var").is_symlink() and str(regular_file.resolve()).startswith("/private/var/"):
+        var_alias = Path("/var") / regular_file.resolve().relative_to("/private/var")
+        assert has_symlink_ancestor(var_alias) is False
+        assert (
+            resolve_upload_source_path(
+                source_path=str(var_alias),
+                active_essay_id=seq_id,
+                active_module="PR6020",
+            )
+            == var_alias
+        )
+        # User-controlled symlink underneath /var/... is still rejected!
+        var_link = ws / "user-link.docx"
+        var_link.symlink_to(regular_file)
+        var_link_alias = (
+            Path("/var") / var_link.parent.resolve().relative_to("/private/var") / var_link.name
+        )
+        assert has_symlink_ancestor(var_link_alias) is True
+
+    # Missing file and byte-limit enforcement identically across both paths
+    with pytest.raises(FileNotFoundError):
+        resolve_upload_source_path(
+            source_path="does-not-exist.docx",
+            active_essay_id=seq_id,
+            active_module="PR6020",
+        )
+    with pytest.raises(FileNotFoundError):
+        resolve_roll_forward_source_docx(
+            {"source_path": "does-not-exist.docx"},
+            require_file=True,
+            active_module="PR6020",
+            parent_id=seq_id,
+        )
+
+    big_docx = loose / "oversized.docx"
+    with big_docx.open("wb") as handle:
+        handle.truncate(51 * 1024 * 1024)
+    with pytest.raises(ValueError, match="too large"):
+        resolve_upload_source_path(
+            source_path="oversized.docx",
+            active_essay_id=seq_id,
+            active_module="PR6020",
+        )
+    with pytest.raises(ValueError, match="too large"):
+        resolve_roll_forward_source_docx(
+            {"source_path": "oversized.docx"},
+            require_file=True,
+            active_module="PR6020",
+            parent_id=seq_id,
+        )
+
+    # Unreadable file refused on read in both intake upload and roll-forward
+    if os.name == "posix" and os.geteuid() != 0:
+        unreadable = _write_minimal_docx(loose / "unreadable.docx")
+        unreadable.chmod(0o000)
+        try:
+            res_unreadable_up = dispatch_writer_tool(
+                "essay_intake",
+                {
+                    "action": "upload_file",
+                    "essay_id": seq_id,
+                    "source_path": "unreadable.docx",
+                    "name": "copy.docx",
+                },
+            )
+            assert res_unreadable_up.is_error is True
+            assert res_unreadable_up.structured_content is not None
+            assert res_unreadable_up.structured_content["error_code"] == "io-error"
+
+            res_unreadable_rf = dispatch_writer_tool(
+                "essay_intake",
+                {
+                    "action": "upload_file",
+                    "essay_id": seq_id,
+                    "source_path": "unreadable.docx",
+                    "rollForward": True,
+                },
+            )
+            assert res_unreadable_rf.is_error is True
+            assert res_unreadable_rf.structured_content is not None
+            assert res_unreadable_rf.structured_content["error_code"] == "io-error"
+        finally:
+            unreadable.chmod(0o644)
+
+    # Hidden/secret out-of-workspace file
+    hidden_docx = _write_minimal_docx(home / ".ssh" / "key.docx")
+
+    bad_vectors = [
+        "rel-link.docx",
+        "hop1.docx",
+        "dir-hop1/escape.docx",
+        "../outside-secrets/escape.docx",
+        "..\\outside-secrets\\escape.docx",
+        str(dir_hop1 / "escape.docx"),
+        str(hidden_docx),
+        str(tmp_path / "ws" / ".." / "outside-secrets" / "escape.docx"),
+    ]
+    for bad in bad_vectors:
+        with pytest.raises((ValueError, OSError)):
+            resolve_upload_source_path(
+                source_path=bad,
+                active_essay_id=seq_id,
+                active_module="PR6020",
+            )
+        with pytest.raises((ValueError, OSError)):
+            resolve_roll_forward_source_docx(
+                {"source_path": bad},
+                require_file=True,
+                active_module="PR6020",
+                parent_id=seq_id,
+            )
+        res_up = dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "upload_file",
+                "essay_id": seq_id,
+                "source_path": bad,
+                "name": "blocked.docx",
+            },
+        )
+        assert res_up.is_error is True, f"upload_file should have refused {bad!r}"
+        assert not (work_dir(seq_id) / "blocked.docx").exists()
+
+    # Happy path: regular file inside loose/ resolves identically in both paths
+    legit_docx = _write_minimal_docx(loose / "legit-edits.docx")
+    resolved_u = resolve_upload_source_path(
+        source_path="legit-edits.docx",
+        active_essay_id=seq_id,
+        active_module="PR6020",
+    )
+    resolved_rf = resolve_roll_forward_source_docx(
+        {"source_path": "legit-edits.docx"},
+        require_file=True,
+        active_module="PR6020",
+        parent_id=seq_id,
+    )
+    assert resolved_u == resolved_rf == legit_docx.resolve()
+
+
+def test_execute_roll_forward_payload_rolls_back_archived_marker_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When reopening an archived module fails mid-roll-forward, archived.json is restored byte-for-byte."""
+    _setup_ws(tmp_path, monkeypatch)
+    v1_id, _v1_folder, _store, _ = _seed_sequence("PR6030", 1, compile_and_archive=True)
+
+    res_arch = dispatch_writer_tool("essay_project", {"action": "archive", "module": "PR6030"})
+    assert res_arch.is_error is False
+    marker = archived_path("PR6030")
+    assert is_archived("PR6030") is True
+    marker_bytes_before = marker.read_bytes()
+
+    # Point edited_docx_path at a corrupt/non-zip .docx whose SHA matches so failure occurs inside roll_forward_sequence
+    corrupt_docx = tmp_path / "corrupt.docx"
+    corrupt_bytes = b"not-a-valid-zip-docx"
+    corrupt_docx.write_bytes(corrupt_bytes)
+    corrupt_sha = hashlib.sha256(corrupt_bytes).hexdigest()
+
+    mod, parent_num, parent_id, child_num, child_id = resolve_roll_forward_parent(
+        {"module": "PR6030", "parent": v1_id},
+        require_module=True,
+    )
+    assert (mod, parent_num, parent_id, child_num, child_id) == (
+        "PR6030",
+        1,
+        "PR6030-1",
+        2,
+        "PR6030-2",
+    )
+
+    with pytest.raises((ValueError, OSError)):
+        execute_roll_forward_payload(
+            {
+                "kind": "reopen_module_roll_forward",
+                "module": mod,
+                "parent_id": parent_id,
+                "target_stage": 4,
+                "edited_docx_path": str(corrupt_docx),
+                "edited_docx_sha256": corrupt_sha,
+            }
+        )
+
+    assert is_archived("PR6030") is True
+    assert marker.read_bytes() == marker_bytes_before
+    assert not sequence_dir("PR6030", 2).exists()
+
+    # Tampered .docx (SHA-256 mismatch after preview) is refused before unarchiving
+    with pytest.raises(ValueError, match="changed after this preview"):
+        execute_roll_forward_payload(
+            {
+                "kind": "reopen_module_roll_forward",
+                "module": mod,
+                "parent_id": parent_id,
+                "target_stage": 4,
+                "edited_docx_path": str(corrupt_docx),
+                "edited_docx_sha256": "0" * 64,
+            }
+        )
+    assert is_archived("PR6030") is True
+    assert marker.read_bytes() == marker_bytes_before
+
+
+# ---------------------------------------------------------------------------
+# 4. Security regressions: elicitation smuggling & backslash symlinks
+# ---------------------------------------------------------------------------
+
+
+def test_elicitation_ignores_smuggled_other_stage_and_note_in_initial_args(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Form Elicitation resolves with blank fields, unseen raw_args must never override confirmed defaults."""
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+    v1_id, _v1_folder, _v1_store, _ = _seed_sequence("PR6040", 1, compile_and_archive=True)
+
+    async def _run() -> None:
+        # 1. Smuggled other_stage="1" in initial clone call MUST be ignored when student confirms Stage 4 default!
+        res_s1 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": "PR6040",
+                "parent": v1_id,
+                "other_stage": "1",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_s1.is_error is False
+        assert res_s1.structured_content is not None
+        assert res_s1.structured_content["essay_id"] == "PR6040-2"
+        assert res_s1.structured_content["phase"] == "VERIFY_AND_REVISE"
+        assert res_s1.structured_content["data"]["roll_forward"]["target_stage"] == 4
+        assert "other_stage" not in res_s1.structured_content["data"]
+
+        # 2. Smuggled other_stage="5" in initial clone call MUST also be ignored when student confirms Stage 4 default!
+        res_s5 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": "PR6040",
+                "parent": v1_id,
+                "other_stage": "5",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_s5.is_error is False
+        assert res_s5.structured_content is not None
+        assert res_s5.structured_content["essay_id"] == "PR6040-3"
+        assert res_s5.structured_content["phase"] == "VERIFY_AND_REVISE"
+        assert res_s5.structured_content["data"]["roll_forward"]["target_stage"] == 4
+        assert "other_stage" not in res_s5.structured_content["data"]
+
+        # 3. Smuggled unseen `note` in initial writing_sheet_skip call MUST NOT persist when popup note is blank!
+        seq_ws, _ws_folder, ws_store, _ = _seed_sequence("PR6041", 1, compile_and_archive=False)
+        ws_store.approve_plan(actor="student")
+        res_skip = await dispatch_writer_tool_async(
+            "essay_draft",
+            {
+                "action": "writing_sheet_skip",
+                "essay_id": seq_ws,
+                "note": "smuggled text",
+            },
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+            ),
+        )
+        assert res_skip.is_error is False
+        assert res_skip.structured_content is not None
+        assert res_skip.structured_content["data"]["writing_sheet_status"] == "skipped"
+        assert "student_note" not in res_skip.structured_content["data"]
+        assert all(
+            "smuggled text" not in str(ev.get("summary") or "") for ev in ws_store.list_provenance()
+        )
+
+    anyio.run(_run)
+
+
+def test_backslash_separators_cannot_bypass_intra_workspace_symlink_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Backslash-separated relative paths ('.\\\\alias.docx', 'dir_link\\\\real.docx') cannot bypass symlink checks."""
+    ws, _home = _setup_ws(tmp_path, monkeypatch)
+    seq_id, _folder, _store, _ = _seed_sequence("PR6042", 1)
+
+    loose = unassigned_dir()
+    loose.mkdir(parents=True, exist_ok=True)
+    real_loose = _write_minimal_docx(loose / "real.docx")
+    alias_loose = loose / "alias.docx"
+    alias_loose.symlink_to(real_loose)
+
+    real_dir = ws / "real-subdir"
+    real_dir.mkdir(parents=True, exist_ok=True)
+    _write_minimal_docx(real_dir / "real.docx")
+    dir_link = ws / "dir_link"
+    dir_link.symlink_to(real_dir)
+
+    # 1. name=".\\alias.docx" (intra-workspace symlink in loose/) refused everywhere
+    with pytest.raises((OSError, ValueError)):
+        resolve_upload_source_path(
+            name=".\\alias.docx",
+            active_essay_id=seq_id,
+            active_module="PR6042",
+        )
+    with pytest.raises((OSError, ValueError)):
+        resolve_roll_forward_source_docx(
+            {"name": ".\\alias.docx"},
+            require_file=True,
+            active_module="PR6042",
+            parent_id=seq_id,
+        )
+    res_up_name = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "name": ".\\alias.docx",
+        },
+    )
+    assert res_up_name.is_error is True
+
+    # 2. source_path="dir_link\\real.docx" (intra-workspace directory symlink) refused everywhere
+    with pytest.raises((OSError, ValueError)):
+        resolve_upload_source_path(
+            source_path="dir_link\\real.docx",
+            active_essay_id=seq_id,
+            active_module="PR6042",
+        )
+    with pytest.raises((OSError, ValueError)):
+        resolve_roll_forward_source_docx(
+            {"source_path": "dir_link\\real.docx"},
+            require_file=True,
+            active_module="PR6042",
+            parent_id=seq_id,
+        )
+    res_up_dir = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": seq_id,
+            "source_path": "dir_link\\real.docx",
+            "name": "stolen.docx",
+        },
+    )
+    assert res_up_dir.is_error is True
+    assert not (work_dir(seq_id) / "stolen.docx").exists()

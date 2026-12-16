@@ -53,6 +53,7 @@ from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     essay_dir,
     essay_id_error,
+    has_symlink_ancestor,
     module_code,
     relative,
     sequence_number,
@@ -737,17 +738,11 @@ def compile_deliverables(
                 "invalid-output-dir",
                 "Compiled deliverables cannot use parent-directory traversal.",
             )
-        cur = dest_dir
-        while True:
-            is_os_root_link = cur.parent == cur.parent.parent and cur.name in {"var", "tmp", "etc"}
-            if cur.is_symlink() and not is_os_root_link:
-                raise CompileError(
-                    "invalid-output-dir",
-                    "Compiled deliverables cannot be written through a symbolic link.",
-                )
-            if cur.parent == cur:
-                break
-            cur = cur.parent
+        if has_symlink_ancestor(dest_dir):
+            raise CompileError(
+                "invalid-output-dir",
+                "Compiled deliverables cannot be written through a symbolic link.",
+            )
         try:
             dest_resolved = dest_dir.resolve()
             work_resolved = expected_work_dir.resolve()
@@ -827,7 +822,7 @@ def compile_deliverables(
         versions_dir = essay_dir(prefix) / "versions"
         if (
             versions_dir.is_dir()
-            and not _has_symlink_ancestor(versions_dir)
+            and not has_symlink_ancestor(versions_dir)
             and not versions_dir.is_symlink()
         ):
             try:
@@ -955,9 +950,6 @@ def compile_deliverables(
     )
 
 
-_OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
-
-
 @dataclass(frozen=True)
 class _VersionSnapshot:
     version: int
@@ -968,18 +960,6 @@ class _VersionSnapshot:
     @property
     def has_content(self) -> bool:
         return bool(self.docx_sections or self.manuscript_sections)
-
-
-def _has_symlink_ancestor(path: Path) -> bool:
-    cur = Path(path)
-    while True:
-        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _OS_ROOT_SYMLINK_NAMES
-        if cur.is_symlink() and not is_os_root_link:
-            return True
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-    return False
 
 
 def _sections_from_manuscript(manuscript: ManuscriptIR) -> tuple[TrackChangesSection, ...]:
@@ -1164,7 +1144,7 @@ def generate_version_track_changes(
 
     module_dir = essays_root / mod
     versions_dir = module_dir / "versions"
-    if _has_symlink_ancestor(module_dir) or _has_symlink_ancestor(versions_dir):
+    if has_symlink_ancestor(module_dir) or has_symlink_ancestor(versions_dir):
         raise CompileError(
             "symlink-refused",
             "Version comparisons cannot use symbolic link folders.",
@@ -1229,7 +1209,7 @@ def generate_version_track_changes(
                 "Comparison files cannot use parent-directory traversal.",
                 details={"module": mod, "available_versions": available},
             )
-        if _has_symlink_ancestor(dest_dir):
+        if has_symlink_ancestor(dest_dir):
             raise CompileError(
                 "invalid-output-dir",
                 "Comparison files cannot be written through a symbolic link.",
@@ -1253,7 +1233,7 @@ def generate_version_track_changes(
                 "Comparison files can only be written inside the module folder (never inside archived versions).",
                 details={"module": mod, "available_versions": available},
             )
-    elif _has_symlink_ancestor(dest_dir):
+    elif has_symlink_ancestor(dest_dir):
         raise CompileError(
             "symlink-refused",
             "Comparison files cannot be written through a symbolic link.",

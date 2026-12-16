@@ -41,12 +41,9 @@ from essay_writer.mcp.common import (
     optional_db_path,
     optional_str,
     parse_rubric_row,
-    refuse_absolute_symlink_chain,
-    refuse_symlink_chain,
     require_str,
     run_two_step_action,
     store_for,
-    validate_upload_source_path,
     version_archived_refusal,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -55,7 +52,13 @@ from essay_writer.store.sequence_db import SEQUENCE_DB_NAME
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import confine, unassigned_dir, work_dir, workspace_root
+from essay_writer.workspace.paths import (
+    confine,
+    refuse_absolute_symlink_chain,
+    refuse_symlink_chain,
+    resolve_upload_source_path,
+    work_dir,
+)
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.vnext_projects import (
     vnext_upload_unassigned as upload_unassigned_file,
@@ -82,46 +85,11 @@ def _upload_file_to_vnext_folder(
 
     source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
     name = optional_str(args, "name")
-    if not source_raw and not name:
-        raise ValueError("Please provide the file name or source path to add.")
-
-    src: Path
-    if source_raw:
-        if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
-            raise ValueError("That file path is not valid.")
-        if any(part == ".." for part in source_raw.replace("\\", "/").split("/")):
-            raise ValueError("File paths cannot climb out of their folder.")
-        raw_path = Path(source_raw).expanduser()
-        if raw_path.is_absolute():
-            refuse_absolute_symlink_chain(raw_path)
-            src = raw_path
-        else:
-            loose_root = unassigned_dir()
-            ws_root = workspace_root()
-            if loose_root.is_symlink() or ws_root.is_symlink():
-                raise OSError("The uploads folder cannot be a symlink.")
-            raw_loose = loose_root / source_raw
-            if raw_loose.exists() or raw_loose.is_symlink():
-                refuse_symlink_chain(raw_loose, loose_root)
-                src = confine(loose_root, source_raw)
-            else:
-                raw_ws = ws_root / source_raw
-                if raw_ws.exists() or raw_ws.is_symlink():
-                    refuse_symlink_chain(raw_ws, ws_root)
-                src = confine(ws_root, source_raw)
-    elif name is not None:
-        if "\x00" in name or "\n" in name or "\r" in name:
-            raise ValueError("That file name is not valid.")
-        loose_root = unassigned_dir()
-        if loose_root.is_symlink():
-            raise OSError("The loose uploads folder cannot be a symlink.")
-        raw_loose = loose_root / name
-        refuse_symlink_chain(raw_loose, loose_root)
-        src = confine(loose_root, name)
-    else:
-        raise ValueError("Please provide the file name or source path to add.")
-
-    validate_upload_source_path(src, active_essay_id=seq_id)
+    src = resolve_upload_source_path(
+        source_path=source_raw,
+        name=name,
+        active_essay_id=seq_id,
+    )
 
     raw_target_arg = args.get("name")
     target_rel = (
