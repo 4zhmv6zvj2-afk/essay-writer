@@ -174,6 +174,19 @@ class TestSparseHashSafeIR:
             "arxiv_id",
             "version",
             "archive",
+            "short_title",
+            "handle",
+            "descriptors",
+            "translated_title",
+            "part_label",
+            "jurisdiction",
+            "legal_citation",
+            "court",
+            "archive_id",
+            "conference_name",
+            "conference_location",
+            "conference_date",
+            "other_contributors",
         ):
             assert sparse_key not in rec_dict
 

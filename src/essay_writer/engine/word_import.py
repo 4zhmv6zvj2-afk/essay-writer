@@ -487,7 +487,7 @@ def _normalize_author_key(text: str) -> str:
     folded = _AND_SEP_RE.sub(" and ", folded)
     folded = _OXFORD_COMMA_AND_RE.sub(" and ", folded)
     folded = re.sub(r"\s*,\s*", ", ", folded)
-    folded = " ".join(folded.split()).strip(" ,.;:")
+    folded = " ".join(folded.split()).strip(" ,.;:'\"")
     return folded.casefold()
 
 
@@ -786,6 +786,43 @@ def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> se
         if len(per_author_forms) == 1 and per_author_forms[0][0]:
             variants.add(f"{per_author_forms[0][0]} [{org_abbr}]")
 
+    if rec.handle.strip():
+        raw_h = rec.handle.strip()
+        variants.add(raw_h)
+        if not raw_h.startswith(("@", "u/", "r/")):
+            variants.add(f"@{raw_h}")
+
+    if rec.short_title.strip():
+        variants.add(rec.short_title.strip())
+    if rec.title.strip():
+        t_clean = rec.title.strip()
+        variants.add(t_clean)
+        title_tail = _CITE_ITEM_TAIL_RE.search(t_clean)
+        if title_tail is not None:
+            head_t = t_clean[: title_tail.start()].strip()
+            if head_t:
+                variants.add(head_t)
+
+    if not rec.authors and rec.other_contributors:
+        other_forms: list[tuple[str, list[str]]] = []
+        for c_name, c_role in rec.other_contributors:
+            if c_role.strip().casefold().replace(" ", "_") == "executive_producer":
+                continue
+            primary, forms = _single_author_forms(c_name)
+            if primary:
+                other_forms.append((primary, forms))
+        if len(other_forms) == 1:
+            variants.update(other_forms[0][1])
+        elif len(other_forms) == 2:
+            for f1 in other_forms[0][1]:
+                for f2 in other_forms[1][1]:
+                    variants.add(f"{f1} and {f2}")
+                    variants.add(f"{f1} & {f2}")
+        elif len(other_forms) >= 3:
+            for lead_form in other_forms[0][1]:
+                variants.add(f"{lead_form} et al.")
+                variants.add(f"{lead_form} et al")
+
     return {v for v in variants if v.strip()}
 
 
@@ -797,6 +834,7 @@ class _CitationLookup:
     marker_sources: tuple[dict[str, Any], ...]
     referencing_style: str = "harvard_ctr"
     years_by_id: Mapping[str, frozenset[str]] = ()  # type: ignore[assignment]
+    by_title_only: Mapping[str, tuple[str, ...]] = ()  # type: ignore[assignment]
 
     def resolve(self, author_text: str, year_text: str) -> str | None:
         norm_a = _normalize_author_key(author_text)
@@ -804,6 +842,15 @@ class _CitationLookup:
         if not norm_a or not norm_y:
             return None
         matches = self.by_author_year.get((norm_a, norm_y))
+        if matches is None or len(matches) != 1:
+            return None
+        return matches[0]
+
+    def resolve_title_only(self, title_text: str) -> str | None:
+        norm_t = _normalize_author_key(title_text)
+        if not norm_t or not isinstance(self.by_title_only, Mapping):
+            return None
+        matches = self.by_title_only.get(norm_t)
         if matches is None or len(matches) != 1:
             return None
         return matches[0]
@@ -822,8 +869,18 @@ def _build_citation_lookup(
     plan = plugin.plan_document(cards) if cards else None
 
     buckets: dict[tuple[str, str], list[str]] = {}
+    title_only_buckets: dict[str, list[str]] = {}
     all_authors: set[str] = set()
     years_by_id_mut: dict[str, set[str]] = {}
+
+    def _register_title_only(surface: str, sid: str) -> None:
+        norm_t = _normalize_author_key(surface)
+        if not norm_t:
+            return
+        all_authors.add(norm_t)
+        bucket = title_only_buckets.setdefault(norm_t, [])
+        if sid not in bucket:
+            bucket.append(sid)
 
     def _register(author_surface: str, year_val: str, sid: str) -> None:
         if _BARE_GEN_SUFFIX_RE.fullmatch(author_surface.strip()):
@@ -872,6 +929,11 @@ def _build_citation_lookup(
         variants = _author_variants_for_record(rec, primary_rendered)
         variants.update(rendered_authors)
         base_year = rec.year.strip() or ("n.d." if canon_style == "apa7" else "no date")
+        embedded_title_year = ""
+        if rec.title.strip():
+            title_tail = _CITE_ITEM_TAIL_RE.search(rec.title.strip())
+            if title_tail is not None:
+                embedded_title_year = title_tail.group("year").strip()
         for variant in variants:
             if base_year:
                 _register(variant, base_year, rec.source_id)
@@ -879,6 +941,16 @@ def _build_citation_lookup(
                 base_year
             ):
                 _register(variant, rendered_year, rec.source_id)
+            if embedded_title_year and _normalize_year_key(
+                embedded_title_year
+            ) != _normalize_year_key(base_year):
+                _register(variant, embedded_title_year, rec.source_id)
+
+        # Register consolidated/yearless legal titles (e.g. Personal Data (Privacy) Ordinance)
+        if (rec.source_type or "").casefold() in {"legislation", "statute", "ordinance", "act"}:
+            for legal_surface in (rec.short_title.strip(), rec.title.strip()):
+                if legal_surface:
+                    _register_title_only(legal_surface, rec.source_id)
 
     sorted_authors = tuple(sorted(all_authors, key=len, reverse=True))
     return _CitationLookup(
@@ -888,6 +960,7 @@ def _build_citation_lookup(
         marker_sources=tuple(source_rows),
         referencing_style=canon_style,
         years_by_id={sid: frozenset(yrs) for sid, yrs in years_by_id_mut.items()},
+        by_title_only={k: tuple(v) for k, v in title_only_buckets.items()},
     )
 
 
@@ -1689,11 +1762,27 @@ def _relink_parenthetical_citations(
 
             parsed = _parse_author_years_part(candidate)
             if parsed is None:
+                # Try yearless consolidated statute e.g. (Personal Data (Privacy) Ordinance, s. 18)
+                loc_m = re.search(rf"{_PAGE_TAIL_PAT}\s*+$", candidate, re.IGNORECASE)
+                if loc_m is not None:
+                    cand_title = candidate[: loc_m.start()].strip()
+                    cand_loc = _extract_tail_locator(loc_m)
+                else:
+                    cand_title = candidate
+                    cand_loc = ""
+                title_sid = lookup.resolve_title_only(cand_title) if cand_title else None
+                if title_sid is not None:
+                    saw_any_citation = True
+                    last_author_part = None
+                    resolved_markers.append(_format_marker_item(title_sid, cand_loc))
+                    continue
                 last_author_part = None
                 unresolved_parts.append(part)
                 continue
             author_part, year_pages = parsed
-            if not author_part or not any(ch.isupper() for ch in author_part):
+            if not author_part or not (
+                any(ch.isupper() for ch in author_part) or author_part.startswith(("@", "u/", "r/"))
+            ):
                 last_author_part = None
                 unresolved_parts.append(part)
                 continue

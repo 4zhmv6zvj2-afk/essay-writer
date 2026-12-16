@@ -634,10 +634,24 @@ class EvidenceRecord(_IRModel):
     archive: str = ""
     original_date: str = ""
     original_title: str = ""
+    short_title: str = ""
+    handle: str = ""
+    descriptors: tuple[str, ...] = ()
+    translated_title: str = ""
+    part_label: str = ""
+    jurisdiction: str = ""
+    legal_citation: str = ""
+    court: str = ""
+    archive_id: str = ""
+    conference_name: str = ""
+    conference_location: str = ""
+    conference_date: str = ""
+    other_contributors: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         _require_source_id(self.source_id, "source_id")
-        _require_str(self.title, "title")
+        legal_cit = _require_str(self.legal_citation, "legal_citation", allow_empty=True)
+        _require_str(self.title, "title", allow_empty=bool(legal_cit.strip()))
         authors = _require_str_tuple(self.authors, "authors")
         _require_str(self.year, "year", allow_empty=True)
         _require_optional_str(self.doi, "doi", allow_empty=True)
@@ -678,12 +692,49 @@ class EvidenceRecord(_IRModel):
         _require_str(self.archive, "archive", allow_empty=True)
         _require_str(self.original_date, "original_date", allow_empty=True)
         _require_str(self.original_title, "original_title", allow_empty=True)
+        _require_str(self.short_title, "short_title", allow_empty=True)
+        _require_str(self.handle, "handle", allow_empty=True)
+        descriptors = _require_str_tuple(self.descriptors, "descriptors")
+        _require_str(self.translated_title, "translated_title", allow_empty=True)
+        _require_str(self.part_label, "part_label", allow_empty=True)
+        _require_str(self.jurisdiction, "jurisdiction", allow_empty=True)
+        _require_str(self.court, "court", allow_empty=True)
+        _require_str(self.archive_id, "archive_id", allow_empty=True)
+        _require_str(self.conference_name, "conference_name", allow_empty=True)
+        _require_str(self.conference_location, "conference_location", allow_empty=True)
+        _require_str(self.conference_date, "conference_date", allow_empty=True)
+        other_pairs: list[tuple[str, str]] = []
+        if isinstance(self.other_contributors, (str, bytes)) or not isinstance(
+            self.other_contributors, Sequence
+        ):
+            raise TypeError(
+                f"other_contributors must be a sequence of (name, role) pairs, got {type(self.other_contributors).__name__}"
+            )
+        for idx, entry in enumerate(self.other_contributors):
+            if isinstance(entry, Mapping):
+                c_name = _require_str(entry.get("name", ""), f"other_contributors[{idx}].name")
+                c_role = _require_str(
+                    entry.get("role", "contributor"), f"other_contributors[{idx}].role"
+                )
+                other_pairs.append((c_name, c_role))
+            elif (
+                isinstance(entry, Sequence)
+                and not isinstance(entry, (str, bytes))
+                and len(entry) == 2
+            ):
+                c_name = _require_str(entry[0], f"other_contributors[{idx}][0]")
+                c_role = _require_str(entry[1], f"other_contributors[{idx}][1]")
+                other_pairs.append((c_name, c_role))
+            else:
+                raise TypeError(f"other_contributors[{idx}] must be a (name, role) pair or mapping")
         object.__setattr__(self, "authors", authors)
         object.__setattr__(self, "printed_pages", pages)
         object.__setattr__(self, "quotes", quotes)
         object.__setattr__(self, "key_findings", findings)
         object.__setattr__(self, "editors", editors)
         object.__setattr__(self, "translators", translators)
+        object.__setattr__(self, "descriptors", descriptors)
+        object.__setattr__(self, "other_contributors", tuple(other_pairs))
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -747,6 +798,34 @@ class EvidenceRecord(_IRModel):
             payload["original_date"] = self.original_date
         if self.original_title:
             payload["original_title"] = self.original_title
+        if self.short_title:
+            payload["short_title"] = self.short_title
+        if self.handle:
+            payload["handle"] = self.handle
+        if self.descriptors:
+            payload["descriptors"] = list(self.descriptors)
+        if self.translated_title:
+            payload["translated_title"] = self.translated_title
+        if self.part_label:
+            payload["part_label"] = self.part_label
+        if self.jurisdiction:
+            payload["jurisdiction"] = self.jurisdiction
+        if self.legal_citation:
+            payload["legal_citation"] = self.legal_citation
+        if self.court:
+            payload["court"] = self.court
+        if self.archive_id:
+            payload["archive_id"] = self.archive_id
+        if self.conference_name:
+            payload["conference_name"] = self.conference_name
+        if self.conference_location:
+            payload["conference_location"] = self.conference_location
+        if self.conference_date:
+            payload["conference_date"] = self.conference_date
+        if self.other_contributors:
+            payload["other_contributors"] = [
+                {"name": name, "role": role} for name, role in self.other_contributors
+            ]
         return payload
 
     @classmethod
@@ -756,6 +835,14 @@ class EvidenceRecord(_IRModel):
         def _opt_str(key: str) -> str:
             val = m.get(key)
             return "" if val is None else val
+
+        def _opt_tuple(key: str) -> tuple[Any, ...]:
+            val = m.get(key)
+            if val is None:
+                return ()
+            if isinstance(val, (str, bytes)) or not isinstance(val, Sequence):
+                raise TypeError(f"{key} must be a sequence, got {type(val).__name__}")
+            return tuple(val)
 
         return cls(
             source_id=_require_key(m, "source_id", "EvidenceRecord"),
@@ -798,6 +885,19 @@ class EvidenceRecord(_IRModel):
             archive=_opt_str("archive"),
             original_date=_opt_str("original_date"),
             original_title=_opt_str("original_title"),
+            short_title=_opt_str("short_title"),
+            handle=_opt_str("handle"),
+            descriptors=_opt_tuple("descriptors"),
+            translated_title=_opt_str("translated_title"),
+            part_label=_opt_str("part_label"),
+            jurisdiction=_opt_str("jurisdiction"),
+            legal_citation=_opt_str("legal_citation"),
+            court=_opt_str("court"),
+            archive_id=_opt_str("archive_id"),
+            conference_name=_opt_str("conference_name"),
+            conference_location=_opt_str("conference_location"),
+            conference_date=_opt_str("conference_date"),
+            other_contributors=_opt_tuple("other_contributors"),
         )
 
 

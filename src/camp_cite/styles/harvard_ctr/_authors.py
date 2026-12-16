@@ -6,6 +6,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from camp_cite.coerce import normalize_handle, normalize_source_type
+from camp_cite.model import SourceType
 from camp_cite.names import (
     AUTHOR_PARTICLES as PARTICLES,
 )
@@ -44,6 +46,7 @@ __all__ = [
     "format_natural_initials_list",
     "given_initials",
     "is_anonymous_periodical",
+    "is_ctr_film_or_tv_title_led",
     "join_authors",
     "lead_surname",
     "line_covers_cite",
@@ -832,12 +835,81 @@ def _person_slot_from_text(chunk: str) -> tuple[str, str]:
     return (_one_author(cleaned), "")
 
 
+_FILM_GENRES = frozenset({"film", "movie", "motion picture"})
+_TV_GENRE_HINTS = ("tv", "television", "broadcast")
+
+
+def is_ctr_film_or_tv_title_led(source: Mapping[str, Any]) -> bool:
+    """True when a Harvard CTR audiovisual source is title-led (films & standalone TV programmes)."""
+    raw_type = (clean_str(source.get("source_type")) or clean_str(source.get("type"))).casefold()
+    stype = normalize_source_type(raw_type)
+    if stype != SourceType.AUDIOVISUAL:
+        return False
+    genre_low = clean_str(source.get("genre")).casefold()
+    raw_orig = clean_str(source.get("raw_source_type") or source.get("type")).casefold()
+    if genre_low in _FILM_GENRES or raw_orig in {
+        "film",
+        "movie",
+        "motion_picture",
+        "motion-picture",
+    }:
+        return True
+    if any(h in genre_low for h in _TV_GENRE_HINTS) or raw_orig in {
+        "tv_programme",
+        "tv-programme",
+        "tv_episode",
+        "tv-episode",
+        "broadcast",
+    }:
+        return True
+    if "podcast" in genre_low or "video" in genre_low or "webinar" in genre_low:
+        return False
+    other = source.get("other_contributors")
+    if isinstance(other, (list, tuple)) and not clean_text(source.get("container")):
+        if any(
+            isinstance(item, Mapping) and clean_str(item.get("role")).casefold() == "director"
+            for item in other
+        ):
+            return True
+    return False
+
+
+def _effective_av_or_social_source(source: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return a view of ``source`` with ``other_contributors`` promoted for non-film AV sources."""
+    raw_type = (clean_str(source.get("source_type")) or clean_str(source.get("type"))).casefold()
+    stype = normalize_source_type(raw_type)
+    if stype == SourceType.AUDIOVISUAL and not is_ctr_film_or_tv_title_led(source):
+        if not _structured_families(source) and not clean_text(source.get("author")):
+            other = source.get("other_contributors")
+            if isinstance(other, (list, tuple)) and other:
+                promoted = [
+                    item
+                    for item in other
+                    if not (
+                        isinstance(item, Mapping)
+                        and clean_str(item.get("role")).casefold().replace(" ", "_")
+                        == "executive_producer"
+                    )
+                ]
+                if promoted:
+                    return {**source, "authors": promoted}
+    return source
+
+
 def cite_author_slots(
     source: Mapping[str, Any],
     style: Mapping[str, Any],
 ) -> tuple[tuple[tuple[str, str], ...], bool]:
     """Return ``(slots, has_et_al)`` of ``(family_or_org, spaced_initials)`` for disambiguation."""
     del style
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW} or is_ctr_film_or_tv_title_led(
+        source
+    ):
+        return ((), False)
+    source = _effective_av_or_social_source(source)
     ed_view = _standalone_editor_source(source)
     if ed_view is not None:
         source = ed_view
@@ -931,6 +1003,24 @@ def format_cite_slots(
 
 def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     """In-text author label for one source."""
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        return (
+            clean_text(source.get("short_title"))
+            or clean_text(source.get("title"))
+            or clean_text(source.get("legal_citation"))
+            or ""
+        )
+    if is_ctr_film_or_tv_title_led(source):
+        return (
+            clean_text(source.get("short_title"))
+            or clean_text(source.get("title"))
+            or clean_text(source.get("container"))
+            or ""
+        )
+    source = _effective_av_or_social_source(source)
     ed_view = _standalone_editor_source(source)
     if ed_view is not None:
         source = ed_view
@@ -953,6 +1043,10 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
         return f"{first} {style['et_al_label']}"
     names = structured if structured else parse_authors(author)
     if not names:
+        if stype == SourceType.SOCIAL_MEDIA:
+            handle = normalize_handle(clean_str(source.get("handle")))
+            if handle:
+                return handle
         return author or clean_text(source.get("title")) or ""
     if (structured and _structured_has_et_al(source)) or len(names) >= int(style["et_al_from"]):
         return f"{names[0]} {style['et_al_label']}"
@@ -966,6 +1060,14 @@ def cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 
 def sort_name(source: Mapping[str, Any]) -> str:
     """Lead author or title sort key for alphabetical ordering."""
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        return clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
+    if is_ctr_film_or_tv_title_led(source):
+        return clean_text(source.get("title")) or clean_text(source.get("container")) or ""
+    source = _effective_av_or_social_source(source)
     ed_view = _standalone_editor_source(source)
     if ed_view is not None:
         source = ed_view
@@ -985,6 +1087,10 @@ def sort_name(source: Mapping[str, Any]) -> str:
     names = structured if structured else parse_authors(author)
     if names:
         return names[0]
+    if stype == SourceType.SOCIAL_MEDIA:
+        handle = normalize_handle(clean_str(source.get("handle")))
+        if handle:
+            return handle.lstrip("@")
     return clean_text(source.get("title")) or ""
 
 
@@ -1037,6 +1143,16 @@ def reference_sort_key(
 ) -> tuple[tuple[str, str, str], int, tuple[tuple[str, str, str], ...]]:
     """Structured A-Z sort key: folded diacritics, demoted particles, and full author-group order."""
     del style
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        lead = clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
+        return ((fold_sort_text(lead), "", ""), 1, ())
+    if is_ctr_film_or_tv_title_led(source):
+        lead = clean_text(source.get("title")) or clean_text(source.get("container")) or ""
+        return ((fold_sort_text(lead), "", ""), 1, ())
+    source = _effective_av_or_social_source(source)
     ed_view = _standalone_editor_source(source)
     if ed_view is not None:
         source = ed_view
@@ -1096,6 +1212,10 @@ def reference_sort_key(
             if tuples:
                 count = 4 if has_et_al and len(tuples) < 4 else len(tuples)
                 return (tuples[0], count, tuple(tuples[1:]))
+    if stype == SourceType.SOCIAL_MEDIA:
+        handle = normalize_handle(clean_str(source.get("handle")))
+        if handle:
+            return ((fold_sort_text(handle.lstrip("@")), "", ""), 1, ())
     title = clean_text(source.get("title")) or ""
     return ((fold_sort_text(title), "", ""), 1, ())
 
@@ -1318,6 +1438,16 @@ def _identity_author(source: Mapping[str, Any]) -> str:
 
 def author_identity_key(source: Mapping[str, Any]) -> str:
     """Identity key grouping works by the same author for year-letter disambiguation."""
+    stype = normalize_source_type(
+        clean_str(source.get("source_type")) or clean_str(source.get("type"))
+    )
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        lead = clean_text(source.get("title")) or clean_text(source.get("legal_citation")) or ""
+        return "legal:" + lead.casefold()
+    if is_ctr_film_or_tv_title_led(source):
+        lead = clean_text(source.get("title")) or clean_text(source.get("container")) or ""
+        return "title:" + lead.casefold()
+    source = _effective_av_or_social_source(source)
     ed_view = _standalone_editor_source(source)
     if ed_view is not None:
         source = ed_view
@@ -1329,6 +1459,10 @@ def author_identity_key(source: Mapping[str, Any]) -> str:
     identity = _identity_author(source)
     if identity:
         return "person:" + identity.casefold()
+    if stype == SourceType.SOCIAL_MEDIA:
+        handle = normalize_handle(clean_str(source.get("handle")))
+        if handle:
+            return "handle:" + handle.casefold()
     return "title:" + (clean_text(source.get("title")) or "").casefold()
 
 

@@ -21,7 +21,10 @@ _YEAR_PAREN = re.compile(
 _CLOSE_QUOTE_COMMA = re.compile(r"['’],\s+")
 _CLOSE_QUOTE_END = re.compile(r"['’](?=\s*(?:\.|$))")
 _REVIEW_SUBTITLE = re.compile(r"\.\s+[Aa] review\b")
-_CONTAINER_BREAK = re.compile(r",\s+(?=pp?\.|\d|\()", re.IGNORECASE)
+_CONTAINER_BREAK = re.compile(
+    r",\s++(?=Season\b|Episode\b|pp?\.|\d|\()",
+    re.IGNORECASE,
+)
 _ANON_PERIODICAL_DETAIL = re.compile(
     r"^(?:pp?\.|\d|article\s|available\s+at:|\[preprint\])",
     re.IGNORECASE,
@@ -33,7 +36,32 @@ _EDITOR_END = re.compile(r"\(\s*eds?\.?\s*\)\s*", re.IGNORECASE)
 _ABBREVIATION_BEFORE = re.compile(r"(?:\b[A-Z]|\b(?:pp?|vol|no|fig|ed|eds|edn|Dr|Mr|Mrs|Ms|Prof))$")
 _AUTHOR_PREFIX_END = re.compile(r"(?:,\s*[A-Z]\.|et\s+al\.|\(\s*eds?\.?\s*\))$", re.IGNORECASE)
 _POST_TITLE_REST = re.compile(
-    r"^(?:available\s+at:|translated\s+by\b|\d+(?:st|nd|rd|th)\s+edn\.?\b)",
+    r"^(?:available\s++at:|translated\s++by\b|directed\s++by\b|\d+(?:st|nd|rd|th)\s++edn\.?\b)",
+    re.IGNORECASE,
+)
+_SOCIAL_PLATFORM_BRACKET = re.compile(
+    r"^['‘][^'’]{1,400}['’]\s++\[[^\]]{1,60}\]",
+)
+_SAVED_FILM_PREFIX = re.compile(r"^Directed\s++by\b", re.IGNORECASE)
+_SAVED_UK_ACT_LINE = re.compile(
+    r"^([^.]{3,160}\b(?:Act|Ordinance|Regulations?|Order)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+[A-Za-z]?)?)(?=\.\s++Available\s++at:|\.$)",
+    re.IGNORECASE,
+)
+_SAVED_HK_ORDINANCE_LINE = re.compile(
+    r"^([^.]{3,160}?\bOrdinance)\s++(\(Cap\.\s*+\d+[A-Za-z]?\))",
+    re.IGNORECASE,
+)
+_SAVED_EU_REGULATION_LINE = re.compile(
+    r"^(Regulation\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5})(?=\.\s++Available\s++at:|\.$)",
+    re.IGNORECASE,
+)
+_SAVED_CASE_NEUTRAL_DB = re.compile(
+    r"^(['‘][^'’]{2,200}['’](?:\s++\[[^\]]{1,120}\])?(?:\s++\(\d{4}[a-z]?\))?\s++"
+    r"[^.]{0,120}(?:\[(?:1[89]\d{2}|20\d{2})\]|（(?:1[89]\d{2}|20\d{2})）|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|U\.S\.|ECLI:EU:)\b)[^.]{0,120}\.\s++)"
+    r"([^.]{2,120})(?=\.\s++Available\s++at:|\.$)",
+)
+_SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
+    r"(?:\(Version\s++[^)]{1,40}\)|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
     re.IGNORECASE,
 )
 
@@ -53,10 +81,27 @@ def _title_break_end(rest: str) -> int:
             while pos > 0 and rest[pos - 1].isspace():
                 pos -= 1
             preprint_pos = pos
+    bracket_pos = -1
+    if "(" in rest or "[" in rest:
+        bracket_match = _SAVED_VERSION_OR_BRACKET_TAIL.search(rest)
+        if (
+            bracket_match is not None
+            and bracket_match.start() > 0
+            and rest[bracket_match.start() - 1].isspace()
+        ):
+            pos = bracket_match.start()
+            while pos > 0 and rest[pos - 1].isspace():
+                pos -= 1
+            bracket_pos = pos
+    earliest_tag = (
+        min(p for p in (preprint_pos, bracket_pos) if p > 0)
+        if (preprint_pos > 0 or bracket_pos > 0)
+        else -1
+    )
     for match in _TITLE_MARK.finditer(rest):
         index = match.start()
-        if 0 < preprint_pos < index:
-            return preprint_pos
+        if 0 < earliest_tag < index:
+            return earliest_tag
         mark = match.group(0)
         if mark in "!?":
             return index + 1
@@ -67,8 +112,8 @@ def _title_break_end(rest: str) -> int:
         if before.endswith(tuple("0123456789")) and after[:1].isdigit():
             continue
         return index
-    if preprint_pos > 0:
-        return preprint_pos
+    if earliest_tag > 0:
+        return earliest_tag
     return -1
 
 
@@ -175,25 +220,65 @@ def runs_for_saved_line(text: str) -> StyledLine:
     """Heuristically split a saved Harvard reference string into roman and italic runs."""
     if not text:
         return StyledLine(text="", runs=())
+
+    # Saved CTR legislation without year parens: UK Act / HK Ordinance / EU Regulation
+    uk_act = _SAVED_UK_ACT_LINE.match(text)
+    if uk_act is not None:
+        return _to_styled(text, ((uk_act.group(1), True), (text[uk_act.end(1) :], False)))
+    hk_ord = _SAVED_HK_ORDINANCE_LINE.match(text)
+    if hk_ord is not None:
+        return _to_styled(text, ((hk_ord.group(1), True), (text[hk_ord.end(1) :], False)))
+    eu_reg = _SAVED_EU_REGULATION_LINE.match(text)
+    if eu_reg is not None:
+        return _to_styled(text, ((eu_reg.group(1), True), (text[eu_reg.end(1) :], False)))
+
+    # Saved CTR case with neutral citation + italic database: 'Case' [2019] UKSC 41. *BAILII*.
+    case_db = _SAVED_CASE_NEUTRAL_DB.match(text)
+    if case_db is not None and not case_db.group(2).casefold().startswith("available at:"):
+        return _to_styled(
+            text,
+            (
+                (case_db.group(1), False),
+                (case_db.group(2), True),
+                (text[case_db.end(2) :], False),
+            ),
+        )
+
     year = _YEAR_PAREN.search(text)
     if year is not None:
         prefix_raw = text[: year.start()]
         prefix = prefix_raw.rstrip()
         after_year = text[year.end() :]
 
-        # Anonymous quoted article: 'Title' (2024), Journal, 12(1).
+        # Anonymous quoted article or CTR case law: 'Title' (2024), Journal / 'Case' (2018) Law Report
         if prefix.startswith(("'", "‘")) and prefix.endswith(("'", "’")):
-            comma_match = re.match(r",\s+", after_year)
+            comma_match = re.match(r",\s++", after_year)
             if comma_match is not None:
                 styled = _style_container_rest(text, year.end() + comma_match.end())
                 if styled is not None:
                     return styled
+            # CTR case: 'Case Name' (2018) *Law Report*, vol, pages.
+            space_match = re.match(r"\s++", after_year)
+            if space_match is not None:
+                tail = after_year[space_match.end() :]
+                if not tail.casefold().startswith("available at:"):
+                    styled = _style_container_rest(text, year.end() + space_match.end())
+                    if styled is not None:
+                        return styled
 
         has_dot = after_year.startswith(".")
         body_offset = year.end() + (1 if has_dot else 0)
         ws_len = len(text[body_offset:]) - len(text[body_offset:].lstrip())
         start = body_offset + ws_len
         rest = text[start:]
+
+        # CTR film: Title (2019) Directed by B. Joon-ho [Film]. ...
+        if prefix and not prefix.startswith(("'", "‘")) and _SAVED_FILM_PREFIX.match(rest):
+            return _to_styled(text, ((prefix, True), (text[len(prefix) :], False)))
+
+        # CTR social media: Author (2024) 'Post text' [X] 14 May. Available at: ... (NO italics!)
+        if _SOCIAL_PLATFORM_BRACKET.match(rest):
+            return _to_styled(text, ((text, False),))
 
         # Quoted article or chapter after (year)
         if rest.startswith(("'", "‘")):

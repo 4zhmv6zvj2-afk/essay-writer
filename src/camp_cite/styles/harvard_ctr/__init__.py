@@ -45,6 +45,8 @@ from camp_cite.styles.harvard_ctr._authors import (
     sort_name,
     structured_author_text,
 )
+from camp_cite.styles.harvard_ctr._common import merge_runs
+from camp_cite.styles.harvard_ctr._extended import ctr_in_text_name_and_year
 from camp_cite.styles.harvard_ctr._format import (
     StyledLine,
     article_label,
@@ -133,7 +135,17 @@ def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]
 
 
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
-    return clean_text(source.get("year")) or str(style["missing_year"])
+    yr = clean_text(source.get("year"))
+    if yr:
+        return yr
+    conf_date = source.get("conference_date")
+    if isinstance(conf_date, Mapping) and isinstance(conf_date.get("year"), int):
+        return str(conf_date["year"])
+    if isinstance(conf_date, str):
+        m = _YEAR_NUMBER.search(conf_date)
+        if m is not None:
+            return m.group(1)
+    return str(style["missing_year"])
 
 
 def with_year_letter(year: str, letter: str) -> str:
@@ -431,7 +443,20 @@ class HarvardCtrPlugin(BaseStylePlugin):
         mapping_by_id = cached_mappings if isinstance(cached_mappings, Mapping) else {}
         cached_overrides = plan.extra.get("cite_name_overrides")
         cite_overrides = cached_overrides if isinstance(cached_overrides, Mapping) else {}
-        rendered_rows: list[tuple[int, str, str, str, str, str, str, str | None, str | None]] = []
+        rendered_rows: list[
+            tuple[
+                int,
+                str,
+                tuple[TextRun, ...],
+                str,
+                str,
+                str,
+                str,
+                str,
+                str | None,
+                str | None,
+            ]
+        ] = []
         for idx, item in enumerate(cluster.items):
             card = plan.cards.get(item.source_id)
             if card is None:
@@ -447,9 +472,14 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 else cite_name(mapping, self._style)
             )
             s_name = sort_name(mapping)
-            year = with_year_letter(
+            raw_year = with_year_letter(
                 _base_year(mapping, self._style),
                 plan.year_suffixes.get(item.source_id, ""),
+            )
+            name_runs, year = ctr_in_text_name_and_year(
+                mapping,
+                base_name=c_name,
+                year=raw_year,
             )
             loc = format_locator(
                 item.locator,
@@ -462,6 +492,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 (
                     idx,
                     c_name,
+                    name_runs,
                     s_name,
                     year,
                     loc,
@@ -475,21 +506,21 @@ class HarvardCtrPlugin(BaseStylePlugin):
         if len(rendered_rows) > 1:
             rendered_rows.sort(
                 key=lambda row: (
-                    year_sort_key(row[8] or row[3]),
-                    fold_sort_text(row[7] or row[2]),
+                    year_sort_key(row[9] or row[4]),
+                    fold_sort_text(row[8] or row[3]),
                     fold_sort_text(row[1]),
                     row[0],
                 )
             )
 
-        def _append_suffix(base: str, suffix: str) -> str:
+        def _append_suffix_run(out: list[TextRun], suffix: str) -> None:
             if not suffix:
-                return base
+                return
             sep_s = "" if suffix[0] in ",;:" else ", "
-            return f"{base}{sep_s}{suffix}"
+            out.append(TextRun(f"{sep_s}{suffix}"))
 
-        def _inside_text(
-            name: str,
+        def _inside_runs(
+            name_runs: tuple[TextRun, ...],
             year: str,
             loc: str,
             prefix: str,
@@ -498,68 +529,110 @@ class HarvardCtrPlugin(BaseStylePlugin):
             prim_year: str | None,
             *,
             suppress_author: bool,
-        ) -> str:
-            if suppress_author and not prim_author:
-                core = f"{year}, {loc}" if loc else year
-            else:
-                core = f"{name}, {year}" if name else year
-                if loc:
-                    core = f"{core}, {loc}"
+        ) -> list[TextRun]:
+            out: list[TextRun] = []
+            if prefix:
+                out.append(TextRun(f"{prefix} "))
             if prim_author:
                 if prim_year:
-                    core = f"{prim_author}, {prim_year}, cited in {core}"
+                    out.append(TextRun(f"{prim_author}, {prim_year}, cited in "))
                 else:
-                    core = f"{prim_author}, cited in {core}"
-            if prefix:
-                core = f"{prefix} {core}"
-            return _append_suffix(core, suffix)
-
-        if len(rendered_rows) == 1:
-            _idx, name, _sname, year, loc, prefix, suffix, prim_author, prim_year = rendered_rows[0]
-            if form == "narrative" and not cluster.suppress_author and prim_author:
-                sec_core = f"{name}, {year}" if name else year
-                if loc:
-                    sec_core = f"{sec_core}, {loc}"
-                inner = f"{prim_year}, cited in {sec_core}" if prim_year else f"cited in {sec_core}"
-                if prefix:
-                    inner = f"{prefix} {inner}"
-                inner = _append_suffix(inner, suffix)
-                text = f"{prim_author} ({inner})"
-            elif form == "narrative" and not cluster.suppress_author and name:
-                inner = f"{year}, {loc}" if loc else year
-                if prefix:
-                    inner = f"{prefix} {inner}"
-                inner = _append_suffix(inner, suffix)
-                text = f"{name} ({inner})"
+                    out.append(TextRun(f"{prim_author}, cited in "))
+            if suppress_author and not prim_author:
+                core = f"{year}, {loc}" if (year and loc) else (year or loc)
+                if core:
+                    out.append(TextRun(core))
             else:
-                inside = _inside_text(
-                    name,
-                    year,
-                    loc,
-                    prefix,
-                    suffix,
-                    prim_author,
-                    prim_year,
-                    suppress_author=cluster.suppress_author,
-                )
-                text = f"({inside})"
-        else:
-            insides = [
-                _inside_text(
-                    row[1],
-                    row[3],
-                    row[4],
-                    row[5],
-                    row[6],
-                    row[7],
-                    row[8],
-                    suppress_author=cluster.suppress_author,
-                )
-                for row in rendered_rows
-            ]
-            text = "(" + str(self._style["citation_separator"]).join(insides) + ")"
+                if name_runs:
+                    out.extend(name_runs)
+                    if year:
+                        out.append(TextRun(f", {year}"))
+                elif year:
+                    out.append(TextRun(year))
+                if loc:
+                    if out and not out[-1].text.endswith(" "):
+                        out.append(TextRun(f", {loc}"))
+                    else:
+                        out.append(TextRun(loc))
+            _append_suffix_run(out, suffix)
+            return out
 
-        runs = italicize_et_al_runs((TextRun(text),))
+        final_runs: list[TextRun] = []
+        if len(rendered_rows) == 1:
+            _idx, _name, name_runs, _sname, year, loc, prefix, suffix, prim_author, prim_year = (
+                rendered_rows[0]
+            )
+            if form == "narrative" and not cluster.suppress_author and prim_author:
+                final_runs.append(TextRun(f"{prim_author} ("))
+                if prefix:
+                    final_runs.append(TextRun(f"{prefix} "))
+                if prim_year:
+                    final_runs.append(TextRun(f"{prim_year}, cited in "))
+                else:
+                    final_runs.append(TextRun("cited in "))
+                if name_runs:
+                    final_runs.extend(name_runs)
+                    if year:
+                        final_runs.append(TextRun(f", {year}"))
+                elif year:
+                    final_runs.append(TextRun(year))
+                if loc:
+                    final_runs.append(TextRun(f", {loc}"))
+                _append_suffix_run(final_runs, suffix)
+                final_runs.append(TextRun(")"))
+            elif form == "narrative" and not cluster.suppress_author and name_runs:
+                final_runs.extend(name_runs)
+                inner_parts: list[str] = []
+                if prefix:
+                    inner_parts.append(prefix)
+                core_piece = f"{year}, {loc}" if (year and loc) else (year or loc)
+                if core_piece:
+                    inner_parts.append(core_piece)
+                inner_text = " ".join(inner_parts)
+                if suffix:
+                    if inner_text:
+                        sep_s = "" if suffix[0] in ",;:" else ", "
+                        inner_text = f"{inner_text}{sep_s}{suffix}"
+                    else:
+                        inner_text = suffix
+                if inner_text:
+                    final_runs.append(TextRun(f" ({inner_text})"))
+            else:
+                final_runs.append(TextRun("("))
+                final_runs.extend(
+                    _inside_runs(
+                        name_runs,
+                        year,
+                        loc,
+                        prefix,
+                        suffix,
+                        prim_author,
+                        prim_year,
+                        suppress_author=cluster.suppress_author,
+                    )
+                )
+                final_runs.append(TextRun(")"))
+        else:
+            sep_str = str(self._style["citation_separator"])
+            final_runs.append(TextRun("("))
+            for r_idx, row in enumerate(rendered_rows):
+                if r_idx > 0:
+                    final_runs.append(TextRun(sep_str))
+                final_runs.extend(
+                    _inside_runs(
+                        row[2],
+                        row[4],
+                        row[5],
+                        row[6],
+                        row[7],
+                        row[8],
+                        row[9],
+                        suppress_author=cluster.suppress_author,
+                    )
+                )
+            final_runs.append(TextRun(")"))
+
+        runs = merge_runs(italicize_et_al_runs(final_runs))
         return RenderedCitation(
             inline_runs=runs,
             note_runs=(),

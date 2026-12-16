@@ -122,9 +122,12 @@ def _tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance) -> Sou
         ("authors", bool(card.authors)),
         ("editors", bool(card.editors)),
         ("translators", bool(card.translators)),
+        ("other_contributors", bool(card.other_contributors)),
         ("published_date", card.published_date is not None),
         ("title", bool(card.title.strip())),
         ("subtitle", bool(card.subtitle.strip())),
+        ("short_title", bool(card.short_title.strip())),
+        ("translated_title", bool(card.translated_title.strip())),
         ("container_title", bool(card.container_title.strip())),
         ("container_title_short", bool(card.container_title_short.strip())),
         ("volume", bool(card.volume.strip())),
@@ -135,6 +138,11 @@ def _tag_resolved_provenance(card: SourceCard, prov_tag: FieldProvenance) -> Sou
         ("publisher", bool(card.publisher.strip())),
         ("publisher_place", bool(card.publisher_place.strip())),
         ("institution", bool(card.institution.strip())),
+        ("handle", bool(card.handle.strip())),
+        ("part_label", bool(card.part_label.strip())),
+        ("jurisdiction", bool(card.jurisdiction.strip())),
+        ("legal_citation", bool(card.legal_citation.strip())),
+        ("court", bool(card.court.strip())),
         ("doi", bool(card.doi.strip())),
         ("url", bool(card.url.strip())),
     ):
@@ -468,8 +476,22 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
                 summary=exc.reason,
                 next_step=exc.next_step,
             )
+        except ValueError as exc:
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=str(exc),
+            )
         except KeyError as exc:
-            raise ValueError(str(exc)) from exc
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=str(exc),
+            )
 
         payload = _serialize_generate_result(gen_result)
         if resolver is not None and resolver.budget_exhausted:
@@ -527,8 +549,22 @@ def handle_camp_cite(args: Mapping[str, Any]) -> Any:
                 style_id=style_id,
                 sources=sources_seq,
             )
+        except ValueError as exc:
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=str(exc),
+            )
         except KeyError as exc:
-            raise ValueError(str(exc)) from exc
+            return make_result(
+                tool="camp_cite",
+                action=action,
+                ok=False,
+                error_code="invalid-input",
+                summary=str(exc),
+            )
 
         serialized = _serialize_check_report(report)
         serialized["untrusted"] = True

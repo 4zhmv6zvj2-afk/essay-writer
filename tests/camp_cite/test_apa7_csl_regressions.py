@@ -957,14 +957,16 @@ def test_reserved_niche_types_and_failure_paths() -> None:
         source_id="law1",
         source_type=SourceType.LEGISLATION,
         title="Equality Act 2010",
+        legal_citation="c. 15",
         published_date=PartialDate(year=2010),
         url="https://www.legislation.gov.uk/ukpga/2010/15",
     )
     plan = plugin.plan_document((statute,))
-    assert plan.extra.get("unsupported_source_types", {}).get("law1") == "legislation"
+    assert plan.extra.get("unsupported_source_types", {}) == {}
     bib = plugin.render_bibliography(plan)
     assert len(bib) == 1
-    assert "Equality Act 2010" in bib[0].text
+    assert bib[0].text == "Equality Act 2010, c. 15. https://www.legislation.gov.uk/ukpga/2010/15"
+    assert not any(r.italic for r in bib[0].runs)
     assert not bib[0].text.endswith(".")
 
     # Unknown source_id must fail cleanly in both Pass 1 and Pass 2

@@ -31,6 +31,10 @@ from camp_cite.styles.apa7._authors import (
     primary_creators,
     verified_group_abbreviation,
 )
+from camp_cite.styles.apa7._extended import (
+    format_legal_in_text_runs,
+    is_legal_source,
+)
 from camp_cite.styles.apa7._format import (
     CORE_SUPPORTED_SOURCE_TYPES,
     RESERVED_SOURCE_TYPES,
@@ -233,6 +237,9 @@ def _compute_year_suffixes(
                     narrative_and=narrative_and,
                 )
                 creator_key = f"a:{fold_sort_text(rendered_auth)}"
+            elif is_legal_source(card):
+                _runs, legal_key = format_legal_in_text_runs(card)
+                creator_key = f"l:{fold_sort_text(legal_key)}"
             else:
                 runs, is_quoted = format_anonymous_in_text_title(card)
                 title_txt = fold_sort_text("".join(r.text for r in runs))
@@ -398,6 +405,10 @@ class Apa7Plugin(BaseStylePlugin):
         For a group author on first narrative mention, ``narrative_paren_prefix`` is
         ``"<ABBR>, "`` so narrative form renders ``World Health Organization (WHO, 2020)``.
         """
+        if is_legal_source(card):
+            runs, key = format_legal_in_text_runs(card)
+            return (runs, key, False, "")
+
         org_info = _sole_group_org_key(card)
         if org_info is not None:
             org_key, full_name, abbr = org_info
@@ -607,14 +618,22 @@ class Apa7Plugin(BaseStylePlugin):
                 inner_parts: list[str] = []
                 if prefix:
                     inner_parts.append(prefix)
-                date_piece = f"{narr_paren_prefix}{date_str}" if narr_paren_prefix else date_str
-                if loc_str:
-                    date_piece = f"{date_piece}, {loc_str}"
+                if date_str:
+                    date_piece = f"{narr_paren_prefix}{date_str}" if narr_paren_prefix else date_str
+                    if loc_str:
+                        date_piece = f"{date_piece}, {loc_str}"
+                else:
+                    date_piece = loc_str
                 if suffix:
-                    sep_s = "" if suffix[0] in ",;:" else ", "
-                    date_piece = f"{date_piece}{sep_s}{suffix}"
-                inner_parts.append(date_piece)
-                runs.append(TextRun(f" ({' '.join(inner_parts)})"))
+                    if date_piece:
+                        sep_s = "" if suffix[0] in ",;:" else ", "
+                        date_piece = f"{date_piece}{sep_s}{suffix}"
+                    else:
+                        date_piece = suffix
+                if date_piece:
+                    inner_parts.append(date_piece)
+                if inner_parts:
+                    runs.append(TextRun(f" ({' '.join(inner_parts)})"))
                 return RenderedCitation(inline_runs=merge_runs(runs))
 
             # Multi-item narrative: collapse when all items share the same author group
@@ -788,16 +807,24 @@ def _append_item_core(
     suppress: bool,
 ) -> None:
     if suppress or not author_runs:
-        out.append(TextRun(f"{date_str}, {loc_str}" if loc_str else date_str))
+        if date_str and loc_str:
+            out.append(TextRun(f"{date_str}, {loc_str}"))
+        elif date_str:
+            out.append(TextRun(date_str))
+        elif loc_str:
+            out.append(TextRun(loc_str))
         return
     if is_quoted:
         raw_title = "".join(r.text for r in author_runs)
-        if raw_title and raw_title[-1] in "?!":
+        if not date_str:
+            out.append(TextRun(f'"{raw_title}"'))
+        elif raw_title and raw_title[-1] in "?!":
             out.append(TextRun(f'"{raw_title}" {date_str}'))
         else:
             out.append(TextRun(f'"{raw_title}," {date_str}'))
     else:
         out.extend(author_runs)
-        out.append(TextRun(f", {date_str}"))
+        if date_str:
+            out.append(TextRun(f", {date_str}"))
     if loc_str:
         out.append(TextRun(f", {loc_str}"))
