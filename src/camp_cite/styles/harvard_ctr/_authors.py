@@ -69,6 +69,7 @@ _PERIODICAL_TYPES = frozenset(
 
 _CONJUNCTION = re.compile(r"(?<!\s)\s++(?:and|&)\s++", re.IGNORECASE)
 _CONJUNCTION_CAPTURE = re.compile(r"((?<!\s)\s++(?:and|&)\s++)", re.IGNORECASE)
+_TRAILING_CONJ = re.compile(r"(?:,?\s++(?:and|&))++\s*+$", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _INITIAL_SEP = re.compile(r"[.\-\u2010\u2011\u2012\u2013]+")
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
@@ -369,7 +370,7 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     suffix = ""
     et_al = _ET_AL.search(body)
     if et_al is not None:
-        head = body[: et_al.start()].strip()
+        head = _TRAILING_CONJ.sub("", body[: et_al.start()].strip()).strip()
         suffix = " et al."
     else:
         head = body
