@@ -55,6 +55,9 @@ from camp_cite.styles.harvard_au._parse import (
 from camp_cite.styles.harvard_au._parse import (
     parse_references as _parse_unsw_references,
 )
+from camp_cite.styles.harvard_au._parse import (
+    split_unsw_author_year as _split_unsw_author_year,
+)
 from camp_cite.styles.harvard_au._style import load_style
 
 __all__ = [
@@ -69,6 +72,11 @@ _PAREN_YEAR_CHECK_RE = re.compile(
     r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|no\s++date|n\.d\.)[a-z]?\s*+\)",
     re.IGNORECASE,
 )
+_NO_DATE_SLOT_CHECK_RE = re.compile(
+    r"(?:\(\s*+no\s++date(?:\s++[a-z])?\s*+\)|(?<=\s)no\s++date(?:\s++[a-z])?(?=,\s++))",
+    re.IGNORECASE,
+)
+_CASE_V_CHECK_RE = re.compile(r"\bv\.?\s++[A-Z]")
 
 
 def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
@@ -139,7 +147,10 @@ def _compute_year_suffixes(
             creator_key = f"org:{org_info[0]}"
         else:
             creators, _role = primary_creators(card)
-            if creators:
+            if len(creators) == 1 and not card.has_et_al and creators[0].is_organisation:
+                full_name = group_in_text_name(creators[0])
+                creator_key = f"org:{fold_sort_text(full_name)}"
+            elif creators:
                 rendered_auth = format_in_text_authors(
                     creators,
                     parenthetical=True,
@@ -324,6 +335,10 @@ class HarvardAuPlugin(BaseStylePlugin):
             runs, is_quoted, use_comma = format_anonymous_in_text_title(card)
             key = ("q:" if is_quoted else "i:") + "".join(r.text for r in runs)
             return (runs, key, is_quoted, use_comma)
+        if len(creators) == 1 and not card.has_et_al and creators[0].is_organisation:
+            full_name = group_in_text_name(creators[0])
+            if full_name:
+                return ((TextRun(full_name),), f"org:{fold_sort_text(full_name)}", False, False)
 
         include_lead = card.source_id in plan.author_initial_disambiguation
         text = format_in_text_authors(
@@ -718,7 +733,9 @@ class HarvardAuPlugin(BaseStylePlugin):
             if not text:
                 continue
             loc = f"References entry #{idx}"
-            if _PAREN_YEAR_CHECK_RE.search(text) and " CLR " not in text and " v " not in text:
+            unsw_split = _split_unsw_author_year(text)
+            is_legal_case = " CLR " in text or _CASE_V_CHECK_RE.search(text[:220]) is not None
+            if unsw_split is None and not is_legal_case and _PAREN_YEAR_CHECK_RE.search(text):
                 issues.append(
                     CheckIssue(
                         code="ref-parenthesized-year-harvard-au",
@@ -728,7 +745,11 @@ class HarvardAuPlugin(BaseStylePlugin):
                         suggestion="Use an unparenthesized year followed by a comma (e.g. 'Smith, A 2020,').",
                     )
                 )
-            if "no date" in text.casefold():
+            if unsw_split is not None:
+                has_no_date = unsw_split[1].casefold().startswith("no date")
+            else:
+                has_no_date = _NO_DATE_SLOT_CHECK_RE.search(text[:400]) is not None
+            if has_no_date:
                 issues.append(
                     CheckIssue(
                         code="ref-nodate-format-harvard-au",

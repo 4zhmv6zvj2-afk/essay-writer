@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Final
 
 from camp_cite.coerce import (
     normalize_handle,
@@ -244,26 +245,36 @@ def normalize_role(role: str) -> str:
     return "_".join(clean_str(role).casefold().replace("-", " ").replace("_", " ").split())
 
 
+_FILM_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:motion\s++picture|film|movie|documentary)\b", re.IGNORECASE
+)
+
+
 def is_unsw_title_led_av(card: SourceCard) -> bool:
     """True when an ``audiovisual`` card uses UNSW's title-led form (film, TV, or authorless AV)."""
     if normalize_source_type(card.source_type) != SourceType.AUDIOVISUAL:
         return False
     raw_type = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
-    genre_low = clean_str(card.genre).casefold()
-    # Films and television programs are title-led in UNSW Harvard
-    if raw_type in {"film", "movie", "motion_picture", "tv_programme", "tv_episode", "broadcast"}:
+    genre_low = clean_str(card.genre).strip("[]").strip().casefold()
+    # Films, documentaries, and television programs are title-led in UNSW Harvard
+    if raw_type in {
+        "film",
+        "movie",
+        "motion_picture",
+        "documentary",
+        "tv_programme",
+        "tv_episode",
+        "broadcast",
+    }:
         return True
-    if any(
-        tok in genre_low
-        for tok in (
-            "motion picture",
-            "film",
-            "movie",
-            "television",
-            "tv program",
-            "tv programme",
-            "tv series",
-        )
+    if _FILM_WORD_RE.search(genre_low) is not None or any(
+        tok in genre_low for tok in ("television", "tv program", "tv programme", "tv series")
+    ):
+        return True
+    if (
+        not card.authors
+        and not genre_low
+        and any(normalize_role(c.role) == "director" for c in card.other_contributors)
     ):
         return True
     if not card.authors and not normalize_handle(card.handle):

@@ -41,6 +41,7 @@ from camp_cite.styles.harvard_au._common import (
     format_locator_unsw,
     format_pages_unsw,
     format_work_title_sentence,
+    is_ai_chat_software,
     merge_runs,
     same_entity,
     sole_org_author_name,
@@ -51,6 +52,7 @@ from camp_cite.styles.harvard_au._extended import (
     format_legal_in_text_date,
     is_legal_source,
     is_unsw_film,
+    is_unsw_tv_episode,
 )
 
 CORE_SUPPORTED_SOURCE_TYPES: frozenset[SourceType] = frozenset(SourceType)
@@ -94,6 +96,8 @@ def format_in_text_date(
 def is_italic_title_in_text(card: SourceCard) -> bool:
     """True when an authorless/title-led work italicizes its title in UNSW in-text citations."""
     stype = normalize_source_type(card.source_type)
+    if is_unsw_tv_episode(card) or is_ai_chat_software(card):
+        return False
     if stype in _ITALIC_STANDALONE_TYPES:
         return True
     if stype in {
@@ -250,6 +254,16 @@ def format_reference_styled(
         if ed:
             builder.comma_if_needed()
             builder.append(ed)
+        vol = clean_volume_num(card.volume)
+        if vol:
+            builder.comma_if_needed()
+            builder.append(f"vol. {vol}")
+        if card.authors and card.editors:
+            ed_names = format_natural_contributors_list(card.editors)
+            if ed_names:
+                ed_lbl = "ed." if len(card.editors) == 1 else "eds"
+                builder.comma_if_needed()
+                builder.append(f"{ed_lbl} {ed_names}")
         if card.translators:
             tr_names = format_natural_contributors_list(card.translators)
             if tr_names:
@@ -273,8 +287,11 @@ def format_reference_styled(
             builder.comma_if_needed()
             if card.editors:
                 ed_names = format_natural_contributors_list(card.editors)
-                ed_lbl = "ed." if len(card.editors) == 1 else "eds"
-                builder.append(f"in {ed_names} ({ed_lbl}), ")
+                if ed_names:
+                    ed_lbl = "ed." if len(card.editors) == 1 else "eds"
+                    builder.append(f"in {ed_names} ({ed_lbl}), ")
+                else:
+                    builder.append("in ")
             else:
                 builder.append("in ")
             if book_title:
@@ -283,6 +300,15 @@ def format_reference_styled(
         if ed:
             builder.comma_if_needed()
             builder.append(ed)
+        vol = clean_volume_num(card.volume)
+        if vol:
+            builder.comma_if_needed()
+            builder.append(f"vol. {vol}")
+        if card.translators:
+            tr_names = format_natural_contributors_list(card.translators)
+            if tr_names:
+                builder.comma_if_needed()
+                builder.append(f"trans. {tr_names}")
         _append_publisher_place(builder, card.publisher, card.publisher_place)
         pages = format_pages_unsw(card.pages)
         if pages:

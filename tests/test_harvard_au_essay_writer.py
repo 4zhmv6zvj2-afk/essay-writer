@@ -1060,10 +1060,10 @@ class TestAdditionalEdgeCasesAndSafety:
         )
         assert result.unrecognized_citations == ()
         assert "[@S1]" in imported
-        assert "[Gibbs, 1981, cited in @S3, p. 35]" in imported
+        assert "[Gibbs, 1981, p. 39, cited in @S3, p. 35]" in imported
 
 
-class TestRematchRegressions:
+class TestBriefDetectionAndComplexityRegressions:
     def test_brief_contradictions_ignores_reading_list_and_references_sections(self) -> None:
         brief = (
             "Referencing: Use Harvard referencing.\n"
@@ -1179,3 +1179,325 @@ class TestRematchRegressions:
         )
         assert res.get("ok") is False
         assert captured_styles == ["harvard_au"]
+
+
+class TestEssayWriterAuditRegressions:
+    def test_render_narrative_nd_multi_org_disambig_and_oxford_comma(self, tmp_path: Path) -> None:
+        sources = [
+            {
+                "source_id": "S1",
+                "title": "Arts funding",
+                "author": "ArtsNSW",
+                "organisation": True,
+                "year": "",
+                "source_type": "webpage",
+                "url": "https://example.org/arts",
+                "accessed": "10 May 2024",
+            },
+            {
+                "source_id": "S2",
+                "title": "Year book 2005",
+                "author": "Australian Bureau of Statistics",
+                "organisation": True,
+                "organisation_abbreviation": "ABS",
+                "year": "2005",
+                "source_type": "report",
+            },
+            {
+                "source_id": "S3",
+                "title": "Year book 2008",
+                "author": "Australian Bureau of Statistics",
+                "organisation": True,
+                "organisation_abbreviation": "ABS",
+                "year": "2008",
+                "source_type": "report",
+            },
+            {
+                "source_id": "S4",
+                "title": "Urban study",
+                "authors": ["Smith, A K"],
+                "year": "2020",
+                "source_type": "book",
+                "publisher": "MUP",
+                "place": "Melbourne",
+            },
+            {
+                "source_id": "S5",
+                "title": "Rural study",
+                "authors": ["Smith, J R"],
+                "year": "2020",
+                "source_type": "book",
+                "publisher": "MUP",
+                "place": "Melbourne",
+            },
+            {
+                "source_id": "S6",
+                "title": "Team study",
+                "authors": ["Larsen, A", "Green, B", "Withers, C"],
+                "year": "2021",
+                "source_type": "book",
+                "publisher": "MUP",
+                "place": "Melbourne",
+            },
+            {
+                "source_id": "S7",
+                "title": "Method review",
+                "authors": ["O'Sullivan, M"],
+                "year": "2024",
+                "source_type": "book",
+                "publisher": "MUP",
+                "place": "Melbourne",
+            },
+            {
+                "source_id": "S8",
+                "title": "Privacy Act 1988",
+                "jurisdiction": "AU",
+                "year": "1988",
+                "source_type": "legislation",
+            },
+        ]
+        draft = {
+            "title": "Test",
+            "referencing_style": "harvard_au",
+            "sections": [
+                {
+                    "heading": "Introduction",
+                    "paragraphs": [
+                        (
+                            "First [@S2] sets the stage. ArtsNSW [@S1, p. 5] notes grants. "
+                            "Australian Bureau of Statistics [@S2; @S3] tracks data. "
+                            "A K Smith [@S4, p. 5] and J R Smith [@S5, p. 2] differ. "
+                            "Larsen, Green, and Withers [@S6, p. 5] agree. "
+                            "Secondary [Popper, 1959, p. 41, cited in @S7, p. 22] and law [@S8, s. 13] apply."
+                        ),
+                    ],
+                }
+            ],
+        }
+        docx_bytes, _ = render_word_document(
+            draft,
+            sources,
+            {"title": "Test", "referencing_style": "harvard_au"},
+        )
+        text = "\n".join(_docx_paragraphs(docx_bytes))
+        assert "ArtsNSW (n.d., p. 5)" in text
+        assert "ArtsNSW (ArtsNSW" not in text
+        assert "Australian Bureau of Statistics (2005, 2008)" in text
+        assert "A K Smith (2020, p. 5)" in text
+        assert "Larsen, Green, and Withers (2021, p. 5)" in text
+        assert "(Popper 1959, p. 41, cited in O'Sullivan 2024, p. 22)" in text
+        assert "(Privacy Act 1988 (Cth), s. 13)" in text
+
+        # Version 2 round-trip re-links both primary locator and AU legislation cleanly
+        evidence = EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S7",
+                    title="Method review",
+                    authors=("O'Sullivan, M",),
+                    year="2024",
+                    source_type="book",
+                ),
+                EvidenceRecord(
+                    source_id="S8",
+                    title="Privacy Act 1988",
+                    authors=(),
+                    jurisdiction="AU",
+                    year="1988",
+                    source_type="legislation",
+                ),
+            )
+        )
+        v2_doc = Document()
+        v2_doc.add_heading("Introduction", level=1)
+        v2_doc.add_paragraph(
+            "Secondary (Popper 1959, p. 41, cited in O'Sullivan 2024, p. 22) and "
+            "(Privacy Act 1988 (Cth), s. 13) plus (Privacy Act 1988 (Cth)) apply."
+        )
+        v2_path = tmp_path / "v2_plain.docx"
+        v2_doc.save(str(v2_path))
+        contract = _sample_contract("harvard_au")
+        parent = ManuscriptIR(
+            sequence_id="ARTS2090-1",
+            revision=1,
+            contract_sha256=contract.content_sha256(),
+            evidence_sha256=evidence.catalog_sha256,
+            title="Test",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=True,
+                    paragraphs=(
+                        (
+                            SentenceUnit(
+                                sentence_id="s-1",
+                                text="Draft.",
+                                origin="student_complete",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        imp = import_edited_word_manuscript(
+            v2_path,
+            sequence_id="ARTS2090-2",
+            parent_manuscript=parent,
+            contract=contract,
+            evidence=evidence,
+            referencing_style="harvard_au",
+        )
+        imported = "\n".join(
+            s.text for sec in imp.manuscript.sections for para in sec.paragraphs for s in para
+        )
+        assert imp.unrecognized_citations == ()
+        assert "[Popper, 1959, p. 41, cited in @S7, p. 22]" in imported
+        assert "[@S8, s. 13]" in imported
+        assert "[@S8]" in imported
+
+    def test_writer_markers_media_in_press_list_of_refs_and_placeless_book(self) -> None:
+        from essay_writer.citations.textutil import is_reference_heading
+        from essay_writer.citations.writer_markers import _reference_hits
+
+        assert is_reference_heading("List of References") is True
+        assert _reference_hits("List of References\n")
+
+        for ref_line in (
+            "My Brilliant Career, 1979, motion picture, NSWFC, Sydney.",
+            "Lingua Franca 2007, podcast radio programme, ABC, 12 May.",
+            "Four Corners 2020, television program, ABC, Sydney, 12 May.",
+            "Smith, A in press a, 'Urban housing', Journal of Policy, vol. 1.",
+            "Smith, A forthcoming b, 'Urban housing', Journal of Policy, vol. 1.",
+            "Smith, A 2020, Urban housing policy, Melbourne University Press.",
+        ):
+            assert is_reference_line(ref_line) is True, ref_line
+            assert _reference_hits(ref_line), ref_line
+
+        # Negative prose guard: ordinary sentence mentioning motion picture is not a reference line
+        assert is_reference_line("In 1979, motion picture technology changed rapidly.") is False
+
+    def test_brief_detection_uq_negation_cover_cues_and_lse_negative_guard(self) -> None:
+        # UQ + prose guard override in rubric context
+        uq_brief = (
+            "Referencing: Explain and discuss your evidence using University of Queensland "
+            "Harvard referencing style.\n"
+        )
+        assert detect_referencing_styles(uq_brief)["recommended_style"] == "harvard_au"
+
+        # Cover header cues (UNSW Business School + CRICOS) + LSE in body prose must NOT override!
+        unsw_lse_brief = (
+            "UNSW Business School\n"
+            "CRICOS Provider Code 00098G\n"
+            "Assessment Brief\n"
+            "The LSE index rose by 12% in 2023.\n"
+            "Referencing: Use Harvard referencing.\n"
+        )
+        assert detect_referencing_styles(unsw_lse_brief)["recommended_style"] == "harvard_au"
+
+        # Hyphenated AGPS-Harvard & post-word Harvard referencing (Australian)
+        assert (
+            detect_referencing_styles("Referencing: Use AGPS-Harvard style.")["recommended_style"]
+            == "harvard_au"
+        )
+        assert (
+            detect_referencing_styles("Use Harvard referencing (Australian).")["recommended_style"]
+            == "harvard_au"
+        )
+
+        # Trailing negation aligned in both detect_referencing_styles and brief_contradictions
+        neg_briefs = (
+            "Use APA 7th referencing. Harvard (UNSW) referencing style is not accepted.",
+            "Use APA 7th referencing. Harvard (Australian / UNSW) must not be used.",
+            "Use Australian Harvard. APA 7th referencing style should not be used.",
+        )
+        for nb in neg_briefs:
+            assert brief_contradictions(nb) == [], nb
+        assert detect_referencing_styles(neg_briefs[0])["supported_styles"] == ["apa7"]
+        assert detect_referencing_styles(neg_briefs[1])["supported_styles"] == ["apa7"]
+        assert detect_referencing_styles(neg_briefs[2])["supported_styles"] == ["harvard_au"]
+
+    def test_annotation_prose_rejects_unsw_stubs_and_saved_sources_styles(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from essay_writer.citations.annotation_prose import prose_issues
+        from essay_writer.research import saved_sources
+        from essay_writer.workspace import paths as ws_paths
+
+        src = {
+            "author": "Smith, Jane",
+            "year": "2020",
+            "title": "Urban housing reform",
+            "container": "Journal of Urban Policy",
+            "volume": "12",
+            "issue": "3",
+            "doi": "10.1234/utr.2020",
+        }
+        for stub in (
+            "Smith, JA 2020, 'Urban housing reform', Journal of Urban Policy, vol. 12, no. 3, DOI:10.1234/utr.2020.",
+            "Example Org 2024, National strategy, accessed 12 May 2024, <https://example.org/strategy>.",
+            "Karskens, G 1997, The Rocks: life in early Sydney, Melbourne University Press, Melbourne.",
+        ):
+            issues = prose_issues(
+                "S1", src, "Urban housing reform examined zoning.", stub, annotation=True
+            )
+            assert issues and issues[0]["code"] == "annotation-prose", stub
+
+        with_prose = (
+            "Example Org 2024, National strategy, accessed 12 May 2024, <https://example.org/strategy>. "
+            "This policy outlines national priorities and directly supports the evaluation section."
+        )
+        assert (
+            prose_issues(
+                "S1", src, "National priorities and policy evaluation.", with_prose, annotation=True
+            )
+            == []
+        )
+
+        # saved_sources style routing (harvard_au + apa7) and _note_support skipping UNSW ref line
+        ws = tmp_path / "ws_saved"
+        ws.mkdir()
+        monkeypatch.setattr(ws_paths, "workspace_root", lambda: ws)
+        monkeypatch.setattr(saved_sources, "workspace_root", lambda: ws)
+        monkeypatch.setattr(saved_sources, "work_dir", lambda eid: ws / "Essay-writer" / eid)
+        au_ref = saved_sources.full_reference(src, referencing_style="harvard_au")
+        assert "Smith, J 2020," in au_ref
+        assert "DOI:10.1234/utr.2020." in au_ref
+
+        rev_dir = saved_sources.review_dir("ARTS2090")
+        rev_dir.mkdir(parents=True, exist_ok=True)
+        note_file = rev_dir / "p1.md"
+        note_file.write_text(
+            "Karskens, G 1997, The Rocks: life in early Sydney, Melbourne University Press, Melbourne.\n\n"
+            "This book examines early colonial Sydney housing patterns.\n",
+            encoding="utf-8",
+        )
+        rel_note = "Essay-writer/ARTS2090/output/reviews/p1.md"
+        assert (
+            saved_sources._note_support(rel_note, "ARTS2090")
+            == "This book examines early colonial Sydney housing patterns."
+        )
+
+        received = saved_sources.receive_sources(
+            "ARTS2090",
+            [
+                {
+                    "id": "p1",
+                    "author": "ArtsNSW",
+                    "organisation": True,
+                    "year": "",
+                    "title": "Annual grants",
+                    "url": "https://example.org/grants",
+                    "accessed": "10 May 2024",
+                }
+            ],
+            {"p1": rel_note},
+            referencing_style="harvard_au",
+        )
+        assert received["entries"][0]["in_text"] == "(ArtsNSW n.d.)"
+        assert "no date" not in received["entries"][0]["in_text"].casefold()
+        list_txt = saved_sources.student_list_text("ARTS2090", referencing_style="harvard_au")
+        assert "(ArtsNSW n.d.)" in list_txt
+        assert "no date" not in list_txt.casefold()
+        apa_txt = saved_sources.student_list_text("ARTS2090", referencing_style="apa7")
+        assert "(ArtsNSW, n.d.)" in apa_txt

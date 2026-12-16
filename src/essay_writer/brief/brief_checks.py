@@ -218,18 +218,26 @@ _HARVARD_APA_SLASH = re.compile(r"(?i)\b(?:harvard\s*/\s*apa|apa\s*/\s*harvard)\
 _HARVARD_APA = re.compile(r"(?i)harvard\s*/\s*apa|\bharvard\b.*\bapa\b|\bapa\b.*\bharvard\b")
 _NEG_APA = re.compile(
     r"(?i)(?:"
-    r"\b(?:not|no|never|avoid|without|rather\s+than|instead\s+of|do\s+not\s+use|don['’]t\s+use)\s+"
-    r"(?:use\s+)?apa\b"
-    r"|\bapa\s+(?:is\s+not|must\s+not|should\s+not|not\s+(?:accepted|allowed|permitted|used))\b"
+    r"\b(?:not|no|never|avoid|without|rather\s++than|instead\s++of|do\s++not\s++use|don['’]t\s++use)\s++"
+    r"(?:use\s++)?(?:the\s++)?apa\b"
+    r"|\bapa"
+    r"(?:\s*+\([^()\n]{1,40}\))?"
+    r"(?:\s++(?:[1-9]|1\d)(?:st|nd|rd|th)(?:\s++ed(?:ition)?\.?)?)?"
+    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
+    r"\s++(?:(?:is|are)\s++(?:not|never)|(?:must|should)\s++not(?:\s++be)?|"
+    r"not\s++(?:accepted|acceptable|allowed|permitted|used|required))\b"
     r")"
 )
 _NEG_HARVARD = re.compile(
     r"(?i)(?:"
     r"\b(?:not|no|never|avoid|without|rather\s++than|instead\s++of|do\s++not\s++use|don['’]t\s++use)\s++"
-    r"(?:use\s++)?(?:the\s++)?(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)\s++)?harvard\b"
-    r"|\b(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)\s++)?harvard"
-    r"(?:\s++(?:referencing|style|citations?))?\s++"
-    r"(?:is\s++not|must\s++not|should\s++not|not\s++(?:accepted|acceptable|allowed|permitted|used))\b"
+    r"(?:use\s++)?(?:the\s++)?(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)[\s-]++)?harvard\b"
+    r"|\b(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)[\s-]++)?harvard"
+    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
+    r"(?:\s*+\([^()\n]{1,40}\))?"
+    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
+    r"\s++(?:(?:is|are)\s++(?:not|never)|(?:must|should)\s++not(?:\s++be)?|"
+    r"not\s++(?:accepted|acceptable|allowed|permitted|used|required))\b"
     r")"
 )
 _TOTAL_100 = re.compile(

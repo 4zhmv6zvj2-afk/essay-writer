@@ -10,7 +10,7 @@ from camp_cite.styles.base import StylePlugin
 from camp_cite.styles.harvard_au import HarvardAuPlugin
 from camp_cite.styles.harvard_ctr import HarvardCtrPlugin
 
-_ALIAS_SEP = re.compile(r"[\s_\-(),]+")
+_ALIAS_SEP = re.compile(r"[\s_\-(),/]+")
 
 _PLUGINS: dict[str, StylePlugin] = {}
 _ALIASES: dict[str, str] = {}

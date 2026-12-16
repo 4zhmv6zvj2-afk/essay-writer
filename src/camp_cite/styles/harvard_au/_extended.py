@@ -133,6 +133,11 @@ _US_CODE_RE: Final[re.Pattern[str]] = re.compile(
 _CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 
 
+_FILM_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:motion\s++picture|film|movie|documentary)\b", re.IGNORECASE
+)
+
+
 def is_legal_source(card: SourceCard) -> bool:
     """True when ``card`` is ``legislation`` or ``case_law``."""
     return normalize_source_type(card.source_type) in {SourceType.LEGISLATION, SourceType.CASE_LAW}
@@ -144,9 +149,9 @@ def is_unsw_film(card: SourceCard) -> bool:
         return False
     raw_type = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
     genre_low = clean_genre_key(card.genre)
-    if raw_type in {"film", "movie", "motion_picture"}:
+    if raw_type in {"film", "movie", "motion_picture", "documentary"}:
         return True
-    if any(tok in genre_low for tok in ("motion picture", "film", "movie")):
+    if _FILM_WORD_RE.search(genre_low) is not None:
         return True
     if (
         not card.authors
@@ -155,6 +160,21 @@ def is_unsw_film(card: SourceCard) -> bool:
     ):
         return True
     return False
+
+
+def is_unsw_tv_episode(card: SourceCard) -> bool:
+    """True when an ``audiovisual`` card is a TV episode (single-quoted roman title in UNSW)."""
+    if normalize_source_type(card.source_type) != SourceType.AUDIOVISUAL:
+        return False
+    raw_type = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+    genre_low = clean_genre_key(card.genre)
+    is_tv = raw_type in {"tv_programme", "tv_episode", "broadcast"} or any(
+        tok in genre_low for tok in ("television", "tv program", "tv programme", "tv series")
+    )
+    if not is_tv:
+        return False
+    series = clean_str(card.container_title)
+    return bool(series and (raw_type == "tv_episode" or "episode" in genre_low or card.part_label))
 
 
 def _resolve_au_jurisdiction_label(raw_jurisdiction: str) -> tuple[str, bool]:
@@ -303,7 +323,10 @@ def _format_software_unsw(
                 builder.space_if_needed()
                 builder.append(f"'{title}'")
                 append_translated_title(builder, card)
-            genre_lbl = clean_str(card.genre) or "Generative AI chat"
+            if not creators:
+                builder.space_if_needed()
+                builder.append(year_display)
+            genre_lbl = clean_str(card.genre).strip("[]").strip() or "Generative AI chat"
             builder.append(f" [{genre_lbl}]")
             model_name = strip_stray_trailing_period(clean_str(card.container_title))
             if model_name:
@@ -321,18 +344,19 @@ def _format_software_unsw(
                 builder.space_if_needed()
                 builder.append(title, italic=True)
                 append_translated_title(builder, card)
+            if not creators:
+                builder.space_if_needed()
+                builder.append(year_display)
             if ver:
                 builder.append(f" ({ver})")
-            genre_lbl = clean_str(card.genre) or (
-                clean_str(card.descriptors[0]) if card.descriptors else "Large language model"
+            raw_genre = clean_str(card.genre).strip("[]").strip()
+            raw_desc = (
+                clean_str(card.descriptors[0]).strip("[]").strip() if card.descriptors else ""
             )
+            genre_lbl = raw_genre or raw_desc or "Large language model"
             if genre_lbl:
                 genre_lbl = genre_lbl[0].upper() + genre_lbl[1:]
                 builder.append(f" [{genre_lbl}]")
-
-        if not creators:
-            builder.space_if_needed()
-            builder.append(f"{year_display},")
 
         url = canonical_url(card.url)
         accessed_us = format_accessed_date_us(card.accessed_date)
@@ -362,9 +386,9 @@ def _format_software_unsw(
 
     raw_sw = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
     default_bracket = "Mobile app" if raw_sw == "mobile_app" else "Computer software"
-    genre_lbl = clean_str(card.genre) or (
-        clean_str(card.descriptors[0]) if card.descriptors else default_bracket
-    )
+    raw_genre = clean_str(card.genre).strip("[]").strip()
+    raw_desc = clean_str(card.descriptors[0]).strip("[]").strip() if card.descriptors else ""
+    genre_lbl = raw_genre or raw_desc or default_bracket
     if genre_lbl:
         genre_lbl = genre_lbl[0].upper() + genre_lbl[1:]
     ver = format_version_unsw(card.version)
@@ -468,8 +492,9 @@ def _format_audiovisual_unsw(
         series = format_container_title(card, target_casing="sentence")
         if series and (raw_type == "tv_episode" or "episode" in genre_low or card.part_label):
             if title:
-                builder.append(f"'{title}' {year_display}")
+                builder.append(f"'{title}'")
                 append_translated_title(builder, card)
+                builder.append(f" {year_display}")
             else:
                 builder.append(year_display)
             builder.comma_if_needed()
@@ -695,8 +720,11 @@ def _format_conference_paper_unsw(
         builder.comma_if_needed()
         if card.editors:
             ed_names = format_natural_contributors_list(card.editors)
-            ed_lbl = "ed." if len(card.editors) == 1 else "eds"
-            builder.append(f"in {ed_names} ({ed_lbl}), ")
+            if ed_names:
+                ed_lbl = "ed." if len(card.editors) == 1 else "eds"
+                builder.append(f"in {ed_names} ({ed_lbl}), ")
+            else:
+                builder.append("in ")
         else:
             builder.append("in ")
         builder.append(container, italic=True)
@@ -884,10 +912,15 @@ def format_legal_in_text_runs(card: SourceCard) -> tuple[tuple[TextRun, ...], st
 
     if stype == SourceType.LEGISLATION:
         juris_label, is_au = _resolve_au_jurisdiction_label(card.jurisdiction)
-        runs: list[TextRun] = [TextRun(label, italic=True)]
-        if is_au and juris_label and not _jurisdiction_is_obvious(juris_label, label):
+        display_label = label
+        if is_au and card.published_date is not None and card.published_date.status != "no_date":
+            pub_yr = base_year_label(card.published_date, "")
+            if pub_yr and pub_yr != "n.d." and not text_contains_year(label, pub_yr):
+                display_label = f"{label} {pub_yr}"
+        runs: list[TextRun] = [TextRun(display_label, italic=True)]
+        if is_au and juris_label and not _jurisdiction_is_obvious(juris_label, display_label):
             runs.append(TextRun(f" ({juris_label})", italic=False))
-        return (tuple(runs), f"law:{label.casefold()}|{juris_label.casefold()}")
+        return (tuple(runs), f"law:{display_label.casefold()}|{juris_label.casefold()}")
 
     return ((TextRun(label, italic=True),), f"case:{label.casefold()}")
 
@@ -915,13 +948,17 @@ def format_legal_in_text_date(
         else:
             year_str = attach_year_suffix(missing_year, year_suffix)
 
-    if (
-        stype == SourceType.LEGISLATION
-        and year_str
-        and not year_suffix
-        and text_contains_year(label, year_str)
-    ):
-        return ""
+    if stype == SourceType.LEGISLATION and year_str and not year_suffix:
+        _juris_label, is_au = _resolve_au_jurisdiction_label(card.jurisdiction)
+        if text_contains_year(label, year_str):
+            return ""
+        if (
+            is_au
+            and card.published_date is not None
+            and card.published_date.status != "no_date"
+            and year_str != "n.d."
+        ):
+            return ""
     return year_str
 
 
@@ -933,4 +970,5 @@ __all__ = [
     "is_legal_source",
     "is_unsw_film",
     "is_unsw_title_led_av",
+    "is_unsw_tv_episode",
 ]

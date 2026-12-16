@@ -25,10 +25,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from camp_cite import CitationCluster, CitationItem
+from essay_writer.citations.camp_cite_adapter import (
+    format_reference_for_style,
+    get_essay_style,
+    normalize_essay_style,
+    source_mapping_to_card,
+)
 from essay_writer.citations.cite_open import printed_pages_for
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import PAREN, fold_name
-from essay_writer.citations.writer_markers import marker_ids
+from essay_writer.citations.writer_markers import is_reference_line, marker_ids
 from essay_writer.research.search_state import load_gather_record, load_search_card
 from essay_writer.research.sources import (
     ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
@@ -290,16 +297,52 @@ def _text(value: object) -> str:
     return ""
 
 
-def short_in_text(author: object, year: object) -> str:
-    """Short Harvard citation stored on the entry. Empty when the name or year is missing."""
-    return short_form({"author": author, "year": year})
+def _plugin_in_text(source: Mapping[str, Any], referencing_style: str) -> str:
+    canon = normalize_essay_style(referencing_style)
+    raw_id = _text(source.get("source_id") or source.get("id") or source.get("short_id")) or "S1"
+    card = source_mapping_to_card(source, source_id=raw_id)
+    plugin = get_essay_style(canon)
+    plan = plugin.plan_document([card])
+    cluster = CitationCluster(
+        occurrence_id="list-0",
+        form="parenthetical",
+        items=(CitationItem(source_id=card.source_id),),
+        position_index=0,
+    )
+    return plugin.render_cluster(cluster, plan).inline_text
 
 
-def full_reference(source: dict[str, Any]) -> str:
-    """Full Harvard line stored on the entry. The later print copies this string."""
+def short_in_text(
+    author: object,
+    year: object,
+    *,
+    referencing_style: str | None = None,
+    source: Mapping[str, Any] | None = None,
+) -> str:
+    """Short in-text citation stored on the entry. Defaults to Harvard (Cite Them Right, UK)."""
+    if referencing_style is None or normalize_essay_style(referencing_style) == "harvard_ctr":
+        return short_form({"author": author, "year": year})
+    payload: dict[str, Any] = dict(source) if isinstance(source, Mapping) else {}
+    if _text(author) and not _text(payload.get("author")):
+        payload["author"] = _text(author)
+    if _text(year) and not _text(payload.get("year")):
+        payload["year"] = _text(year)
+    if not _text(payload.get("author")) and not payload.get("authors"):
+        return ""
+    return _plugin_in_text(payload, referencing_style)
 
-    display_only = {key: value for key, value in source.items() if key != "authors"}
-    return format_reference(display_only).text
+
+def full_reference(
+    source: dict[str, Any],
+    *,
+    referencing_style: str | None = None,
+) -> str:
+    """Full reference line stored on the entry. Defaults to Harvard (Cite Them Right, UK)."""
+    if referencing_style is None or normalize_essay_style(referencing_style) == "harvard_ctr":
+        display_only = {key: value for key, value in source.items() if key != "authors"}
+        return format_reference(display_only).text
+    formatted, _runs = format_reference_for_style(source, referencing_style=referencing_style)
+    return formatted
 
 
 def _label(entry: dict[str, Any]) -> str:
@@ -808,7 +851,12 @@ def _match(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, A
     return None
 
 
-def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
+def _entry_from_source(
+    source: dict[str, Any],
+    note: str,
+    *,
+    referencing_style: str | None = None,
+) -> dict[str, Any]:
     author = _text(source.get("author"))
     year = _text(source.get("year"))
     entry: dict[str, Any] = {
@@ -818,8 +866,8 @@ def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
         "year": year,
         "title": _text(source.get("title")),
         "doi": _text(source.get("doi")),
-        "in_text": short_in_text(author, year),
-        "reference": full_reference(source),
+        "in_text": short_in_text(author, year, referencing_style=referencing_style, source=source),
+        "reference": full_reference(source, referencing_style=referencing_style),
         "note": note,
     }
     for key in _PRINT_FIELDS:
@@ -914,6 +962,8 @@ def _enrich_frozen(
     previous: dict[str, Any],
     note: str,
     incoming: Mapping[str, Any],
+    *,
+    referencing_style: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
     """Keep populated frozen fields intact while filling previously empty verified fields."""
     kept = _freeze(previous, note)
@@ -971,14 +1021,19 @@ def _enrich_frozen(
             or "author" in enriched_official
             or "year" in enriched_official
         ):
-            rebuilt_short = short_in_text(kept.get("author"), kept.get("year"))
+            rebuilt_short = short_in_text(
+                kept.get("author"),
+                kept.get("year"),
+                referencing_style=referencing_style,
+                source=kept,
+            )
             if rebuilt_short:
                 kept["in_text"] = rebuilt_short
         basis: dict[str, Any] = dict(kept)
         basis["id"] = _text(kept.get("source_id"))
         if incoming.get("organisation") and not basis.get("organisation"):
             basis["organisation"] = incoming.get("organisation")
-        rebuilt_ref = full_reference(basis)
+        rebuilt_ref = full_reference(basis, referencing_style=referencing_style)
         if rebuilt_ref:
             kept["reference"] = rebuilt_ref
     return kept, enriched_official, repaired_from
@@ -1184,6 +1239,8 @@ def receive_sources(
     essay_id: str,
     sources: list[dict[str, Any]],
     notes: dict[str, str],
+    *,
+    referencing_style: str | None = None,
 ) -> dict[str, Any]:
     """Add gathered sources to the one list. A source already listed keeps its entry and its note.
 
@@ -1202,7 +1259,7 @@ def receive_sources(
             if previous is not None:
                 kept_note = _text(previous.get("note")) or note
                 replacement, enriched_official, repaired_from = _enrich_frozen(
-                    previous, kept_note, source
+                    previous, kept_note, source, referencing_style=referencing_style
                 )
                 author_basis = replacement if "author" in enriched_official else previous
                 replacement["authors"] = stored_authors(author_basis, _source_lookup(source))
@@ -1213,7 +1270,9 @@ def receive_sources(
                 already.append(ALREADY.format(label=_label(replacement)))
                 continue
             ident = _text(source.get("id"))
-            added = _entry_from_source(source, notes.get(ident, ""))
+            added = _entry_from_source(
+                source, notes.get(ident, ""), referencing_style=referencing_style
+            )
             added["authors"] = stored_authors(added, _source_lookup(source))
             entries.append(added)
         gathered_rows = all_gathered(essay_id)
@@ -1223,7 +1282,9 @@ def receive_sources(
             if _is_bare_placeholder(source) or (incoming_rows and _is_stale_summary_stub(source)):
                 continue
             ident = _text(source.get("id"))
-            added = _entry_from_source(source, notes.get(ident, ""))
+            added = _entry_from_source(
+                source, notes.get(ident, ""), referencing_style=referencing_style
+            )
             added["authors"] = stored_authors(added, _source_lookup(source))
             entries.append(added)
         remembered: list[dict[str, Any]] = [*incoming_rows, *gathered_rows]
@@ -1590,7 +1651,11 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
     return shown
 
 
-def student_list_text(essay_id: str) -> str:
+def student_list_text(
+    essay_id: str,
+    *,
+    referencing_style: str | None = None,
+) -> str:
     """Plain list for the research notes the student already receives."""
     presented = load_citation_list(essay_id)
     lines = ["Citation list"]
@@ -1598,9 +1663,21 @@ def student_list_text(essay_id: str) -> str:
     if not entries:
         lines.append(_text(presented.get("gap")) or EMPTY_GAP)
         return "\n".join(lines)
+    canon = normalize_essay_style(referencing_style) if referencing_style is not None else None
     for entry in entries:
-        in_text = _text(entry.get("in_text"))
-        reference = _text(entry.get("reference"))
+        if canon is not None and canon != "harvard_ctr":
+            in_text = short_in_text(
+                entry.get("author"),
+                entry.get("year"),
+                referencing_style=canon,
+                source=entry,
+            ) or _text(entry.get("in_text"))
+            reference = full_reference(entry, referencing_style=canon) or _text(
+                entry.get("reference")
+            )
+        else:
+            in_text = _text(entry.get("in_text"))
+            reference = _text(entry.get("reference"))
         if in_text:
             lines.append(in_text)
         if reference:
@@ -1670,14 +1747,23 @@ def _entry_authors(entry: Mapping[str, Any]) -> list[dict[str, str]]:
     return []
 
 
-def _writer_label(entry: Mapping[str, Any], authors: list[dict[str, str]]) -> str:
+def _writer_label(
+    entry: Mapping[str, Any],
+    authors: list[dict[str, str]],
+    *,
+    referencing_style: str | None = None,
+) -> str:
     names = [
         item.get("family") or item.get("organisation") or item.get("given") or ""
         for item in authors
     ]
     names = [name for name in names if name]
     year = _text(entry.get("year"))
-    year_part = f"({year})" if year else "(no date)"
+    canon = (
+        normalize_essay_style(referencing_style) if referencing_style is not None else "harvard_ctr"
+    )
+    missing_lbl = "n.d." if canon in {"harvard_au", "apa7"} else "no date"
+    year_part = f"({year})" if year else f"({missing_lbl})"
     if names:
         if len(names) == 1:
             lead = names[0]
@@ -1721,7 +1807,9 @@ def _note_support(note_raw: str, essay_id: str | None = None) -> str:
     for index, line in enumerate(lines):
         if line.startswith("#") or _NOTE_META.match(line):
             continue
-        if index == 0 and ("Available at:" in line or "doi:" in line.casefold()):
+        if index == 0 and (
+            "Available at:" in line or "doi:" in line.casefold() or is_reference_line(line)
+        ):
             continue
         return _first_sentence(line)
     return ""
@@ -1801,25 +1889,30 @@ def writer_source_line(
     entry: Mapping[str, Any],
     *,
     gathered: Sequence[Mapping[str, Any]] | None = None,
+    referencing_style: str | None = None,
 ) -> str:
     """One saved source in the named-id form shown to the writing model."""
     short_id = _text(entry.get("short_id")) or _text(entry.get("source_id"))
     authors = _entry_authors(entry)
-    label = _writer_label(entry, authors)
+    label = _writer_label(entry, authors, referencing_style=referencing_style)
     count = _author_count_label(authors)
     supports = _support_label(essay_id, entry, authors, gathered)
     printed = _printed_pages_label(essay_id, entry)
     return f"{short_id} · {label} · {count} · {supports} · {printed}"
 
 
-def writer_sources_lines(essay_id: str) -> list[str]:
+def writer_sources_lines(
+    essay_id: str,
+    *,
+    referencing_style: str | None = None,
+) -> list[str]:
     """Saved sources for this sequence in named-id form for the writing model."""
     if not list_written(essay_id):
         return []
     entries = _raw(essay_id).get("entries") or []
     gathered = all_gathered(essay_id)
     return [
-        writer_source_line(essay_id, entry, gathered=gathered)
+        writer_source_line(essay_id, entry, gathered=gathered, referencing_style=referencing_style)
         for entry in entries
         if isinstance(entry, dict)
         and _text(entry.get("short_id"))

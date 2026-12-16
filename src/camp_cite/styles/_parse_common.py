@@ -110,6 +110,29 @@ _ORIG_YEAR_PAIR_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/((?:1[5-9]\d{2}|20\d{2}))([a-z]?)$"
 )
 _STATUS_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"[-\s]([a-z])$")
+_ND_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:n\.d\.(?:[-\s]?([a-z]))?|n\.d|no date(?:[-\s]([a-z]))?)$"
+)
+_INITIALS_OR_STACKED_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}$"
+)
+_LEGAL_INSTRUMENT_KEYWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "Act",
+        "Law",
+        "Code",
+        "Regulation",
+        "Regulations",
+        "Ordinance",
+        "Bill",
+        "Directive",
+        "Treaty",
+        "Charter",
+        "Convention",
+        "Statute",
+        "Constitution",
+    }
+)
 _MONTH_DAY_US_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Za-z]{3,10})\.?\s++(\d{1,2})(?:,\s*+(\d{4}))?$",
 )
@@ -124,7 +147,7 @@ _ANGLE_URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 _URL_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>\"']{4,300}", re.IGNORECASE)
 _DOI_PREFIX_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})",
+    r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>\"']{1,200})",
     re.IGNORECASE,
 )
 _TRAILING_ED_ROLE_RE: Final[re.Pattern[str]] = re.compile(
@@ -569,8 +592,12 @@ def normalize_year_token(raw: str) -> tuple[str, str, int | None, str]:
     """Return ``(year_norm, status, year_int, year_suffix)`` from a raw year/status token."""
     low = " ".join(raw.strip().casefold().split())
     if low.startswith(("n.d", "no date")):
-        m_suf = _STATUS_SUFFIX_RE.search(low)
-        suf = m_suf.group(1) if m_suf else ""
+        m_nd = _ND_SUFFIX_RE.fullmatch(low)
+        if m_nd is not None:
+            suf = m_nd.group(1) or m_nd.group(2) or ""
+        else:
+            m_suf = _STATUS_SUFFIX_RE.search(low)
+            suf = m_suf.group(1) if m_suf else ""
         return (f"nd{suf}", "no_date", None, suf)
     if low.startswith("in press"):
         m_suf = _STATUS_SUFFIX_RE.search(low)
@@ -693,19 +720,19 @@ def extract_doi_or_url(raw_token: str) -> tuple[str, str, str]:
         # Preserve original suffix casing after strict canonical validation.
         if canonical_doi(cleaned):
             parsed = urlsplit(cleaned if "://" in cleaned else f"https://{cleaned}")
-            doi_display = parsed.path.lstrip("/").rstrip(".")
+            doi_display = strip_trailing_url_punct(parsed.path.lstrip("/"))
             if canonical_doi(doi_display):
                 return (doi_display, "", "")
         return ("", "", "")
 
     m_doi = _DOI_PREFIX_TOKEN_RE.search(cleaned)
     if m_doi is not None:
-        cand = m_doi.group(1).rstrip(".,;)")
+        cand = strip_trailing_url_punct(m_doi.group(1))
         if canonical_doi(cand):
             return (cand, "", "")
 
     if cleaned.casefold().startswith("10."):
-        cand = cleaned.rstrip(".,;)")
+        cand = strip_trailing_url_punct(cleaned)
         if canonical_doi(cand):
             return (cand, "", "")
 
@@ -831,15 +858,36 @@ def split_reference_sentences(text: str) -> list[str]:
     return out
 
 
-def _looks_like_initials_or_given(token: str) -> bool:
+def _split_given_and_dropping_particle(token: str) -> tuple[str, str]:
+    """Split trailing lowercase dropping particle(s) off a given-name/initials token (e.g. ``C de``)."""
     t = token.strip()
     if not t:
+        return ("", "")
+    words = t.split()
+    cut = len(words)
+    while cut > 1 and words[cut - 1].islower() and words[cut - 1] in AUTHOR_PARTICLES:
+        cut -= 1
+    if cut < len(words):
+        return (" ".join(words[:cut]), " ".join(words[cut:]))
+    return (t, "")
+
+
+def _looks_like_initials_only(token: str) -> bool:
+    given_core, _dp = _split_given_and_dropping_particle(token)
+    if not given_core:
         return False
-    # Dotted initials: A. / A.B. / A. B. / J.-P.
-    if re.fullmatch(r"(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}", t):
+    return _INITIALS_OR_STACKED_RE.fullmatch(given_core) is not None
+
+
+def _looks_like_initials_or_given(token: str) -> bool:
+    given_core, _dp = _split_given_and_dropping_particle(token)
+    if not given_core:
+        return False
+    # Dotted or undotted initials: A. / A.B. / A. B. / J.-P. / JA / C (with optional dropping particle)
+    if _INITIALS_OR_STACKED_RE.fullmatch(given_core):
         return True
     # Natural given name(s) without trailing punctuation (1-3 words)
-    words = t.split()
+    words = given_core.split()
     if 1 <= len(words) <= 3 and all(w[0].isupper() for w in words if w):
         return True
     return False
@@ -952,9 +1000,15 @@ def parse_reference_author_slot(
         )
 
     # Check if the whole string is a parent-child organisation (e.g. "World Health Organization, Regional Office")
-    first_chunk = raw.split(",", 1)[0].strip()
-    if is_organisation_name(first_chunk) and not _looks_like_initials_or_given(
-        raw.split(",", 1)[1].strip()
+    first_chunk, second_chunk = (part.strip() for part in raw.split(",", 1))
+    second_is_other_author = bool(
+        re.match(r"^(?:&|and)\s++", second_chunk)
+        or (_AUTHOR_JOIN_RE.search(second_chunk) is not None and "," in second_chunk)
+    )
+    if (
+        is_organisation_name(first_chunk)
+        and not second_is_other_author
+        and not _looks_like_initials_only(second_chunk)
     ):
         return (
             (Contributor(family=raw, literal=raw, is_organisation=True, role=role),),
@@ -967,24 +1021,32 @@ def parse_reference_author_slot(
     # Only split when what follows looks like a surname followed by a comma.
     groups = _split_inverted_author_list(raw)
     contributors: list[Contributor] = []
-    for fam, given, suffix in groups:
+    for fam, given, dropping_particle, suffix in groups:
         if fam:
-            contributors.append(Contributor(family=fam, given=given, suffix=suffix, role=role))
+            contributors.append(
+                Contributor(
+                    family=fam,
+                    given=given,
+                    dropping_particle=dropping_particle,
+                    suffix=suffix,
+                    role=role,
+                )
+            )
     return (tuple(contributors), is_editors, has_et_al, tuple(warnings))
 
 
-def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str]]:
-    """Split ``Smith, A., Jones, B., & Lee, C.`` or ``Smith, A. and Jones, B.`` into ``(family, given, suffix)``."""
+def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str, str]]:
+    """Split ``Smith, A., Jones, B., & Lee, C.`` or ``Gaulle, C de`` into ``(family, given, dropping_particle, suffix)``."""
     # Normalize ", & " / " & " / ", and " / " and " into ", " before pairing comma-separated fields
     normalized = re.sub(r",?\s++(?:&|and)\s++", ", ", raw)
     tokens = [tok.strip() for tok in normalized.split(",") if tok.strip()]
-    out: list[tuple[str, str, str]] = []
+    out: list[tuple[str, str, str, str]] = []
     idx = 0
     n = len(tokens)
     while idx < n:
         fam = tokens[idx]
         if idx + 1 < n and _looks_like_initials_or_given(tokens[idx + 1]):
-            given = tokens[idx + 1]
+            given, dropping_particle = _split_given_and_dropping_particle(tokens[idx + 1])
             suffix = ""
             idx += 2
             if idx < n and tokens[idx].rstrip(".") in {
@@ -992,14 +1054,14 @@ def _split_inverted_author_list(raw: str) -> list[tuple[str, str, str]]:
             }:
                 suffix = tokens[idx]
                 idx += 1
-            out.append((fam, given, suffix))
+            out.append((fam, given, dropping_particle, suffix))
         else:
             # Handle trailing generational suffix attached to previous author
             if out and fam.rstrip(".") in {s.rstrip(".") for s in GENERATIONAL_SUFFIXES}:
-                prev_f, prev_g, _prev_s = out[-1]
-                out[-1] = (prev_f, prev_g, fam)
+                prev_f, prev_g, prev_dp, _prev_s = out[-1]
+                out[-1] = (prev_f, prev_g, prev_dp, fam)
             else:
-                out.append((fam, "", ""))
+                out.append((fam, "", "", ""))
             idx += 1
     return out
 
@@ -1064,7 +1126,13 @@ def is_plausible_author_phrase(author_text: str) -> bool:
         return False
     first_low = words[0].casefold()
     if first_low in _NON_AUTHOR_FIRST_WORDS:
-        return False
+        is_legal_title = (
+            len(words) >= 2
+            and words[0][0].isupper()
+            and any(w in _LEGAL_INSTRUMENT_KEYWORDS for w in words)
+        )
+        if not is_legal_title:
+            return False
     if not any(w[0].isupper() for w in words):
         return False
     digit_check = cleaned
@@ -1282,6 +1350,7 @@ def extract_narrative_author_span(
             collected_indices.append(idx)
             idx -= 1
             continue
+        is_single_upper_initial = len(unquoted_head) == 1 and unquoted_head.isupper()
         if unquoted_head and unquoted_head[0].isupper():
             if has_trailing_comma:
                 # Two narrative authors are never comma-separated without 'and'/'&' or 'et al.'
@@ -1294,8 +1363,10 @@ def extract_narrative_author_span(
                 collected_indices.append(idx)
                 idx -= 1
                 continue
-            if not opens_single_quote and (
-                low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS
+            if (
+                not opens_single_quote
+                and not (is_single_upper_initial and collected_indices)
+                and (low in _NARRATIVE_LEADIN_STOPWORDS or low in _NON_AUTHOR_FIRST_WORDS)
             ):
                 break
             collected_indices.append(idx)
@@ -1853,7 +1924,8 @@ def strip_doi_and_urls_common(text: str) -> tuple[str, str, str, str, list[str]]
             d, _u, _ax = extract_doi_or_url(m_doi.group(0))
             if d:
                 doi = d
-                working = (working[: m_doi.start()] + " " + working[m_doi.end() :]).strip()
+                end_idx = m_doi.start(1) + len(d)
+                working = (working[: m_doi.start()] + " " + working[end_idx:]).strip()
 
     working = " ".join(working.split()).strip(" .;,")
     return (working, doi, url, arxiv_id, notes)

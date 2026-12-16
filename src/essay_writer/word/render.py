@@ -76,13 +76,17 @@ if TYPE_CHECKING:
 _BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
 _RULE_ONLY = re.compile(r"^[-*•\s]+$")
 _NARRATIVE_YEAR_START = re.compile(
-    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?)(?:\b|$)",
+    r"^(?:\d{4}[a-z]?|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=$|\s|,|;|:)",
     re.IGNORECASE,
 )
 _NARRATIVE_YEAR_TOKEN = re.compile(
     r"(?i)(?:\b\d{4}[a-z]?|\bno\s++date(?:\s++[a-z])?|\bn\.d\.(?:-?[a-z])?|"
-    r"\bin\s++press(?:-[a-z])?|\bforthcoming(?:-[a-z])?)(?=\s*+(?:,|$))"
+    r"\bin\s++press(?:[-\s][a-z])?|\bforthcoming(?:[-\s][a-z])?)(?=\s*+(?:,|$))"
 )
+_INVERTED_LEAD_INITIALS_RE = re.compile(
+    r"^([^,&]+),\s*([A-Z](?:[.\s\-]*[A-Z]\.?){0,4})(?=\s*(?:&|and|et\s+al\.?|$))"
+)
+_LEADING_DOTTED_INITIALS_RE = re.compile(r"^((?:[A-Z]\.(?:-[A-Z]\.)?\s+)+)(.+)$")
 _POSSESSIVE_TAIL = re.compile(r"(?:['\u2019]s|['\u2019])$")
 _BRACKET_ORG_ABBR_TAIL = re.compile(r"\s+\[([A-Z][A-Z0-9&.\-]{1,15})\]$")
 _MD_ITALIC_SPAN = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
@@ -112,6 +116,46 @@ def _split_author_and_year_tail(part: str) -> tuple[str, str, bool] | None:
     if not author or not rest or _NARRATIVE_YEAR_START.match(rest) is None:
         return None
     return author, rest, had_comma
+
+
+def _narrative_author_candidates(lead_author: str) -> list[str]:
+    """Generate narrative surface forms matching ``lead_author`` (inverted initials, '&'/'and', Oxford comma)."""
+    bases: list[str] = [lead_author]
+    inv_m = _INVERTED_LEAD_INITIALS_RE.match(lead_author)
+    if inv_m is not None:
+        surname_part = inv_m.group(1).strip()
+        inits_raw = inv_m.group(2).strip()
+        tail = lead_author[inv_m.end() :]
+        tokens = [ch for ch in inits_raw if ch.isalpha()]
+        if tokens and surname_part:
+            spaced = " ".join(tokens)
+            dotted = " ".join(f"{t}." for t in tokens)
+            stacked = "".join(tokens)
+            for form in (spaced, dotted, stacked):
+                bases.append(f"{form} {surname_part}{tail}")
+    dot_m = _LEADING_DOTTED_INITIALS_RE.match(lead_author)
+    if dot_m is not None:
+        undotted = dot_m.group(1).replace(".", "")
+        bases.append(f"{undotted}{dot_m.group(2)}")
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for base in bases:
+        forms = [base]
+        if " & " in base:
+            forms.append(base.replace(" & ", " and "))
+            if ", " in base and ", & " not in base:
+                forms.append(base.replace(" & ", ", and "))
+            if ", & " in base:
+                forms.append(base.replace(", & ", " and "))
+        elif " and " in base and ", " in base and ", and " not in base:
+            forms.append(base.replace(" and ", ", and "))
+        for form in forms:
+            key = form.casefold()
+            if key not in seen:
+                seen.add(key)
+                candidates.append(form)
+    return candidates
 
 
 def _strip_redundant_narrative_author(
@@ -152,12 +196,9 @@ def _strip_redundant_narrative_author(
             return visible
         rests.append(rest)
     prefix = _POSSESSIVE_TAIL.sub("", preceding_text.rstrip())
-    if _ends_with_author_boundary(prefix, lead_author):
-        return "(" + "; ".join(rests) + ")"
-    if " & " in lead_author and _ends_with_author_boundary(
-        prefix, lead_author.replace(" & ", " and ")
-    ):
-        return "(" + "; ".join(rests) + ")"
+    for cand in _narrative_author_candidates(lead_author):
+        if _ends_with_author_boundary(prefix, cand):
+            return "(" + "; ".join(rests) + ")"
     abbr_match = _BRACKET_ORG_ABBR_TAIL.search(lead_author)
     if abbr_match is not None:
         base_author = lead_author[: abbr_match.start()].strip()
@@ -533,12 +574,21 @@ def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _sole_org_name_for_cluster(cluster: CitationCluster, plan: DocumentCitationPlan) -> str:
-    if len(cluster.items) != 1:
+    if not cluster.items:
         return ""
-    card = plan.cards.get(cluster.items[0].source_id)
-    if card is None or len(card.authors) != 1 or not card.authors[0].is_organisation:
-        return ""
-    return (card.authors[0].literal or card.authors[0].family).strip()
+    shared_name = ""
+    for item in cluster.items:
+        card = plan.cards.get(item.source_id)
+        if card is None or len(card.authors) != 1 or not card.authors[0].is_organisation:
+            return ""
+        name = (card.authors[0].literal or card.authors[0].family).strip()
+        if not name:
+            return ""
+        if not shared_name:
+            shared_name = name
+        elif name.casefold() != shared_name.casefold():
+            return ""
+    return shared_name
 
 
 def _render_surface_text(
@@ -1602,10 +1652,11 @@ def _format_citation_marker(items: Sequence[tuple[str, str]], *, visible: str = 
     if len(parts) == 1:
         vis_clean = visible.strip()
         if vis_clean.startswith("(") and vis_clean.endswith(")"):
-            secondary = parse_secondary_citation_clause(vis_clean[1:-1])
+            secondary = parse_secondary_citation_clause(vis_clean[1:-1], include_locator=True)
             if secondary is not None:
-                primary_author, primary_year, _ = secondary
-                return f"[{primary_author}, {primary_year}, cited in {parts[0]}]"
+                primary_author, primary_year, primary_locator, _ = secondary
+                prim_tail = f", {primary_locator}" if primary_locator else ""
+                return f"[{primary_author}, {primary_year}{prim_tail}, cited in {parts[0]}]"
     return "[" + "; ".join(parts) + "]"
 
 

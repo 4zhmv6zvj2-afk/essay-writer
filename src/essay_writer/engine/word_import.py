@@ -141,7 +141,7 @@ _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:pp?\.?\s*)", re.IGNOR
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
 _YEAR_CORE_PAT: Final[str] = (
     r"(?:1[6-9]|20)\d{2}[a-z]?|n\.d\.(?:-?[a-z])?|no\s+date(?:\s+[a-z])?|"
-    r"in\s+press(?:-[a-z])?|forthcoming(?:-[a-z])?"
+    r"in\s+press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?"
 )
 _PAGE_SPAN_CORE: Final[str] = (
     rf"(?:\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?|{STRICT_ROMAN_PAT}(?:\s*+[-–—]\s*+{STRICT_ROMAN_PAT})?)"
@@ -169,7 +169,7 @@ _BARE_YEAR_PAGE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _NARRATIVE_SECONDARY_INNER_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?P<primary_year>{_YEAR_CORE_PAT})"
-    rf"(?:,\s*+pp?\.?\s*+{_PAGE_SPAN_CORE}|,\s*+{NON_PAGE_LOCATOR_PAT})?"
+    rf"(?:,\s*+(?P<primary_loc>pp?\.?\s*+{_PAGE_SPAN_CORE}|{NON_PAGE_LOCATOR_PAT}))?"
     rf"\s*[,;]\s*(?:as\s+)?(?:cited|quoted)\s+in\s+(?P<sec_tail>.+)$",
     re.IGNORECASE,
 )
@@ -931,11 +931,18 @@ def _build_citation_lookup(
                             if cand_rendered and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_rendered):
                                 rendered_authors.append(cand_rendered)
                             rendered_year = tail.group("year").strip()
+                        elif inner:
+                            _register_title_only(inner, rec.source_id)
                     elif "(" in rendered and rendered.endswith(")"):
                         paren_pos = rendered.rfind("(")
                         cand_narr = rendered[:paren_pos].strip()
                         if cand_narr and not _BARE_GEN_SUFFIX_RE.fullmatch(cand_narr):
                             rendered_authors.append(cand_narr)
+                        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
+                            _register_title_only(rendered, rec.source_id)
+                    elif rendered:
+                        if normalize_source_type(rec.source_type or "") == SourceType.LEGISLATION:
+                            _register_title_only(rendered, rec.source_id)
 
         primary_rendered = rendered_authors[0] if rendered_authors else ""
         variants = _author_variants_for_record(rec, primary_rendered)
@@ -994,9 +1001,19 @@ def _citation_field_visible_edited(
     expected_pages = sorted(
         _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
     )
+    page_scan_surface = vis_clean
+    if (
+        len(items) == 1
+        and vis_clean.startswith("(")
+        and vis_clean.endswith(")")
+        and "cited" in vis_clean.casefold()
+    ):
+        sec_chk = parse_secondary_citation_clause(vis_clean[1:-1], include_locator=True)
+        if sec_chk is not None:
+            page_scan_surface = sec_chk[3]
     visible_pages = sorted(
         _norm_field_page_key(p)
-        for g_page, g_non_page in _VIS_PAGE_RE.findall(vis_clean)
+        for g_page, g_non_page in _VIS_PAGE_RE.findall(page_scan_surface)
         if (p := sanitize_citation_page(g_page or g_non_page))
     )
     if expected_pages != visible_pages:
@@ -1090,11 +1107,14 @@ def _extract_paragraphs(
                         and "cited" in vis_clean.casefold()
                     ):
                         if len(items) == 1:
-                            secondary = parse_secondary_citation_clause(vis_clean[1:-1])
+                            secondary = parse_secondary_citation_clause(
+                                vis_clean[1:-1], include_locator=True
+                            )
                             if secondary is not None:
-                                primary_author, primary_year, _ = secondary
+                                primary_author, primary_year, primary_locator, _ = secondary
+                                prim_tail = f", {primary_locator}" if primary_locator else ""
                                 rebuilt.append(
-                                    f"[{primary_author}, {primary_year}, cited in "
+                                    f"[{primary_author}, {primary_year}{prim_tail}, cited in "
                                     f"{_format_marker_item(items[0][0], items[0][1])}]"
                                 )
                                 field_relinked += 1
@@ -1640,8 +1660,11 @@ def _relink_narrative_secondary_citations(
             unrecognized.append(f"{primary_author} ({inner})")
             continue
 
+        primary_loc = (sec_match.group("primary_loc") or "").strip()
+        prim_tail = f", {primary_loc}" if primary_loc else ""
         marker = (
-            f"[{primary_author}, {primary_year}, cited in {_format_marker_item(sid, sec_page)}]"
+            f"[{primary_author}, {primary_year}{prim_tail}, cited in "
+            f"{_format_marker_item(sid, sec_page)}]"
         )
         replacements.append((abs_start, p_end, marker))
 
@@ -1749,9 +1772,9 @@ def _relink_parenthetical_citations(
                 candidate,
                 flags=re.IGNORECASE,
             )
-            secondary = parse_secondary_citation_clause(sec_candidate)
+            secondary = parse_secondary_citation_clause(sec_candidate, include_locator=True)
             if secondary is not None:
-                primary_author, primary_year, sec_tail = secondary
+                primary_author, primary_year, primary_locator, sec_tail = secondary
                 sec_match = _CITE_ITEM_TAIL_RE.search(sec_tail)
                 if sec_match is not None:
                     sec_author = sec_tail[: sec_match.start()].strip()
@@ -1765,8 +1788,9 @@ def _relink_parenthetical_citations(
                         last_author_part = None
                         sid = _resolve_author_maybe_the(lookup, sec_author, sec_year)
                         if sid is not None:
+                            prim_tail = f", {primary_locator}" if primary_locator else ""
                             resolved_markers.append(
-                                f"{primary_author}, {primary_year}, cited in "
+                                f"{primary_author}, {primary_year}{prim_tail}, cited in "
                                 f"{_format_marker_item(sid, sec_page)}"
                             )
                             continue

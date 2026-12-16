@@ -1444,3 +1444,402 @@ def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
     append_unsw_online_tail(b, card_angle_url)
     assert "<https://example.org/q?a=1%3C2%3E3>" in b.text
     assert b.text.count("<") == 1 and b.text.count(">") == 1
+
+
+# ---------------------------------------------------------------------------
+# 9. Audit Regressions (Parsing, Legal/AV/AI Templates, Negative Guards, Convert)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_common_nd_suffix_legal_titles_doi_parens_particles_and_narrative_a() -> None:
+    from camp_cite.styles._parse_common import (
+        extract_doi_or_url,
+        extract_narrative_author_span,
+        is_plausible_author_phrase,
+        normalize_year_token,
+        parse_reference_author_slot,
+    )
+
+    assert normalize_year_token("n.d.a") == ("nda", "no_date", None, "a")
+    assert normalize_year_token("n.d.b") == ("ndb", "no_date", None, "b")
+    assert normalize_year_token("n.d.") == ("nd", "no_date", None, "")
+    assert normalize_year_token("n.d") == ("nd", "no_date", None, "")
+    assert normalize_year_token("no date") == ("nd", "no_date", None, "")
+    assert normalize_year_token("in press a") == ("inpressa", "in_press", None, "a")
+    assert normalize_year_token("forthcoming b") == ("forthcomingb", "forthcoming", None, "b")
+
+    assert is_plausible_author_phrase("Data Security Law of the People's Republic of China") is True
+    assert is_plausible_author_phrase("Data Protection Act") is True
+    assert is_plausible_author_phrase("Data analysis of urban trends") is False
+    assert is_plausible_author_phrase("data protection act") is False
+
+    doi_val, _u, _ax = extract_doi_or_url("DOI:10.1016/S0140-6736(20)30183-5)")
+    assert doi_val == "10.1016/S0140-6736(20)30183-5"
+    parsed_doi_ref = parse_references(
+        "Smith, JA 2020, 'Clinical trial', The Lancet, vol. 395, pp. 1-5, DOI:10.1016/S0140-6736(20)30183-5."
+    )[0]
+    assert parsed_doi_ref.card is not None
+    assert parsed_doi_ref.card.doi == "10.1016/S0140-6736(20)30183-5"
+
+    gaulle, _ed, _et, _w = parse_reference_author_slot("Gaulle, C de")
+    assert len(gaulle) == 1
+    assert (gaulle[0].family, gaulle[0].given, gaulle[0].dropping_particle) == ("Gaulle", "C", "de")
+
+    who_reg, _ed2, _et2, _w2 = parse_reference_author_slot(
+        "World Health Organization, Regional Office"
+    )
+    assert len(who_reg) == 1
+    assert who_reg[0].is_organisation is True
+    assert who_reg[0].literal == "World Health Organization, Regional Office"
+
+    txt1 = "As A Smith (1979) and A K Smith (1980) noted, A (1979) is not an author."
+    sp1 = extract_narrative_author_span(txt1, txt1.index("(1979)"))
+    sp2 = extract_narrative_author_span(txt1, txt1.index("(1980)"))
+    sp3 = extract_narrative_author_span(txt1, txt1.rindex("(1979)"))
+    assert sp1 is not None and sp1[1] == "A Smith"
+    assert sp2 is not None and sp2[1] == "A K Smith"
+    assert sp3 is None
+
+
+def test_docx_shift_enter_legal_long_authors_and_unsw_parser_hardening(tmp_path: Path) -> None:
+    from camp_cite.docx_io import _has_reference_entry_date
+
+    assert _has_reference_entry_date("Privacy Act 1988 (Cth).") is True
+    assert _has_reference_entry_date("O'Brien v Commonwealth [2021] FedCFamC1F 42.") is True
+    assert _has_reference_entry_date("Smith, A in press a, 'Title', Journal, vol. 1.") is True
+    assert _has_reference_entry_date("Smith, A forthcoming b, 'Title', Journal, vol. 1.") is True
+    long_authors = ", ".join(f"Author{i}, A" for i in range(1, 36)) + " & Last, Z"
+    long_ref = f"{long_authors} 2024, 'Mega consortium', Nature, vol. 600, pp. 1-10."
+    assert len(long_authors) > 400
+    assert _has_reference_entry_date(long_ref) is True
+    long_parsed = parse_references(long_ref)[0]
+    assert long_parsed.card is not None and len(long_parsed.card.authors) == 36
+
+    # Shift+Enter splitting with AU statute + neutral case
+    src_docx = tmp_path / "legal_br.docx"
+    doc = Document()
+    doc.add_paragraph("See (Privacy Act 1988 (Cth)) and (O'Brien v Commonwealth 2021).")
+    doc.add_heading("References", level=1)
+    p = doc.add_paragraph()
+    r1 = p.add_run("O'Brien v Commonwealth [2021] FedCFamC1F 42.")
+    r1._r.append(OxmlElement("w:br"))
+    p.add_run("Privacy Act 1988 (Cth).")
+    doc.save(str(src_docx))
+    chk_br = check(src_docx, style_id="harvard_au")
+    assert chk_br.coverage.references_scanned == 2
+
+    # Concatenated 2-entry string never greedily matches _UNSW_AU_LEG_RE
+    concat = (
+        "Smith, A 2020, 'Title', Journal, vol. 1, pp. 1-5, DOI:10.1000/a. Privacy Act 1988 (Cth)."
+    )
+    c_concat = parse_references(concat)[0]
+    assert c_concat.card is None or c_concat.card.source_type != SourceType.LEGISLATION
+
+    # Online tail stripped before legal parsing
+    leg_online = parse_references(
+        "Privacy Act 1988 (Cth), accessed 14 May 2024, <https://example.org/act>."
+    )[0]
+    assert leg_online.card is not None
+    assert leg_online.card.source_type == SourceType.LEGISLATION
+    assert leg_online.card.url == "https://example.org/act"
+    assert leg_online.card.accessed_date is not None and leg_online.card.accessed_date.year == 2024
+
+    # Apostrophe case name + mixed-case/digit neutral court codes
+    for case_line in (
+        "O'Brien v Commonwealth [2021] FedCFamC1F 42.",
+        "Smith v Jones [2018] FamCA 101.",
+        "R v Smith [2019] 1 WLR 123.",
+    ):
+        c_case = parse_references(case_line)[0]
+        assert c_case.card is not None and c_case.card.source_type == SourceType.CASE_LAW, case_line
+
+    # Authorless UNSW entries (single-quoted + edition Branch B)
+    anon_q = parse_references(
+        "'Urban policy brief' 2020, Journal of Urban Policy, vol. 10, pp. 1-5."
+    )[0]
+    assert anon_q.card is not None
+    assert anon_q.card.authors == ()
+    assert anon_q.card.title == "Urban policy brief"
+    assert anon_q.card.source_type == SourceType.JOURNAL_ARTICLE
+
+    anon_ed = parse_references(
+        "Style manual for authors, editors and printers 2002, 6th edn, Wiley, Milton."
+    )[0]
+    assert anon_ed.card is not None
+    assert anon_ed.card.authors == ()
+    assert anon_ed.card.title == "Style manual for authors, editors and printers"
+    assert anon_ed.card.edition == "6th"
+
+    # Conference day range, Working Paper No. 4, software bracket genre, Washington Post != social
+    conf_c = parse_references(
+        "Taylor, S 2024, 'Grid storage', paper presented at Energy Summit, UNSW, Sydney, 12-14 May."
+    )[0]
+    assert conf_c.card is not None and conf_c.card.source_type == SourceType.CONFERENCE_PAPER
+    assert conf_c.card.published_date is not None
+    assert (conf_c.card.published_date.day, conf_c.card.published_date.end_day) == (12, 14)
+
+    rep_c = parse_references("Jones, B 2023, Housing supply, Working Paper No. 4, AHURI, Sydney.")[
+        0
+    ]
+    assert rep_c.card is not None and rep_c.card.source_type == SourceType.REPORT
+    assert rep_c.card.report_number == "Working Paper No. 4"
+
+    sw_c = parse_references(
+        "OpenAI. 2025, ChatGPT [Large language model], Retrieved February 27, 2025, from https://example.org/ai"
+    )[0]
+    assert sw_c.card is not None and sw_c.card.source_type == SourceType.SOFTWARE
+    assert sw_c.card.title == "ChatGPT" and sw_c.card.genre == "Large language model"
+
+    for paper in ("The Washington Post", "New York Post", "South China Morning Post"):
+        news_c = parse_references(f"Lee, C 2024, 'Market report', {paper}, 14 May, p. 3.")[0]
+        assert news_c.card is not None and news_c.card.source_type == SourceType.NEWS_ARTICLE
+        assert news_c.card.container_title == paper
+
+
+def test_engine_audit_fixes_and_negative_context_guards(tmp_path: Path) -> None:
+    # 1. Statute with "and" + narrative secondary with 2+ secondary authors convert cleanly
+    draft = TextDraftInput(
+        body=(
+            "Under consumer law (Competition and Consumer Act 2010 (Cth), s. 18), "
+            "Gibbs (1981, p. 39, cited in Bowden & Marton 1998, p. 35) supports this."
+        ),
+        references=(
+            "Bowden, J & Marton, F 1998, The university of learning, Kogan Page, London.\n"
+            "Competition and Consumer Act 2010 (Cth)."
+        ),
+    )
+    chk = check(draft, style_id="harvard_au")
+    assert chk.verdict == "ready", [(i.code, i.message) for i in chk.issues]
+    conv = convert(draft, target_style="apa7", source_style="auto")
+    assert conv.verdict != "refused", (conv.summary, conv.issues)
+    assert conv.source_style_id == "harvard_au"
+    assert conv.citations_converted == 2
+
+    # 2. Lead-author initial narrowing in convert() for UNSW inverted and APA leading initials
+    same_sur_au = TextDraftInput(
+        body="See (Smith, A K 2020) and A K Smith (2020) versus (Smith, J R 2020).",
+        references=(
+            "Smith, AK 2020, First study, MUP, Melbourne.\n"
+            "Smith, JR 2020, Second study, MUP, Melbourne."
+        ),
+    )
+    conv_init = convert(same_sur_au, target_style="apa7", source_style="auto")
+    assert conv_init.verdict in {"ready", "needs_input"}, conv_init.summary
+    assert conv_init.citations_converted == 3
+    assert "(A. K. Smith, 2020)" in conv_init.converted_text
+    assert "(J. R. Smith, 2020)" in conv_init.converted_text
+
+    # 3. Three PR-1 negative-context guards in docx check()
+    neg_doc = Document()
+    neg_doc.add_paragraph("See (Lee 2024), (Smith, 2020), and (Taylor 2023).")
+    neg_doc.add_heading("References", level=1)
+    neg_doc.add_paragraph("Lee, C 2024, 'Policy update', The Washington Post, 14 May, p. 3.")
+    neg_doc.add_paragraph("Smith, A 2020, Culture, film and society, Film Studies Press, Sydney.")
+    neg_doc.add_paragraph(
+        "Taylor, S 2023, 'A study of a paper presented at parliament', Journal of Law, vol. 2, pp. 1-5."
+    )
+    neg_path = tmp_path / "neg_guards.docx"
+    neg_doc.save(str(neg_path))
+    neg_chk = check(neg_path, style_id="harvard_au")
+    italic_locs = {i.location for i in neg_chk.issues if i.code == "ref-missing-italics"}
+    assert "References entry #1" in italic_locs  # The Washington Post is NOT social media exempt
+    assert "References entry #3" in italic_locs  # 'paper presented at' inside title is NOT exempt
+    assert any(i.code == "intext-comma-in-harvard-au" for i in neg_chk.issues)  # book != film
+
+    # 4. Multi-volume CTR book (, vol. 2) must NOT trigger mixed-source-style
+    vol_ctr = TextDraftInput(
+        body="See (Smith and Jones, 2020).",
+        references="Smith, A. and Jones, B. (2020) History of art, vol. 2. London: Thames.",
+    )
+    conv_vol = convert(vol_ctr, target_style="apa7", source_style="auto")
+    assert conv_vol.verdict != "refused", (conv_vol.summary, conv_vol.issues)
+    assert conv_vol.source_style_id == "harvard_ctr"
+
+    # 5. PRC case with docket year (2013) + trailing (Supreme People's Court 2014) -> no orphan
+    prc_draft = TextDraftInput(
+        body="Competition doctrine evolved (Qihoo 360 v Tencent 2014).",
+        references="Qihoo 360 v Tencent (2013) Min San Zhong Zi No. 4 (Supreme People's Court 2014).",
+    )
+    prc_chk = check(prc_draft, style_id="harvard_au")
+    assert not any(i.code == "orphan-citation" for i in prc_chk.issues)
+
+    # 6. Sort order: n.d. before in press matches HarvardAuPlugin
+    sort_draft = TextDraftInput(
+        body="Works (Smith n.d.; Smith in press) align.",
+        references=(
+            "Smith, A n.d., Earlier undated work, Press, Sydney.\n"
+            "Smith, A in press, Forthcoming work, Press, Sydney."
+        ),
+    )
+    sort_chk = check(sort_draft, style_id="harvard_au")
+    assert not any(i.code == "ref-alphabetical-order" for i in sort_chk.issues)
+
+    # 7. AU statute has no false missing_fields=("legal_citation",)
+    au_stat = SourceCard(
+        source_id="L1",
+        source_type=SourceType.LEGISLATION,
+        title="Privacy Act",
+        jurisdiction="AU",
+        published_date=PartialDate(year=1988),
+    )
+    gen_stat = generate((au_stat,), style_id="harvard_au")
+    assert "legal_citation" not in gen_stat.citations[0].missing_fields
+    assert gen_stat.citations[0].parenthetical == "(Privacy Act 1988 (Cth))"
+    assert gen_stat.entries[0].text == "Privacy Act 1988 (Cth)."
+
+    # 8. Convert parsed SOFTWARE / DATASET / CONFERENCE_PAPER cards + bare AI URL exempt + film 'and'
+    sw_draft = TextDraftInput(
+        body="AI tools (OpenAI 2025) and film (Pride and Prejudice, 1995) matter.",
+        references=(
+            "OpenAI. 2025, ChatGPT [Large language model], https://example.org/ai\n"
+            "Pride and Prejudice, 1995, film, BBC, London."
+        ),
+    )
+    sw_chk = check(sw_draft, style_id="harvard_au")
+    assert sw_chk.verdict == "ready", [(i.code, i.message) for i in sw_chk.issues]
+    sw_conv = convert(sw_draft, target_style="apa7", source_style="harvard_au")
+    assert sw_conv.references_converted == 2
+
+
+def test_registry_and_harvard_au_template_and_plugin_fixes() -> None:
+    from camp_cite.registry import resolve_style_alias
+    from camp_cite.styles.harvard_au._authors import is_unsw_title_led_av
+    from camp_cite.styles.harvard_au._common import RunBuilder, format_container_title
+    from camp_cite.styles.harvard_au._extended import is_unsw_film
+
+    assert resolve_style_alias("Harvard (Australian/UNSW)") == "harvard_au"
+
+    # TV episode translated_title before year and single-quoted roman in-text
+    ep = SourceCard(
+        source_id="ep1",
+        source_type=SourceType.AUDIOVISUAL,
+        raw_source_type="tv_episode",
+        title="Episode one",
+        translated_title="First episode",
+        container_title="The series: life in Sydney",
+        published_date=PartialDate(year=2022),
+        publisher="ABC",
+        publisher_place="Sydney",
+    )
+    gen_ep = generate((ep,), style_id="harvard_au")
+    assert "'Episode one' [First episode] 2022," in gen_ep.entries[0].text
+    assert gen_ep.citations[0].parenthetical == "('Episode one' 2022)"
+    assert not any(r.italic for r in gen_ep.citations[0].parenthetical_runs)
+    assert format_container_title(ep, target_casing="sentence") == "The series: life in Sydney"
+
+    # Authorless AI + bracket stripping on genre
+    ai_anon = SourceCard(
+        source_id="ai1",
+        source_type=SourceType.SOFTWARE,
+        title="ChatGPT",
+        genre="[Large language model]",
+        published_date=PartialDate(year=2025),
+    )
+    gen_ai = generate((ai_anon,), style_id="harvard_au")
+    assert gen_ai.entries[0].text == "ChatGPT 2025 [Large language model]."
+
+    # Film vs documentary vs microfilm alignment
+    doc_card = SourceCard(
+        source_id="d1",
+        source_type=SourceType.AUDIOVISUAL,
+        title="Our Planet",
+        genre="documentary",
+        published_date=PartialDate(year=2019),
+    )
+    micro_card = SourceCard(
+        source_id="m1",
+        source_type=SourceType.AUDIOVISUAL,
+        authors=(Contributor(family="Smith", given="A"),),
+        title="Archival roll",
+        genre="microfilm",
+        published_date=PartialDate(year=1990),
+    )
+    assert is_unsw_film(doc_card) is True and is_unsw_title_led_av(doc_card) is True
+    assert is_unsw_film(micro_card) is False and is_unsw_title_led_av(micro_card) is False
+
+    # Authored BOOK editors + volume; BOOK_CHAPTER translators + volume + blank editor guard
+    bk = SourceCard(
+        source_id="b1",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="A"),),
+        editors=(Contributor(family="Jones", given="B"),),
+        volume="2",
+        title="Collected works",
+        published_date=PartialDate(year=2020),
+        publisher="MUP",
+        publisher_place="Melbourne",
+    )
+    ch = SourceCard(
+        source_id="c1",
+        source_type=SourceType.BOOK_CHAPTER,
+        authors=(Contributor(family="Lee", given="C"),),
+        editors=(Contributor(),),
+        translators=(Contributor(family="Brown", given="D"),),
+        volume="3",
+        title="Chapter one",
+        container_title="Anthology: early writings",
+        published_date=PartialDate(year=2021),
+        publisher="MUP",
+        publisher_place="Melbourne",
+        pages="10-20",
+    )
+    gen_bk = generate((bk, ch), style_id="harvard_au")
+    by_id = {e.source_id: e.text for e in gen_bk.entries}
+    assert "vol. 2, ed. B Jones," in by_id["b1"]
+    assert "in Anthology: early writings, vol. 3, trans. D Brown," in by_id["c1"]
+    assert "in  (ed.)" not in by_id["c1"]
+
+    # RunBuilder.ensure_period strips trailing comma + yearless conference_date keeps published year
+    rb = RunBuilder()
+    rb.append("Smith, A 2020,")
+    rb.ensure_period()
+    assert rb.text == "Smith, A 2020."
+
+    conf_yearless = SourceCard(
+        source_id="cf1",
+        source_type=SourceType.CONFERENCE_PAPER,
+        authors=(Contributor(family="Taylor", given="S"),),
+        title="Storage",
+        conference_name="Energy Summit",
+        published_date=PartialDate(year=2024),
+        conference_date=PartialDate(month=5, day=12),
+    )
+    gen_cf = generate((conf_yearless,), style_id="harvard_au")
+    assert "Taylor, S 2024," in gen_cf.entries[0].text
+    assert "n.d." not in gen_cf.entries[0].text
+
+    # Sole-org disambiguation unified with/without organisation_abbreviation
+    org1 = SourceCard(
+        source_id="o1",
+        source_type=SourceType.REPORT,
+        authors=(
+            Contributor(
+                literal="World Health Organization",
+                is_organisation=True,
+                organisation_abbreviation="WHO",
+            ),
+        ),
+        title="Alpha report",
+        published_date=PartialDate(year=2023),
+    )
+    org2 = SourceCard(
+        source_id="o2",
+        source_type=SourceType.REPORT,
+        authors=(Contributor(literal="World Health Organization", is_organisation=True),),
+        title="Beta report",
+        published_date=PartialDate(year=2023),
+    )
+    gen_orgs = generate((org1, org2), style_id="harvard_au")
+    assert gen_orgs.entries[0].year_display == "2023a"
+    assert gen_orgs.entries[1].year_display == "2023b"
+
+    # Standalone HarvardAuPlugin.check() ignores (1788) and "no date" inside titles & v. cases
+    plugin = HarvardAuPlugin()
+    rep = plugin.check(
+        (),
+        references=(
+            "Karskens, G 1997, 'The Rocks (1788): no date noted', Journal, vol. 1, pp. 1-5.",
+            "Brown v. Board of Education (1954) 347 U.S. 483.",
+        ),
+    )
+    assert rep.verdict == "ready", rep.issues
