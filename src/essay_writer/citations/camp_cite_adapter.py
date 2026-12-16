@@ -207,8 +207,13 @@ def marker_span_to_cluster(
     for item in span.items:
         sid = id_map.get(item.source_id, item.source_id) if id_map is not None else item.source_id
         locator = parse_locator(item.page) if item.page else None
+        primary_loc = parse_locator(item.primary_locator) if item.primary_locator else None
         secondary = (
-            SecondaryRef(author=item.primary_author, year=item.primary_year or "")
+            SecondaryRef(
+                author=item.primary_author,
+                year=item.primary_year or "",
+                locator=primary_loc,
+            )
             if item.primary_author
             else None
         )

@@ -1089,12 +1089,21 @@ def ship_4b(
             }
         )
         planned.append({"source": source, "md": md_path, "opened": opened, "docx_name": docx_name})
-    presented = _saved_sources.receive_sources(
-        essay_id, [item for item in sources if isinstance(item, dict)], notes
+    active_style = essay_referencing_style(essay_id)
+    style_kwargs: dict[str, Any] = (
+        {"referencing_style": active_style} if active_style != "harvard_ctr" else {}
     )
-    presented["writer_sources"] = _saved_sources.writer_sources_lines(essay_id)
+    presented = _saved_sources.receive_sources(
+        essay_id,
+        [item for item in sources if isinstance(item, dict)],
+        notes,
+        **style_kwargs,
+    )
+    presented["writer_sources"] = _saved_sources.writer_sources_lines(essay_id, **style_kwargs)
     list_text = (
-        _saved_sources.student_list_text(essay_id) if presented.get("written") is True else ""
+        _saved_sources.student_list_text(essay_id, **style_kwargs)
+        if presented.get("written") is True
+        else ""
     )
     members: list[tuple[str, bytes]] = []
     files: list[dict[str, object]] = []

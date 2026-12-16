@@ -290,7 +290,7 @@ _VOL_COLON_ARTICLE_NUM = re.compile(
     r"(?<![:\w.\-/])\b\d{1,4}[ \t]*:[ \t]*(\d{5,8})\b(?![-/:\d]|\.\d)"
 )
 _REFERENCES_HEADING = re.compile(
-    r"^(?:\d+\.?\s+)?(?:references|bibliography|works\s+cited)\s*:?$",
+    r"^(?:\d+\.?\s+)?(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited)\s*:?$",
     re.IGNORECASE,
 )
 _NON_ARTICLE_TRAP = re.compile(

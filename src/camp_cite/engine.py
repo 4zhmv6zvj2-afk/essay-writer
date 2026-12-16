@@ -85,6 +85,9 @@ from camp_cite.styles.harvard_au._authors import (
 from camp_cite.styles.harvard_au._authors import (
     strip_leading_article as _unsw_strip_leading_article,
 )
+from camp_cite.styles.harvard_au._extended import (
+    _resolve_au_jurisdiction_label as _unsw_resolve_au_jurisdiction,
+)
 from camp_cite.styles.harvard_au._parse import (
     split_unsw_author_year as _split_unsw_author_year,
 )
@@ -150,6 +153,10 @@ _UNSW_AI_RETRIEVED_END_RE: Final[re.Pattern[str]] = re.compile(
     r"\bRetrieved\s++[^.\n]{1,40},\s*+from\s++https?://[^\s<>\"']{4,300}$",
     re.IGNORECASE,
 )
+_UNSW_AI_BARE_URL_END_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[(?:Large\s++language\s++model|Generative\s++AI[^\]]{0,40})\][^\n]{0,200},\s*+https?://[^\s<>\"']{4,300}$",
+    re.IGNORECASE,
+)
 _UNSW_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
     r",\s*+(?:accessed|viewed)\s++(?:\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})\b",
     re.IGNORECASE,
@@ -171,22 +178,25 @@ _UNSW_ITALIC_EXEMPT_THESIS_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _UNSW_ITALIC_EXEMPT_CONF_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\bpaper\s++presented\s++at\b|,\s*+conference\s++paper\b)",
+    r"['\u2019],\s*+(?:paper\s++presented\s++at\b|conference\s++paper(?=[,.]|$))",
+    re.IGNORECASE,
+)
+_UNSW_PROCEEDINGS_IN_RE: Final[re.Pattern[str]] = re.compile(
+    r"['\u2019],\s*+in\s++",
     re.IGNORECASE,
 )
 _UNSW_ITALIC_EXEMPT_SOCIAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+(?:social\s++media|[A-Za-z0-9/ .-]{1,40})\s++(?:post|tweet|status\s++update)(?=[,.\s]|$)",
-    re.IGNORECASE,
+    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+(?:(?i:social\s++media)|[A-Za-z0-9/ .-]{1,40})\s++(?-i:post|tweet|status\s++update|reel|video)(?=[,.\s]|$)",
 )
-_UNSW_FILM_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+(?:motion\s++picture|feature\s++film|film|movie|documentary)(?=[,.\s]|$)",
+_UNSW_FILM_AFTER_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:motion\s++picture|feature\s++film|film|movie|documentary)(?=[,.]|$)",
     re.IGNORECASE,
 )
 _LEGAL_CASE_REPORTER_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018\n]{2,120}\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z]|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Z]{2,10}\b)"
+    r"^(?!['\u2018])[^\n]{2,160}?\bv\.?\s++[^\n]{2,120}?\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z]|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z][A-Za-z0-9]{1,14}\b)"
 )
 _AU_LEGAL_CASE_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018,\n]{2,120}\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++|\[(?:1[5-9]\d{2}|20\d{2})\]\s++)(?:CLR|HCA|FCA|FCAFC|ALR|FCR|FLR|NSWLR|NSWCA|NSWSC|VR|VSCA|VSC|Qd\s++R|QCA|QSC|SASR|SASC|WAR|WASCA|Tas\s++R|ACTLR|NTLR|FamCA|AATA)\b"
+    r"^(?!['\u2018])[^\n]{2,160}?\bv\.?\s++[^,\n]{2,120}?\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++|\[(?:1[5-9]\d{2}|20\d{2})\]\s++)(?:CLR|HCA|FCA|FCAFC|ALR|FCR|FLR|NSWLR|NSWCA|NSWSC|VR|VSCA|VSC|Qd\s++R|QCA|QSC|SASR|SASC|WAR|WASCA|Tas\s++R|ACTLR|NTLR|FamCA|FedCFamC1F|FedCFamC2F|FedCFamC1A|AATA)\b"
 )
 _AU_LEGAL_STATUTE_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"^[A-Z][^\n]{2,160}\b(?:Act|Ordinance|Regulations?|Bill)\b[^\n]{0,40}\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)\.?$",
@@ -380,7 +390,7 @@ _NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
 
 _APA_LEGAL_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:\bU\.S\.C\.|\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b|\bc\.\s*+\d{1,4}\b|\bCap\.\s*+\d{1,5}\b"
-    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA)\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|CLR|FCAFC|FCR|NSWLR|VR|ALR|FLR|SASR|WAR|QCA|NSWCA|VSCA|FamCA|FedCFamC1F|FedCFamC2F|FedCFamC1A)\b"
     r"|\bECLI:EU:[CT]:|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b|\bOrder\s++No\.\s*+\d{1,5}\b"
     r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
     r"|\b(?:Act|Ordinance|Regulations?)\s++(?:1[6-9]\d{2}|20\d{2})\b"
@@ -410,11 +420,11 @@ _FREE_TEXT_SOCIAL_OR_LEGAL_RE: Final[re.Pattern[str]] = re.compile(
     r"|\[@[^\s\]]{1,60}\]|\b(?:u|r)/[A-Za-z0-9_-]{2,40}\b"
     r"|\b\d{1,4}\s++(?:U\.S\.|Stat\.|F\.(?:2d|3d|4th))\s++\d{1,5}\b"
     r"|\bPub\.\s*+L\.\s*+(?:No\.\s*+)?\d+"
-    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+|Order\s++No\.\s*+\d+)\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|CLR|FCAFC|FCR|NSWLR|VR|ALR|FLR|SASR|WAR|QCA|NSWCA|VSCA|FamCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+|Order\s++No\.\s*+\d+)\b"
     r"|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b"
     r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
     r"|^(?:Regulation|Directive)\s++\((?:EU|EC|EEC)\)\s++\d{4}/\d{1,5}\b"
-    r"|^['\u2018]?[A-Z][^.\n]{1,120}\b(?:Act|Ordinance)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+|\s++\((?:Cth|NSW|Vic|Qld)\))"
+    r"|^['\u2018]?[A-Z][^.\n]{1,120}\b(?:Act|Ordinance)\s++(?:1[6-9]\d{2}|20\d{2})(?:,\s*+c\.\s*+\d+|\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\))"
     r"|^['\u2018][^\n]{1,200}\s++v\.?\s++)",
 )
 
@@ -436,6 +446,16 @@ _STATUTE_TAIL_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
 )
 _LEGAL_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:[\[\(（]\s*+(1[5-9]\d{2}|20\d{2})\s*+[\]\)）]|:(1[5-9]\d{2}|20\d{2}):|\b(1[5-9]\d{2}|20\d{2})\b)"
+)
+_TRAILING_COURT_YEAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"\([^()]{2,80}\b(1[5-9]\d{2}|20\d{2})[a-z]?\s*+\)\.?$"
+)
+_LEADING_INIT_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
+    r"|(?:[A-Z](?:[-\u2010\u2011][A-Z])?\s++)+(?=[A-Z\u00C0-\u024F][a-z\u00C0-\u024F]))"
+)
+_INVERTED_INITS_ONLY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}$"
 )
 
 
@@ -902,7 +922,13 @@ def _missing_fields_for_style(
                 f"{label}: Missing accessed date for online social media post (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
             )
     elif is_legal:
-        if not card.legal_citation.strip():
+        is_au_statute_complete = (
+            style_id == "harvard_au"
+            and stype == SourceType.LEGISLATION
+            and bool(card.title.strip())
+            and _unsw_resolve_au_jurisdiction(card.jurisdiction)[1]
+        )
+        if not card.legal_citation.strip() and not is_au_statute_complete:
             missing.append("legal_citation")
             checklist.append(
                 f"{label}: Missing official statutory, neutral, reporter, or docket citation ('legal_citation') — verify against the primary legal source."
@@ -1164,6 +1190,8 @@ class _ParsedReference:
     is_corporate_author: bool = False
     has_paren_year: bool = False
     has_unparen_year: bool = False
+    is_unsw_film: bool = False
+    alt_year_norms: tuple[str, ...] = ()
 
 
 def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
@@ -1474,15 +1502,28 @@ def _build_reference_sort_author_key(author_slot: str, *, style_id: str) -> tupl
     return ((fold_sort_text(_strip_sort_prefix(cleaned_slot)), "", ""), 1, ())
 
 
-def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str]:
-    """Extract ``(title_or_case_slot, embedded_year)`` from a legal reference without ``(YYYY)``."""
+def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str, tuple[str, ...]]:
+    """Extract ``(title_or_case_slot, primary_year, alt_years)`` from a legal reference without ``(YYYY)``."""
     # Strip trailing retrieval/URL clauses so accessed-date years never masquerade as publication years
     core = re.split(
-        r"(?:\.\s++Available\s++at:|https?://|\(\s*+Accessed\s*+:)",
+        r"(?:\.\s++Available\s++at:|,\s++accessed\s++|https?://|\(\s*+Accessed\s*+:)",
         raw,
         maxsplit=1,
         flags=re.IGNORECASE,
-    )[0]
+    )[0].strip()
+
+    def _pick_years(search_text: str) -> tuple[str, tuple[str, ...]]:
+        trail_m = _TRAILING_COURT_YEAR_RE.search(search_text)
+        first_m = _LEGAL_EMBEDDED_YEAR_RE.search(search_text)
+        first_yr = (
+            (first_m.group(1) or first_m.group(2) or first_m.group(3) or "") if first_m else ""
+        )
+        if trail_m is not None:
+            trail_yr = trail_m.group(1)
+            alts = (first_yr,) if (first_yr and first_yr != trail_yr) else ()
+            return (trail_yr, alts)
+        return (first_yr, ())
+
     # 1. CTR single-quoted case: 'R (Miller) v Prime Minister' Supreme Court, [2019] UKSC 41.
     if core.startswith(("'", "\u2018")):
         limit = min(len(core), 420)
@@ -1496,25 +1537,23 @@ def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str]:
         if q_end > 1:
             slot = core[: q_end + 1]
             tail = core[q_end + 1 :]
-            yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(tail)
-            yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
-            return (slot, yr)
-    # 2. APA case or legislation without (YYYY): split before legal citation delimiter
+            yr, alts = _pick_years(tail)
+            return (slot, yr, alts)
+    # 2. Case or legislation without (YYYY): split before legal citation delimiter
     cut_m = re.search(
         r"(?:,\s++(?:\[\d{4}\]|\(\d{4}\)|（\d{4}）|c\.\s*+\d+|Cap\.\s*+\d+|Case\s++[CT]-|Order\s++No\.|\d+\s++U\.S\.C\.)"
-        r"|\((?:Cap\.\s*+\d+|Cth|NSW|Vic|Qld)\))",
+        r"|\s++(?:\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z0-9]|\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z])"
+        r"|\((?:Cap\.\s*+\d+|Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\))",
         core,
         re.IGNORECASE,
     )
     if cut_m is not None:
         slot = core[: cut_m.start()].strip(" .,")
-        yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(core)
-        yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
-        return (slot, yr)
+        yr, alts = _pick_years(core)
+        return (slot, yr, alts)
     slot = core.split(".", 1)[0].strip()
-    yr_m = _LEGAL_EMBEDDED_YEAR_RE.search(core)
-    yr = (yr_m.group(1) or yr_m.group(2) or yr_m.group(3) or "") if yr_m else ""
-    return (slot, yr)
+    yr, alts = _pick_years(core)
+    return (slot, yr, alts)
 
 
 def _parse_reference_line(
@@ -1527,6 +1566,8 @@ def _parse_reference_line(
     location = f"References entry #{index + 1}"
     has_paren_year = False
     has_unparen_year = False
+    is_unsw_film = False
+    alt_year_norms: list[str] = []
 
     unsw_split = _split_unsw_author_year(raw) if style_id == "harvard_au" else None
     paren_m = _REF_DATE_PAREN_RE.search(raw)
@@ -1535,20 +1576,33 @@ def _parse_reference_line(
         author_slot, year_raw, after_date = unsw_split
         year_norm, date_status, year_int = _normalize_year_token(year_raw)
         has_unparen_year = True
+        is_unsw_film = _UNSW_FILM_AFTER_DATE_RE.match(after_date) is not None
     elif paren_m is not None:
         author_slot = raw[: paren_m.start()].strip(" .,")
         after_date = raw[paren_m.end() :].lstrip(" .")
         year_raw = paren_m.group(1)
         year_norm, date_status, year_int = _normalize_year_token(year_raw)
         has_paren_year = True
+        # For legal cases with both an earlier docket year (2013) and a trailing court/decision year
+        # e.g. (Supreme People's Court 2014), prefer the trailing decision year and retain the docket year.
+        if re.search(r"\bv\.?\s++[A-Z]", author_slot):
+            trail_m = _TRAILING_COURT_YEAR_RE.search(raw)
+            if trail_m is not None:
+                trail_norm, trail_st, trail_int = _normalize_year_token(trail_m.group(1))
+                if trail_norm and trail_norm != year_norm:
+                    if year_norm:
+                        alt_year_norms.append(year_norm)
+                    year_raw = trail_m.group(1)
+                    year_norm, date_status, year_int = trail_norm, trail_st, trail_int
     else:
         fallback_unsw = _split_unsw_author_year(raw) if style_id != "harvard_au" else None
         if fallback_unsw is not None:
             author_slot, year_raw, after_date = fallback_unsw
             year_norm, date_status, year_int = _normalize_year_token(year_raw)
             has_unparen_year = True
+            is_unsw_film = _UNSW_FILM_AFTER_DATE_RE.match(after_date) is not None
         else:
-            author_slot, embedded_yr = _extract_legal_ref_slot_and_year(raw)
+            author_slot, embedded_yr, alt_yrs = _extract_legal_ref_slot_and_year(raw)
             after_date = raw
             year_raw = embedded_yr
             if embedded_yr:
@@ -1557,6 +1611,10 @@ def _parse_reference_line(
                 year_norm = ""
                 date_status = "no_date"
                 year_int = None
+            for ay in alt_yrs:
+                ay_norm, _ast, _ayi = _normalize_year_token(ay)
+                if ay_norm and ay_norm != year_norm:
+                    alt_year_norms.append(ay_norm)
 
     lead_key = _lead_author_key(author_slot)
     org_abbr = _org_acronym(author_slot)
@@ -1588,6 +1646,8 @@ def _parse_reference_line(
         is_corporate_author=is_corp,
         has_paren_year=has_paren_year,
         has_unparen_year=has_unparen_year,
+        is_unsw_film=is_unsw_film,
+        alt_year_norms=tuple(alt_year_norms),
     )
 
 
@@ -1601,9 +1661,11 @@ def _reference_sort_tuple(ref: _ParsedReference, *, style_id: str) -> tuple[Any,
         else:
             date_key = (1, ref.date_year_int or 0, ref.year_norm)
     elif style_id == "harvard_au":
-        # UNSW Harvard: dated year (0, yr) < undated/in press (1)
+        # UNSW Harvard: dated year (0, yr) < undated (1, 0) < in press / forthcoming (1, 1)
         if ref.date_status == "dated" and ref.date_year_int is not None:
             date_key = (0, ref.date_year_int, ref.year_norm)
+        elif ref.date_status == "in_press":
+            date_key = (1, 1, ref.year_norm)
         else:
             date_key = (1, 0, ref.year_norm)
     elif style_id == "harvard_ctr":
@@ -1691,8 +1753,9 @@ def _check_in_text_citation(
                 )
             )
     elif style_id == "apa7":
+        is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(cit.author_text) is not None
         if not cit.is_collapsed_continuation:
-            if cit.form == "parenthetical" and has_and and not is_org:
+            if cit.form == "parenthetical" and has_and and not is_org and not is_legal_t:
                 issues.append(
                     CheckIssue(
                         code="intext-and-in-apa-parenthetical",
@@ -1745,6 +1808,7 @@ def _check_in_text_citation(
             )
     elif style_id == "harvard_au":
         is_title_led_film = bool(cit.lead_key) and cit.lead_key in title_led_film_keys
+        is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(cit.author_text) is not None
         if not cit.is_collapsed_continuation:
             if cit.form == "parenthetical" and cit.has_author_year_comma and not is_title_led_film:
                 issues.append(
@@ -1756,7 +1820,13 @@ def _check_in_text_citation(
                         suggestion="Omit the comma between author and year in Harvard (Australian / UNSW), e.g. '(Smith 2020)'.",
                     )
                 )
-            if cit.form == "parenthetical" and has_and and not is_org:
+            if (
+                cit.form == "parenthetical"
+                and has_and
+                and not is_org
+                and not is_title_led_film
+                and not is_legal_t
+            ):
                 issues.append(
                     CheckIssue(
                         code="intext-and-in-harvard-au-parenthetical",
@@ -1836,7 +1906,10 @@ def _check_reference_formatting(
             style_id == "harvard_au"
             and (
                 _UNSW_ITALIC_EXEMPT_THESIS_RE.search(ref.raw) is not None
-                or _UNSW_ITALIC_EXEMPT_CONF_RE.search(ref.raw) is not None
+                or (
+                    _UNSW_ITALIC_EXEMPT_CONF_RE.search(ref.raw) is not None
+                    and _UNSW_PROCEEDINGS_IN_RE.search(ref.raw) is None
+                )
                 or _UNSW_ITALIC_EXEMPT_SOCIAL_RE.search(ref.raw) is not None
             )
         )
@@ -2050,6 +2123,7 @@ def _check_reference_formatting(
             ref.raw
             and ref.raw[-1] not in ".?!"
             and _UNSW_AI_RETRIEVED_END_RE.search(ref.raw) is None
+            and _UNSW_AI_BARE_URL_END_RE.search(ref.raw) is None
         ):
             issues.append(
                 CheckIssue(
@@ -2077,7 +2151,7 @@ def _reference_matches_citation(ref: _ParsedReference, cit: _ExtractedCitation) 
         return False
     if not ref.year_norm or not cit.year_norm:
         return True
-    if ref.year_norm == cit.year_norm:
+    if ref.year_norm == cit.year_norm or cit.year_norm in ref.alt_year_norms:
         return True
     return False
 
@@ -2288,7 +2362,7 @@ def check(
     colliding_lead_years = frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2)
     org_ref_keys = frozenset(org_ref_keys_set)
     title_led_film_keys = frozenset(
-        ref.lead_key for ref in parsed_refs if ref.lead_key and _UNSW_FILM_REF_RE.search(ref.raw)
+        ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_unsw_film
     )
 
     # 3. Extract and check in-text citations across body + tables
@@ -2659,13 +2733,16 @@ def _detect_source_style_and_check_mixing(
         unsw_sp = _split_unsw_author_year(raw_rp)
         if dm is not None and (unsw_sp is None or dm.start() < len(unsw_sp[0])):
             a_slot = raw_rp[: dm.start()].strip(" .")
+            after_d = ""
         elif unsw_sp is not None:
             a_slot = unsw_sp[0].strip(" .")
+            after_d = unsw_sp[2]
         else:
             a_slot = ""
+            after_d = ""
         if a_slot:
             lk = _lead_author_key(a_slot)
-            if _UNSW_FILM_REF_RE.search(raw_rp) and lk:
+            if after_d and _UNSW_FILM_AFTER_DATE_RE.match(after_d) is not None and lk:
                 ref_film_keys.add(lk)
             if is_organisation_name(a_slot) or ("," not in a_slot and len(a_slot.split()) >= 2):
                 if lk:
@@ -2703,10 +2780,18 @@ def _detect_source_style_and_check_mixing(
                 is_film = bool(lead_k) and lead_k in ref_film_keys
                 is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(author_t) is not None
                 is_case_t = re.search(r"\bv\.?\s++[A-Z]", author_t) is not None
-                if cand.cluster.form == "parenthetical":
+                sec = str(meta.get("secondary_connector", ""))
+                is_paren_ctx = cand.cluster.form == "parenthetical" or bool(sec)
+                if is_paren_ctx:
                     if meta.get("has_amp") and not is_org:
                         cit_amp += 1
-                    if meta.get("has_and") and not is_org:
+                    if (
+                        meta.get("has_and")
+                        and not is_org
+                        and not is_legal_t
+                        and not is_case_t
+                        and not is_film
+                    ):
                         cit_and += 1
                     if _AU_JURIS_PAREN_RE.fullmatch(juris_tail) is not None:
                         cit_au_legal += 1
@@ -2721,7 +2806,6 @@ def _detect_source_style_and_check_mixing(
                 elif cand.cluster.form == "narrative":
                     if meta.get("has_amp") and not is_org:
                         narrative_amp += 1
-                sec = str(meta.get("secondary_connector", ""))
                 if sec == "as cited in":
                     cit_as_cited_in += 1
                 elif sec == "cited in":
@@ -2867,15 +2951,13 @@ def _detect_source_style_and_check_mixing(
             has_apa = True
 
         # Exclusive UNSW (harvard_au) reference markers
-        if (
-            has_unparen_date
-            or _UNSW_ACCESSED_RE.search(raw) is not None
-            or _UNSW_ANGLE_URL_RE.search(raw) is not None
-            or _UNSW_VOL_NO_RE.search(raw) is not None
-            or (
-                not has_paren_date
-                and _AVAILABLE_AT_RE.search(raw) is None
-                and _UNSW_DOI_RE.search(raw) is not None
+        if has_unparen_date or (
+            not has_paren_date
+            and (
+                _UNSW_ACCESSED_RE.search(raw) is not None
+                or _UNSW_ANGLE_URL_RE.search(raw) is not None
+                or _UNSW_VOL_NO_RE.search(raw) is not None
+                or (_AVAILABLE_AT_RE.search(raw) is None and _UNSW_DOI_RE.search(raw) is not None)
             )
         ):
             has_au = True
@@ -3004,6 +3086,32 @@ def _citation_named_surnames_folded(author_text: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _extract_citation_lead_initials_folded(author_text: str) -> str:
+    """Extract folded lead-author initials from UNSW inverted (``Smith, A K``) or leading (``A. K. Smith`` / ``A K Smith``)."""
+    cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
+    if not cleaned or is_organisation_name(cleaned):
+        return ""
+    first = re.split(r",?\s++(?:&|and)\s++", cleaned, maxsplit=1)[0].strip(" ,.;:")
+    if "," in first:
+        after_comma = first.split(",", 1)[1].strip()
+        if _INVERTED_INITS_ONLY_RE.fullmatch(after_comma) is not None:
+            return "".join(ch.lower() for ch in after_comma if ch.isalpha())
+    lead_m = _LEADING_INIT_PREFIX_RE.match(first)
+    if lead_m is not None:
+        return "".join(ch.lower() for ch in lead_m.group(0) if ch.isalpha())
+    return ""
+
+
+def _card_lead_initials_folded(card: SourceCard) -> str:
+    creators = card.authors if card.authors else card.editors
+    if not creators:
+        return ""
+    lead = creators[0]
+    if lead.is_organisation or lead.is_mononym or lead.static_ordering:
+        return ""
+    return "".join(ch.lower() for ch in _unsw_format_initials(lead.given) if ch.isalpha())
+
+
 def _match_item_to_references(
     meta: Mapping[str, Any],
     ref_records: Sequence[tuple[SourceCard, str, str]],
@@ -3083,6 +3191,20 @@ def _match_item_to_references(
         ):
             return ("ambiguous-et-al", "")
         return ("orphan", "")
+
+    # Narrow same-surname collisions using lead-author initials (e.g. "Smith, A K" or "A. K. Smith")
+    if len(candidates) > 1:
+        cit_inits = _extract_citation_lead_initials_folded(author_text)
+        if cit_inits:
+            exact_inits = [c for c in candidates if _card_lead_initials_folded(c) == cit_inits]
+            if exact_inits and len(exact_inits) < len(candidates):
+                candidates = exact_inits
+            elif not exact_inits:
+                prefix_inits = [
+                    c for c in candidates if _card_lead_initials_folded(c).startswith(cit_inits)
+                ]
+                if prefix_inits and len(prefix_inits) < len(candidates):
+                    candidates = prefix_inits
 
     # Narrow multi-author vs single-author collisions when citation names specific authors
     if len(candidates) > 1 and not has_et_al and named_surnames:
@@ -3544,6 +3666,10 @@ def convert(
             SourceType.CASE_LAW,
             SourceType.SOCIAL_MEDIA,
             SourceType.AUDIOVISUAL,
+            SourceType.SOFTWARE,
+            SourceType.DATASET,
+            SourceType.CONFERENCE_PAPER,
+            SourceType.STANDARD,
         } and _is_unparsed_extended_reference(orig_para.text):
             unparsed_refs.append((idx, orig_para, cand))
             continue

@@ -149,20 +149,32 @@ _APPENDIX_STOP_RE: Final[re.Pattern[str]] = re.compile(
 )
 _YEAR_IN_TEXT_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(?:1[6-9]|20)\d{2}(?!\d)")
 _REF_ENTRY_DATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming)(?:,\s*+[^()]{1,40})?\s*+\)",
+    r"\(\s*+(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:-[a-z]|\s++[a-z])?)(?:,\s*+[^()]{1,40})?\s*+\)",
     re.IGNORECASE,
 )
 _UNSW_REF_ENTRY_DATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<=\s)(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-?[a-z])?|in\s++press(?:-?[a-z])?|forthcoming(?:-?[a-z])?)(?=,\s++)",
+    r"(?<=\s)(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:[-\s]?[a-z])?|in\s++press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=,\s++)",
     re.IGNORECASE,
+)
+_AU_STATUTE_ENTRY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:Act|Ordinance|Regulations?|Bill|Code|Law)\b[^\n]{0,40}\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)",
+    re.IGNORECASE,
+)
+_NEUTRAL_CASE_ENTRY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z][A-Za-z0-9]{1,14}\b",
 )
 
 
 def _has_reference_entry_date(line_text: str) -> bool:
-    """True when ``line_text`` carries a parenthesized (APA/CTR) or unparenthesized (UNSW) entry date."""
+    """True when ``line_text`` carries a parenthesized (APA/CTR), unparenthesized (UNSW), or legal entry date."""
     if _REF_ENTRY_DATE_RE.search(line_text) is not None:
         return True
-    prefix = line_text[:400]
+    if (
+        _AU_STATUTE_ENTRY_RE.search(line_text) is not None
+        or _NEUTRAL_CASE_ENTRY_RE.search(line_text) is not None
+    ):
+        return True
+    prefix = line_text[:2000]
     low = prefix.casefold()
     cap = len(prefix)
     for barrier in (

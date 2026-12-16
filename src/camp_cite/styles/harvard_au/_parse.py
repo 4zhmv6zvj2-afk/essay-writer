@@ -43,9 +43,9 @@ from camp_cite.styles._parse_common import (
 # Strictly linear-time UNSW Harvard Reference Patterns
 # ---------------------------------------------------------------------------
 
-# Bounded prefix scan (only run on line[:400] before quoted titles / accessed tails)
+# Bounded prefix scan (only run on line[:2000] before quoted titles / accessed tails)
 _UNSW_REF_YEAR_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<=\s)((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-?[a-z])?|in\s++press(?:-?[a-z])?|forthcoming(?:-?[a-z])?)(?=,\s++)",
+    r"(?<=\s)((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:[-\s]?[a-z])?|in\s++press(?:[-\s][a-z])?|forthcoming(?:[-\s][a-z])?)(?=,\s++)",
     re.IGNORECASE,
 )
 _UNSW_AI_RETRIEVED_RE: Final[re.Pattern[str]] = re.compile(
@@ -65,7 +65,7 @@ _UNSW_ANGLE_URL_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _UNSW_DOI_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})\.?$",
+    r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>\"']{1,200})\.?$",
     re.IGNORECASE,
 )
 _CHAPTER_IN_UNSW_RE: Final[re.Pattern[str]] = re.compile(
@@ -121,10 +121,14 @@ _UNSW_FILM_DESCRIPTORS: Final[frozenset[str]] = frozenset(
     {"motion picture", "film", "movie", "feature film", "documentary"}
 )
 _UNSW_AU_CASE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^([^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018\n]{2,120}?)\s++(\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z][A-Za-z0-9\s]{1,40}|\[(?:1[5-9]\d{2}|20\d{2})\]\s++[A-Z]{2,10}\s++\d{1,5})\.?$"
+    r"^(?!['\u2018])([^\n]{2,160}?\bv\.?\s++[^\n]{2,120}?)\s++(\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z][A-Za-z0-9\s]{1,40}|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z][A-Za-z0-9]{1,14}\s++\d{1,5})\.?$"
 )
 _UNSW_AU_LEG_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Z][^\n]{2,160}?\b(?:Act|Ordinance|Regulations?|Bill)\b[^\n]{0,40}?)\s++\((Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)\.?$",
+    re.IGNORECASE,
+)
+_LEGAL_CONCAT_REJECT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\bdoi:\s*+10\.|\bvol\.\s*+\d|\bpp?\.\s*+\d|(?:^|[\s,])['\u2018][^'\u2018\u2019]{1,200}['\u2019])",
     re.IGNORECASE,
 )
 _EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
@@ -133,7 +137,22 @@ _THESIS_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _REPORT_NUM_UNSW_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:cat\.?\s*+no\.?|report(?:\s++no\.?)?|technical\s++report|working\s++paper|policy\s++paper|discussion\s++paper|briefing\s++paper|research\s++report|publication\s++no\.?|issue\s++no\.?)\s*+[A-Za-z0-9./-]{1,40}$",
+    r"^(?:cat\.?\s*+no\.?|publication\s++no\.?|issue\s++no\.?|(?:report|technical\s++report|working\s++paper|policy\s++paper|discussion\s++paper|briefing\s++paper|research\s++report)(?:\s++no\.?)?)\s*+[A-Za-z0-9./-]{1,40}$",
+    re.IGNORECASE,
+)
+_DAY_RANGE_MONTH_UK_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{1,2})\s*+[-\u2013\u2014]\s*+(\d{1,2})\s++([A-Za-z]{3,10})\.?$",
+)
+_CROSS_MONTH_RANGE_UK_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d{1,2})\s++([A-Za-z]{3,10})\.?\s*+[-\u2013\u2014]\s*+(\d{1,2})\s++([A-Za-z]{3,10})\.?$",
+)
+_TRAILING_BRACKET_GENRE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]]{2,60})\]$")
+_PAREN_VERSION_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(version\s++([A-Za-z0-9._-]{1,40})\)$",
+    re.IGNORECASE,
+)
+_SOFTWARE_GENRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:software|computer\s++program|mobile\s++app|app|large\s++language\s++model|generative\s++ai|llm|ai\s++chat|ai\s++model|chatbot)\b",
     re.IGNORECASE,
 )
 _VERSION_UNSW_RE: Final[re.Pattern[str]] = re.compile(
@@ -145,8 +164,7 @@ _LEADING_STACKED_NATURAL_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Z]{2,5})(?=\s++[A-Z\u00C0-\u024F][a-z\u00C0-\u024F])"
 )
 _SOCIAL_POST_RE: Final[re.Pattern[str]] = re.compile(
-    r"^([A-Za-z0-9/\s.-]{1,40})\s++(?:post|tweet|status\s++update|reel|video)$",
-    re.IGNORECASE,
+    r"^([A-Za-z0-9/\s.-]{1,40})\s++(?-i:post|tweet|status\s++update|reel|video)$",
 )
 _NEWS_CUES: Final[tuple[str, ...]] = (
     "guardian",
@@ -218,11 +236,11 @@ def _expand_natural_editor_initials(raw: str) -> str:
 def split_unsw_author_year(line: str) -> tuple[str, str, str] | None:
     """Split a UNSW reference on its unparenthesized ``Year, `` in strictly bounded O(1) time.
 
-    Scans ONLY a bounded prefix (``line[:400]``) capped before the first quoted title,
+    Scans ONLY a bounded prefix (``line[:2000]``) capped before the first quoted title,
     accessed/viewed clause, or URL/DOI token so accessed-date years or years inside
     ``'...'`` titles are never misread as the publication year.
     """
-    prefix = line[:400]
+    prefix = line[:2000]
     cap = len(prefix)
     low_prefix = prefix.casefold()
     for barrier in (
@@ -306,8 +324,74 @@ def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     return parse_author_date_citations(text, style_id="harvard_au")
 
 
-def _parse_unsw_legal_reference(line: str, index: int) -> ParseCandidate | None:
+def _strip_unsw_online_tail(
+    text: str,
+) -> tuple[str, PartialDate | None, str, str, str, str]:
+    """Strip UNSW online tails (AI Retrieved, accessed/viewed + <URL>/Database, DOI:, <URL>)."""
+    working = text
+    accessed_date: PartialDate | None = None
+    doi = ""
+    url = ""
+    arxiv_id = ""
+    archive = ""
+
+    ret_m = _UNSW_AI_RETRIEVED_RE.search(working)
+    if ret_m is not None:
+        accessed_date = parse_accessed_date(ret_m.group(1))
+        d_r, u_r, ax_r = extract_doi_or_url(ret_m.group(2))
+        doi, url, arxiv_id = d_r, u_r, ax_r
+        working = working[: ret_m.start()].strip(" .,")
+    else:
+        acc_m = _UNSW_ACCESSED_URL_RE.search(working)
+        if acc_m is not None:
+            accessed_date = parse_accessed_date(acc_m.group(1))
+            url_tok = acc_m.group(2) or acc_m.group(3) or ""
+            db_tok = (acc_m.group(4) or "").strip()
+            if url_tok:
+                doi, url, arxiv_id = extract_doi_or_url(url_tok)
+            elif db_tok:
+                archive = db_tok
+            working = working[: acc_m.start()].strip(" .,")
+        else:
+            ang_m = _UNSW_ANGLE_URL_RE.search(working)
+            if ang_m is not None:
+                doi, url, arxiv_id = extract_doi_or_url(ang_m.group(1))
+                working = working[: ang_m.start()].strip(" .,")
+            doi_m = _UNSW_DOI_TAIL_RE.search(working)
+            if doi_m is not None:
+                d_val, _u, _ax = extract_doi_or_url(doi_m.group(1))
+                if d_val:
+                    doi = d_val
+                    working = working[: doi_m.start()].strip(" .,")
+            acc_only = _UNSW_ACCESSED_ONLY_RE.search(working)
+            if acc_only is not None:
+                if accessed_date is None:
+                    accessed_date = parse_accessed_date(acc_only.group(1))
+                working = (working[: acc_only.start()] + " " + working[acc_only.end() :]).strip(
+                    " .,"
+                )
+            if not doi and not url:
+                working, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(working)
+
+    return (working, accessed_date, doi, url, arxiv_id, archive)
+
+
+def _parse_unsw_legal_reference(
+    line: str,
+    index: int,
+    *,
+    raw_text: str | None = None,
+    accessed_date: PartialDate | None = None,
+    doi: str = "",
+    url: str = "",
+    arxiv_id: str = "",
+    archive: str = "",
+) -> ParseCandidate | None:
     """Parse canonical Australian Harvard case law and legislation references."""
+    if _LEGAL_CONCAT_REJECT_RE.search(line) is not None:
+        return None
+
+    display_raw = raw_text if raw_text is not None else line
     case_m = _UNSW_AU_CASE_RE.fullmatch(line)
     if case_m is not None:
         case_name = case_m.group(1).strip(" ,.")
@@ -323,14 +407,19 @@ def _parse_unsw_legal_reference(line: str, index: int) -> ParseCandidate | None:
             published_date=PartialDate(year=yr_int, status="published")
             if yr_int is not None
             else None,
+            accessed_date=accessed_date,
+            doi=doi,
+            url=url,
+            arxiv_id=arxiv_id,
+            archive=archive,
         )
         card = tag_parsed_provenance(card)
         return ParseCandidate(
-            raw_text=line,
+            raw_text=display_raw,
             kind="reference",
             confidence="high",
             start=0,
-            end=len(line),
+            end=len(display_raw),
             card=card,
             warnings=(),
             extra={"year_suffix": "", "year_norm": yr_str},
@@ -339,6 +428,8 @@ def _parse_unsw_legal_reference(line: str, index: int) -> ParseCandidate | None:
     leg_m = _UNSW_AU_LEG_RE.fullmatch(line)
     if leg_m is not None:
         title = leg_m.group(1).strip(" ,.")
+        if ". " in title:
+            return None
         juris_raw = leg_m.group(2).strip()
         juris = "AU" if juris_raw.casefold() == "cth" else juris_raw
         yr_m = _EMBEDDED_YEAR_SIMPLE_RE.search(title)
@@ -353,14 +444,19 @@ def _parse_unsw_legal_reference(line: str, index: int) -> ParseCandidate | None:
             published_date=PartialDate(year=yr_int, status="published")
             if yr_int is not None
             else None,
+            accessed_date=accessed_date,
+            doi=doi,
+            url=url,
+            arxiv_id=arxiv_id,
+            archive=archive,
         )
         card = tag_parsed_provenance(card)
         return ParseCandidate(
-            raw_text=line,
+            raw_text=display_raw,
             kind="reference",
             confidence="high",
             start=0,
-            end=len(line),
+            end=len(display_raw),
             card=card,
             warnings=(),
             extra={"year_suffix": "", "year_norm": yr_str},
@@ -374,7 +470,17 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     if not line or len(line) < 10 or has_placeholder_brackets(line):
         return make_unparsed_reference(scrubbed_raw)
 
-    legal_cand = _parse_unsw_legal_reference(line, index)
+    legal_core, leg_acc, leg_doi, leg_url, leg_ax, leg_arch = _strip_unsw_online_tail(line)
+    legal_cand = _parse_unsw_legal_reference(
+        legal_core,
+        index,
+        raw_text=scrubbed_raw.strip(),
+        accessed_date=leg_acc,
+        doi=leg_doi,
+        url=leg_url,
+        arxiv_id=leg_ax,
+        archive=leg_arch,
+    )
     if legal_cand is not None:
         return legal_cand
 
@@ -386,62 +492,30 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     pub_date, year_suffix, year_norm = parse_date_paren_content(year_token, "")
 
     warnings: list[str] = []
-    accessed_date: PartialDate | None = None
     is_dynamic_web = False
-    doi = ""
-    url = ""
-    arxiv_id = ""
-    archive = ""
 
     # 1. Strip UNSW online tails cleanly (AI Retrieved, accessed/viewed + <URL>/Database, DOI:, <URL>)
-    ret_m = _UNSW_AI_RETRIEVED_RE.search(after_date)
-    if ret_m is not None:
-        accessed_date = parse_accessed_date(ret_m.group(1))
-        d_r, u_r, ax_r = extract_doi_or_url(ret_m.group(2))
-        doi, url, arxiv_id = d_r, u_r, ax_r
-        after_date = after_date[: ret_m.start()].strip(" .,")
-    else:
-        acc_m = _UNSW_ACCESSED_URL_RE.search(after_date)
-        if acc_m is not None:
-            accessed_date = parse_accessed_date(acc_m.group(1))
-            url_tok = acc_m.group(2) or acc_m.group(3) or ""
-            db_tok = (acc_m.group(4) or "").strip()
-            if url_tok:
-                doi, url, arxiv_id = extract_doi_or_url(url_tok)
-            elif db_tok:
-                archive = db_tok
-            after_date = after_date[: acc_m.start()].strip(" .,")
-        else:
-            ang_m = _UNSW_ANGLE_URL_RE.search(after_date)
-            if ang_m is not None:
-                doi, url, arxiv_id = extract_doi_or_url(ang_m.group(1))
-                after_date = after_date[: ang_m.start()].strip(" .,")
-            doi_m = _UNSW_DOI_TAIL_RE.search(after_date)
-            if doi_m is not None:
-                d_val, _u, _ax = extract_doi_or_url(doi_m.group(1))
-                if d_val:
-                    doi = d_val
-                    after_date = after_date[: doi_m.start()].strip(" .,")
-            acc_only = _UNSW_ACCESSED_ONLY_RE.search(after_date)
-            if acc_only is not None:
-                if accessed_date is None:
-                    accessed_date = parse_accessed_date(acc_only.group(1))
-                after_date = (
-                    after_date[: acc_only.start()] + " " + after_date[acc_only.end() :]
-                ).strip(" .,")
-            if not doi and not url:
-                after_date, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(after_date)
+    after_date, accessed_date, doi, url, arxiv_id, archive = _strip_unsw_online_tail(after_date)
 
     # Strip trailing period from remaining body
     after_date = after_date.rstrip(" .").strip()
     if not after_date:
         return make_unparsed_reference(scrubbed_raw)
 
-    # 2. Parse author slot and expand stacked all-caps initials!
+    # 2. Parse author slot and expand stacked all-caps initials (unless authorless single-quoted title)
     authors: tuple[Contributor, ...] = ()
     editors: tuple[Contributor, ...] = ()
     has_et_al = False
-    if author_slot:
+    is_authorless = False
+    authorless_quoted_title = ""
+    if (
+        len(author_slot) >= 3
+        and author_slot[0] in {"'", "\u2018"}
+        and author_slot[-1] in {"'", "\u2019"}
+    ):
+        is_authorless = True
+        authorless_quoted_title = author_slot[1:-1].strip()
+    elif author_slot:
         contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
         expanded_contribs = tuple(_expand_contributor_initials(c) for c in contribs)
         warnings.extend(a_warns)
@@ -451,6 +525,7 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
             authors = expanded_contribs
 
     source_type: SourceType = SourceType.OTHER
+    raw_source_type = ""
     title = ""
     container_title = ""
     volume = ""
@@ -469,7 +544,11 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     conference_location = ""
 
     # 3. Branch A: Single-quoted title (journal article, book chapter, thesis, news, preprint, conference, social media)
-    quoted = _extract_single_quoted_title(after_date)
+    quoted = (
+        (authorless_quoted_title, after_date)
+        if authorless_quoted_title
+        else _extract_single_quoted_title(after_date)
+    )
     if quoted is not None:
         title = quoted[0]
         rest = quoted[1].strip(" .,")
@@ -545,6 +624,21 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
                     if mo is not None and 1 <= dy <= 31:
                         pub_date = replace(pub_date, month=mo, day=dy)
                         continue
+                dm_rng = _DAY_RANGE_MONTH_UK_RE.fullmatch(seg_clean)
+                if dm_rng is not None:
+                    dy1, dy2 = int(dm_rng.group(1)), int(dm_rng.group(2))
+                    mo = _MONTH_MAP.get(dm_rng.group(3).casefold())
+                    if mo is not None and 1 <= dy1 <= 31 and 1 <= dy2 <= 31:
+                        pub_date = replace(pub_date, month=mo, day=dy1, end_day=dy2)
+                        continue
+                dm_xmo = _CROSS_MONTH_RANGE_UK_RE.fullmatch(seg_clean)
+                if dm_xmo is not None:
+                    dy1, dy2 = int(dm_xmo.group(1)), int(dm_xmo.group(3))
+                    mo1 = _MONTH_MAP.get(dm_xmo.group(2).casefold())
+                    mo2 = _MONTH_MAP.get(dm_xmo.group(4).casefold())
+                    if mo1 is not None and mo2 is not None and 1 <= dy1 <= 31 and 1 <= dy2 <= 31:
+                        pub_date = replace(pub_date, month=mo1, day=dy1, end_month=mo2, end_day=dy2)
+                        continue
                 soc_m = _SOCIAL_POST_RE.fullmatch(seg_clean)
                 if soc_m is not None and source_type == SourceType.OTHER:
                     source_type = SourceType.SOCIAL_MEDIA
@@ -597,10 +691,11 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
         if not segs:
             return make_unparsed_reference(scrubbed_raw)
         first_seg_low = segs[0].strip().casefold()
-        raw_source_type = ""
+        first_ed_m = _EDITION_UNSW_RE.fullmatch(segs[0].strip())
         if first_seg_low in _UNSW_AV_DESCRIPTORS:
             # Title-led UNSW audiovisual: "My Brilliant Career, 1979, film, NSWFC, Sydney."
             source_type = SourceType.AUDIOVISUAL
+            is_authorless = True
             title = author_slot
             authors = ()
             editors = ()
@@ -614,9 +709,36 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
             else:
                 raw_source_type = "video"
             rest_segs = segs[1:]
+        elif first_ed_m is not None:
+            # Title-led authorless edition book: "Style manual ... 2002, 6th edn, Wiley, Milton."
+            is_authorless = True
+            title = author_slot
+            authors = ()
+            editors = ()
+            edition = first_ed_m.group(1)
+            rest_segs = segs[1:]
         else:
             title = segs[0].strip()
             rest_segs = segs[1:]
+            if title.endswith("]"):
+                br_off = max(0, len(title) - 64)
+                br_m = _TRAILING_BRACKET_GENRE_RE.search(title, br_off)
+                if br_m is not None and br_m.start() > 0 and title[br_m.start() - 1].isspace():
+                    br_genre = br_m.group(1).strip()
+                    title = title[: br_m.start()].rstrip()
+                    genre = br_genre
+                    if _SOFTWARE_GENRE_RE.search(br_genre) is not None:
+                        source_type = SourceType.SOFTWARE
+                    if title.endswith(")"):
+                        pv_off = max(0, len(title) - 56)
+                        pv_m = _PAREN_VERSION_TAIL_RE.search(title, pv_off)
+                        if (
+                            pv_m is not None
+                            and pv_m.start() > 0
+                            and title[pv_m.start() - 1].isspace()
+                        ):
+                            version = pv_m.group(1).strip()
+                            title = title[: pv_m.start()].rstrip()
 
         tail_plain = []
         for seg in rest_segs:
@@ -690,7 +812,9 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
             elif len(tail_plain) == 1:
                 publisher = tail_plain[0]
 
-    if not title or (not authors and not editors and source_type != SourceType.AUDIOVISUAL):
+    if not title or (
+        not authors and not editors and not is_authorless and source_type != SourceType.AUDIOVISUAL
+    ):
         return make_unparsed_reference(scrubbed_raw)
 
     card = SourceCard(

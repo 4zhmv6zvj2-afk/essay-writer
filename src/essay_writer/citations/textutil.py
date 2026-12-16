@@ -567,7 +567,9 @@ _BIBLIO_FILL = (
     "edition",
     "article_number",
 )
-_REF_HEADINGS = REFERENCE_HEADINGS = frozenset({"references", "reference list", "bibliography"})
+_REF_HEADINGS = REFERENCE_HEADINGS = frozenset(
+    {"references", "reference list", "list of references", "bibliography"}
+)
 
 
 def is_reference_heading(line: str) -> bool:

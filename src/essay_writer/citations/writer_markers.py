@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
 from essay_writer.domain.manuscript_codec import (
     NON_PAGE_LOCATOR_PAT,
@@ -45,17 +45,17 @@ _MODEL_REF_KEYS = (
 )
 _REF_HEADING = re.compile(
     r"^\s*(?:#{1,6}\s*|[-*+•]\s*)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?\s*)?"
-    r"(?:references|reference\s+list|bibliography|works\s+cited)(?:\*\*|__)?\s*:?\s*$",
+    r"(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited)(?:\*\*|__)?\s*:?\s*$",
     re.IGNORECASE,
 )
 _INLINE_REF_LABEL = re.compile(
-    r"^(?:references|reference\s+list|bibliography|works\s+cited)\s*:\s+(.+)$",
+    r"^(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited)\s*:\s+(.+)$",
     re.IGNORECASE,
 )
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
 _YEAR_OR_ND = (
-    rf"(?:{_YEAR_CORE}|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:-[a-z])?|"
-    rf"forthcoming(?:-[a-z])?)"
+    rf"(?:{_YEAR_CORE}|no\s+date(?:\s+[a-z])?|n\.d\.(?:-?[a-z])?|in\s+press(?:[-\s][a-z])?|"
+    rf"forthcoming(?:[-\s][a-z])?)"
 )
 _MONTHS = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
@@ -210,9 +210,13 @@ _REF_TAIL_STRONG_MARKERS = (
     ),
     re.compile(r",\s*paper\s+presented\s+at\s+\S+", re.IGNORECASE),
     re.compile(
-        r",\s*(?:motion\s+picture|television\s+program(?:me)?|online\s+video|"
-        r"podcast(?:\s+radio\s+programme)?|[A-Za-z]+\s+post),",
+        r"(?:^|,\s*)(?:motion\s+picture|feature\s+film|film|movie|documentary|"
+        r"television\s+program(?:me)?|tv\s+(?:program(?:me)?|series)|online\s+video|"
+        r"podcast(?:\s+radio\s+program(?:me)?)?|audio\s+podcast|webinar),",
         re.IGNORECASE,
+    ),
+    re.compile(
+        r",\s*+[A-Za-z0-9/.-][A-Za-z0-9/ .-]{0,39}\s++(?-i:post|tweet|status\s++update|reel),"
     ),
     re.compile(r"(?:[.,]\s+)in\s+[^\n]{2,80}\(\s*eds?\.?\s*\)", re.IGNORECASE),
 )
@@ -379,6 +383,7 @@ class MarkerItem:
     page: str = ""
     primary_author: str | None = None
     primary_year: str | None = None
+    primary_locator: str = ""
 
 
 @dataclass(frozen=True)
@@ -479,8 +484,22 @@ _PRIMARY_LOCATOR_TAIL_RE = re.compile(rf"(?:{_PAGE_LOCATOR})\Z", re.IGNORECASE)
 _SECONDARY_END_YEAR_RE = re.compile(rf"(?P<year>{_YEAR_OR_ND})\Z", re.IGNORECASE)
 
 
-def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
-    """Parse ``<Primary Author>[,] <Year>[, p. N], cited in <secondary>`` into ``(author, year, secondary)``."""
+@overload
+def parse_secondary_citation_clause(
+    clause: str, *, include_locator: Literal[False] = False
+) -> tuple[str, str, str] | None: ...
+
+
+@overload
+def parse_secondary_citation_clause(
+    clause: str, *, include_locator: Literal[True]
+) -> tuple[str, str, str, str] | None: ...
+
+
+def parse_secondary_citation_clause(
+    clause: str, *, include_locator: bool = False
+) -> tuple[str, str, str] | tuple[str, str, str, str] | None:
+    """Parse ``<Primary Author>[,] <Year>[, p. N], cited in <secondary>`` into ``(author, year, secondary)`` (or with ``primary_locator``)."""
     if not isinstance(clause, str) or "cited" not in clause.casefold():
         return None
     parts = _CITED_IN_SEP.split(clause.strip())
@@ -489,7 +508,13 @@ def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
     left, right = parts[0].strip(), parts[1].strip()
     if not left or not right:
         return None
-    left_no_loc = _PRIMARY_LOCATOR_TAIL_RE.sub("", left).strip()
+    loc_m = _PRIMARY_LOCATOR_TAIL_RE.search(left)
+    if loc_m is not None:
+        primary_locator = loc_m.group(0).lstrip(",: ").strip()
+        left_no_loc = left[: loc_m.start()].strip()
+    else:
+        primary_locator = ""
+        left_no_loc = left
     if not left_no_loc:
         return None
     ym = _SECONDARY_END_YEAR_RE.search(left_no_loc)
@@ -504,6 +529,8 @@ def parse_secondary_citation_clause(clause: str) -> tuple[str, str, str] | None:
         return None
     if _SECONDARY_YEAR_RE.fullmatch(primary_year) is None:
         return None
+    if include_locator:
+        return primary_author, primary_year, primary_locator, right
     return primary_author, primary_year, right
 
 
@@ -549,10 +576,10 @@ def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
         if direct is not None:
             items.append(MarkerItem(direct[0], direct[1]))
             continue
-        secondary = parse_secondary_citation_clause(part)
+        secondary = parse_secondary_citation_clause(part, include_locator=True)
         if secondary is None:
             return None
-        primary_author, primary_year, right = secondary
+        primary_author, primary_year, primary_locator, right = secondary
         parsed_right = _parse_single_item_tail(right)
         if parsed_right is None:
             return None
@@ -562,6 +589,7 @@ def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:
                 parsed_right[1],
                 primary_author=primary_author,
                 primary_year=primary_year,
+                primary_locator=primary_locator,
             )
         )
     return tuple(items)
@@ -833,27 +861,43 @@ def _has_publisher_only_tail(rest: str, author_kind: str, author_lead: str) -> b
     return bool(pub_words & _INSTITUTION_PUBLISHER_WORDS)
 
 
+_UNSW_MEDIA_DESC_START_RE = re.compile(
+    r"^(?:motion\s+picture|feature\s+film|film|movie|documentary|"
+    r"television\s+program(?:me)?|tv\s+(?:program(?:me)?|series)|"
+    r"online\s+video|podcast(?:\s+radio\s+program(?:me)?)?|audio\s+podcast|webinar)(?:,|$)",
+    re.IGNORECASE,
+)
+
+
 def _has_unsw_publisher_place_tail(rest: str, author_kind: str, author_lead: str) -> bool:
-    """True for UNSW comma-separated ``Title, Publisher, Place.`` reference tails."""
+    """True for UNSW comma-separated ``Title, Publisher[, Place].`` reference tails."""
     stripped = rest.strip()
     if not stripped.endswith("."):
         return False
     body = stripped[:-1].strip()
     parts = [segment.strip() for segment in body.split(",") if segment.strip()]
-    if len(parts) < 3:
+    if len(parts) < 2:
         return False
-    place = parts[-1]
-    publisher = parts[-2]
-    title_part = ", ".join(parts[:-2]).strip()
-    if not title_part or not _is_place_phrase(place) or not _is_publisher_phrase(publisher):
-        return False
-    if author_kind == "initials":
-        return True
-    clean_author = _REF_TRAILING_AUTHOR_PAREN.sub("", author_lead).strip().rstrip(",").strip()
-    if publisher.casefold() == clean_author.casefold():
-        return True
-    pub_words = {w.strip(".,()'’\"").casefold() for w in publisher.split()}
-    return bool(pub_words & _INSTITUTION_PUBLISHER_WORDS)
+    if len(parts) >= 3:
+        place = parts[-1]
+        publisher = parts[-2]
+        title_part = ", ".join(parts[:-2]).strip()
+        if title_part and _is_place_phrase(place) and _is_publisher_phrase(publisher):
+            if author_kind == "initials":
+                return True
+            clean_author = (
+                _REF_TRAILING_AUTHOR_PAREN.sub("", author_lead).strip().rstrip(",").strip()
+            )
+            if publisher.casefold() == clean_author.casefold():
+                return True
+            pub_words = {w.strip(".,()'’\"").casefold() for w in publisher.split()}
+            if bool(pub_words & _INSTITUTION_PUBLISHER_WORDS):
+                return True
+    if author_kind == "initials" and _is_publisher_phrase(parts[-1]):
+        title_only = ", ".join(parts[:-1]).strip()
+        if title_only:
+            return True
+    return False
 
 
 def _has_reference_tail(
@@ -867,6 +911,8 @@ def _has_reference_tail(
     tail = rest.strip()
     if not tail:
         return False
+    if unsw_comma_year and _UNSW_MEDIA_DESC_START_RE.match(tail) is not None:
+        return True
     first = tail[0]
     if not (first.isupper() or first.isdigit() or first in "[`'\"\u2018\u201c"):
         return False
@@ -977,6 +1023,8 @@ def _reference_hits(text: str) -> list[str]:
             _REF_YEAR_4DIGIT.search(line) is None
             and "n.d" not in low
             and "date" not in low
+            and "press" not in low
+            and "forthcoming" not in low
             and "reference" not in low
             and "bibliography" not in low
             and not ("works" in low and "cited" in low)

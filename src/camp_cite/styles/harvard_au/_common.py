@@ -248,7 +248,21 @@ class RunBuilder:
 
     def ensure_period(self) -> None:
         if self._runs and not self.ends_with_terminal_punct():
-            self.append(".")
+            while self._runs and self._runs[-1].text.rstrip().endswith(","):
+                last = self._runs[-1]
+                trimmed = last.text.rstrip().rstrip(",").rstrip()
+                if trimmed:
+                    self._runs[-1] = TextRun(
+                        text=trimmed,
+                        italic=last.italic,
+                        bold=last.bold,
+                        superscript=last.superscript,
+                        small_caps=last.small_caps,
+                    )
+                    break
+                self._runs.pop()
+            if self._runs and not self.ends_with_terminal_punct():
+                self.append(".")
 
     def comma_if_needed(self) -> None:
         t = self.text.rstrip()
@@ -441,6 +455,7 @@ def effective_bib_date_obj(card: SourceCard) -> PartialDate | None:
             is_unpublished_conference(card)
             and date.month is None
             and card.conference_date.month is not None
+            and (card.conference_date.year is not None or date.year is None)
         ):
             return card.conference_date
     return date
@@ -616,12 +631,16 @@ def format_container_title(card: SourceCard, *, target_casing: str) -> str:
             current_casing="raw",
             provenance=container_provenance(card),
         )
-    return format_title(
+    prov = container_provenance(card)
+    cased = format_title(
         raw,
         target_casing="sentence",
         current_casing="raw",
-        provenance=container_provenance(card),
+        provenance=prov,
     )
+    if prov == FieldProvenance.PARSED_REFERENCE or prov == "parsed_reference":
+        return cased
+    return _apply_unsw_colon_casing(cased, raw)
 
 
 def display_doi(raw_doi: str) -> str:

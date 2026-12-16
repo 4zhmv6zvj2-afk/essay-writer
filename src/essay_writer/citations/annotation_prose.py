@@ -47,6 +47,13 @@ _INITIAL = re.compile(r"\b([A-Z])\.")
 _ABBREV = re.compile(r"\b(?:pp|p|vol|no|fig|Dr|Mr|Ms|Prof)\.", re.IGNORECASE)
 _ET_AL = re.compile(r"\bet al\.", re.IGNORECASE)
 _BIBLIO_TAIL = re.compile(r"^['‘][^'’]+['’](?:\s*,\s*[^.]*)?\.?$")
+_BIBLIO_DOI = re.compile(r"\bDOI:\s*+\S+", re.IGNORECASE)
+_BIBLIO_ACCESSED_URL = re.compile(r"\b(?:accessed|viewed)\s++[^\n]{1,60}https?://", re.IGNORECASE)
+_BIBLIO_VOL = re.compile(r"\bvol\.\s*+\d", re.IGNORECASE)
+_URL_OR_DOI_TOKEN = re.compile(
+    r"(?:https?://[^\s<>\"']{4,300}|\bDOI:\s*+10\.\d{4,9}/[^\s<>\"']{1,200})", re.IGNORECASE
+)
+_ND_TOKEN = re.compile(r"\bn\.d\.", re.IGNORECASE)
 
 
 def _clean(value: object) -> str | None:
@@ -71,7 +78,16 @@ def _formatted_author_lead(source: dict[str, Any]) -> str:
     return styled.rstrip(".").strip()
 
 
+def _protect_url_doi_dots(match: re.Match[str]) -> str:
+    tok = match.group(0)
+    if tok.endswith("."):
+        return tok[:-1].replace(".", "\x00") + "."
+    return tok.replace(".", "\x00")
+
+
 def _protect_dots(text: str) -> str:
+    text = _URL_OR_DOI_TOKEN.sub(_protect_url_doi_dots, text)
+    text = _ND_TOKEN.sub(lambda match: match.group(0).replace(".", "\x00"), text)
     text = _ET_AL.sub("et al\x00", text)
     text = _ABBREV.sub(lambda match: match.group(0)[:-1] + "\x00", text)
     text = _INITIAL.sub(lambda match: match.group(1) + "\x00", text)
@@ -93,6 +109,14 @@ def _biblio_span(span: str) -> bool:
     if re.search(r"Available at:", text, re.IGNORECASE):
         return True
     if re.search(r"\bpp?\.\s*\d", text, re.IGNORECASE):
+        return True
+    if (
+        _BIBLIO_DOI.search(text) is not None
+        or _BIBLIO_ACCESSED_URL.search(text) is not None
+        or _BIBLIO_VOL.search(text) is not None
+    ):
+        return True
+    if is_reference_line(text):
         return True
     return _BIBLIO_TAIL.match(text) is not None
 
@@ -167,6 +191,17 @@ def _annotation_shape(
 ) -> list[dict[str, str]]:
     """Refuse a fragment or a citation line. Do not score vocabulary."""
     text = " ".join(prose.split())
+    if is_reference_line(text) and len(_full_sentences(text)) <= 1:
+        return [
+            {
+                "code": "annotation-prose",
+                "reason": (
+                    f"{label} is a citation line with no sentences. "
+                    "Add a few full sentences a student can read aloud: "
+                    "what the paper did, what it found, and how it helps this assignment."
+                ),
+            }
+        ]
     line, _runs = format_reference_for_style(source, referencing_style=referencing_style)
     ctr_line = format_reference(source).text
     remainder = text
