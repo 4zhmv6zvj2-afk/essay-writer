@@ -56,6 +56,7 @@ from essay_writer.research.min_sources import (
     work_key,
 )
 from essay_writer.research.resolvers import (
+    backfill_missing_abstracts,
     openalex_api_key,
     resolver_mode,
     unpaywall_doi_url,
@@ -2091,6 +2092,7 @@ def essay_dig(
     target_words: int | None = None,
     gather_floor: int | None = None,
     relevance_context: RelevanceContext | None = None,
+    backfill_abstracts: bool = False,
 ) -> dict[str, Any]:
     """Preview the local search results. Save writes the results that were shown.
 
@@ -2161,6 +2163,11 @@ def essay_dig(
             card_kwargs["relevance_context"] = relevance_context
         card = _build_floor_card(resolved_question, essay_id, reply, **card_kwargs)
         card["query"] = query
+        if backfill_abstracts and resolver_mode() == "live":
+            oa_block = card.get("openalex")
+            oa_hits = oa_block.get("hits") if isinstance(oa_block, dict) else None
+            if isinstance(oa_hits, list) and oa_hits:
+                backfill_missing_abstracts(oa_hits, max_lookups=5)
         body = _dig_reply(essay_id, query, step, card)
         _attach_relevance_summary(body, card, relevance_context)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)

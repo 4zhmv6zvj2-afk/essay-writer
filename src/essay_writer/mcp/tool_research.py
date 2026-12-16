@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
@@ -23,6 +24,7 @@ from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     audit_claim_graph_evidence,
+    normalized_title_key,
     score_candidate_relevance,
     tokenize_academic_terms,
 )
@@ -55,6 +57,7 @@ from essay_writer.mcp.confirm_mw import (
     supports_elicitation,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -175,10 +178,25 @@ def _optional_non_negative_int(
     return min(val, maximum)
 
 
-def _resolve_snowball_dois(
+def _accepted_extra_kwargs(
+    fn: Callable[..., Any],
+    candidate_kwargs: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Filter ``candidate_kwargs`` to only keyword arguments accepted by ``fn``."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if accepts_var_kw:
+        return dict(candidate_kwargs)
+    return {key: val for key, val in candidate_kwargs.items() if key in params}
+
+
+def _resolve_snowball_seeds(
     args: Mapping[str, Any],
-    ro_store: SequenceStore,
-) -> list[str]:
+    evidence: EvidenceCatalog | None,
+) -> tuple[list[str], list[dict[str, Any]]]:
     raw_seed_dois = args.get("seed_dois")
     if isinstance(raw_seed_dois, Sequence) and not isinstance(raw_seed_dois, (str, bytes)):
         cleaned_direct: list[str] = []
@@ -192,11 +210,10 @@ def _resolve_snowball_dois(
             if len(cleaned_direct) >= 3:
                 break
         if cleaned_direct or len(raw_seed_dois) > 0:
-            return cleaned_direct
+            return cleaned_direct, []
 
-    evidence = ro_store.load_evidence() if ro_store.exists() else None
     if evidence is None or not evidence.records:
-        return []
+        return [], []
 
     raw_source_ids = args.get("source_ids")
     wanted_ids: set[str] | None = None
@@ -209,19 +226,44 @@ def _resolve_snowball_dois(
         if normalized_ids:
             wanted_ids = normalized_ids
 
-    resolved: list[str] = []
-    seen: set[str] = set()
-    for rec in evidence.records:
-        if wanted_ids is not None and rec.source_id.strip().casefold() not in wanted_ids:
-            continue
+    matching_records = [
+        rec
+        for rec in evidence.records
+        if wanted_ids is None or rec.source_id.strip().casefold() in wanted_ids
+    ]
+
+    resolved_dois: list[str] = []
+    seen_dois: set[str] = set()
+    for rec in matching_records:
         cleaned = valid_doi(rec.doi)
-        if not cleaned or cleaned in seen:
+        if not cleaned or cleaned in seen_dois:
             continue
-        seen.add(cleaned)
-        resolved.append(cleaned)
-        if len(resolved) >= 3:
+        seen_dois.add(cleaned)
+        resolved_dois.append(cleaned)
+        if len(resolved_dois) >= 3:
             break
-    return resolved
+
+    resolved_titles: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+    remaining_slots = 3 - len(resolved_dois)
+    if remaining_slots > 0:
+        for rec in matching_records:
+            if valid_doi(rec.doi):
+                continue
+            raw_title = rec.title.strip() if isinstance(rec.title, str) else ""
+            title_key = normalized_title_key(raw_title)
+            if not raw_title or not title_key or title_key in seen_titles:
+                continue
+            seen_titles.add(title_key)
+            entry: dict[str, Any] = {"title": raw_title}
+            year_str = rec.year.strip() if isinstance(rec.year, str) else ""
+            if year_str:
+                entry["year"] = year_str
+            resolved_titles.append(entry)
+            if len(resolved_titles) >= remaining_slots:
+                break
+
+    return resolved_dois, resolved_titles
 
 
 def _default_contract_question(seq_id: str, args: Mapping[str, Any]) -> str | None:
@@ -399,6 +441,11 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
         rubric_criteria=_rubric_criteria_texts(saved_contract),
         max_downloads=max_downloads,
     )
+    backfill_abstracts = coerce_bool(ctx.args.get("backfill_abstracts"), default=True)
+    dig_extra = _accepted_extra_kwargs(
+        ctx.essay_dig_fn,
+        {"backfill_abstracts": backfill_abstracts},
+    )
     res = run_two_step_action(
         lambda step, fp: ctx.essay_dig_fn(
             essay_id=ctx.seq_id,
@@ -410,6 +457,7 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
             target_words=effective_target_words,
             gather_floor=effective_gather_floor,
             relevance_context=relevance_context,
+            **dig_extra,
         ),
         requested_step=optional_str(ctx.args, "step"),
         preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
@@ -656,11 +704,21 @@ def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
 
 def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
     ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
-    phase = compute_phase(ro_store).value if ro_store.exists() else None
+    store_exists = ro_store.exists()
+    phase = compute_phase(ro_store).value if store_exists else None
     max_prior = _optional_non_negative_int(ctx.args, "max_prior", default=8, maximum=20)
     max_later = _optional_non_negative_int(ctx.args, "max_later", default=8, maximum=20)
-    resolved_dois = _resolve_snowball_dois(ctx.args, ro_store)
-    if not resolved_dois:
+
+    saved_contract = ro_store.load_contract() if store_exists else None
+    saved_graph = ro_store.load_claim_graph() if store_exists else None
+    saved_evidence = ro_store.load_evidence() if store_exists else None
+    try:
+        download_state = load_download_state(ctx.seq_id)
+    except Exception:  # noqa: BLE001 - download-state exclusion is strictly best-effort
+        download_state = None
+
+    resolved_dois, resolved_titles = _resolve_snowball_seeds(ctx.args, saved_evidence)
+    if not resolved_dois and not resolved_titles:
         return make_result(
             tool="essay_research",
             action=ctx.action,
@@ -683,16 +741,71 @@ def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
                 "later_responses": [],
                 "requests_made": 0,
                 "errors": [],
+                "untrusted": True,
+                "untrusted_notice": UNTRUSTED_FENCE,
             },
         )
+
+    section_claims: tuple[str, ...] = ()
+    if saved_graph is not None:
+        section_claims = tuple(
+            text.strip()
+            for text in (
+                saved_graph.thesis_or_purpose,
+                *(node.claim_text for node in saved_graph.nodes),
+            )
+            if isinstance(text, str) and text.strip()
+        )
+    relevance_context: RelevanceContext | None = None
+    if saved_contract is not None:
+        relevance_context = RelevanceContext(
+            question=saved_contract.question,
+            rubric_criteria=_rubric_criteria_texts(saved_contract),
+            skip_off_topic=False,
+            section_claims=section_claims,
+        )
+
+    exclude_dois: set[str] = set()
+    exclude_titles: set[str] = set()
+    if saved_evidence is not None:
+        for rec in saved_evidence.records:
+            doi_key = canonical_doi(rec.doi)
+            if doi_key:
+                exclude_dois.add(doi_key)
+            if isinstance(rec.title, str) and rec.title.strip():
+                exclude_titles.add(rec.title.strip())
+    if isinstance(download_state, Mapping):
+        for paper in download_state.get("papers") or ():
+            if not isinstance(paper, Mapping):
+                continue
+            doi_key = canonical_doi(paper.get("doi"))
+            if doi_key:
+                exclude_dois.add(doi_key)
+            paper_title = paper.get("title")
+            if isinstance(paper_title, str) and paper_title.strip():
+                exclude_titles.add(paper_title.strip())
+
     snowball_caller = ctx.openalex_snowball_fn or openalex_snowball
+    extra_kwargs = _accepted_extra_kwargs(
+        snowball_caller,
+        {
+            "seed_titles": resolved_titles or None,
+            "relevance_context": relevance_context,
+            "exclude_dois": exclude_dois,
+            "exclude_titles": exclude_titles,
+        },
+    )
     snowball_res = dict(
         snowball_caller(
             resolved_dois,
             max_prior=max_prior,
             max_later=max_later,
+            **extra_kwargs,
         )
     )
+    snowball_res["untrusted"] = True
+    snowball_res["untrusted_notice"] = UNTRUSTED_FENCE
+
     prior_count = len(snowball_res.get("prior_classics") or [])
     later_count = len(snowball_res.get("later_responses") or [])
     mode = str(snowball_res.get("mode") or "live")
@@ -700,6 +813,12 @@ def _action_snowball(ctx: _ResearchContext) -> types.CallToolResult:
         summary = (
             "Citation snowballing is offline in fixture/off mode "
             "(0 earlier classics, 0 newer responses)."
+        )
+    elif resolved_titles:
+        total_seeds = len(resolved_dois) + len(resolved_titles)
+        summary = (
+            f"Citation snowballing from {total_seeds} seed source(s) found "
+            f"{prior_count} earlier classic(s) and {later_count} newer response(s)."
         )
     else:
         summary = (
