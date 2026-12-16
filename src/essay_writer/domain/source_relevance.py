@@ -11,6 +11,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
@@ -29,9 +30,19 @@ from essay_writer.domain.manuscript_codec import (
     normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
     quote_appears_in_normalized,
+    strip_citation_markers,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
+MatchMode = Literal["page", "keyword", "leading", "none"]
+SupportSignal = Literal[
+    "unassessable_no_text",
+    "excerpt_unlocated",
+    "no_overlap",
+    "weak_overlap",
+    "number_mismatch",
+    "grounded",
+]
 
 _BAND_RANK: Final[dict[RelevanceBand, int]] = {
     "strong": 3,
@@ -503,6 +514,36 @@ _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 
+# Strictly linear O(N) possessive regexes for lean numeric fact extraction.
+_PERCENT_FACT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9.,])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(?:%|percent\b|per\s++cent\b)",
+    re.IGNORECASE,
+)
+_SAMPLE_SIZE_FACT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9_])[nN]\s*+=\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])"
+)
+_CURRENCY_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9])(US\$|AU\$|HK\$|\$|£|€|USD|GBP|EUR|AUD|HKD)\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])",
+    re.IGNORECASE,
+)
+_CURRENCY_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9.,$£€])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(USD|GBP|EUR|AUD|HKD)\b",
+    re.IGNORECASE,
+)
+_CURRENCY_CANONICAL: Final[dict[str, str]] = {
+    "$": "$",
+    "us$": "$",
+    "usd": "$",
+    "£": "£",
+    "gbp": "£",
+    "€": "€",
+    "eur": "€",
+    "au$": "AUD ",
+    "aud": "AUD ",
+    "hk$": "HKD ",
+    "hkd": "HKD ",
+}
+
 _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     **ZERO_WIDTH_TRANS,
     **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
@@ -581,6 +622,22 @@ class PassageExtract:
     page_matched: bool = False
     matched_terms: tuple[str, ...] = ()
     truncated: bool = False
+
+
+@dataclass(frozen=True)
+class ClaimGroundingResult:
+    """Qualitative claim-to-source grounding assessment for one cited sentence."""
+
+    excerpt: str
+    match_mode: MatchMode
+    support_signal: SupportSignal
+    overlap_terms: tuple[str, ...] = ()
+    numeric_mismatches: tuple[str, ...] = ()
+
+
+def sanitize_evidence_text(text: object, *, max_chars: int = 400) -> str:
+    """Sanitize and clamp untrusted evidence or claim text in linear O(N) time."""
+    return _clamp_text(_sanitize_remote_text(text), max_chars)
 
 
 def _sanitize_remote_text(text: object) -> str:
@@ -1285,19 +1342,25 @@ def _extract_full_page_text(
     # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
     explicit_idx: int | None = None
     explicit_rest = ""
+    explicit_header_count = 0
     for idx, line in enumerate(lines):
         m = _EXPLICIT_PAGE_HEADER_RE.match(line.strip())
-        if m is not None and m.group(1).casefold() in allowed_tokens:
-            explicit_idx = idx
-            explicit_rest = m.group(2).strip()
-            break
+        if m is not None:
+            explicit_header_count += 1
+            if explicit_idx is None and m.group(1).casefold() in allowed_tokens:
+                explicit_idx = idx
+                explicit_rest = m.group(2).strip()
+    has_multi_explicit_headers = explicit_header_count >= 2
     if explicit_idx is not None:
         collected: list[str] = []
         total_chars = 0
         clipped = False
         if explicit_rest:
+            if len(explicit_rest) > max_page_chars:
+                collected.append(explicit_rest[:max_page_chars])
+                return "\n".join(collected), target_tok, True
             collected.append(explicit_rest)
-            total_chars += len(explicit_rest)
+            total_chars = len(explicit_rest)
         for idx in range(explicit_idx + 1, len(lines)):
             stripped = lines[idx].strip()
             if not stripped:
@@ -1307,25 +1370,34 @@ def _extract_full_page_text(
                 if m_hdr.group(1).casefold() in allowed_tokens:
                     rest = m_hdr.group(2).strip()
                     if rest:
+                        sep = 1 if collected else 0
+                        if total_chars + len(rest) + sep > max_page_chars:
+                            remaining = max_page_chars - total_chars - sep
+                            if remaining > 0:
+                                collected.append(rest[:remaining])
+                            clipped = True
+                            break
                         collected.append(rest)
-                        total_chars += len(rest) + 1
+                        total_chars += len(rest) + sep
                     continue
                 break
-            standalone = _standalone_page_token(stripped)
-            if (
-                standalone is not None
-                and standalone not in allowed_tokens
-                and _is_nearby_page_token(standalone, target_tok)
-            ):
-                break
-            if total_chars + len(stripped) + 1 > max_page_chars:
-                remaining = max_page_chars - total_chars
+            if not has_multi_explicit_headers:
+                standalone = _standalone_page_token(stripped)
+                if (
+                    standalone is not None
+                    and standalone not in allowed_tokens
+                    and _is_nearby_page_token(standalone, target_tok)
+                ):
+                    break
+            sep = 1 if collected else 0
+            if total_chars + len(stripped) + sep > max_page_chars:
+                remaining = max_page_chars - total_chars - sep
                 if remaining > 0:
                     collected.append(stripped[:remaining])
                 clipped = True
                 break
             collected.append(stripped)
-            total_chars += len(stripped) + 1
+            total_chars += len(stripped) + sep
         if collected:
             return "\n".join(collected), target_tok, clipped
 
@@ -1411,8 +1483,11 @@ def _extract_full_page_text(
             break
     if start_idx is None:
         return None, None, False
-    collected = [lines[start_idx].strip()]
-    total_chars = len(collected[0])
+    first_line = lines[start_idx].strip()
+    if len(first_line) > max_page_chars:
+        return first_line[:max_page_chars], target_tok, True
+    collected = [first_line]
+    total_chars = len(first_line)
     clipped = False
     for idx in range(start_idx + 1, len(lines)):
         stripped = lines[idx].strip()
@@ -1421,7 +1496,7 @@ def _extract_full_page_text(
         if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
             break
         if total_chars + len(stripped) + 1 > max_page_chars:
-            remaining = max_page_chars - total_chars
+            remaining = max_page_chars - total_chars - 1
             if remaining > 0:
                 collected.append(stripped[:remaining])
             clipped = True
@@ -1630,6 +1705,246 @@ def extract_best_passage(
         matched_terms=best_terms,
         truncated=was_truncated,
     )
+
+
+def extract_full_page_text(
+    source_text: str,
+    page: str,
+    *,
+    max_page_chars: int = 12_000,
+) -> str | None:
+    """Extract the full cited page text up to ``max_page_chars`` with hyphen wraps rejoined."""
+    if not isinstance(source_text, str) or not source_text.strip():
+        return None
+    if not isinstance(page, str) or not page.strip() or max_page_chars <= 0:
+        return None
+    extracted, _tok, _clipped = _extract_full_page_text(
+        source_text,
+        page,
+        max_page_chars=max_page_chars,
+    )
+    if extracted is None:
+        return None
+    return _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted)
+
+
+def _round_half_up_int(raw_num: str) -> int | None:
+    cleaned = raw_num.replace(",", "").strip()
+    if not cleaned:
+        return None
+    int_part = cleaned.split(".", 1)[0].lstrip("+-")
+    if len(int_part) > 18:
+        return None
+    try:
+        val = Decimal(cleaned)
+        return int(val.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return None
+
+
+def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
+    """Extract normalized integer-rounded percentages, sample sizes, and currency amounts.
+
+    Ignores citation years (1900-2099), page numbers (``p. 12``, ``pp. 12-14``),
+    and legal locators (``s. 12``, ``para. 4``, ``Art. 8``). Runs in linear O(N) time.
+    """
+    if not isinstance(text, str) or not text:
+        return ()
+    dehyphenated = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)
+    cleaned = strip_citation_markers(dehyphenated)
+    cleaned = unicodedata.normalize("NFC", cleaned).translate(_BIDI_AND_CONTROL_TRANS)
+
+    hits: list[tuple[int, str]] = []
+    for m in _PERCENT_FACT_RE.finditer(cleaned):
+        rounded = _round_half_up_int(m.group(1))
+        if rounded is not None:
+            hits.append((m.start(), f"{rounded}%"))
+    for m in _SAMPLE_SIZE_FACT_RE.finditer(cleaned):
+        rounded = _round_half_up_int(m.group(1))
+        if rounded is not None:
+            hits.append((m.start(), f"n={rounded}"))
+    for m in _CURRENCY_PREFIX_RE.finditer(cleaned):
+        unit = _CURRENCY_CANONICAL.get(m.group(1).casefold())
+        rounded = _round_half_up_int(m.group(2))
+        if unit is not None and rounded is not None:
+            hits.append((m.start(), f"{unit}{rounded}"))
+    for m in _CURRENCY_SUFFIX_RE.finditer(cleaned):
+        rounded = _round_half_up_int(m.group(1))
+        unit = _CURRENCY_CANONICAL.get(m.group(2).casefold())
+        if unit is not None and rounded is not None:
+            hits.append((m.start(), f"{unit}{rounded}"))
+
+    if not hits:
+        return ()
+    hits.sort(key=lambda item: item[0])
+    return tuple(dict.fromkeys(label for _pos, label in hits))
+
+
+def assess_claim_grounding(
+    sentence_text: str,
+    source_text: str | None,
+    *,
+    page: str | None = None,
+    secondary_primary_author: str | None = None,
+    peer_source_texts: Sequence[tuple[str, str | None]] = (),
+    max_excerpt_chars: int = 600,
+    include_excerpt: bool = True,
+    source_id: str | None = None,
+    source_numeric_cache: dict[str, frozenset[str]] | None = None,
+    source_token_cache: dict[str, frozenset[str]] | None = None,
+) -> ClaimGroundingResult:
+    """Assess qualitative claim-to-source grounding and extract a bounded evidence excerpt."""
+    if max_excerpt_chars <= 0:
+        raise ValueError("max_excerpt_chars must be positive")
+    if not isinstance(source_text, str) or not source_text.strip():
+        return ClaimGroundingResult(
+            excerpt="",
+            match_mode="none",
+            support_signal="unassessable_no_text",
+        )
+
+    def _cached_full_tokens(sid: str | None, text: str) -> frozenset[str]:
+        if source_token_cache is not None and sid:
+            cached = source_token_cache.get(sid)
+            if cached is not None:
+                return cached
+        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        if source_token_cache is not None and sid:
+            source_token_cache[sid] = tokens
+        return tokens
+
+    def _cached_full_nums(sid: str | None, text: str) -> frozenset[str]:
+        if source_numeric_cache is not None and sid:
+            cached = source_numeric_cache.get(sid)
+            if cached is not None:
+                return cached
+        nums = frozenset(extract_key_numeric_facts(text))
+        if source_numeric_cache is not None and sid:
+            source_numeric_cache[sid] = nums
+        return nums
+
+    clean_sentence = strip_citation_markers(sentence_text)
+    clean_secondary = (
+        secondary_primary_author.strip()
+        if isinstance(secondary_primary_author, str) and secondary_primary_author.strip()
+        else None
+    )
+    query_text = (
+        f"{clean_secondary} {clean_sentence}".strip() if clean_secondary else clean_sentence
+    )
+
+    page_text: str | None = None
+    if isinstance(page, str) and page.strip() and not is_non_page_locator(page):
+        page_text = extract_full_page_text(source_text, page, max_page_chars=12_000)
+
+    match_mode: MatchMode
+    excerpt = ""
+    if page_text is not None:
+        if include_excerpt:
+            collapsed_page = " ".join(page_text.split()).strip()
+            if len(collapsed_page) <= max_excerpt_chars:
+                excerpt = collapsed_page
+            else:
+                passage = extract_best_passage(
+                    page_text,
+                    query_text,
+                    page=None,
+                    max_chars=max_excerpt_chars,
+                )
+                excerpt = passage.text
+        match_mode = "page"
+        scope_tokens: frozenset[str] = frozenset(tokenize_academic_terms(page_text))
+        use_full_source_for_nums = clean_secondary is not None
+    else:
+        scope_tokens = _cached_full_tokens(source_id, source_text)
+        if include_excerpt:
+            passage = extract_best_passage(
+                source_text,
+                query_text,
+                page=None,
+                max_chars=max_excerpt_chars,
+            )
+            excerpt = passage.text
+            match_mode = "keyword" if passage.matched_terms else "leading"
+        else:
+            raw_qt = tokenize_academic_terms(query_text)
+            q_terms = [t for t in raw_qt if t not in _ESSAY_TASK_VERBS] or raw_qt
+            match_mode = "keyword" if any(t in scope_tokens for t in q_terms) else "leading"
+        use_full_source_for_nums = True
+
+    raw_sent_tokens = tokenize_academic_terms(clean_sentence)
+    filtered_sent = [t for t in raw_sent_tokens if t not in _ESSAY_TASK_VERBS] or raw_sent_tokens
+    unique_q = tuple(dict.fromkeys(filtered_sent))
+    overlap_terms = tuple(tok for tok in unique_q if tok in scope_tokens)
+    substantive_overlap = tuple(
+        tok for tok in overlap_terms if tok not in _ACADEMIC_BOILERPLATE_TERMS
+    )
+
+    sent_nums = extract_key_numeric_facts(clean_sentence)
+    numeric_mismatches: tuple[str, ...] = ()
+    if sent_nums:
+        if use_full_source_for_nums or page_text is None:
+            primary_nums = _cached_full_nums(source_id, source_text)
+        else:
+            primary_nums = frozenset(extract_key_numeric_facts(page_text))
+        missing_nums = [num for num in sent_nums if num not in primary_nums]
+        if missing_nums and peer_source_texts:
+            peer_nums: set[str] = set()
+            for peer_sid, peer_text in peer_source_texts:
+                if isinstance(peer_text, str) and peer_text.strip():
+                    peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
+            missing_nums = [num for num in missing_nums if num not in peer_nums]
+        numeric_mismatches = tuple(missing_nums)
+
+    support_signal: SupportSignal
+    if numeric_mismatches:
+        support_signal = "number_mismatch"
+    elif not unique_q:
+        support_signal = "grounded" if sent_nums else "excerpt_unlocated"
+    elif not scope_tokens:
+        support_signal = "excerpt_unlocated"
+    elif not overlap_terms:
+        support_signal = "no_overlap" if len(unique_q) >= 2 else "excerpt_unlocated"
+    elif len(substantive_overlap) >= 2:
+        support_signal = "grounded"
+    elif len(substantive_overlap) == 1 and (len(unique_q) <= 2 or bool(sent_nums)):
+        support_signal = "grounded"
+    else:
+        support_signal = "weak_overlap"
+
+    return ClaimGroundingResult(
+        excerpt=excerpt,
+        match_mode=match_mode,
+        support_signal=support_signal,
+        overlap_terms=overlap_terms,
+        numeric_mismatches=numeric_mismatches,
+    )
+
+
+def is_evidence_record_off_topic(
+    record: EvidenceRecord,
+    contract: AssignmentContract,
+    *,
+    section_claims: Sequence[str] = (),
+) -> bool:
+    """Return True when ``record`` scores ``off_topic`` against both ``contract`` and ``section_claims``."""
+    cand = _evidence_record_as_candidate(record)
+    contract_ctx = RelevanceContext(
+        question=contract.question,
+        rubric_criteria=_contract_rubric_criteria_texts(contract),
+    )
+    if score_candidate_relevance(cand, contract_ctx).band != "off_topic":
+        return False
+    clean_claims = tuple(c.strip() for c in section_claims if isinstance(c, str) and c.strip())
+    if not clean_claims:
+        return True
+    for claim_text in clean_claims:
+        if (
+            score_candidate_relevance(cand, RelevanceContext(question=claim_text)).band
+            != "off_topic"
+        ):
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------

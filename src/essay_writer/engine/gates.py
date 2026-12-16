@@ -22,10 +22,12 @@ from essay_writer.brief.brief_checks import decorative_citations
 from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
 from essay_writer.citations.textutil import count_words, is_reference_heading, sentences
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
+from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.consistency import audit_mechanical_consistency
 from essay_writer.domain.ir import (
     AssignmentContract,
     CitationAnchor,
+    ClaimGraph,
     CoverSpec,
     EvidenceCatalog,
     GateFinding,
@@ -45,6 +47,10 @@ from essay_writer.domain.manuscript_codec import (
     normalize_quote_text_with_hyphen_wraps,
     quote_appears_in_normalized,
     strip_punctuation_footnote_superscripts,
+)
+from essay_writer.domain.source_relevance import (
+    assess_claim_grounding,
+    is_evidence_record_off_topic,
 )
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
@@ -890,7 +896,9 @@ def _audit_unit_quotes(
 def _run_gate1_citations(
     manuscript: ManuscriptIR,
     *,
+    contract: AssignmentContract | None = None,
     evidence: EvidenceCatalog | None,
+    claim_graph: ClaimGraph | None = None,
     gathered_texts: Sequence[str] | None,
     source_texts_by_id: Mapping[str, str] | None = None,
     edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
@@ -903,10 +911,56 @@ def _run_gate1_citations(
     rejected_ids = frozenset(manuscript.rejected_source_ids)
     marker_sources = _evidence_to_marker_sources(evidence)
 
+    section_claims_map: dict[str, list[str]] = {}
+    if claim_graph is not None:
+        for node in claim_graph.nodes:
+            if node.claim_text.strip():
+                section_claims_map.setdefault(node.section_id, []).append(node.claim_text)
+    checked_off_topic: set[tuple[str, str]] = set()
+
     def _record_cited(source_id: str) -> None:
         if source_id not in cited_seen:
             cited_seen.add(source_id)
             cited_order.append(source_id)
+
+    def _maybe_emit_off_topic(
+        section_id: str,
+        source_id: str,
+        sentence_id: str | None,
+        excerpt: str,
+    ) -> None:
+        if contract is None or evidence is None:
+            return
+        dedup_key = (section_id, source_id)
+        if dedup_key in checked_off_topic:
+            return
+        checked_off_topic.add(dedup_key)
+        if source_id in rejected_ids:
+            return
+        rec = evidence.get(source_id)
+        if rec is None or rec.retracted:
+            return
+        sec_claims = section_claims_map.get(section_id, ())
+        if is_evidence_record_off_topic(rec, contract, section_claims=sec_claims):
+            short_cite = short_citation_for_record(rec, source_id)
+            findings.append(
+                GateFinding(
+                    code="citation-off-topic-source",
+                    severity="advisory",
+                    gate_group="citation",
+                    section_id=section_id,
+                    sentence_id=sentence_id,
+                    message=(
+                        f"Cited source @{source_id} ({short_cite}) appears off-topic for both "
+                        "the assignment question and this section's planned claims."
+                    ),
+                    excerpt=excerpt[:180],
+                    remediation=(
+                        f"Check whether @{source_id} directly supports your point in this "
+                        "section, or replace it with a closer opened source."
+                    ),
+                )
+            )
 
     total_citations = 0
     secondary_citations = 0
@@ -914,6 +968,8 @@ def _run_gate1_citations(
     surname_haystack_cache: dict[str, tuple[str, str, str, str]] = {}
     norm_quote_source_cache: dict[str, tuple[str, str | None]] = {}
     secondary_quote_source_cache: dict[str, tuple[str, ...]] = {}
+    source_numeric_cache: dict[str, frozenset[str]] = {}
+    source_token_cache: dict[str, frozenset[str]] = {}
 
     for section in manuscript.sections:
         if section.heading.strip():
@@ -959,6 +1015,12 @@ def _run_gate1_citations(
                             surname_haystack_cache=surname_haystack_cache,
                         )
                     )
+                    _maybe_emit_off_topic(
+                        section.section_id,
+                        anchor.source_id,
+                        None,
+                        section.heading,
+                    )
 
         for para in section.paragraphs:
             for unit in para:
@@ -989,6 +1051,89 @@ def _run_gate1_citations(
                             surname_haystack_cache=surname_haystack_cache,
                         )
                     )
+                    _maybe_emit_off_topic(
+                        section.section_id,
+                        anchor.source_id,
+                        unit.sentence_id,
+                        u_text,
+                    )
+                if source_texts_by_id and anchors:
+                    unique_unit_anchors: list[CitationAnchor] = []
+                    seen_unit_pairs: set[tuple[str, str | None]] = set()
+                    for anchor in anchors:
+                        pair = (anchor.source_id, anchor.page)
+                        if pair not in seen_unit_pairs:
+                            seen_unit_pairs.add(pair)
+                            unique_unit_anchors.append(anchor)
+                    for anchor in unique_unit_anchors:
+                        sid = anchor.source_id
+                        if sid in rejected_ids:
+                            continue
+                        rec = evidence.get(sid) if evidence is not None else None
+                        if evidence is not None and (rec is None or rec.retracted):
+                            continue
+                        src_text = source_texts_by_id.get(sid)
+                        if not isinstance(src_text, str) or not src_text.strip():
+                            continue
+                        peer_texts = tuple(
+                            (other_sid, source_texts_by_id.get(other_sid))
+                            for other_sid in dict.fromkeys(
+                                other.source_id
+                                for other in unique_unit_anchors
+                                if other.source_id != sid
+                            )
+                        )
+                        grounding = assess_claim_grounding(
+                            u_text,
+                            src_text,
+                            page=anchor.page,
+                            secondary_primary_author=anchor.primary_author,
+                            peer_source_texts=peer_texts,
+                            include_excerpt=False,
+                            source_id=sid,
+                            source_numeric_cache=source_numeric_cache,
+                            source_token_cache=source_token_cache,
+                        )
+                        short_cite = short_citation_for_record(rec, sid)
+                        if grounding.support_signal == "no_overlap":
+                            findings.append(
+                                GateFinding(
+                                    code="citation-no-evidence-overlap",
+                                    severity="advisory",
+                                    gate_group="citation",
+                                    section_id=section.section_id,
+                                    sentence_id=unit.sentence_id,
+                                    message=(
+                                        f"This sentence cites @{sid} ({short_cite}), but none of "
+                                        "its key terms were found in the opened source text."
+                                    ),
+                                    excerpt=u_text[:180],
+                                    remediation=(
+                                        f"Check the cited passage in @{sid} to confirm it "
+                                        "supports this point, or cite a closer page or paper."
+                                    ),
+                                )
+                            )
+                        elif grounding.support_signal == "number_mismatch":
+                            figs = ", ".join(grounding.numeric_mismatches[:4])
+                            findings.append(
+                                GateFinding(
+                                    code="citation-number-mismatch",
+                                    severity="advisory",
+                                    gate_group="citation",
+                                    section_id=section.section_id,
+                                    sentence_id=unit.sentence_id,
+                                    message=(
+                                        f"This sentence cites @{sid} ({short_cite}) with figure(s) "
+                                        f"({figs}) not found on the cited page or opened source text."
+                                    ),
+                                    excerpt=u_text[:180],
+                                    remediation=(
+                                        f"Re-check the exact figures in @{sid} so your sentence "
+                                        "matches the opened paper."
+                                    ),
+                                )
+                            )
                 findings.extend(
                     _audit_unit_quotes(
                         u_text,
@@ -1068,6 +1213,12 @@ def _run_gate1_citations(
                         printed_sets_cache=printed_sets_cache,
                         surname_haystack_cache=surname_haystack_cache,
                     )
+                )
+                _maybe_emit_off_topic(
+                    section.section_id,
+                    anchor.source_id,
+                    None,
+                    visual.label,
                 )
 
     if secondary_citations > 0 and total_citations > 0:
@@ -1470,6 +1621,7 @@ def run_unified_gates(
     *,
     contract: AssignmentContract | None = None,
     evidence: EvidenceCatalog | None = None,
+    claim_graph: ClaimGraph | None = None,
     profile: StylometricProfile | None = None,
     gathered_texts: Sequence[str] | None = None,
     source_texts_by_id: Mapping[str, str] | None = None,
@@ -1486,7 +1638,9 @@ def run_unified_gates(
     # Gate 1 — Citation & Source Integrity
     gate1_findings, cited_ids = _run_gate1_citations(
         manuscript,
+        contract=contract,
         evidence=evidence,
+        claim_graph=claim_graph,
         gathered_texts=gathered_texts,
         source_texts_by_id=source_texts_by_id,
         edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,

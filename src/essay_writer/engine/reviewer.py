@@ -22,10 +22,12 @@ from essay_writer.domain.claim_audit import (
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
     format_claim_support_note,
+    priority_audit_sentence_ids,
     short_citation_for_record,
 )
 from essay_writer.domain.ir import (
     AssignmentContract,
+    ClaimGraph,
     ClaimSupportNote,
     EvidenceCatalog,
     GateFinding,
@@ -35,6 +37,7 @@ from essay_writer.domain.ir import (
     RubricRow,
     StylometricProfile,
 )
+from essay_writer.domain.source_relevance import sanitize_evidence_text
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import GateReport, run_unified_gates
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -66,6 +69,46 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
+def _build_planned_claims_by_section(
+    claim_graph: ClaimGraph | None,
+) -> Mapping[str, tuple[Mapping[str, Any], ...]]:
+    if claim_graph is None or not claim_graph.nodes:
+        return MappingProxyType({})
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for node in claim_graph.nodes:
+        sec_key = sanitize_evidence_text(node.section_id, max_chars=80) or "unassigned"
+        sec_claims = grouped.setdefault(sec_key, [])
+        if len(sec_claims) >= 20:
+            continue
+        refs = tuple(
+            MappingProxyType(
+                {
+                    "source_id": sanitize_evidence_text(ref.source_id, max_chars=40),
+                    "page": sanitize_evidence_text(ref.page, max_chars=40) if ref.page else None,
+                    "quote_or_fact": sanitize_evidence_text(ref.quote_or_fact, max_chars=200),
+                }
+            )
+            for ref in node.evidence_refs[:6]
+        )
+        sec_claims.append(
+            MappingProxyType(
+                {
+                    "claim_id": sanitize_evidence_text(node.claim_id, max_chars=80),
+                    "rhetorical_move": node.rhetorical_move,
+                    "claim_text": sanitize_evidence_text(node.claim_text, max_chars=300),
+                    "student_note": (
+                        sanitize_evidence_text(node.student_note, max_chars=200)
+                        if node.student_note
+                        else None
+                    ),
+                    "evidence_refs": refs,
+                    "untrusted": True,
+                }
+            )
+        )
+    return MappingProxyType({sec_id: tuple(items) for sec_id, items in grouped.items()})
+
+
 @dataclass(frozen=True)
 class ReviewContext:
     """Immutable read-only snapshot inspected by the independent reviewer seat."""
@@ -79,8 +122,20 @@ class ReviewContext:
     prior_verdict: ReviewVerdict | None = None
     claim_audit_items: tuple[Mapping[str, Any], ...] = ()
     rubric_audit_checklist: tuple[Mapping[str, Any], ...] = ()
+    priority_audit_sentence_ids: tuple[str, ...] = ()
+    planned_claims_by_section: Mapping[str, tuple[Mapping[str, Any], ...]] = MappingProxyType({})
 
     def to_dict(self) -> dict[str, Any]:
+        planned_out: dict[str, list[dict[str, Any]]] = {}
+        for sec_id, items in self.planned_claims_by_section.items():
+            serialized_claims: list[dict[str, Any]] = []
+            for item in items:
+                entry = dict(item)
+                raw_refs = entry.get("evidence_refs")
+                if isinstance(raw_refs, Sequence) and not isinstance(raw_refs, (str, bytes)):
+                    entry["evidence_refs"] = [dict(r) for r in raw_refs if isinstance(r, Mapping)]
+                serialized_claims.append(entry)
+            planned_out[sec_id] = serialized_claims
         return {
             "essay_id": self.essay_id,
             "manuscript": self.manuscript.to_dict(),
@@ -92,6 +147,8 @@ class ReviewContext:
             if self.prior_verdict is not None
             else None,
             "claim_audit_items": [dict(item) for item in self.claim_audit_items],
+            "priority_audit_sentence_ids": list(self.priority_audit_sentence_ids),
+            "planned_claims_by_section": planned_out,
             "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
             "untrusted": True,
             "untrusted_notice": UNTRUSTED_FENCE,
@@ -112,6 +169,7 @@ def inspect_for_review(
 
     contract = ro_store.load_contract()
     evidence = ro_store.load_evidence()
+    claim_graph = ro_store.load_claim_graph()
     profile = ro_store.load_profile()
     prior_verdict = ro_store.load_latest_review_verdict()
 
@@ -129,6 +187,7 @@ def inspect_for_review(
         manuscript,
         contract=contract,
         evidence=evidence,
+        claim_graph=claim_graph,
         profile=profile,
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,
@@ -138,14 +197,14 @@ def inspect_for_review(
         use_default_stylometry_profile=True,
     )
 
-    claim_items = tuple(
-        MappingProxyType(item)
-        for item in extract_claim_audit_items(
-            manuscript,
-            evidence,
-            loaded_evidence.texts_by_source_id,
-        )
+    raw_claim_items = extract_claim_audit_items(
+        manuscript,
+        evidence,
+        loaded_evidence.texts_by_source_id,
     )
+    claim_items = tuple(MappingProxyType(item) for item in raw_claim_items)
+    priority_ids = tuple(priority_audit_sentence_ids(raw_claim_items))
+    planned_claims = _build_planned_claims_by_section(claim_graph)
     rubric_checklist = tuple(
         MappingProxyType(
             {
@@ -171,6 +230,8 @@ def inspect_for_review(
         prior_verdict=prior_verdict,
         claim_audit_items=claim_items,
         rubric_audit_checklist=rubric_checklist,
+        priority_audit_sentence_ids=priority_ids,
+        planned_claims_by_section=planned_claims,
     )
 
 

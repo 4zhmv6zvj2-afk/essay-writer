@@ -52,6 +52,7 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.writing_sheet import (
     create_writing_sheet_docx,
@@ -709,6 +710,8 @@ def _action_next_section(ctx: _DraftContext) -> types.CallToolResult:
             "section_slice": slice_dict,
             "anchored_evidence": slice_dict["anchored_evidence"],
             "slice_brief": brief_text,
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
         },
     )
 
@@ -865,6 +868,7 @@ def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
         raise ValueError("No draft has been saved yet. Draft at least one section first.")
     contract = ctx.store.load_contract()
     evidence = ctx.store.load_evidence()
+    claim_graph = ctx.store.load_claim_graph()
     loaded_profile = ctx.store.load_profile()
     wc_ack = ctx.args.get("word_count_acknowledged")
     effective_wc_ack = (
@@ -881,6 +885,7 @@ def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
         manuscript,
         contract=contract,
         evidence=evidence,
+        claim_graph=claim_graph,
         profile=loaded_profile,
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,

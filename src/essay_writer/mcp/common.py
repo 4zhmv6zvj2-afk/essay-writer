@@ -894,6 +894,7 @@ def validate_draft_ready_for_approval(
         manuscript,
         contract=contract,
         evidence=evidence,
+        claim_graph=claim_graph,
         profile=profile,
         gathered_texts=loaded_evidence.gathered_texts,
         source_texts_by_id=loaded_evidence.texts_by_source_id,
