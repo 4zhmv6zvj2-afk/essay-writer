@@ -978,6 +978,27 @@ def test_engine_does_not_import_mcp() -> None:
 
 
 @pytest.mark.contract
+def test_word_import_has_no_raw_ooxml_or_docx_imports() -> None:
+    """engine/word_import.py delegates all ZIP/XML/docx plumbing to word/docx_primitives.py."""
+    word_import_path = PACKAGE / "engine" / "word_import.py"
+    tree = _parse_module(word_import_path)
+    forbidden = frozenset({"zipfile", "lxml", "docx"})
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root_mod = alias.name.split(".")[0]
+                if root_mod in forbidden:
+                    violations.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            root_mod = mod.split(".")[0]
+            if root_mod in forbidden:
+                violations.append(mod)
+    assert violations == []
+
+
+@pytest.mark.contract
 def test_store_does_not_import_engine_or_mcp() -> None:
     """src/essay_writer/store/ never imports engine, mcp, server, or third-party mcp."""
     graph = import_graph()

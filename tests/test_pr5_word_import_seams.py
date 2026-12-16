@@ -1,0 +1,682 @@
+"""Direct unit, security, and round-trip tests for PR 5 word_import seams.
+
+Covers:
+- Deepened ``word/docx_primitives.py`` OOXML comment, reply, resolved-state, anchor,
+  XXE/oversized-XML, and ZIP traversal/symlink guards.
+- Unified ``citations/camp_cite_adapter.py`` author-date parsing and planned citation
+  surface seams across ``harvard_ctr``, ``apa7``, and ``harvard_au``.
+- End-to-end ``engine/word_import.py`` round-trips across all three supported styles.
+"""
+
+from __future__ import annotations
+
+import io
+import stat
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+from lxml import etree
+
+from essay_writer.citations.camp_cite_adapter import (
+    clause_floor_before,
+    iter_paren_spans,
+    no_date_year_key,
+    normalize_year_key,
+    org_acronyms,
+    parse_author_date_citations,
+    plan_citation_surfaces,
+    quote_spans,
+    split_trailing_org_acronym,
+    strip_possessive_suffix,
+)
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    RubricRow,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import manuscript_to_markdown
+from essay_writer.engine.word_import import import_edited_word_manuscript
+from essay_writer.word.docx_primitives import (
+    MAX_COMMENTS_XML_BYTES,
+    TutorComment,
+    extract_docx_comments,
+    extract_docx_comments_from_bytes,
+    validate_docx_archive,
+)
+
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
+_W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
+_W = f"{{{_W_NS}}}"
+_W14 = f"{{{_W14_NS}}}"
+_W15 = f"{{{_W15_NS}}}"
+
+
+def _build_base_docx(path: Path, headings_and_paras: list[tuple[str, str]]) -> Path:
+    doc = Document()
+    for heading, para in headings_and_paras:
+        if heading:
+            doc.add_heading(heading, level=1)
+        if para:
+            doc.add_paragraph(para)
+    doc.save(str(path))
+    return path
+
+
+def _inject_parts(
+    source_docx: Path,
+    dest_docx: Path,
+    *,
+    extra_parts: dict[str, bytes],
+    replace_document_xml: bytes | None = None,
+) -> Path:
+    with zipfile.ZipFile(source_docx, "r") as zin:
+        with zipfile.ZipFile(dest_docx, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                if item.filename in extra_parts:
+                    continue
+                if replace_document_xml is not None and item.filename == "word/document.xml":
+                    zout.writestr("word/document.xml", replace_document_xml)
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+            for name, payload in extra_parts.items():
+                zout.writestr(name, payload)
+    return dest_docx
+
+
+def _make_comments_xml(entries: list[dict[str, Any]]) -> bytes:
+    root = etree.Element(f"{_W}comments", nsmap={"w": _W_NS, "w14": _W14_NS})
+    for entry in entries:
+        attrs = {f"{_W}id": str(entry["id"])}
+        if entry.get("author") is not None:
+            attrs[f"{_W}author"] = str(entry["author"])
+        if entry.get("date") is not None:
+            attrs[f"{_W}date"] = str(entry["date"])
+        c_el = etree.SubElement(root, f"{_W}comment", attrs)
+        p_attrs: dict[str, str] = {}
+        if entry.get("para_id"):
+            p_attrs[f"{_W14}paraId"] = str(entry["para_id"])
+        p_el = etree.SubElement(c_el, f"{_W}p", p_attrs)
+        r_el = etree.SubElement(p_el, f"{_W}r")
+        t_el = etree.SubElement(r_el, f"{_W}t")
+        t_el.text = str(entry["text"])
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+def _make_comments_extended_xml(entries: list[dict[str, Any]]) -> bytes:
+    root = etree.Element(f"{_W15}commentsEx", nsmap={"w15": _W15_NS})
+    for entry in entries:
+        attrs = {f"{_W15}paraId": str(entry["para_id"])}
+        if entry.get("parent_para_id"):
+            attrs[f"{_W15}paraIdParent"] = str(entry["parent_para_id"])
+        if entry.get("done") is not None:
+            attrs[f"{_W15}done"] = "1" if entry["done"] else "0"
+        etree.SubElement(root, f"{_W15}commentEx", attrs)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+def _wrap_comment_range(
+    p_el: Any, comment_id: str, prefix: str, anchored: str, suffix: str
+) -> None:
+    p_pr = p_el.find(f"{_W}pPr")
+    for child in list(p_el):
+        if child is not p_pr:
+            p_el.remove(child)
+    if prefix:
+        r0 = etree.SubElement(p_el, f"{_W}r")
+        t0 = etree.SubElement(r0, f"{_W}t")
+        t0.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t0.text = prefix
+    etree.SubElement(p_el, f"{_W}commentRangeStart", {f"{_W}id": comment_id})
+    r1 = etree.SubElement(p_el, f"{_W}r")
+    t1 = etree.SubElement(r1, f"{_W}t")
+    t1.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    t1.text = anchored
+    etree.SubElement(p_el, f"{_W}commentRangeEnd", {f"{_W}id": comment_id})
+    r_ref = etree.SubElement(p_el, f"{_W}r")
+    etree.SubElement(r_ref, f"{_W}commentReference", {f"{_W}id": comment_id})
+    if suffix:
+        r2 = etree.SubElement(p_el, f"{_W}r")
+        t2 = etree.SubElement(r2, f"{_W}t")
+        t2.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t2.text = suffix
+
+
+# ---------------------------------------------------------------------------
+# 1. Deepened word/docx_primitives.py comment/anchor/security seam tests
+# ---------------------------------------------------------------------------
+
+
+def test_docx_primitives_extracts_valid_comments_replies_and_resolved_state(
+    tmp_path: Path,
+) -> None:
+    base = _build_base_docx(
+        tmp_path / "base.docx",
+        [
+            ("Introduction", "Placeholder paragraph."),
+            ("Discussion", "Second paragraph."),
+        ],
+    )
+    loaded = Document(str(base))
+    _wrap_comment_range(
+        loaded.paragraphs[1]._p,
+        comment_id="0",
+        prefix="Evidence shows ",
+        anchored="cordon pricing reduces congestion",
+        suffix=" during rush hour.",
+    )
+    doc_xml = etree.tostring(loaded.element, xml_declaration=True, encoding="UTF-8")
+
+    comments_xml = _make_comments_xml(
+        [
+            {
+                "id": "0",
+                "author": "Dr. Tutor",
+                "date": "2026-04-01T09:15:00Z",
+                "para_id": "11111111",
+                "text": "Cite the exact percentage reduction here.",
+            },
+            {
+                "id": "1",
+                "author": "Student Reply",
+                "date": "2026-04-02T11:00:00Z",
+                "para_id": "22222222",
+                "text": "Added the 18% figure from London data.",
+            },
+        ]
+    )
+    comments_ex_xml = _make_comments_extended_xml(
+        [
+            {"para_id": "11111111", "done": True},
+            {"para_id": "22222222", "parent_para_id": "11111111", "done": True},
+        ]
+    )
+    target = _inject_parts(
+        base,
+        tmp_path / "with_replies.docx",
+        extra_parts={
+            "word/comments.xml": comments_xml,
+            "word/commentsExtended.xml": comments_ex_xml,
+        },
+        replace_document_xml=doc_xml,
+    )
+
+    comments = extract_docx_comments(target)
+    assert len(comments) == 2
+    assert all(isinstance(c, TutorComment) for c in comments)
+
+    parent, reply = comments
+    assert parent.author == "Dr. Tutor"
+    assert parent.quoted_excerpt == "cordon pricing reduces congestion"
+    assert parent.section_heading == "Introduction"
+    assert parent.resolved is True
+
+    # Reply inherits parent anchor excerpt and heading when unanchored directly in document.xml.
+    assert reply.author == "Student Reply"
+    assert reply.quoted_excerpt == "cordon pricing reduces congestion"
+    assert reply.section_heading == "Introduction"
+    assert reply.resolved is True
+
+    # Direct bytes helper matches file helper.
+    from_bytes = extract_docx_comments_from_bytes(target.read_bytes())
+    assert from_bytes == comments
+
+
+def test_docx_primitives_rejects_missing_malformed_xxe_oversized_traversal_and_symlinks(
+    tmp_path: Path,
+) -> None:
+    base = _build_base_docx(tmp_path / "plain.docx", [("Introduction", "Body text.")])
+
+    # Missing comments.xml -> empty tuple
+    assert extract_docx_comments(base) == ()
+
+    # Malformed comments.xml -> empty tuple
+    bad_xml = _inject_parts(
+        base,
+        tmp_path / "malformed.docx",
+        extra_parts={"word/comments.xml": b"<w:comments><w:comment w:id='0'><w:p>"},
+    )
+    assert extract_docx_comments(bad_xml) == ()
+
+    # XXE (UTF-8 and UTF-16LE) -> empty tuple
+    xxe_utf8 = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>'
+        b'<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b'<w:comment w:id="0"><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:comment>'
+        b"</w:comments>"
+    )
+    xxe_docx = _inject_parts(
+        base, tmp_path / "xxe.docx", extra_parts={"word/comments.xml": xxe_utf8}
+    )
+    assert extract_docx_comments(xxe_docx) == ()
+
+    xxe_utf16 = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>'
+        '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:comment w:id="0"><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:comment>'
+        "</w:comments>"
+    ).encode("utf-16le")
+    xxe16_docx = _inject_parts(
+        base, tmp_path / "xxe16.docx", extra_parts={"word/comments.xml": xxe_utf16}
+    )
+    assert extract_docx_comments(xxe16_docx) == ()
+
+    # Oversized comments.xml -> empty tuple
+    big_xml = _make_comments_xml(
+        [{"id": "0", "author": "Tutor", "text": "X" * (MAX_COMMENTS_XML_BYTES + 1024)}]
+    )
+    big_docx = _inject_parts(
+        base, tmp_path / "oversized.docx", extra_parts={"word/comments.xml": big_xml}
+    )
+    assert extract_docx_comments(big_docx) == ()
+
+    # Filesystem symlink -> refused
+    sym = tmp_path / "symlink.docx"
+    sym.symlink_to(base)
+    with pytest.raises(ValueError, match="symlink"):
+        extract_docx_comments(sym)
+
+    # ZIP path traversal member -> refused by validate_docx_archive & extract_docx_comments
+    traversal_buf = io.BytesIO()
+    with zipfile.ZipFile(base, "r") as zin:
+        with zipfile.ZipFile(traversal_buf, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            zout.writestr("../escape.xml", b"<x/>")
+    traversal_docx = tmp_path / "traversal.docx"
+    traversal_docx.write_bytes(traversal_buf.getvalue())
+    with pytest.raises(ValueError, match="traversal|unsafe"):
+        validate_docx_archive(traversal_docx)
+    with pytest.raises(ValueError, match="traversal|unsafe"):
+        extract_docx_comments(traversal_docx)
+
+    # ZIP symlink entry -> refused by validate_docx_archive & extract_docx_comments
+    zip_symlink_buf = io.BytesIO()
+    with zipfile.ZipFile(base, "r") as zin:
+        with zipfile.ZipFile(zip_symlink_buf, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            link_info = zipfile.ZipInfo("word/comments.xml")
+            link_info.create_system = 3
+            link_info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zout.writestr(link_info, b"/etc/passwd")
+    zip_symlink_docx = tmp_path / "zip_symlink.docx"
+    zip_symlink_docx.write_bytes(zip_symlink_buf.getvalue())
+    with pytest.raises(ValueError, match="symlink"):
+        validate_docx_archive(zip_symlink_docx)
+    with pytest.raises(ValueError, match="symlink"):
+        extract_docx_comments(zip_symlink_docx)
+
+
+# ---------------------------------------------------------------------------
+# 2. Unified citations/camp_cite_adapter.py author-date parsing seam tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("style", ["harvard_ctr", "apa7", "harvard_au"])
+def test_camp_cite_adapter_parses_author_date_spans_across_styles(style: str) -> None:
+    prose = (
+        'A direct quote "(Quoted, 1999)" is skipped, while Smith (2020) and '
+        "earlier studies (Smith, 2020, p. 14; Jones & Lee, 2021, pp. 3-5) agree. "
+        "Freud (1900, cited in Smith, 2020, p. 12) also applies."
+    )
+    cands = parse_author_date_citations(prose, referencing_style=style)
+    raws = [c.raw_text for c in cands]
+    assert "(Quoted, 1999)" not in raws
+    assert "Smith (2020)" in raws
+    assert "(Smith, 2020, p. 14; Jones & Lee, 2021, pp. 3-5)" in raws
+    assert "Freud (1900, cited in Smith, 2020, p. 12)" in raws
+
+
+def test_camp_cite_adapter_primitives_behaviour() -> None:
+    assert quote_spans('He said "one" and \u201ctwo\u201d.') == [(8, 13), (18, 23)]
+    assert [
+        (s, e, inner) for s, e, inner in iter_paren_spans("A (Privacy Act 1988 (Cth)) end")
+    ] == [(2, 26, "Privacy Act 1988 (Cth)")]
+    assert strip_possessive_suffix("Smith's") == ("Smith", True)
+    assert strip_possessive_suffix("Jones\u2019") == ("Jones", True)
+    assert strip_possessive_suffix("Clark et al.'s") == ("Clark et al.", True)
+    assert strip_possessive_suffix("Smith") == ("Smith", False)
+
+    assert normalize_year_key("no date") == no_date_year_key()
+    assert normalize_year_key("n.d.") == no_date_year_key()
+    assert normalize_year_key("no date a") == normalize_year_key("n.d.-a")
+    assert normalize_year_key("in press a") == normalize_year_key("in press-a")
+    assert normalize_year_key("2020a") == "2020a"
+
+    assert "WHO" in org_acronyms("World Health Organization")
+    assert "DoH" in org_acronyms("Department of Health")
+    assert "ONS" in org_acronyms("Office for National Statistics (ONS)")
+
+    # Clause floor preserves initials and abbreviations before narrative year
+    sample = "Prior sentence. Dr. J. Smith et al. (2020) argued this."
+    p_start = sample.index("(2020)")
+    floor = clause_floor_before(sample, p_start)
+    assert sample[floor:p_start].strip() == "Dr. J. Smith et al."
+
+
+@pytest.mark.parametrize("style", ["harvard_ctr", "apa7", "harvard_au"])
+def test_camp_cite_adapter_plan_citation_surfaces_exposes_disambiguation_and_legislation(
+    style: str,
+) -> None:
+    records = (
+        EvidenceRecord(
+            source_id="S1",
+            title="Alpha Study",
+            authors=("Smith, Alice",),
+            year="2020",
+        ),
+        EvidenceRecord(
+            source_id="S2",
+            title="Beta Study",
+            authors=("Smith, Alice",),
+            year="2020",
+        ),
+        EvidenceRecord(
+            source_id="S3",
+            title="Undated Report",
+            authors=("World Health Organization",),
+            year="",
+            organisation_abbreviation="WHO",
+        ),
+        EvidenceRecord(
+            source_id="S4",
+            title="Personal Data (Privacy) Ordinance",
+            authors=(),
+            year="",
+            source_type="legislation",
+            short_title="PDPO",
+        ),
+    )
+    surfaces = plan_citation_surfaces(records, referencing_style=style)
+    assert surfaces["S1"].year_suffix == "a"
+    assert surfaces["S2"].year_suffix == "b"
+    assert "2020a" in surfaces["S1"].rendered_years
+    assert "2020b" in surfaces["S2"].rendered_years
+    assert no_date_year_key() in {normalize_year_key(y) for y in surfaces["S3"].rendered_years}
+    assert surfaces["S4"].is_legislation is True
+    assert surfaces["S4"].title_only_surfaces
+
+
+# ---------------------------------------------------------------------------
+# 3. Round-trip word_import tests across harvard_ctr, apa7, and harvard_au
+# ---------------------------------------------------------------------------
+
+
+def _sample_evidence() -> EvidenceCatalog:
+    return EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Urban Congestion Pricing",
+                authors=("Smith, Jane",),
+                year="2020",
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Transit Equity in Practice",
+                authors=("Smith, Jane", "Jones, Paul"),
+                year="2021",
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Global Air Quality Guidance",
+                authors=("World Health Organization",),
+                year="",
+                organisation_abbreviation="WHO",
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Duplicate Author First",
+                authors=("Patel, Ravi",),
+                year="2022",
+            ),
+            EvidenceRecord(
+                source_id="S5",
+                title="Duplicate Author Second",
+                authors=("Patel, Ravi",),
+                year="2022",
+            ),
+        )
+    )
+
+
+def _sample_contract(style: str) -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate urban congestion pricing policies.",
+        word_band=WordBand(min_words=100, max_words=2000, target_words=1000),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Introduction", "Discussion"),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Argument",
+                weight_percent=100.0,
+                top_band_description="Clear analysis.",
+            ),
+        ),
+        gather_floor=5,
+        referencing_style=style,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("style", "undated_tok", "pair_paren"),
+    [
+        ("harvard_ctr", "no date", "(Smith, 2020, p. 14; Smith and Jones, 2021, pp. 3-5)"),
+        ("apa7", "n.d.", "(Smith, 2020, p. 14; Smith & Jones, 2021, pp. 3-5)"),
+        ("harvard_au", "n.d.", "(Smith 2020, p. 14; Smith & Jones 2021, pp. 3-5)"),
+    ],
+)
+def test_word_import_round_trip_across_all_three_styles(
+    tmp_path: Path,
+    style: str,
+    undated_tok: str,
+    pair_paren: str,
+) -> None:
+    docx_path = _build_base_docx(
+        tmp_path / f"draft_{style}.docx",
+        [
+            (
+                "Introduction",
+                f"Smith (2020) shows early gains, and Smith's (2020) findings match {pair_paren}. "
+                f"Smith and Jones (2021) also report strong equity outcomes, while WHO ({undated_tok}) "
+                "sets baseline health thresholds.",
+            ),
+            (
+                "Discussion",
+                "Freud (1900, cited in Smith, 2020, p. 14) frames the historical view. "
+                "However, ambiguous work (Patel, 2022) and unknown work (Unknown, 2019) stay raw.",
+            ),
+        ],
+    )
+    # Attach a tutor comment with resolved state as well.
+    loaded = Document(str(docx_path))
+    _wrap_comment_range(
+        loaded.paragraphs[1]._p,
+        comment_id="5",
+        prefix="",
+        anchored=loaded.paragraphs[1].text,
+        suffix="",
+    )
+    doc_xml = etree.tostring(loaded.element, xml_declaration=True, encoding="UTF-8")
+    comments_xml = _make_comments_xml(
+        [
+            {
+                "id": "5",
+                "author": "Dr. Reviewer",
+                "date": "2026-04-03T12:00:00Z",
+                "para_id": "AAAAAAAA",
+                "text": "Strong synthesis across styles.",
+            }
+        ]
+    )
+    comments_ex = _make_comments_extended_xml([{"para_id": "AAAAAAAA", "done": False}])
+    final_docx = _inject_parts(
+        docx_path,
+        tmp_path / f"draft_{style}_commented.docx",
+        extra_parts={
+            "word/comments.xml": comments_xml,
+            "word/commentsExtended.xml": comments_ex,
+        },
+        replace_document_xml=doc_xml,
+    )
+
+    result = import_edited_word_manuscript(
+        final_docx,
+        sequence_id="seq-pr5-test",
+        contract=_sample_contract(style),
+        evidence=_sample_evidence(),
+        parent_manuscript=None,
+        referencing_style=style,
+    )
+
+    full_md = manuscript_to_markdown(result.manuscript)
+    intro_text = "\n\n".join(
+        " ".join(s.text for s in para) for para in result.manuscript.sections[0].paragraphs
+    )
+    disc_text = "\n\n".join(
+        " ".join(s.text for s in para) for para in result.manuscript.sections[1].paragraphs
+    )
+    assert "## Introduction" in full_md
+    assert "## Discussion" in full_md
+
+    assert "@S1" in intro_text
+    assert "Smith's [@S1]" in intro_text
+    assert "[@S1, p. 14; @S2, pp. 3-5]" in intro_text
+    assert "@S2" in intro_text
+    assert "@S3" in intro_text
+    assert "[Freud, 1900, cited in @S1, p. 14]" in disc_text
+    # Ambiguous (Patel, 2022 has S4/S5) and unrecognized stay untouched and are reported!
+    assert "(Patel, 2022)" in disc_text
+    assert "(Unknown, 2019)" in disc_text
+    assert "(Patel, 2022)" in result.unrecognized_citations
+    assert "(Unknown, 2019)" in result.unrecognized_citations
+    assert result.relinked_citations >= 6
+    assert len(result.tutor_comments) == 1
+    assert result.tutor_comments[0].author == "Dr. Reviewer"
+    assert result.tutor_comments[0].resolved is False
+
+
+def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
+    tmp_path: Path,
+) -> None:
+    """Adversarial whitespace, repeated parentheticals, and author qualifiers stay strictly linear."""
+    evidence = EvidenceCatalog(
+        records=(
+            *_sample_evidence().records,
+            EvidenceRecord(
+                source_id="S6",
+                title="Edited Urban Reader",
+                authors=("Brown, Alice (ed.)",),
+                year="2018",
+            ),
+            EvidenceRecord(
+                source_id="S7",
+                title="Global Standards",
+                authors=("World Health Organization (WHO)",),
+                year="2023",
+            ),
+            EvidenceRecord(
+                source_id="S8",
+                title="Generational Suffix Study",
+                authors=("King, Martin Jr.",),
+                year="2017",
+            ),
+            EvidenceRecord(
+                source_id="S9",
+                title="Whitespace-Padded Author Source",
+                authors=((" " * 2_000) + "Taylor" + (" " * 2_000),),
+                year="2016",
+            ),
+        )
+    )
+
+    for payload in (". (2020) " * 2_000, "a (2020) " * 2_000):
+        t0 = time.perf_counter()
+        pos = payload.find("(2020)")
+        while pos != -1:
+            floor = clause_floor_before(payload, pos)
+            assert pos - floor <= 512
+            pos = payload.find("(2020)", pos + 6)
+        assert (time.perf_counter() - t0) < 0.2
+
+    adversarial_docx = _build_base_docx(
+        tmp_path / "adversarial.docx",
+        [
+            ("Introduction", (" " * 5_000) + "Lead text. " + (". (2020) " * 2_000)),
+            ("Discussion", "a (2020) " * 2_000),
+        ],
+    )
+    t0 = time.perf_counter()
+    adv_res = import_edited_word_manuscript(
+        adversarial_docx,
+        sequence_id="seq-pr5-adv",
+        contract=_sample_contract("harvard_ctr"),
+        evidence=evidence,
+        parent_manuscript=None,
+        referencing_style="harvard_ctr",
+    )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.5, f"Non-linear runtime on adversarial .docx: {elapsed:.3f}s"
+    assert adv_res.relinked_citations == 0
+
+    # Whitespace-only organisation input must not backtrack.
+    t0 = time.perf_counter()
+    assert org_acronyms(" " * 50_000) == set()
+    assert split_trailing_org_acronym(" " * 50_000) == ("", "")
+    assert (time.perf_counter() - t0) < 0.1
+
+    # Abbreviations (et al., Dr., U.S.) remain intact across clause_floor_before.
+    for sample, expected_prefix in (
+        ("Earlier note. Dr. Smith (2020) argued this.", "Dr. Smith"),
+        ("Earlier note. Smith et al. (2020) argued this.", "Smith et al."),
+        (
+            "Earlier note. U.S. Department of Health (2020) argued this.",
+            "U.S. Department of Health",
+        ),
+    ):
+        p_start = sample.index("(2020)")
+        floor = clause_floor_before(sample, p_start)
+        assert sample[floor:p_start].strip() == expected_prefix
+
+    # Normal narrative, editorial, org-acronym, and generational-suffix citations still re-link cleanly.
+    qual_docx = _build_base_docx(
+        tmp_path / "qualifiers.docx",
+        [
+            (
+                "Introduction",
+                "Background. Dr. Smith (2020) and Smith and Jones (2021) confirmed the trend. "
+                "Further analysis (Brown, 2018; WHO, 2023; King, 2017) aligns with Brown (2018) "
+                "and King Jr. (2017).",
+            ),
+            ("Discussion", "Closing synthesis (Smith, 2020)."),
+        ],
+    )
+    qual_res = import_edited_word_manuscript(
+        qual_docx,
+        sequence_id="seq-pr5-qual",
+        contract=_sample_contract("harvard_ctr"),
+        evidence=evidence,
+        parent_manuscript=None,
+        referencing_style="harvard_ctr",
+    )
+    intro_out = "\n\n".join(
+        " ".join(s.text for s in para) for para in qual_res.manuscript.sections[0].paragraphs
+    )
+    assert "@S1" in intro_out
+    assert "@S2" in intro_out
+    assert "[@S6; @S7; @S8]" in intro_out
+    assert "@S6" in intro_out
+    assert "@S8" in intro_out
