@@ -25,6 +25,8 @@ from essay_writer.citations.writer_markers import check_writer_text, parse_marke
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.consistency import audit_mechanical_consistency
 from essay_writer.domain.ir import (
+    MAX_CHART_ROWS,
+    MAX_CHART_SERIES,
     AssignmentContract,
     CitationAnchor,
     ClaimGraph,
@@ -35,6 +37,7 @@ from essay_writer.domain.ir import (
     SectionIR,
     StylometricProfile,
     VisualBlock,
+    parse_chart_numeric_cell,
 )
 from essay_writer.domain.manuscript_codec import (
     LINEBREAK_HYPHEN_RE,
@@ -46,6 +49,7 @@ from essay_writer.domain.manuscript_codec import (
     normalize_quote_text,
     normalize_quote_text_with_hyphen_wraps,
     quote_appears_in_normalized,
+    strip_citation_markers,
     strip_punctuation_footnote_superscripts,
 )
 from essay_writer.domain.source_relevance import (
@@ -247,6 +251,9 @@ def _collect_visual_anchors(visual: VisualBlock) -> list[CitationAnchor]:
         *visual.label_citations,
         *extract_citation_anchors(visual.label),
     ]
+    for extra_text in (visual.caption, visual.source_note, visual.x_label, visual.y_label):
+        if extra_text:
+            candidates.extend(extract_citation_anchors(extra_text))
     for cell in visual.headers:
         candidates.extend(extract_citation_anchors(cell))
     for row in visual.rows:
@@ -1175,6 +1182,16 @@ def _run_gate1_citations(
                     sentence_id=None,
                 )
             )
+            for extra_text in (visual.caption, visual.source_note, visual.x_label, visual.y_label):
+                if extra_text.strip():
+                    findings.extend(
+                        _check_writer_marker_text(
+                            extra_text,
+                            marker_sources,
+                            section_id=section.section_id,
+                            sentence_id=None,
+                        )
+                    )
             for header in visual.headers:
                 if header.strip():
                     findings.extend(
@@ -1259,40 +1276,236 @@ def _normalize_heading_key(heading: str) -> str:
     return (stripped or collapsed).casefold()
 
 
-def _validate_visual_grid(section: SectionIR, visual: VisualBlock) -> list[GateFinding]:
+_VISUAL_REF_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(table|figure|fig\.?)\s+(\d+[A-Za-z]?)\b",
+    re.IGNORECASE,
+)
+_VISUAL_LABEL_STRIP_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*[.:–—-]?\s*",
+    re.IGNORECASE,
+)
+_VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "about",
+        "across",
+        "after",
+        "before",
+        "between",
+        "chart",
+        "comparison",
+        "data",
+        "during",
+        "figure",
+        "from",
+        "graph",
+        "into",
+        "over",
+        "overview",
+        "results",
+        "summary",
+        "table",
+        "that",
+        "their",
+        "these",
+        "this",
+        "those",
+        "under",
+        "with",
+    }
+)
+
+
+def _collect_chart_renderable_anchors(visual: VisualBlock) -> list[CitationAnchor]:
+    """Collect @S# anchors from visual surfaces rendered as Word CITATION fields (excluding chart axes)."""
+    merged: list[CitationAnchor] = []
+    seen: set[tuple[str, str | None, str | None, str | None]] = set()
+    candidates: list[CitationAnchor] = [
+        *visual.label_citations,
+        *extract_citation_anchors(visual.label),
+    ]
+    for extra_text in (visual.caption, visual.source_note):
+        if extra_text:
+            candidates.extend(extract_citation_anchors(extra_text))
+    for cell in visual.headers:
+        candidates.extend(extract_citation_anchors(cell))
+    for row in visual.rows:
+        for cell in row:
+            candidates.extend(extract_citation_anchors(cell))
+    for anchor in candidates:
+        key = (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
+        if key not in seen:
+            seen.add(key)
+            merged.append(anchor)
+    return merged
+
+
+def _validate_visual_grid(
+    section: SectionIR,
+    visual: VisualBlock,
+    *,
+    sec_prose: str | None = None,
+    prose_stems_cache: list[frozenset[str] | None] | None = None,
+) -> list[GateFinding]:
     findings: list[GateFinding] = []
-    if visual.kind != "table":
-        return findings
-    if not visual.headers and not visual.rows:
-        findings.append(
-            GateFinding(
-                code="contract-invalid-visual-grid",
-                severity="blocker",
-                gate_group="contract",
-                section_id=section.section_id,
-                message=f"Table {visual.visual_id!r} has neither headers nor rows.",
-                excerpt=visual.label[:180],
-                remediation="Populate table headers and matching data rows, or remove the empty table.",
-            )
-        )
-        return findings
-    expected = len(visual.headers) if visual.headers else len(visual.rows[0])
-    for idx, row in enumerate(visual.rows):
-        if len(row) != expected:
+    if visual.kind == "table":
+        if not visual.headers and not visual.rows:
             findings.append(
                 GateFinding(
                     code="contract-invalid-visual-grid",
                     severity="blocker",
                     gate_group="contract",
                     section_id=section.section_id,
-                    message=(
-                        f"Table {visual.visual_id!r} row {idx + 1} has {len(row)} columns, "
-                        f"expected {expected}."
-                    ),
+                    message=f"Table {visual.visual_id!r} has neither headers nor rows.",
                     excerpt=visual.label[:180],
-                    remediation="Ensure every table row matches the header column count.",
+                    remediation="Populate table headers and matching data rows, or remove the empty table.",
                 )
             )
+            return findings
+        expected = len(visual.headers) if visual.headers else len(visual.rows[0])
+        for idx, row in enumerate(visual.rows):
+            if len(row) != expected:
+                findings.append(
+                    GateFinding(
+                        code="contract-invalid-visual-grid",
+                        severity="blocker",
+                        gate_group="contract",
+                        section_id=section.section_id,
+                        message=(
+                            f"Table {visual.visual_id!r} row {idx + 1} has {len(row)} columns, "
+                            f"expected {expected}."
+                        ),
+                        excerpt=visual.label[:180],
+                        remediation="Ensure every table row matches the header column count.",
+                    )
+                )
+    elif visual.kind == "figure" and visual.chart_type:
+        issues: list[str] = []
+        if len(visual.headers) < 2:
+            issues.append("at least 2 column headers (category + one or more numeric series)")
+        elif len(visual.headers) - 1 > MAX_CHART_SERIES:
+            issues.append(
+                f"at most {MAX_CHART_SERIES} numeric series (got {len(visual.headers) - 1})"
+            )
+        if len(visual.rows) < 2:
+            issues.append("at least 2 data rows")
+        elif len(visual.rows) > MAX_CHART_ROWS:
+            issues.append(f"at most {MAX_CHART_ROWS} data rows (got {len(visual.rows)})")
+        bad_cells: list[str] = []
+        for r_idx, row in enumerate(visual.rows, start=1):
+            if len(row) < 2:
+                bad_cells.append(f"row {r_idx} missing data value")
+                continue
+            for c_idx, cell in enumerate(row[1:], start=2):
+                if parse_chart_numeric_cell(cell) is None:
+                    bad_cells.append(f"row {r_idx} col {c_idx} ({cell!r})")
+        if bad_cells:
+            shown = ", ".join(bad_cells[:3])
+            issues.append(f"finite numeric values in every series cell (invalid: {shown})")
+        if not _collect_chart_renderable_anchors(visual):
+            issues.append(
+                "at least one @S# citation anchor in label, caption, source_note, or cells"
+            )
+        if issues:
+            findings.append(
+                GateFinding(
+                    code="visual-chart-invalid-data",
+                    severity="blocker",
+                    gate_group="contract",
+                    section_id=section.section_id,
+                    message=(
+                        f"Chart {visual.visual_id!r} ({visual.chart_type}) requires "
+                        + "; ".join(issues)
+                        + "."
+                    ),
+                    excerpt=visual.label[:180],
+                    remediation=(
+                        "Provide 2 to 13 headers (1 category + up to 12 numeric series), "
+                        "2 to 100 rows with finite numeric values, and at least one verified "
+                        "@S# citation in the label, caption, source_note, or cells."
+                    ),
+                )
+            )
+
+    if visual.label.strip() and visual.caption.strip():
+        cap_low = visual.caption.strip().casefold()
+        norm_label = " ".join(visual.label.split()).strip(" .:").casefold()
+        norm_cap = " ".join(visual.caption.split()).strip(" .:").casefold()
+        mismatch_reason = ""
+        if visual.kind == "figure" and cap_low.startswith("table "):
+            mismatch_reason = "caption starts with 'Table ' on a figure"
+        elif visual.kind == "table" and (
+            cap_low.startswith("figure ") or cap_low.startswith("fig. ")
+        ):
+            mismatch_reason = "caption starts with 'Figure ' on a table"
+        elif norm_cap == norm_label:
+            mismatch_reason = "caption duplicates the visual label verbatim"
+        if mismatch_reason:
+            findings.append(
+                GateFinding(
+                    code="visual-figure-title-mismatch",
+                    severity="advisory",
+                    gate_group="contract",
+                    section_id=section.section_id,
+                    message=f"Visual {visual.visual_id!r} has a title/caption conflict ({mismatch_reason}).",
+                    excerpt=f"{visual.label} | {visual.caption}"[:180],
+                    remediation="Give the caption a concise explanatory note that matches the visual kind without repeating the label.",
+                )
+            )
+
+    if sec_prose is None:
+        sec_prose = " ".join(
+            unit.text.strip() for para in section.paragraphs for unit in para if unit.text.strip()
+        )
+    prefix_match = _VISUAL_REF_PREFIX_RE.match(visual.label)
+    referenced = False
+    if prefix_match is not None and sec_prose:
+        kind_word = prefix_match.group(1).casefold()
+        num_token = re.escape(prefix_match.group(2))
+        if kind_word.startswith("tab"):
+            ref_re = re.compile(rf"\btable\s+{num_token}\b", re.IGNORECASE)
+        else:
+            ref_re = re.compile(rf"\b(?:figure|fig\.?)\s+{num_token}\b", re.IGNORECASE)
+        if ref_re.search(sec_prose) is not None:
+            referenced = True
+    if not referenced:
+        stripped_label = strip_citation_markers(_VISUAL_LABEL_STRIP_RE.sub("", visual.label))
+        label_stems = {
+            w.lower()[:5]
+            for w in _WORD_RE.findall(stripped_label)
+            if len(w) >= 4 and w.lower() not in _VISUAL_STOPWORDS
+        }
+        if label_stems and sec_prose:
+            if prose_stems_cache is not None and prose_stems_cache[0] is not None:
+                prose_stems = prose_stems_cache[0]
+            else:
+                prose_stems = frozenset(
+                    w.lower()[:5]
+                    for w in _WORD_RE.findall(strip_citation_markers(sec_prose))
+                    if len(w) >= 4
+                )
+                if prose_stems_cache is not None:
+                    prose_stems_cache[0] = prose_stems
+            overlap = len(label_stems & prose_stems)
+            needed = 1 if len(label_stems) <= 2 else 2
+            if overlap >= needed:
+                referenced = True
+        elif not label_stems and prefix_match is None:
+            referenced = True
+    if not referenced:
+        findings.append(
+            GateFinding(
+                code="visual-not-referenced-in-prose",
+                severity="advisory",
+                gate_group="contract",
+                section_id=section.section_id,
+                message=(
+                    f"Visual {visual.label!r} in section {section.section_id} is not referenced "
+                    "in that section's prose."
+                ),
+                excerpt=visual.label[:180],
+                remediation="Reference the table or figure explicitly in the surrounding section prose and explain what it shows.",
+            )
+        )
     return findings
 
 
@@ -1384,8 +1597,23 @@ def _run_gate2_contract(
                     remediation="Restore the locked heading from the student outline.",
                 )
             )
-        for visual in section.visuals:
-            findings.extend(_validate_visual_grid(section, visual))
+        if section.visuals:
+            sec_prose = " ".join(
+                unit.text.strip()
+                for para in section.paragraphs
+                for unit in para
+                if unit.text.strip()
+            )
+            prose_stems_cache: list[frozenset[str] | None] = [None]
+            for visual in section.visuals:
+                findings.extend(
+                    _validate_visual_grid(
+                        section,
+                        visual,
+                        sec_prose=sec_prose,
+                        prose_stems_cache=prose_stems_cache,
+                    )
+                )
 
     if contract is not None:
         band = contract.word_band

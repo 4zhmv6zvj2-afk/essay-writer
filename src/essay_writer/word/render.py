@@ -69,6 +69,7 @@ from essay_writer.word.docx_primitives import (
     strip_control_and_bidi,
     style_document,
 )
+from essay_writer.word.ooxml_charts import ChartEmbedState, add_native_chart
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -425,6 +426,7 @@ class _RenderSection:
     heading_surface: str
     heading_surface_scan: MarkerScan
     paragraphs: tuple[_RenderParagraph, ...]
+    section_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -554,23 +556,53 @@ def _index_render_sources(
     return tuple(prepared), by_lookup, dups, dup_canon_error
 
 
+def _single_visual_text_chunks(visual: Mapping[str, Any]) -> list[str]:
+    chunks: list[str] = []
+    label = visual.get("label")
+    if isinstance(label, str) and label.strip():
+        chunks.append(label)
+    raw_headers = visual.get("headers")
+    if _is_seq(raw_headers):
+        chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
+    raw_rows = visual.get("rows")
+    if _is_seq(raw_rows):
+        for row in raw_rows:
+            if _is_seq(row):
+                chunks.extend(cell for cell in row if isinstance(cell, str))
+    for field in ("caption", "source_note"):
+        val = visual.get(field)
+        if isinstance(val, str) and val.strip():
+            chunks.append(val)
+    return chunks
+
+
 def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
     chunks: list[str] = []
     for visual in visuals:
         if not isinstance(visual, Mapping):
             continue
-        label = visual.get("label")
-        if isinstance(label, str) and label.strip():
-            chunks.append(label)
-        raw_headers = visual.get("headers")
-        if _is_seq(raw_headers):
-            chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
-        raw_rows = visual.get("rows")
-        if _is_seq(raw_rows):
-            for row in raw_rows:
-                if _is_seq(row):
-                    chunks.extend(cell for cell in row if isinstance(cell, str))
+        chunks.extend(_single_visual_text_chunks(visual))
     return chunks
+
+
+def _partition_visuals_by_section(
+    sections: Sequence[Mapping[str, Any]],
+    visuals: Sequence[Mapping[str, Any]],
+) -> tuple[dict[int, list[Mapping[str, Any]]], list[Mapping[str, Any]]]:
+    sec_index_by_id: dict[str, int] = {}
+    for idx, sec in enumerate(sections):
+        raw_sid = sec.get("section_id")
+        if isinstance(raw_sid, str) and raw_sid.strip() and raw_sid.strip() not in sec_index_by_id:
+            sec_index_by_id[raw_sid.strip()] = idx
+    by_section: dict[int, list[Mapping[str, Any]]] = {}
+    trailing: list[Mapping[str, Any]] = []
+    for visual in visuals:
+        raw_target = visual.get("section_id")
+        if isinstance(raw_target, str) and raw_target.strip() in sec_index_by_id:
+            by_section.setdefault(sec_index_by_id[raw_target.strip()], []).append(visual)
+        else:
+            trailing.append(visual)
+    return by_section, trailing
 
 
 def _sole_org_name_for_cluster(cluster: CitationCluster, plan: DocumentCitationPlan) -> str:
@@ -704,10 +736,29 @@ def _prepare_render_draft(
             str,
             MarkerScan,
             list[tuple[str, Literal["body", "bullet", "heading", "empty"], int, MarkerScan]],
+            str,
+            list[MarkerScan],
         ]
     ] = []
 
-    for sec in sections:
+    visuals_by_sec_idx, trailing_visuals = _partition_visuals_by_section(sections, visuals)
+
+    def _scan_visual_chunks(vis_list: Sequence[Mapping[str, Any]]) -> list[MarkerScan]:
+        scans: list[MarkerScan] = []
+        for chunk in _visual_text_chunks(vis_list):
+            raw_chunk_scan = parse_markers(chunk)
+            _collect_scan(raw_chunk_scan)
+            cleaned_chunk = prose_for_surface(chunk, "word")
+            if cleaned_chunk != chunk:
+                surf_chunk_scan = parse_markers(cleaned_chunk)
+                _collect_post_surface_scan(raw_chunk_scan, surf_chunk_scan)
+                scans.append(surf_chunk_scan)
+            else:
+                scans.append(raw_chunk_scan)
+        return scans
+
+    for sec_idx, sec in enumerate(sections):
+        sec_id = _clean_text(sec.get("section_id"))
         heading = str(sec["heading"])
         heading_scan = parse_markers(heading)
         _collect_scan(heading_scan)
@@ -754,19 +805,12 @@ def _prepare_render_draft(
                 _collect_post_surface_scan(raw_scan, surf_scan)
             para_specs.append((cleaned_para, "body", 0, surf_scan))
 
-        staged_sections.append((h_level, heading_surface, heading_surface_scan, para_specs))
+        sec_visual_scans = _scan_visual_chunks(visuals_by_sec_idx.get(sec_idx, ()))
+        staged_sections.append(
+            (h_level, heading_surface, heading_surface_scan, para_specs, sec_id, sec_visual_scans)
+        )
 
-    visual_scans: list[MarkerScan] = []
-    for chunk in _visual_text_chunks(visuals):
-        raw_chunk_scan = parse_markers(chunk)
-        _collect_scan(raw_chunk_scan)
-        cleaned_chunk = prose_for_surface(chunk, "word")
-        if cleaned_chunk != chunk:
-            surf_chunk_scan = parse_markers(cleaned_chunk)
-            _collect_post_surface_scan(raw_chunk_scan, surf_chunk_scan)
-            visual_scans.append(surf_chunk_scan)
-        else:
-            visual_scans.append(raw_chunk_scan)
+    trailing_visual_scans = _scan_visual_chunks(trailing_visuals)
 
     # Pass 1: Build universal SourceCards and ordered CitationClusters for two-pass planning.
     cards: list[SourceCard] = []
@@ -804,12 +848,14 @@ def _prepare_render_draft(
             )
             occ_counter += 1
 
-    for _h_level, _h_surf, h_scan, para_specs in staged_sections:
+    for _h_level, _h_surf, h_scan, para_specs, _sec_id, sec_vis_scans in staged_sections:
         _register_scan_clusters(h_scan)
         for _surf_text, kind, _p_level, surf_scan in para_specs:
             if kind != "empty":
                 _register_scan_clusters(surf_scan)
-    for v_scan in visual_scans:
+        for v_scan in sec_vis_scans:
+            _register_scan_clusters(v_scan)
+    for v_scan in trailing_visual_scans:
         _register_scan_clusters(v_scan)
 
     plan = plugin.plan_document(cards, clusters)
@@ -817,7 +863,14 @@ def _prepare_render_draft(
 
     evaluated_sections: list[_RenderSection] = []
     total_words = 0
-    for h_level, heading_surface, heading_surface_scan, para_specs in staged_sections:
+    for (
+        h_level,
+        heading_surface,
+        heading_surface_scan,
+        para_specs,
+        sec_id,
+        _sec_vis,
+    ) in staged_sections:
         evaluated_paras: list[_RenderParagraph] = []
         for surface_text, kind, p_level, surf_scan in para_specs:
             if kind == "empty":
@@ -857,6 +910,7 @@ def _prepare_render_draft(
                 heading_surface=heading_surface,
                 heading_surface_scan=heading_surface_scan,
                 paragraphs=tuple(evaluated_paras),
+                section_id=sec_id,
             )
         )
 
@@ -993,7 +1047,7 @@ def _render_visual_table(
             para = cell.paragraphs[0]
             para.alignment = WD_ALIGN_PARAGRAPH.LEFT
             para.paragraph_format.line_spacing = 1.15
-            cleaned = prose_for_surface(raw_value, "word")
+            cleaned = strip_control_and_bidi(prose_for_surface(raw_value, "word"))
             if not cleaned:
                 continue
             if prepared is not None:
@@ -1031,7 +1085,11 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
         paras = sec.get("paragraphs")
         if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
             raise ValueError("The draft record is not readable.")
-        sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
+        sec_entry: dict[str, Any] = {"heading": sec["heading"], "paragraphs": list(paras)}
+        sec_id = _clean_text(sec.get("section_id"))
+        if sec_id:
+            sec_entry["section_id"] = sec_id
+        sections.append(sec_entry)
     visuals: list[dict[str, Any]] = []
     for kind in ("figures", "tables"):
         raw = draft.get(kind)
@@ -1039,19 +1097,34 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
             continue
         if not _is_seq(raw):
             raise ValueError(f"Draft {kind} must be a sequence.")
+        visual_kind = "figure" if kind == "figures" else "table"
         for item in raw:
             if not isinstance(item, Mapping):
                 raise ValueError(f"Draft {kind} entries must be objects.")
             label = _clean_text(item.get("label"))
             if not label or not isinstance(item.get("label"), str):
                 raise ValueError(f"Draft {kind} entry is invalid.")
-            entry: dict[str, Any] = {"label": label}
-            src_line = item.get("source_line")
-            if isinstance(src_line, str) and src_line.strip():
-                entry["source_line"] = src_line.strip()
-            if kind == "tables" and (
-                item.get("headers") is not None or item.get("rows") is not None
+            entry: dict[str, Any] = {"kind": visual_kind, "label": label}
+            for opt_key in (
+                "section_id",
+                "source_line",
+                "x_label",
+                "y_label",
+                "caption",
+                "source_note",
             ):
+                val = item.get(opt_key)
+                if isinstance(val, str) and val.strip():
+                    entry[opt_key] = val.strip()
+            raw_chart_type = item.get("chart_type")
+            if isinstance(raw_chart_type, str) and raw_chart_type.strip():
+                ct = raw_chart_type.strip()
+                if ct not in ("bar", "column", "line"):
+                    raise ValueError(f"Unsupported chart_type: {ct!r}")
+                if visual_kind != "figure":
+                    raise ValueError(f"chart_type {ct!r} is only valid on figures.")
+                entry["chart_type"] = ct
+            if item.get("headers") is not None or item.get("rows") is not None:
                 headers, rows = _validate_table_grid_strict(
                     item.get("headers"), item.get("rows"), strict=True
                 )
@@ -1377,7 +1450,78 @@ def render_word_document(
     if cover:
         document.add_page_break()
 
-    for sec in prepared.sections:
+    visuals_by_sec_idx, trailing_visuals = _partition_visuals_by_section(sections, visuals)
+    chart_state = ChartEmbedState()
+
+    def _render_one_visual(visual: Mapping[str, Any]) -> None:
+        label_text = strip_control_and_bidi(prose_for_surface(str(visual["label"]), "word"))
+        if label_text and label_text.strip():
+            vpara = document.add_paragraph()
+            vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            vpara.paragraph_format.line_spacing = 1.5
+            _render_span_text(
+                vpara,
+                label_text,
+                prepared,
+                body_pt,
+                bold=True,
+                strict_markers=True,
+            )
+        chart_type = visual.get("chart_type")
+        if visual.get("kind") == "figure" and chart_type in ("column", "bar", "line"):
+            add_native_chart(
+                document,
+                chart_type=chart_type,
+                headers=visual.get("headers") or (),
+                rows=visual.get("rows") or (),
+                x_label=str(visual.get("x_label") or ""),
+                y_label=str(visual.get("y_label") or ""),
+                alt_text=str(visual["label"]),
+                state=chart_state,
+            )
+        elif visual.get("headers") is not None or visual.get("rows") is not None:
+            _render_visual_table(
+                document,
+                visual.get("headers"),
+                visual.get("rows"),
+                body_pt,
+                prepared=prepared,
+                strict_markers=True,
+            )
+        if visual.get("caption"):
+            cap_text = strip_control_and_bidi(prose_for_surface(str(visual["caption"]), "word"))
+            if cap_text and cap_text.strip():
+                cpara = document.add_paragraph()
+                cpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                cpara.paragraph_format.line_spacing = 1.5
+                _render_span_text(
+                    cpara,
+                    cap_text,
+                    prepared,
+                    body_pt,
+                    strict_markers=True,
+                )
+        if visual.get("source_note"):
+            sn_text = strip_control_and_bidi(prose_for_surface(str(visual["source_note"]), "word"))
+            if sn_text and sn_text.strip():
+                sn_para = document.add_paragraph()
+                sn_para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                sn_para.paragraph_format.line_spacing = 1.5
+                _render_span_text(
+                    sn_para,
+                    sn_text,
+                    prepared,
+                    body_pt,
+                    strict_markers=True,
+                )
+        elif visual.get("source_line"):
+            paragraph(
+                document,
+                strip_control_and_bidi(str(visual["source_line"])),
+                size=body_pt,
+            )
+
+    for sec_idx, sec in enumerate(prepared.sections):
         if sec.heading_surface.strip():
             hpara = document.add_heading("", level=sec.heading_level)
             hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
@@ -1430,32 +1574,11 @@ def render_word_document(
                 scan=para_block.surface_scan,
                 strict_markers=strict_body_markers,
             )
+        for visual in visuals_by_sec_idx.get(sec_idx, ()):
+            _render_one_visual(visual)
 
-    for visual in visuals:
-        label_text = prose_for_surface(visual["label"], "word")
-        if label_text and label_text.strip():
-            vpara = document.add_paragraph()
-            vpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            vpara.paragraph_format.line_spacing = 1.5
-            _render_span_text(
-                vpara,
-                label_text,
-                prepared,
-                body_pt,
-                bold=True,
-                strict_markers=True,
-            )
-        if visual.get("headers") is not None or visual.get("rows") is not None:
-            _render_visual_table(
-                document,
-                visual.get("headers"),
-                visual.get("rows"),
-                body_pt,
-                prepared=prepared,
-                strict_markers=True,
-            )
-        if visual.get("source_line"):
-            paragraph(document, visual["source_line"], size=body_pt)
+    for visual in trailing_visuals:
+        _render_one_visual(visual)
 
     _render_references_section(
         document,

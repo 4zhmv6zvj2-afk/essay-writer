@@ -593,6 +593,25 @@ class HostSliceExecutor:
             for ticket in section_slice.open_tickets:
                 lines.append(f"- {ticket.ticket_id}: {ticket.reason} -> {ticket.suggested_action}")
 
+        lines.append("")
+        lines.append("Writing craft & visuals:")
+        lines.append(
+            "- Say the assignment question or scope once in the introduction; avoid restating it in body sections."
+        )
+        lines.append(
+            "- Pair any cited figure or statistic with its scope or limit once, right where it is introduced."
+        )
+        lines.append(
+            "- Give each cited paper its own concrete finding or method rather than stacking generic claims."
+        )
+        lines.append(
+            "- End paragraphs and sections on earned results or synthesis, not hollow meta-signposting."
+        )
+        lines.append(
+            "- Add a table or native Word chart (`visuals`) only when it clarifies a real cited comparison "
+            "(choose `column` for discrete categories, `bar` for long labels, or `line` for ordered trends)."
+        )
+
         return "\n".join(lines)
 
 

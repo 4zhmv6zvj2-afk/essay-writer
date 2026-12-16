@@ -1507,35 +1507,34 @@ def _check_writer_pack(
                             return issue
     for kind in ("figures", "tables"):
         items = pack.get(kind)
-        if not isinstance(items, list):
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
             continue
         for item in items:
             if not isinstance(item, Mapping):
                 continue
-            for field in ("title", "label"):
+            for field in ("title", "label", "caption", "source_note"):
                 value = item.get(field)
                 if isinstance(value, str) and value.strip():
                     issue = _check_str(value)
                     if issue is not None:
                         return issue
-            if kind == "tables":
-                headers = item.get("headers")
-                if isinstance(headers, list):
-                    for cell in headers:
+            headers = item.get("headers")
+            if isinstance(headers, Sequence) and not isinstance(headers, (str, bytes)):
+                for cell in headers:
+                    if isinstance(cell, str) and cell.strip():
+                        issue = _check_str(cell)
+                        if issue is not None:
+                            return issue
+            rows = item.get("rows")
+            if isinstance(rows, Sequence) and not isinstance(rows, (str, bytes)):
+                for row in rows:
+                    if not isinstance(row, Sequence) or isinstance(row, (str, bytes)):
+                        continue
+                    for cell in row:
                         if isinstance(cell, str) and cell.strip():
                             issue = _check_str(cell)
                             if issue is not None:
                                 return issue
-                rows = item.get("rows")
-                if isinstance(rows, list):
-                    for row in rows:
-                        if not isinstance(row, list):
-                            continue
-                        for cell in row:
-                            if isinstance(cell, str) and cell.strip():
-                                issue = _check_str(cell)
-                                if issue is not None:
-                                    return issue
     return None
 
 

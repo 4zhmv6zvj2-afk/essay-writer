@@ -29,7 +29,9 @@ from essay_writer.mcp.common import (
     make_result,
     optional_str,
     require_str,
+    sanitize_preview_line,
     store_for,
+    summarize_manuscript_visuals,
     validate_draft_ready_for_approval,
     version_archived_refusal,
 )
@@ -128,6 +130,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         else []
     )
     examiner_briefing = build_examiner_briefing(contract, current_verdict)
+    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
     rubric_feedback = (
         [row.to_dict() for row in current_verdict.rubric_rows]
         if current_verdict is not None
@@ -201,6 +204,8 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
             "rubric_feedback": rubric_feedback,
+            "visual_summary": visual_summary,
+            "visual_preview_lines": visual_lines,
         },
     )
 
@@ -221,6 +226,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         else []
     )
     examiner_briefing = build_examiner_briefing(contract, verdict)
+    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
 
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -228,19 +234,19 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         or supports_elicitation(ctx.client_capabilities)
     )
     if stage_preview:
+        safe_title = sanitize_preview_line(manuscript.title, max_chars=80) or ctx.seq_id
         preview_lines = [
-            f"Title: {manuscript.title}",
+            f"Title: {safe_title}",
             f"Body words: {gate_report.word_count}",
             f"Sections: {len(manuscript.sections)}",
             f"Cited verified sources: {len(gate_report.cited_ids)}",
         ]
+        if visual_lines:
+            preview_lines.extend(visual_lines)
         if examiner_briefing:
-            clipped = (
-                examiner_briefing[:360].rstrip() + "..."
-                if len(examiner_briefing) > 360
-                else examiner_briefing
-            )
-            preview_lines.append(f"Examiner briefing: {clipped}")
+            clipped = sanitize_preview_line(examiner_briefing, max_chars=360)
+            if clipped:
+                preview_lines.append(f"Examiner briefing: {clipped}")
         pending = stage_pending_action(
             store,
             action="approve_draft",
@@ -271,6 +277,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "two_line_check": two_line_check,
                 "claim_support_notes": formatted_claim_notes,
                 "examiner_briefing": examiner_briefing,
+                "visual_summary": visual_summary,
             },
         )
 
@@ -295,6 +302,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
             "two_line_check": two_line_check,
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
+            "visual_summary": visual_summary,
         },
     )
 

@@ -1039,6 +1039,15 @@ def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
                     cited_ids.add(anchor.source_id)
                 for anchor in extract_citation_anchors(visual.label):
                     cited_ids.add(anchor.source_id)
+                for extra_text in (
+                    visual.caption,
+                    visual.source_note,
+                    visual.x_label,
+                    visual.y_label,
+                ):
+                    if extra_text:
+                        for anchor in extract_citation_anchors(extra_text):
+                            cited_ids.add(anchor.source_id)
                 for header in visual.headers:
                     for anchor in extract_citation_anchors(header):
                         cited_ids.add(anchor.source_id)

@@ -379,7 +379,38 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "body_markdown": {"type": "string"},
                 "actor": {"type": "string"},
                 "heading_locked": {"type": "boolean"},
-                "visuals": {"type": "array"},
+                "visuals": {
+                    "type": "array",
+                    "description": (
+                        "Optional cited tables or native inline Word charts attached to this section "
+                        "(use kind='figure' with chart_type='column'|'bar'|'line' for numeric charts)."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "visual_id": {"type": "string"},
+                            "kind": {"type": "string", "enum": ["table", "figure"]},
+                            "label": {"type": "string"},
+                            "chart_type": {
+                                "type": "string",
+                                "enum": ["", "bar", "column", "line"],
+                            },
+                            "headers": {"type": "array", "items": {"type": "string"}},
+                            "rows": {
+                                "type": "array",
+                                "items": {
+                                    "type": "array",
+                                    "items": {"type": ["string", "number"]},
+                                },
+                            },
+                            "x_label": {"type": "string"},
+                            "y_label": {"type": "string"},
+                            "caption": {"type": "string"},
+                            "source_note": {"type": "string"},
+                        },
+                        "additionalProperties": True,
+                    },
+                },
                 "title": {"type": "string"},
                 "summary": {"type": "string"},
                 "reason": {"type": "string"},
