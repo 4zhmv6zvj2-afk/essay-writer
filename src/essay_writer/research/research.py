@@ -22,7 +22,11 @@ from essay_writer.research.saved_sources import abstract_lookup_fields, same_loo
 from essay_writer.research.search_state import verified_doi_lookup_field
 from essay_writer.research.sources import canonical_doi, is_retracted_source
 from essay_writer.student_voice import say
-from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.word.essay_draft import (
+    essay_referencing_style,
+    ship_4a,
+    ship_4b,
+)
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -717,11 +721,16 @@ def _prepare(
         unopenable_ids = set()
         check_sources = kept
         check_texts = texts
+    active_style = essay_referencing_style(essay_id)
     issues.extend(check_claims(check_sources, claims, check_texts, essay_id))
     if issues:
         check_sources, dropped_ids = collapse_same_work(check_sources, check_texts)
         notes, note_issues = annotation_notes(
-            check_sources, sources, check_texts, essay_id=essay_id
+            check_sources,
+            sources,
+            check_texts,
+            essay_id=essay_id,
+            referencing_style=active_style,
         )
         issues.extend(note_issues)
         issues.extend(gathered_set_issues(essay_id, check_sources, check_texts, notes))
@@ -737,7 +746,11 @@ def _prepare(
                 )
             ]
         _, review_issues = review_markdowns(
-            check_sources, check_reviews, check_texts, essay_id=essay_id
+            check_sources,
+            check_reviews,
+            check_texts,
+            essay_id=essay_id,
+            referencing_style=active_style,
         )
         issues.extend(review_issues)
         return None, _batch_refuse(issues)
@@ -757,10 +770,22 @@ def _prepare(
         return None, _batch_refuse(retracted_issues)
     kept, dropped_ids = collapse_same_work(kept, texts)
     claims = _without_dropped(claims, dropped_ids, "source_id")
-    notes, note_issues = annotation_notes(kept, sources, texts, essay_id=essay_id)
+    notes, note_issues = annotation_notes(
+        kept,
+        sources,
+        texts,
+        essay_id=essay_id,
+        referencing_style=active_style,
+    )
     gate_issues = gathered_set_issues(essay_id, kept, texts, notes)
     reviews = _without_dropped(reviews, dropped_ids, "paper_id")
-    papers, review_issues = review_markdowns(kept, reviews, texts, essay_id=essay_id)
+    papers, review_issues = review_markdowns(
+        kept,
+        reviews,
+        texts,
+        essay_id=essay_id,
+        referencing_style=active_style,
+    )
     batch_issues: list[dict[str, Any]] = [*note_issues, *gate_issues, *review_issues]
     if batch_issues:
         return None, _batch_refuse(batch_issues)

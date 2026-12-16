@@ -330,14 +330,18 @@ _AU_UNI_NAME_CUE = re.compile(
     r"|australian\s++national\s++university"
     r")\b(?!\s++(?:press|publishing|epress|books)\b)"
 )
-_AU_EDU_DOMAIN_CUE = re.compile(
-    r"(?i)\b(?!(?:(?!edu\.au\b)[a-z0-9-]++\.)*(?:deakin|unimelb|melbourne|curtin|uts)\.edu\.au\b)"
-    r"(?:(?!edu\.au\b)[a-z0-9-]++\.)++edu\.au\b"
+_AU_EDU_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}edu\.au\b")
+_EXCLUDED_AU_EDU_DOMAINS = (
+    "deakin.edu.au",
+    "unimelb.edu.au",
+    "melbourne.edu.au",
+    "curtin.edu.au",
+    "uts.edu.au",
 )
+_UK_HK_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}(?:ac\.uk|edu\.hk)\b")
 _UK_HK_UNI_CUE = re.compile(
     r"(?i)\b(?:"
-    r"(?:(?!(?:ac\.uk|edu\.hk)\b)[a-z0-9-]++\.)++(?:ac\.uk|edu\.hk)"
-    r"|hku|cuhk|hkust|polyu|cityu|hkbu|eduhk"
+    r"hku|cuhk|hkust|polyu|cityu|hkbu|eduhk"
     r"|university\s++of\s++hong\s++kong"
     r"|chinese\s++university\s++of\s++hong\s++kong"
     r"|hong\s++kong\s++university\s++of\s++science\s++and\s++technology"
@@ -363,17 +367,29 @@ _UK_HK_UNI_CUE = re.compile(
     r")\b(?!\s++(?:press|publishing|books)\b)"
 )
 _PROSE_TOPIC_GUARD = re.compile(
-    r"(?i)(?:^[ \t]*(?:question|prompt|topic|case\s++study|scenario|background)\s*+:|"
+    r"(?i)(?:^[ \t]*(?:question|prompt|topic|case\s++study|scenario|background|task)\s*+:|"
     r"\b(?:published\s++by|study\s++at|studies\s++at|"
     r"research(?:ers)?\s++(?:at|by|from|conducted\s++at)|conducted\s++at|case\s++study|"
-    r"critically\s++evaluate|evaluate\s++research|examined|investigated|found\s++that|"
-    r"reported\s++by|according\s++to)\b)"
+    r"critically\s++(?:evaluate|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|examine|assess|discuss|review)|"
+    r"evaluate\s++research|examined|investigated|found\s++that|reported\s++by|according\s++to|"
+    r"compare|discuss|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|evaluate|examine|explain|"
+    r"describe|explore|investigate|assess|outline|using\s++data\s++from|data\s++from|"
+    r"in\s++your\s++(?:answer|essay|report|response|discussion|analysis)|"
+    r"to\s++answer\s++the\s++question|role\s++of)\b)"
 )
-_AU_CONTEXT_POSITIVE = re.compile(
+_AU_REF_RUBRIC_CONTEXT = re.compile(
     r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
-    r"harvard|rubric|marking|assessment|assignment|module|course|unit|subject|faculty|"
-    r"school\s++of|library|libguides?|guide|handbook|syllabus|brief|cover|institution|"
-    r"university|campus|programme|program|criteria)\b|\.edu\.au\b"
+    r"harvard|rubric|marking\s++(?:criteria|guide|rubric|scheme)|style\s++guide|"
+    r"library(?:\s++guide)?|libguides?)\b"
+)
+_INSTITUTION_META_LABEL = re.compile(
+    r"(?i)^[ \t]*(?:institution|university|faculty|school|department|college|"
+    r"course|unit|module|subject|campus|programme|program|guide|library|website|url)\s*+:"
+)
+_COVER_HEADER_CUE = re.compile(
+    r"(?i)\b(?:faculty|school\s++of|department\s++of|assessment\s++(?:brief|rubric|criteria|task)|"
+    r"assignment\s++brief|module\s++brief|course\s++(?:guide|assessment|outline|brief)|"
+    r"unit\s++(?:guide|outline)|subject\s++(?:guide|outline)|marking\s++criteria|handbook|syllabus)\b"
 )
 _REF_LINE_LABEL = re.compile(
     r"(?i)^\s*(?:referencing|reference|citation|citations|bibliography|style\s+guide)"
@@ -1822,7 +1838,7 @@ def _canonical_style_label(raw: str) -> str:
     return canon
 
 
-def _filter_non_reference_brief_lines(text: str) -> list[str]:
+def filter_non_reference_brief_lines(text: str) -> list[str]:
     """Strip reference/reading-list sections and individual reference lines before style scan."""
     kept: list[str] = []
     in_ignored_section = False
@@ -1834,40 +1850,54 @@ def _filter_non_reference_brief_lines(text: str) -> list[str]:
             in_ignored_section = True
             continue
         if in_ignored_section:
-            if not is_reference_line(stripped) and (
+            if (
                 _REF_LINE_LABEL.match(stripped) is not None
                 or _RESUME_BRIEF_SECTION_HEADING.match(stripped) is not None
-            ):
+            ) and not is_reference_line(stripped):
                 in_ignored_section = False
-            else:
-                continue
+                kept.append(raw_line)
+            continue
         if is_reference_line(stripped):
             continue
         kept.append(raw_line)
     return kept
 
 
-def _sentence_has_au_uni_cue(line: str, sentence: str) -> bool:
-    has_domain = _AU_EDU_DOMAIN_CUE.search(sentence) is not None
+def _has_au_edu_domain(text: str) -> bool:
+    if "edu.au" not in text.casefold():
+        return False
+    for match in _AU_EDU_DOMAIN_CUE.finditer(text):
+        host = match.group(0).casefold()
+        if not any(host == excl or host.endswith("." + excl) for excl in _EXCLUDED_AU_EDU_DOMAINS):
+            return True
+    return False
+
+
+def _has_uk_hk_domain(text: str) -> bool:
+    low = text.casefold()
+    if "ac.uk" not in low and "edu.hk" not in low:
+        return False
+    return _UK_HK_DOMAIN_CUE.search(text) is not None
+
+
+def _sentence_has_au_uni_cue(
+    sentence: str,
+    *,
+    is_ref_label: bool,
+    is_inst_meta_label: bool,
+    is_cover_header_line: bool,
+) -> bool:
+    has_domain = _has_au_edu_domain(sentence)
     has_name = _AU_UNI_NAME_CUE.search(sentence) is not None
     if not has_domain and not has_name:
         return False
-    if (
-        _PROSE_TOPIC_GUARD.search(line) is not None
-        or _PROSE_TOPIC_GUARD.search(sentence) is not None
-    ):
-        return False
-    if has_domain:
+    if is_ref_label or is_inst_meta_label or _AU_REF_RUBRIC_CONTEXT.search(sentence) is not None:
         return True
-    if _REF_LINE_LABEL.match(line) is not None or _AU_CONTEXT_POSITIVE.search(sentence) is not None:
-        return True
-    return len(line.strip()) <= 100
+    return is_cover_header_line
 
 
-def _sentence_has_uk_hk_uni_cue(line: str, sentence: str) -> bool:
-    if _UK_HK_UNI_CUE.search(sentence) is None:
-        return False
-    return _PROSE_TOPIC_GUARD.search(line) is None and _PROSE_TOPIC_GUARD.search(sentence) is None
+def _sentence_has_uk_hk_uni_cue(sentence: str) -> bool:
+    return _has_uk_hk_domain(sentence) or _UK_HK_UNI_CUE.search(sentence) is not None
 
 
 def detect_referencing_styles(text: str) -> dict[str, Any]:
@@ -1935,15 +1965,39 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
     has_au_uni_cue = False
     has_uk_hk_uni_cue = False
 
-    for line in _filter_non_reference_brief_lines(text):
-        is_ref_label = _REF_LINE_LABEL.match(line) is not None
+    for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
+        stripped_line = line.strip()
+        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
+        line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
+        is_inst_meta_label = (
+            not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
+        )
+        line_words = stripped_line.split()
+        is_cover_header_line = (
+            not line_has_prose_guard
+            and len(stripped_line) <= 95
+            and (
+                _COVER_HEADER_CUE.search(stripped_line) is not None
+                or (
+                    line_idx < 10
+                    and len(line_words) <= 7
+                    and not stripped_line.endswith((".", "?", "!"))
+                )
+            )
+        )
         for sentence in _SENTENCE_BREAK.split(line):
             if not sentence.strip():
                 continue
-            if not has_au_uni_cue and _sentence_has_au_uni_cue(line, sentence):
-                has_au_uni_cue = True
-            if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(line, sentence):
-                has_uk_hk_uni_cue = True
+            if not line_has_prose_guard:
+                if not has_au_uni_cue and _sentence_has_au_uni_cue(
+                    sentence,
+                    is_ref_label=is_ref_label,
+                    is_inst_meta_label=is_inst_meta_label,
+                    is_cover_header_line=is_cover_header_line,
+                ):
+                    has_au_uni_cue = True
+                if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(sentence):
+                    has_uk_hk_uni_cue = True
 
             events: list[tuple[int, str, str]] = []
             cleaned_harvard = _HARVARD_NON_REF.sub(" ", sentence)

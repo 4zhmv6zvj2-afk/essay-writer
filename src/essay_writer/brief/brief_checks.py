@@ -11,6 +11,7 @@ from typing import Any
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
+    filter_non_reference_brief_lines,
     mark_scheme_text,
     referencing_style_notice,
     study_defaults_allowed,
@@ -480,7 +481,8 @@ def section_budget_issues(
 
 def _has_harvard_apa_clash(text: str) -> bool:
     """True when the brief positively asks for both Harvard and APA without excluding one."""
-    cleaned_text = _HARVARD_NON_REF_LINE.sub(" ", text)
+    filtered = "\n".join(filter_non_reference_brief_lines(text))
+    cleaned_text = _HARVARD_NON_REF_LINE.sub(" ", filtered)
     if _HARVARD_APA_SLASH.search(cleaned_text):
         return True
     for line in cleaned_text.splitlines():

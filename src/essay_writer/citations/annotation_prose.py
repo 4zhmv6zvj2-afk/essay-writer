@@ -358,6 +358,7 @@ def review_markdowns(
     texts: dict[str, str],
     *,
     essay_id: str | None = None,
+    referencing_style: str | None = None,
 ) -> tuple[dict[str, str] | None, list[dict[str, str]]]:
     """One markdown per paper when reviews are sent. None keeps a gathered-quote note."""
     if reviews is None:
@@ -420,6 +421,7 @@ def review_markdowns(
                 texts.get(source["locator"], ""),
                 prose,
                 essay_id=essay_id,
+                referencing_style=referencing_style,
             )
         )
         found[paper_id] = prose

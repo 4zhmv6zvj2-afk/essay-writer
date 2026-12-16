@@ -647,7 +647,7 @@ def _kept_paragraph(source: dict[str, Any], notes: dict[str, str]) -> str | None
     return note.strip()
 
 
-def _essay_referencing_style(essay_id: str | None) -> str:
+def essay_referencing_style(essay_id: str | None) -> str:
     """Return the saved contract referencing style for ``essay_id`` (default ``harvard_ctr``)."""
     if not isinstance(essay_id, str) or not essay_id.strip():
         return "harvard_ctr"
@@ -673,7 +673,7 @@ def _format_citation_for_style(
 def _entries(
     essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]
 ) -> list[dict[str, Any]]:
-    style = _essay_referencing_style(essay_id)
+    style = essay_referencing_style(essay_id)
     entries: list[dict[str, Any]] = []
     for source in sources:
         cited = _with_pdf_year(essay_id, source)
@@ -868,7 +868,7 @@ def ship_annotation_issues(
                 prose.strip(),
                 annotation=True,
                 essay_id=essay_id,
-                referencing_style=_essay_referencing_style(essay_id),
+                referencing_style=essay_referencing_style(essay_id),
             )
         )
     return issues
@@ -951,7 +951,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
     line, _runs = _format_citation_for_style(
         _with_pdf_year(essay_id, source),
-        referencing_style=_essay_referencing_style(essay_id),
+        referencing_style=essay_referencing_style(essay_id),
     )
     if supplied:
         body = supplied.strip()
@@ -1193,7 +1193,7 @@ def _append_citations(
 ) -> None:
     """Append missing Harvard citation lines in one open/save pass with hanging indent and italics."""
 
-    style = _essay_referencing_style(essay_id)
+    style = essay_referencing_style(essay_id)
     styled_entries: list[tuple[tuple[tuple[str, bool], ...], str]] = []
     for paper in papers:
         if not isinstance(paper, Mapping):
@@ -1430,7 +1430,7 @@ def download_annotation(
     path: Path, papers: list[dict[str, Any]], essay_id: str | None = None
 ) -> None:
     """Stop-path Word file. Same citation line. Failed downloads are not entries."""
-    style = _essay_referencing_style(essay_id)
+    style = essay_referencing_style(essay_id)
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
     entries = [
         {

@@ -1061,3 +1061,121 @@ class TestAdditionalEdgeCasesAndSafety:
         assert result.unrecognized_citations == ()
         assert "[@S1]" in imported
         assert "[Gibbs, 1981, cited in @S3, p. 35]" in imported
+
+
+class TestRematchRegressions:
+    def test_brief_contradictions_ignores_reading_list_and_references_sections(self) -> None:
+        brief = (
+            "Referencing: Use Harvard referencing.\n"
+            "References\n"
+            "Smith, J 2020, The Harvard guide to APA style, Press, Sydney.\n"
+        )
+        det = detect_referencing_styles(brief)
+        assert det["supported_styles"] == ["harvard_ctr"]
+        assert brief_contradictions(brief) == []
+
+    @pytest.mark.parametrize(
+        "brief",
+        [
+            (
+                "ASSESSMENT BRIEF\n"
+                "Compare the University of Sydney and Harvard University in your answer.\n"
+                "Referencing: Use Harvard referencing.\n"
+            ),
+            (
+                "ASSESSMENT BRIEF\n"
+                "Discuss the role of the University of Sydney in urban policy.\n"
+                "Referencing: Use Harvard referencing.\n"
+            ),
+            (
+                "ASSESSMENT BRIEF\n"
+                "Analyse data from https://www.monash.edu.au/ to answer the question.\n"
+                "Referencing: Use Harvard referencing.\n"
+            ),
+            (
+                "ASSESSMENT BRIEF\n"
+                "The University of Sydney offers several urban planning degrees.\n"
+                "Referencing: Use Harvard referencing.\n"
+            ),
+        ],
+    )
+    def test_au_cue_in_essay_prompt_prose_stays_harvard_ctr(self, brief: str) -> None:
+        det = detect_referencing_styles(brief)
+        assert det["supported_styles"] == ["harvard_ctr"]
+        assert det["recommended_style"] == "harvard_ctr"
+
+    def test_domain_and_line_guard_redos_stay_strictly_linear(self) -> None:
+        import time
+
+        dot_bomb = "a." * 8_000 + "com\nReferencing: Use Harvard referencing.\n"
+        t0 = time.monotonic()
+        det_dot = detect_referencing_styles(dot_bomb)
+        assert time.monotonic() - t0 < 0.2
+        assert det_dot["supported_styles"] == ["harvard_ctr"]
+
+        unsw_sentence_bomb = (
+            "UNSW. " * 10_000 + "case study\nReferencing: Use Harvard referencing.\n"
+        )
+        t1 = time.monotonic()
+        det_unsw = detect_referencing_styles(unsw_sentence_bomb)
+        assert time.monotonic() - t1 < 0.2
+        assert det_unsw["supported_styles"] == ["harvard_ctr"]
+
+        ucl_sentence_bomb = "UCL. " * 10_000 + "case study\nReferencing: Use Harvard referencing.\n"
+        t2 = time.monotonic()
+        det_ucl = detect_referencing_styles(ucl_sentence_bomb)
+        assert time.monotonic() - t2 < 0.2
+        assert det_ucl["supported_styles"] == ["harvard_ctr"]
+
+    def test_research_forwards_contract_referencing_style_to_annotation_notes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from essay_writer.research import research as research_mod
+        from essay_writer.store.sequence_db import SequenceStore
+        from essay_writer.workspace import paths as ws_paths
+
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        monkeypatch.setattr(ws_paths, "workspace_root", lambda: ws)
+        store = SequenceStore("ARTS2090-1")
+        store.save_contract(_sample_contract("harvard_au"), actor="student", summary="save au")
+
+        captured_styles: list[str | None] = []
+        real_annotation_notes = research_mod.annotation_notes
+
+        def spy_annotation_notes(*args: Any, **kwargs: Any) -> Any:
+            captured_styles.append(kwargs.get("referencing_style"))
+            return real_annotation_notes(*args, **kwargs)
+
+        monkeypatch.setattr(research_mod, "annotation_notes", spy_annotation_notes)
+
+        src_text = "Urban housing reform examined zoning changes across metropolitan Sydney."
+        src_file = ws / "ARTS2090-1" / "uploads" / "karskens.txt"
+        src_file.parent.mkdir(parents=True, exist_ok=True)
+        src_file.write_text(src_text, encoding="utf-8")
+
+        raw_sources = [
+            {
+                "id": "S1",
+                "title": "The Rocks: life in early Sydney",
+                "author": "Karskens, Grace",
+                "year": "1997",
+                "publisher": "Melbourne University Press",
+                "place": "Melbourne",
+                "source_type": "book",
+                "locator": "ARTS2090-1/uploads/karskens.txt",
+                "annotation": (
+                    "Karskens, G 1997, The Rocks: life in early Sydney, "
+                    "Melbourne University Press, Melbourne."
+                ),
+            }
+        ]
+        res = research_mod.essay_research_summary(
+            "ARTS2090-1",
+            topic="Sydney housing policy",
+            step="preview",
+            sources=raw_sources,
+            claims=[{"source_id": "S1", "claim": "Urban housing reform examined zoning changes."}],
+        )
+        assert res.get("ok") is False
+        assert captured_styles == ["harvard_au"]

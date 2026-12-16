@@ -940,9 +940,17 @@ def _is_reference_entry(normalized: str) -> bool:
     return False
 
 
+_IS_REF_LINE_QUICK_RE = re.compile(
+    r"(?:1[6-9]|20)\d{2}|n\.d\.|no\s++date|in\s++press|forthcoming",
+    re.IGNORECASE,
+)
+
+
 def is_reference_line(line: str) -> bool:
     """Return True when a single line is a compiled bibliography/reference entry (Harvard or APA)."""
     if not isinstance(line, str) or not line.strip():
+        return False
+    if _IS_REF_LINE_QUICK_RE.search(line) is None:
         return False
     normalized = _normalize_ref_line(line)
     if not normalized:
