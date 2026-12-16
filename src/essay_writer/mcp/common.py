@@ -15,6 +15,7 @@ from mcp import types
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import redaction as diagnostics_redaction
 from essay_writer.domain.ir import ManuscriptIR, RubricRow
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.engine.compiler import CompileError
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
@@ -1439,3 +1440,64 @@ def handle_roll_forward_request(
             "result": rolled,
         },
     )
+
+
+def summarize_manuscript_visuals(
+    manuscript: ManuscriptIR,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build structured visual metadata and concise plain-English preview lines for Stop 2 approval."""
+    items: list[dict[str, Any]] = []
+    lines: list[str] = []
+    for section in manuscript.sections:
+        sec_label = section.heading.strip() or section.section_id
+        for visual in section.visuals:
+            cited: list[str] = []
+            seen_cited: set[str] = set()
+            for anchor in (
+                *visual.label_citations,
+                *extract_citation_anchors(visual.label),
+                *(
+                    anchor
+                    for text in (visual.caption, visual.source_note, visual.x_label, visual.y_label)
+                    if text
+                    for anchor in extract_citation_anchors(text)
+                ),
+                *(anchor for cell in visual.headers for anchor in extract_citation_anchors(cell)),
+                *(
+                    anchor
+                    for row in visual.rows
+                    for cell in row
+                    for anchor in extract_citation_anchors(cell)
+                ),
+            ):
+                if anchor.source_id not in seen_cited:
+                    seen_cited.add(anchor.source_id)
+                    cited.append(anchor.source_id)
+            visual_type = visual.chart_type if visual.chart_type else visual.kind
+            categories = [row[0].strip() for row in visual.rows[:4] if row and row[0].strip()]
+            items.append(
+                {
+                    "visual_id": visual.visual_id,
+                    "label": visual.label,
+                    "kind": visual.kind,
+                    "visual_type": visual_type,
+                    "section_id": section.section_id,
+                    "section_heading": sec_label,
+                    "cited_sources": cited,
+                    "row_count": len(visual.rows),
+                    "categories_preview": categories,
+                }
+            )
+            kind_desc = f"{visual.chart_type} chart" if visual.chart_type else visual.kind
+            cites_part = (
+                f", cites {', '.join('@' + sid for sid in cited)}" if cited else ", no citations"
+            )
+            cat_part = f": {', '.join(categories)}" if categories else ""
+            row_noun = "row" if len(visual.rows) == 1 else "rows"
+            lines.append(
+                f"- {visual.label} ({kind_desc}, in '{sec_label}'{cites_part}, "
+                f"{len(visual.rows)} {row_noun}{cat_part})"
+            )
+    if lines:
+        lines.insert(0, f"Visuals ({len(items)}):")
+    return items, lines

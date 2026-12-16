@@ -30,6 +30,7 @@ from essay_writer.mcp.common import (
     optional_str,
     require_str,
     store_for,
+    summarize_manuscript_visuals,
     validate_draft_ready_for_approval,
     version_archived_refusal,
 )
@@ -128,6 +129,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         else []
     )
     examiner_briefing = build_examiner_briefing(contract, current_verdict)
+    visual_summary, _visual_lines = summarize_manuscript_visuals(manuscript)
     rubric_feedback = (
         [row.to_dict() for row in current_verdict.rubric_rows]
         if current_verdict is not None
@@ -201,6 +203,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
             "rubric_feedback": rubric_feedback,
+            "visual_summary": visual_summary,
         },
     )
 
@@ -221,6 +224,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         else []
     )
     examiner_briefing = build_examiner_briefing(contract, verdict)
+    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
 
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -234,6 +238,8 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
             f"Sections: {len(manuscript.sections)}",
             f"Cited verified sources: {len(gate_report.cited_ids)}",
         ]
+        if visual_lines:
+            preview_lines.extend(visual_lines)
         if examiner_briefing:
             clipped = (
                 examiner_briefing[:360].rstrip() + "..."
@@ -271,6 +277,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "two_line_check": two_line_check,
                 "claim_support_notes": formatted_claim_notes,
                 "examiner_briefing": examiner_briefing,
+                "visual_summary": visual_summary,
             },
         )
 
@@ -295,6 +302,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
             "two_line_check": two_line_check,
             "claim_support_notes": formatted_claim_notes,
             "examiner_briefing": examiner_briefing,
+            "visual_summary": visual_summary,
         },
     )
 

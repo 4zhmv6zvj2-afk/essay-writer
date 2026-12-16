@@ -623,6 +623,47 @@ _NON_ANALYTICAL_HEADINGS: Final[tuple[str, ...]] = (
     "overview",
 )
 
+_METHODS_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:methods?|methodolog(?:y|ical)|research\s+design|materials\s+and\s+methods)\b",
+    re.IGNORECASE,
+)
+
+# Narrow syntactic-padding list (strictly disjoint from _GENERIC_FILLER_PATTERNS).
+_WORDY_CONSTRUCTION_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:"
+    r"due to the fact that|"
+    r"in order to|"
+    r"with regard to|"
+    r"in terms of|"
+    r"a large number of|"
+    r"at this point in time|"
+    r"for the purpose of|"
+    r"it should be noted that|"
+    r"on the basis of|"
+    r"in light of the fact that|"
+    r"in the event that|"
+    r"has the ability to"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_META_SIGNPOST_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:"
+    r"this section will discuss|"
+    r"this essay aims to|"
+    r"as mentioned above|"
+    r"as previously stated|"
+    r"as noted earlier|"
+    r"the purpose of this section is"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_MAX_AI_PARAGRAPH_WORDS: Final[int] = 260
+_MAX_AI_SENTENCE_WORDS: Final[int] = 48
+_MIN_WORDY_CONSTRUCTIONS_PER_SECTION: Final[int] = 3
+_MIN_PASSIVE_CLUSTER_LEN: Final[int] = 4
+
 _GENERIC_FILLER_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(
         r"\b(?:various|numerous|significant|important|crucial|essential|complex)\b", re.IGNORECASE
@@ -698,6 +739,10 @@ _POLISH_PRIORITY: Final[dict[str, int]] = {
     "stylometry-uniform-cadence": 70,
     "stylometry-unsourced-filler": 65,
     "stylometry-opener-symmetry": 60,
+    "stylometry-meta-signposting": 55,
+    "stylometry-wordy-constructions": 52,
+    "stylometry-long-wall-paragraph": 50,
+    "stylometry-passive-cluster": 48,
 }
 
 
@@ -1515,6 +1560,182 @@ def _is_non_analytical_section(section: SectionIR) -> bool:
     return any(tag in heading for tag in _NON_ANALYTICAL_HEADINGS)
 
 
+def _is_methods_section(section: SectionIR) -> bool:
+    heading = section.heading.strip()
+    return bool(heading and _METHODS_HEADING_RE.search(heading))
+
+
+def _audit_wordy_constructions(
+    section: SectionIR,
+    sentences: Sequence[SentenceUnit],
+    clean_texts: Sequence[str],
+) -> list[GateFinding]:
+    """Flag sections with >= 3 syntactic-padding phrases in AI-generated sentences only."""
+    hits: list[str] = []
+    first_unit: SentenceUnit | None = None
+    for unit, clean in zip(sentences, clean_texts, strict=True):
+        if unit.origin != "assistant" or not clean:
+            continue
+        found = _WORDY_CONSTRUCTION_RE.findall(clean)
+        if found:
+            if first_unit is None:
+                first_unit = unit
+            hits.extend(m.lower() for m in found)
+    if len(hits) < _MIN_WORDY_CONSTRUCTIONS_PER_SECTION or first_unit is None:
+        return []
+    unique_hits = list(dict.fromkeys(hits))
+    shown = ", ".join(f"'{p}'" for p in unique_hits[:4])
+    return [
+        GateFinding(
+            code="stylometry-wordy-constructions",
+            severity="advisory",
+            gate_group="stylometry",
+            section_id=section.section_id,
+            sentence_id=first_unit.sentence_id,
+            message=(
+                f"{len(hits)} wordy syntactic constructions detected in assistant-drafted prose "
+                f"({shown})."
+            ),
+            excerpt=first_unit.text[:180],
+            remediation="Trim padded phrasing into direct verbs and prepositions (for example, 'because' instead of 'due to the fact that').",
+        )
+    ]
+
+
+def _audit_meta_signposting(
+    section: SectionIR,
+    sentences: Sequence[SentenceUnit],
+    clean_texts: Sequence[str],
+) -> list[GateFinding]:
+    """Flag scope/purpose restatements in AI-generated body prose outside non-analytical headings."""
+    if _is_non_analytical_section(section):
+        return []
+    hits: list[str] = []
+    first_unit: SentenceUnit | None = None
+    for unit, clean in zip(sentences, clean_texts, strict=True):
+        if unit.origin != "assistant" or not clean:
+            continue
+        found = _META_SIGNPOST_RE.findall(clean)
+        if found:
+            if first_unit is None:
+                first_unit = unit
+            hits.extend(m.lower() for m in found)
+    if not hits or first_unit is None:
+        return []
+    unique_hits = list(dict.fromkeys(hits))
+    shown = ", ".join(f"'{p}'" for p in unique_hits[:3])
+    return [
+        GateFinding(
+            code="stylometry-meta-signposting",
+            severity="advisory",
+            gate_group="stylometry",
+            section_id=section.section_id,
+            sentence_id=first_unit.sentence_id,
+            message=(
+                f"Meta-signposting phrase(s) detected in body section {section.section_id} ({shown})."
+            ),
+            excerpt=first_unit.text[:180],
+            remediation="State the scope once in the introduction and open body paragraphs directly with your evidence or claim.",
+        )
+    ]
+
+
+def _audit_long_wall_paragraph(
+    section: SectionIR,
+    cleaned_words_by_id: dict[int, tuple[str, list[str]]],
+) -> list[GateFinding]:
+    """Flag AI-generated paragraphs > 260 words or single AI-generated sentences > 48 words."""
+    for para in section.paragraphs:
+        ai_units = [u for u in para if u.origin == "assistant"]
+        if not ai_units:
+            continue
+        para_words = 0
+        longest_unit: SentenceUnit | None = None
+        longest_len = 0
+        for unit in ai_units:
+            cached = cleaned_words_by_id.get(id(unit))
+            wc = (
+                len(cached[1])
+                if cached is not None
+                else len(_tokenize_words(_clean_prose_for_metrics(unit.text)))
+            )
+            para_words += wc
+            if wc > longest_len:
+                longest_len = wc
+                longest_unit = unit
+        if longest_len > _MAX_AI_SENTENCE_WORDS and longest_unit is not None:
+            return [
+                GateFinding(
+                    code="stylometry-long-wall-paragraph",
+                    severity="advisory",
+                    gate_group="stylometry",
+                    section_id=section.section_id,
+                    sentence_id=longest_unit.sentence_id,
+                    message=(
+                        f"Assistant-drafted sentence reaches {longest_len} words "
+                        f"(recommended ceiling {_MAX_AI_SENTENCE_WORDS} words)."
+                    ),
+                    excerpt=longest_unit.text[:180],
+                    remediation="Split the long sentence into two direct sentences so each clause carries one clear idea.",
+                )
+            ]
+        if para_words > _MAX_AI_PARAGRAPH_WORDS:
+            first_ai = ai_units[0]
+            return [
+                GateFinding(
+                    code="stylometry-long-wall-paragraph",
+                    severity="advisory",
+                    gate_group="stylometry",
+                    section_id=section.section_id,
+                    sentence_id=first_ai.sentence_id,
+                    message=(
+                        f"Assistant-drafted paragraph reaches {para_words} words "
+                        f"(recommended ceiling {_MAX_AI_PARAGRAPH_WORDS} words)."
+                    ),
+                    excerpt=first_ai.text[:180],
+                    remediation="Split the dense paragraph into two focused paragraphs at a clear analytical transition.",
+                )
+            ]
+    return []
+
+
+def _audit_passive_cluster(
+    section: SectionIR,
+    cleaned_words_by_id: dict[int, tuple[str, list[str]]],
+) -> list[GateFinding]:
+    """Flag >= 4 contiguous AI-generated passive sentences in one paragraph (skipped in Methods)."""
+    if _is_methods_section(section):
+        return []
+    for para in section.paragraphs:
+        run: list[SentenceUnit] = []
+        for unit in para:
+            if unit.origin != "assistant":
+                run = []
+                continue
+            cached = cleaned_words_by_id.get(id(unit))
+            clean = cached[0] if cached is not None else _clean_prose_for_metrics(unit.text)
+            if clean and _PASSIVE_RE.search(clean) is not None:
+                run.append(unit)
+                if len(run) >= _MIN_PASSIVE_CLUSTER_LEN:
+                    return [
+                        GateFinding(
+                            code="stylometry-passive-cluster",
+                            severity="advisory",
+                            gate_group="stylometry",
+                            section_id=section.section_id,
+                            sentence_id=run[0].sentence_id,
+                            message=(
+                                f"{len(run)} consecutive assistant-drafted sentences rely on passive voice."
+                            ),
+                            excerpt=run[0].text[:180],
+                            remediation="Recast some passive clauses with concrete actors and active verbs for clearer argument flow.",
+                        )
+                    ]
+            else:
+                run = []
+    return []
+
+
 def _audit_unsourced_filler(
     section: SectionIR,
     sentences: Sequence[SentenceUnit],
@@ -1620,6 +1841,10 @@ def audit_stylometry(
         )
         findings.extend(_audit_opener_symmetry(section, cleaned_words_by_id))
         findings.extend(_audit_unsourced_filler(section, sentences, clean_texts, words_per_sent))
+        findings.extend(_audit_wordy_constructions(section, sentences, clean_texts))
+        findings.extend(_audit_meta_signposting(section, sentences, clean_texts))
+        findings.extend(_audit_long_wall_paragraph(section, cleaned_words_by_id))
+        findings.extend(_audit_passive_cluster(section, cleaned_words_by_id))
 
     return findings
 

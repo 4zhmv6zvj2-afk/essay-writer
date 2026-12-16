@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -210,10 +211,49 @@ def _parse_seed_notes_from_args(
     return ()
 
 
+def _coerce_visual_row_cell(cell: Any, *, row_idx: int, col_idx: int) -> Any:
+    if isinstance(cell, bool):
+        raise TypeError(f"rows[{row_idx}][{col_idx}] must be str or number, got bool")
+    if isinstance(cell, int):
+        return str(cell)
+    if isinstance(cell, float):
+        if not math.isfinite(cell):
+            raise ValueError(f"rows[{row_idx}][{col_idx}] must be finite")
+        return str(cell)
+    return cell
+
+
 def _parse_visuals(raw: Any) -> tuple[VisualBlock, ...]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return ()
-    return tuple(VisualBlock.from_dict(item) for item in raw if isinstance(item, Mapping))
+    parsed: list[VisualBlock] = []
+    for idx, item in enumerate(raw, start=1):
+        if not isinstance(item, Mapping):
+            continue
+        normalized: dict[str, Any] = dict(item)
+        raw_vid = normalized.get("visual_id")
+        if raw_vid is None or (isinstance(raw_vid, str) and not raw_vid.strip()):
+            normalized["visual_id"] = f"vis-{idx}"
+        if normalized.get("label_citations") is None and isinstance(normalized.get("label"), str):
+            normalized["label_citations"] = [
+                anchor.to_dict() for anchor in extract_citation_anchors(normalized["label"])
+            ]
+        raw_rows = normalized.get("rows")
+        if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes)):
+            coerced_rows: list[Any] = []
+            for r_idx, row in enumerate(raw_rows):
+                if isinstance(row, Sequence) and not isinstance(row, (str, bytes)):
+                    coerced_rows.append(
+                        [
+                            _coerce_visual_row_cell(cell, row_idx=r_idx, col_idx=c_idx)
+                            for c_idx, cell in enumerate(row)
+                        ]
+                    )
+                else:
+                    coerced_rows.append(row)
+            normalized["rows"] = coerced_rows
+        parsed.append(VisualBlock.from_dict(normalized))
+    return tuple(parsed)
 
 
 def execute_confirmed_payload(

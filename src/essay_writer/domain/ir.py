@@ -36,6 +36,7 @@ SentenceOrigin = Literal[
     "assistant",
 ]
 VisualKind = Literal["table", "figure"]
+ChartType = Literal["", "bar", "column", "line"]
 RevisionActor = Literal["student", "assistant", "system"]
 GateSeverity = Literal["blocker", "advisory"]
 GateGroup = Literal["citation", "contract", "preservation", "stylometry", "claim_graph"]
@@ -87,6 +88,7 @@ _VALID_SENTENCE_ORIGINS: Final[frozenset[str]] = frozenset(
     {"student_complete", "student_repaired", "student_expanded", "quote", "assistant"}
 )
 _VALID_VISUAL_KINDS: Final[frozenset[str]] = frozenset({"table", "figure"})
+_VALID_CHART_TYPES: Final[frozenset[str]] = frozenset({"", "bar", "column", "line"})
 _VALID_ACTORS: Final[frozenset[str]] = frozenset({"student", "assistant", "system"})
 _VALID_SEVERITIES: Final[frozenset[str]] = frozenset({"blocker", "advisory"})
 _VALID_GATE_GROUPS: Final[frozenset[str]] = frozenset(
@@ -98,6 +100,56 @@ _VALID_TICKET_STATUSES: Final[frozenset[str]] = frozenset(
 
 SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d*\Z")
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
+_CHART_NUMBER_BODY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\Z|\A\.\d+\Z"
+)
+_CHART_CURRENCY_CHARS: Final[frozenset[str]] = frozenset({"$", "£", "€"})
+
+
+def parse_chart_numeric_cell(value: str) -> float | None:
+    """Parse a chart numeric cell (plain decimals, commas, currency, or trailing %) to a finite float."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw or len(raw) > 64:
+        return None
+    normalized = raw.replace("\u2212", "-")
+    sign = ""
+    if normalized[0] in "+-":
+        sign = normalized[0]
+        normalized = normalized[1:].strip()
+        if not normalized:
+            return None
+    has_currency = False
+    if normalized[0] in _CHART_CURRENCY_CHARS:
+        has_currency = True
+        normalized = normalized[1:].strip()
+        if not normalized:
+            return None
+        if not sign and normalized[0] in "+-":
+            sign = normalized[0]
+            normalized = normalized[1:].strip()
+            if not normalized:
+                return None
+    has_percent = False
+    if normalized.endswith("%"):
+        if has_currency:
+            return None
+        has_percent = True
+        normalized = normalized[:-1].strip()
+        if not normalized:
+            return None
+    if not _CHART_NUMBER_BODY_RE.fullmatch(normalized):
+        return None
+    digits = normalized.replace(",", "")
+    try:
+        parsed = float(f"{sign}{digits}")
+    except ValueError:
+        return None
+    if not math.isfinite(parsed):
+        return None
+    _ = has_percent
+    return parsed
 
 
 def canonical_json(data: Any) -> str:
@@ -1183,6 +1235,11 @@ class VisualBlock(_IRModel):
     label_citations: tuple[CitationAnchor, ...] = ()
     headers: tuple[str, ...] = ()
     rows: tuple[tuple[str, ...], ...] = ()
+    chart_type: ChartType = ""
+    x_label: str = ""
+    y_label: str = ""
+    caption: str = ""
+    source_note: str = ""
 
     def __post_init__(self) -> None:
         _require_str(self.visual_id, "visual_id")
@@ -1201,12 +1258,23 @@ class VisualBlock(_IRModel):
             elif len(cells) != expected_cols:
                 raise ValueError(f"rows[{idx}] has {len(cells)} cells, expected {expected_cols}")
             clean_rows.append(cells)
+        chart_type = _require_str(self.chart_type, "chart_type", allow_empty=True)
+        if chart_type not in _VALID_CHART_TYPES:
+            raise ValueError(
+                f"chart_type must be one of {sorted(_VALID_CHART_TYPES)}, got {chart_type!r}"
+            )
+        if chart_type and self.kind != "figure":
+            raise ValueError(f"chart_type {chart_type!r} is only valid when kind == 'figure'")
+        _require_str(self.x_label, "x_label", allow_empty=True)
+        _require_str(self.y_label, "y_label", allow_empty=True)
+        _require_str(self.caption, "caption", allow_empty=True)
+        _require_str(self.source_note, "source_note", allow_empty=True)
         object.__setattr__(self, "label_citations", cites)
         object.__setattr__(self, "headers", headers)
         object.__setattr__(self, "rows", tuple(clean_rows))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "visual_id": self.visual_id,
             "kind": self.kind,
             "label": self.label,
@@ -1214,6 +1282,17 @@ class VisualBlock(_IRModel):
             "headers": list(self.headers),
             "rows": [list(row) for row in self.rows],
         }
+        if self.chart_type:
+            payload["chart_type"] = self.chart_type
+        if self.x_label:
+            payload["x_label"] = self.x_label
+        if self.y_label:
+            payload["y_label"] = self.y_label
+        if self.caption:
+            payload["caption"] = self.caption
+        if self.source_note:
+            payload["source_note"] = self.source_note
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> VisualBlock:
@@ -1224,6 +1303,11 @@ class VisualBlock(_IRModel):
         raw_rows = m.get("rows", ())
         if not isinstance(raw_rows, Sequence) or isinstance(raw_rows, (str, bytes)):
             raise TypeError("rows must be a sequence")
+
+        def _opt_str(key: str) -> Any:
+            val = m.get(key)
+            return "" if val is None else val
+
         return cls(
             visual_id=_require_key(m, "visual_id", "VisualBlock"),
             kind=_require_key(m, "kind", "VisualBlock"),
@@ -1231,6 +1315,11 @@ class VisualBlock(_IRModel):
             label_citations=tuple(CitationAnchor.from_dict(c) for c in raw_cites),
             headers=tuple(m.get("headers", ())),
             rows=tuple(tuple(row) for row in raw_rows),
+            chart_type=_opt_str("chart_type"),
+            x_label=_opt_str("x_label"),
+            y_label=_opt_str("y_label"),
+            caption=_opt_str("caption"),
+            source_note=_opt_str("source_note"),
         )
 
 

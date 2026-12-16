@@ -124,12 +124,14 @@ def _pack_to_render_draft(
     for sec in pack["sections"]:
         body = str(sec.get("body") or "")
         paras = [block.strip() for block in body.split("\n\n") if block.strip()]
-        sections_out.append(
-            {
-                "heading": str(sec.get("heading") or ""),
-                "paragraphs": paras,
-            }
-        )
+        sec_entry: dict[str, Any] = {
+            "heading": str(sec.get("heading") or ""),
+            "paragraphs": paras,
+        }
+        sec_id = str(sec.get("section_id") or "").strip()
+        if sec_id:
+            sec_entry["section_id"] = sec_id
+        sections_out.append(sec_entry)
 
     draft: dict[str, Any] = {
         "title": str(pack.get("title") or manuscript.sequence_id),

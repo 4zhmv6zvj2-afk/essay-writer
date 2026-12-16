@@ -1092,6 +1092,10 @@ def _render_visual_markdown(visual: VisualBlock) -> str:
         lines.append("| " + " | ".join("---" for _ in visual.headers) + " |")
     for row in visual.rows:
         lines.append("| " + " | ".join(row) + " |")
+    if visual.caption.strip():
+        lines.append(f"*{visual.caption.strip()}*")
+    if visual.source_note.strip():
+        lines.append(visual.source_note.strip())
     return "\n".join(lines)
 
 
@@ -1157,6 +1161,12 @@ def _coerce_visual_block(
         if isinstance(raw_rows, Sequence) and not isinstance(raw_rows, (str, bytes))
         else ()
     )
+    raw_chart_type = item.get("chart_type")
+    chart_type: Any = raw_chart_type.strip() if isinstance(raw_chart_type, str) else ""
+    x_label = str(item.get("x_label") or "")
+    y_label = str(item.get("y_label") or "")
+    caption = str(item.get("caption") or "")
+    source_note = str(item.get("source_note") or "")
     return VisualBlock(
         visual_id=visual_id,
         kind=kind,
@@ -1164,6 +1174,11 @@ def _coerce_visual_block(
         label_citations=label_citations,
         headers=headers,
         rows=rows,
+        chart_type=chart_type,
+        x_label=x_label,
+        y_label=y_label,
+        caption=caption,
+        source_note=source_note,
     )
 
 
@@ -1321,6 +1336,16 @@ def manuscript_to_pack(
                 entry["headers"] = list(visual.headers)
             if visual.rows:
                 entry["rows"] = [list(r) for r in visual.rows]
+            if visual.chart_type:
+                entry["chart_type"] = visual.chart_type
+            if visual.x_label:
+                entry["x_label"] = visual.x_label
+            if visual.y_label:
+                entry["y_label"] = visual.y_label
+            if visual.caption:
+                entry["caption"] = visual.caption
+            if visual.source_note:
+                entry["source_note"] = visual.source_note
             if visual.kind == "table":
                 tables_out.append(entry)
             else:
