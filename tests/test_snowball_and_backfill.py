@@ -564,7 +564,8 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
 
     def _fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
         seen_hosts.append((url, kwargs.get("allowed_hosts")))
-        if "api.crossref.org" in url:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
             if "crossref-classic" in url:
                 return _fake_response(
                     {
@@ -578,7 +579,7 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
                 )
             # No Crossref abstract for S2 classics
             return _fake_response({"message": {"DOI": "10.1000/no-abs"}})
-        if "api.semanticscholar.org" in url:
+        if host == "api.semanticscholar.org":
             if "s2-abstract" in url:
                 return _fake_response({"abstract": "Semantic Scholar full abstract for classic."})
             if "s2-tldr" in url:
@@ -594,7 +595,7 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
     assert filled == 3
     assert len(seen_hosts) == 5
     for url, hosts in seen_hosts:
-        if "api.crossref.org" in url:
+        if urllib.parse.urlsplit(url).hostname == "api.crossref.org":
             assert hosts == frozenset({"api.crossref.org"})
         else:
             assert hosts == frozenset({"api.semanticscholar.org"})
@@ -623,12 +624,13 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
 
     def _fetch_429(url: str, allowed_hosts: frozenset[str]) -> Any:
         calls_429.append(url)
-        if "api.crossref.org" in url:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
             assert allowed_hosts == frozenset({"api.crossref.org"})
             if "p2" in url:
                 return {"message": {"abstract": "<jats:p>Recovered from Crossref.</jats:p>"}}
             return {"message": {}}
-        if "api.semanticscholar.org" in url:
+        if host == "api.semanticscholar.org":
             assert allowed_hosts == frozenset({"api.semanticscholar.org"})
             raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
         raise AssertionError(url)
@@ -637,7 +639,9 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
     assert filled_429 == 1
     assert s2_hits[1]["abstract"] == "Recovered from Crossref."
     # S2 was called ONCE (for p1 -> 429) and NEVER called again for p3!
-    s2_calls = [u for u in calls_429 if "api.semanticscholar.org" in u]
+    s2_calls = [
+        u for u in calls_429 if urllib.parse.urlsplit(u).hostname == "api.semanticscholar.org"
+    ]
     assert len(s2_calls) == 1
     assert len(calls_429) == 4  # CR(p1), S2(p1->429), CR(p2->hit), CR(p3->miss; S2 skipped)
 
@@ -961,7 +965,7 @@ def test_backfill_handles_errors_duplicate_dois_and_long_abstract_cap(
     def _fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
         calls.append(url)
         if "timeout-hit" in url:
-            if "api.crossref.org" in url:
+            if urllib.parse.urlsplit(url).hostname == "api.crossref.org":
                 raise TimeoutError("timed out")
             # S2 returns GaveUp(RATE_COPY) -> stops S2 for rest of batch!
             raise safe_url.GaveUp(safe_url.RATE_COPY)
@@ -981,7 +985,9 @@ def test_backfill_handles_errors_duplicate_dois_and_long_abstract_cap(
     assert "abstract" not in hits[3]
     # Calls: CR(timeout), S2(timeout -> RATE_COPY stops S2), CR(shared-classic), CR(bad-json; S2 skipped)
     assert len(calls) == 4
-    assert sum(1 for u in calls if "api.semanticscholar.org" in u) == 1
+    assert (
+        sum(1 for u in calls if urllib.parse.urlsplit(u).hostname == "api.semanticscholar.org") == 1
+    )
 
 
 def test_mcp_search_wires_backfill_abstracts_default_true_and_override_false(
