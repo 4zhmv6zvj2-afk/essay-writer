@@ -282,6 +282,11 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                             "key_findings": {"type": "array", "items": {"type": "string"}},
                             "doi": {"type": ["string", "null"]},
                             "journal": {"type": ["string", "null"]},
+                            "source_type": {"type": ["string", "null"]},
+                            "legal_citation": {"type": "string"},
+                            "jurisdiction": {"type": "string"},
+                            "court": {"type": "string"},
+                            "handle": {"type": "string"},
                         },
                         "additionalProperties": True,
                     },
@@ -527,7 +532,10 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "sources": {
                     "type": "array",
                     "description": (
-                        "List of structured source objects or DOI/URL/title strings for generate "
+                        "List of structured source objects (all 17 types: journal_article, book, "
+                        "book_chapter, report, thesis, webpage, news_article, preprint, software, "
+                        "social_media, audiovisual, legislation, case_law, conference_paper, "
+                        "dataset, standard, other) or DOI/URL/title strings for generate "
                         "(or optional source metadata for check)."
                     ),
                     "items": {

@@ -35,13 +35,13 @@ _NON_PAGE_LOCATOR = re.compile(
 _LABELED_PREFIXES: tuple[tuple[re.Pattern[str], LocatorKind], ...] = (
     (re.compile(r"^(?:paras?\.|paragraphs?|¶+)\s+(.+)$", re.IGNORECASE), "paragraph"),
     (re.compile(r"^(?:chs?\.|chapters?)\s+(.+)$", re.IGNORECASE), "chapter"),
-    (re.compile(r"^(?:secs?\.|sections?|§+)\s+(.+)$", re.IGNORECASE), "section"),
+    (re.compile(r"^(?:secs?\.|sections?)\s+(.+)$", re.IGNORECASE), "section"),
     (re.compile(r"^(?:figs?\.|figures?)\s+(.+)$", re.IGNORECASE), "figure"),
     (re.compile(r"^(?:tabs?\.|tables?)\s+(.+)$", re.IGNORECASE), "table"),
     (re.compile(r"^(?:ll?\.|lines?)\s+(.+)$", re.IGNORECASE), "line"),
     (
         re.compile(
-            r"^(?:ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+(.+)$",
+            r"^(?:§+|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+(.+)$",
             re.IGNORECASE,
         ),
         "statute_section",
@@ -60,7 +60,7 @@ _DEFAULT_LABELS: dict[LocatorKind, tuple[str, str]] = {
     "statute_section": ("s.", "ss."),
 }
 _STATUTE_ALT_PREFIX = re.compile(
-    r"^(?:arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+", re.IGNORECASE
+    r"^(?:§+|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s+", re.IGNORECASE
 )
 
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}

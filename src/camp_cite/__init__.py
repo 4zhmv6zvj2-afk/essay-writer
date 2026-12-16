@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 from camp_cite.casing import format_title, to_sentence_case, to_title_case
+from camp_cite.coerce import (
+    mapping_to_source_card,
+    normalize_handle,
+    normalize_jurisdiction,
+    normalize_source_type,
+    source_card_to_mapping,
+)
 from camp_cite.docx_io import (
     DocxConvertedReference,
     DocxDocumentSnapshot,
@@ -106,15 +113,20 @@ __all__ = [
     "generate",
     "get_style",
     "list_styles",
+    "mapping_to_source_card",
     "normalize_arxiv_id",
+    "normalize_handle",
     "normalize_isbn",
     "normalize_issn",
+    "normalize_jurisdiction",
     "normalize_pmid",
+    "normalize_source_type",
     "page_value_kind",
     "parse_locator",
     "read_docx",
     "register_style",
     "resolve_style_alias",
+    "source_card_to_mapping",
     "to_sentence_case",
     "to_title_case",
     "validate_locator",

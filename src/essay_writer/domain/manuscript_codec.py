@@ -86,7 +86,8 @@ STRICT_ROMAN_PAT: Final[str] = (
 )
 _NON_PAGE_LOCATOR_LABEL_PAT: Final[str] = (
     r"(?:chapters?|chs?\.?|sections?|secs?\.?|paragraphs?|paras?\.?|"
-    r"tables?|tabs?\.?|figures?|figs?\.?|parts?|pts?\.?|slides?|lines?|ll?\.?|§{1,2}|¶{1,2})"
+    r"tables?|tabs?\.?|figures?|figs?\.?|parts?|pts?\.?|slides?|lines?|ll?\.?|"
+    r"ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|§{1,2}|¶{1,2})"
 )
 _NON_PAGE_LOCATOR_VAL_PAT: Final[str] = (
     rf"(?:\d{{1,6}}(?:\.\d{{1,4}}){{0,3}}[a-z]?|[A-Za-z]\d{{1,4}}|{STRICT_ROMAN_PAT}|(?-i:[A-Z]))"

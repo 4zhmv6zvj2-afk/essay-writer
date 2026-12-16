@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from camp_cite.coerce import normalize_handle, normalize_source_type
 from camp_cite.model import Contributor, SourceCard, SourceType
 from camp_cite.names import fold_sort_text
 
@@ -240,6 +241,23 @@ def format_natural_contributors_list(
     return f"{head}{ellipsis}{formatted[-1]}"
 
 
+def audiovisual_primary_contributors(card: SourceCard) -> tuple[Contributor, ...]:
+    """Return primary audiovisual creators (preferring ``authors``, then non-EP ``other_contributors``)."""
+    if card.authors:
+        return card.authors
+    if not card.other_contributors:
+        return ()
+    if clean_str(card.container_title):
+        non_ep = tuple(
+            c
+            for c in card.other_contributors
+            if clean_str(c.role).casefold().replace(" ", "_") != "executive_producer"
+        )
+        if non_ep:
+            return non_ep
+    return card.other_contributors
+
+
 def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
     """Return ``(contributors, role_label)`` for the primary author slot of ``card``.
 
@@ -247,18 +265,23 @@ def primary_creators(card: SourceCard) -> tuple[tuple[Contributor, ...], str]:
     editors stand in for missing authors on an edited standalone work (never for
     ``book_chapter``, where editors belong to the container book).
     """
+    stype = normalize_source_type(card.source_type)
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        return ((), "")
+    if stype == SourceType.AUDIOVISUAL:
+        av_creators = audiovisual_primary_contributors(card)
+        if av_creators:
+            return (av_creators, "")
     if card.authors:
         return (card.authors, "")
-    raw_type = str(card.source_type).casefold()
-    if card.editors and raw_type not in {
-        SourceType.BOOK_CHAPTER.value,
-        "chapter",
-        "book-chapter",
-        "incollection",
-    }:
+    if stype == SourceType.SOCIAL_MEDIA:
+        handle = normalize_handle(card.handle)
+        if handle:
+            return ((Contributor(literal=handle, is_mononym=True),), "")
+    if card.editors and stype not in {SourceType.BOOK_CHAPTER, SourceType.CONFERENCE_PAPER}:
         label = "Ed." if len(card.editors) == 1 else "Eds."
         return (card.editors, label)
-    if raw_type in {SourceType.WEBPAGE.value, "website"} and clean_str(card.publisher):
+    if stype == SourceType.WEBPAGE and clean_str(card.publisher):
         return ((Contributor(literal=clean_str(card.publisher), is_organisation=True),), "")
     return ((), "")
 
@@ -274,7 +297,10 @@ def single_author_sort_key(contributor: Contributor) -> tuple[str, str]:
         folded = strip_leading_article(apa_sort_text(group_display_name(contributor)))
         return (folded, "")
     if contributor.is_mononym or contributor.static_ordering:
-        return (apa_sort_text(surname_block(contributor)), "")
+        folded = apa_sort_text(surname_block(contributor))
+        if folded.startswith("@"):
+            folded = folded[1:]
+        return (folded, "")
     return (
         apa_sort_text(surname_block(contributor)),
         fold_sort_text(format_initials(contributor.given)),
@@ -293,6 +319,10 @@ def author_list_sort_key(
     creators, _role = primary_creators(card)
     if creators:
         return tuple(single_author_sort_key(c) for c in creators)
+    stype = normalize_source_type(card.source_type)
+    if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+        legal_lead = clean_str(card.title) or clean_str(card.legal_citation)
+        return ((strip_leading_article(apa_sort_text(legal_lead)), ""),)
     if fallback_title_sort:
         return ((apa_sort_text(fallback_title_sort), ""),)
     return ((strip_leading_article(apa_sort_text(card.title)), ""),)
@@ -306,6 +336,10 @@ def author_identity_key(card: SourceCard) -> str:
     """
     creators, _role = primary_creators(card)
     if not creators:
+        stype = normalize_source_type(card.source_type)
+        if stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+            legal_lead = clean_str(card.title) or clean_str(card.legal_citation)
+            return f"__legal__:{strip_leading_article(apa_sort_text(legal_lead))}"
         return f"__title__:{strip_leading_article(apa_sort_text(card.title))}"
     parts = [f"{k[0]}|{k[1]}" for k in (single_author_sort_key(c) for c in creators)]
     suffix = "|et_al" if card.has_et_al else ""

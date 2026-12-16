@@ -142,6 +142,59 @@ def _strip_redundant_narrative_author(
     return visible
 
 
+def _preserve_runs_after_strip(
+    original_runs: tuple[TextRun, ...],
+    raw_visible: str,
+    stripped_visible: str,
+) -> tuple[TextRun, ...]:
+    """Slice ``original_runs`` so italic/bold spans survive redundant-author stripping."""
+    if not original_runs or not any(r.italic or r.bold for r in original_runs):
+        return (TextRun(stripped_visible),)
+    if stripped_visible == raw_visible:
+        return original_runs
+    # Build per-character style lookup from original_runs
+    char_styles: list[tuple[bool, bool, bool, bool]] = []
+    for run in original_runs:
+        style_key = (run.italic, run.bold, run.superscript, run.small_caps)
+        char_styles.extend([style_key] * len(run.text))
+    if len(char_styles) != len(raw_visible):
+        return (TextRun(stripped_visible),)
+
+    out: list[TextRun] = []
+    search_from = 0
+    if stripped_visible.startswith("(") and stripped_visible.endswith(")"):
+        out.append(TextRun("("))
+        inner_parts = stripped_visible[1:-1].split("; ")
+        for idx, part in enumerate(inner_parts):
+            if idx > 0:
+                out.append(TextRun("; "))
+            pos = raw_visible.find(part, search_from)
+            if pos >= 0:
+                for offset, ch in enumerate(part):
+                    it, bo, sup, sc = char_styles[pos + offset]
+                    if out and (
+                        out[-1].italic == it
+                        and out[-1].bold == bo
+                        and out[-1].superscript == sup
+                        and out[-1].small_caps == sc
+                    ):
+                        out[-1] = TextRun(
+                            out[-1].text + ch,
+                            italic=it,
+                            bold=bo,
+                            superscript=sup,
+                            small_caps=sc,
+                        )
+                    else:
+                        out.append(TextRun(ch, italic=it, bold=bo, superscript=sup, small_caps=sc))
+                search_from = pos + len(part)
+            else:
+                out.append(TextRun(part))
+        out.append(TextRun(")"))
+        return tuple(out)
+    return (TextRun(stripped_visible),)
+
+
 def _clean_text(value: object) -> str:
     return (
         str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
@@ -361,7 +414,7 @@ class _PreparedRender:
             span, raw_visible, preceding_text, full_org_name=full_org_name
         )
         if visible != raw_visible:
-            inline_runs: tuple[TextRun, ...] = (TextRun(visible),)
+            inline_runs = _preserve_runs_after_strip(rendered.inline_runs, raw_visible, visible)
         else:
             inline_runs = rendered.inline_runs or (TextRun(visible),)
         return _RenderedCitation(visible=visible, inline_runs=inline_runs, field_items=tuple(items))

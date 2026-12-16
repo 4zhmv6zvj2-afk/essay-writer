@@ -79,6 +79,7 @@ _LOCATOR_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"|(?:paras?\.?|paragraphs?)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|(?:chs?\.?|chapters?)\s*+\d{1,4}(?:\s*+[-\u2013\u2014]\s*+\d{1,4})?"
     r"|(?:secs?\.?|sections?)\s*+[\d.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[\d.]{1,12})?"
+    r"|(?:§{1,2}|ss?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?)\s*+[A-Za-z0-9.]{1,20}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z0-9.]{1,20})?"
     r"|(?:Table|Tables|Figure|Figures|Fig\.?|Figs\.?)\s++[A-Za-z0-9.]{1,12}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z0-9.]{1,12})?"
     r"|(?:lines?|ll?\.)\s*+\d{1,5}(?:\s*+[-\u2013\u2014]\s*+\d{1,5})?"
     r"|\d{1,2}:\d{2}(?::\d{2})?(?:\s*+[-\u2013\u2014]\s*+\d{1,2}:\d{2}(?::\d{2})?)?)$",
@@ -1020,9 +1021,14 @@ def is_plausible_author_phrase(author_text: str) -> bool:
     cleaned = author_text.strip(" ,.;:")
     if not cleaned or len(cleaned) > 110:
         return False
-    # Allow APA anonymous quoted title like '"Climate Policy,"'
-    if (cleaned.startswith('"') and cleaned.endswith(('"', '",'))) or (
-        cleaned.startswith("\u201c") and cleaned.endswith(("\u201d", "\u201d,"))
+    # Allow social-media handles (@handle, u/handle, r/subreddit) regardless of casing
+    if re.fullmatch(r"(?:@[A-Za-z0-9_.-]{1,60}|[ur]/[A-Za-z0-9_-]{1,60})", cleaned):
+        return True
+    # Allow APA anonymous quoted title or CTR single-quoted case name
+    if (
+        (cleaned.startswith('"') and cleaned.endswith(('"', '",')))
+        or (cleaned.startswith("\u201c") and cleaned.endswith(("\u201d", "\u201d,")))
+        or (cleaned.startswith(("'", "\u2018")) and cleaned.endswith(("'", "\u2019")))
     ):
         return True
     low_padded = f" {cleaned.casefold()} "

@@ -33,7 +33,7 @@ ParseConfidence = Literal["high", "medium", "low"] | float
 
 
 class SourceType(StrEnum):
-    """Canonical bibliographic source types (8 core v0.13 templates + extensible enum)."""
+    """Canonical bibliographic source types (all 17 official-handbook templates)."""
 
     JOURNAL_ARTICLE = "journal_article"
     BOOK = "book"
@@ -44,10 +44,10 @@ class SourceType(StrEnum):
     NEWS_ARTICLE = "news_article"
     PREPRINT = "preprint"
     OTHER = "other"
-    # Reserved for explicit refusal until CSL-audited templates ship:
     CONFERENCE_PAPER = "conference_paper"
     DATASET = "dataset"
     SOFTWARE = "software"
+    SOCIAL_MEDIA = "social_media"
     LEGISLATION = "legislation"
     CASE_LAW = "case_law"
     STANDARD = "standard"
@@ -226,6 +226,14 @@ class SourceCard:
     conference_name: str = ""
     conference_location: str = ""
     conference_date: PartialDate | None = None
+    # Extended handbook metadata (social media, audiovisual, legal, standards)
+    handle: str = ""
+    descriptors: tuple[str, ...] = ()
+    translated_title: str = ""
+    part_label: str = ""
+    jurisdiction: str = ""
+    legal_citation: str = ""
+    court: str = ""
     # Identifiers & retraction
     doi: str = ""
     url: str = ""
@@ -243,6 +251,8 @@ class SourceCard:
     extra: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
+        if not isinstance(self.descriptors, tuple):
+            object.__setattr__(self, "descriptors", tuple(self.descriptors))
         object.__setattr__(self, "field_provenance", _freeze_mapping(self.field_provenance))
         object.__setattr__(self, "extra", _freeze_mapping(self.extra))
 

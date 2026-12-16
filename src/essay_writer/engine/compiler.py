@@ -222,6 +222,34 @@ def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str
             entry["original_date"] = rec.original_date
         if rec.original_title:
             entry["original_title"] = rec.original_title
+        if rec.short_title:
+            entry["short_title"] = rec.short_title
+        if rec.handle:
+            entry["handle"] = rec.handle
+        if rec.descriptors:
+            entry["descriptors"] = list(rec.descriptors)
+        if rec.translated_title:
+            entry["translated_title"] = rec.translated_title
+        if rec.part_label:
+            entry["part_label"] = rec.part_label
+        if rec.jurisdiction:
+            entry["jurisdiction"] = rec.jurisdiction
+        if rec.legal_citation:
+            entry["legal_citation"] = rec.legal_citation
+        if rec.court:
+            entry["court"] = rec.court
+        if rec.archive_id:
+            entry["archive_id"] = rec.archive_id
+        if rec.conference_name:
+            entry["conference_name"] = rec.conference_name
+        if rec.conference_location:
+            entry["conference_location"] = rec.conference_location
+        if rec.conference_date:
+            entry["conference_date"] = rec.conference_date
+        if rec.other_contributors:
+            entry["other_contributors"] = [
+                {"name": name, "role": role} for name, role in rec.other_contributors
+            ]
         if rec.locator:
             entry["locator"] = rec.locator
         if rec.printed_pages:

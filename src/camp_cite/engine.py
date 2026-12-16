@@ -9,6 +9,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from camp_cite.coerce import (
+    mapping_to_source_card,
+    normalize_source_type,
+)
 from camp_cite.docx_io import (
     DocxConvertedReference,
     DocxDocumentSnapshot,
@@ -36,7 +40,6 @@ from camp_cite.model import (
     Locator,
     MetadataResolver,
     ParseCandidate,
-    PartialDate,
     ReferenceEntry,
     SourceCard,
     SourceType,
@@ -70,8 +73,12 @@ from camp_cite.styles.apa7._authors import (
     strip_leading_article as _apa_strip_leading_article,
 )
 from camp_cite.styles.base import BaseStylePlugin
-from camp_cite.styles.harvard_ctr._authors import given_initials as _harvard_given_initials
-from camp_cite.styles.harvard_ctr.source_adapter import mapping_to_source_card
+from camp_cite.styles.harvard_ctr._authors import (
+    given_initials as _harvard_given_initials,
+)
+from camp_cite.styles.harvard_ctr._authors import (
+    is_ctr_film_or_tv_title_led as _is_ctr_film_or_tv_title_led,
+)
 
 # ---------------------------------------------------------------------------
 # Strictly linear-time regexes (bounded windows & possessive quantifiers)
@@ -291,41 +298,38 @@ _PROSE_CLAUSE_MARKERS: Final[tuple[str, ...]] = (
     ">",
 )
 
-_SOURCE_TYPE_MAP: Final[dict[str, SourceType]] = {
-    "journal_article": SourceType.JOURNAL_ARTICLE,
-    "journal-article": SourceType.JOURNAL_ARTICLE,
-    "article-journal": SourceType.JOURNAL_ARTICLE,
-    "journal": SourceType.JOURNAL_ARTICLE,
-    "article": SourceType.JOURNAL_ARTICLE,
-    "book": SourceType.BOOK,
-    "monograph": SourceType.BOOK,
-    "book_chapter": SourceType.BOOK_CHAPTER,
-    "book-chapter": SourceType.BOOK_CHAPTER,
-    "chapter": SourceType.BOOK_CHAPTER,
-    "incollection": SourceType.BOOK_CHAPTER,
-    "report": SourceType.REPORT,
-    "working-paper": SourceType.REPORT,
-    "thesis": SourceType.THESIS,
-    "dissertation": SourceType.THESIS,
-    "webpage": SourceType.WEBPAGE,
-    "website": SourceType.WEBPAGE,
-    "blog": SourceType.WEBPAGE,
-    "news_article": SourceType.NEWS_ARTICLE,
-    "article-newspaper": SourceType.NEWS_ARTICLE,
-    "newspaper": SourceType.NEWS_ARTICLE,
-    "magazine": SourceType.NEWS_ARTICLE,
-    "preprint": SourceType.PREPRINT,
-    "manuscript": SourceType.PREPRINT,
-    "other": SourceType.OTHER,
-    "conference_paper": SourceType.CONFERENCE_PAPER,
-    "paper-conference": SourceType.CONFERENCE_PAPER,
-    "dataset": SourceType.DATASET,
-    "software": SourceType.SOFTWARE,
-    "legislation": SourceType.LEGISLATION,
-    "case_law": SourceType.CASE_LAW,
-    "standard": SourceType.STANDARD,
-    "audiovisual": SourceType.AUDIOVISUAL,
-}
+_NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
+    {
+        SourceType.LEGISLATION,
+        SourceType.CASE_LAW,
+        SourceType.SOCIAL_MEDIA,
+        SourceType.SOFTWARE,
+        SourceType.AUDIOVISUAL,
+        SourceType.STANDARD,
+    }
+)
+
+_APA_LEGAL_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\bU\.S\.C\.|\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b|\bc\.\s*+\d{1,4}\b|\bCap\.\s*+\d{1,5}\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA)\b"
+    r"|\bECLI:EU:[CT]:|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b|\bOrder\s++No\.\s*+\d{1,5}\b"
+    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
+    r"|\b(?:Act|Ordinance|Regulations?)\s++(?:1[6-9]\d{2}|20\d{2})\b"
+    r"|\bRegulation\s++\(EU\)\s++\d{4}/\d{1,5}\b"
+    r"|^[A-Z][A-Za-z0-9\s().'-]{1,60}\s++v\.?\s++[A-Z][A-Za-z0-9\s().'-]{1,60},)",
+)
+_CTR_SOCIAL_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"['‘][^'’]{1,400}['’]\s++\[(?:X|Twitter|Instagram|TikTok|Facebook|LinkedIn|Reddit|Threads|Bluesky|Mastodon|Weibo|WeChat)\]",
+    re.IGNORECASE,
+)
+_FREE_TEXT_SOCIAL_OR_LEGAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\[@[^\s\]]{1,60}\]|\b(?:u|r)/[A-Za-z0-9_-]{2,40}\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|HKCFA|HKCFAR|HCA|ECLI:EU:|U\.S\.C\.|Cap\.\s*+\d+)\b"
+    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号)",
+)
+_EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\d)(?:1[5-9]\d{2}|20\d{2})(?!\d)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -401,126 +405,7 @@ def _is_truthy_flag(value: object) -> bool:
 
 
 def _resolve_source_type(raw_type: str) -> SourceType:
-    key = raw_type.strip().casefold().replace(" ", "_")
-    if key in _SOURCE_TYPE_MAP:
-        return _SOURCE_TYPE_MAP[key]
-    dashed = key.replace("_", "-")
-    if dashed in _SOURCE_TYPE_MAP:
-        return _SOURCE_TYPE_MAP[dashed]
-    return SourceType.OTHER
-
-
-def _parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
-    pub = raw_pub.strip()
-    yr = raw_year.strip()
-    if not pub and not yr:
-        return None
-    target = pub or yr
-    ymd_range = _ISO_YMD_RANGE_RE.fullmatch(target)
-    if ymd_range is not None:
-        y1, m1, d1 = int(ymd_range.group(1)), int(ymd_range.group(2)), int(ymd_range.group(3))
-        y2 = int(ymd_range.group(4)) if ymd_range.group(4) is not None else y1
-        m2 = int(ymd_range.group(5)) if ymd_range.group(5) is not None else m1
-        d2 = int(ymd_range.group(6))
-        if 1 <= m1 <= 12 and 1 <= d1 <= 31 and 1 <= m2 <= 12 and 1 <= d2 <= 31:
-            return PartialDate(
-                year=y1,
-                month=m1,
-                day=d1,
-                end_year=y2,
-                end_month=m2,
-                end_day=d2,
-                status="published",
-                raw=target,
-            )
-    ym_range = _ISO_YM_RANGE_RE.fullmatch(target)
-    if ym_range is not None:
-        y1, m1 = int(ym_range.group(1)), int(ym_range.group(2))
-        y2 = int(ym_range.group(3)) if ym_range.group(3) is not None else y1
-        m2 = int(ym_range.group(4))
-        if 1 <= m1 <= 12 and 1 <= m2 <= 12:
-            return PartialDate(
-                year=y1,
-                month=m1,
-                end_year=y2,
-                end_month=m2,
-                status="published",
-                raw=target,
-            )
-    ymd = _ISO_YMD_RE.fullmatch(pub)
-    if ymd is not None:
-        month, day = int(ymd.group(2)), int(ymd.group(3))
-        if 1 <= month <= 12 and 1 <= day <= 31:
-            return PartialDate(
-                year=int(ymd.group(1)), month=month, day=day, status="published", raw=pub
-            )
-    ym = _ISO_YM_RE.fullmatch(pub)
-    if ym is not None:
-        month = int(ym.group(2))
-        if 1 <= month <= 12:
-            return PartialDate(year=int(ym.group(1)), month=month, status="published", raw=pub)
-    yr_range = _YEAR_RANGE_RE.fullmatch(yr or pub)
-    if yr_range is not None:
-        raw_r = yr or pub
-        y1_s, y2_s = yr_range.group(1), yr_range.group(2)
-        y1, y2 = int(y1_s), int(y2_s)
-        if y2 >= y1 and (len(y1_s) < 4 or len(y2_s) == 4):
-            return PartialDate(
-                year=y1,
-                end_year=y2,
-                circa=raw_r.casefold().startswith("ca."),
-                status="published",
-                raw=raw_r,
-            )
-    circa_m = _CIRCA_YEAR_RE.match(yr or pub)
-    if circa_m is not None:
-        return PartialDate(
-            year=int(circa_m.group(1)),
-            circa=True,
-            status="published",
-            raw=pub or yr,
-        )
-    lowered = (yr or pub).casefold()
-    if lowered in {"no date", "n.d.", "n.d", "nd"}:
-        return PartialDate(status="no_date", raw=yr or pub)
-    if lowered == "in press":
-        return PartialDate(status="in_press", raw=yr or pub)
-    if lowered == "forthcoming":
-        return PartialDate(status="forthcoming", raw=yr or pub)
-    if lowered == "advance online":
-        return PartialDate(status="advance_online", raw=yr or pub)
-    m = _YEAR_PREFIX_RE.match(yr or pub)
-    if m is not None:
-        return PartialDate(year=int(m.group(1)), status="published", raw=pub or yr)
-    return PartialDate(status="published", raw=pub or yr)
-
-
-def _coerce_partial_date(raw_val: object) -> PartialDate | None:
-    if isinstance(raw_val, PartialDate):
-        return raw_val
-    if isinstance(raw_val, Mapping):
-
-        def _opt_int(k: str) -> int | None:
-            v = raw_val.get(k)
-            return v if isinstance(v, int) and not isinstance(v, bool) else None
-
-        status_val = _clean_str(raw_val.get("status")) or "published"
-        if status_val not in {"published", "in_press", "forthcoming", "advance_online", "no_date"}:
-            status_val = "published"
-        return PartialDate(
-            year=_opt_int("year"),
-            month=_opt_int("month"),
-            day=_opt_int("day"),
-            end_year=_opt_int("end_year"),
-            end_month=_opt_int("end_month"),
-            end_day=_opt_int("end_day"),
-            season=_clean_str(raw_val.get("season")) or None,
-            status=status_val,  # type: ignore[arg-type]
-            circa=raw_val.get("circa") is True,
-            raw=_clean_str(raw_val.get("raw")),
-        )
-    text = _clean_str(raw_val)
-    return _parse_partial_date("", text) if text else None
+    return normalize_source_type(raw_type)
 
 
 def _looks_like_doi_string(raw: str) -> bool:
@@ -601,95 +486,8 @@ def _card_from_input(
     if not isinstance(raw, Mapping):
         raise TypeError(f"Unsupported source entry type at index {index}: {type(raw).__name__}")
 
-    normalized = dict(raw)
-    sid = _clean_str(normalized.get("source_id")) or default_id
-    raw_type = _clean_str(normalized.get("source_type")) or _clean_str(normalized.get("type"))
-    if raw_type:
-        normalized["type"] = raw_type
-    if not _clean_str(normalized.get("container")):
-        for alias in ("container_title", "journal"):
-            val = _clean_str(normalized.get(alias))
-            if val:
-                normalized["container"] = val
-                break
-    if not _clean_str(normalized.get("place")) and _clean_str(normalized.get("publisher_place")):
-        normalized["place"] = _clean_str(normalized.get("publisher_place"))
-    if not _clean_str(normalized.get("number")) and _clean_str(normalized.get("report_number")):
-        normalized["number"] = _clean_str(normalized.get("report_number"))
-    if not _clean_str(normalized.get("accessed")) and _clean_str(normalized.get("accessed_date")):
-        normalized["accessed"] = _clean_str(normalized.get("accessed_date"))
-
-    base = mapping_to_source_card(normalized, source_id=sid)
-    resolved_type = _resolve_source_type(raw_type) if raw_type else base.source_type
-    raw_year = _clean_str(normalized.get("year"))
-    raw_pub_obj = normalized.get("published_date") or normalized.get("date")
-    if isinstance(raw_pub_obj, (PartialDate, Mapping)):
-        pub_date = _coerce_partial_date(raw_pub_obj)
-    else:
-        raw_pub = _clean_str(raw_pub_obj)
-        pub_date = (
-            _parse_partial_date(raw_year, raw_pub) if (raw_year or raw_pub) else base.published_date
-        )
-    orig_date = _coerce_partial_date(normalized.get("original_date")) or base.original_date
-
-    authors = base.authors
-    org_abbr = _clean_str(normalized.get("organisation_abbreviation"))
-    if (
-        org_abbr
-        and len(authors) == 1
-        and authors[0].is_organisation
-        and not authors[0].organisation_abbreviation
-    ):
-        sole = authors[0]
-        lit = sole.literal.strip() or sole.family.strip()
-        if lit:
-            authors = (
-                replace(
-                    sole,
-                    family=lit,
-                    given="",
-                    literal=lit,
-                    is_organisation=True,
-                    organisation_abbreviation=org_abbr,
-                ),
-            )
-
-    raw_prov = normalized.get("field_provenance")
-    prov_map: dict[str, FieldProvenance | str] = (
-        {str(k): str(v) for k, v in raw_prov.items()} if isinstance(raw_prov, Mapping) else {}
-    )
-    card = replace(
-        base,
-        source_id=sid,
-        source_type=resolved_type,
-        raw_source_type=raw_type.casefold() if raw_type else base.raw_source_type,
-        authors=authors,
-        published_date=pub_date,
-        original_date=orig_date,
-        is_dynamic_web=normalized.get("is_dynamic_web") is True,
-        subtitle=_clean_str(normalized.get("subtitle")) or base.subtitle,
-        original_title=_clean_str(normalized.get("original_title")) or base.original_title,
-        short_title=_clean_str(normalized.get("short_title")) or base.short_title,
-        collection_title=_clean_str(normalized.get("collection_title")) or base.collection_title,
-        volume_title=_clean_str(normalized.get("volume_title")) or base.volume_title,
-        supplement=_clean_str(normalized.get("supplement")) or base.supplement,
-        container_title_short=_clean_str(normalized.get("container_title_short"))
-        or base.container_title_short,
-        institution=_clean_str(normalized.get("institution")) or base.institution,
-        genre=_clean_str(normalized.get("genre")) or base.genre,
-        report_number=_clean_str(normalized.get("report_number"))
-        or _clean_str(normalized.get("number"))
-        or base.report_number,
-        version=_clean_str(normalized.get("version")) or base.version,
-        archive=_clean_str(normalized.get("archive")) or base.archive,
-        isbn=_clean_str(normalized.get("isbn")) or base.isbn,
-        issn=_clean_str(normalized.get("issn")) or base.issn,
-        pmid=_clean_str(normalized.get("pmid")) or base.pmid,
-        arxiv_id=_clean_str(normalized.get("arxiv_id")) or base.arxiv_id,
-        retracted=_is_truthy_flag(normalized.get("retracted")),
-        retraction_doi=_clean_str(normalized.get("retraction_doi")) or None,
-        field_provenance=prov_map,
-    )
+    sid = _clean_str(raw.get("source_id")) or default_id
+    card = mapping_to_source_card(raw, source_id=sid)
     return _tag_user_provenance(card), False
 
 
@@ -751,8 +549,14 @@ def _merge_resolved_card(
 
 
 def _needs_resolution(card: SourceCard) -> bool:
+    stype = normalize_source_type(card.source_type)
+    # Never send non-registry source titles (legal/social/software/AV/standards) to Crossref/OpenAlex.
+    if stype in _NON_REGISTRY_TITLE_TYPES:
+        return bool(card.doi.strip()) and not (
+            card.authors and card.published_date is not None and card.title.strip()
+        )
     return not (card.authors and card.published_date is not None and card.title.strip()) or (
-        card.source_type == SourceType.JOURNAL_ARTICLE and not card.container_title.strip()
+        stype == SourceType.JOURNAL_ARTICLE and not card.container_title.strip()
     )
 
 
@@ -767,6 +571,7 @@ def _missing_fields_for_style(
     missing: list[str] = []
     checklist: list[str] = []
     label = card.source_id
+    stype = normalize_source_type(card.source_type)
 
     if card.retracted:
         notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
@@ -779,9 +584,29 @@ def _missing_fields_for_style(
             f"{label}: Generated offline from an identifier/title only — supply full bibliographic details or enable online lookup."
         )
 
-    if not card.authors and not card.editors:
+    is_legal = stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}
+    is_ctr_film = (
+        style_id == "harvard_ctr"
+        and stype == SourceType.AUDIOVISUAL
+        and _is_ctr_film_or_tv_title_led(
+            {
+                "source_type": stype.value,
+                "raw_source_type": card.raw_source_type,
+                "genre": card.genre,
+                "container": card.container_title,
+                "other_contributors": [{"role": c.role} for c in card.other_contributors],
+            }
+        )
+    )
+    has_creator = bool(
+        card.authors
+        or card.editors
+        or (stype == SourceType.AUDIOVISUAL and card.other_contributors)
+        or (stype == SourceType.SOCIAL_MEDIA and card.handle.strip())
+    )
+    if not is_legal and not is_ctr_film and not has_creator:
         missing.append("authors")
-        if card.source_type in {SourceType.WEBPAGE, SourceType.NEWS_ARTICLE}:
+        if stype in {SourceType.WEBPAGE, SourceType.NEWS_ARTICLE, SourceType.SOCIAL_MEDIA}:
             checklist.append(
                 f"{label}: No author or organisation provided — confirm whether an author or organisation should be credited."
             )
@@ -790,23 +615,27 @@ def _missing_fields_for_style(
                 f"{label}: Missing author or organisation name — add the author(s) before submitting."
             )
 
-    if card.published_date is None or (
-        card.published_date.status == "no_date" and not ignore_explicit_no_date
+    has_embedded_legal_year = is_legal and (
+        bool(card.legal_citation.strip()) or bool(_EMBEDDED_YEAR_SIMPLE_RE.search(card.title))
+    )
+    has_conf_date = stype == SourceType.CONFERENCE_PAPER and card.conference_date is not None
+    if (
+        not has_embedded_legal_year
+        and not has_conf_date
+        and (
+            card.published_date is None
+            or (card.published_date.status == "no_date" and not ignore_explicit_no_date)
+        )
     ):
         missing.append("year")
         checklist.append(
             f"{label}: Missing publication year — confirm the date or verify that 'no date' / 'n.d.' is intended."
         )
 
-    if not card.title.strip():
+    if not card.title.strip() and not (is_legal and card.legal_citation.strip()):
         missing.append("title")
         checklist.append(f"{label}: Missing title — add the full title of the work.")
 
-    stype = (
-        card.source_type
-        if isinstance(card.source_type, SourceType)
-        else _resolve_source_type(str(card.source_type))
-    )
     if stype == SourceType.JOURNAL_ARTICLE:
         if not card.container_title.strip():
             missing.append("journal")
@@ -859,10 +688,49 @@ def _missing_fields_for_style(
             checklist.append(
                 f"{label}: Missing accessed date for webpage (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
             )
+    elif stype == SourceType.SOCIAL_MEDIA:
+        if not card.url.strip() and not card.doi.strip():
+            missing.append("url")
+            checklist.append(
+                f"{label}: Missing URL for social media post — unarchived/ephemeral posts without a recoverable URL are treated as in-text personal communications in APA rather than reference-list entries."
+            )
+        elif (
+            style_id == "harvard_ctr"
+            and card.url.strip()
+            and not card.doi.strip()
+            and card.accessed_date is None
+        ):
+            missing.append("accessed_date")
+            checklist.append(
+                f"{label}: Missing accessed date for online social media post (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
+            )
+    elif is_legal:
+        if not card.legal_citation.strip():
+            missing.append("legal_citation")
+            checklist.append(
+                f"{label}: Missing official statutory, neutral, reporter, or docket citation ('legal_citation') — verify against the primary legal source."
+            )
     elif stype == SourceType.THESIS:
         if not card.institution.strip() and not card.publisher.strip():
             missing.append("institution")
             checklist.append(f"{label}: Missing awarding university/institution.")
+    elif stype in {
+        SourceType.SOFTWARE,
+        SourceType.AUDIOVISUAL,
+        SourceType.DATASET,
+        SourceType.STANDARD,
+        SourceType.CONFERENCE_PAPER,
+    }:
+        if (
+            style_id == "harvard_ctr"
+            and card.url.strip()
+            and not card.doi.strip()
+            and card.accessed_date is None
+        ):
+            missing.append("accessed_date")
+            checklist.append(
+                f"{label}: Missing accessed date for online source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
+            )
 
     if style_id == "apa7" and (
         stype in RESERVED_SOURCE_TYPES or not is_supported_source_type(stype)
@@ -916,9 +784,10 @@ def generate(
         if resolver is not None and _needs_resolution(card):
             used_online = True
             resolved_card: SourceCard | None = None
+            stype_card = normalize_source_type(card.source_type)
             if card.doi.strip():
                 resolved_card = resolver.resolve_doi(card.doi.strip())
-            elif card.title.strip():
+            elif card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
                 lead_author = card.authors[0].family if card.authors else ""
                 yr = card.published_date.year if card.published_date else None
                 matches = resolver.resolve_query(
@@ -1533,7 +1402,10 @@ def _check_reference_formatting(
             )
         )
 
-    if from_docx and not ref.has_italics:
+    is_italic_exempt = (style_id == "apa7" and bool(_APA_LEGAL_REF_RE.search(ref.raw))) or (
+        style_id == "harvard_ctr" and bool(_CTR_SOCIAL_REF_RE.search(ref.raw))
+    )
+    if from_docx and not ref.has_italics and not is_italic_exempt:
         issues.append(
             CheckIssue(
                 code="ref-missing-italics",
@@ -2026,11 +1898,30 @@ def check(
                     )
                 )
 
-    # 5. Optional SourceVerifier callback (PDF page / quote checks without importing pypdfium2)
+    # 5. Source-metadata warnings (e.g. ephemeral social posts with no URL) + optional SourceVerifier
+    normalized_cards = (
+        [_card_from_input(src, i)[0] for i, src in enumerate(sources)] if sources else []
+    )
+    for card in normalized_cards:
+        stype_src = normalize_source_type(card.source_type)
+        if stype_src == SourceType.SOCIAL_MEDIA and not card.url.strip() and not card.doi.strip():
+            issues.append(
+                CheckIssue(
+                    code="social-media-ephemeral-no-url",
+                    severity="warning",
+                    message=(
+                        f"{card.source_id}: Social media post has no URL — unarchived/ephemeral "
+                        "posts (stories/livestreams) are treated as in-text personal communications "
+                        "in APA rather than reference-list entries."
+                    ),
+                    source_id=card.source_id,
+                    suggestion="Add a recoverable post URL or cite as an in-text personal communication.",
+                )
+            )
+
     pdf_checks_run = False
     if source_verifier is not None:
         pdf_checks_run = True
-        normalized_cards = [_card_from_input(src, i)[0] for i, src in enumerate(sources)]
         for card in normalized_cards:
             card_lead = (
                 _lead_author_key(card.authors[0].family or card.authors[0].literal)
@@ -2599,9 +2490,10 @@ def _enrich_missing_target_fields(
         return (card, 0)
 
     resolved: SourceCard | None = None
+    stype_card = normalize_source_type(card.source_type)
     if card.doi.strip():
         resolved = resolver.resolve_doi(card.doi.strip())
-    elif card.title.strip():
+    elif card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
         lead = card.authors[0].family if card.authors else ""
         yr = card.published_date.year if card.published_date else None
         matches = resolver.resolve_query(title=card.title.strip(), author=lead, year=yr)
@@ -2982,6 +2874,13 @@ def convert(
 
     for idx, (orig_para, cand) in enumerate(ref_candidates):
         if cand.card is None or cand.confidence == "low":
+            unparsed_refs.append((idx, orig_para, cand))
+            continue
+        if normalize_source_type(cand.card.source_type) not in {
+            SourceType.LEGISLATION,
+            SourceType.CASE_LAW,
+            SourceType.SOCIAL_MEDIA,
+        } and _FREE_TEXT_SOCIAL_OR_LEGAL_RE.search(orig_para.text):
             unparsed_refs.append((idx, orig_para, cand))
             continue
         card = cand.card
