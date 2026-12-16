@@ -1,0 +1,1102 @@
+"""Unit and integration tests for v0.14.0 PR 1 source relevance & shared passage extraction."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+import pytest
+from helpers import open_sequence, store_confirmed_question
+
+import essay_writer.mcp.server_vnext as server_vnext
+import essay_writer.research.search as search_mod
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    CoverSpec,
+    RubricRow,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import missing_printed_pages
+from essay_writer.domain.source_relevance import (
+    PassageExtract,
+    RelevanceContext,
+    RelevanceVerdict,
+    extract_best_passage,
+    find_uncovered_terms,
+    normalize_term,
+    rank_and_filter_candidates,
+    score_candidate_relevance,
+    summarize_candidates_for_host,
+    tokenize_academic_terms,
+)
+from essay_writer.engine import gates
+from essay_writer.mcp.server_vnext import dispatch_writer_tool
+from essay_writer.research.downloads import (
+    essay_download_leftovers,
+    leftover_addresses,
+)
+from essay_writer.research.search import (
+    _build_floor_card,
+    _open_candidates,
+    essay_dig,
+    openalex_search,
+)
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.paths import sequence_dir, work_dir
+
+# ---------------------------------------------------------------------------
+# 1. Shared missing_printed_pages & gates._pages_in_printed delegation
+# ---------------------------------------------------------------------------
+
+
+def test_missing_printed_pages_arabic_roman_and_oversized_guards() -> None:
+    printed = frozenset({"i", "ii", "iii", "10", "11", "12", "13"})
+    assert missing_printed_pages("", printed) == []
+    assert missing_printed_pages("10", printed) == []
+    assert missing_printed_pages("10-12", printed) == []
+    assert missing_printed_pages("10–14", printed) == ["14"]
+    assert missing_printed_pages("i-iii", printed) == []
+    assert missing_printed_pages("i-iv", printed) == ["iv"]
+    # Oversized range guards: end - start > 50 and len > 9 fall back to checking endpoints only.
+    assert missing_printed_pages("10-999", printed) == ["999"]
+    assert missing_printed_pages("10-1234567890", printed) == ["1234567890"]
+    # gates._pages_in_printed delegates identically.
+    assert gates._pages_in_printed("10-14", printed) == ["14"]
+    assert gates._pages_in_printed("i-iv", printed) == ["iv"]
+    assert gates._pages_in_printed("10-999", printed) == ["999"]
+
+
+# ---------------------------------------------------------------------------
+# 2. Orthographic normalization, plural stripping, and non-conflation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("uk_form", "us_form"),
+    [
+        ("behaviour", "behavior"),
+        ("behaviours", "behaviors"),
+        ("colour", "color"),
+        ("randomised", "randomized"),
+        ("organisation", "organization"),
+        ("organisations", "organizations"),
+        ("analyse", "analyze"),
+        ("analysed", "analyzed"),
+        ("modelling", "modeling"),
+        ("labelled", "labeled"),
+        ("paediatric", "pediatric"),
+        ("defence", "defense"),
+        ("centre", "center"),
+        ("programme", "program"),
+        ("programmes", "programs"),
+    ],
+)
+def test_normalize_term_uk_us_pairs(uk_form: str, us_form: str) -> None:
+    assert normalize_term(uk_form) == normalize_term(us_form)
+
+
+def test_normalize_term_plurals_without_policy_police_conflation() -> None:
+    assert normalize_term("policies") == "policy"
+    assert normalize_term("policy") == "policy"
+    assert normalize_term("police") == "police"
+    assert normalize_term("policy") != normalize_term("police")
+    assert normalize_term("studies") == "study"
+    assert normalize_term("analysis") == "analysis"
+    assert normalize_term("status") == "status"
+    assert normalize_term("class") == "class"
+    assert normalize_term("emissions") == "emission"
+
+
+def test_tokenize_academic_terms_linear_and_clean() -> None:
+    tokens = tokenize_academic_terms(
+        "Randomised paediatric programmes and UK urban policies in low-emission zones"
+    )
+    assert "randomized" in tokens
+    assert "pediatric" in tokens
+    assert "program" in tokens
+    assert "uk" in tokens
+    assert "policy" in tokens
+    assert "emission" in tokens
+    assert "and" not in tokens
+    assert "in" not in tokens
+
+    # Linear time check on large text
+    large = ("urban congestion pricing improves bus reliability " * 4000).strip()
+    start = time.monotonic()
+    out = tokenize_academic_terms(large)
+    elapsed = time.monotonic() - start
+    assert len(out) > 10_000
+    assert elapsed < 1.5
+
+
+# ---------------------------------------------------------------------------
+# 3. Boilerplate downweight & automatic disabling
+# ---------------------------------------------------------------------------
+
+
+def test_boilerplate_downweight_and_question_rubric_disabling() -> None:
+    # Boilerplate terms only in sub_questions are downweighted so an unrelated
+    # paper containing only generic academic words stays off_topic.
+    ctx_sub = RelevanceContext(
+        question="Does urban congestion pricing reduce vehicle emissions?",
+        sub_questions=("What research study evidence and framework models exist?",),
+    )
+    generic_unrelated = {
+        "title": "A Study and Research Framework for Quantum Optics",
+        "abstract": (
+            "This research paper presents a systematic study, model, framework, and evidence "
+            "review of quantum optical lattice cavities across twenty laboratory trials "
+            "measuring photon entanglement and superconducting readout stability."
+        ),
+    }
+    verdict_generic = score_candidate_relevance(generic_unrelated, ctx_sub)
+    assert verdict_generic.band == "off_topic"
+
+    # When boilerplate terms explicitly appear in question or rubric_criteria,
+    # their downweight is automatically disabled (1.0 weight).
+    ctx_methods_q = RelevanceContext(
+        question="Compare qualitative method and framework approaches in clinical research",
+    )
+    methods_paper = {
+        "title": "Qualitative Method and Framework Approaches in Clinical Research",
+        "abstract": (
+            "This study compares qualitative method designs and framework approaches across "
+            "clinical research settings, detailing coding reliability, interview sampling, "
+            "reflexive synthesis, and thematic saturation in hospital teams."
+        ),
+    }
+    verdict_q = score_candidate_relevance(methods_paper, ctx_methods_q)
+    assert verdict_q.band == "strong"
+
+    # Rubric-disabled boilerplate boosts a topical paper that matches the rubric term.
+    ctx_rubric = RelevanceContext(
+        question="How does congestion pricing affect urban commuting?",
+        rubric_criteria=("Evaluate empirical method and data rigour",),
+    )
+    with_rubric_hit = {
+        "title": "Congestion Pricing and Urban Commuting Method",
+        "abstract": (
+            "Using panel data and a rigorous econometric method, we evaluate urban commuting "
+            "responses to congestion pricing across metropolitan bus and rail corridors "
+            "over five years of daily ridership records."
+        ),
+    }
+    verdict_rubric = score_candidate_relevance(with_rubric_hit, ctx_rubric)
+    assert verdict_rubric.band == "strong"
+    assert "method" in verdict_rubric.matched_terms
+
+
+# ---------------------------------------------------------------------------
+# 4. Title-only fairness, bigram boost, bounded citation tie-breaker, ranking
+# ---------------------------------------------------------------------------
+
+
+def test_title_only_fairness_abstractless_classic_not_penalized() -> None:
+    ctx = RelevanceContext(question="Does urban congestion pricing reduce vehicle emissions?")
+    classic_no_abstract = {
+        "title": "Urban Congestion Pricing and Vehicle Emissions",
+        "primary_topic": "Urban Transport Economics",
+        "cited_by_count": 420,
+    }
+    verdict = score_candidate_relevance(classic_no_abstract, ctx)
+    assert isinstance(verdict, RelevanceVerdict)
+    assert verdict.title_only is True
+    assert verdict.band == "strong"
+
+    short_abstract_partial = {
+        "title": "Feeder Bus Electrification",
+        "abstract": "Short note.",
+    }
+    ctx_bus = RelevanceContext(question="How does urban congestion pricing affect bus speeds?")
+    verdict_bus = score_candidate_relevance(short_abstract_partial, ctx_bus)
+    assert verdict_bus.title_only is True
+    assert verdict_bus.band != "off_topic"
+
+
+def test_bigram_phrase_bonus_outranks_unlinked_terms() -> None:
+    ctx = RelevanceContext(question="How does congestion pricing affect bus reliability?")
+    phrase_hit = {
+        "title": "Congestion Pricing and Bus Reliability in London",
+        "abstract": (
+            "We examine congestion pricing impacts on bus reliability across inner London "
+            "corridors, showing steadier headways and faster peak speeds for commuters "
+            "riding express services during weekday mornings."
+        ),
+    }
+    unlinked_hit = {
+        "title": "Reliability of Pricing under Severe Network Congestion",
+        "abstract": (
+            "Dynamic electricity pricing faces reliability issues during grid congestion "
+            "episodes; separately, a single bus terminal backup generator is analysed "
+            "for battery storage dispatch and voltage regulation."
+        ),
+    }
+    ranked = rank_and_filter_candidates([unlinked_hit, phrase_hit], ctx)
+    assert ranked[0]["title"] == phrase_hit["title"]
+
+
+def test_bounded_citation_tiebreaker_cannot_rescue_off_topic_and_preserves_ties() -> None:
+    ctx = RelevanceContext(
+        question="Does congestion pricing improve urban bus speeds?",
+        skip_off_topic=False,
+    )
+    off_topic_famous = {
+        "title": "Deep Residual Learning for Image Recognition",
+        "abstract": (
+            "Deeper neural networks are more difficult to train. We present a residual "
+            "learning framework to ease training of image recognition convolutional "
+            "architectures across large visual classification benchmarks."
+        ),
+        "cited_by_count": 90_000,
+    }
+    matched_low_cite = {
+        "title": "Congestion Pricing and Urban Bus Speeds: Early Findings",
+        "cited_by_count": 5,
+    }
+    matched_mid_cite = {
+        "title": "Congestion Pricing and Urban Bus Speeds: Early Findings",
+        "cited_by_count": 200,
+    }
+    # Citation counts above 500 tie at the cap (500) and preserve insertion order.
+    matched_cap_a = {
+        "id": "first-above-cap",
+        "title": "Congestion Pricing and Urban Bus Speeds: Early Findings",
+        "cited_by_count": 600,
+    }
+    matched_cap_b = {
+        "id": "second-above-cap",
+        "title": "Congestion Pricing and Urban Bus Speeds: Early Findings",
+        "cited_by_count": 5000,
+    }
+
+    assert score_candidate_relevance(off_topic_famous, ctx).band == "off_topic"
+    ranked = rank_and_filter_candidates(
+        [off_topic_famous, matched_low_cite, matched_cap_a, matched_cap_b, matched_mid_cite],
+        ctx,
+    )
+    # Off-topic famous paper stays last despite 90k citations.
+    assert ranked[-1]["title"] == off_topic_famous["title"]
+    # Above-cap pair preserve insertion order (first-above-cap before second-above-cap).
+    assert ranked[0]["id"] == "first-above-cap"
+    assert ranked[1]["id"] == "second-above-cap"
+    # Mid-cited beats low-cited among tied topical matches.
+    assert ranked[2]["cited_by_count"] == 200
+    assert ranked[3]["cited_by_count"] == 5
+
+
+def test_rank_and_filter_dedupe_by_doi_prefers_pdf_url_and_caps_downloads() -> None:
+    ctx = RelevanceContext(
+        question="urban congestion pricing bus reliability",
+        skip_off_topic=True,
+        max_downloads=2,
+    )
+    candidates = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "doi": "https://doi.org/10.1000/BUS-1",
+            "url": "https://publisher.example.org/landing",
+            "oa_url": "https://publisher.example.org/landing",
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "doi": "doi:10.1000/bus-1",
+            "url": "https://repo.example.org/fulltext.pdf",
+            "pdf_url": "https://repo.example.org/fulltext.pdf",
+        },
+        {
+            "title": "Quantum Cryptography Protocols",
+            "doi": "10.1000/quantum-off",
+            "url": "https://repo.example.org/quantum.pdf",
+            "pdf_url": "https://repo.example.org/quantum.pdf",
+        },
+        {
+            "title": "Bus Reliability Under Road Pricing",
+            "doi": "10.1000/bus-2",
+            "url": "https://repo.example.org/bus-2.pdf",
+            "pdf_url": "https://repo.example.org/bus-2.pdf",
+        },
+        {
+            "title": "Urban Bus Headway Analysis",
+            "doi": "10.1000/bus-3",
+            "url": "https://repo.example.org/bus-3.pdf",
+            "pdf_url": "https://repo.example.org/bus-3.pdf",
+        },
+    ]
+    ranked = rank_and_filter_candidates(candidates, ctx, dedupe_by_doi=True)
+    # Off-topic dropped, DOI deduped preferring pdf_url, capped at max_downloads=2.
+    assert len(ranked) == 2
+    assert ranked[0]["url"] == "https://repo.example.org/fulltext.pdf"
+    assert all("quantum" not in row["url"] for row in ranked)
+
+    # Identical normalized title dedup without DOI also prefers pdf_url.
+    no_doi = [
+        {
+            "title": "Urban Congestion Pricing!",
+            "url": "https://example.org/landing",
+            "oa_url": "https://example.org/landing",
+        },
+        {
+            "title": "urban congestion pricing",
+            "url": "https://example.org/paper.pdf",
+            "pdf_url": "https://example.org/paper.pdf",
+        },
+    ]
+    deduped = rank_and_filter_candidates(no_doi, ctx, dedupe_by_doi=True)
+    assert len(deduped) == 1
+    assert deduped[0]["url"] == "https://example.org/paper.pdf"
+
+
+# ---------------------------------------------------------------------------
+# 5. Uncovered terms & compact PaperQA2 RCS host summary
+# ---------------------------------------------------------------------------
+
+
+def test_find_uncovered_terms_filters_task_verbs_and_ignores_off_topic_hits() -> None:
+    ctx = RelevanceContext(
+        question=(
+            "Critically discuss and evaluate the role and extent of urban congestion pricing "
+            "on rural commuter equity"
+        ),
+        sub_questions=("Analyse and compare bus reliability impacts",),
+    )
+    hits = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "abstract": "Urban congestion pricing improved bus reliability across corridors.",
+        },
+        {
+            # Off-topic paper mentions "rural" and "equity" only in an unrelated domain;
+            # because it fails question relevance or wait — let's make it clearly off-topic
+            # with zero question matches, plus check task verbs are excluded.
+            "title": "Quantum Lattice Photonic Spectroscopy",
+            "abstract": "Spectroscopy of photonic lattices in cryogenic optical cavities.",
+        },
+    ]
+    uncovered = find_uncovered_terms(hits, ctx)
+    for verb in ("critically", "discuss", "evaluate", "role", "extent", "analyze", "compare"):
+        assert verb not in uncovered
+    assert "rural" in uncovered
+    assert "commuter" in uncovered
+    assert "equity" in uncovered
+    assert "congestion" not in uncovered
+    assert "pricing" not in uncovered
+    assert "bus" not in uncovered
+
+
+def test_summarize_candidates_for_host_bounds_sanitization_and_no_numeric_scores() -> None:
+    ctx = RelevanceContext(
+        question="urban congestion pricing bus reliability",
+        max_downloads=2,  # Summary should still allow up to max_items=25!
+    )
+    raw_hits = [
+        {
+            "title": "Urban Congestion Pricing\u202e and Bus Reliability",
+            "year": "2024",
+            "journal": "Transport Policy",
+            "doi": "https://doi.org/10.1000/TCP-1",
+            "cited_by_count": 145,
+            "primary_topic": "Urban Transport Economics",
+            "pdf_url": "https://example.org/tcp-1.pdf",
+            "abstract": (
+                "<jats:sec><jats:title>Abstract</jats:title><jats:p>"
+                "Urban congestion pricing\x00 improved bus reliability\u2066 significantly "
+                + ("across metropolitan corridors " * 20)
+                + "</jats:p></jats:sec>"
+            ),
+        },
+        {
+            # Duplicate DOI should be collapsed
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "year": "2024",
+            "doi": "10.1000/tcp-1",
+            "oa_url": "https://example.org/tcp-1-landing",
+        },
+        {
+            "title": "Quantum Computing in Cryptography",
+            "year": "2023",
+            "doi": "10.1000/off-topic",
+            "abstract": "Post-quantum lattice cryptography for encrypted messaging.",
+        },
+    ]
+    summary = summarize_candidates_for_host(raw_hits, ctx, max_items=25, max_abstract_chars=250)
+    assert len(summary) == 1
+    item = summary[0]
+    assert set(item.keys()) == {
+        "title",
+        "year",
+        "venue",
+        "doi",
+        "cited_by_count",
+        "primary_topic",
+        "relevance_band",
+        "matched_terms",
+        "has_open_pdf",
+        "abstract_snippet",
+    }
+    assert item["doi"] == "10.1000/tcp-1"
+    assert item["venue"] == "Transport Policy"
+    assert item["cited_by_count"] == 145
+    assert item["has_open_pdf"] is True
+    assert item["relevance_band"] in {"strong", "partial", "weak"}
+    assert "<jats:" not in item["abstract_snippet"]
+    assert "\x00" not in item["abstract_snippet"]
+    assert "\u202e" not in item["title"]
+    assert "\u2066" not in item["abstract_snippet"]
+    assert len(item["abstract_snippet"]) <= 250
+    # Zero numeric relevance scores anywhere in the summary item.
+    for key in item:
+        assert "score" not in key.lower()
+
+
+# ---------------------------------------------------------------------------
+# 6. extract_best_passage: full-page bottom match, hyphen wraps, O(N) safety
+# ---------------------------------------------------------------------------
+
+
+def test_extract_best_passage_bottom_of_page_hyphen_wraps_and_linear_time() -> None:
+    filler = "Introductory background sentence about regional governance history.\n" * 45
+    assert len(filler) > 2500  # Well beyond the old 1,200-char page cutoff!
+    source_text = (
+        "[p. 11]\nEarlier chapter content about unrelated railway history.\n\n"
+        "[p. 12]\n"
+        + filler
+        + "Peak urban conges-\ntion pricing lowered bus headway vari-\nance by 24 percent.\n"
+        + "Commuters experienced shorter waiting times during peak hours.\n\n"
+        "[p. 13]\nSubsequent chapter discussing freight logistics.\n"
+    )
+    res = extract_best_passage(
+        source_text,
+        "Congestion pricing reduced bus headway variance during peak hours.",
+        page="12",
+        max_chars=600,
+        max_page_chars=12_000,
+    )
+    assert isinstance(res, PassageExtract)
+    assert res.page_matched is True
+    assert res.page == "12"
+    assert len(res.text) <= 600
+    assert "congestion pricing" in res.text.lower()
+    assert "variance by 24 percent" in res.text.lower()
+    assert "conges-\ntion" not in res.text
+    assert "earlier chapter" not in res.text.lower()
+    assert "freight logistics" not in res.text.lower()
+
+    # Full-text search when page is None also finds the passage cleanly.
+    res_full = extract_best_passage(
+        source_text,
+        "Freight logistics discussion",
+        page=None,
+        max_chars=300,
+    )
+    assert res_full.page_matched is False
+    assert "freight logistics" in res_full.text.lower()
+    assert len(res_full.text) <= 300
+
+    # Linear-time safety check on large (~120KB) source text.
+    huge_text = "[p. 1]\n" + ("Neutral background prose line for timing verification.\n" * 2200)
+    huge_text += "Targeted bus rebates lowered regressive commuter fares by 18 percent.\n"
+    t0 = time.monotonic()
+    res_huge = extract_best_passage(
+        huge_text,
+        "Targeted bus rebates lowered commuter fares",
+        page=None,
+        max_chars=600,
+    )
+    elapsed = time.monotonic() - t0
+    assert "targeted bus rebates" in res_huge.text.lower()
+    assert elapsed < 1.5
+
+    # Roman folio marker and missing-page fallback.
+    roman_text = (
+        "[p. iv]\nForeword on urban transit governance and bus lanes.\n"
+        "[p. v]\nAcknowledgements section.\n"
+    )
+    res_roman = extract_best_passage(roman_text, "urban transit governance", page="iv")
+    assert res_roman.page_matched is True
+    assert res_roman.page == "iv"
+    assert "urban transit governance" in res_roman.text.lower()
+
+    res_missing_page = extract_best_passage(roman_text, "urban transit governance", page="99")
+    assert res_missing_page.page_matched is False
+    assert res_missing_page.page is None
+    assert "urban transit governance" in res_missing_page.text.lower()
+
+    # Standalone numeric footer page markers (as emitted by PDF extractors).
+    footer_pdf_text = (
+        "Chapter one discusses early coastal shipping lanes.\n11\n"
+        "Peak bus speeds improved after urban congestion tolling began.\n12\n"
+        "Chapter three reviews freight corridors.\n13\n"
+    )
+    res_footer = extract_best_passage(footer_pdf_text, "bus speeds congestion tolling", page="12")
+    assert res_footer.page_matched is True
+    assert res_footer.page == "12"
+    assert "bus speeds improved" in res_footer.text.lower()
+    assert "freight corridors" not in res_footer.text.lower()
+
+
+# ---------------------------------------------------------------------------
+# 7. research/search.py: openalex_search fields, floor paging, essay_dig opt-in
+# ---------------------------------------------------------------------------
+
+
+def test_openalex_search_keeps_per_page_5_and_captures_citations_and_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_urls: list[str] = []
+
+    def fake_get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        seen_urls.append(url)
+        return {
+            "results": [
+                {
+                    "title": "Urban Congestion Pricing",
+                    "publication_year": 2024,
+                    "doi": "https://doi.org/10.1000/oa-meta",
+                    "cited_by_count": 312,
+                    "primary_topic": {"display_name": "Urban Transport & Mobility " + ("X" * 150)},
+                    "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
+                },
+                {
+                    "title": "Invalid Citation Count Paper",
+                    "publication_year": 2023,
+                    "cited_by_count": -5,
+                    "primary_topic": {"display_name": "   "},
+                    "authorships": [{"author": {"display_name": "Grace Hopper"}}],
+                },
+            ],
+            "meta": {},
+        }
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(search_mod, "_get_json", fake_get_json)
+
+    res = openalex_search("urban congestion pricing")
+    assert len(seen_urls) == 1
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(seen_urls[0]).query)
+    assert qs["per_page"] == ["5"]
+    assert len(res["hits"]) == 2
+    first = res["hits"][0]
+    assert first["cited_by_count"] == 312
+    assert first["primary_topic"].startswith("Urban Transport & Mobility")
+    assert len(first["primary_topic"]) <= 120
+    second = res["hits"][1]
+    assert "cited_by_count" not in second
+    assert "primary_topic" not in second
+
+
+def test_build_floor_card_relevance_paging_vs_legacy_stop(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence("REL5001AA")
+    store_confirmed_question(seq, "Does urban congestion pricing improve bus reliability?")
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(
+        search_mod.setup_store,
+        "consensus_status",
+        lambda: {
+            "switch": "off",
+            "enabled": False,
+            "key_present": False,
+            "remind": "",
+        },
+    )
+
+    page_calls: list[str | None] = []
+
+    def fake_openalex(query: str, cursor: str | None = None) -> dict[str, Any]:
+        page_calls.append(cursor)
+        if cursor is None:
+            return {
+                "called": True,
+                "row_count": 5,
+                "next_cursor": "cursor-page-2",
+                "hits": [
+                    {
+                        "title": f"Quantum Photonics Paper {i}",
+                        "year": "2023",
+                        "doi": f"10.1000/off-{i}",
+                        "authors": [f"Author Off {i}"],
+                        "source": "openalex",
+                    }
+                    for i in range(1, 5)
+                ]
+                + [
+                    {
+                        "title": "Urban Congestion Pricing and Bus Reliability",
+                        "year": "2024",
+                        "doi": "10.1000/rel-1",
+                        "authors": ["Smith, A."],
+                        "source": "openalex",
+                    }
+                ],
+            }
+        return {
+            "called": True,
+            "row_count": 2,
+            "hits": [
+                {
+                    "title": "Bus Reliability After Urban Congestion Pricing",
+                    "year": "2024",
+                    "doi": "10.1000/rel-2",
+                    "authors": ["Jones, B."],
+                    "source": "openalex",
+                },
+                {
+                    "title": "Congestion Pricing Effects on Urban Bus Speeds",
+                    "year": "2024",
+                    "doi": "10.1000/rel-3",
+                    "authors": ["Lee, C."],
+                    "source": "openalex",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(search_mod, "openalex_search", fake_openalex)
+
+    # Legacy (relevance_context=None): stops on page 1 because 5 raw works >= floor 2.
+    legacy_card = _build_floor_card(
+        "Does urban congestion pricing improve bus reliability?",
+        seq,
+        gather_floor=2,
+    )
+    assert page_calls == [None]
+    assert legacy_card["gather"]["met"] is True
+    assert "raw_count" not in legacy_card["gather"]
+    assert "relevant_count" not in legacy_card["gather"]
+
+    # Relevance-aware: page 1 has only 1 relevant work (< 2), so pages to cursor-page-2.
+    page_calls.clear()
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    rel_card = _build_floor_card(
+        "Does urban congestion pricing improve bus reliability?",
+        seq,
+        gather_floor=2,
+        relevance_context=ctx,
+    )
+    assert page_calls == [None, "cursor-page-2"]
+    assert rel_card["gather"]["raw_count"] == 7
+    assert rel_card["gather"]["relevant_count"] == 3
+    assert rel_card["gather"]["met"] is True
+
+
+def test_essay_dig_opt_in_relevance_filtering_doi_dedup_and_2arg_run_downloads(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence("REL5002AA")
+    store_confirmed_question(seq, "Does urban congestion pricing improve bus reliability?")
+
+    sample_card = {
+        "essay_id": seq,
+        "query": "congestion pricing",
+        "question": "Does urban congestion pricing improve bus reliability?",
+        "searches": ["Does urban congestion pricing improve bus reliability?"],
+        "questions": [],
+        "gather": {"met": True, "found": 2, "floor": 2, "note": ""},
+        "openalex": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Urban Congestion Pricing and Bus Reliability",
+                    "year": "2024",
+                    "doi": "10.1000/bus-rel-1",
+                    "authors": ["Smith, A."],
+                    "cited_by_count": 120,
+                    "primary_topic": "Urban Transport",
+                    "abstract": "Urban congestion pricing significantly improved bus reliability.",
+                    "pdf_url": "https://example.org/bus-rel-1.pdf",
+                    "oa_url": "https://example.org/bus-rel-1-landing",
+                },
+                {
+                    "title": "Quantum Lattice Optics",
+                    "year": "2023",
+                    "doi": "10.1000/quantum-1",
+                    "authors": ["Planck, M."],
+                    "cited_by_count": 800,
+                    "abstract": "Cryogenic optical lattices for superconducting quantum bits.",
+                    "pdf_url": "https://example.org/quantum-1.pdf",
+                },
+                {
+                    "title": "Bus Speeds Under Congestion Pricing",
+                    "year": "2023",
+                    "doi": "10.1000/bus-rel-2",
+                    "authors": ["Jones, B."],
+                    "cited_by_count": 40,
+                    "abstract": "Congestion pricing raised urban bus speeds in central corridors.",
+                    "pdf_url": "https://example.org/bus-rel-2.pdf",
+                },
+            ],
+        },
+        "consensus": {
+            "called": False,
+            "tier": None,
+            "hits": [],
+            "switch": "off",
+            "enabled": False,
+            "key_present": False,
+            "remind": "",
+        },
+        "unpaywall": [
+            {
+                "called": True,
+                "doi": "10.1000/bus-rel-1",
+                "oa_url": "https://example.org/unpaywall-bus-rel-1-landing",
+            }
+        ],
+        "invent_forbid": True,
+    }
+
+    # Verify _open_candidates stays lossless by default.
+    raw_open = _open_candidates(sample_card)
+    assert len(raw_open) == 5
+
+    monkeypatch.setattr(
+        search_mod,
+        "_build_floor_card",
+        lambda question, essay_id, reply, **kwargs: dict(sample_card),
+    )
+
+    download_args: list[tuple[str, list[dict[str, Any]]]] = []
+
+    def strict_two_arg_run_downloads(
+        essay_id: str, candidates: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        download_args.append((essay_id, list(candidates)))
+        return {
+            "ok": True,
+            "papers": [],
+            "failures": [],
+            "stopped": False,
+            "stop_reason": None,
+        }
+
+    monkeypatch.setattr(search_mod, "run_downloads", strict_two_arg_run_downloads)
+
+    ctx = RelevanceContext(
+        question="Does urban congestion pricing improve bus reliability?",
+        max_downloads=1,
+    )
+    prev = essay_dig(seq, "congestion pricing", step="preview", relevance_context=ctx)
+    assert prev["ok"] is True
+    assert "candidate_summary" in prev
+    assert "uncovered_terms" in prev
+    assert len(prev["candidate_summary"]) == 2  # off-topic quantum excluded
+
+    saved = essay_dig(
+        seq,
+        "congestion pricing",
+        step="save",
+        previewFingerprint=prev["previewFingerprint"],
+        relevance_context=ctx,
+    )
+    assert saved["ok"] is True
+    assert "candidate_summary" in saved
+    assert "uncovered_terms" in saved
+    assert len(download_args) == 1
+    passed_candidates = download_args[0][1]
+    # Off-topic dropped, DOI deduped preferring pdf_url over oa_url/Unpaywall, capped at 1.
+    assert len(passed_candidates) == 1
+    assert passed_candidates[0]["url"] == "https://example.org/bus-rel-1.pdf"
+
+
+# ---------------------------------------------------------------------------
+# 8. research/downloads.py: opt-in filtering & candidate_papers override
+# ---------------------------------------------------------------------------
+
+
+def test_leftover_addresses_opt_in_filtering_and_candidate_papers_override(
+    workspace: Path,
+) -> None:
+    seq = open_sequence("REL5003AA")
+    card_path = work_dir(seq) / "search-results.json"
+    card_path.parent.mkdir(parents=True, exist_ok=True)
+    card_path.write_text(
+        json.dumps(
+            {
+                "openalex": {
+                    "hits": [
+                        {
+                            "title": "Urban Congestion Pricing and Bus Reliability",
+                            "doi": "10.1000/leftover-rel",
+                            "abstract": "Congestion pricing improved urban bus reliability.",
+                            "oa_url": "https://example.org/rel-landing",
+                            "pdf_url": "https://example.org/rel-paper.pdf",
+                        },
+                        {
+                            "title": "Quantum Lattice Spectroscopy",
+                            "doi": "10.1000/leftover-off",
+                            "abstract": "Cryogenic quantum lattice optical measurements.",
+                            "pdf_url": "https://example.org/quantum.pdf",
+                        },
+                    ]
+                },
+                "unpaywall": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Legacy (relevance_context=None): lossless, keeps all 3 URLs.
+    legacy_rows = leftover_addresses(seq)
+    assert len(legacy_rows) == 3
+
+    # Relevance-aware: drops off-topic auto-harvested row and DOI-dedupes preferring pdf_url,
+    # while ALWAYS preserving explicit extra_candidates even when off-topic!
+    ctx = RelevanceContext(
+        question="Does urban congestion pricing improve bus reliability?",
+        max_downloads=1,
+    )
+    explicit_off_topic = [
+        {
+            "title": "Manual Student Background Paper on Ancient Pottery",
+            "doi": "10.1000/manual-override",
+            "pdf_url": "https://example.org/manual-override.pdf",
+        }
+    ]
+    filtered_rows = leftover_addresses(
+        seq,
+        extra_candidates=explicit_off_topic,
+        relevance_context=ctx,
+    )
+    urls = [row["url"] for row in filtered_rows]
+    assert "https://example.org/manual-override.pdf" in urls
+    assert "https://example.org/rel-paper.pdf" in urls
+    assert "https://example.org/rel-landing" not in urls
+    assert "https://example.org/quantum.pdf" not in urls
+
+    # Preview via download_leftovers / essay_download_leftovers propagates relevance_context cleanly.
+    prev = essay_download_leftovers(
+        seq,
+        "preview",
+        extra_candidates=explicit_off_topic,
+        relevance_context=ctx,
+    )
+    assert prev["ok"] is True
+    leftover_urls = [row["url"] for row in prev["leftovers"]]  # type: ignore[index]
+    assert "https://example.org/manual-override.pdf" in leftover_urls
+    assert "https://example.org/quantum.pdf" not in leftover_urls
+
+
+# ---------------------------------------------------------------------------
+# 9. mcp/tool_research.py: _action_search & _action_download_remaining wiring
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_tool_research_search_and_download_remaining_wire_relevance_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
+
+    seq_id = "REL7001-1"
+    sequence_dir("REL7001", 1).mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id)
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256="b" * 64,
+            genre="essay",
+            question="Does urban congestion pricing improve bus reliability?",
+            word_band=WordBand(min_words=1500, max_words=2500, target_words=2000),
+            cover_spec=CoverSpec(required_fields=()),
+            required_headings=("Introduction",),
+            rubric_criteria=(
+                RubricRow(
+                    criterion="Critical evaluation",
+                    weight_percent=100.0,
+                    top_band_description="Assesses commuter equity and method rigour.",
+                ),
+            ),
+            gather_floor=16,
+        ),
+        actor="student",
+    )
+
+    captured_dig: list[dict[str, Any]] = []
+
+    def spy_dig(**kwargs: Any) -> dict[str, Any]:
+        captured_dig.append(dict(kwargs))
+        if kwargs.get("step") == "preview":
+            return {
+                "ok": True,
+                "wrote": False,
+                "previewFingerprint": "fp-rel-1",
+                "candidate_summary": [{"title": "Urban Congestion Pricing"}],
+                "uncovered_terms": ["commuter"],
+            }
+        return {
+            "ok": True,
+            "wrote": True,
+            "stored": True,
+            "candidate_summary": [{"title": "Urban Congestion Pricing"}],
+            "uncovered_terms": ["commuter"],
+            "next": "Saved search results.",
+        }
+
+    monkeypatch.setattr(server_vnext, "essay_dig", spy_dig)
+    res_search = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "search",
+            "essay_id": seq_id,
+            "query": "congestion pricing",
+            "smallerQuestions": ["How do bus headways respond?"],
+        },
+    )
+    assert res_search.is_error is False, res_search
+    assert len(captured_dig) == 2
+    rel_ctx = captured_dig[0]["relevance_context"]
+    assert isinstance(rel_ctx, RelevanceContext)
+    assert rel_ctx.question == "Does urban congestion pricing improve bus reliability?"
+    assert rel_ctx.sub_questions == ("How do bus headways respond?",)
+    assert any("commuter equity" in item.lower() for item in rel_ctx.rubric_criteria)
+    # cap_for_words(2000) == 24, gather_floor == 16 -> max(24, 16) == 24.
+    assert rel_ctx.max_downloads == 24
+    assert res_search.structured_content is not None
+    assert res_search.structured_content["data"]["candidate_summary"] == [
+        {"title": "Urban Congestion Pricing"}
+    ]
+    assert res_search.structured_content["data"]["uncovered_terms"] == ["commuter"]
+
+    # Now verify download_remaining builds RelevanceContext from saved contract
+    # and passes it through while preserving explicit candidate_papers override.
+    captured_dl: list[dict[str, Any]] = []
+
+    def spy_dl(**kwargs: Any) -> dict[str, Any]:
+        captured_dl.append(dict(kwargs))
+        return {
+            "ok": True,
+            "wrote": True,
+            "stored": True,
+            "next": "Checked remaining papers.",
+        }
+
+    monkeypatch.setattr(server_vnext, "essay_download_leftovers", spy_dl)
+    res_dl = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "download_remaining",
+            "essay_id": seq_id,
+            "candidate_papers": [
+                {
+                    "title": "Explicit Override Paper",
+                    "pdf_url": "https://example.org/override.pdf",
+                }
+            ],
+        },
+    )
+    assert res_dl.is_error is False, res_dl
+    assert len(captured_dl) >= 1
+    dl_ctx = captured_dl[0]["relevance_context"]
+    assert isinstance(dl_ctx, RelevanceContext)
+    assert dl_ctx.question == "Does urban congestion pricing improve bus reliability?"
+    assert dl_ctx.max_downloads == 24
+    assert captured_dl[0]["extra_candidates"] == [
+        {
+            "title": "Explicit Override Paper",
+            "pdf_url": "https://example.org/override.pdf",
+        }
+    ]
+
+    # Verify max_downloads clamping floor (target_words=500 -> cap=6 -> clamped to 12 when gather_floor omitted).
+    captured_dig.clear()
+    res_small = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "search",
+            "essay_id": seq_id,
+            "query": "congestion pricing",
+            "target_words": 500,
+        },
+    )
+    assert res_small.is_error is False, res_small
+    assert captured_dig[0]["relevance_context"].max_downloads == 12
+
+    # Verify search and download_remaining behave cleanly when no contract exists yet.
+    no_contract_id = "REL7002-1"
+    sequence_dir("REL7002", 1).mkdir(parents=True, exist_ok=True)
+    captured_dig.clear()
+    captured_dl.clear()
+    res_nc_search = dispatch_writer_tool(
+        "essay_research",
+        {"action": "search", "essay_id": no_contract_id, "query": "urban bus speeds"},
+    )
+    assert res_nc_search.is_error is False, res_nc_search
+    assert captured_dig[0]["relevance_context"].question == "urban bus speeds"
+    assert captured_dig[0]["relevance_context"].max_downloads is None
+
+    res_nc_dl = dispatch_writer_tool(
+        "essay_research",
+        {"action": "download_remaining", "essay_id": no_contract_id},
+    )
+    assert res_nc_dl.is_error is False, res_nc_dl
+    assert captured_dl[0]["relevance_context"] is None
+
+
+def test_essay_dig_all_off_topic_candidates_skips_downloads_cleanly(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence("REL5004AA")
+    store_confirmed_question(seq, "Does urban congestion pricing improve bus reliability?")
+    off_topic_card = {
+        "essay_id": seq,
+        "query": "congestion pricing",
+        "question": "Does urban congestion pricing improve bus reliability?",
+        "searches": ["Does urban congestion pricing improve bus reliability?"],
+        "questions": [],
+        "gather": {"met": False, "found": 0, "floor": 1, "note": ""},
+        "openalex": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Quantum Lattice Spectroscopy",
+                    "year": "2023",
+                    "doi": "10.1000/all-off-1",
+                    "authors": ["Planck, M."],
+                    "abstract": "Cryogenic optical lattices for superconducting quantum bits.",
+                    "pdf_url": "https://example.org/all-off-1.pdf",
+                }
+            ],
+        },
+        "consensus": {
+            "called": False,
+            "tier": None,
+            "hits": [],
+            "switch": "off",
+            "enabled": False,
+            "key_present": False,
+            "remind": "",
+        },
+        "unpaywall": [],
+        "invent_forbid": True,
+    }
+    monkeypatch.setattr(
+        search_mod,
+        "_build_floor_card",
+        lambda question, essay_id, reply, **kwargs: dict(off_topic_card),
+    )
+    called_downloads = False
+
+    def fail_if_called(essay_id: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        nonlocal called_downloads
+        called_downloads = True
+        return {"ok": True, "papers": [], "failures": []}
+
+    monkeypatch.setattr(search_mod, "run_downloads", fail_if_called)
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    prev = essay_dig(seq, "congestion pricing", step="preview", relevance_context=ctx)
+    saved = essay_dig(
+        seq,
+        "congestion pricing",
+        step="save",
+        previewFingerprint=prev["previewFingerprint"],
+        relevance_context=ctx,
+    )
+    assert saved["ok"] is True
+    assert saved["wrote"] is True
+    assert called_downloads is False
+    assert saved["candidate_summary"] == []
+    assert "congestion" in saved["uncovered_terms"]

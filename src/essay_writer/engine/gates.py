@@ -39,11 +39,10 @@ from essay_writer.domain.manuscript_codec import (
     MARGIN_LINE_NUM_RE,
     ZERO_WIDTH_TRANS,
     extract_citation_anchors,
-    format_roman_page,
     is_non_page_locator,
+    missing_printed_pages,
     normalize_quote_text,
     normalize_quote_text_with_hyphen_wraps,
-    parse_roman_page,
     quote_appears_in_normalized,
     strip_punctuation_footnote_superscripts,
 )
@@ -54,7 +53,6 @@ from essay_writer.domain.stylometry import (
     top_polish_highlights,
 )
 
-_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"\s*[-–—]\s*")
 _LEADING_HEADING_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}\.?[)\s]+)"
 )
@@ -258,31 +256,7 @@ def _collect_visual_anchors(visual: VisualBlock) -> list[CitationAnchor]:
 
 def _pages_in_printed(page_spec: str, printed_pages: frozenset[str]) -> list[str]:
     """Return any cited page numbers not found in ``printed_pages``."""
-    raw = page_spec.strip()
-    if not raw:
-        return []
-    if raw in printed_pages:
-        return []
-    parts = [p.strip() for p in _PAGE_RANGE_SEP_RE.split(raw) if p.strip()]
-    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        if len(parts[0]) <= 9 and len(parts[1]) <= 9:
-            start_num, end_num = int(parts[0]), int(parts[1])
-            if start_num <= end_num and (end_num - start_num) <= 50:
-                missing = [
-                    str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages
-                ]
-                return missing
-        return [p for p in parts if p not in printed_pages]
-    if len(parts) == 2:
-        start_roman = parse_roman_page(parts[0])
-        end_roman = parse_roman_page(parts[1])
-        if start_roman is not None and end_roman is not None and start_roman <= end_roman:
-            return [
-                tok
-                for n in range(start_roman, end_roman + 1)
-                if (tok := format_roman_page(n)) is not None and tok not in printed_pages
-            ]
-    return [p for p in parts if p not in printed_pages]
+    return missing_printed_pages(page_spec, printed_pages)
 
 
 def _quote_spans(body: str) -> list[tuple[int, int]]:

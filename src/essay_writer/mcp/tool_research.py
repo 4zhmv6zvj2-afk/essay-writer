@@ -10,6 +10,7 @@ from mcp import types
 
 from essay_writer.domain.claim_audit import extract_source_disagreements
 from essay_writer.domain.ir import (
+    AssignmentContract,
     ClaimGraph,
     ClaimNode,
     EvidenceCatalog,
@@ -17,6 +18,7 @@ from essay_writer.domain.ir import (
     EvidenceSpanRef,
     lint_claim_graph,
 )
+from essay_writer.domain.source_relevance import RelevanceContext
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.engine.evidence_verify import (
@@ -44,6 +46,7 @@ from essay_writer.mcp.confirm_mw import (
     supports_elicitation,
 )
 from essay_writer.research.downloads import essay_download_leftovers
+from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import (
     check_two_registry_existence,
@@ -245,6 +248,22 @@ _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _rubric_criteria_texts(contract: AssignmentContract | None) -> tuple[str, ...]:
+    if contract is None or not contract.rubric_criteria:
+        return ()
+    items: list[str] = []
+    for row in contract.rubric_criteria:
+        criterion = row.criterion.strip()
+        desc = row.top_band_description.strip()
+        if criterion and desc:
+            items.append(f"{criterion}: {desc}")
+        elif criterion:
+            items.append(criterion)
+        elif desc:
+            items.append(desc)
+    return tuple(items)
+
+
 def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
     query = require_str(ctx.args, "query", "a search query")
     smaller = ctx.args.get("smallerQuestions")
@@ -272,6 +291,20 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
         effective_gather_floor = saved_contract.gather_floor
     else:
         effective_gather_floor = None
+    word_cap = cap_for_words(effective_target_words)
+    max_downloads = (
+        max(word_cap, effective_gather_floor or 12)
+        if word_cap is not None
+        else effective_gather_floor
+    )
+    relevance_context = RelevanceContext(
+        question=effective_question,
+        sub_questions=tuple(
+            item.strip() for item in (smaller_arg or ()) if isinstance(item, str) and item.strip()
+        ),
+        rubric_criteria=_rubric_criteria_texts(saved_contract),
+        max_downloads=max_downloads,
+    )
     res = run_two_step_action(
         lambda step, fp: ctx.essay_dig_fn(
             essay_id=ctx.seq_id,
@@ -282,12 +315,18 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
             question=effective_question,
             target_words=effective_target_words,
             gather_floor=effective_gather_floor,
+            relevance_context=relevance_context,
         ),
         requested_step=optional_str(ctx.args, "step"),
         preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
         auto_save=True,
     )
     ok = res.get("ok") is True
+    data: dict[str, Any] = {"result": res}
+    if "candidate_summary" in res:
+        data["candidate_summary"] = res["candidate_summary"]
+    if "uncovered_terms" in res:
+        data["uncovered_terms"] = res["uncovered_terms"]
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -299,7 +338,7 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
             res, "Check your search query and internet connection, then try searching again."
         ),
         essay_id=ctx.seq_id,
-        data={"result": res},
+        data=data,
     )
 
 
@@ -310,11 +349,23 @@ def _action_download_remaining(ctx: _ResearchContext) -> types.CallToolResult:
         if isinstance(raw_candidates, Sequence) and not isinstance(raw_candidates, (str, bytes))
         else None
     )
+    ro_store = store_for(ctx.seq_id, ctx.args, read_only=True)
+    saved_contract = ro_store.load_contract() if ro_store.exists() else None
+    relevance_context = (
+        RelevanceContext(
+            question=saved_contract.question,
+            rubric_criteria=_rubric_criteria_texts(saved_contract),
+            max_downloads=cap_for_words(saved_contract.word_band.target_words),
+        )
+        if saved_contract is not None
+        else None
+    )
     res = run_two_step_action(
         lambda step, _fp: ctx.essay_download_leftovers_fn(
             essay_id=ctx.seq_id,
             step=step,
             extra_candidates=extra_candidates,
+            relevance_context=relevance_context,
         ),
         requested_step=optional_str(ctx.args, "step"),
         auto_save=True,
