@@ -46,7 +46,8 @@ from essay_writer.domain.stylometry import (
     standard_profile,
 )
 from essay_writer.engine.evidence_verify import load_verified_source_texts
-from essay_writer.engine.gates import GateReport, run_unified_gates
+from essay_writer.engine.gates import GateReport
+from essay_writer.engine.sequence_eval import SequenceEvaluation, evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
@@ -619,17 +620,21 @@ def compute_phase(
     store: SequenceStore,
     *,
     word_count_acknowledged: bool | None = None,
+    evaluation: SequenceEvaluation | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
     if store.is_version_archived():
         return Phase.COMPLETE
 
-    contract = store.load_contract()
+    usable_eval = (
+        evaluation if evaluation is not None and evaluation.essay_id == store.essay_id else None
+    )
+    contract = usable_eval.contract if usable_eval is not None else store.load_contract()
     if contract is None or store.is_contract_reopen_required():
         return Phase.INGEST_CONTRACT
 
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
+    evidence = usable_eval.evidence if usable_eval is not None else store.load_evidence()
+    claim_graph = usable_eval.claim_graph if usable_eval is not None else store.load_claim_graph()
     if evidence is None or claim_graph is None:
         return Phase.EVIDENCE_GRAPH
     if not store.is_plan_approved():
@@ -638,7 +643,9 @@ def compute_phase(
     if store.is_drafting_reopen_required():
         return Phase.MICRO_SHEET_AND_DRAFTING
 
-    manuscript = store.load_latest_manuscript()
+    manuscript = (
+        usable_eval.manuscript if usable_eval is not None else store.load_latest_manuscript()
+    )
     if manuscript is None:
         return Phase.MICRO_SHEET_AND_DRAFTING
 
@@ -650,30 +657,22 @@ def compute_phase(
     elif not drafted_set:
         return Phase.MICRO_SHEET_AND_DRAFTING
 
-    effective_wc_ack = (
-        store.is_word_count_acknowledged(manuscript.ir_sha256)
-        if word_count_acknowledged is None
-        else word_count_acknowledged
-    )
-    profile = _resolve_profile(store)
-    loaded_evidence = load_verified_source_texts(
-        store.essay_id,
-        evidence,
-        base_dir=store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
-    if not gate_report.passed:
+    gate_report: GateReport | None = None
+    if (
+        usable_eval is not None
+        and usable_eval.gate_report is not None
+        and usable_eval.manuscript is not None
+        and usable_eval.manuscript.ir_sha256 == manuscript.ir_sha256
+        and (
+            word_count_acknowledged is None
+            or usable_eval.word_count_acknowledged == word_count_acknowledged
+        )
+    ):
+        gate_report = usable_eval.gate_report
+    else:
+        fresh_eval = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
+        gate_report = fresh_eval.gate_report
+    if gate_report is None or not gate_report.passed:
         return Phase.VERIFY_AND_REVISE
 
     passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
@@ -816,7 +815,6 @@ def resume_status(
     evidence = store.load_evidence()
     claim_graph = store.load_claim_graph()
     manuscript = store.load_latest_manuscript()
-    profile = _resolve_profile(store)
     pending_actions = tuple(store.list_pending_tx())
     open_tickets = _open_revision_tickets(store)
 
@@ -846,11 +844,7 @@ def resume_status(
         else MappingProxyType({})
     )
 
-    effective_wc_ack = (
-        store.is_word_count_acknowledged(latest_ir)
-        if word_count_acknowledged is None and latest_ir is not None
-        else bool(word_count_acknowledged)
-    )
+    evaluation: SequenceEvaluation | None = None
     gate_blockers_count = 0
     if (
         manuscript is not None
@@ -858,26 +852,18 @@ def resume_status(
         and evidence is not None
         and not remaining_ids
     ):
-        loaded_evidence = load_verified_source_texts(
-            store.essay_id,
-            evidence,
-            base_dir=store.db_path.parent,
+        evaluation = evaluate_sequence(
+            store,
+            word_count_acknowledged=word_count_acknowledged,
         )
-        gate_report = run_unified_gates(
-            manuscript,
-            contract=contract,
-            evidence=evidence,
-            claim_graph=claim_graph,
-            profile=profile,
-            gathered_texts=loaded_evidence.gathered_texts,
-            source_texts_by_id=loaded_evidence.texts_by_source_id,
-            edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-            disk_blockers=loaded_evidence.disk_blockers,
-            word_count_acknowledged=effective_wc_ack,
-        )
-        gate_blockers_count = len(gate_report.blockers)
+        if evaluation.gate_report is not None:
+            gate_blockers_count = len(evaluation.gate_report.blockers)
 
-    current_phase = compute_phase(store, word_count_acknowledged=word_count_acknowledged)
+    current_phase = compute_phase(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+        evaluation=evaluation,
+    )
     phase_idx = PHASE_ORDER.index(current_phase)
     completed_phases = PHASE_ORDER[:phase_idx]
 
@@ -1426,7 +1412,6 @@ def commit_section(
     latest = store.load_latest_manuscript()
     contract = store.load_contract()
     evidence = store.load_evidence()
-    profile = _resolve_profile(store)
     claim_graph = store.load_claim_graph()
 
     require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
@@ -1494,28 +1479,13 @@ def commit_section(
     )
 
     saved = store.save_manuscript(candidate, actor=actor, summary=diff_summary)
-    effective_wc_ack = (
-        store.is_word_count_acknowledged(saved.ir_sha256)
-        if word_count_acknowledged is None
-        else word_count_acknowledged
+    evaluation = evaluate_sequence(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
     )
-    loaded_evidence = load_verified_source_texts(
-        store.essay_id,
-        evidence,
-        base_dir=store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        saved,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
+    if evaluation.gate_report is None:
+        raise RuntimeError(f"Failed to evaluate newly saved manuscript for {store.essay_id!r}.")
+    gate_report = evaluation.gate_report
     if gate_report.blockers:
         store.append_provenance(
             "gate_blockers",
@@ -1534,7 +1504,11 @@ def commit_section(
         MappingProxyType({k: tuple(v) if isinstance(v, list) else v for k, v in item.items()})
         for item in find_unanchored_citations(parsed_section, evidence)
     )
-    phase = compute_phase(store, word_count_acknowledged=word_count_acknowledged)
+    phase = compute_phase(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+        evaluation=evaluation,
+    )
     return CommitSectionResult(
         manuscript=saved,
         gate_report=gate_report,

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from essay_writer.engine.compiler import (
     CompileError,
+    CompileReadiness,
     CompileResult,
     compile_deliverables,
+    verify_ready_for_compile,
 )
 from essay_writer.engine.evidence_verify import (
     LoadedEvidenceTexts,
@@ -43,11 +45,16 @@ from essay_writer.engine.reviewer import (
     inspect_for_review,
     record_review_verdict,
 )
+from essay_writer.engine.sequence_eval import (
+    SequenceEvaluation,
+    evaluate_sequence,
+)
 
 __all__ = [
     "PHASE_ORDER",
     "CommitSectionResult",
     "CompileError",
+    "CompileReadiness",
     "CompileResult",
     "GateReport",
     "HostSliceExecutor",
@@ -57,6 +64,7 @@ __all__ = [
     "ReviewContext",
     "SectionExecutor",
     "SectionSlice",
+    "SequenceEvaluation",
     "VerifiedEvidenceBundle",
     "WorkflowGateError",
     "apply_micro_writing_sheet",
@@ -67,6 +75,7 @@ __all__ = [
     "compile_deliverables",
     "compute_phase",
     "count_manuscript_words",
+    "evaluate_sequence",
     "inspect_for_review",
     "load_verified_source_texts",
     "next_section_slice",
@@ -76,4 +85,5 @@ __all__ = [
     "run_unified_gates",
     "skip_micro_writing_sheet",
     "verify_and_open_evidence",
+    "verify_ready_for_compile",
 ]

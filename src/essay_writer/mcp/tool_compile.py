@@ -18,10 +18,10 @@ from essay_writer.engine.compiler import (
     CompileError,
     compile_deliverables,
     generate_version_track_changes,
+    verify_ready_for_compile,
 )
-from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm import compute_phase
-from essay_writer.engine.gates import run_unified_gates
+from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.mcp.common import (
     coerce_bool,
@@ -32,7 +32,6 @@ from essay_writer.mcp.common import (
     sanitize_preview_line,
     store_for,
     summarize_manuscript_visuals,
-    validate_draft_ready_for_approval,
     version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import (
@@ -67,18 +66,17 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             essay_id=ctx.seq_id,
             phase="INGEST_CONTRACT",
         )
-    manuscript = ro_store.load_latest_manuscript()
-    contract = ro_store.load_contract()
-    evidence = ro_store.load_evidence()
-    claim_graph = ro_store.load_claim_graph()
-    profile = ro_store.load_profile()
-    effective_wc_ack = (
-        ro_store.is_word_count_acknowledged(manuscript.ir_sha256)
-        if manuscript is not None
-        else False
-    )
-    phase = compute_phase(ro_store, word_count_acknowledged=effective_wc_ack).value
-    if manuscript is None:
+    evaluation = evaluate_sequence(ro_store)
+    manuscript = evaluation.manuscript
+    contract = evaluation.contract
+    evidence = evaluation.evidence
+    effective_wc_ack = evaluation.word_count_acknowledged
+    phase = compute_phase(
+        ro_store,
+        word_count_acknowledged=effective_wc_ack,
+        evaluation=evaluation,
+    ).value
+    if manuscript is None or evaluation.gate_report is None:
         return make_result(
             tool="essay_compile",
             action=ctx.action,
@@ -94,23 +92,7 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
                 "blockers": [],
             },
         )
-    loaded_evidence = load_verified_source_texts(
-        ro_store.essay_id,
-        evidence,
-        base_dir=ro_store.db_path.parent,
-    )
-    gate_report = run_unified_gates(
-        manuscript,
-        contract=contract,
-        evidence=evidence,
-        claim_graph=claim_graph,
-        profile=profile,
-        gathered_texts=loaded_evidence.gathered_texts,
-        source_texts_by_id=loaded_evidence.texts_by_source_id,
-        edge_stripped_source_texts_by_id=loaded_evidence.edge_stripped_texts_by_source_id,
-        disk_blockers=loaded_evidence.disk_blockers,
-        word_count_acknowledged=effective_wc_ack,
-    )
+    gate_report = evaluation.gate_report
     verdict = ro_store.load_passing_verdict_for(manuscript.ir_sha256)
     review_passed = (
         verdict is not None
@@ -212,18 +194,20 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
 
 def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     store = store_for(ctx.seq_id, ctx.args)
-    manuscript, gate_report, effective_wc_ack = validate_draft_ready_for_approval(
+    readiness = verify_ready_for_compile(
         store,
+        require_student_approval=False,
         word_count_acknowledged=None,
     )
-    verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-    contract = store.load_contract()
-    evidence = store.load_evidence()
+    manuscript = readiness.manuscript
+    gate_report = readiness.gate_report
+    effective_wc_ack = readiness.word_count_acknowledged
+    verdict = readiness.verdict
+    contract = readiness.evaluation.contract
+    evidence = readiness.evaluation.evidence
     two_line_check = format_two_line_verification_note(gate_report, verdict, evidence)
-    formatted_claim_notes = (
-        format_claim_support_notes_payload(verdict.claim_support_notes, evidence)
-        if verdict is not None
-        else []
+    formatted_claim_notes = format_claim_support_notes_payload(
+        verdict.claim_support_notes, evidence
     )
     examiner_briefing = build_examiner_briefing(contract, verdict)
     visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
@@ -269,7 +253,11 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "Confirm to unlock final Word compilation, or discard to make edits first."
             ),
             essay_id=ctx.seq_id,
-            phase=compute_phase(store, word_count_acknowledged=effective_wc_ack).value,
+            phase=compute_phase(
+                store,
+                word_count_acknowledged=effective_wc_ack,
+                evaluation=readiness.evaluation,
+            ).value,
             data={
                 "staged": True,
                 "tx_id": pending.tx_id,
@@ -282,7 +270,11 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         )
 
     approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
-    phase = compute_phase(store, word_count_acknowledged=effective_wc_ack).value
+    phase = compute_phase(
+        store,
+        word_count_acknowledged=effective_wc_ack,
+        evaluation=readiness.evaluation,
+    ).value
     return make_result(
         tool="essay_compile",
         action=ctx.action,
