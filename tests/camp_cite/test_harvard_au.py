@@ -1285,3 +1285,162 @@ def test_harvard_au_and_parse_common_adversarial_redos_linear_time() -> None:
         parse_references(p)
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.5, f"Adversarial parsing took {elapsed:.3f}s (expected <0.5s)"
+
+
+# ---------------------------------------------------------------------------
+# 8. Film/AV Alignment, AU Legal Auto-Detect, Italic Exemptions & Security Hardening
+# ---------------------------------------------------------------------------
+
+
+def test_unsw_film_descriptor_check_convert_and_av_parsing() -> None:
+    # 1. Valid film card with genre="film" (emits "film", not "motion picture")
+    film_card = SourceCard(
+        source_id="f1",
+        source_type=SourceType.AUDIOVISUAL,
+        raw_source_type="film",
+        published_date=PartialDate(year=1979),
+        title="My Brilliant Career",
+        genre="film",
+        publisher="NSWFC",
+        publisher_place="Sydney",
+    )
+    gen = generate((film_card,), style_id="harvard_au")
+    assert gen.citations[0].parenthetical == "(My Brilliant Career, 1979)"
+    assert gen.entries[0].text == "My Brilliant Career, 1979, film, NSWFC, Sydney."
+
+    draft = TextDraftInput(
+        body=f"Australian cinema evolved {gen.citations[0].parenthetical}.",
+        references=gen.entries[0].text,
+    )
+    chk = check(draft, style_id="harvard_au")
+    assert chk.verdict == "ready", [(i.code, i.message) for i in chk.issues]
+
+    conv = convert(draft, target_style="apa7", source_style="auto")
+    assert conv.verdict in {"ready", "needs_input"}, conv.summary
+    assert conv.source_style_id == "harvard_au"
+    assert conv.references_converted == 1
+    assert conv.citations_converted == 1
+
+    # 2. Canonical UNSW audiovisual lines parse back as SourceType.AUDIOVISUAL (not BOOK)
+    av_lines = [
+        "My Brilliant Career, 1979, motion picture, NSWFC, Sydney.",
+        "My Brilliant Career, 1979, film, NSWFC, Sydney.",
+        "Four Corners 2024, television program, ABC, Sydney, 14 May.",
+        "Climate briefing 2024, online video, 10 June, YouTube, accessed 12 June 2024, <https://example.org/v>.",
+        "Lingua Franca 2007, podcast radio programme, ABC Radio National, 16 June, accessed 20 June 2007, <https://example.org/p>.",
+    ]
+    parsed = parse_references(av_lines)
+    for cand, raw_l in zip(parsed, av_lines, strict=True):
+        assert cand.card is not None, raw_l
+        assert cand.card.source_type == SourceType.AUDIOVISUAL, (raw_l, cand.card.source_type)
+
+
+def test_au_legal_case_law_and_legislation_auto_detect_and_convert() -> None:
+    case_draft = TextDraftInput(
+        body="See (Mabo v Queensland (No 2) 1992).",
+        references="Mabo v Queensland (No 2) (1992) 175 CLR 1.",
+    )
+    for tgt in ("apa7", "harvard_ctr"):
+        rep = convert(case_draft, target_style=tgt, source_style="auto")
+        assert rep.verdict != "refused", (tgt, rep.summary, rep.issues)
+        assert rep.source_style_id == "harvard_au", (tgt, rep.source_style_id)
+        assert rep.citations_converted == 1, (tgt, rep.summary)
+        assert rep.references_converted == 1, (tgt, rep.summary)
+
+    leg_draft = TextDraftInput(
+        body="Protection applies (Privacy Act 1988 (Cth), s. 13).",
+        references="Privacy Act 1988 (Cth).",
+    )
+    for tgt in ("apa7", "harvard_ctr"):
+        rep = convert(leg_draft, target_style=tgt, source_style="auto")
+        assert rep.verdict != "refused", (tgt, rep.summary, rep.issues)
+        assert rep.source_style_id == "harvard_au", (tgt, rep.source_style_id)
+        assert rep.citations_converted == 1, (tgt, rep.summary)
+        assert rep.references_converted == 1, (tgt, rep.summary)
+
+    # Negative guards: UK CTR and US APA legal drafts must NOT falsely trigger harvard_au or mixed-source-style
+    uk_ctr_draft = TextDraftInput(
+        body="See (R (Miller) v Prime Minister, 2019) and (Smith and Jones, 2020).",
+        references=(
+            "R (Miller) v Prime Minister [2019] UKSC 41.\n"
+            "Smith, A. and Jones, B. (2020) Public law. London: Oxford University Press."
+        ),
+    )
+    uk_conv = convert(uk_ctr_draft, target_style="apa7", source_style="auto")
+    assert uk_conv.verdict != "refused", (uk_conv.summary, uk_conv.issues)
+    assert uk_conv.source_style_id == "harvard_ctr"
+
+    us_apa_draft = TextDraftInput(
+        body="See (Brown v. Board of Education, 1954) and (Smith & Jones, 2020).",
+        references=(
+            "Brown v. Board of Education, 347 U.S. 483 (1954).\n"
+            "Smith, A., & Jones, B. (2020). Constitutional history. Oxford University Press."
+        ),
+    )
+    us_conv = convert(us_apa_draft, target_style="harvard_au", source_style="auto")
+    assert us_conv.verdict != "refused", (us_conv.summary, us_conv.issues)
+    assert us_conv.source_style_id == "apa7"
+
+
+def test_unsw_roman_only_conference_paper_and_dateless_social_media_exempt(
+    tmp_path: Path,
+) -> None:
+    doc = Document()
+    doc.add_paragraph("Findings align (Gillard 2016; Taylor 2023).")
+    doc.add_heading("References", level=1)
+    doc.add_paragraph("Gillard, J 2016, 'Education transforms futures', social media post.")
+    doc.add_paragraph("Taylor, S 2023, 'Grid storage', conference paper.")
+    path = tmp_path / "roman_exempt.docx"
+    doc.save(str(path))
+
+    rep = check(path, style_id="harvard_au")
+    assert rep.verdict == "ready", [(i.code, i.message) for i in rep.issues]
+    assert not any(i.code == "ref-missing-italics" for i in rep.issues)
+
+
+def test_unsw_security_bounds_control_bidi_and_url_angle_encoding() -> None:
+    from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
+    from camp_cite.styles._parse_common import parse_natural_editors
+    from camp_cite.styles.harvard_au._common import RunBuilder, append_unsw_online_tail
+
+    # 1. Translator clause bounded & parse_natural_editors capped at MAX_CONTRIBUTOR_COUNT
+    many_eds = ", ".join(f"A Person{i}" for i in range(MAX_CONTRIBUTOR_COUNT + 50))
+    parsed_eds = parse_natural_editors(many_eds)
+    assert len(parsed_eds) <= MAX_CONTRIBUTOR_COUNT
+
+    long_trans_ref = f"Smith, A 2020, Book title, trans. {'A ' * 130}Translator, MUP, Sydney."
+    parsed_tr = parse_references(long_trans_ref)
+    assert parsed_tr[0].card is not None
+    assert len(parsed_tr[0].card.translators) == 0  # >240-char translator clause safely rejected
+
+    # 2. Control/bidi stripped on plain-text parse and check() issue messages
+    dirty_ref = "Smith, JA\u202e 2020, 'Clean\x07 title', Journal\u200f, vol. 1, pp. 1-5."
+    cand = parse_references(dirty_ref)[0]
+    assert cand.card is not None
+    assert "\u202e" not in cand.card.authors[0].family
+    assert "\x07" not in cand.card.title
+    assert "\u200f" not in cand.card.container_title
+
+    dirty_check = check(
+        TextDraftInput(
+            body="Bad citation (Smith\u202e, 2020\x07) and (Jones\u200f and Lee 2021).",
+            references="Smith, A 2020, Title, Pub, Sydney.",
+        ),
+        style_id="harvard_au",
+    )
+    assert dirty_check.issues
+    for issue in dirty_check.issues:
+        for ch in ("\u202e", "\x07", "\u200f"):
+            assert ch not in issue.message, issue.message
+
+    # 3. Literal < / > in URL percent-encoded before wrapping in <URL>
+    b = RunBuilder()
+    card_angle_url = SourceCard(
+        source_id="u1",
+        source_type=SourceType.WEBPAGE,
+        url="https://example.org/q?a=1<2>3",
+        accessed_date=PartialDate(year=2024, month=5, day=1),
+    )
+    append_unsw_online_tail(b, card_angle_url)
+    assert "<https://example.org/q?a=1%3C2%3E3>" in b.text
+    assert b.text.count("<") == 1 and b.text.count(">") == 1

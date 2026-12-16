@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
+from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT
 from camp_cite.identifiers import (
     canonical_doi,
     canonical_url,
@@ -1016,7 +1017,7 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
             parts_comma[1].split(" and ")[0].split(" & ")[0].strip()
         ):
             contribs, _ed, _et, _w = parse_reference_author_slot(cleaned)
-            return tuple(replace(c, role="editor") for c in contribs)
+            return tuple(replace(c, role="editor") for c in contribs[:MAX_CONTRIBUTOR_COUNT])
 
     # Natural order: "C. Brown & D. Patel" or "A. Smith, B. Jones, & C. Lee"
     segments = [
@@ -1024,6 +1025,8 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
     ]
     editors: list[Contributor] = []
     for seg in segments:
+        if len(editors) >= MAX_CONTRIBUTOR_COUNT:
+            break
         split = split_natural_person_parts(seg)
         if split is not None:
             family, given, suffix = split
@@ -1826,18 +1829,23 @@ def strip_doi_and_urls_common(text: str) -> tuple[str, str, str, str, list[str]]
             if ax and not arxiv_id:
                 arxiv_id = ax
             working = working.replace(full_tok, " ", 1)
+        if doi and url:
+            break
 
-    for m_url in list(_URL_TOKEN_RE.finditer(working)):
-        tok = strip_trailing_url_punct(m_url.group(0))
-        d, u, ax = extract_doi_or_url(tok)
-        if d and not doi:
-            doi = d
-            working = working.replace(tok, " ", 1)
-        elif u and not url:
-            url = u
-            if ax and not arxiv_id:
-                arxiv_id = ax
-            working = working.replace(tok, " ", 1)
+    if not (doi and url):
+        for m_url in list(_URL_TOKEN_RE.finditer(working)):
+            tok = strip_trailing_url_punct(m_url.group(0))
+            d, u, ax = extract_doi_or_url(tok)
+            if d and not doi:
+                doi = d
+                working = working.replace(tok, " ", 1)
+            elif u and not url:
+                url = u
+                if ax and not arxiv_id:
+                    arxiv_id = ax
+                working = working.replace(tok, " ", 1)
+            if doi and url:
+                break
 
     if not doi:
         m_doi = _DOI_PREFIX_TOKEN_RE.search(working)

@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Final, Literal
 
+from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT, strip_control_and_bidi
 from camp_cite.model import (
     Contributor,
     ParseCandidate,
@@ -48,23 +49,23 @@ _UNSW_REF_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _UNSW_AI_RETRIEVED_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s*+\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>\"']{4,300})\.?$",
+    r"\bRetrieved\s++([A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2}),\s*+from\s++(https?://[^\s<>\"']{4,300})\.?$",
     re.IGNORECASE,
 )
 _UNSW_ACCESSED_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s*+\b(?:accessed|viewed)\s++(\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})(?:,\s*+|\s++from\s++)(?:<(https?://[^\s<>\"']{4,300})>|(https?://[^\s<>\"']{4,300})|([^,.<>\n]{2,120}))\.?$",
+    r"\b(?:accessed|viewed)\s++(\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})(?:,\s*+|\s++from\s++)(?:<(https?://[^\s<>\"']{4,300})>|(https?://[^\s<>\"']{4,300})|([^,.<>\n]{2,120}))\.?$",
     re.IGNORECASE,
 )
 _UNSW_ACCESSED_ONLY_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s*+\b(?:accessed|viewed)\s++(\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})\b",
+    r"\b(?:accessed|viewed)\s++(\d{1,2}\s++[A-Za-z]{3,10}\.?\s++\d{4}|[A-Za-z]{3,10}\.?\s++\d{1,2},\s*+\d{4}|[A-Za-z]{3,10}\.?\s++\d{4}|\d{4}-\d{2}-\d{2})\b",
     re.IGNORECASE,
 )
 _UNSW_ANGLE_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s*+<(https?://[^\s<>\"']{4,300})>\.?$",
+    r"<(https?://[^\s<>\"']{4,300})>\.?$",
     re.IGNORECASE,
 )
 _UNSW_DOI_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r",?\s*+\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})\.?$",
+    r"\bdoi:\s*+(10\.\d{4,9}/[^\s<>()\"']{1,200})\.?$",
     re.IGNORECASE,
 )
 _CHAPTER_IN_UNSW_RE: Final[re.Pattern[str]] = re.compile(
@@ -92,9 +93,41 @@ _EDITION_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _TRANS_UNSW_RE: Final[re.Pattern[str]] = re.compile(
-    r"^trans\.\s++(.+)$",
+    r"^trans\.\s++(.{1,240})$",
     re.IGNORECASE,
 )
+_UNSW_AV_DESCRIPTORS: Final[frozenset[str]] = frozenset(
+    {
+        "motion picture",
+        "film",
+        "movie",
+        "feature film",
+        "documentary",
+        "television program",
+        "television programme",
+        "tv program",
+        "tv programme",
+        "tv series",
+        "online video",
+        "video",
+        "webinar",
+        "podcast",
+        "podcast radio programme",
+        "podcast radio program",
+        "audio podcast",
+    }
+)
+_UNSW_FILM_DESCRIPTORS: Final[frozenset[str]] = frozenset(
+    {"motion picture", "film", "movie", "feature film", "documentary"}
+)
+_UNSW_AU_CASE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^([^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018\n]{2,120}?)\s++(\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z][A-Za-z0-9\s]{1,40}|\[(?:1[5-9]\d{2}|20\d{2})\]\s++[A-Z]{2,10}\s++\d{1,5})\.?$"
+)
+_UNSW_AU_LEG_RE: Final[re.Pattern[str]] = re.compile(
+    r"^([A-Z][^\n]{2,160}?\b(?:Act|Ordinance|Regulations?|Bill)\b[^\n]{0,40}?)\s++\((Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)\.?$",
+    re.IGNORECASE,
+)
+_EMBEDDED_YEAR_SIMPLE_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
 _THESIS_UNSW_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:unpublished\s++)?(?:phd|dphil|doctoral|master'?s|masters|honours|ma|msc|mphil|undergraduate)\s++(?:thesis|dissertation)$",
     re.IGNORECASE,
@@ -273,14 +306,81 @@ def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     return parse_author_date_citations(text, style_id="harvard_au")
 
 
+def _parse_unsw_legal_reference(line: str, index: int) -> ParseCandidate | None:
+    """Parse canonical Australian Harvard case law and legislation references."""
+    case_m = _UNSW_AU_CASE_RE.fullmatch(line)
+    if case_m is not None:
+        case_name = case_m.group(1).strip(" ,.")
+        legal_cit = case_m.group(2).strip(" .")
+        yr_m = _EMBEDDED_YEAR_SIMPLE_RE.search(legal_cit)
+        yr_int = int(yr_m.group(1)) if yr_m is not None else None
+        yr_str = str(yr_int) if yr_int is not None else ""
+        card = SourceCard(
+            source_id=f"R{index + 1}",
+            source_type=SourceType.CASE_LAW,
+            title=case_name,
+            legal_citation=legal_cit,
+            published_date=PartialDate(year=yr_int, status="published")
+            if yr_int is not None
+            else None,
+        )
+        card = tag_parsed_provenance(card)
+        return ParseCandidate(
+            raw_text=line,
+            kind="reference",
+            confidence="high",
+            start=0,
+            end=len(line),
+            card=card,
+            warnings=(),
+            extra={"year_suffix": "", "year_norm": yr_str},
+        )
+
+    leg_m = _UNSW_AU_LEG_RE.fullmatch(line)
+    if leg_m is not None:
+        title = leg_m.group(1).strip(" ,.")
+        juris_raw = leg_m.group(2).strip()
+        juris = "AU" if juris_raw.casefold() == "cth" else juris_raw
+        yr_m = _EMBEDDED_YEAR_SIMPLE_RE.search(title)
+        yr_int = int(yr_m.group(1)) if yr_m is not None else None
+        yr_str = str(yr_int) if yr_int is not None else ""
+        card = SourceCard(
+            source_id=f"R{index + 1}",
+            source_type=SourceType.LEGISLATION,
+            title=title,
+            jurisdiction=juris,
+            legal_citation=f"({juris_raw})",
+            published_date=PartialDate(year=yr_int, status="published")
+            if yr_int is not None
+            else None,
+        )
+        card = tag_parsed_provenance(card)
+        return ParseCandidate(
+            raw_text=line,
+            kind="reference",
+            confidence="high",
+            start=0,
+            end=len(line),
+            card=card,
+            warnings=(),
+            extra={"year_suffix": "", "year_norm": yr_str},
+        )
+    return None
+
+
 def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
-    line = " ".join(raw_line.strip().split())
+    scrubbed_raw = strip_control_and_bidi(raw_line)
+    line = " ".join(scrubbed_raw.strip().split())
     if not line or len(line) < 10 or has_placeholder_brackets(line):
-        return make_unparsed_reference(raw_line)
+        return make_unparsed_reference(scrubbed_raw)
+
+    legal_cand = _parse_unsw_legal_reference(line, index)
+    if legal_cand is not None:
+        return legal_cand
 
     split_ay = split_unsw_author_year(line)
     if split_ay is None:
-        return make_unparsed_reference(raw_line)
+        return make_unparsed_reference(scrubbed_raw)
 
     author_slot, year_token, after_date = split_ay
     pub_date, year_suffix, year_norm = parse_date_paren_content(year_token, "")
@@ -335,7 +435,7 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
     # Strip trailing period from remaining body
     after_date = after_date.rstrip(" .").strip()
     if not after_date:
-        return make_unparsed_reference(raw_line)
+        return make_unparsed_reference(scrubbed_raw)
 
     # 2. Parse author slot and expand stacked all-caps initials!
     authors: tuple[Contributor, ...] = ()
@@ -492,16 +592,56 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
             elif url:
                 source_type = SourceType.WEBPAGE
     else:
-        # 4. Branch B: Standalone title (Book, Report, Webpage, Software, Dataset, Standard)
+        # 4. Branch B: Standalone title (Book, Report, Webpage, Software, Audiovisual, Dataset, Standard)
         segs = _split_top_level_commas(after_date)
         if not segs:
-            return make_unparsed_reference(raw_line)
-        title = segs[0].strip()
+            return make_unparsed_reference(scrubbed_raw)
+        first_seg_low = segs[0].strip().casefold()
+        raw_source_type = ""
+        if first_seg_low in _UNSW_AV_DESCRIPTORS:
+            # Title-led UNSW audiovisual: "My Brilliant Career, 1979, film, NSWFC, Sydney."
+            source_type = SourceType.AUDIOVISUAL
+            title = author_slot
+            authors = ()
+            editors = ()
+            genre = segs[0].strip()
+            if first_seg_low in _UNSW_FILM_DESCRIPTORS:
+                raw_source_type = "film"
+            elif "podcast" in first_seg_low:
+                raw_source_type = "podcast"
+            elif "television" in first_seg_low or "tv " in first_seg_low:
+                raw_source_type = "tv_programme"
+            else:
+                raw_source_type = "video"
+            rest_segs = segs[1:]
+        else:
+            title = segs[0].strip()
+            rest_segs = segs[1:]
+
         tail_plain = []
-        for seg in segs[1:]:
+        for seg in rest_segs:
             seg_clean = seg.strip()
             if not seg_clean:
                 continue
+            if seg_clean.casefold() in _UNSW_AV_DESCRIPTORS and source_type == SourceType.OTHER:
+                source_type = SourceType.AUDIOVISUAL
+                genre = seg_clean
+                if seg_clean.casefold() in _UNSW_FILM_DESCRIPTORS:
+                    raw_source_type = "film"
+                elif "podcast" in seg_clean.casefold():
+                    raw_source_type = "podcast"
+                elif "television" in seg_clean.casefold() or "tv " in seg_clean.casefold():
+                    raw_source_type = "tv_programme"
+                else:
+                    raw_source_type = "video"
+                continue
+            dm_m = _DAY_MONTH_UK_RE.fullmatch(seg_clean)
+            if dm_m is not None and not dm_m.group(3) and source_type == SourceType.AUDIOVISUAL:
+                dy = int(dm_m.group(1))
+                mo = _MONTH_MAP.get(dm_m.group(2).casefold())
+                if mo is not None and 1 <= dy <= 31:
+                    pub_date = replace(pub_date, month=mo, day=dy)
+                    continue
             ed_m = _EDITION_UNSW_RE.fullmatch(seg_clean)
             if ed_m is not None:
                 edition = ed_m.group(1)
@@ -511,7 +651,7 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
                 tr_raw = _expand_natural_editor_initials(tr_m.group(1).strip())
                 translators = tuple(
                     replace(_expand_contributor_initials(c), role="translator")
-                    for c in parse_natural_editors(tr_raw)
+                    for c in parse_natural_editors(tr_raw)[:MAX_CONTRIBUTOR_COUNT]
                 )
                 continue
             rep_m = _REPORT_NUM_UNSW_RE.fullmatch(seg_clean)
@@ -550,12 +690,13 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
             elif len(tail_plain) == 1:
                 publisher = tail_plain[0]
 
-    if not title or (not authors and not editors):
-        return make_unparsed_reference(raw_line)
+    if not title or (not authors and not editors and source_type != SourceType.AUDIOVISUAL):
+        return make_unparsed_reference(scrubbed_raw)
 
     card = SourceCard(
         source_id=f"R{index + 1}",
         source_type=source_type,
+        raw_source_type=raw_source_type if source_type == SourceType.AUDIOVISUAL else "",
         authors=authors,
         editors=editors,
         translators=translators,
@@ -588,11 +729,11 @@ def _parse_single_unsw_reference(raw_line: str, index: int) -> ParseCandidate:
         "medium" if (warnings or source_type == SourceType.OTHER) else "high"
     )
     return ParseCandidate(
-        raw_text=raw_line.strip(),
+        raw_text=scrubbed_raw.strip(),
         kind="reference",
         confidence=conf,
         start=0,
-        end=len(raw_line.strip()),
+        end=len(scrubbed_raw.strip()),
         card=card,
         warnings=tuple(warnings),
         extra={"year_suffix": year_suffix, "year_norm": year_norm},

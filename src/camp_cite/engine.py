@@ -12,6 +12,7 @@ from typing import Any, Final
 from camp_cite.coerce import (
     mapping_to_source_card,
     normalize_source_type,
+    strip_control_and_bidi,
 )
 from camp_cite.docx_io import (
     DocxConvertedReference,
@@ -170,15 +171,29 @@ _UNSW_ITALIC_EXEMPT_THESIS_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _UNSW_ITALIC_EXEMPT_CONF_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bpaper\s++presented\s++at\b",
+    r"(?:\bpaper\s++presented\s++at\b|,\s*+conference\s++paper\b)",
     re.IGNORECASE,
 )
 _UNSW_ITALIC_EXEMPT_SOCIAL_RE: Final[re.Pattern[str]] = re.compile(
-    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+[A-Za-z0-9/ .-]{1,40}\s++(?:post|tweet|status\s++update)\s*+,",
+    r"['\u2018][^'\u2018\u2019]{2,260}['\u2019],\s*+(?:social\s++media|[A-Za-z0-9/ .-]{1,40})\s++(?:post|tweet|status\s++update)(?=[,.\s]|$)",
     re.IGNORECASE,
 )
 _UNSW_FILM_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r",\s*+motion\s++picture\b",
+    r",\s*+(?:motion\s++picture|feature\s++film|film|movie|documentary)(?=[,.\s]|$)",
+    re.IGNORECASE,
+)
+_LEGAL_CASE_REPORTER_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018\n]{2,120}\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z]|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Z]{2,10}\b)"
+)
+_AU_LEGAL_CASE_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[^'\u2018\n]{2,160}\bv\.?\s++[^'\u2018,\n]{2,120}\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++|\[(?:1[5-9]\d{2}|20\d{2})\]\s++)(?:CLR|HCA|FCA|FCAFC|ALR|FCR|FLR|NSWLR|NSWCA|NSWSC|VR|VSCA|VSC|Qd\s++R|QCA|QSC|SASR|SASC|WAR|WASCA|Tas\s++R|ACTLR|NTLR|FamCA|AATA)\b"
+)
+_AU_LEGAL_STATUTE_REF_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Z][^\n]{2,160}\b(?:Act|Ordinance|Regulations?|Bill)\b[^\n]{0,40}\s++\((?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\)\.?$",
+    re.IGNORECASE,
+)
+_AU_JURIS_PAREN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT)\s*+\)$",
     re.IGNORECASE,
 )
 _JURIS_TAIL_PAREN_RE: Final[re.Pattern[str]] = re.compile(
@@ -1614,12 +1629,13 @@ def _check_in_text_citation(
     org_ref_keys: frozenset[str] = frozenset(),
     title_led_film_keys: frozenset[str] = frozenset(),
 ) -> None:
-    if not cit.is_collapsed_continuation and _DOUBLE_PUNCT_RE.search(cit.raw):
+    safe_raw = strip_control_and_bidi(cit.raw)
+    if not cit.is_collapsed_continuation and _DOUBLE_PUNCT_RE.search(safe_raw):
         issues.append(
             CheckIssue(
                 code="double-punctuation",
                 severity="warning",
-                message=f"Double or misplaced punctuation in citation {cit.raw}.",
+                message=f"Double or misplaced punctuation in citation {safe_raw}.",
                 location=cit.location,
                 suggestion="Remove the duplicated punctuation mark.",
             )
@@ -1639,7 +1655,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-ampersand-in-harvard",
                         severity="error",
-                        message=f"Citation {cit.raw} uses '&' instead of 'and'.",
+                        message=f"Citation {safe_raw} uses '&' instead of 'and'.",
                         location=cit.location,
                         suggestion="Use 'and' between authors in Harvard (Cite Them Right, UK).",
                     )
@@ -1649,7 +1665,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-et-al-cutoff-harvard",
                         severity="error",
-                        message=f"Citation {cit.raw} lists {listed_count} authors in text.",
+                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
                         location=cit.location,
                         suggestion="Harvard (Cite Them Right, UK) shortens 4 or more authors to 'FirstAuthor et al.'.",
                     )
@@ -1659,7 +1675,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-secondary-connector-harvard",
                         severity="error",
-                        message=f"Citation {cit.raw} uses 'as cited in'.",
+                        message=f"Citation {safe_raw} uses 'as cited in'.",
                         location=cit.location,
                         suggestion="Use 'cited in' (without 'as') in Harvard (Cite Them Right, UK).",
                     )
@@ -1669,7 +1685,7 @@ def _check_in_text_citation(
                 CheckIssue(
                     code="intext-nodate-format-harvard",
                     severity="error",
-                    message=f"Citation {cit.raw} uses 'n.d.' instead of 'no date'.",
+                    message=f"Citation {safe_raw} uses 'n.d.' instead of 'no date'.",
                     location=cit.location,
                     suggestion="Use 'no date' in Harvard (Cite Them Right, UK).",
                 )
@@ -1681,7 +1697,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-and-in-apa-parenthetical",
                         severity="error",
-                        message=f"Parenthetical citation {cit.raw} uses 'and' instead of '&'.",
+                        message=f"Parenthetical citation {safe_raw} uses 'and' instead of '&'.",
                         location=cit.location,
                         suggestion="Use '&' inside APA 7th parenthetical citations.",
                     )
@@ -1691,7 +1707,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-ampersand-in-apa-narrative",
                         severity="error",
-                        message=f"Narrative citation {cit.raw} uses '&' instead of 'and'.",
+                        message=f"Narrative citation {safe_raw} uses '&' instead of 'and'.",
                         location=cit.location,
                         suggestion="Spell out 'and' in APA 7th narrative citations.",
                     )
@@ -1702,7 +1718,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-et-al-cutoff-apa",
                         severity="error",
-                        message=f"Citation {cit.raw} lists {listed_count} authors in text.",
+                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
                         location=cit.location,
                         suggestion="APA 7th uses 'FirstAuthor et al.' from 3 or more authors on the first citation.",
                     )
@@ -1712,7 +1728,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-secondary-connector-apa",
                         severity="error",
-                        message=f"Citation {cit.raw} uses 'cited in' instead of 'as cited in'.",
+                        message=f"Citation {safe_raw} uses 'cited in' instead of 'as cited in'.",
                         location=cit.location,
                         suggestion="Use 'as cited in' for secondary sources in APA 7th Edition.",
                     )
@@ -1722,7 +1738,7 @@ def _check_in_text_citation(
                 CheckIssue(
                     code="intext-nodate-format-apa",
                     severity="error",
-                    message=f"Citation {cit.raw} uses 'no date' instead of 'n.d.'.",
+                    message=f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
                     location=cit.location,
                     suggestion="Use 'n.d.' in APA 7th Edition.",
                 )
@@ -1735,7 +1751,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-comma-in-harvard-au",
                         severity="error",
-                        message=f"Citation {cit.raw} places a comma between author and year.",
+                        message=f"Citation {safe_raw} places a comma between author and year.",
                         location=cit.location,
                         suggestion="Omit the comma between author and year in Harvard (Australian / UNSW), e.g. '(Smith 2020)'.",
                     )
@@ -1745,7 +1761,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-and-in-harvard-au-parenthetical",
                         severity="error",
-                        message=f"Parenthetical citation {cit.raw} uses 'and' instead of '&'.",
+                        message=f"Parenthetical citation {safe_raw} uses 'and' instead of '&'.",
                         location=cit.location,
                         suggestion="Use '&' inside Harvard (Australian / UNSW) parenthetical citations.",
                     )
@@ -1755,7 +1771,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-ampersand-in-harvard-au-narrative",
                         severity="error",
-                        message=f"Narrative citation {cit.raw} uses '&' instead of 'and'.",
+                        message=f"Narrative citation {safe_raw} uses '&' instead of 'and'.",
                         location=cit.location,
                         suggestion="Spell out 'and' in Harvard (Australian / UNSW) narrative citations.",
                     )
@@ -1765,7 +1781,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-et-al-cutoff-harvard-au",
                         severity="error",
-                        message=f"Citation {cit.raw} lists {listed_count} authors in text.",
+                        message=f"Citation {safe_raw} lists {listed_count} authors in text.",
                         location=cit.location,
                         suggestion="Harvard (Australian / UNSW) shortens 4 or more authors to roman 'FirstAuthor et al.'.",
                     )
@@ -1775,7 +1791,7 @@ def _check_in_text_citation(
                     CheckIssue(
                         code="intext-secondary-connector-harvard-au",
                         severity="error",
-                        message=f"Citation {cit.raw} uses 'as cited in'.",
+                        message=f"Citation {safe_raw} uses 'as cited in'.",
                         location=cit.location,
                         suggestion="Use 'cited in' (without 'as') in Harvard (Australian / UNSW).",
                     )
@@ -1785,7 +1801,7 @@ def _check_in_text_citation(
                 CheckIssue(
                     code="intext-nodate-format-harvard-au",
                     severity="error",
-                    message=f"Citation {cit.raw} uses 'no date' instead of 'n.d.'.",
+                    message=f"Citation {safe_raw} uses 'no date' instead of 'n.d.'.",
                     location=cit.location,
                     suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
                 )
@@ -1922,7 +1938,7 @@ def _check_reference_formatting(
                         CheckIssue(
                             code="ref-publisher-city-in-apa",
                             severity="error",
-                            message=f"{ref.location} includes a publisher city ('{city_m.group(1).strip()}:').",
+                            message=f"{ref.location} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
                             location=ref.location,
                             suggestion="Omit publisher location/city in APA 7th Edition.",
                         )
@@ -2149,11 +2165,19 @@ def check(
     elif isinstance(target, TextDraftInput):
         if target.references.strip():
             body_paras = [
-                DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
+                DocxParagraph(
+                    index=i,
+                    text=strip_control_and_bidi(line).strip(),
+                    runs=(TextRun(strip_control_and_bidi(line).strip()),),
+                )
                 for i, line in enumerate(target.body.splitlines())
-                if line.strip()
+                if strip_control_and_bidi(line).strip()
             ]
-            ref_lines = [line.strip() for line in target.references.splitlines() if line.strip()]
+            ref_lines = [
+                strip_control_and_bidi(line).strip()
+                for line in target.references.splitlines()
+                if strip_control_and_bidi(line).strip()
+            ]
             for i, line in enumerate(ref_lines):
                 if is_reference_heading_line(line) and i == 0:
                     continue
@@ -2162,13 +2186,17 @@ def check(
                     break
                 ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
         else:
-            body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target.body)
+            body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(
+                strip_control_and_bidi(target.body)
+            )
             if app_skipped:
                 coverage_notes.append(
                     f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
                 )
     elif isinstance(target, str):
-        body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target)
+        body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(
+            strip_control_and_bidi(target)
+        )
         if app_skipped:
             coverage_notes.append(
                 f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
@@ -2368,11 +2396,12 @@ def check(
             key = (cit.lead_key, cit.year_norm)
             if key not in reported_orphans:
                 reported_orphans.add(key)
+                safe_orphan = strip_control_and_bidi(cit.raw)
                 issues.append(
                     CheckIssue(
                         code="orphan-citation",
                         severity="error",
-                        message=f"In-text citation {cit.raw} has no matching entry in References.",
+                        message=f"In-text citation {safe_orphan} has no matching entry in References.",
                         location=cit.location,
                         suggestion="Add the missing source to the References list or correct the author/year spelling.",
                     )
@@ -2655,6 +2684,7 @@ def _detect_source_style_and_check_mixing(
     cit_nd = 0
     cit_no_comma = 0
     cit_with_comma = 0
+    cit_au_legal = 0
     total_author_year_cits = 0
 
     for p in all_prose:
@@ -2668,19 +2698,25 @@ def _detect_source_style_and_check_mixing(
             for meta in parsed_items:
                 author_t = str(meta.get("author_text", ""))
                 lead_k = str(meta.get("lead_key", ""))
+                juris_tail = str(meta.get("jurisdiction_tail", ""))
                 is_org = is_organisation_name(author_t) or (bool(lead_k) and lead_k in ref_org_keys)
                 is_film = bool(lead_k) and lead_k in ref_film_keys
                 is_legal_t = _LEGAL_INTEXT_TITLE_RE.search(author_t) is not None
+                is_case_t = re.search(r"\bv\.?\s++[A-Z]", author_t) is not None
                 if cand.cluster.form == "parenthetical":
                     if meta.get("has_amp") and not is_org:
                         cit_amp += 1
                     if meta.get("has_and") and not is_org:
                         cit_and += 1
+                    if _AU_JURIS_PAREN_RE.fullmatch(juris_tail) is not None:
+                        cit_au_legal += 1
                     if meta.get("has_author_year_comma") is True:
                         if not is_film:
                             cit_with_comma += 1
                     elif meta.get("has_author_year_comma") is False:
-                        if not is_legal_t:
+                        if is_case_t:
+                            cit_au_legal += 1
+                        elif not is_legal_t:
                             cit_no_comma += 1
                 elif cand.cluster.form == "narrative":
                     if meta.get("has_amp") and not is_org:
@@ -2752,6 +2788,10 @@ def _detect_source_style_and_check_mixing(
         body_compat &= {"harvard_au"}
         body_scores["harvard_au"] += cit_no_comma * 3
         has_body_signal = True
+    if cit_au_legal > 0:
+        body_compat &= {"harvard_au"}
+        body_scores["harvard_au"] += cit_au_legal * 3
+        has_body_signal = True
     if cit_with_comma > 0:
         body_compat &= {"harvard_ctr", "apa7"}
         body_scores["harvard_ctr"] += cit_with_comma
@@ -2766,8 +2806,15 @@ def _detect_source_style_and_check_mixing(
         raw = " ".join(rp.text.strip().split())
         if not raw:
             continue
-        date_m = _REF_DATE_PAREN_RE.search(raw)
-        unsw_sp = _split_unsw_author_year(raw)
+        is_au_case_ref = _AU_LEGAL_CASE_REF_RE.search(raw) is not None
+        is_au_statute_ref = _AU_LEGAL_STATUTE_REF_RE.search(raw) is not None
+        is_legal_reporter_ref = (
+            is_au_case_ref
+            or _LEGAL_CASE_REPORTER_REF_RE.search(raw) is not None
+            or _is_ctr_roman_case_line(raw)
+        )
+        date_m = None if is_legal_reporter_ref else _REF_DATE_PAREN_RE.search(raw)
+        unsw_sp = None if is_legal_reporter_ref else _split_unsw_author_year(raw)
         has_unparen_date = unsw_sp is not None and (
             date_m is None or len(unsw_sp[0]) < date_m.start()
         )
@@ -2840,11 +2887,11 @@ def _detect_source_style_and_check_mixing(
         if has_au:
             ref_strong["harvard_au"] += 1
 
-        if has_paren_date and _HARVARD_REF_DATE_NO_DOT_RE.search(raw):
+        if has_paren_date and not is_legal_reporter_ref and _HARVARD_REF_DATE_NO_DOT_RE.search(raw):
             ref_soft["harvard_ctr"] += 1
-        if has_paren_date and _APA_REF_DATE_DOT_RE.search(raw):
+        if has_paren_date and not is_legal_reporter_ref and _APA_REF_DATE_DOT_RE.search(raw):
             ref_soft["apa7"] += 1
-        if has_unparen_date:
+        if has_unparen_date or is_au_case_ref or is_au_statute_ref:
             ref_soft["harvard_au"] += 1
 
     # Mixed style checks (within body, within references, or body vs references)
@@ -2986,9 +3033,14 @@ def _match_item_to_references(
     for card, ref_year_norm, _ref_suf in ref_records:
         creators = card.authors if card.authors else card.editors
         if not creators:
-            # Check anonymous title match
+            # Check anonymous title match (and statutes whose embedded year was split out)
             title_key = lead_author_key(card.title)
             author_ok = bool(title_key and title_key == lead_key)
+            if not author_ok and title_key and len(year_norm) >= 4 and year_norm[:4].isdigit():
+                embedded_prefix = f"{lead_key} {year_norm[:4]}"
+                author_ok = title_key == embedded_prefix or title_key.startswith(
+                    f"{embedded_prefix}/"
+                )
         else:
             first = creators[0]
             first_raw = (first.literal or first.family) if first.is_organisation else first.family
@@ -3491,6 +3543,7 @@ def convert(
             SourceType.LEGISLATION,
             SourceType.CASE_LAW,
             SourceType.SOCIAL_MEDIA,
+            SourceType.AUDIOVISUAL,
         } and _is_unparsed_extended_reference(orig_para.text):
             unparsed_refs.append((idx, orig_para, cand))
             continue

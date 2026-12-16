@@ -174,35 +174,36 @@ def is_unpublished_conference(card: SourceCard) -> bool:
 
 
 def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
-    """Coalesce adjacent runs sharing style flags, strip control/bidi chars, and drop empty runs."""
+    """Coalesce adjacent runs sharing style flags in strictly O(n) time, stripping control/bidi chars."""
     merged: list[TextRun] = []
+    cur_style: tuple[bool, bool, bool, bool] | None = None
+    buf: list[str] = []
+
+    def _flush() -> None:
+        if cur_style is not None and buf:
+            merged.append(
+                TextRun(
+                    text="".join(buf),
+                    italic=cur_style[0],
+                    bold=cur_style[1],
+                    superscript=cur_style[2],
+                    small_caps=cur_style[3],
+                )
+            )
+            buf.clear()
+
     for run in runs:
         clean_t = strip_control_and_bidi(run.text)
         if not clean_t:
             continue
-        if merged and (
-            merged[-1].italic == run.italic
-            and merged[-1].bold == run.bold
-            and merged[-1].superscript == run.superscript
-            and merged[-1].small_caps == run.small_caps
-        ):
-            merged[-1] = TextRun(
-                text=merged[-1].text + clean_t,
-                italic=run.italic,
-                bold=run.bold,
-                superscript=run.superscript,
-                small_caps=run.small_caps,
-            )
+        style = (run.italic, run.bold, run.superscript, run.small_caps)
+        if style == cur_style:
+            buf.append(clean_t)
         else:
-            merged.append(
-                TextRun(
-                    text=clean_t,
-                    italic=run.italic,
-                    bold=run.bold,
-                    superscript=run.superscript,
-                    small_caps=run.small_caps,
-                )
-            )
+            _flush()
+            cur_style = style
+            buf.append(clean_t)
+    _flush()
     return tuple(merged)
 
 
@@ -636,6 +637,11 @@ def display_doi(raw_doi: str) -> str:
     return cleaned
 
 
+def _encode_angle_brackets_in_url(url: str) -> str:
+    """Percent-encode any literal ``<`` or ``>`` inside a URL before wrapping in ``<URL>``."""
+    return url.replace("<", "%3C").replace(">", "%3E")
+
+
 def append_unsw_online_tail(builder: RunBuilder, card: SourceCard) -> None:
     """Append UNSW online tail: ``, DOI:10.xxxx`` or ``, accessed Day Month Year, <URL>``."""
     doi = display_doi(card.doi)
@@ -651,11 +657,12 @@ def append_unsw_online_tail(builder: RunBuilder, card: SourceCard) -> None:
         return
 
     if url:
+        safe_url = _encode_angle_brackets_in_url(url)
         if accessed:
             builder.comma_if_needed()
             builder.append(f"accessed {accessed}")
         builder.comma_if_needed()
-        builder.append(f"<{url}>")
+        builder.append(f"<{safe_url}>")
         return
 
     if normalize_source_type(card.source_type) == SourceType.PREPRINT:
