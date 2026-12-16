@@ -93,6 +93,9 @@ def test_exact_short_form_matching_and_readme_citation_policy():
     policy = readme.split("## Citation policy", 1)[1].split("## ", 1)[0]
     assert "12 distinct works per 1,000 words" in policy
     assert "source marker" in policy
-    assert "formatted Harvard (Cite Them Right) or APA 7th Edition citations" in policy
+    assert (
+        "formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), "
+        "or APA 7th Edition citations"
+    ) in policy
     assert "non-person list" not in policy
     assert "shouted surname" not in policy
