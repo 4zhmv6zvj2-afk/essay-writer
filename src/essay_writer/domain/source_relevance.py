@@ -1342,19 +1342,25 @@ def _extract_full_page_text(
     # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
     explicit_idx: int | None = None
     explicit_rest = ""
+    explicit_header_count = 0
     for idx, line in enumerate(lines):
         m = _EXPLICIT_PAGE_HEADER_RE.match(line.strip())
-        if m is not None and m.group(1).casefold() in allowed_tokens:
-            explicit_idx = idx
-            explicit_rest = m.group(2).strip()
-            break
+        if m is not None:
+            explicit_header_count += 1
+            if explicit_idx is None and m.group(1).casefold() in allowed_tokens:
+                explicit_idx = idx
+                explicit_rest = m.group(2).strip()
+    has_multi_explicit_headers = explicit_header_count >= 2
     if explicit_idx is not None:
         collected: list[str] = []
         total_chars = 0
         clipped = False
         if explicit_rest:
+            if len(explicit_rest) > max_page_chars:
+                collected.append(explicit_rest[:max_page_chars])
+                return "\n".join(collected), target_tok, True
             collected.append(explicit_rest)
-            total_chars += len(explicit_rest)
+            total_chars = len(explicit_rest)
         for idx in range(explicit_idx + 1, len(lines)):
             stripped = lines[idx].strip()
             if not stripped:
@@ -1364,25 +1370,34 @@ def _extract_full_page_text(
                 if m_hdr.group(1).casefold() in allowed_tokens:
                     rest = m_hdr.group(2).strip()
                     if rest:
+                        sep = 1 if collected else 0
+                        if total_chars + len(rest) + sep > max_page_chars:
+                            remaining = max_page_chars - total_chars - sep
+                            if remaining > 0:
+                                collected.append(rest[:remaining])
+                            clipped = True
+                            break
                         collected.append(rest)
-                        total_chars += len(rest) + 1
+                        total_chars += len(rest) + sep
                     continue
                 break
-            standalone = _standalone_page_token(stripped)
-            if (
-                standalone is not None
-                and standalone not in allowed_tokens
-                and _is_nearby_page_token(standalone, target_tok)
-            ):
-                break
-            if total_chars + len(stripped) + 1 > max_page_chars:
-                remaining = max_page_chars - total_chars
+            if not has_multi_explicit_headers:
+                standalone = _standalone_page_token(stripped)
+                if (
+                    standalone is not None
+                    and standalone not in allowed_tokens
+                    and _is_nearby_page_token(standalone, target_tok)
+                ):
+                    break
+            sep = 1 if collected else 0
+            if total_chars + len(stripped) + sep > max_page_chars:
+                remaining = max_page_chars - total_chars - sep
                 if remaining > 0:
                     collected.append(stripped[:remaining])
                 clipped = True
                 break
             collected.append(stripped)
-            total_chars += len(stripped) + 1
+            total_chars += len(stripped) + sep
         if collected:
             return "\n".join(collected), target_tok, clipped
 
@@ -1468,8 +1483,11 @@ def _extract_full_page_text(
             break
     if start_idx is None:
         return None, None, False
-    collected = [lines[start_idx].strip()]
-    total_chars = len(collected[0])
+    first_line = lines[start_idx].strip()
+    if len(first_line) > max_page_chars:
+        return first_line[:max_page_chars], target_tok, True
+    collected = [first_line]
+    total_chars = len(first_line)
     clipped = False
     for idx in range(start_idx + 1, len(lines)):
         stripped = lines[idx].strip()
@@ -1478,7 +1496,7 @@ def _extract_full_page_text(
         if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
             break
         if total_chars + len(stripped) + 1 > max_page_chars:
-            remaining = max_page_chars - total_chars
+            remaining = max_page_chars - total_chars - 1
             if remaining > 0:
                 collected.append(stripped[:remaining])
             clipped = True
@@ -1714,11 +1732,14 @@ def _round_half_up_int(raw_num: str) -> int | None:
     cleaned = raw_num.replace(",", "").strip()
     if not cleaned:
         return None
+    int_part = cleaned.split(".", 1)[0].lstrip("+-")
+    if len(int_part) > 18:
+        return None
     try:
         val = Decimal(cleaned)
+        return int(val.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     except InvalidOperation:
         return None
-    return int(val.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
@@ -1767,6 +1788,10 @@ def assess_claim_grounding(
     secondary_primary_author: str | None = None,
     peer_source_texts: Sequence[tuple[str, str | None]] = (),
     max_excerpt_chars: int = 600,
+    include_excerpt: bool = True,
+    source_id: str | None = None,
+    source_numeric_cache: dict[str, frozenset[str]] | None = None,
+    source_token_cache: dict[str, frozenset[str]] | None = None,
 ) -> ClaimGroundingResult:
     """Assess qualitative claim-to-source grounding and extract a bounded evidence excerpt."""
     if max_excerpt_chars <= 0:
@@ -1777,6 +1802,26 @@ def assess_claim_grounding(
             match_mode="none",
             support_signal="unassessable_no_text",
         )
+
+    def _cached_full_tokens(sid: str | None, text: str) -> frozenset[str]:
+        if source_token_cache is not None and sid:
+            cached = source_token_cache.get(sid)
+            if cached is not None:
+                return cached
+        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        if source_token_cache is not None and sid:
+            source_token_cache[sid] = tokens
+        return tokens
+
+    def _cached_full_nums(sid: str | None, text: str) -> frozenset[str]:
+        if source_numeric_cache is not None and sid:
+            cached = source_numeric_cache.get(sid)
+            if cached is not None:
+                return cached
+        nums = frozenset(extract_key_numeric_facts(text))
+        if source_numeric_cache is not None and sid:
+            source_numeric_cache[sid] = nums
+        return nums
 
     clean_sentence = strip_citation_markers(sentence_text)
     clean_secondary = (
@@ -1793,37 +1838,43 @@ def assess_claim_grounding(
         page_text = extract_full_page_text(source_text, page, max_page_chars=12_000)
 
     match_mode: MatchMode
+    excerpt = ""
     if page_text is not None:
-        collapsed_page = " ".join(page_text.split()).strip()
-        if len(collapsed_page) <= max_excerpt_chars:
-            excerpt = collapsed_page
-        else:
+        if include_excerpt:
+            collapsed_page = " ".join(page_text.split()).strip()
+            if len(collapsed_page) <= max_excerpt_chars:
+                excerpt = collapsed_page
+            else:
+                passage = extract_best_passage(
+                    page_text,
+                    query_text,
+                    page=None,
+                    max_chars=max_excerpt_chars,
+                )
+                excerpt = passage.text
+        match_mode = "page"
+        scope_tokens: frozenset[str] = frozenset(tokenize_academic_terms(page_text))
+        use_full_source_for_nums = clean_secondary is not None
+    else:
+        scope_tokens = _cached_full_tokens(source_id, source_text)
+        if include_excerpt:
             passage = extract_best_passage(
-                page_text,
+                source_text,
                 query_text,
                 page=None,
                 max_chars=max_excerpt_chars,
             )
             excerpt = passage.text
-        match_mode = "page"
-        overlap_scope = page_text
-        numeric_scope = source_text if clean_secondary is not None else page_text
-    else:
-        passage = extract_best_passage(
-            source_text,
-            query_text,
-            page=None,
-            max_chars=max_excerpt_chars,
-        )
-        excerpt = passage.text
-        match_mode = "keyword" if passage.matched_terms else "leading"
-        overlap_scope = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", source_text)
-        numeric_scope = source_text
+            match_mode = "keyword" if passage.matched_terms else "leading"
+        else:
+            raw_qt = tokenize_academic_terms(query_text)
+            q_terms = [t for t in raw_qt if t not in _ESSAY_TASK_VERBS] or raw_qt
+            match_mode = "keyword" if any(t in scope_tokens for t in q_terms) else "leading"
+        use_full_source_for_nums = True
 
     raw_sent_tokens = tokenize_academic_terms(clean_sentence)
     filtered_sent = [t for t in raw_sent_tokens if t not in _ESSAY_TASK_VERBS] or raw_sent_tokens
     unique_q = tuple(dict.fromkeys(filtered_sent))
-    scope_tokens = set(tokenize_academic_terms(overlap_scope))
     overlap_terms = tuple(tok for tok in unique_q if tok in scope_tokens)
     substantive_overlap = tuple(
         tok for tok in overlap_terms if tok not in _ACADEMIC_BOILERPLATE_TERMS
@@ -1832,13 +1883,16 @@ def assess_claim_grounding(
     sent_nums = extract_key_numeric_facts(clean_sentence)
     numeric_mismatches: tuple[str, ...] = ()
     if sent_nums:
-        primary_nums = set(extract_key_numeric_facts(numeric_scope))
+        if use_full_source_for_nums or page_text is None:
+            primary_nums = _cached_full_nums(source_id, source_text)
+        else:
+            primary_nums = frozenset(extract_key_numeric_facts(page_text))
         missing_nums = [num for num in sent_nums if num not in primary_nums]
         if missing_nums and peer_source_texts:
             peer_nums: set[str] = set()
-            for _peer_sid, peer_text in peer_source_texts:
+            for peer_sid, peer_text in peer_source_texts:
                 if isinstance(peer_text, str) and peer_text.strip():
-                    peer_nums.update(extract_key_numeric_facts(peer_text))
+                    peer_nums.update(_cached_full_nums(peer_sid or None, peer_text))
             missing_nums = [num for num in missing_nums if num not in peer_nums]
         numeric_mismatches = tuple(missing_nums)
 

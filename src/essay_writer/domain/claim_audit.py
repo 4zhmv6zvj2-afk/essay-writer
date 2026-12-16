@@ -294,6 +294,8 @@ def extract_claim_audit_items(
     if max_excerpt_chars <= 0:
         raise ValueError("max_excerpt_chars must be positive")
     texts_map = source_texts_by_id or {}
+    source_numeric_cache: dict[str, frozenset[str]] = {}
+    source_token_cache: dict[str, frozenset[str]] = {}
     items: list[dict[str, Any]] = []
 
     for section in manuscript.sections:
@@ -332,6 +334,9 @@ def extract_claim_audit_items(
                         secondary_primary_author=anchor.primary_author,
                         peer_source_texts=peer_source_texts,
                         max_excerpt_chars=max_excerpt_chars,
+                        source_id=anchor.source_id,
+                        source_numeric_cache=source_numeric_cache,
+                        source_token_cache=source_token_cache,
                     )
 
                     citations_payload.append(

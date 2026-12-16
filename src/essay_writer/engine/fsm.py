@@ -366,12 +366,32 @@ class SectionSlice:
             for k, v in entry.items():
                 unwrapped[k] = list(v) if isinstance(v, tuple) else v
             anchored_list.append(unwrapped)
+        claims_list: list[dict[str, Any]] = []
+        for claim in self.claims:
+            c_dict = claim.to_dict()
+            c_dict["claim_text"] = sanitize_evidence_text(claim.claim_text, max_chars=1_000)
+            c_dict["student_note"] = (
+                sanitize_evidence_text(claim.student_note, max_chars=1_000)
+                if claim.student_note
+                else None
+            )
+            c_dict["evidence_refs"] = [
+                {
+                    "source_id": sanitize_evidence_text(ref.source_id, max_chars=40),
+                    "page": sanitize_evidence_text(ref.page, max_chars=40) if ref.page else None,
+                    "quote_or_fact": sanitize_evidence_text(
+                        ref.quote_or_fact, max_chars=_SLICE_ITEM_MAX_CHARS
+                    ),
+                }
+                for ref in claim.evidence_refs
+            ]
+            claims_list.append(c_dict)
         return {
             "section_id": self.section_id,
             "heading": self.heading,
             "heading_locked": self.heading_locked,
             "target_words": self.target_words,
-            "claims": [claim.to_dict() for claim in self.claims],
+            "claims": claims_list,
             "evidence": [rec.to_dict() for rec in self.evidence],
             "anchored_evidence": anchored_list,
             "student_notes": [note.to_dict() for note in self.student_notes],
@@ -465,18 +485,35 @@ class HostSliceExecutor:
                 "Page-anchored evidence for planned claims (attach to real page while drafting):"
             )
             for item in section_slice.anchored_evidence:
-                page_txt = (
-                    f"p. {item['planned_page']}"
-                    if item.get("planned_page")
-                    else (
-                        f"pp. {', '.join(item['printed_pages'][:4])}"
-                        if item.get("printed_pages")
-                        else "opened source"
+                raw_planned_page = item.get("planned_page")
+                safe_planned_page = (
+                    sanitize_evidence_text(raw_planned_page, max_chars=40)
+                    if raw_planned_page
+                    else ""
+                )
+                raw_printed = item.get("printed_pages") or ()
+                safe_printed = [
+                    p
+                    for p in (
+                        sanitize_evidence_text(page_tok, max_chars=40)
+                        for page_tok in raw_printed[:4]
                     )
+                    if p
+                ]
+                page_txt = (
+                    f"p. {safe_planned_page}"
+                    if safe_planned_page
+                    else (f"pp. {', '.join(safe_printed)}" if safe_printed else "opened source")
+                )
+                safe_claim_id = sanitize_evidence_text(item.get("claim_id"), max_chars=80)
+                safe_source_id = sanitize_evidence_text(item.get("source_id"), max_chars=40)
+                safe_short_cite = sanitize_evidence_text(item.get("short_citation"), max_chars=120)
+                safe_guidance = sanitize_evidence_text(
+                    item.get("anchor_guidance"), max_chars=_SLICE_ITEM_MAX_CHARS
                 )
                 lines.append(
-                    f"- {item['claim_id']} -> @{item['source_id']} ({item['short_citation']}, {page_txt}): "
-                    f"{item['anchor_guidance']}"
+                    f"- {safe_claim_id} -> @{safe_source_id} ({safe_short_cite}, {page_txt}): "
+                    f"{safe_guidance}"
                 )
                 if item.get("quote_or_fact"):
                     bounded_fact = sanitize_evidence_text(
@@ -495,11 +532,27 @@ class HostSliceExecutor:
             lines.append("")
             lines.append("Verified evidence for this section only:")
             for rec in section_slice.evidence:
-                authors = "; ".join(rec.authors) if rec.authors else "Unknown author"
-                pages = ", ".join(rec.printed_pages) if rec.printed_pages else "unnumbered"
-                lines.append(
-                    f"- @{rec.source_id}: {authors} ({rec.year}) {rec.title} [pp. {pages}]"
-                )
+                safe_authors = [
+                    a
+                    for a in (
+                        sanitize_evidence_text(author, max_chars=120) for author in rec.authors
+                    )
+                    if a
+                ]
+                authors = "; ".join(safe_authors) if safe_authors else "Unknown author"
+                safe_pages = [
+                    p
+                    for p in (
+                        sanitize_evidence_text(page_tok, max_chars=40)
+                        for page_tok in rec.printed_pages
+                    )
+                    if p
+                ]
+                pages = ", ".join(safe_pages) if safe_pages else "unnumbered"
+                safe_sid = sanitize_evidence_text(rec.source_id, max_chars=40)
+                safe_year = sanitize_evidence_text(rec.year, max_chars=24) or "n.d."
+                safe_title = sanitize_evidence_text(rec.title, max_chars=300)
+                lines.append(f"- @{safe_sid}: {authors} ({safe_year}) {safe_title} [pp. {pages}]")
                 for quote in rec.quotes:
                     bounded_q = sanitize_evidence_text(quote, max_chars=_SLICE_ITEM_MAX_CHARS)
                     if bounded_q:
@@ -1108,10 +1161,21 @@ def next_section_slice(
     anchored_entries: list[Mapping[str, Any]] = []
     for claim, ref, orig_rec, bounded_qof, bounded_excerpt in anchored_drafts:
         rec = bounded_by_id.get(ref.source_id, orig_rec)
-        short_cite = short_citation_for_record(rec, ref.source_id)
-        printed = rec.printed_pages if rec is not None else ()
-        if ref.page:
-            anchor_guidance = f"Cite as [@{ref.source_id}, p. {ref.page}]"
+        short_cite = sanitize_evidence_text(
+            short_citation_for_record(rec, ref.source_id), max_chars=120
+        )
+        safe_title = sanitize_evidence_text(rec.title, max_chars=300) if rec is not None else ""
+        safe_planned_page = sanitize_evidence_text(ref.page, max_chars=40) if ref.page else None
+        printed = tuple(
+            p
+            for p in (
+                sanitize_evidence_text(page_tok, max_chars=40)
+                for page_tok in (rec.printed_pages if rec is not None else ())
+            )
+            if p
+        )
+        if safe_planned_page:
+            anchor_guidance = f"Cite as [@{ref.source_id}, p. {safe_planned_page}]"
         elif printed:
             anchor_guidance = (
                 f"Attach a verified printed page from pp. {', '.join(printed[:4])} "
@@ -1121,16 +1185,17 @@ def next_section_slice(
             anchor_guidance = (
                 f"Cite as [@{ref.source_id}] and tie directly to the opened paper's finding"
             )
+        anchor_guidance = sanitize_evidence_text(anchor_guidance, max_chars=_SLICE_ITEM_MAX_CHARS)
         anchored_entries.append(
             MappingProxyType(
                 {
                     "claim_id": claim.claim_id,
-                    "claim_text": claim.claim_text,
+                    "claim_text": sanitize_evidence_text(claim.claim_text, max_chars=1_000),
                     "rhetorical_move": claim.rhetorical_move,
                     "source_id": ref.source_id,
                     "short_citation": short_cite,
-                    "title": rec.title if rec is not None else "",
-                    "planned_page": ref.page,
+                    "title": safe_title,
+                    "planned_page": safe_planned_page,
                     "printed_pages": printed,
                     "quote_or_fact": bounded_qof,
                     "opened_excerpt": bounded_excerpt,

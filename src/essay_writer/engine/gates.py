@@ -968,6 +968,8 @@ def _run_gate1_citations(
     surname_haystack_cache: dict[str, tuple[str, str, str, str]] = {}
     norm_quote_source_cache: dict[str, tuple[str, str | None]] = {}
     secondary_quote_source_cache: dict[str, tuple[str, ...]] = {}
+    source_numeric_cache: dict[str, frozenset[str]] = {}
+    source_token_cache: dict[str, frozenset[str]] = {}
 
     for section in manuscript.sections:
         if section.heading.strip():
@@ -1087,6 +1089,10 @@ def _run_gate1_citations(
                             page=anchor.page,
                             secondary_primary_author=anchor.primary_author,
                             peer_source_texts=peer_texts,
+                            include_excerpt=False,
+                            source_id=sid,
+                            source_numeric_cache=source_numeric_cache,
+                            source_token_cache=source_token_cache,
                         )
                         short_cite = short_citation_for_record(rec, sid)
                         if grounding.support_signal == "no_overlap":

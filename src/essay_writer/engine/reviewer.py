@@ -76,7 +76,8 @@ def _build_planned_claims_by_section(
         return MappingProxyType({})
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for node in claim_graph.nodes:
-        sec_claims = grouped.setdefault(node.section_id, [])
+        sec_key = sanitize_evidence_text(node.section_id, max_chars=80) or "unassigned"
+        sec_claims = grouped.setdefault(sec_key, [])
         if len(sec_claims) >= 20:
             continue
         refs = tuple(
