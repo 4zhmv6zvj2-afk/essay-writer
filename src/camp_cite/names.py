@@ -146,6 +146,7 @@ _ORG_WORDS = frozenset(
         "academy",
         "administration",
         "agency",
+        "alliance",
         "assembly",
         "association",
         "authority",
@@ -157,6 +158,9 @@ _ORG_WORDS = frozenset(
         "centres",
         "chancellor",
         "chancery",
+        "coalition",
+        "collaborative",
+        "collective",
         "commission",
         "committee",
         "confederation",
@@ -193,6 +197,7 @@ _ORG_WORDS = frozenset(
         "municipal",
         "municipality",
         "museum",
+        "network",
         "observatory",
         "office",
         "ombudsman",
@@ -923,6 +928,8 @@ def split_natural_person_parts(value: str) -> tuple[str, str, str] | None:
         suffix = words[-1]
         core_words = words[:-1]
     if len(core_words) < 2 or all(is_initial_token(word) for word in core_words):
+        return None
+    if any(word.casefold() in {"and", "&"} for word in core_words):
         return None
     start = surname_start_index(core_words)
     if start <= 0:

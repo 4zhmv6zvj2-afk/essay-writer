@@ -542,7 +542,7 @@ def test_locators_secondary_citations_anonymous_and_suppress_author() -> None:
     assert plugin.render_cluster(clusters[0], plan).inline_text == "(Smith, 2020, p. 12)"
     assert plugin.render_cluster(clusters[1], plan).inline_text == "(Smith, 2020, pp. 12\u201314)"
     assert plugin.render_cluster(clusters[2], plan).inline_text == "(Smith, 2020, para. 4)"
-    assert plugin.render_cluster(clusters[3], plan).inline_text == "(Smith, 2020, ch. 2)"
+    assert plugin.render_cluster(clusters[3], plan).inline_text == "(Smith, 2020, Chapter 2)"
     assert plugin.render_cluster(clusters[4], plan).inline_text == "(Smith, 2020, Table 1)"
     assert plugin.render_cluster(clusters[5], plan).inline_text == "(Smith, 2020, 1:23:45)"
     # Secondary citation uses "as cited in" (NOT UK Harvard's "cited in")
@@ -1409,3 +1409,1239 @@ def test_rematch_other_source_type_fallback_rendering() -> None:
         "Proceedings Archive",
         "7",
     ]
+
+
+def test_apa7_tier1_url_self_publisher_report_thesis_and_multivolume() -> None:
+    plugin = _apa()
+    cards = (
+        # T1.1: Balanced parenthesis URL preserved
+        SourceCard(
+            source_id="wiki_paren",
+            source_type=SourceType.WEBPAGE,
+            published_date=PartialDate(year=2020, month=5, day=14),
+            title="Mercury (planet)",
+            container_title="Wikipedia",
+            url="https://en.wikipedia.org/wiki/Mercury_(planet)",
+        ),
+        # T1.2: Personal author surname matching publisher must NOT suppress publisher
+        SourceCard(
+            source_id="pearson",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Pearson", given="Karl"),),
+            published_date=PartialDate(year=2020),
+            title="Introduction to statistics",
+            publisher="Pearson",
+        ),
+        SourceCard(
+            source_id="wiley",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Wiley", given="John"),),
+            published_date=PartialDate(year=2021),
+            title="Research design",
+            publisher="Wiley",
+        ),
+        # Corporate literal-only author still suppresses duplicate publisher
+        SourceCard(
+            source_id="corp_lit",
+            source_type=SourceType.REPORT,
+            authors=(Contributor(literal="Pearson"),),
+            published_date=PartialDate(year=2022),
+            title="Annual learning report",
+            publisher="Pearson",
+        ),
+        # T1.3: Report & thesis prefix deduplication
+        SourceCard(
+            source_id="rep_no",
+            source_type=SourceType.REPORT,
+            authors=(Contributor(family="Jones", given="R."),),
+            published_date=PartialDate(year=2021),
+            title="Energy outlook",
+            genre="Technical Report",
+            report_number="No. 45",
+            publisher="IEA",
+        ),
+        SourceCard(
+            source_id="rep_no_bare",
+            source_type=SourceType.REPORT,
+            authors=(Contributor(family="Jones", given="R."),),
+            published_date=PartialDate(year=2022),
+            title="Grid brief",
+            report_number="No. 12",
+            publisher="IEA",
+        ),
+        SourceCard(
+            source_id="th_pub_no",
+            source_type=SourceType.THESIS,
+            authors=(Contributor(family="Kabir", given="J. M."),),
+            published_date=PartialDate(year=2016),
+            title="Customer satisfaction study",
+            report_number="Publication No. 10169573",
+            genre="Doctoral dissertation",
+            institution="Wilmington University",
+            archive="ProQuest Dissertations & Theses Global",
+        ),
+        # T1.4: Multivolume books & chapters (Vols. 1–2 vs Vol. 2, stripping Vols.)
+        SourceCard(
+            source_id="mv_range",
+            source_type=SourceType.BOOK,
+            editors=(
+                Contributor(family="Travis", given="C. B."),
+                Contributor(family="White", given="J. W."),
+            ),
+            published_date=PartialDate(year=2018),
+            title="APA handbook of the psychology of women",
+            volume="1-2",
+            publisher="American Psychological Association",
+        ),
+        SourceCard(
+            source_id="mv_prefix",
+            source_type=SourceType.BOOK,
+            editors=(Contributor(family="Travis", given="C. B."),),
+            published_date=PartialDate(year=2018),
+            title="APA handbook of the psychology of women",
+            volume="Vols. 1-2",
+            publisher="American Psychological Association",
+        ),
+        SourceCard(
+            source_id="mv_chapter",
+            source_type=SourceType.BOOK_CHAPTER,
+            authors=(Contributor(family="Smith", given="A."),),
+            editors=(Contributor(family="Editor", given="E."),),
+            published_date=PartialDate(year=2020),
+            title="Overview chapter",
+            container_title="Big handbook",
+            volume="Vols. 1-3",
+            pages="10-20",
+            publisher="Press",
+        ),
+    )
+    plan = plugin.plan_document(cards)
+    by_id = {e.source_id: e for e in plugin.render_bibliography(plan)}
+
+    assert by_id["wiki_paren"].text.endswith("https://en.wikipedia.org/wiki/Mercury_(planet)")
+    assert by_id["pearson"].text == "Pearson, K. (2020). Introduction to statistics. Pearson."
+    assert by_id["wiley"].text == "Wiley, J. (2021). Research design. Wiley."
+    assert by_id["corp_lit"].text == "Pearson. (2022). Annual learning report."
+    assert (
+        by_id["rep_no"].text == "Jones, R. (2021). Energy outlook (Technical Report No. 45). IEA."
+    )
+    assert by_id["rep_no_bare"].text == "Jones, R. (2022). Grid brief (Report No. 12). IEA."
+    assert "No. No." not in by_id["rep_no"].text
+    assert (
+        by_id["th_pub_no"].text
+        == "Kabir, J. M. (2016). Customer satisfaction study (Publication No. 10169573) "
+        "[Doctoral dissertation, Wilmington University]. ProQuest Dissertations & Theses Global."
+    )
+    assert "Publication No. Publication No." not in by_id["th_pub_no"].text
+    assert "(Vols. 1\u20132)." in by_id["mv_range"].text
+    assert "(Vols. 1\u20132)." in by_id["mv_prefix"].text
+    assert "Vol. s." not in by_id["mv_prefix"].text
+    assert "(Vols. 1\u20133, pp. 10\u201320)." in by_id["mv_chapter"].text
+
+
+def test_apa7_tier1_punctuation_magazine_blog_genre_expanded_pages_and_translators() -> None:
+    plugin = _apa()
+    cards = (
+        # T1.5: Terminal punctuation inside closing quotes + stray trailing period on input titles
+        SourceCard(
+            source_id="ex6",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Jerrentrup", given="A."),
+                Contributor(family="Mueller", given="T."),
+            ),
+            published_date=PartialDate(year=2018),
+            title="Teaching medicine with the help of \u201cDr. House.\u201d",
+            title_casing="sentence",
+            container_title="PLOS ONE",
+            volume="13",
+            issue="3",
+            article_number="e0196979",
+            doi="10.1371/journal.pone.0196979",
+        ),
+        SourceCard(
+            source_id="ex6b",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="J."),),
+            published_date=PartialDate(year=2020),
+            title='Students ask, "Why does this matter?"',
+            title_casing="sentence",
+            container_title="Educational Psychology",
+            volume="40",
+            issue="2",
+            pages="123-45",
+        ),
+        SourceCard(
+            source_id="strunk_ed",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Strunk", given="W."),),
+            published_date=PartialDate(year=2000),
+            title="The elements of style.",
+            edition="4",
+            publisher="Longman",
+        ),
+        SourceCard(
+            source_id="strunk_plain",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Strunk", given="W."),),
+            published_date=PartialDate(year=2001),
+            title="The elements of style.",
+            publisher="Longman",
+        ),
+        SourceCard(
+            source_id="sub_dot",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="J."),),
+            published_date=PartialDate(year=2021),
+            title="Main title.",
+            subtitle="A subtitle.",
+            container_title="Journal",
+            volume="10",
+            pages="1024-38",
+        ),
+        SourceCard(
+            source_id="us_abbrev",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="J."),),
+            published_date=PartialDate(year=2022),
+            title="Policy in the U.S.",
+            publisher="Press",
+        ),
+        # T1.6: Magazine article with volume/issue/pages
+        SourceCard(
+            source_id="mag",
+            source_type="article-magazine",
+            authors=(Contributor(family="Weir", given="K."),),
+            published_date=PartialDate(year=2017, month=1),
+            title="Forgiveness can improve mental and physical health",
+            container_title="Monitor on Psychology",
+            volume="48",
+            issue="1",
+            pages="30",
+        ),
+        # T1.7: Blog post (authored & anonymous)
+        SourceCard(
+            source_id="blog_auth",
+            source_type="post-weblog",
+            authors=(Contributor(family="Ouellette", given="J."),),
+            published_date=PartialDate(year=2019, month=11, day=15),
+            title="Physicists capture first footage of quantum knots",
+            container_title="Ars Technica",
+            url="https://example.org/blog/knots",
+        ),
+        SourceCard(
+            source_id="blog_anon",
+            source_type="post-weblog",
+            published_date=PartialDate(year=2020, month=5, day=1),
+            title="Quantum knots in superfluid",
+            container_title="Ars Technica",
+            url="https://example.org/blog/anon",
+        ),
+        # T1.8: Bracketed [Genre] on report (without report_number), journal, book, webpage, preprint
+        SourceCard(
+            source_id="rep_genre",
+            source_type=SourceType.REPORT,
+            authors=(Contributor(literal="OECD", is_organisation=True),),
+            published_date=PartialDate(year=2021),
+            title="Climate transition pathways",
+            genre="Policy brief",
+            publisher="OECD",
+        ),
+        SourceCard(
+            source_id="j_genre",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Smith", given="J."),),
+            published_date=PartialDate(year=2023),
+            title="A call for open science",
+            genre="Editorial",
+            container_title="Psychological Science",
+            volume="31",
+            issue="1",
+            pages="S1-S10",
+        ),
+        SourceCard(
+            source_id="bk_genre",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Doe", given="J."),),
+            published_date=PartialDate(year=2020),
+            title="Audio guide",
+            genre="Audiobook",
+            publisher="Press",
+        ),
+        # T1.10: Translators on book_chapter and journal_article
+        SourceCard(
+            source_id="tr_art",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Piaget", given="J."),),
+            translators=(Contributor(family="Trans", given="Tom"),),
+            published_date=PartialDate(year=2020),
+            title="Translated article",
+            container_title="Journal of Mind",
+            volume="5",
+            pages="1-10",
+        ),
+        SourceCard(
+            source_id="tr_ch",
+            source_type=SourceType.BOOK_CHAPTER,
+            authors=(Contributor(family="Piaget", given="J."),),
+            editors=(Contributor(family="Gruber", given="H. E."),),
+            translators=(Contributor(family="Weaver", given="H."),),
+            published_date=PartialDate(year=1977),
+            title="The stages of intellectual development",
+            container_title="Handbook of developmental psychology",
+            volume="2",
+            volume_title="Cognitive growth",
+            pages="10-25",
+            publisher="Basic Books",
+        ),
+    )
+    plan = plugin.plan_document(cards)
+    by_id = {e.source_id: e for e in plugin.render_bibliography(plan)}
+
+    assert (
+        by_id["ex6"].text
+        == "Jerrentrup, A., & Mueller, T. (2018). Teaching medicine with the help of "
+        "\u201cDr. House.\u201d PLOS ONE, 13(3), Article e0196979. "
+        "https://doi.org/10.1371/journal.pone.0196979"
+    )
+    assert '?" ' in by_id["ex6b"].text
+    assert "123\u2013145." in by_id["ex6b"].text
+    assert by_id["strunk_ed"].text == "Strunk, W. (2000). The elements of style (4th ed.). Longman."
+    assert [r.text for r in by_id["strunk_plain"].runs if r.italic] == ["The elements of style"]
+    assert by_id["strunk_plain"].text == "Strunk, W. (2001). The elements of style. Longman."
+    assert "Main title: A subtitle." in by_id["sub_dot"].text
+    assert "1024\u20131038." in by_id["sub_dot"].text
+    assert "Policy in the U.S. Press." in by_id["us_abbrev"].text
+    assert (
+        by_id["mag"].text
+        == "Weir, K. (2017, January). Forgiveness can improve mental and physical health. "
+        "Monitor on Psychology, 48(1), 30."
+    )
+    assert [r.text for r in by_id["mag"].runs if r.italic] == ["Monitor on Psychology", "48"]
+    assert (
+        by_id["blog_auth"].text
+        == "Ouellette, J. (2019, November 15). Physicists capture first footage of quantum knots. "
+        "Ars Technica. https://example.org/blog/knots"
+    )
+    assert [r.text for r in by_id["blog_auth"].runs if r.italic] == ["Ars Technica"]
+    assert [r.text for r in by_id["blog_anon"].runs if r.italic] == ["Ars Technica"]
+    r_blog_anon = plugin.render_cluster(
+        CitationCluster("ba", "parenthetical", (CitationItem("blog_anon"),)),
+        plan,
+    )
+    assert r_blog_anon.inline_text == '("Quantum Knots in Superfluid," 2020)'
+    assert not any(r.italic for r in r_blog_anon.inline_runs)
+
+    assert by_id["rep_genre"].text == "OECD. (2021). Climate transition pathways [Policy brief]."
+    assert (
+        by_id["j_genre"].text
+        == "Smith, J. (2023). A call for open science [Editorial]. Psychological Science, 31(1), S1\u2013S10."
+    )
+    assert by_id["bk_genre"].text == "Doe, J. (2020). Audio guide [Audiobook]. Press."
+    assert (
+        by_id["tr_art"].text
+        == "Piaget, J. (2020). Translated article (T. Trans, Trans.). Journal of Mind, 5, 1\u201310."
+    )
+    assert (
+        by_id["tr_ch"].text
+        == "Piaget, J. (1977). The stages of intellectual development (H. Weaver, Trans.). "
+        "In H. E. Gruber (Ed.), Handbook of developmental psychology: Vol. 2. Cognitive growth "
+        "(pp. 10\u201325). Basic Books."
+    )
+    assert [r.text for r in by_id["tr_ch"].runs if r.italic] == [
+        "Handbook of developmental psychology: Vol. 2. Cognitive growth"
+    ]
+
+
+def test_apa7_tier1_locators_narrative_multi_crash_disambiguation_and_parent_org() -> None:
+    plugin = _apa()
+    s19 = SourceCard(
+        source_id="s19",
+        source_type=SourceType.BOOK,
+        authors=(
+            Contributor(family="Smith", given="Alice"),
+            Contributor(family="Jones", given="Bob"),
+        ),
+        published_date=PartialDate(year=2019),
+        title="First",
+    )
+    s20 = SourceCard(
+        source_id="s20",
+        source_type=SourceType.BOOK,
+        authors=(
+            Contributor(family="Smith", given="Alice"),
+            Contributor(family="Jones", given="Bob"),
+        ),
+        published_date=PartialDate(year=2020),
+        title="Second",
+    )
+    plan_loc = plugin.plan_document((s19, s20))
+
+    # T1.9 & T1.12: Expanded locator page ranges, Chapter/Section long forms, plural range detection
+    for loc, expected in (
+        (Locator("chapter", "2"), "(Smith & Jones, 2019, Chapter 2)"),
+        (Locator("chapter", "2", "3"), "(Smith & Jones, 2019, Chapters 2\u20133)"),
+        (Locator("chapter", "2-3"), "(Smith & Jones, 2019, Chapters 2\u20133)"),
+        (Locator("section", "3"), "(Smith & Jones, 2019, Section 3)"),
+        (Locator("section", "3", "4"), "(Smith & Jones, 2019, Sections 3\u20134)"),
+        (Locator("paragraph", "4-6"), "(Smith & Jones, 2019, paras. 4\u20136)"),
+        (Locator("table", "1-2"), "(Smith & Jones, 2019, Tables 1\u20132)"),
+        (Locator("line", "10"), "(Smith & Jones, 2019, line 10)"),
+        (Locator("line", "10", "15"), "(Smith & Jones, 2019, lines 10\u201315)"),
+        (Locator("page", "12", "14"), "(Smith & Jones, 2019, pp. 12\u201314)"),
+        (Locator("page_range", "123", "45"), "(Smith & Jones, 2019, pp. 123\u2013145)"),
+    ):
+        cl = CitationCluster("lc", "parenthetical", (CitationItem("s19", locator=loc),))
+        assert plugin.render_cluster(cl, plan_loc).inline_text == expected
+
+    # Round-trip parsing of APA long-form Chapter/Section locators
+    for text, kind, val, end in (
+        ("(Smith, 2020, Chapter 2)", "chapter", "2", None),
+        ("(Smith, 2020, Chapters 2\u20133)", "chapter", "2", "3"),
+        ("(Smith, 2020, Section 3)", "section", "3", None),
+        ("(Smith, 2020, Sections 3\u20134)", "section", "3", "4"),
+    ):
+        parsed = plugin.parse_citations(text)
+        assert parsed and parsed[0].cluster is not None
+        got_loc = parsed[0].cluster.items[0].locator
+        assert got_loc is not None
+        assert (got_loc.kind, got_loc.value, got_loc.end_value) == (kind, val, end)
+
+    # T1.13: Multi-item same-author narrative citation uses narrative "and"
+    cl_narr = CitationCluster("mn", "narrative", (CitationItem("s19"), CitationItem("s20")))
+    assert plugin.render_cluster(cl_narr, plan_loc).inline_text == "Smith and Jones (2019, 2020)"
+
+    # T1.11: Mixed secondary_of + identical org card must NOT crash with TypeError
+    who20 = SourceCard(
+        source_id="who20",
+        source_type=SourceType.REPORT,
+        authors=(Contributor(literal="World Health Organization", is_organisation=True),),
+        published_date=PartialDate(year=2020),
+        title="Global report",
+    )
+    jones22 = SourceCard(
+        source_id="jones22",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Jones", given="Bob"),),
+        published_date=PartialDate(year=2022),
+        title="Review book",
+    )
+    cl_sec = CitationCluster(
+        "sec_mix",
+        "parenthetical",
+        (
+            CitationItem(
+                "jones22",
+                secondary_of=SecondaryRef(author="World Health Organization", year="2020"),
+            ),
+            CitationItem("who20"),
+        ),
+    )
+    plan_sec = plugin.plan_document((who20, jones22), (cl_sec,))
+    assert (
+        plugin.render_cluster(cl_sec, plan_sec).inline_text
+        == "(World Health Organization, 2020, as cited in Jones, 2022; World Health Organization, 2020)"
+    )
+
+    # T1.14: Second-author surname collision gets a/b; same person author vs editor gets a/b & collapses
+    sj1 = SourceCard(
+        source_id="sj1",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "Alice"), Contributor("Jones", "Bob")),
+        published_date=PartialDate(year=2020),
+        title="Alpha study",
+        container_title="Journal",
+    )
+    sj2 = SourceCard(
+        source_id="sj2",
+        source_type=SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "Alice"), Contributor("Jones", "Carol")),
+        published_date=PartialDate(year=2020),
+        title="Beta study",
+        container_title="Journal",
+    )
+    plan_sj = plugin.plan_document((sj1, sj2))
+    assert dict(plan_sj.year_suffixes) == {"sj1": "a", "sj2": "b"}
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("sj1"),)), plan_sj
+        ).inline_text
+        == "(Smith & Jones, 2020a)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c2", "parenthetical", (CitationItem("sj2"),)), plan_sj
+        ).inline_text
+        == "(Smith & Jones, 2020b)"
+    )
+
+    sa = SourceCard(
+        "sa",
+        SourceType.BOOK,
+        authors=(Contributor("Smith", "Alice"),),
+        published_date=PartialDate(2020),
+        title="Authored",
+    )
+    se = SourceCard(
+        "se",
+        SourceType.BOOK,
+        editors=(Contributor("Smith", "Alice"),),
+        published_date=PartialDate(2020),
+        title="Edited",
+    )
+    se19 = SourceCard(
+        "se19",
+        SourceType.BOOK,
+        editors=(Contributor("Smith", "Alice"),),
+        published_date=PartialDate(2019),
+        title="Earlier edited",
+    )
+    plan_ae = plugin.plan_document((sa, se))
+    assert dict(plan_ae.year_suffixes) == {"sa": "a", "se": "b"}
+    plan_ae_col = plugin.plan_document((sa, se19))
+    assert (
+        plugin.render_cluster(
+            CitationCluster("cc", "parenthetical", (CitationItem("sa"), CitationItem("se19"))),
+            plan_ae_col,
+        ).inline_text
+        == "(Smith, 2019, 2020)"
+    )
+
+    # T1.15: Group author parent_organisation goes to publisher slot; specific agency in author & sort key
+    nimh = SourceCard(
+        source_id="nimh",
+        source_type=SourceType.REPORT,
+        authors=(
+            Contributor(
+                literal="National Institute of Mental Health",
+                parent_organisation="U.S. Department of Health and Human Services",
+                is_organisation=True,
+            ),
+        ),
+        published_date=PartialDate(year=2020),
+        title="Mental health statistics",
+    )
+    smith_m = SourceCard(
+        source_id="smith_m",
+        source_type=SourceType.BOOK,
+        authors=(Contributor("Smith", "Mary"),),
+        published_date=PartialDate(year=2020),
+        title="Book",
+    )
+    plan_org = plugin.plan_document((nimh, smith_m))
+    assert plan_org.bibliography_order == ("nimh", "smith_m")
+    bib_org = plugin.render_bibliography(plan_org)
+    assert (
+        bib_org[0].text == "National Institute of Mental Health. (2020). Mental health statistics. "
+        "U.S. Department of Health and Human Services."
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("co", "parenthetical", (CitationItem("nimh"),)), plan_org
+        ).inline_text
+        == "(National Institute of Mental Health, 2020)"
+    )
+
+
+def test_apa7_tier2_sorting_group_collapse_dates_names_and_fallbacks() -> None:
+    from camp_cite.casing import to_sentence_case, to_title_case
+
+    plugin = _apa()
+
+    # T2.1: Apostrophe sorting (Oakley before O'Connor)
+    plan_ap = plugin.plan_document(
+        (
+            SourceCard(
+                "oc",
+                SourceType.BOOK,
+                authors=(Contributor("O'Connor", "Pat"),),
+                published_date=PartialDate(2020),
+                title="One",
+            ),
+            SourceCard(
+                "ok",
+                SourceType.BOOK,
+                authors=(Contributor("Oakley", "Sam"),),
+                published_date=PartialDate(2020),
+                title="Two",
+            ),
+        )
+    )
+    assert plan_ap.bibliography_order == ("ok", "oc")
+
+    # T2.2: No double strip_leading_article ("The A to Z of psychology" sorts under A before Miller)
+    plan_art = plugin.plan_document(
+        (
+            SourceCard(
+                "atoz",
+                SourceType.BOOK,
+                published_date=PartialDate(2020),
+                title="The A to Z of psychology",
+            ),
+            SourceCard(
+                "mid",
+                SourceType.BOOK,
+                authors=(Contributor("Miller", "Dan"),),
+                published_date=PartialDate(2020),
+                title="Middle",
+            ),
+        )
+    )
+    assert plan_art.bibliography_order == ("atoz", "mid")
+
+    # T2.3: Group author suppress_author, dedupe [ABBR] in same cluster, 2nd-item locator collapse
+    who19 = SourceCard(
+        "who19",
+        SourceType.REPORT,
+        authors=(
+            Contributor(
+                literal="World Health Organization",
+                is_organisation=True,
+                organisation_abbreviation="WHO",
+            ),
+        ),
+        published_date=PartialDate(2019),
+        title="Earlier",
+    )
+    who20 = SourceCard(
+        "who20",
+        SourceType.REPORT,
+        authors=(
+            Contributor(
+                literal="World Health Organization",
+                is_organisation=True,
+                organisation_abbreviation="WHO",
+            ),
+        ),
+        published_date=PartialDate(2020),
+        title="Later",
+    )
+    cl_sup_first = CitationCluster(
+        "g1", "parenthetical", (CitationItem("who20"),), 0, suppress_author=True
+    )
+    cl_full_second = CitationCluster(
+        "g2", "parenthetical", (CitationItem("who20"),), 1, suppress_author=False
+    )
+    plan_g = plugin.plan_document((who20,), (cl_sup_first, cl_full_second))
+    assert plugin.render_cluster(cl_sup_first, plan_g).inline_text == "(2020)"
+    assert (
+        plugin.render_cluster(cl_full_second, plan_g).inline_text
+        == "(World Health Organization [WHO], 2020)"
+    )
+
+    cl_sup_multi = CitationCluster(
+        "sm",
+        "parenthetical",
+        (CitationItem("who19"), CitationItem("who20")),
+        0,
+        suppress_author=True,
+    )
+    assert (
+        plugin.render_cluster(cl_sup_multi, plugin.plan_document((who19, who20))).inline_text
+        == "(2019, 2020)"
+    )
+
+    cl_dup = CitationCluster(
+        "gd",
+        "parenthetical",
+        (CitationItem("who19", locator=Locator("page", "5")), CitationItem("who20")),
+        0,
+    )
+    plan_gd = plugin.plan_document((who19, who20), (cl_dup,))
+    assert (
+        plugin.render_cluster(cl_dup, plan_gd).inline_text
+        == "(World Health Organization [WHO], 2019, p. 5; WHO, 2020)"
+    )
+
+    cl_2nd_loc = CitationCluster(
+        "l2",
+        "parenthetical",
+        (CitationItem("who19"), CitationItem("who20", locator=Locator("page", "5"))),
+        0,
+    )
+    plan_l2 = plugin.plan_document((who19, who20), (cl_2nd_loc,))
+    assert (
+        plugin.render_cluster(cl_2nd_loc, plan_l2).inline_text
+        == "(World Health Organization [WHO], 2019, 2020, p. 5)"
+    )
+
+    # T2.4: Date ranges, seasons, 3-digit years, raw-only date sort
+    mag_rng = SourceCard(
+        "mag1",
+        "article-magazine",
+        authors=(Contributor("Smith", "Alice"),),
+        published_date=PartialDate(year=2020, month=5, end_year=2020, end_month=6),
+        title="Summer feature",
+        container_title="The Atlantic",
+    )
+    day_rng = SourceCard(
+        "day1",
+        SourceType.NEWS_ARTICLE,
+        authors=(Contributor("Smith", "Alice"),),
+        published_date=PartialDate(
+            year=2020, month=5, day=14, end_year=2020, end_month=5, end_day=16
+        ),
+        title="Weekend story",
+        container_title="The Guardian",
+    )
+    plan_dr = plugin.plan_document((mag_rng, day_rng))
+    bib_dr = {e.source_id: e.text for e in plugin.render_bibliography(plan_dr)}
+    assert "(2020a, May\u2013June)." in bib_dr["mag1"]
+    assert "(2020b, May 14\u201316)." in bib_dr["day1"]
+
+    c_fall = SourceCard(
+        "fall",
+        "article-magazine",
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(year=2020, season="fall"),
+        title="Alpha",
+        container_title="Q",
+    )
+    c_spring = SourceCard(
+        "spring",
+        "article-magazine",
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(year=2020, season="Spring"),
+        title="Zebra",
+        container_title="Q",
+    )
+    plan_sea = plugin.plan_document((c_fall, c_spring))
+    assert plan_sea.bibliography_order == ("spring", "fall")
+    bib_sea = {e.source_id: e.text for e in plugin.render_bibliography(plan_sea)}
+    assert "(2020a, Spring)." in bib_sea["spring"]
+    assert "(2020b, Fall)." in bib_sea["fall"]
+
+    plan_731 = plugin.plan_document(
+        (
+            SourceCard(
+                "b1",
+                SourceType.BOOK,
+                authors=(Contributor("Bede", is_mononym=True),),
+                published_date=PartialDate(731),
+                title="History A",
+            ),
+            SourceCard(
+                "b2",
+                SourceType.BOOK,
+                authors=(Contributor("Bede", is_mononym=True),),
+                published_date=PartialDate(731),
+                title="History B",
+            ),
+        )
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c", "parenthetical", (CitationItem("b1"),)), plan_731
+        ).inline_text
+        == "(Bede, 731a)"
+    )
+
+    plan_raw = plugin.plan_document(
+        (
+            SourceCard(
+                "raw2020",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(raw="2020"),
+                title="Raw",
+            ),
+            SourceCard(
+                "y1999",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(1999),
+                title="Structured",
+            ),
+        )
+    )
+    assert plan_raw.bibliography_order == ("y1999", "raw2020")
+
+    # T2.5: dropping_particle with lead initials, 22 natural editors cap, editor+translator dedupe, has_et_al collision
+    plan_dg = plugin.plan_document(
+        (
+            SourceCard(
+                "dg1",
+                SourceType.BOOK,
+                authors=(Contributor("Gaulle", "Charles", dropping_particle="de"),),
+                published_date=PartialDate(1954),
+                title="Memoirs",
+            ),
+            SourceCard(
+                "dg2",
+                SourceType.BOOK,
+                authors=(Contributor("Gaulle", "Henri", dropping_particle="de"),),
+                published_date=PartialDate(1960),
+                title="Notes",
+            ),
+        )
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c", "parenthetical", (CitationItem("dg1"),)), plan_dg
+        ).inline_text
+        == "(C. de Gaulle, 1954)"
+    )
+
+    eds22 = tuple(Contributor(family=f"Ed{i:02d}", given="A.") for i in range(1, 23))
+    ch22 = SourceCard(
+        "ch22",
+        SourceType.BOOK_CHAPTER,
+        authors=(Contributor("Smith", "A."),),
+        editors=eds22,
+        published_date=PartialDate(2020),
+        title="Ch",
+        container_title="Big handbook",
+        pages="1-10",
+        publisher="Press",
+    )
+    bib_ch22 = plugin.render_bibliography(plugin.plan_document((ch22,)))[0].text
+    assert "A. Ed19, ... A. Ed22 (Eds.)" in bib_ch22
+    assert "Ed20" not in bib_ch22
+
+    edtr = SourceCard(
+        "edtr",
+        SourceType.BOOK,
+        authors=(Contributor("Freud", "S."),),
+        editors=(Contributor("Strachey", "J."),),
+        translators=(Contributor("Strachey", "J."),),
+        published_date=PartialDate(1953),
+        title="Standard edition",
+        publisher="Hogarth",
+    )
+    assert (
+        "(J. Strachey, Ed. & Trans.)."
+        in plugin.render_bibliography(plugin.plan_document((edtr,)))[0].text
+    )
+
+    het1 = SourceCard(
+        "het1",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "Alice"),),
+        has_et_al=True,
+        published_date=PartialDate(2020),
+        title="Partial",
+    )
+    het2 = SourceCard(
+        "het2",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(
+            Contributor("Smith", "Alice"),
+            Contributor("Jones", "Bob"),
+            Contributor("Brown", "Carol"),
+        ),
+        published_date=PartialDate(2020),
+        title="Full",
+    )
+    plan_het = plugin.plan_document((het1, het2))
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("het1"),)), plan_het
+        ).inline_text
+        == "(Smith et al., 2020)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c2", "parenthetical", (CitationItem("het2"),)), plan_het
+        ).inline_text
+        == "(Smith, Jones, & Brown, 2020)"
+    )
+
+    # T2.6: original_title & end_year without spurious a/b, anon book/thesis & short-title a/b, DOI display, casing, report order, manuscript, book_chapter empty CT, other+editors, numeric vol sort, narrative secondary prefix
+    orig1 = SourceCard(
+        "orig1",
+        SourceType.BOOK,
+        authors=(Contributor("Freud", "S."),),
+        published_date=PartialDate(2020),
+        original_date=PartialDate(year=1900, end_year=1901),
+        original_title="Die Traumdeutung",
+        title="The interpretation of dreams",
+        publisher="Press",
+    )
+    orig2 = SourceCard(
+        "orig2",
+        SourceType.BOOK,
+        authors=(Contributor("Freud", "S."),),
+        published_date=PartialDate(2020),
+        title="Later essays",
+        publisher="Press",
+    )
+    plan_orig = plugin.plan_document((orig1, orig2))
+    assert dict(plan_orig.year_suffixes) == {}
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("orig1"),)), plan_orig
+        ).inline_text
+        == "(Freud, 1900\u20131901/2020)"
+    )
+    bib_orig = {e.source_id: e for e in plugin.render_bibliography(plan_orig)}
+    assert bib_orig["orig1"].text.endswith(
+        "(Original work published as Die Traumdeutung, 1900\u20131901)"
+    )
+    assert "Die Traumdeutung" in [r.text for r in bib_orig["orig1"].runs if r.italic]
+
+    anon_bk = SourceCard(
+        "abk",
+        SourceType.BOOK,
+        published_date=PartialDate(2020),
+        title="Encyclopedia of science",
+        volume="2",
+        volume_title="Chemistry and Physics",
+        edition="3",
+        publisher="Academic Press",
+    )
+    anon_th = SourceCard(
+        "ath",
+        SourceType.THESIS,
+        published_date=PartialDate(2020),
+        title="Anonymous dissertation",
+        report_number="12345",
+        genre="Doctoral dissertation",
+        institution="State University",
+        archive="ProQuest",
+    )
+    an1 = SourceCard(
+        "an1",
+        SourceType.BOOK,
+        published_date=PartialDate(2020),
+        title="Global health report: Part one",
+    )
+    an2 = SourceCard(
+        "an2",
+        SourceType.BOOK,
+        published_date=PartialDate(2020),
+        title="Global health report: Part two",
+    )
+    plan_an = plugin.plan_document((anon_bk, anon_th, an1, an2))
+    bib_an = {e.source_id: e.text for e in plugin.render_bibliography(plan_an)}
+    assert (
+        bib_an["abk"]
+        == "Encyclopedia of science: Vol. 2. Chemistry and physics (3rd ed.). (2020). Academic Press."
+    )
+    assert (
+        bib_an["ath"]
+        == "Anonymous dissertation (Publication No. 12345) [Doctoral dissertation, State University]. (2020). ProQuest."
+    )
+    assert dict(plan_an.year_suffixes) == {"an1": "a", "an2": "b"}
+
+    doi_dx = SourceCard(
+        "dx",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "J."),),
+        published_date=PartialDate(2020),
+        title="T",
+        container_title="J",
+        doi="dx.doi.org/10.1037/rev0000126",
+    )
+    doi_443 = SourceCard(
+        "d443",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "J."),),
+        published_date=PartialDate(2021),
+        title="T2",
+        container_title="J",
+        doi="https://doi.org:443/10.1037/rev0000126",
+    )
+    bib_doi = {
+        e.source_id: e.text
+        for e in plugin.render_bibliography(plugin.plan_document((doi_dx, doi_443)))
+    }
+    assert bib_doi["dx"].endswith("https://doi.org/10.1037/rev0000126")
+    assert bib_doi["d443"].endswith("https://doi.org/10.1037/rev0000126")
+
+    assert to_title_case("PLOS COMPUTATIONAL BIOLOGY") == "PLOS Computational Biology"
+    assert (
+        to_title_case("day-to-day studies if needed: a step-by-step review")
+        == "Day-to-Day Studies if Needed: A Step-by-Step Review"
+    )
+    assert (
+        to_sentence_case("First Sentence. Second Sentence About U.S. Policy")
+        == "First sentence. Second sentence about U.S. policy"
+    )
+
+    rep_combo = SourceCard(
+        "rc",
+        SourceType.REPORT,
+        authors=(Contributor("Jones", "R."),),
+        published_date=PartialDate(2021),
+        title="Energy outlook",
+        genre="technical report",
+        report_number="45",
+        collection_title="Energy Series",
+        edition="2",
+        publisher="IEA",
+    )
+    ms = SourceCard(
+        "ms",
+        "manuscript",
+        authors=(Contributor("Yoo", "J."),),
+        published_date=PartialDate(2016),
+        title="Linking positive affect to blood lipids",
+        institution="Department of Psychology, University of Wisconsin\u2013Madison",
+    )
+    ch_no_ct = SourceCard(
+        "ch0",
+        SourceType.BOOK_CHAPTER,
+        authors=(Contributor("Smith", "A."),),
+        editors=(Contributor("Jones", "A."),),
+        published_date=PartialDate(2020),
+        title="Orphan chapter",
+        pages="10-20",
+        publisher="Press",
+    )
+    other_ed = SourceCard(
+        "oed",
+        SourceType.OTHER,
+        authors=(Contributor("Smith", "A."),),
+        editors=(Contributor("Jones", "B."),),
+        published_date=PartialDate(2020),
+        title="Misc chapter",
+        container_title="Anthology",
+        pages="5-15",
+        publisher="Press",
+    )
+    vol_q = SourceCard(
+        "vq",
+        SourceType.BOOK,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Why do we think?",
+        volume="2",
+        volume_title="Cognitive Models",
+        publisher="Press",
+    )
+    bib_misc = {
+        e.source_id: e.text
+        for e in plugin.render_bibliography(
+            plugin.plan_document((rep_combo, ms, ch_no_ct, other_ed, vol_q))
+        )
+    }
+    assert (
+        bib_misc["rc"]
+        == "Jones, R. (2021). Energy outlook (Technical Report No. 45; 2nd ed., Energy Series). IEA."
+    )
+    assert (
+        bib_misc["ms"]
+        == "Yoo, J. (2016). Linking positive affect to blood lipids [Unpublished manuscript]. Department of Psychology, University of Wisconsin\u2013Madison."
+    )
+    assert ", ." not in bib_misc["ch0"]
+    assert "In A. Jones (Ed.) (pp. 10\u201320)." in bib_misc["ch0"]
+    assert "In B. Jones (Ed.), Anthology (pp. 5\u201315). Press." in bib_misc["oed"]
+    assert "Why do we think? Vol. 2. Cognitive models. Press." in bib_misc["vq"]
+
+    # Numeric volume sort (2 before 10) & narrative secondary_of prefix
+    plan_vs = plugin.plan_document(
+        (
+            SourceCard(
+                "v10",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(2020),
+                title="Series",
+                volume="10",
+            ),
+            SourceCard(
+                "v2",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(2020),
+                title="Series",
+                volume="2",
+            ),
+        )
+    )
+    assert plan_vs.bibliography_order == ("v2", "v10")
+
+    j22 = SourceCard(
+        "j22",
+        SourceType.BOOK,
+        authors=(Contributor("Jones", "B."),),
+        published_date=PartialDate(2022),
+        title="Book",
+    )
+    cl_sp = CitationCluster(
+        "sp",
+        "narrative",
+        (
+            CitationItem(
+                "j22", prefix="see", secondary_of=SecondaryRef(author="Freud", year="1900")
+            ),
+        ),
+    )
+    assert (
+        plugin.render_cluster(cl_sp, plugin.plan_document((j22,), (cl_sp,))).inline_text
+        == "Freud (see 1900, as cited in Jones, 2022)"
+    )
+
+
+def test_apa7_security_hardening_and_review_followup_regressions() -> None:
+    from camp_cite.identifiers import canonical_url
+
+    plugin = _apa()
+
+    # 1. Linear-time canonical_url with 20k trailing ')' and season with 20k internal spaces
+    started = time.perf_counter()
+    assert canonical_url("https://example.com/" + ")" * 20_000) == "https://example.com/"
+    season_card = SourceCard(
+        "long_season",
+        "article-magazine",
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(year=2024, season="a" + " " * 20_000 + "b"),
+        title="Season test",
+        container_title="Quarterly",
+    )
+    bib_season = plugin.render_bibliography(plugin.plan_document((season_card,)))
+    assert len(bib_season) == 1
+    assert time.perf_counter() - started < 0.5
+
+    # 2. >4,300-digit volume and pages do not raise Python int-str-digits ValueError
+    huge_vol = SourceCard(
+        "huge_vol",
+        SourceType.BOOK,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Series",
+        volume="9" * 4301,
+    )
+    huge_pages = SourceCard(
+        "huge_pages",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Long pages",
+        container_title="Journal",
+        volume="1",
+        pages="1" + "0" * 4300 + "-2",
+    )
+    plan_huge = plugin.plan_document((huge_vol, huge_pages))
+    bib_huge = {e.source_id: e.text for e in plugin.render_bibliography(plan_huge)}
+    assert "1" + "0" * 4300 + "\u2013" + "1" + "0" * 4299 + "2" in bib_huge["huge_pages"]
+    assert "Vol. " + "9" * 4301 in bib_huge["huge_vol"]
+
+    # 3. Stray trailing periods stripped on container_title and collection_title
+    dot_journal = SourceCard(
+        "dot_j",
+        SourceType.JOURNAL_ARTICLE,
+        authors=(Contributor("Smith", "A."),),
+        published_date=PartialDate(2020),
+        title="Article",
+        container_title="Journal Name.",
+        volume="12",
+        issue="3",
+        pages="1-10",
+    )
+    dot_series = SourceCard(
+        "dot_s",
+        SourceType.REPORT,
+        authors=(Contributor("Jones", "R."),),
+        published_date=PartialDate(2021),
+        title="Energy outlook",
+        report_number="45",
+        edition="2",
+        collection_title="Series Name.",
+        publisher="IEA",
+    )
+    bib_dots = {
+        e.source_id: e
+        for e in plugin.render_bibliography(plugin.plan_document((dot_journal, dot_series)))
+    }
+    assert "Journal Name, 12(3), 1\u201310." in bib_dots["dot_j"].text
+    assert [r.text for r in bib_dots["dot_j"].runs if r.italic] == ["Journal Name", "12"]
+    assert "(Report No. 45; 2nd ed., Series Name)." in bib_dots["dot_s"].text
+
+    # 4. Raw-only date "14 May 2020" sorts as 2020 (after 1999), while "731" still sorts as 731
+    plan_raw_dates = plugin.plan_document(
+        (
+            SourceCard(
+                "raw_dmy",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(raw="14 May 2020"),
+                title="DMY",
+            ),
+            SourceCard(
+                "y1999",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(1999),
+                title="Structured",
+            ),
+            SourceCard(
+                "raw_731",
+                SourceType.BOOK,
+                authors=(Contributor("Smith", "A."),),
+                published_date=PartialDate(raw="731"),
+                title="Early",
+            ),
+        )
+    )
+    assert plan_raw_dates.bibliography_order == ("raw_731", "y1999", "raw_dmy")
+
+    # 5. Blog entry with parent_organisation emits parent_organisation after italic blog name
+    blog_parent = SourceCard(
+        "blog_p",
+        "post-weblog",
+        authors=(
+            Contributor(
+                literal="National Institute of Mental Health",
+                parent_organisation="U.S. Department of Health and Human Services",
+                is_organisation=True,
+            ),
+        ),
+        published_date=PartialDate(year=2020, month=5, day=1),
+        title="Director message on mental health",
+        container_title="NIMH Blog",
+        url="https://example.org/nimh/blog",
+    )
+    bib_bp = plugin.render_bibliography(plugin.plan_document((blog_parent,)))[0]
+    assert (
+        bib_bp.text
+        == "National Institute of Mental Health. (2020, May 1). Director message on mental health. "
+        "NIMH Blog. U.S. Department of Health and Human Services. https://example.org/nimh/blog"
+    )
+    assert [r.text for r in bib_bp.runs if r.italic] == ["NIMH Blog"]
+
+    # 6. Negative prose tests: chapters/sections/paragraphs/lines in prose are not parsed as locators
+    for prose in (
+        "These chapters outline the methodology in detail.",
+        "Several sections were revised after peer review.",
+        "Earlier paragraphs introduced the main hypotheses.",
+        "Multiple lines of evidence support the model.",
+        "(Smith, 2020, chapters discussed in detail)",
+        "(Smith, 2020, sections of the report)",
+        "(Smith, 2020, paragraphs on methodology)",
+        "(Smith, 2020, lines of reasoning)",
+    ):
+        for cand in plugin.parse_citations(prose):
+            if cand.cluster is not None:
+                for item in cand.cluster.items:
+                    assert item.locator is None, (
+                        f"False locator parsed from {prose!r}: {item.locator!r}"
+                    )
+
+    # 7. Season formatting collapses excessive internal whitespace cleanly via public bibliography API
+    season_ws_cards = (
+        SourceCard(
+            "sea_space",
+            "article-magazine",
+            authors=(Contributor("Lee", "S."),),
+            published_date=PartialDate(year=2024, season="Spring" + " " * 25_000 + "Fall"),
+            title="Seasonal storm report",
+            container_title="Coastal Monthly",
+        ),
+        SourceCard(
+            "sea_dash",
+            "article-magazine",
+            authors=(Contributor("Kim", "M."),),
+            published_date=PartialDate(
+                year=2024, season="spring" + " " * 25_000 + "-" + " " * 25_000 + "fall"
+            ),
+            title="Seasonal wave report",
+            container_title="Coastal Monthly",
+        ),
+    )
+    bib_sea_ws = {
+        e.source_id: e.text
+        for e in plugin.render_bibliography(plugin.plan_document(season_ws_cards))
+    }
+    assert "(2024, Spring Fall)." in bib_sea_ws["sea_space"]
+    assert "(2024, Spring\u2013Fall)." in bib_sea_ws["sea_dash"]

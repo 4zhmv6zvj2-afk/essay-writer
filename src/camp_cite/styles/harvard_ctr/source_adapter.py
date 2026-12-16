@@ -265,10 +265,42 @@ def _contributor_from_mapping(
     item: Mapping[str, Any], *, role: str
 ) -> tuple[Contributor | None, bool]:
     et_al = item.get("et_al") is True
+    eff_role = clean_str(item.get("role")) or role
+    org_abbr = (
+        clean_str(item.get("organisation_abbreviation"))
+        or clean_str(item.get("organization_abbreviation"))
+        or None
+    )
+    parent_org = (
+        clean_str(item.get("parent_organisation"))
+        or clean_str(item.get("parent_organization"))
+        or None
+    )
+    non_dropping = clean_str(item.get("non_dropping_particle"))
+    dropping = clean_str(item.get("dropping_particle"))
+    literal = clean_str(item.get("literal"))
+    is_org_flag = item.get("is_organisation") is True or item.get("is_organization") is True
+    is_mononym = item.get("is_mononym") is True
+    static_ordering = item.get("static_ordering") is True
+
     org = item.get("organisation") or item.get("organization")
-    if isinstance(org, str) and org.strip():
+    if (isinstance(org, str) and org.strip()) or is_org_flag:
+        label = (
+            (org.strip() if isinstance(org, str) and org.strip() else "")
+            or literal
+            or clean_str(item.get("family"))
+        )
+        if not label:
+            return None, et_al
         return (
-            Contributor(family=org.strip(), literal=org.strip(), is_organisation=True, role=role),
+            Contributor(
+                family=label,
+                literal=label,
+                is_organisation=True,
+                organisation_abbreviation=org_abbr,
+                parent_organisation=parent_org,
+                role=eff_role,
+            ),
             et_al,
         )
     family = clean_str(item.get("family"))
@@ -276,9 +308,22 @@ def _contributor_from_mapping(
     suffix = clean_str(item.get("suffix"))
     if given and not suffix:
         given, suffix = split_given_suffix(given)
-    if not family and not given:
+    if not family and not given and not literal:
         return None, et_al
-    return (Contributor(family=family, given=given, suffix=suffix, role=role), et_al)
+    return (
+        Contributor(
+            family=family or (literal if is_mononym else ""),
+            given=given,
+            non_dropping_particle=non_dropping,
+            dropping_particle=dropping,
+            suffix=suffix,
+            literal=literal,
+            is_mononym=is_mononym,
+            static_ordering=static_ordering,
+            role=eff_role,
+        ),
+        et_al,
+    )
 
 
 def _contributors_from_raw(
@@ -292,7 +337,9 @@ def _contributors_from_raw(
     has_et_al = False
     if isinstance(raw_list, (list, tuple)) and raw_list:
         for item in raw_list:
-            if isinstance(item, Mapping):
+            if isinstance(item, Contributor):
+                contributors.append(item)
+            elif isinstance(item, Mapping):
                 contrib, et = _contributor_from_mapping(item, role=role)
                 has_et_al = has_et_al or et
                 if contrib is not None:

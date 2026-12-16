@@ -432,12 +432,12 @@ def test_harvard_year_letters_handle_mixed_initials_and_et_al_collisions() -> No
         {"id": "s5", "author": "Smith, A.", "year": "2022", "title": "Different initial"},
     ]
     cat = HarvardCatalog.from_sources(sources)
-    assert cat.cite({"source_id": "s1"}) == "(Smith, 2022a)"
-    assert cat.cite({"source_id": "s2"}) == "(Smith, 2022b)"
+    assert cat.cite({"source_id": "s1"}) == "(J. Smith, 2022a)"
+    assert cat.cite({"source_id": "s2"}) == "(J. Smith, 2022b)"
     assert cat.cite({"source_id": "s3"}) == "(Jones et al., 2022a)"
     assert cat.cite({"source_id": "s4"}) == "(Jones et al., 2022b)"
-    # Distinct initial (Smith, A.) stays separate from Smith, J.
-    assert cat.cite({"source_id": "s5"}) == "(Smith, 2022)"
+    # Distinct initial (Smith, A.) stays separate from Smith, J. (no year letter, initial shown)
+    assert cat.cite({"source_id": "s5"}) == "(A. Smith, 2022)"
 
 
 def test_unfilled_programme_cover_ask_prints_blank_label_not_house_placeholders() -> None:

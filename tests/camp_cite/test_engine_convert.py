@@ -1097,3 +1097,37 @@ def test_linear_time_quote_bisect_sentence_split_span_replace_and_field_flatten(
     )
     r_xxe = convert(bad_rels, target_style="apa7")
     assert r_xxe.verdict == "refused" and r_xxe.issues[0].code == "unsafe-xml"
+
+
+def test_convert_apa7_to_harvard_normalizes_locators_and_warns_on_original_date() -> None:
+    from camp_cite.pages import format_locator, parse_locator
+
+    # Unit checks for format_locator normalizing known non-page kinds
+    assert format_locator(parse_locator("Chapter 3")) == "ch. 3"
+    assert format_locator(parse_locator("Chapters 3\u20134")) == "chs. 3-4"
+    assert format_locator(parse_locator("Section 2.1")) == "sec. 2.1"
+    assert format_locator(parse_locator("Paragraph 4")) == "para. 4"
+    assert format_locator(parse_locator("Figure 2")) == "fig. 2"
+    assert format_locator(parse_locator("Table 1")) == "tab. 1"
+    assert format_locator(parse_locator("line 12")) == "l. 12"
+    # Unknown / custom kind keeps raw text verbatim
+    assert format_locator(parse_locator("Slide 5")) == "Slide 5"
+    assert format_locator(parse_locator("art. 5")) == "art. 5"
+
+    # End-to-end APA 7th -> Harvard CTR convert(): locators convert and original_date warns honestly
+    apa_draft = (
+        "Coastal policy draws on earlier models (Smith, 2020, Chapter 3) "
+        "and methodological notes (Smith, 2020, Section 2.1) "
+        "as well as classical theory (Freud, 1908/2021).\n\n"
+        "References\n\n"
+        "Freud, S. (2021). Classic essays. Academic Press. (Original work published 1908)\n"
+        "Smith, A. (2020). Estuary resilience. Marine Press."
+    )
+    report = convert(apa_draft, target_style="harvard_ctr", source_style="apa7")
+    assert report.verdict == "needs_input"
+    assert "(Smith, 2020, ch. 3)" in report.converted_text
+    assert "(Smith, 2020, sec. 2.1)" in report.converted_text
+    assert "Chapter 3" not in report.converted_text
+    assert "Section 2.1" not in report.converted_text
+    assert any("1908" in note for note in report.before_you_submit)
+    assert any(issue.code == "original-date-omitted" for issue in report.issues)

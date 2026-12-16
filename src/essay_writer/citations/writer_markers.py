@@ -15,10 +15,15 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from essay_writer.domain.manuscript_codec import is_valid_page_locator
+from essay_writer.domain.manuscript_codec import (
+    NON_PAGE_LOCATOR_PAT,
+    is_valid_page_locator,
+)
 
 _PAGE_SPAN_PAT = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
-_ITEM = re.compile(rf"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z")
+_ITEM = re.compile(
+    rf"@S([1-9]\d*)(?:,\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
+)
 _NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
 _CITED_IN_SEP = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE)
@@ -58,7 +63,9 @@ _MONTHS = (
     r"spring|summer|autumn|fall|winter)"
 )
 _SECONDARY_YEAR_RE = re.compile(rf"\A{_YEAR_OR_ND}\Z", re.IGNORECASE)
-_PAGE_LOCATOR = rf"(?:,\s*pp?\.\s*{_PAGE_SPAN_PAT}|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
+_PAGE_LOCATOR = (
+    rf"(?:,\s*pp?\.\s*{_PAGE_SPAN_PAT}|:\s*\d+(?:\s*[-–—]\s*\d+)?|,\s*{NON_PAGE_LOCATOR_PAT})"
+)
 
 _NAME_WORD = (
     r"[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*(?:[-'\u2010\u2011\u2019][^\W\d_]+)*"
@@ -462,10 +469,14 @@ def _parse_single_item_tail(raw_item: str) -> tuple[str, str] | None:
     match = _ITEM.fullmatch(raw_item)
     if match is None:
         return None
-    label, page = match.group(2), match.group(3) or ""
-    if label is not None and not is_valid_page_locator(label, page):
-        return None
-    return f"S{match.group(1)}", page
+    label, page, non_page = match.group(2), match.group(3) or "", match.group(4) or ""
+    if label is not None:
+        if not is_valid_page_locator(label, page):
+            return None
+        return f"S{match.group(1)}", page
+    if non_page:
+        return f"S{match.group(1)}", " ".join(non_page.split())
+    return f"S{match.group(1)}", ""
 
 
 def _parse_bracket_items(inside: str) -> tuple[MarkerItem, ...] | None:

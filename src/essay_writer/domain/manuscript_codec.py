@@ -78,12 +78,44 @@ def is_valid_page_locator(label: str, page: str) -> bool:
 
 
 _PAGE_SPAN_PAT: Final[str] = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
+STRICT_ROMAN_PAT: Final[str] = (
+    r"(?:m{1,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:cm|cd|dc{0,3}|c{1,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:xc|xl|lx{0,3}|x{1,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:ix|iv|vi{0,3}|i{1,3}))"
+)
+_NON_PAGE_LOCATOR_LABEL_PAT: Final[str] = (
+    r"(?:chapters?|chs?\.?|sections?|secs?\.?|paragraphs?|paras?\.?|"
+    r"tables?|tabs?\.?|figures?|figs?\.?|parts?|pts?\.?|slides?|lines?|ll?\.?|§{1,2}|¶{1,2})"
+)
+_NON_PAGE_LOCATOR_VAL_PAT: Final[str] = (
+    rf"(?:\d{{1,6}}(?:\.\d{{1,4}}){{0,3}}[a-z]?|[A-Za-z]\d{{1,4}}|{STRICT_ROMAN_PAT}|(?-i:[A-Z]))"
+)
+_TIMESTAMP_LOCATOR_PAT: Final[str] = (
+    r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*+[-–—]\s*+\d{1,2}:\d{2}(?::\d{2})?)?"
+)
+NON_PAGE_LOCATOR_PAT: Final[str] = (
+    rf"(?:{_NON_PAGE_LOCATOR_LABEL_PAT}\s++{_NON_PAGE_LOCATOR_VAL_PAT}"
+    rf"(?:\s*+[-–—]\s*+{_NON_PAGE_LOCATOR_VAL_PAT})?"
+    rf"|{_TIMESTAMP_LOCATOR_PAT})"
+)
+_NON_PAGE_LOCATOR_RE: Final[re.Pattern[str]] = re.compile(
+    rf"\A{NON_PAGE_LOCATOR_PAT}\Z", re.IGNORECASE
+)
+
+
+def is_non_page_locator(text: str) -> bool:
+    """True when ``text`` is a structured non-page citation locator (e.g. ``Chapter 4``, ``1:23:45``)."""
+    cleaned = " ".join(text.strip().split())
+    return bool(cleaned) and _NON_PAGE_LOCATOR_RE.fullmatch(cleaned) is not None
+
+
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]")
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
-    rf"@S([1-9]\d*)(?:,\s*(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9]))?"
+    rf"@S([1-9]\d*)(?:,\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9])|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A@S([1-9]\d*)(?:,\s*(p|pp)\.\s+({_PAGE_SPAN_PAT}))?\Z"
+    rf"\A@S([1-9]\d*)(?:,\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
 _CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -568,10 +600,11 @@ def _parse_secondary_part(part: str) -> tuple[str, str | None, str, str] | None:
     item_match = _CITE_ITEM_EXACT_RE.fullmatch(right)
     if item_match is None:
         return None
-    label, page = item_match.group(2), item_match.group(3)
+    label, page, non_page = item_match.group(2), item_match.group(3), item_match.group(4)
     if label is not None and (page is None or not is_valid_page_locator(label, page)):
         return None
-    norm_page = " ".join(page.split()) if page is not None else None
+    raw_loc = page if page is not None else non_page
+    norm_page = " ".join(raw_loc.split()) if raw_loc is not None else None
     return f"S{item_match.group(1)}", norm_page, primary_author, primary_year
 
 
@@ -615,10 +648,13 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
                     sid = f"S{item_match.group(1)}"
                     label = item_match.group(2)
                     page = item_match.group(3)
+                    non_page = item_match.group(4)
                     if page is not None:
                         page = " ".join(page.split())
                         if label is not None and not is_valid_page_locator(label, page):
                             page = None
+                    elif non_page is not None:
+                        page = " ".join(non_page.split())
                     events.append(
                         (
                             part_start + item_match.start(),

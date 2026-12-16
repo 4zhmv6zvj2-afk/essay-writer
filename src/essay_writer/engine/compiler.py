@@ -218,6 +218,10 @@ def _evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str
             entry["version"] = rec.version
         if rec.archive:
             entry["archive"] = rec.archive
+        if rec.original_date:
+            entry["original_date"] = rec.original_date
+        if rec.original_title:
+            entry["original_title"] = rec.original_title
         if rec.locator:
             entry["locator"] = rec.locator
         if rec.printed_pages:

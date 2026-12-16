@@ -162,6 +162,15 @@ def test_identifiers_normalization_and_validation() -> None:
 
     assert canonical_url("https://Example.COM:443/path/page.") == "https://example.com/path/page"
     assert canonical_url("http://example.org:80/a") == "http://example.org/a"
+    assert (
+        canonical_url("https://en.wikipedia.org/wiki/Mercury_(planet)")
+        == "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    )
+    assert (
+        canonical_url("https://en.wikipedia.org/wiki/Mercury_(planet)).")
+        == "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    )
+    assert canonical_url("https://example.com/path).") == "https://example.com/path"
     assert canonical_url("javascript:alert(1)") == ""
     assert canonical_url("https://example.com/has space") == ""
 
@@ -275,6 +284,75 @@ def test_casing_protects_acronyms_mixed_case_roman_and_parsed_reference() -> Non
         )
         == "Already sentence cased Title"
     )
+
+
+def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_ranges() -> None:
+    from camp_cite.registry import get_style
+
+    # Already-sentence-cased titles preserve proper nouns without word lists
+    assert (
+        to_sentence_case("Estuary storm surge preparedness in southern Europe")
+        == "Estuary storm surge preparedness in southern Europe"
+    )
+    assert to_sentence_case("The impact of Amazon on Brazil") == "The impact of Amazon on Brazil"
+    assert (
+        to_sentence_case("Coastal wetlands in the Amazon basin: a review of Freud")
+        == "Coastal wetlands in the Amazon basin: A review of Freud"
+    )
+    assert (
+        to_sentence_case("climate change in northern Europe") == "Climate change in northern Europe"
+    )
+    # Title Case inputs still convert cleanly to sentence case
+    assert (
+        to_sentence_case("The Impact of Carbon Pricing on UK Industry")
+        == "The impact of carbon pricing on UK industry"
+    )
+    assert to_sentence_case("Climate in Transition") == "Climate in transition"
+    assert (
+        to_sentence_case("The A to Z of Modern Architecture") == "The A to Z of modern architecture"
+    )
+
+    # Opening straight/curly double and single quotes act as clause openers in sentence case
+    assert to_sentence_case('Why ask "Who owns the coast?"') == 'Why ask "Who owns the coast?"'
+    assert to_sentence_case('Why Ask "Who Owns the Coast?"') == 'Why ask "Who owns the coast?"'
+    assert (
+        to_sentence_case("Why ask \u201cWho owns the coast?\u201d")
+        == "Why ask \u201cWho owns the coast?\u201d"
+    )
+    assert to_sentence_case('WHY ASK "WHAT OWNS THE COAST?"') == 'Why ask "What owns the coast?"'
+    assert to_sentence_case("Why Ask 'Who Owns The Coast?'") == "Why ask 'Who owns the coast?'"
+    assert (
+        to_sentence_case("Why Ask \u2018Who Owns The Coast?\u2019")
+        == "Why ask \u2018Who owns the coast?\u2019"
+    )
+    # Mid-word apostrophes are never treated as clause openers
+    assert to_sentence_case("What Don't Models Predict?") == "What don't models predict?"
+
+    # Single-letter ranges (A to Z, A–Z, A-Z) stay uppercase in both sentence and title case
+    assert to_sentence_case("The A to Z of coastal ecology") == "The A to Z of coastal ecology"
+    assert to_sentence_case("The A to Z of Coastal Ecology") == "The A to Z of coastal ecology"
+    assert to_sentence_case("THE A TO Z OF COASTAL ECOLOGY") == "The A to Z of coastal ecology"
+    assert to_sentence_case("The A\u2013Z of Coastal Ecology") == "The A\u2013Z of coastal ecology"
+    assert to_sentence_case("The A-Z of Coastal Ecology") == "The A-Z of coastal ecology"
+    assert to_title_case("The A to Z of coastal ecology") == "The A to Z of Coastal Ecology"
+    assert to_title_case("The A to Z") == "The A to Z"
+    assert to_title_case("The A\u2013Z of coastal ecology") == "The A\u2013Z of Coastal Ecology"
+    assert to_title_case("The A-Z of coastal ecology") == "The A-Z of Coastal Ecology"
+
+    # End-to-end APA 7th anonymous book: "The A to Z of coastal ecology"
+    apa = get_style("apa7")
+    card = SourceCard(
+        source_id="S1",
+        source_type=SourceType.BOOK,
+        published_date=PartialDate(year=2022),
+        title="The A to Z of coastal ecology",
+        publisher="Marine Press",
+    )
+    plan = apa.plan_document((card,))
+    bib = apa.render_bibliography(plan)
+    assert bib[0].text.startswith("The A to Z of coastal ecology.")
+    cited = apa.render_cluster(CitationCluster("c1", "parenthetical", (CitationItem("S1"),)), plan)
+    assert cited.inline_text == "(The A to Z, 2022)"
 
 
 def test_registry_default_and_aliases() -> None:
@@ -524,3 +602,341 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
         suppress_author=True,
     )
     assert plugin.render_cluster(suppressed, mapped_plan).inline_text == "(2020a, p. 19)"
+
+
+def test_harvard_ctr_disambiguates_colliding_same_year_authors_without_collisions() -> None:
+    from camp_cite import generate
+
+    plugin = HarvardCtrPlugin()
+
+    # 1. Different first authors sharing surname + year -> initials in text, no year letters
+    z_cards = (
+        SourceCard(
+            source_id="z1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Zalewski", given="Tomasz"),),
+            published_date=PartialDate(year=2024),
+            title="Estuary dynamics",
+            container_title="Coastal Science",
+        ),
+        SourceCard(
+            source_id="z2",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Zalewski", given="Ursula"),),
+            published_date=PartialDate(year=2024),
+            title="Marine policy",
+            container_title="Coastal Science",
+        ),
+        # Different year same surname -> no initials needed
+        SourceCard(
+            source_id="z3",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Zalewski", given="Victor"),),
+            published_date=PartialDate(year=2020),
+            title="Earlier work",
+            publisher="Press",
+            publisher_place="London",
+        ),
+    )
+    z_plan = plugin.plan_document(z_cards)
+    assert z_plan.year_suffixes == {}
+    assert {"z1", "z2"} <= z_plan.author_initial_disambiguation
+    assert "z3" not in z_plan.author_initial_disambiguation
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("z1"),)), z_plan
+        ).inline_text
+        == "(T. Zalewski, 2024)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c2", "parenthetical", (CitationItem("z2"),)), z_plan
+        ).inline_text
+        == "(U. Zalewski, 2024)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c3", "narrative", (CitationItem("z1"),)), z_plan
+        ).inline_text
+        == "T. Zalewski (2024)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c4", "parenthetical", (CitationItem("z3"),)), z_plan
+        ).inline_text
+        == "(Zalewski, 2020)"
+    )
+
+    # 2. Second co-author shares surname with different initials in same year
+    np_cards = (
+        SourceCard(
+            source_id="np1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Novak", given="Clara"),
+                Contributor(family="Park", given="David"),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Alpha tidal model",
+            container_title="Marine Review",
+        ),
+        SourceCard(
+            source_id="np2",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Novak", given="Clara"),
+                Contributor(family="Park", given="Elena"),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Beta tidal model",
+            container_title="Marine Review",
+        ),
+    )
+    np_plan = plugin.plan_document(np_cards)
+    np_c1 = plugin.render_cluster(
+        CitationCluster("c1", "parenthetical", (CitationItem("np1"),)), np_plan
+    ).inline_text
+    np_c2 = plugin.render_cluster(
+        CitationCluster("c2", "parenthetical", (CitationItem("np2"),)), np_plan
+    ).inline_text
+    assert np_c1 != np_c2
+    assert np_c1 == "(Novak and D. Park, 2023)"
+    assert np_c2 == "(Novak and E. Park, 2023)"
+
+    # 3. Same surname + same initial in same year -> year suffixes in both text and bibliography
+    same_init_cards = (
+        SourceCard(
+            source_id="s1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2023),
+            title="Alpha study",
+            publisher="Press",
+            publisher_place="London",
+        ),
+        SourceCard(
+            source_id="s2",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Alan"),),
+            published_date=PartialDate(year=2023),
+            title="Beta study",
+            publisher="Press",
+            publisher_place="London",
+        ),
+    )
+    si_plan = plugin.plan_document(same_init_cards)
+    assert dict(si_plan.year_suffixes) == {"s1": "a", "s2": "b"}
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("s1"),)), si_plan
+        ).inline_text
+        == "(Smith, 2023a)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c2", "parenthetical", (CitationItem("s2"),)), si_plan
+        ).inline_text
+        == "(Smith, 2023b)"
+    )
+    si_bib = {e.source_id: e.text for e in plugin.render_bibliography(si_plan)}
+    assert "(2023a)" in si_bib["s1"]
+    assert "(2023b)" in si_bib["s2"]
+
+    # 4. Mixed group: Ada Smith x2 + Bea Smith x1 in same year
+    mix_cards = (
+        SourceCard(
+            source_id="a1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2023),
+            title="Alpha work",
+            publisher="Press",
+            publisher_place="London",
+        ),
+        SourceCard(
+            source_id="a2",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Ada"),),
+            published_date=PartialDate(year=2023),
+            title="Beta work",
+            publisher="Press",
+            publisher_place="London",
+        ),
+        SourceCard(
+            source_id="b1",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Smith", given="Bea"),),
+            published_date=PartialDate(year=2023),
+            title="Gamma work",
+            publisher="Press",
+            publisher_place="London",
+        ),
+    )
+    mix_plan = plugin.plan_document(mix_cards)
+    assert dict(mix_plan.year_suffixes) == {"a1": "a", "a2": "b"}
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c1", "parenthetical", (CitationItem("a1"),)), mix_plan
+        ).inline_text
+        == "(A. Smith, 2023a)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c2", "parenthetical", (CitationItem("a2"),)), mix_plan
+        ).inline_text
+        == "(A. Smith, 2023b)"
+    )
+    assert (
+        plugin.render_cluster(
+            CitationCluster("c3", "parenthetical", (CitationItem("b1"),)), mix_plan
+        ).inline_text
+        == "(B. Smith, 2023)"
+    )
+
+    # 5. Four-author et al. collision in same year -> distinct rendered citations
+    et_al_cards = (
+        SourceCard(
+            source_id="e1",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Smith", given="Ada"),
+                Contributor(family="Jones", given="Bob"),
+                Contributor(family="Brown", given="Cat"),
+                Contributor(family="Green", given="Dan"),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Alpha multi",
+            container_title="Nature",
+        ),
+        SourceCard(
+            source_id="e2",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Smith", given="Ada"),
+                Contributor(family="Clark", given="Eve"),
+                Contributor(family="Lee", given="Fay"),
+                Contributor(family="Patel", given="Gil"),
+            ),
+            published_date=PartialDate(year=2023),
+            title="Beta multi",
+            container_title="Nature",
+        ),
+    )
+    et_plan = plugin.plan_document(et_al_cards)
+    et_c1 = plugin.render_cluster(
+        CitationCluster("c1", "parenthetical", (CitationItem("e1"),)), et_plan
+    ).inline_text
+    et_c2 = plugin.render_cluster(
+        CitationCluster("c2", "parenthetical", (CitationItem("e2"),)), et_plan
+    ).inline_text
+    # Bibliography order puts Smith, Clark... before Smith, Jones... so e2 gets 2023a and e1 gets 2023b
+    assert et_c2 == "(Smith et al., 2023a)"
+    assert et_c1 == "(Smith et al., 2023b)"
+
+    # 6. End-to-end generate() with Harvard CTR produces unique in-text citations
+    gen = generate(
+        [
+            {
+                "authors": ["Clara Novak", "David Park"],
+                "year": "2023",
+                "title": "Alpha tidal model",
+            },
+            {"authors": ["Clara Novak", "Elena Park"], "year": "2023", "title": "Beta tidal model"},
+            {"authors": ["T. Zalewski"], "year": "2024", "title": "Estuary dynamics"},
+            {"authors": ["U. Zalewski"], "year": "2024", "title": "Marine policy"},
+        ],
+        style_id="harvard_ctr",
+    )
+    in_texts = [c.parenthetical for c in gen.citations]
+    assert len(set(in_texts)) == 4
+    assert "(T. Zalewski, 2024)" in in_texts
+    assert "(U. Zalewski, 2024)" in in_texts
+    assert "(Novak and D. Park, 2023)" in in_texts
+    assert "(Novak and E. Park, 2023)" in in_texts
+
+
+def test_collective_group_nouns_stay_organisations_without_personal_false_positives() -> None:
+    from camp_cite import generate
+    from camp_cite.names import is_organisation_name, split_natural_person_parts
+
+    for org in (
+        "Coastal Engineering Collective",
+        "European Climate Consortium",
+        "Baltic Marine Coalition",
+        "Atlantic Resilience Alliance",
+        "Nordic Ocean Observatory",
+        "Urban Mobility Collaborative",
+        "Global Flood Network",
+        "Thames Estuary Partnership",
+        "Maritime Policy Federation",
+        "Hydrographic Research Syndicate",
+    ):
+        assert is_organisation_name(org) is True, org
+        assert split_natural_person_parts(org) is None, org
+
+    # Personal names remain personal (zero false positives)
+    for person in ("Alice Smith", "David Park", "Clara Novak", "John Van Der Berg", "T. Zalewski"):
+        assert is_organisation_name(person) is False, person
+
+    res = generate(
+        [
+            {
+                "authors": ["Coastal Engineering Collective"],
+                "year": "2023",
+                "title": "Estuary storm surge preparedness",
+                "publisher": "Coastal Engineering Collective",
+            }
+        ],
+        style_id="apa7",
+    )
+    assert res.entries[0].text.startswith("Coastal Engineering Collective. (2023).")
+    assert "Collective, C. E." not in res.entries[0].text
+
+
+def test_format_harvard_author_linear_time_trailing_conjunctions() -> None:
+    from camp_cite.styles.harvard_ctr import format_harvard_author
+
+    long_and_x = "Smith" + " and" * 4000 + " X et al."
+    long_comma_and_x = "A" + ", and" * 4000 + " X et al."
+    for text in (long_and_x, long_comma_and_x):
+        formatted = format_harvard_author(text)
+        assert formatted.endswith("et al.")
+        assert format_harvard_author(formatted) == formatted
+
+    # Repeated trailing conjunctions actually stripped in strictly O(N) time
+    assert format_harvard_author("Smith" + " and" * 8000 + " et al.") == "Smith et al."
+    assert format_harvard_author("A" + ", and" * 8000 + " et al.") == "A et al."
+
+    assert format_harvard_author("Smith and Smith and Smith and et al.") == (
+        "Smith and Smith and Smith et al."
+    )
+    assert format_harvard_author("Ada Smith and et al.") == "Smith, A. et al."
+    assert format_harvard_author("Ada Smith & et al.") == "Smith, A. et al."
+    assert format_harvard_author("Smith, J., and et al.") == "Smith, J. et al."
+    assert format_harvard_author("Band et al.") == "Band et al."
+    assert format_harvard_author("A&B et al.") == "A&B et al."
+
+
+def test_harvard_preserves_balanced_parenthesis_url_end_to_end() -> None:
+    from camp_cite.engine import generate
+
+    wiki = SourceCard(
+        source_id="wiki_mercury",
+        source_type=SourceType.WEBPAGE,
+        published_date=PartialDate(year=2020, month=5, day=14),
+        title="Mercury (planet)",
+        container_title="Wikipedia",
+        url="https://en.wikipedia.org/wiki/Mercury_(planet)",
+    )
+    plugin = get_style("harvard_ctr")
+    plan = plugin.plan_document((wiki,))
+    bib = plugin.render_bibliography(plan)
+    assert len(bib) == 1
+    assert "Available at: https://en.wikipedia.org/wiki/Mercury_(planet)." in bib[0].text
+
+    generated = generate((wiki,), style_id="harvard_ctr")
+    assert "https://en.wikipedia.org/wiki/Mercury_(planet)" in generated.entries[0].text
+
+    parsed = plugin.parse_references(bib[0].text)
+    assert parsed and parsed[0].card is not None
+    assert parsed[0].card.url == "https://en.wikipedia.org/wiki/Mercury_(planet)"

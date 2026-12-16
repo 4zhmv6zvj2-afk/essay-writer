@@ -14,7 +14,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 - **Group authors with verified abbreviations:** when a group author carries a verified `organisation_abbreviation`, introduce it on the first citation (`(World Health Organization [WHO], 2020)` or `World Health Organization (WHO, 2020)`) and use the abbreviation on all subsequent citations (`(WHO, 2020)` / `WHO (2020)`). Abbreviations are never invented when absent, and the reference list always prints the full organisation name.
 - **Multiple works in one citation:** sort alphabetically in reference-list order, separated by semicolons: `(Brown, 2019; Smith, 2020)`. Collapse consecutive works by the same author with commas in chronological order (`n.d.` first, then years ascending, then `in press`): `(Smith, n.d.-a, n.d.-b, 2018a, 2018b, 2020, in press)`.
 - **Disambiguation suffixes:** same author and same date receive lowercase letters in reference-list order: `2020a` / `2020b`, and hyphenated `n.d.-a` / `n.d.-b` or `in press-a` / `in press-b` for non-numeric dates.
-- **Locators:** `(Smith, 2020, p. 12)`, `(Smith, 2020, pp. 12–14)` (en-dash in ranges), `(Smith, 2020, para. 4)`, `(Smith, 2020, ch. 2)`, `(Smith, 2020, Table 1)`, `(Smith, 2020, 1:23:45)`.
+- **Locators:** `(Smith, 2020, p. 12)`, `(Smith, 2020, pp. 12–14)` (expanded en-dash ranges, e.g. `123–145`), `(Smith, 2020, para. 4)`, `(Smith, 2020, Chapter 2)`, `(Smith, 2020, Section 3)`, `(Smith, 2020, Table 1)`, `(Smith, 2020, line 10)`, `(Smith, 2020, 1:23:45)`.
 - **Secondary citations:** use `as cited in` — `(Primary Author, Year, as cited in Secondary Author, Year, p. N)`. Only the secondary source read appears in **References**.
 - **No-author works:** cite a shortened title in Title Case — italicized for standalone works (`(*Global Health Report*, 2020)`) and in double quotation marks for articles or chapters (`("Study Finds," 2020)`).
 - **Suppressed author:** emits `(2020)` or `(2020, p. 12)`.
@@ -27,7 +27,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 - **Up to 20 authors:** list all authors with `, & ` before the final author.
 - **21 or more authors:** list the first 19 authors, followed by `, ... ` and the final author (no `&`).
 - **Non-dropping particles, mononyms, and static-ordering names:** non-dropping particles stay attached before the surname and sort under the particle (`van der Berg, A.` sorts under `V`). Mononyms (`Plato.`) and static-ordering names (`Zhang Wei.`) are never inverted.
-- **Alphabetical order:** single-author entries precede multi-author entries by the same first author; same author group sorts `n.d.` before dated works (chronologically), followed by `in press` / `forthcoming`, then alphabetically by title ignoring leading `a`, `an`, or `the`.
+- **Alphabetical order:** apostrophes are disregarded in author sorting (`Oakley` before `O'Connor`); single-author entries precede multi-author entries by the same first author; same author group sorts `n.d.` before dated works (chronologically, including seasonal order Spring–Winter), followed by `in press` / `forthcoming`, then alphabetically by title ignoring leading `a`, `an`, or `the`. For sub-agencies with a `parent_organisation`, the specific agency appears in the author slot and alphabetical sort key while the parent organisation appears in the publisher slot (APA 7th 9.11 & 9.44).
 
 ### Supported Source Types
 
@@ -48,14 +48,17 @@ All titles in the reference list use **sentence case** (with acronyms, mixed-cas
 5. **Thesis / Dissertation (`thesis`):**
    Published: `Author, A. A. (2020). *Thesis title in sentence case* [Doctoral dissertation, University Name]. Archive Name. https://...`
    Unpublished: `Author, A. A. (2020). *Thesis title in sentence case* [Unpublished doctoral dissertation]. University Name.`
-6. **Webpage (`webpage`):**
+6. **Webpage (`webpage`) and blog post (`post-weblog` / `blog`):**
    Static (`is_dynamic_web=False`): `Author, A. A. (2020, May 14). *Page title in sentence case*. Site Name. https://...`
    Dynamic (`is_dynamic_web=True` with `accessed_date`): `Author, A. A. (n.d.). *Page title in sentence case*. Site Name. Retrieved May 14, 2020, from https://...`
-   (Site name omitted when identical to the author. Retrieval dates are omitted on stable webpages.)
-7. **News article (`news_article`):**
-   `Author, A. A. (2020, May 14). Article title in sentence case. *Newspaper Name*. https://...`
-8. **Preprint (`preprint`):**
-   `Author, A. A. (2020). *Title in sentence case*. arXiv. https://doi.org/10.xxxx/xxxx`
+   Blog post (`post-weblog` / `blog`): `Author, A. A. (2020, May 14). Post title in sentence case. *Blog Name*. https://...`
+   (Site name omitted only when identical to a sole corporate/group author. Retrieval dates are omitted on stable webpages.)
+7. **News and magazine articles (`news_article`, `article-magazine` / `magazine`):**
+   News: `Author, A. A. (2020, May 14). Article title in sentence case. *Newspaper Name*. https://...`
+   Magazine: `Author, A. A. (2017, January). Article title in sentence case. *Monitor on Psychology*, *48*(1), 30.`
+8. **Preprint (`preprint`) and unpublished manuscript (`manuscript`):**
+   Preprint: `Author, A. A. (2020). *Title in sentence case*. arXiv. https://doi.org/10.xxxx/xxxx`
+   Manuscript: `Author, A. A. (2016). *Title in sentence case* [Unpublished manuscript]. Department, University.`
 
 A general `other` fallback formats basic fields without inventing missing metadata. Reserved niche source types (`conference_paper`, `dataset`, `software`, `legislation`, `case_law`, `standard`, `audiovisual`) are flagged in `plan.extra["unsupported_source_types"]` and rendered safely without fabricating legal or domain-specific fields.
 
