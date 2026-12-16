@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from camp_cite.model import (
     BibliographyLayout,
+    CheckIssue,
     CitationCluster,
     CitationItem,
     DocumentCitationPlan,
@@ -20,6 +21,15 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles.apa7._audit import (
+    apa_reference_sort_author_key,
+    apa_reference_sort_key,
+    check_apa_in_text_citation,
+    check_apa_missing_fields,
+    check_apa_reference_entry,
+    is_apa_reference_italic_exempt,
+    score_apa_style_detection,
+)
 from camp_cite.styles.apa7._authors import (
     author_identity_key,
     author_list_sort_key,
@@ -56,7 +66,14 @@ from camp_cite.styles.apa7._parse import (
     parse_references as _parse_apa7_references,
 )
 from camp_cite.styles.apa7._style import load_style
-from camp_cite.styles.base import BaseStylePlugin
+from camp_cite.styles.base import (
+    BaseStylePlugin,
+    ExtractedCitationInfo,
+    InTextCheckContext,
+    ParsedReferenceInfo,
+    StyleDetectionScore,
+    StyleDetectionSignals,
+)
 
 __all__ = [
     "CORE_SUPPORTED_SOURCE_TYPES",
@@ -291,9 +308,13 @@ class Apa7Plugin(BaseStylePlugin):
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=False,
+                supports_convert=True,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
                 supports_group_abbreviations=True,
+                supports_original_date=True,
+                supports_elided_authors=True,
+                in_text_et_al_from=int(self._style.get("et_al_from", 3)),
             ),
             edition=str(self._style.get("edition", "APA 7th Edition")),
             source=str(self._style.get("source", "")),
@@ -789,6 +810,55 @@ class Apa7Plugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def check_missing_fields(
+        self,
+        card: SourceCard,
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        missing, notes = super().check_missing_fields(
+            card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+        return check_apa_missing_fields(card, missing, notes)
+
+    def reference_sort_author_key(self, author_slot: str) -> tuple[Any, ...]:
+        return apa_reference_sort_author_key(author_slot)
+
+    def reference_sort_key(self, ref: ParsedReferenceInfo) -> tuple[Any, ...]:
+        return apa_reference_sort_key(ref)
+
+    def check_in_text_citation(
+        self,
+        citation: ExtractedCitationInfo,
+        *,
+        context: InTextCheckContext,
+    ) -> tuple[CheckIssue, ...]:
+        return check_apa_in_text_citation(citation, context=context)
+
+    def is_reference_italic_exempt(self, ref: ParsedReferenceInfo) -> bool:
+        return is_apa_reference_italic_exempt(ref)
+
+    def check_reference_entry(
+        self,
+        ref: ParsedReferenceInfo,
+        *,
+        from_docx: bool = False,
+    ) -> tuple[CheckIssue, ...]:
+        del from_docx
+        return check_apa_reference_entry(ref)
+
+    def score_style_detection(self, signals: StyleDetectionSignals) -> StyleDetectionScore:
+        return score_apa_style_detection(signals)
+
+    def _conversion_et_al_label(self) -> str:
+        return "APA"
+
+    def elided_author_source_label(self) -> str:
+        return "APA 7th"
 
     def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
         return _parse_apa7_citations(text)

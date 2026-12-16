@@ -1468,7 +1468,7 @@ def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, st
 def _parse_single_parenthetical_segment(
     raw_seg: str,
     *,
-    style_id: Literal["harvard_ctr", "apa7", "harvard_au"],
+    style_id: str = "",
 ) -> tuple[list[tuple[CitationItem, dict[str, Any]]], list[str]]:
     """Parse one semicolon-delimited parenthetical item into 1+ ``(CitationItem, meta)`` pairs.
 
@@ -1607,7 +1607,7 @@ def _parse_single_parenthetical_segment(
 def parse_author_date_citations(
     text: str,
     *,
-    style_id: Literal["harvard_ctr", "apa7", "harvard_au"],
+    style_id: str = "",
 ) -> tuple[ParseCandidate, ...]:
     """Parse parenthetical and narrative author-date citations with exact ``(start, end)`` spans.
 
@@ -1933,3 +1933,65 @@ def strip_doi_and_urls_common(text: str) -> tuple[str, str, str, str, list[str]]
 
     working = " ".join(working.split()).strip(" .;,")
     return (working, doi, url, arxiv_id, notes)
+
+
+_LEGAL_INTEXT_TITLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:Act|Ordinance|Regulations?|Directive|Statute|Constitution)\b|\bv\.?\s++[A-Z])",
+    re.IGNORECASE,
+)
+_LEGAL_REFERENCE_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\bU\.S\.C\.|\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b|\bc\.\s*+\d{1,4}\b|\bCap\.\s*+\d{1,5}\b"
+    r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|CLR|FCAFC|FCR|NSWLR|VR|ALR|FLR|SASR|WAR|QCA|NSWCA|VSCA|FamCA|FedCFamC1F|FedCFamC2F|FedCFamC1A)\b"
+    r"|\bECLI:EU:[CT]:|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b|\bOrder\s++No\.\s*+\d{1,5}\b"
+    r"|（(?:1[89]\d{2}|20\d{2})）[^.\n]{1,40}号"
+    r"|\b(?:Act|Ordinance|Regulations?)\s++(?:1[6-9]\d{2}|20\d{2})\b"
+    r"|\bRegulation\s++\(EU\)\s++\d{4}/\d{1,5}\b"
+    r"|^[A-Z][A-Za-z0-9\s().'-]{1,60}\s++v\.?\s++[A-Z][A-Za-z0-9\s().'-]{1,60},)",
+)
+
+
+def base_year_key(year_norm: str) -> str:
+    """Strip a disambiguation suffix (``2020a`` -> ``2020``, ``nda`` -> ``nd``) for grouping."""
+    if not year_norm:
+        return ""
+    if len(year_norm) == 5 and year_norm[:4].isdigit() and year_norm[4].isalpha():
+        return year_norm[:4]
+    if year_norm.startswith("nd") and len(year_norm) == 3:
+        return "nd"
+    if year_norm.startswith("inpress") and len(year_norm) == 8:
+        return "inpress"
+    if year_norm.startswith("forthcoming") and len(year_norm) == 12:
+        return "forthcoming"
+    return year_norm
+
+
+def strip_trailing_bracket_qual(text: str) -> str:
+    """Strip a trailing ``[...]`` qualifier (e.g. ``[@NASA]``, ``[Shoplifters]``) in O(1) time."""
+    s = text.rstrip()
+    if not s.endswith("]"):
+        return s
+    open_idx = s.rfind("[", max(0, len(s) - 122), len(s) - 1)
+    if open_idx <= 0:
+        return s
+    return s[:open_idx].rstrip()
+
+
+def strip_sort_prefix(text: str) -> str:
+    """Strip outer quotes and leading social handle sigils (``@``, ``u/``, ``r/``) for A-Z sort."""
+    s = strip_trailing_bracket_qual(text).strip()
+    s = s.lstrip("'\"\u2018\u201c").rstrip("'\"\u2019\u201d")
+    if s.startswith("@"):
+        return s[1:]
+    if s.casefold().startswith(("u/", "r/")):
+        return s[2:]
+    return s
+
+
+def looks_like_legal_in_text_title(author_text: str) -> bool:
+    """True when an in-text citation author/title phrase looks like legislation or a legal case."""
+    return _LEGAL_INTEXT_TITLE_RE.search(author_text) is not None
+
+
+def looks_like_legal_reference_line(raw: str) -> bool:
+    """True when a raw reference-list line carries standard legal statute/case reporter markers."""
+    return _LEGAL_REFERENCE_LINE_RE.search(raw) is not None

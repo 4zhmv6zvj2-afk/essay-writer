@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from camp_cite.model import (
     BibliographyLayout,
@@ -23,7 +23,28 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
-from camp_cite.styles.base import BaseStylePlugin
+from camp_cite.styles._parse_common import lead_author_key, normalize_year_token, org_acronym
+from camp_cite.styles.base import (
+    BaseStylePlugin,
+    ExtractedCitationInfo,
+    InTextCheckContext,
+    ParsedReferenceInfo,
+    ReferenceAuthorYearSplit,
+    StyleDetectionScore,
+    StyleDetectionSignals,
+)
+from camp_cite.styles.harvard_au._audit import (
+    check_unsw_in_text_citation,
+    check_unsw_missing_fields,
+    check_unsw_reference_entry,
+    is_unsw_legal_citation_optional,
+    is_unsw_reference_italic_exempt,
+    is_unsw_title_led_without_author,
+    score_unsw_style_detection,
+    split_unsw_reference_author_year,
+    unsw_reference_sort_author_key,
+    unsw_reference_sort_key,
+)
 from camp_cite.styles.harvard_au._authors import (
     author_identity_key,
     author_list_sort_key,
@@ -55,9 +76,6 @@ from camp_cite.styles.harvard_au._parse import (
 from camp_cite.styles.harvard_au._parse import (
     parse_references as _parse_unsw_references,
 )
-from camp_cite.styles.harvard_au._parse import (
-    split_unsw_author_year as _split_unsw_author_year,
-)
 from camp_cite.styles.harvard_au._style import load_style
 
 __all__ = [
@@ -68,15 +86,10 @@ __all__ = [
     "validate_citation_form",
 ]
 
-_PAREN_YEAR_CHECK_RE = re.compile(
-    r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|no\s++date|n\.d\.)[a-z]?\s*+\)",
+_UNPAREN_NO_DATE_SLOT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?P<author>[^'\u2018]{2,180}?)\s++(?P<year>no\s++date(?:\s++[a-z])?),\s++(?P<after>.+)$",
     re.IGNORECASE,
 )
-_NO_DATE_SLOT_CHECK_RE = re.compile(
-    r"(?:\(\s*+no\s++date(?:\s++[a-z])?\s*+\)|(?<=\s)no\s++date(?:\s++[a-z])?(?=,\s++))",
-    re.IGNORECASE,
-)
-_CASE_V_CHECK_RE = re.compile(r"\bv\.?\s++[A-Z]")
 
 
 def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
@@ -217,9 +230,13 @@ class HarvardAuPlugin(BaseStylePlugin):
             capabilities=StyleCapabilities(
                 supports_parse=True,
                 supports_check=True,
+                supports_convert=True,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
                 supports_group_abbreviations=True,
+                supports_original_date=False,
+                supports_elided_authors=False,
+                in_text_et_al_from=int(self._style.get("et_al_from", 4)),
             ),
             edition=str(self._style.get("edition", "UNSW Sydney Harvard (AGPS-aligned)")),
             source=str(self._style.get("source", "")),
@@ -707,13 +724,72 @@ class HarvardAuPlugin(BaseStylePlugin):
             )
         return tuple(entries)
 
+    def _is_title_led_without_author(self, card: SourceCard) -> bool:
+        return is_unsw_title_led_without_author(card)
+
+    def _is_legal_citation_optional(self, card: SourceCard) -> bool:
+        return is_unsw_legal_citation_optional(card)
+
+    def check_missing_fields(
+        self,
+        card: SourceCard,
+        *,
+        was_bare_offline: bool = False,
+        ignore_explicit_no_date: bool = False,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        missing, notes = super().check_missing_fields(
+            card,
+            was_bare_offline=was_bare_offline,
+            ignore_explicit_no_date=ignore_explicit_no_date,
+        )
+        return check_unsw_missing_fields(card, missing, notes)
+
+    def split_reference_author_year(self, raw: str) -> ReferenceAuthorYearSplit | None:
+        unsw_split = split_unsw_reference_author_year(raw)
+        if unsw_split is not None:
+            return unsw_split
+        return super().split_reference_author_year(raw)
+
+    def reference_sort_author_key(self, author_slot: str) -> tuple[Any, ...]:
+        return unsw_reference_sort_author_key(author_slot)
+
+    def reference_sort_key(self, ref: ParsedReferenceInfo) -> tuple[Any, ...]:
+        return unsw_reference_sort_key(ref)
+
+    def check_in_text_citation(
+        self,
+        citation: ExtractedCitationInfo,
+        *,
+        context: InTextCheckContext,
+    ) -> tuple[CheckIssue, ...]:
+        return check_unsw_in_text_citation(citation, context=context)
+
+    def is_reference_italic_exempt(self, ref: ParsedReferenceInfo) -> bool:
+        return is_unsw_reference_italic_exempt(ref)
+
+    def check_reference_entry(
+        self,
+        ref: ParsedReferenceInfo,
+        *,
+        from_docx: bool = False,
+    ) -> tuple[CheckIssue, ...]:
+        del from_docx
+        return check_unsw_reference_entry(ref)
+
+    def score_style_detection(self, signals: StyleDetectionSignals) -> StyleDetectionScore:
+        return score_unsw_style_detection(signals)
+
     def check(
         self,
         cards: Sequence[SourceCard],
         clusters: Sequence[CitationCluster] = (),
         references: Sequence[str] = (),
     ) -> CheckReport:
-        """Run standalone UNSW style validation over structured cards/clusters and raw references."""
+        """Run standalone UNSW style validation over structured cards/clusters and raw references.
+
+        Delegates reference-entry validation to ``check_reference_entry`` so direct
+        ``plugin.check()`` and ``camp_cite.check(style_id='harvard_au')`` share one rule owner.
+        """
         issues: list[CheckIssue] = []
         card_ids = {card.source_id for card in cards}
         for cluster in clusters:
@@ -728,37 +804,57 @@ class HarvardAuPlugin(BaseStylePlugin):
                             source_id=item.source_id,
                         )
                     )
-        for idx, raw_ref in enumerate(references, 1):
+        for idx, raw_ref in enumerate(references):
             text = " ".join(raw_ref.strip().split())
             if not text:
                 continue
-            loc = f"References entry #{idx}"
-            unsw_split = _split_unsw_author_year(text)
-            is_legal_case = " CLR " in text or _CASE_V_CHECK_RE.search(text[:220]) is not None
-            if unsw_split is None and not is_legal_case and _PAREN_YEAR_CHECK_RE.search(text):
-                issues.append(
-                    CheckIssue(
-                        code="ref-parenthesized-year-harvard-au",
-                        severity="error",
-                        message=f"{loc} encloses the publication year in parentheses.",
-                        location=loc,
-                        suggestion="Use an unparenthesized year followed by a comma (e.g. 'Smith, A 2020,').",
-                    )
-                )
-            if unsw_split is not None:
-                has_no_date = unsw_split[1].casefold().startswith("no date")
+            loc = f"References entry #{idx + 1}"
+            split = self.split_reference_author_year(text)
+            if split is not None:
+                author_slot = split.author_slot
+                year_raw = split.year_raw
+                after_date = split.after_date
+                year_norm, raw_status, year_int, _suf = normalize_year_token(year_raw)
+                date_status = "in_press" if raw_status == "forthcoming" else raw_status
+                has_paren = split.has_paren_year
+                has_unparen = split.has_unparen_year
+                is_film = split.is_title_led_film
             else:
-                has_no_date = _NO_DATE_SLOT_CHECK_RE.search(text[:400]) is not None
-            if has_no_date:
-                issues.append(
-                    CheckIssue(
-                        code="ref-nodate-format-harvard-au",
-                        severity="error",
-                        message=f"{loc} uses 'no date' instead of 'n.d.'.",
-                        location=loc,
-                        suggestion="Use roman 'n.d.' in Harvard (Australian / UNSW).",
-                    )
-                )
+                no_date_m = _UNPAREN_NO_DATE_SLOT_RE.match(text[:400])
+                if no_date_m is not None:
+                    author_slot = no_date_m.group("author").strip(" ,")
+                    year_raw = no_date_m.group("year").strip()
+                    after_date = text[no_date_m.start("after") :].strip()
+                    year_norm, raw_status, year_int, _suf = normalize_year_token(year_raw)
+                    date_status = "in_press" if raw_status == "forthcoming" else raw_status
+                else:
+                    author_slot = text.split(".", 1)[0].strip()
+                    year_raw = ""
+                    after_date = text
+                    year_norm = ""
+                    date_status = "no_date"
+                    year_int = None
+                has_paren = False
+                has_unparen = False
+                is_film = False
+            parsed = ParsedReferenceInfo(
+                index=idx,
+                raw=text,
+                author_slot=author_slot,
+                after_date=after_date,
+                lead_key=lead_author_key(author_slot),
+                org_acronym=org_acronym(author_slot),
+                year_raw=year_raw,
+                year_norm=year_norm,
+                date_status=date_status,
+                date_year_int=year_int,
+                has_italics=False,
+                location=loc,
+                has_paren_year=has_paren,
+                has_unparen_year=has_unparen,
+                is_title_led_film=is_film,
+            )
+            issues.extend(self.check_reference_entry(parsed, from_docx=False))
         verdict: Literal["ready", "needs_input", "refused"] = (
             "needs_input" if any(i.severity in {"error", "warning"} for i in issues) else "ready"
         )

@@ -263,9 +263,13 @@ class StyleCapabilities:
 
     supports_parse: bool = False
     supports_check: bool = False
+    supports_convert: bool = False
     supports_secondary_citations: bool = True
     supports_disambiguation_letters: bool = True
     supports_group_abbreviations: bool = False
+    supports_original_date: bool = False
+    supports_elided_authors: bool = False
+    in_text_et_al_from: int = 0
 
 
 @dataclass(frozen=True)
