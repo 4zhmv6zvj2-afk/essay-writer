@@ -36,6 +36,7 @@ from essay_writer.citations.cite_open import (
     pdf_magic,
     read_gathered_text,
 )
+from essay_writer.citations.harvard import format_reference
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import saved_sources as _saved_sources
@@ -660,6 +661,15 @@ def _essay_referencing_style(essay_id: str | None) -> str:
         return "harvard_ctr"
 
 
+def _format_citation_for_style(
+    source: Mapping[str, Any], *, referencing_style: str
+) -> tuple[str, tuple[tuple[str, bool], ...]]:
+    if referencing_style == "harvard_ctr":
+        styled = format_reference(source)
+        return styled.text, tuple(styled.runs)
+    return format_reference_for_style(source, referencing_style=referencing_style)
+
+
 def _entries(
     essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]
 ) -> list[dict[str, Any]]:
@@ -667,7 +677,7 @@ def _entries(
     entries: list[dict[str, Any]] = []
     for source in sources:
         cited = _with_pdf_year(essay_id, source)
-        _text, runs = format_reference_for_style(cited, referencing_style=style)
+        _text, runs = _format_citation_for_style(cited, referencing_style=style)
         entries.append(
             {
                 "parts": list(runs),
@@ -939,7 +949,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
     A marker already in the note stays here. The Word copy strips that line.
     """
 
-    line, _runs = format_reference_for_style(
+    line, _runs = _format_citation_for_style(
         _with_pdf_year(essay_id, source),
         referencing_style=_essay_referencing_style(essay_id),
     )
@@ -1189,7 +1199,7 @@ def _append_citations(
         if not isinstance(paper, Mapping):
             continue
         cited = _with_pdf_year(essay_id, dict(paper))
-        _text, runs = format_reference_for_style(cited, referencing_style=style)
+        _text, runs = _format_citation_for_style(cited, referencing_style=style)
         rendered = "".join(prose_for_surface(text, "annotation") for text, _italic in runs)
         norm_key = _norm_citation_line(rendered)
         if not norm_key:
@@ -1424,7 +1434,7 @@ def download_annotation(
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
     entries = [
         {
-            "parts": list(format_reference_for_style(item, referencing_style=style)[1]),
+            "parts": list(_format_citation_for_style(item, referencing_style=style)[1]),
             "paragraph": None,
         }
         for item in cited
