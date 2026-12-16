@@ -1,4 +1,4 @@
-"""Live stdio E2E smoke test for vNext 6-tool writer + 1-tool isolated reviewer subprocesses."""
+"""Live stdio E2E smoke test for vNext 7-tool writer + 1-tool isolated reviewer subprocesses."""
 
 from __future__ import annotations
 
@@ -222,7 +222,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                 assert w_init.instructions is not None
                 assert len(w_init.instructions.encode("utf-8")) < 6144
                 w_tools = await writer.list_tools()
-                assert len(w_tools.tools) == 6
+                assert len(w_tools.tools) == 7
                 assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
 
                 # Physical seat isolation over live stdio: writer seat refuses essay_review.
@@ -543,7 +543,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
 
 
 def test_vnext_flag_remains_accepted_stdio_compatibility_alias(tmp_path: Path) -> None:
-    """Explicit --vnext and --vnext --reviewer remain accepted aliases serving the 7-tool surface."""
+    """Explicit --vnext and --vnext --reviewer remain accepted aliases serving the 8-tool surface."""
     env, _fake_home, _ws_root = _isolated_stdio_env(tmp_path)
     writer_alias = StdioServerParameters(
         command=sys.executable,

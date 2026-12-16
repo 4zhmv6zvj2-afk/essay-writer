@@ -10,6 +10,7 @@ from camp_cite.model import (
     BibliographyLayout,
     CitationCluster,
     DocumentCitationPlan,
+    ParseCandidate,
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
@@ -53,6 +54,12 @@ from camp_cite.styles.harvard_ctr._format import (
     needs_accessed_date,
     split_chapter_container,
     volume_label,
+)
+from camp_cite.styles.harvard_ctr._parse import (
+    parse_citations as _parse_harvard_citations,
+)
+from camp_cite.styles.harvard_ctr._parse import (
+    parse_references as _parse_harvard_references,
 )
 from camp_cite.styles.harvard_ctr._runs import (
     mark_span,
@@ -202,7 +209,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 space_after_pt=6.0,
             ),
             capabilities=StyleCapabilities(
-                supports_parse=False,
+                supports_parse=True,
                 supports_check=False,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
@@ -355,6 +362,12 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 )
             )
 
+        def _append_suffix(base: str, suffix: str) -> str:
+            if not suffix:
+                return base
+            sep_s = "" if suffix[0] in ",;:" else ", "
+            return f"{base}{sep_s}{suffix}"
+
         def _inside_text(
             name: str,
             year: str,
@@ -366,33 +379,37 @@ class HarvardCtrPlugin(BaseStylePlugin):
             *,
             suppress_author: bool,
         ) -> str:
-            if suppress_author and not (prim_author and prim_year):
+            if suppress_author and not prim_author:
                 core = f"{year}, {loc}" if loc else year
             else:
                 core = f"{name}, {year}" if name else year
                 if loc:
                     core = f"{core}, {loc}"
-            if prim_author and prim_year:
-                core = f"{prim_author}, {prim_year}, cited in {core}"
+            if prim_author:
+                if prim_year:
+                    core = f"{prim_author}, {prim_year}, cited in {core}"
+                else:
+                    core = f"{prim_author}, cited in {core}"
             if prefix:
                 core = f"{prefix} {core}"
-            if suffix:
-                core = f"{core} {suffix}"
-            return core
+            return _append_suffix(core, suffix)
 
         if len(rendered_rows) == 1:
             _idx, name, _sname, year, loc, prefix, suffix, prim_author, prim_year = rendered_rows[0]
-            if (
-                form == "narrative"
-                and not cluster.suppress_author
-                and not (prim_author and prim_year)
-                and name
-            ):
+            if form == "narrative" and not cluster.suppress_author and prim_author:
+                sec_core = f"{name}, {year}" if name else year
+                if loc:
+                    sec_core = f"{sec_core}, {loc}"
+                inner = f"{prim_year}, cited in {sec_core}" if prim_year else f"cited in {sec_core}"
+                if prefix:
+                    inner = f"{prefix} {inner}"
+                inner = _append_suffix(inner, suffix)
+                text = f"{prim_author} ({inner})"
+            elif form == "narrative" and not cluster.suppress_author and name:
                 inner = f"{year}, {loc}" if loc else year
                 if prefix:
                     inner = f"{prefix} {inner}"
-                if suffix:
-                    inner = f"{inner} {suffix}"
+                inner = _append_suffix(inner, suffix)
                 text = f"{name} ({inner})"
             else:
                 inside = _inside_text(
@@ -463,3 +480,9 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
+        return _parse_harvard_citations(text)
+
+    def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
+        return _parse_harvard_references(text)

@@ -86,7 +86,7 @@ class BaseStylePlugin:
             f"Style {self.metadata.style_id!r} does not implement parse_citations()."
         )
 
-    def parse_references(self, text: str) -> tuple[ParseCandidate, ...]:
+    def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
         del text
         raise NotImplementedError(
             f"Style {self.metadata.style_id!r} does not implement parse_references()."

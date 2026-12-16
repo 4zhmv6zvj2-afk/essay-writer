@@ -12,8 +12,10 @@ verdicts, findings notes, and the Word document title. A bad shape is a
 falls back to the documented safe value. `smallerQuestions` falls back to the
 confirmed question. A refused Word title falls back to the spare title `Essay`.
 The parser sentences for those two payloads are covered by
-`tests/test_model_contract.py` and are not spoken. On the live 7-tool vNext
-surface (`src/essay_writer/mcp/server_vnext.py`), `domain/ir.py` dataclasses
+`tests/test_model_contract.py` and are not spoken. On the live 8-tool vNext
+surface (`src/essay_writer/mcp/server_vnext.py`: 7 writer tools — 6 essay
+workflow tools plus standalone `camp_cite` — and 1 isolated reviewer tool),
+`domain/ir.py` dataclasses
 (`AssignmentContract`, `EvidenceCatalog`, `ClaimGraph`, `ManuscriptIR`,
 `ReviewVerdict`), `engine/gates.py`, `engine/reviewer.py`, and
 `engine/compiler.py` validate every structured record persisted into

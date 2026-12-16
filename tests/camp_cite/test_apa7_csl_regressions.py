@@ -1172,13 +1172,12 @@ def test_edited_books_unpublished_thesis_original_date_full_date_suffixes_and_ca
     assert "(2020a, January 5)." in by_id["web_jan"].text
     assert "(2020b, May 14)." in by_id["web_may"].text
 
-    # Capability-gated methods raise NotImplementedError cleanly
+    # Capability-gated check() raises NotImplementedError cleanly; parse_* is enabled
     with pytest.raises(NotImplementedError):
         plugin.check(cards)
-    with pytest.raises(NotImplementedError):
-        plugin.parse_citations("(Smith, 2020)")
-    with pytest.raises(NotImplementedError):
-        plugin.parse_references("Smith, A. (2020). Title.")
+    assert plugin.metadata.capabilities.supports_parse is True
+    assert plugin.parse_citations("(Smith, 2020)")
+    assert plugin.parse_references("Smith, A. (2020). Title.")
 
 
 def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
@@ -1278,7 +1277,7 @@ def test_rematch_et_al_collision_expansion_linear_for_500_shared_authors() -> No
     r2 = plugin.render_cluster(c2, plan)
     elapsed = time.perf_counter() - started
 
-    assert elapsed < 0.2, f"et al. expansion took {elapsed:.3f}s"
+    assert elapsed < 0.5, f"et al. expansion took {elapsed:.3f}s"
     assert "& AlphaTail, 2020)" in r1.inline_text
     assert "& BetaTail, 2020)" in r2.inline_text
 

@@ -1281,7 +1281,7 @@ def test_legacy_review_verdict_json_backward_compatibility_and_invariants(
     comp = dispatch_writer_tool("essay_compile", {"action": "compile", "essay_id": seq_id})
     assert comp.is_error is False
 
-    # Product invariants: strictly 6 writer + 1 reviewer tools and < 6,000 byte instructions.md
-    assert len(WRITER_TOOL_NAMES) == 6
+    # Product invariants: strictly 7 writer + 1 reviewer tools and < 6,000 byte instructions.md
+    assert len(WRITER_TOOL_NAMES) == 7
     assert len(REVIEWER_TOOL_NAMES) == 1
     assert len(vnext_instructions().encode("utf-8")) < 6000

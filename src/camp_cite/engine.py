@@ -1,0 +1,3387 @@
+"""Standalone Camp Cite generate(), check(), and convert() engine (zero essay_writer imports)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final
+
+from camp_cite.docx_io import (
+    DocxConvertedReference,
+    DocxDocumentSnapshot,
+    DocxParagraph,
+    DocxRefusalError,
+    DocxSpanReplacement,
+    convert_docx_copy,
+    is_appendix_stop_line,
+    is_reference_heading_line,
+    read_docx,
+    reject_symlink_chain,
+    write_references_docx,
+)
+from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
+from camp_cite.model import (
+    BibliographyLayout,
+    CheckCoverage,
+    CheckIssue,
+    CheckReport,
+    CitationCluster,
+    CitationItem,
+    ConvertReport,
+    DocumentCitationPlan,
+    FieldProvenance,
+    Locator,
+    MetadataResolver,
+    ParseCandidate,
+    PartialDate,
+    ReferenceEntry,
+    SourceCard,
+    SourceType,
+    SourceVerifier,
+    TextRun,
+    Verdict,
+)
+from camp_cite.names import (
+    AUTHOR_PARTICLES,
+    fold_sort_text,
+    is_organisation_name,
+    is_surname_particle,
+)
+from camp_cite.pages import parse_locator
+from camp_cite.registry import get_style
+from camp_cite.styles._parse_common import (
+    PAGE_SPAN_PATTERN,
+    extract_narrative_author_span,
+    find_double_quoted_spans,
+    is_strictly_inside_quotes,
+    lead_author_key,
+    normalize_year_token,
+    org_acronym,
+    parse_reference_author_slot,
+)
+from camp_cite.styles.apa7 import RESERVED_SOURCE_TYPES, is_supported_source_type
+from camp_cite.styles.apa7._authors import (
+    format_initials as _apa_format_initials,
+)
+from camp_cite.styles.apa7._authors import (
+    strip_leading_article as _apa_strip_leading_article,
+)
+from camp_cite.styles.base import BaseStylePlugin
+from camp_cite.styles.harvard_ctr._authors import given_initials as _harvard_given_initials
+from camp_cite.styles.harvard_ctr.source_adapter import mapping_to_source_card
+
+# ---------------------------------------------------------------------------
+# Strictly linear-time regexes (bounded windows & possessive quantifiers)
+# ---------------------------------------------------------------------------
+
+_ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_ISO_YM_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})$")
+_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})\b")
+_PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
+
+_PAREN_WINDOW_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()]{4,220})\)")
+_YEAR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\d)((?:(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
+    r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?:,\s*+[^()]{1,40})?\s*+\)",
+    re.IGNORECASE,
+)
+_SECONDARY_IN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(as\s++)?cited\s++in\b",
+    re.IGNORECASE,
+)
+_CITATION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:see\s++also|see|e\.g\.,?|cf\.|compare|for\s++example,?|also|quoted\s++in)\s++",
+    re.IGNORECASE,
+)
+_PAGE_PINPOINT_RE: Final[re.Pattern[str]] = re.compile(
+    rf"\b(pp?\.\s*+{PAGE_SPAN_PATTERN})",
+    re.IGNORECASE,
+)
+_DOUBLE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r",,|(?<!\.)\.\.(?!\.)|,\s*+\)|\(\s*+,")
+_AVAILABLE_AT_RE: Final[re.Pattern[str]] = re.compile(r"\bAvailable\s++at\s*+:", re.IGNORECASE)
+_ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+Accessed\s*+:[^()]{1,60}\)",
+    re.IGNORECASE,
+)
+_RETRIEVED_FROM_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bRetrieved\s++[^.\n]{0,40}\bfrom\s++https?://",
+    re.IGNORECASE,
+)
+_BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
+_URL_TRAILING_PERIOD_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s()]{4,180}\.(?:\s*+$|\s*+\(Accessed)",
+    re.IGNORECASE,
+)
+_PUBLISHER_CITY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\.\s++)([A-Z][A-Za-z.\s-]{1,28}(?:,\s*+[A-Z]{2})?)\s*+:\s++([A-Z][A-Za-z0-9&'\s-]{1,48})\.",
+)
+_AUTHOR_AND_RE: Final[re.Pattern[str]] = re.compile(r"\band\b")
+_AUTHOR_AMP_RE: Final[re.Pattern[str]] = re.compile(r"&")
+_ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
+_NARRATIVE_YEAR_START_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
+    r"(?P<year>(?:(?:(?i:ca\.)\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?))"
+    r"(?![A-Za-z0-9])",
+)
+_WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'-]{2,40}")
+
+_NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "in",
+        "since",
+        "from",
+        "around",
+        "about",
+        "during",
+        "between",
+        "circa",
+        "ca",
+        "born",
+        "died",
+        "founded",
+        "est",
+        "aged",
+        "until",
+        "before",
+        "after",
+        "by",
+        "for",
+        "of",
+        "on",
+        "at",
+        "to",
+        "over",
+        "under",
+        "near",
+        "through",
+        "figure",
+        "fig",
+        "table",
+        "section",
+        "chapter",
+        "appendix",
+        "appendices",
+        "annex",
+        "phase",
+        "stage",
+        "step",
+        "version",
+        "page",
+        "pp",
+        "gdp",
+        "budget",
+        "survey",
+        "report",
+        "act",
+        "policy",
+        "strategy",
+        "model",
+        "framework",
+        "theory",
+        "hypothesis",
+        "example",
+        "data",
+        "evidence",
+        "study",
+        "review",
+        "results",
+        "result",
+        "conclusion",
+        "conclusions",
+        "introduction",
+        "discussion",
+        "methods",
+        "methodology",
+        "abstract",
+        "summary",
+        "analysis",
+        "findings",
+        "finding",
+        "overview",
+        "background",
+        "context",
+        "plan",
+        "draft",
+        "chart",
+        "graph",
+        "box",
+        "note",
+        "part",
+        "unit",
+        "term",
+        "level",
+        "band",
+        "group",
+        "sample",
+        "period",
+        "decade",
+        "century",
+        "year",
+        "years",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "a",
+        "an",
+        "and",
+        "or",
+        "but",
+        "as",
+        "if",
+        "when",
+        "while",
+        "where",
+        "with",
+        "without",
+        "winter",
+        "summer",
+        "spring",
+        "autumn",
+        "fall",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    }
+)
+
+_PROSE_CLAUSE_MARKERS: Final[tuple[str, ...]] = (
+    " was ",
+    " were ",
+    " is ",
+    " are ",
+    " rose ",
+    " fell ",
+    " had ",
+    " have ",
+    " has ",
+    " changed ",
+    " alone",
+    " percent",
+    "%",
+    "=",
+    "<",
+    ">",
+)
+
+_SOURCE_TYPE_MAP: Final[dict[str, SourceType]] = {
+    "journal_article": SourceType.JOURNAL_ARTICLE,
+    "journal-article": SourceType.JOURNAL_ARTICLE,
+    "article-journal": SourceType.JOURNAL_ARTICLE,
+    "journal": SourceType.JOURNAL_ARTICLE,
+    "article": SourceType.JOURNAL_ARTICLE,
+    "book": SourceType.BOOK,
+    "monograph": SourceType.BOOK,
+    "book_chapter": SourceType.BOOK_CHAPTER,
+    "book-chapter": SourceType.BOOK_CHAPTER,
+    "chapter": SourceType.BOOK_CHAPTER,
+    "incollection": SourceType.BOOK_CHAPTER,
+    "report": SourceType.REPORT,
+    "working-paper": SourceType.REPORT,
+    "thesis": SourceType.THESIS,
+    "dissertation": SourceType.THESIS,
+    "webpage": SourceType.WEBPAGE,
+    "website": SourceType.WEBPAGE,
+    "blog": SourceType.WEBPAGE,
+    "news_article": SourceType.NEWS_ARTICLE,
+    "article-newspaper": SourceType.NEWS_ARTICLE,
+    "newspaper": SourceType.NEWS_ARTICLE,
+    "magazine": SourceType.NEWS_ARTICLE,
+    "preprint": SourceType.PREPRINT,
+    "manuscript": SourceType.PREPRINT,
+    "other": SourceType.OTHER,
+    "conference_paper": SourceType.CONFERENCE_PAPER,
+    "paper-conference": SourceType.CONFERENCE_PAPER,
+    "dataset": SourceType.DATASET,
+    "software": SourceType.SOFTWARE,
+    "legislation": SourceType.LEGISLATION,
+    "case_law": SourceType.CASE_LAW,
+    "standard": SourceType.STANDARD,
+    "audiovisual": SourceType.AUDIOVISUAL,
+}
+
+
+# ---------------------------------------------------------------------------
+# Public Engine Result Models
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GeneratedSourceOutput:
+    """Rendered parenthetical, narrative, and bibliography output for one source."""
+
+    source_id: str
+    parenthetical: str
+    narrative: str
+    parenthetical_runs: tuple[TextRun, ...]
+    narrative_runs: tuple[TextRun, ...]
+    reference: ReferenceEntry
+    field_provenance: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    missing_fields: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.field_provenance, MappingProxyType):
+            object.__setattr__(
+                self, "field_provenance", MappingProxyType(dict(self.field_provenance))
+            )
+
+
+@dataclass(frozen=True)
+class GenerateResult:
+    """Structured output of ``camp_cite.generate()``."""
+
+    style_id: str
+    style_display_name: str
+    heading: str
+    layout: BibliographyLayout
+    entries: tuple[ReferenceEntry, ...] = ()
+    citations: tuple[GeneratedSourceOutput, ...] = ()
+    before_you_submit: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    output_docx: str = ""
+    used_online_lookup: bool = False
+    summary: str = ""
+
+
+@dataclass(frozen=True)
+class TextDraftInput:
+    """Plain-text draft input for ``camp_cite.check()`` when no ``.docx`` file is used."""
+
+    body: str = ""
+    references: str = ""
+    title: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Input Normalization & Optional Resolution Helpers
+# ---------------------------------------------------------------------------
+
+
+def _clean_str(value: object) -> str:
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, (int, str)):
+        return str(value).strip()
+    return ""
+
+
+def _is_truthy_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().casefold() == "true"
+    return False
+
+
+def _resolve_source_type(raw_type: str) -> SourceType:
+    key = raw_type.strip().casefold().replace(" ", "_")
+    if key in _SOURCE_TYPE_MAP:
+        return _SOURCE_TYPE_MAP[key]
+    dashed = key.replace("_", "-")
+    if dashed in _SOURCE_TYPE_MAP:
+        return _SOURCE_TYPE_MAP[dashed]
+    return SourceType.OTHER
+
+
+def _parse_partial_date(raw_year: str, raw_pub: str) -> PartialDate | None:
+    pub = raw_pub.strip()
+    yr = raw_year.strip()
+    if not pub and not yr:
+        return None
+    ymd = _ISO_YMD_RE.fullmatch(pub)
+    if ymd is not None:
+        month, day = int(ymd.group(2)), int(ymd.group(3))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return PartialDate(
+                year=int(ymd.group(1)), month=month, day=day, status="published", raw=pub
+            )
+    ym = _ISO_YM_RE.fullmatch(pub)
+    if ym is not None:
+        month = int(ym.group(2))
+        if 1 <= month <= 12:
+            return PartialDate(year=int(ym.group(1)), month=month, status="published", raw=pub)
+    lowered = (yr or pub).casefold()
+    if lowered in {"no date", "n.d.", "n.d", "nd"}:
+        return PartialDate(status="no_date", raw=yr or pub)
+    if lowered == "in press":
+        return PartialDate(status="in_press", raw=yr or pub)
+    if lowered == "forthcoming":
+        return PartialDate(status="forthcoming", raw=yr or pub)
+    if lowered == "advance online":
+        return PartialDate(status="advance_online", raw=yr or pub)
+    m = _YEAR_PREFIX_RE.match(yr or pub)
+    if m is not None:
+        return PartialDate(year=int(m.group(1)), status="published", raw=pub or yr)
+    return PartialDate(status="published", raw=pub or yr)
+
+
+def _looks_like_doi_string(raw: str) -> bool:
+    text = raw.strip()
+    low = text.casefold()
+    return low.startswith(("10.", "doi:")) or is_doi_url(text)
+
+
+def _tag_user_provenance(card: SourceCard) -> SourceCard:
+    prov: dict[str, FieldProvenance | str] = dict(card.field_provenance)
+    checks: tuple[tuple[str, bool], ...] = (
+        ("authors", bool(card.authors)),
+        ("editors", bool(card.editors)),
+        ("published_date", card.published_date is not None),
+        ("title", bool(card.title.strip())),
+        ("container_title", bool(card.container_title.strip())),
+        ("volume", bool(card.volume.strip())),
+        ("issue", bool(card.issue.strip())),
+        ("pages", bool(card.pages.strip())),
+        ("publisher", bool(card.publisher.strip())),
+        ("publisher_place", bool(card.publisher_place.strip())),
+        ("doi", bool(card.doi.strip())),
+        ("url", bool(card.url.strip())),
+    )
+    for key, present in checks:
+        if present and key not in prov:
+            prov[key] = FieldProvenance.USER_SUPPLIED
+    return replace(card, field_provenance=prov)
+
+
+def _card_from_input(
+    raw: SourceCard | Mapping[str, Any] | str, index: int
+) -> tuple[SourceCard, bool]:
+    """Convert one input into ``(SourceCard, was_bare_lookup_string)``."""
+    default_id = f"S{index + 1}"
+    if isinstance(raw, SourceCard):
+        sid = raw.source_id.strip() or default_id
+        card = replace(raw, source_id=sid) if sid != raw.source_id else raw
+        return _tag_user_provenance(card), False
+
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise ValueError(f"Source entry #{index + 1} cannot be empty.")
+        if _looks_like_doi_string(text):
+            doi = canonical_doi(text)
+            if doi:
+                return (
+                    SourceCard(
+                        source_id=default_id,
+                        source_type=SourceType.JOURNAL_ARTICLE,
+                        doi=doi,
+                        field_provenance={"doi": FieldProvenance.USER_SUPPLIED},
+                    ),
+                    True,
+                )
+        if text.casefold().startswith(("http://", "https://")):
+            url = canonical_url(text) or text
+            return (
+                SourceCard(
+                    source_id=default_id,
+                    source_type=SourceType.WEBPAGE,
+                    url=url,
+                    field_provenance={"url": FieldProvenance.USER_SUPPLIED},
+                ),
+                True,
+            )
+        return (
+            SourceCard(
+                source_id=default_id,
+                source_type=SourceType.OTHER,
+                title=text,
+                field_provenance={"title": FieldProvenance.USER_SUPPLIED},
+            ),
+            True,
+        )
+
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"Unsupported source entry type at index {index}: {type(raw).__name__}")
+
+    normalized = dict(raw)
+    sid = _clean_str(normalized.get("source_id")) or default_id
+    raw_type = _clean_str(normalized.get("source_type")) or _clean_str(normalized.get("type"))
+    if raw_type:
+        normalized["type"] = raw_type
+    if not _clean_str(normalized.get("container")):
+        for alias in ("container_title", "journal"):
+            val = _clean_str(normalized.get(alias))
+            if val:
+                normalized["container"] = val
+                break
+    if not _clean_str(normalized.get("place")) and _clean_str(normalized.get("publisher_place")):
+        normalized["place"] = _clean_str(normalized.get("publisher_place"))
+    if not _clean_str(normalized.get("number")) and _clean_str(normalized.get("report_number")):
+        normalized["number"] = _clean_str(normalized.get("report_number"))
+    if not _clean_str(normalized.get("accessed")) and _clean_str(normalized.get("accessed_date")):
+        normalized["accessed"] = _clean_str(normalized.get("accessed_date"))
+
+    base = mapping_to_source_card(normalized, source_id=sid)
+    resolved_type = _resolve_source_type(raw_type) if raw_type else base.source_type
+    raw_year = _clean_str(normalized.get("year"))
+    raw_pub = _clean_str(normalized.get("published_date")) or _clean_str(normalized.get("date"))
+    pub_date = (
+        _parse_partial_date(raw_year, raw_pub) if (raw_year or raw_pub) else base.published_date
+    )
+
+    authors = base.authors
+    org_abbr = _clean_str(normalized.get("organisation_abbreviation"))
+    if org_abbr and len(authors) == 1 and authors[0].is_organisation:
+        sole = authors[0]
+        lit = sole.literal.strip() or sole.family.strip()
+        if lit:
+            authors = (
+                replace(
+                    sole,
+                    family=lit,
+                    given="",
+                    literal=lit,
+                    is_organisation=True,
+                    organisation_abbreviation=org_abbr,
+                ),
+            )
+
+    raw_prov = normalized.get("field_provenance")
+    prov_map: dict[str, FieldProvenance | str] = (
+        {str(k): str(v) for k, v in raw_prov.items()} if isinstance(raw_prov, Mapping) else {}
+    )
+    card = replace(
+        base,
+        source_id=sid,
+        source_type=resolved_type,
+        raw_source_type=raw_type.casefold() if raw_type else base.raw_source_type,
+        authors=authors,
+        published_date=pub_date,
+        is_dynamic_web=normalized.get("is_dynamic_web") is True,
+        subtitle=_clean_str(normalized.get("subtitle")) or base.subtitle,
+        container_title_short=_clean_str(normalized.get("container_title_short"))
+        or base.container_title_short,
+        institution=_clean_str(normalized.get("institution")) or base.institution,
+        genre=_clean_str(normalized.get("genre")) or base.genre,
+        report_number=_clean_str(normalized.get("report_number"))
+        or _clean_str(normalized.get("number"))
+        or base.report_number,
+        version=_clean_str(normalized.get("version")) or base.version,
+        archive=_clean_str(normalized.get("archive")) or base.archive,
+        isbn=_clean_str(normalized.get("isbn")) or base.isbn,
+        issn=_clean_str(normalized.get("issn")) or base.issn,
+        pmid=_clean_str(normalized.get("pmid")) or base.pmid,
+        arxiv_id=_clean_str(normalized.get("arxiv_id")) or base.arxiv_id,
+        retracted=_is_truthy_flag(normalized.get("retracted")),
+        retraction_doi=_clean_str(normalized.get("retraction_doi")) or None,
+        field_provenance=prov_map,
+    )
+    return _tag_user_provenance(card), False
+
+
+def _merge_resolved_card(
+    user_card: SourceCard,
+    resolved: SourceCard,
+    *,
+    allow_source_type_override: bool = False,
+) -> SourceCard:
+    """Fill only missing fields on ``user_card`` from ``resolved``, tagging provenance."""
+    prov: dict[str, FieldProvenance | str] = dict(user_card.field_provenance)
+    updates: dict[str, Any] = {}
+
+    def _fill(field_name: str, user_val: Any, res_val: Any) -> None:
+        if not user_val and res_val:
+            updates[field_name] = res_val
+            prov[field_name] = resolved.field_provenance.get(field_name, FieldProvenance.INFERRED)
+
+    if (
+        user_card.source_type == SourceType.OTHER or allow_source_type_override
+    ) and resolved.source_type != SourceType.OTHER:
+        updates["source_type"] = resolved.source_type
+        prov["source_type"] = resolved.field_provenance.get("source_type", FieldProvenance.INFERRED)
+    _fill("authors", user_card.authors, resolved.authors)
+    _fill("editors", user_card.editors, resolved.editors)
+    _fill("translators", user_card.translators, resolved.translators)
+    _fill("published_date", user_card.published_date, resolved.published_date)
+    _fill("title", user_card.title.strip(), resolved.title.strip())
+    _fill("subtitle", user_card.subtitle.strip(), resolved.subtitle.strip())
+    _fill("container_title", user_card.container_title.strip(), resolved.container_title.strip())
+    _fill(
+        "container_title_short",
+        user_card.container_title_short.strip(),
+        resolved.container_title_short.strip(),
+    )
+    _fill("volume", user_card.volume.strip(), resolved.volume.strip())
+    _fill("issue", user_card.issue.strip(), resolved.issue.strip())
+    _fill("pages", user_card.pages.strip(), resolved.pages.strip())
+    _fill("article_number", user_card.article_number.strip(), resolved.article_number.strip())
+    _fill("edition", user_card.edition.strip(), resolved.edition.strip())
+    _fill("publisher", user_card.publisher.strip(), resolved.publisher.strip())
+    _fill("publisher_place", user_card.publisher_place.strip(), resolved.publisher_place.strip())
+    _fill("institution", user_card.institution.strip(), resolved.institution.strip())
+    _fill("genre", user_card.genre.strip(), resolved.genre.strip())
+    _fill("report_number", user_card.report_number.strip(), resolved.report_number.strip())
+    _fill("version", user_card.version.strip(), resolved.version.strip())
+    _fill("archive", user_card.archive.strip(), resolved.archive.strip())
+    _fill("arxiv_id", user_card.arxiv_id.strip(), resolved.arxiv_id.strip())
+    _fill("accessed_date", user_card.accessed_date, resolved.accessed_date)
+    _fill("original_date", user_card.original_date, resolved.original_date)
+    _fill("doi", user_card.doi.strip(), resolved.doi.strip())
+    _fill("url", user_card.url.strip(), resolved.url.strip())
+    if resolved.retracted and not user_card.retracted:
+        updates["retracted"] = True
+        if resolved.retraction_doi:
+            updates["retraction_doi"] = resolved.retraction_doi
+    updates["field_provenance"] = prov
+    return replace(user_card, **updates)
+
+
+def _needs_resolution(card: SourceCard) -> bool:
+    return not (card.authors and card.published_date is not None and card.title.strip()) or (
+        card.source_type == SourceType.JOURNAL_ARTICLE and not card.container_title.strip()
+    )
+
+
+def _missing_fields_for_style(
+    card: SourceCard,
+    *,
+    style_id: str,
+    was_bare_offline: bool,
+    ignore_explicit_no_date: bool = False,
+) -> tuple[tuple[str, ...], list[str]]:
+    """Return ``(missing_field_names, before_you_submit_items)`` for one card."""
+    missing: list[str] = []
+    checklist: list[str] = []
+    label = card.source_id
+
+    if card.retracted:
+        notice = f" (notice DOI: {card.retraction_doi})" if card.retraction_doi else ""
+        checklist.append(
+            f"{label}: This work is flagged as retracted{notice} — verify whether it should be cited."
+        )
+
+    if was_bare_offline:
+        checklist.append(
+            f"{label}: Generated offline from an identifier/title only — supply full bibliographic details or enable online lookup."
+        )
+
+    if not card.authors and not card.editors:
+        missing.append("authors")
+        if card.source_type in {SourceType.WEBPAGE, SourceType.NEWS_ARTICLE}:
+            checklist.append(
+                f"{label}: No author or organisation provided — confirm whether an author or organisation should be credited."
+            )
+        else:
+            checklist.append(
+                f"{label}: Missing author or organisation name — add the author(s) before submitting."
+            )
+
+    if card.published_date is None or (
+        card.published_date.status == "no_date" and not ignore_explicit_no_date
+    ):
+        missing.append("year")
+        checklist.append(
+            f"{label}: Missing publication year — confirm the date or verify that 'no date' / 'n.d.' is intended."
+        )
+
+    if not card.title.strip():
+        missing.append("title")
+        checklist.append(f"{label}: Missing title — add the full title of the work.")
+
+    stype = (
+        card.source_type
+        if isinstance(card.source_type, SourceType)
+        else _resolve_source_type(str(card.source_type))
+    )
+    if stype == SourceType.JOURNAL_ARTICLE:
+        if not card.container_title.strip():
+            missing.append("journal")
+            checklist.append(f"{label}: Missing journal name.")
+        is_unpublished_status = card.published_date is not None and card.published_date.status in {
+            "in_press",
+            "forthcoming",
+            "advance_online",
+        }
+        if not card.volume.strip() and not card.doi.strip() and not is_unpublished_status:
+            missing.append("volume")
+            checklist.append(
+                f"{label}: Missing volume/pages or DOI — check the published article details."
+            )
+    elif stype == SourceType.BOOK:
+        if style_id == "harvard_ctr" and not card.publisher_place.strip():
+            missing.append("publisher_place")
+            checklist.append(
+                f"{label}: Missing city/place of publication (required for books in Harvard (Cite Them Right, UK))."
+            )
+        if not card.publisher.strip():
+            missing.append("publisher")
+            checklist.append(f"{label}: Missing publisher name.")
+    elif stype == SourceType.BOOK_CHAPTER:
+        if not card.container_title.strip():
+            missing.append("book_title")
+            checklist.append(f"{label}: Missing edited book title for this book chapter.")
+        if not card.editors:
+            missing.append("editors")
+            checklist.append(f"{label}: Missing book editor(s) for this chapter.")
+        if not card.pages.strip():
+            missing.append("pages")
+            checklist.append(f"{label}: Missing chapter page range.")
+        if style_id == "harvard_ctr" and not card.publisher_place.strip():
+            missing.append("publisher_place")
+            checklist.append(
+                f"{label}: Missing city/place of publication (required in Harvard (Cite Them Right, UK))."
+            )
+        if not card.publisher.strip():
+            missing.append("publisher")
+            checklist.append(f"{label}: Missing publisher name.")
+    elif stype == SourceType.WEBPAGE:
+        if (
+            style_id == "harvard_ctr"
+            and card.url.strip()
+            and not card.doi.strip()
+            and card.accessed_date is None
+        ):
+            missing.append("accessed_date")
+            checklist.append(
+                f"{label}: Missing accessed date for webpage (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
+            )
+    elif stype == SourceType.THESIS:
+        if not card.institution.strip() and not card.publisher.strip():
+            missing.append("institution")
+            checklist.append(f"{label}: Missing awarding university/institution.")
+
+    if style_id == "apa7" and (
+        stype in RESERVED_SOURCE_TYPES or not is_supported_source_type(stype)
+    ):
+        checklist.append(
+            f"{label}: Source type '{stype.value}' used the general APA 7th fallback template — verify formatting against the APA 7th manual."
+        )
+
+    return tuple(missing), checklist
+
+
+# ---------------------------------------------------------------------------
+# Standalone generate()
+# ---------------------------------------------------------------------------
+
+
+def generate(
+    sources: Sequence[SourceCard | Mapping[str, Any] | str],
+    *,
+    style_id: str = "harvard_ctr",
+    resolver: MetadataResolver | None = None,
+    output_docx: Path | str | None = None,
+    overwrite: bool = False,
+) -> GenerateResult:
+    """Generate in-text citations and an ordered, styled References list for ``sources``.
+
+    Offline by default: never makes network requests when ``resolver is None``.
+    Zero inline ``[missing ...]`` placeholders are emitted; missing target-style
+    fields are reported in ``before_you_submit``.
+    """
+    plugin = get_style(style_id)
+    meta = plugin.metadata
+    if not sources:
+        raise ValueError("Please provide at least one source to generate references.")
+
+    cards: list[SourceCard] = []
+    bare_offline_ids: set[str] = set()
+    used_online = False
+    warnings: list[str] = []
+
+    seen_ids: set[str] = set()
+    for idx, raw in enumerate(sources):
+        card, was_bare = _card_from_input(raw, idx)
+        if card.source_id in seen_ids:
+            suffix = 2
+            while f"{card.source_id}_{suffix}" in seen_ids:
+                suffix += 1
+            card = replace(card, source_id=f"{card.source_id}_{suffix}")
+        seen_ids.add(card.source_id)
+
+        if resolver is not None and _needs_resolution(card):
+            used_online = True
+            resolved_card: SourceCard | None = None
+            if card.doi.strip():
+                resolved_card = resolver.resolve_doi(card.doi.strip())
+            elif card.title.strip():
+                lead_author = card.authors[0].family if card.authors else ""
+                yr = card.published_date.year if card.published_date else None
+                matches = resolver.resolve_query(
+                    title=card.title.strip(),
+                    author=lead_author,
+                    year=yr,
+                )
+                if matches:
+                    resolved_card = matches[0]
+            if resolved_card is not None:
+                card = _merge_resolved_card(
+                    card,
+                    resolved_card,
+                    allow_source_type_override=was_bare,
+                )
+            elif was_bare:
+                warnings.append(
+                    f"{card.source_id}: Online lookup found no matching bibliographic record."
+                )
+        elif was_bare and resolver is None:
+            bare_offline_ids.add(card.source_id)
+
+        cards.append(card)
+
+    plan = plugin.plan_document(cards)
+    raw_entries = plugin.render_bibliography(plan)
+    entries_by_id: dict[str, ReferenceEntry] = {}
+    cleaned_entries: list[ReferenceEntry] = []
+
+    for entry in raw_entries:
+        if _PLACEHOLDER_RE.search(entry.text):
+            cleaned_runs = tuple(
+                replace(r, text=_PLACEHOLDER_RE.sub("", r.text))
+                for r in entry.runs
+                if _PLACEHOLDER_RE.sub("", r.text)
+            )
+            cleaned_text = "".join(r.text for r in cleaned_runs).strip()
+            entry = replace(entry, text=cleaned_text, runs=cleaned_runs)
+        entries_by_id[entry.source_id] = entry
+        cleaned_entries.append(entry)
+
+    citations_out: list[GeneratedSourceOutput] = []
+    before_you_submit: list[str] = []
+
+    for pos, sid in enumerate(plan.bibliography_order):
+        card = plan.cards[sid]
+        paren_cluster = CitationCluster(
+            occurrence_id=f"gen-p-{pos}",
+            form="parenthetical",
+            items=(CitationItem(source_id=sid),),
+            position_index=pos * 2,
+        )
+        narr_cluster = CitationCluster(
+            occurrence_id=f"gen-n-{pos}",
+            form="narrative",
+            items=(CitationItem(source_id=sid),),
+            position_index=pos * 2 + 1,
+        )
+        rendered_p = plugin.render_cluster(paren_cluster, plan)
+        rendered_n = plugin.render_cluster(narr_cluster, plan)
+        missing, checklist_items = _missing_fields_for_style(
+            card,
+            style_id=meta.style_id,
+            was_bare_offline=sid in bare_offline_ids,
+        )
+        before_you_submit.extend(checklist_items)
+        if card.retracted:
+            warnings.append(f"{sid}: Retracted work flagged.")
+
+        prov_strs = {str(k): str(v) for k, v in card.field_provenance.items()}
+        citations_out.append(
+            GeneratedSourceOutput(
+                source_id=sid,
+                parenthetical=rendered_p.inline_text,
+                narrative=rendered_n.inline_text,
+                parenthetical_runs=rendered_p.inline_runs,
+                narrative_runs=rendered_n.inline_runs,
+                reference=entries_by_id[sid],
+                field_provenance=prov_strs,
+                missing_fields=missing,
+            )
+        )
+
+    written_path = ""
+    if output_docx is not None:
+        saved = write_references_docx(
+            cleaned_entries,
+            output_docx,
+            layout=meta.bibliography_layout,
+            style_display_name=meta.display_name,
+            heading=meta.default_heading,
+            overwrite=overwrite,
+        )
+        written_path = str(saved)
+
+    checklist_note = (
+        f" {len(before_you_submit)} item(s) to check before submitting."
+        if before_you_submit
+        else " All recommended fields are present."
+    )
+    summary = (
+        f"Generated {len(cleaned_entries)} reference(s) in {meta.display_name}.{checklist_note}"
+    )
+    return GenerateResult(
+        style_id=meta.style_id,
+        style_display_name=meta.display_name,
+        heading=meta.default_heading,
+        layout=meta.bibliography_layout,
+        entries=tuple(cleaned_entries),
+        citations=tuple(citations_out),
+        before_you_submit=tuple(before_you_submit),
+        warnings=tuple(warnings),
+        output_docx=written_path,
+        used_online_lookup=used_online,
+        summary=summary,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic check() Helpers
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _ExtractedCitation:
+    raw: str
+    form: str  # "parenthetical" | "narrative"
+    author_text: str
+    lead_key: str
+    year_norm: str
+    year_raw: str
+    locator_raw: str
+    location: str
+    is_secondary: bool = False
+    secondary_connector: str = ""
+    is_collapsed_continuation: bool = False
+
+
+@dataclass(frozen=True)
+class _ParsedReference:
+    index: int
+    raw: str
+    author_slot: str
+    lead_key: str
+    org_acronym: str
+    year_raw: str
+    year_norm: str
+    date_status: str  # "dated" | "no_date" | "in_press"
+    date_year_int: int | None
+    sort_author_key: tuple[Any, ...]
+    title_sort_key: str
+    has_italics: bool
+    location: str
+    is_corporate_author: bool = False
+
+
+def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
+    """Return ``(normalized_year, status, year_int)``."""
+    y_norm, status, y_int, _suf = normalize_year_token(raw)
+    if status == "forthcoming":
+        return (y_norm, "in_press", None)
+    return (y_norm, status, y_int)
+
+
+def _base_year_key(year_norm: str) -> str:
+    """Strip a disambiguation suffix (``2020a`` -> ``2020``, ``nda`` -> ``nd``) for grouping."""
+    if not year_norm:
+        return ""
+    if len(year_norm) == 5 and year_norm[:4].isdigit() and year_norm[4].isalpha():
+        return year_norm[:4]
+    if year_norm.startswith("nd") and len(year_norm) == 3:
+        return "nd"
+    if year_norm.startswith("inpress") and len(year_norm) == 8:
+        return "inpress"
+    if year_norm.startswith("forthcoming") and len(year_norm) == 12:
+        return "forthcoming"
+    return year_norm
+
+
+def _strip_particles_for_sort(folded_text: str) -> str:
+    parts = folded_text.split()
+    idx = 0
+    while idx < len(parts) - 1 and parts[idx] in AUTHOR_PARTICLES:
+        idx += 1
+    return " ".join(parts[idx:]) if parts else folded_text
+
+
+def _harvard_demote_particles(family: str) -> tuple[str, str]:
+    """Demote only lowercase surname particles (e.g. ``van der Berg`` -> ``berg``, ``De Vries`` stays ``de vries``)."""
+    words = family.split()
+    if len(words) <= 1:
+        return (fold_sort_text(family), "")
+    idx = 0
+    while idx < len(words) - 1 and is_surname_particle(words[idx]):
+        idx += 1
+    if idx == 0:
+        return (fold_sort_text(family), "")
+    return (
+        fold_sort_text(" ".join(words[idx:])),
+        fold_sort_text(" ".join(words[:idx])),
+    )
+
+
+def _lead_author_key(author_text: str) -> str:
+    """Extract a folded primary surname or organisation match key from an author phrase."""
+    return lead_author_key(author_text)
+
+
+def _org_acronym(author_slot: str) -> str:
+    """Compute an uppercase-initial acronym for an organisation author (e.g. 'World Health Organization' -> 'who')."""
+    if "," in author_slot:
+        return ""
+    words = [w for w in author_slot.split() if w and w[0].isupper()]
+    if len(words) < 2:
+        return ""
+    return "".join(w[0].lower() for w in words if w.casefold() not in {"of", "the", "and", "for"})
+
+
+def _count_listed_authors_in_text(author_text: str) -> int:
+    """Count distinct authors explicitly named in an in-text citation fragment."""
+    cleaned = author_text.strip(" ,.;:")
+    if not cleaned or _ET_AL_RE.search(cleaned):
+        return 1
+    # Replace ' and ' or ' & ' with a comma separator after stripping optional Oxford comma
+    normalized = re.sub(r",?\s++(?:&|and)\s++", ", ", cleaned)
+    parts = [p.strip() for p in normalized.split(",") if p.strip()]
+    # Ignore initials-only fragments like "J." in "Smith, J."
+    real_authors = [p for p in parts if not re.fullmatch(r"(?:[A-Z]\.?\s*+){1,3}", p)]
+    return max(1, len(real_authors))
+
+
+def _is_plausible_author_phrase(author_text: str) -> bool:
+    """Guard against ordinary prose parentheticals triggering citation extraction."""
+    cleaned = author_text.strip(" ,.;:")
+    if not cleaned or len(cleaned) > 100:
+        return False
+    low_padded = f" {cleaned.casefold()} "
+    if any(marker in low_padded for marker in _PROSE_CLAUSE_MARKERS):
+        return False
+    words = _WORD_TOKEN_RE.findall(cleaned)
+    if not words or len(words) > 12:
+        return False
+    first_low = words[0].casefold()
+    if first_low in _NON_AUTHOR_FIRST_WORDS:
+        return False
+    # Must contain at least one capitalized word (surname or organisation)
+    if not any(w[0].isupper() for w in words):
+        return False
+    # Reject standalone numbers inside the author phrase (e.g. "Figure 1", "Section 3", "Phase 2")
+    if re.search(r"(?<![A-Za-z0-9])\d", cleaned):
+        return False
+    return True
+
+
+def _extract_collapsed_extra_years(after_yr: str) -> list[str]:
+    """Extract additional collapsed same-author years (e.g. ``, 2022b`` or ``, n.d.-b``) after first year."""
+    rest = after_yr.strip()
+    if not rest.startswith(","):
+        return []
+    extra: list[str] = []
+    for part in rest[1:].split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if _YEAR_TOKEN_RE.fullmatch(tok) is not None:
+            extra.append(tok)
+        else:
+            break
+    return extra
+
+
+def _extract_citations_from_paragraph(text: str, location: str) -> list[_ExtractedCitation]:
+    found: list[_ExtractedCitation] = []
+    quote_spans = find_double_quoted_spans(text)
+    for match in _PAREN_WINDOW_RE.finditer(text):
+        if is_strictly_inside_quotes(match.start(), match.end(), quote_spans):
+            continue
+        inner = match.group(1).strip()
+        if not inner:
+            continue
+
+        # Check whether this parenthesis is the (year) tail of a narrative citation
+        narr_m = _NARRATIVE_YEAR_START_RE.match(inner)
+        if narr_m is not None and _SECONDARY_IN_RE.search(inner) is None:
+            abbr = (narr_m.group("abbr") or "").strip()
+            narr_span = extract_narrative_author_span(text, match.start(), expected_abbr=abbr)
+            if narr_span is not None:
+                a_start, author_cand, _poss = narr_span
+                if abbr and not (
+                    is_organisation_name(author_cand)
+                    or _org_acronym(author_cand) == abbr.casefold()
+                ):
+                    narr_span = None
+            if narr_span is not None:
+                a_start, author_cand, _poss = narr_span
+                if is_strictly_inside_quotes(a_start, match.end(), quote_spans):
+                    continue
+                first_year_raw = narr_m.group("year").strip()
+                after_narr_yr = inner[narr_m.end() :]
+                extra_years = _extract_collapsed_extra_years(after_narr_yr)
+                loc_m = _PAGE_PINPOINT_RE.search(inner)
+                lead = _lead_author_key(author_cand)
+                for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
+                    year_norm, _st, _yi = _normalize_year_token(yr_raw)
+                    found.append(
+                        _ExtractedCitation(
+                            raw=f"{author_cand} ({inner})",
+                            form="narrative",
+                            author_text=author_cand,
+                            lead_key=lead,
+                            year_norm=year_norm,
+                            year_raw=yr_raw,
+                            locator_raw=loc_m.group(1)
+                            if (loc_m and y_idx == len(extra_years))
+                            else "",
+                            location=location,
+                            is_collapsed_continuation=(y_idx > 0),
+                        )
+                    )
+                continue
+
+        # Otherwise inspect as parenthetical citation cluster (semicolon-separated items)
+        for seg in inner.split(";"):
+            item_raw = seg.strip()
+            if not item_raw:
+                continue
+            item_clean = _CITATION_PREFIX_RE.sub("", item_raw).strip()
+            sec_m = _SECONDARY_IN_RE.search(item_clean)
+            is_secondary = False
+            sec_conn = ""
+            working = item_clean
+            if sec_m is not None:
+                is_secondary = True
+                sec_conn = " ".join(sec_m.group(0).split()).casefold()
+                working = item_clean[sec_m.end() :].strip(" ,")
+
+            yr_m = _YEAR_TOKEN_RE.search(working)
+            if yr_m is None:
+                continue
+            first_year_raw = yr_m.group(1) or yr_m.group(2) or ""
+            before_yr = working[: yr_m.start()].strip(" ,")
+            if not before_yr or not _is_plausible_author_phrase(before_yr):
+                continue
+            after_yr = working[yr_m.end() :]
+            extra_years = [] if is_secondary else _extract_collapsed_extra_years(after_yr)
+            loc_m = _PAGE_PINPOINT_RE.search(after_yr)
+            lead = _lead_author_key(before_yr)
+            for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
+                year_norm, _st, _yi = _normalize_year_token(yr_raw)
+                found.append(
+                    _ExtractedCitation(
+                        raw=f"({item_raw})",
+                        form="parenthetical",
+                        author_text=before_yr,
+                        lead_key=lead,
+                        year_norm=year_norm,
+                        year_raw=yr_raw,
+                        locator_raw=loc_m.group(1) if (loc_m and y_idx == len(extra_years)) else "",
+                        location=location,
+                        is_secondary=is_secondary,
+                        secondary_connector=sec_conn,
+                        is_collapsed_continuation=(y_idx > 0),
+                    )
+                )
+    return found
+
+
+def _extract_trailing_narrative_author(segment: str) -> str:
+    """Pull the trailing author/org phrase immediately before ``(Year)``."""
+    trimmed = segment.strip()
+    if not trimmed:
+        return ""
+    synthetic = f"{trimmed} (2020)"
+    found = extract_narrative_author_span(synthetic, len(trimmed) + 1)
+    return found[1] if found is not None else ""
+
+
+def _build_reference_sort_author_key(author_slot: str, *, style_id: str) -> tuple[Any, ...]:
+    """Compute a style-consistent author sort key matching the style plugin's bibliography order."""
+    contribs, _is_ed, has_et_al, _warns = parse_reference_author_slot(author_slot)
+    if style_id == "apa7":
+        if contribs:
+            return tuple(
+                (_apa_strip_leading_article(fold_sort_text(c.literal or c.family)), "")
+                if c.is_organisation
+                else (fold_sort_text(c.family), fold_sort_text(_apa_format_initials(c.given)))
+                for c in contribs
+            )
+        return ((_apa_strip_leading_article(fold_sort_text(author_slot)), ""),)
+
+    # Harvard CTR: ((lead_main, lead_particle, lead_initials), author_count, rest_tuples)
+    if contribs:
+        tuples: list[tuple[str, str, str]] = []
+        for c in contribs:
+            if c.is_organisation:
+                tuples.append((fold_sort_text(c.literal or c.family), "", ""))
+            else:
+                main, particle = _harvard_demote_particles(c.family)
+                tuples.append((main, particle, fold_sort_text(_harvard_given_initials(c.given))))
+        count = 4 if (has_et_al and len(tuples) < 4) else len(tuples)
+        return (tuples[0], count, tuple(tuples[1:]))
+    return ((fold_sort_text(author_slot), "", ""), 1, ())
+
+
+def _parse_reference_line(
+    para: DocxParagraph,
+    *,
+    index: int,
+    style_id: str,
+) -> _ParsedReference:
+    raw = " ".join(para.text.strip().split())
+    location = f"References entry #{index + 1}"
+    m = _REF_DATE_PAREN_RE.search(raw)
+    if m is not None:
+        author_slot = raw[: m.start()].strip(" .")
+        after_date = raw[m.end() :].lstrip(" .")
+        year_raw = m.group(1)
+        year_norm, date_status, year_int = _normalize_year_token(year_raw)
+    else:
+        author_slot = raw.split(".", 1)[0].strip()
+        after_date = raw
+        year_raw = ""
+        year_norm = ""
+        date_status = "no_date"
+        year_int = None
+
+    lead_key = _lead_author_key(author_slot)
+    org_abbr = _org_acronym(author_slot)
+    sort_author = _build_reference_sort_author_key(author_slot, style_id=style_id)
+    title_sort = fold_sort_text(after_date)
+    if style_id == "apa7":
+        title_sort = _apa_strip_leading_article(title_sort)
+    is_corp = bool(author_slot) and (
+        is_organisation_name(author_slot)
+        or ("," not in author_slot and len(author_slot.split()) >= 2)
+    )
+    has_italics = any(r.italic and r.text.strip() for r in para.runs)
+    return _ParsedReference(
+        index=index,
+        raw=raw,
+        author_slot=author_slot,
+        lead_key=lead_key,
+        org_acronym=org_abbr,
+        year_raw=year_raw,
+        year_norm=year_norm,
+        date_status=date_status,
+        date_year_int=year_int,
+        sort_author_key=sort_author,
+        title_sort_key=title_sort,
+        has_italics=has_italics,
+        location=location,
+        is_corporate_author=is_corp,
+    )
+
+
+def _reference_sort_tuple(ref: _ParsedReference, *, style_id: str) -> tuple[Any, ...]:
+    if style_id == "apa7":
+        # APA 7th: n.d. (0) < dated year (1, yr) < in press (2)
+        if ref.date_status == "no_date":
+            date_key = (0, 0, ref.year_norm)
+        elif ref.date_status == "in_press":
+            date_key = (2, 0, ref.year_norm)
+        else:
+            date_key = (1, ref.date_year_int or 0, ref.year_norm)
+    else:
+        # Harvard CTR: dated year (0, yr) < undated (1)
+        if ref.date_status == "dated" and ref.date_year_int is not None:
+            date_key = (0, ref.date_year_int, ref.year_norm)
+        else:
+            date_key = (1, 0, ref.year_norm)
+    return (ref.sort_author_key, date_key, ref.title_sort_key)
+
+
+def _check_in_text_citation(
+    cit: _ExtractedCitation,
+    *,
+    style_id: str,
+    issues: list[CheckIssue],
+    colliding_lead_years: frozenset[tuple[str, str]] = frozenset(),
+    org_ref_keys: frozenset[str] = frozenset(),
+) -> None:
+    if not cit.is_collapsed_continuation and _DOUBLE_PUNCT_RE.search(cit.raw):
+        issues.append(
+            CheckIssue(
+                code="double-punctuation",
+                severity="warning",
+                message=f"Double or misplaced punctuation in citation {cit.raw}.",
+                location=cit.location,
+                suggestion="Remove the duplicated punctuation mark.",
+            )
+        )
+
+    is_org = is_organisation_name(cit.author_text) or (
+        bool(cit.lead_key) and cit.lead_key in org_ref_keys
+    )
+    listed_count = 1 if is_org else _count_listed_authors_in_text(cit.author_text)
+    has_amp = _AUTHOR_AMP_RE.search(cit.author_text) is not None
+    has_and = _AUTHOR_AND_RE.search(cit.author_text) is not None
+
+    if style_id == "harvard_ctr":
+        if not cit.is_collapsed_continuation:
+            if has_amp and not is_org:
+                issues.append(
+                    CheckIssue(
+                        code="intext-ampersand-in-harvard",
+                        severity="error",
+                        message=f"Citation {cit.raw} uses '&' instead of 'and'.",
+                        location=cit.location,
+                        suggestion="Use 'and' between authors in Harvard (Cite Them Right, UK).",
+                    )
+                )
+            if listed_count >= 4:
+                issues.append(
+                    CheckIssue(
+                        code="intext-et-al-cutoff-harvard",
+                        severity="error",
+                        message=f"Citation {cit.raw} lists {listed_count} authors in text.",
+                        location=cit.location,
+                        suggestion="Harvard (Cite Them Right, UK) shortens 4 or more authors to 'FirstAuthor et al.'.",
+                    )
+                )
+            if cit.is_secondary and cit.secondary_connector == "as cited in":
+                issues.append(
+                    CheckIssue(
+                        code="intext-secondary-connector-harvard",
+                        severity="error",
+                        message=f"Citation {cit.raw} uses 'as cited in'.",
+                        location=cit.location,
+                        suggestion="Use 'cited in' (without 'as') in Harvard (Cite Them Right, UK).",
+                    )
+                )
+        if cit.year_raw.strip().casefold().startswith("n.d"):
+            issues.append(
+                CheckIssue(
+                    code="intext-nodate-format-harvard",
+                    severity="error",
+                    message=f"Citation {cit.raw} uses 'n.d.' instead of 'no date'.",
+                    location=cit.location,
+                    suggestion="Use 'no date' in Harvard (Cite Them Right, UK).",
+                )
+            )
+    elif style_id == "apa7":
+        if not cit.is_collapsed_continuation:
+            if cit.form == "parenthetical" and has_and and not is_org:
+                issues.append(
+                    CheckIssue(
+                        code="intext-and-in-apa-parenthetical",
+                        severity="error",
+                        message=f"Parenthetical citation {cit.raw} uses 'and' instead of '&'.",
+                        location=cit.location,
+                        suggestion="Use '&' inside APA 7th parenthetical citations.",
+                    )
+                )
+            if cit.form == "narrative" and has_amp and not is_org:
+                issues.append(
+                    CheckIssue(
+                        code="intext-ampersand-in-apa-narrative",
+                        severity="error",
+                        message=f"Narrative citation {cit.raw} uses '&' instead of 'and'.",
+                        location=cit.location,
+                        suggestion="Spell out 'and' in APA 7th narrative citations.",
+                    )
+                )
+            cit_collision_key = (cit.lead_key, _base_year_key(cit.year_norm))
+            if listed_count >= 3 and cit_collision_key not in colliding_lead_years:
+                issues.append(
+                    CheckIssue(
+                        code="intext-et-al-cutoff-apa",
+                        severity="error",
+                        message=f"Citation {cit.raw} lists {listed_count} authors in text.",
+                        location=cit.location,
+                        suggestion="APA 7th uses 'FirstAuthor et al.' from 3 or more authors on the first citation.",
+                    )
+                )
+            if cit.is_secondary and cit.secondary_connector == "cited in":
+                issues.append(
+                    CheckIssue(
+                        code="intext-secondary-connector-apa",
+                        severity="error",
+                        message=f"Citation {cit.raw} uses 'cited in' instead of 'as cited in'.",
+                        location=cit.location,
+                        suggestion="Use 'as cited in' for secondary sources in APA 7th Edition.",
+                    )
+                )
+        if cit.year_raw.strip().casefold().startswith("no date"):
+            issues.append(
+                CheckIssue(
+                    code="intext-nodate-format-apa",
+                    severity="error",
+                    message=f"Citation {cit.raw} uses 'no date' instead of 'n.d.'.",
+                    location=cit.location,
+                    suggestion="Use 'n.d.' in APA 7th Edition.",
+                )
+            )
+
+
+def _check_reference_formatting(
+    ref: _ParsedReference,
+    *,
+    style_id: str,
+    from_docx: bool,
+    issues: list[CheckIssue],
+) -> None:
+    if _DOUBLE_PUNCT_RE.search(ref.raw):
+        issues.append(
+            CheckIssue(
+                code="double-punctuation",
+                severity="warning",
+                message=f"Double or misplaced punctuation in {ref.location}.",
+                location=ref.location,
+                suggestion="Clean up duplicated punctuation.",
+            )
+        )
+
+    if from_docx and not ref.has_italics:
+        issues.append(
+            CheckIssue(
+                code="ref-missing-italics",
+                severity="error",
+                message=f"{ref.location} has no italicised journal, book, or standalone work title.",
+                location=ref.location,
+                suggestion="Italicise the journal title (and volume in APA 7th) or standalone book/report title in Word.",
+            )
+        )
+
+    if style_id == "apa7":
+        if _AVAILABLE_AT_RE.search(ref.raw):
+            issues.append(
+                CheckIssue(
+                    code="ref-available-at-in-apa",
+                    severity="error",
+                    message=f"{ref.location} includes 'Available at:' (Harvard style).",
+                    location=ref.location,
+                    suggestion="Remove 'Available at:' and provide the direct https://doi.org/... or URL.",
+                )
+            )
+        if _ACCESSED_RE.search(ref.raw):
+            issues.append(
+                CheckIssue(
+                    code="ref-accessed-in-apa",
+                    severity="error",
+                    message=f"{ref.location} includes '(Accessed: ...)' (forbidden on static pages in APA 7th).",
+                    location=ref.location,
+                    suggestion="Remove '(Accessed: ...)'; APA 7th only uses 'Retrieved Month Day, Year, from ...' for dynamic pages.",
+                )
+            )
+        if _BARE_DOI_RE.search(ref.raw):
+            issues.append(
+                CheckIssue(
+                    code="ref-bare-doi-in-apa",
+                    severity="error",
+                    message=f"{ref.location} uses a bare 'doi:' label instead of an https://doi.org/ link.",
+                    location=ref.location,
+                    suggestion="Format DOIs as full 'https://doi.org/...' URLs in APA 7th.",
+                )
+            )
+        if _URL_TRAILING_PERIOD_RE.search(ref.raw):
+            issues.append(
+                CheckIssue(
+                    code="ref-url-trailing-period-apa",
+                    severity="error",
+                    message=f"{ref.location} ends a DOI or URL with a trailing period.",
+                    location=ref.location,
+                    suggestion="Remove the trailing period after a DOI or URL in APA 7th Edition.",
+                )
+            )
+        if ref.year_raw.strip().casefold().startswith("no date"):
+            issues.append(
+                CheckIssue(
+                    code="ref-nodate-format-apa",
+                    severity="error",
+                    message=f"{ref.location} uses '(no date)' instead of '(n.d.)'.",
+                    location=ref.location,
+                    suggestion="Use '(n.d.).' in APA 7th Edition.",
+                )
+            )
+        if (
+            _AUTHOR_AND_RE.search(ref.author_slot)
+            and "," in ref.author_slot
+            and not is_organisation_name(ref.author_slot)
+        ):
+            issues.append(
+                CheckIssue(
+                    code="ref-and-in-apa",
+                    severity="error",
+                    message=f"{ref.location} joins authors with 'and' instead of '&'.",
+                    location=ref.location,
+                    suggestion="Use '&' before the final author in APA 7th references.",
+                )
+            )
+        # Check publisher city in publisher segment (after the title sentence, excluding URLs/Available at)
+        date_m = _REF_DATE_PAREN_RE.search(ref.raw)
+        if date_m is not None:
+            after_date = ref.raw[date_m.end() :].lstrip(". ")
+            # Skip title (first sentence up to period) and strip URLs
+            if "." in after_date:
+                post_title = after_date.split(".", 1)[1]
+                post_title_no_url = re.sub(r"https?://\S+", "", post_title)
+                post_title_no_url = _AVAILABLE_AT_RE.sub("", post_title_no_url)
+                post_title_no_url = _ACCESSED_RE.sub("", post_title_no_url)
+                city_m = _PUBLISHER_CITY_RE.search(post_title_no_url)
+                if city_m is not None and city_m.group(1).strip().casefold() not in {
+                    "available at",
+                    "accessed",
+                    "doi",
+                    "in",
+                }:
+                    issues.append(
+                        CheckIssue(
+                            code="ref-publisher-city-in-apa",
+                            severity="error",
+                            message=f"{ref.location} includes a publisher city ('{city_m.group(1).strip()}:').",
+                            location=ref.location,
+                            suggestion="Omit publisher location/city in APA 7th Edition.",
+                        )
+                    )
+    elif style_id == "harvard_ctr":
+        if ref.year_raw.strip().casefold().startswith("n.d"):
+            issues.append(
+                CheckIssue(
+                    code="ref-nodate-format-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses '(n.d.)' instead of '(no date)'.",
+                    location=ref.location,
+                    suggestion="Use '(no date)' in Harvard (Cite Them Right, UK).",
+                )
+            )
+        if (
+            _AUTHOR_AMP_RE.search(ref.author_slot)
+            and "," in ref.author_slot
+            and not is_organisation_name(ref.author_slot)
+        ):
+            issues.append(
+                CheckIssue(
+                    code="ref-ampersand-in-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses '&' between authors.",
+                    location=ref.location,
+                    suggestion="Use 'and' instead of '&' in Harvard (Cite Them Right, UK).",
+                )
+            )
+        if _RETRIEVED_FROM_RE.search(ref.raw):
+            issues.append(
+                CheckIssue(
+                    code="ref-retrieved-from-in-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses APA-style 'Retrieved ... from'.",
+                    location=ref.location,
+                    suggestion="Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
+                )
+            )
+        if ref.raw and ref.raw[-1] not in ".?!":
+            issues.append(
+                CheckIssue(
+                    code="ref-missing-terminal-period-harvard",
+                    severity="warning",
+                    message=f"{ref.location} is missing a closing full stop.",
+                    location=ref.location,
+                    suggestion="End each Harvard (Cite Them Right, UK) reference entry with a full stop.",
+                )
+            )
+
+
+def _reference_matches_citation(ref: _ParsedReference, cit: _ExtractedCitation) -> bool:
+    if not cit.lead_key:
+        return False
+    author_match = ref.lead_key == cit.lead_key or (
+        bool(ref.org_acronym) and ref.org_acronym == cit.lead_key
+    )
+    if not author_match:
+        return False
+    if not ref.year_norm or not cit.year_norm:
+        return True
+    if ref.year_norm == cit.year_norm:
+        return True
+    # Allow bare 4-digit year match if one has a suffix or not? Strict on suffix when both have suffix,
+    # otherwise match exact year_norm so 2020a != 2020b.
+    return False
+
+
+def _split_plain_text_draft(text: str) -> tuple[list[DocxParagraph], list[DocxParagraph], str, int]:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    body: list[DocxParagraph] = []
+    refs: list[DocxParagraph] = []
+    ref_heading = ""
+    appendix_skipped = 0
+    state = "body"
+    for idx, line in enumerate(lines):
+        para = DocxParagraph(index=idx, text=line, runs=(TextRun(line),))
+        if state == "body":
+            if is_reference_heading_line(line):
+                ref_heading = line
+                state = "references"
+            else:
+                body.append(para)
+        elif state == "references":
+            if is_appendix_stop_line(line):
+                state = "post_references"
+                appendix_skipped += 1
+            else:
+                refs.append(para)
+        else:
+            appendix_skipped += 1
+    return body, refs, ref_heading, appendix_skipped
+
+
+# ---------------------------------------------------------------------------
+# Standalone check()
+# ---------------------------------------------------------------------------
+
+
+def check(
+    target: Path | str | TextDraftInput,
+    *,
+    style_id: str = "harvard_ctr",
+    sources: Sequence[SourceCard | Mapping[str, Any]] = (),
+    source_verifier: SourceVerifier | None = None,
+) -> CheckReport:
+    """Audit a ``.docx`` file (``Path``) or plain-text draft (``str`` / ``TextDraftInput``).
+
+    Only ``pathlib.Path`` targets are read from disk; plain ``str`` targets are
+    always treated as inline text and never opened as filesystem paths.
+    """
+    plugin = get_style(style_id)
+    meta = plugin.metadata
+    canon_style = meta.style_id
+
+    from_docx = False
+    snapshot: DocxDocumentSnapshot | None = None
+    body_paras: list[DocxParagraph] = []
+    table_paras: list[DocxParagraph] = []
+    ref_paras: list[DocxParagraph] = []
+    coverage_notes: list[str] = []
+
+    if isinstance(target, Path):
+        from_docx = True
+        try:
+            snapshot = read_docx(target)
+        except DocxRefusalError as exc:
+            return CheckReport(
+                style_id=canon_style,
+                verdict="refused",
+                issues=(
+                    CheckIssue(
+                        code=exc.code,
+                        severity="error",
+                        message=exc.reason,
+                        suggestion=exc.next_step,
+                    ),
+                ),
+                coverage=CheckCoverage(
+                    pdf_page_checks_run=False,
+                    notes=(exc.reason,),
+                ),
+                summary=f"Refused: {exc.reason} {exc.next_step}",
+            )
+        body_paras = list(snapshot.body_paragraphs)
+        table_paras = list(snapshot.table_paragraphs)
+        ref_paras = list(snapshot.reference_paragraphs)
+        coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]
+    elif isinstance(target, TextDraftInput):
+        if target.references.strip():
+            body_paras = [
+                DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
+                for i, line in enumerate(target.body.splitlines())
+                if line.strip()
+            ]
+            ref_lines = [line.strip() for line in target.references.splitlines() if line.strip()]
+            for i, line in enumerate(ref_lines):
+                if is_reference_heading_line(line) and i == 0:
+                    continue
+                if is_appendix_stop_line(line):
+                    coverage_notes.append(f"Stopped References scan at '{line}'.")
+                    break
+                ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+        else:
+            body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target.body)
+            if app_skipped:
+                coverage_notes.append(
+                    f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
+                )
+    elif isinstance(target, str):
+        body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(target)
+        if app_skipped:
+            coverage_notes.append(
+                f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
+            )
+    else:
+        raise TypeError(f"Unsupported check() target type: {type(target).__name__}")
+
+    issues: list[CheckIssue] = []
+
+    # 1. Package-level Word container & field diagnostics
+    has_unread_containers = False
+    if snapshot is not None:
+        if snapshot.has_tracked_changes:
+            issues.append(
+                CheckIssue(
+                    code="tracked-changes-present",
+                    severity="warning",
+                    message="Document contains unresolved Track Changes (checked accepted text only).",
+                    suggestion="Accept or reject all Track Changes in Word before submitting.",
+                )
+            )
+        if snapshot.has_comments:
+            issues.append(
+                CheckIssue(
+                    code="comments-present",
+                    severity="warning",
+                    message=f"Document contains {snapshot.comment_count} unresolved Word comment(s).",
+                    suggestion="Resolve and delete margin comments before submitting.",
+                )
+            )
+        if snapshot.third_party_citation_fields:
+            managers = ", ".join(snapshot.third_party_citation_fields)
+            issues.append(
+                CheckIssue(
+                    code="third-party-citation-fields",
+                    severity="info",
+                    message=f"Citation manager fields detected ({managers}); checked visible text only.",
+                    suggestion=f"Update or verify citations inside {managers} if you change styles.",
+                )
+            )
+        for mismatch in snapshot.field_visible_mismatches:
+            issues.append(
+                CheckIssue(
+                    code="citation-field-mismatch",
+                    severity="error",
+                    message=(
+                        f"Broken or mismatched citation field at {mismatch.location}: "
+                        f"visible text '{mismatch.visible_text or '(empty)'}'."
+                    ),
+                    location=mismatch.location,
+                    suggestion="Refresh or re-insert this citation field in Word.",
+                )
+            )
+        has_unread_containers = (
+            snapshot.has_footnotes or snapshot.has_endnotes or snapshot.has_text_boxes
+        )
+        if has_unread_containers:
+            parts: list[str] = []
+            if snapshot.has_footnotes:
+                parts.append(f"{snapshot.footnote_count} footnote(s)")
+            if snapshot.has_endnotes:
+                parts.append(f"{snapshot.endnote_count} endnote(s)")
+            if snapshot.has_text_boxes:
+                parts.append(f"{snapshot.text_box_count} text box(es)")
+            issues.append(
+                CheckIssue(
+                    code="unread-containers",
+                    severity="info",
+                    message=f"Unread containers detected ({', '.join(parts)}) — not scanned for in-text citations.",
+                    suggestion="Check citations inside footnotes, endnotes, or text boxes manually.",
+                )
+            )
+
+    # 2. Parse References upfront for collision / corporate-author awareness
+    parsed_refs = [
+        _parse_reference_line(p, index=idx, style_id=canon_style) for idx, p in enumerate(ref_paras)
+    ]
+    lead_year_counts: dict[tuple[str, str], int] = {}
+    org_ref_keys_set: set[str] = set()
+    for ref in parsed_refs:
+        if ref.lead_key and ref.year_norm:
+            ly_key = (ref.lead_key, _base_year_key(ref.year_norm))
+            lead_year_counts[ly_key] = lead_year_counts.get(ly_key, 0) + 1
+        if ref.is_corporate_author:
+            if ref.lead_key:
+                org_ref_keys_set.add(ref.lead_key)
+            if ref.org_acronym:
+                org_ref_keys_set.add(ref.org_acronym)
+    colliding_lead_years = frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2)
+    org_ref_keys = frozenset(org_ref_keys_set)
+
+    # 3. Extract and check in-text citations across body + tables
+    citations: list[_ExtractedCitation] = []
+    for p in body_paras:
+        if p.is_heading:
+            continue
+        loc = f"Body paragraph {p.index + 1}"
+        citations.extend(_extract_citations_from_paragraph(p.text, loc))
+    for p in table_paras:
+        loc = f"Table cell {p.index + 1}"
+        citations.extend(_extract_citations_from_paragraph(p.text, loc))
+
+    for cit in citations:
+        _check_in_text_citation(
+            cit,
+            style_id=canon_style,
+            issues=issues,
+            colliding_lead_years=colliding_lead_years,
+            org_ref_keys=org_ref_keys,
+        )
+
+    for ref in parsed_refs:
+        _check_reference_formatting(
+            ref,
+            style_id=canon_style,
+            from_docx=from_docx,
+            issues=issues,
+        )
+
+    # Alphabetical order check
+    prev_ref: _ParsedReference | None = None
+    prev_key: tuple[Any, ...] | None = None
+    for ref in parsed_refs:
+        cur_key = _reference_sort_tuple(ref, style_id=canon_style)
+        if prev_key is not None and prev_ref is not None and cur_key < prev_key:
+            issues.append(
+                CheckIssue(
+                    code="ref-alphabetical-order",
+                    severity="error",
+                    message=(
+                        f"{ref.location} ('{ref.author_slot[:40]}') is out of alphabetical order "
+                        f"after '{prev_ref.author_slot[:40]}'."
+                    ),
+                    location=ref.location,
+                    suggestion=f"Sort the References list alphabetically per {meta.display_name} rules.",
+                )
+            )
+        prev_ref = ref
+        prev_key = cur_key
+
+    # Duplicate and ambiguous-year reference checks
+    seen_exact: dict[str, int] = {}
+    seen_author_year: dict[tuple[str, str], int] = {}
+    for ref in parsed_refs:
+        norm_full = fold_sort_text(ref.raw)
+        if norm_full in seen_exact:
+            issues.append(
+                CheckIssue(
+                    code="ref-duplicate",
+                    severity="error",
+                    message=f"{ref.location} duplicates References entry #{seen_exact[norm_full]}.",
+                    location=ref.location,
+                    suggestion="Remove the duplicate entry from the References list.",
+                )
+            )
+        else:
+            seen_exact[norm_full] = ref.index + 1
+            if ref.author_slot and ref.year_norm:
+                ay_key = (fold_sort_text(ref.author_slot), ref.year_norm)
+                if ay_key in seen_author_year:
+                    issues.append(
+                        CheckIssue(
+                            code="ref-ambiguous-year",
+                            severity="error",
+                            message=(
+                                f"{ref.location} shares the same author and year ('{ref.year_raw}') "
+                                f"with References entry #{seen_author_year[ay_key]} without 'a'/'b' disambiguation."
+                            ),
+                            location=ref.location,
+                            suggestion="Add year disambiguation letters (e.g., 2020a, 2020b) in both text and References.",
+                        )
+                    )
+                else:
+                    seen_author_year[ay_key] = ref.index + 1
+
+    # 4. Completeness cross-checks (body/tables <-> References)
+    matched_ref_indices: set[int] = set()
+    reported_orphans: set[tuple[str, str]] = set()
+    for cit in citations:
+        matched_any = False
+        for ref in parsed_refs:
+            if _reference_matches_citation(ref, cit):
+                matched_ref_indices.add(ref.index)
+                matched_any = True
+        if not matched_any and cit.lead_key:
+            key = (cit.lead_key, cit.year_norm)
+            if key not in reported_orphans:
+                reported_orphans.add(key)
+                issues.append(
+                    CheckIssue(
+                        code="orphan-citation",
+                        severity="error",
+                        message=f"In-text citation {cit.raw} has no matching entry in References.",
+                        location=cit.location,
+                        suggestion="Add the missing source to the References list or correct the author/year spelling.",
+                    )
+                )
+
+    for ref in parsed_refs:
+        if ref.index not in matched_ref_indices and ref.lead_key:
+            if has_unread_containers:
+                issues.append(
+                    CheckIssue(
+                        code="uncited-reference",
+                        severity="info",
+                        message=(
+                            f"{ref.location} ('{ref.author_slot[:40]}') was not found in scanned body text; "
+                            "document also contains unread footnotes, endnotes, or text boxes where it may be cited."
+                        ),
+                        location=ref.location,
+                        suggestion="Confirm whether this work is cited inside footnotes, endnotes, or text boxes.",
+                    )
+                )
+            else:
+                issues.append(
+                    CheckIssue(
+                        code="uncited-reference",
+                        severity="error",
+                        message=f"{ref.location} ('{ref.author_slot[:40]}') is listed in References but never cited in the text.",
+                        location=ref.location,
+                        suggestion="Either cite this work in the body or remove it from the References list.",
+                    )
+                )
+
+    # 5. Optional SourceVerifier callback (PDF page / quote checks without importing pypdfium2)
+    pdf_checks_run = False
+    if source_verifier is not None:
+        pdf_checks_run = True
+        normalized_cards = [_card_from_input(src, i)[0] for i, src in enumerate(sources)]
+        for card in normalized_cards:
+            card_lead = (
+                _lead_author_key(card.authors[0].family or card.authors[0].literal)
+                if card.authors
+                else ""
+            )
+            card_year = (
+                str(card.published_date.year)
+                if card.published_date and card.published_date.year is not None
+                else ""
+            )
+            matched_cits = [
+                c
+                for c in citations
+                if card_lead
+                and c.lead_key == card_lead
+                and (not card_year or c.year_norm.startswith(card_year))
+            ]
+            if matched_cits:
+                for mc in matched_cits:
+                    loc_obj: Locator | None = (
+                        parse_locator(mc.locator_raw) if mc.locator_raw else None
+                    )
+                    issues.extend(source_verifier.verify_citation(card, locator=loc_obj, quote=""))
+            else:
+                issues.extend(source_verifier.verify_citation(card, locator=None, quote=""))
+        coverage_notes.append("PDF page/quote checks run via supplied verifier.")
+    else:
+        coverage_notes.append("PDF page/quote checks not verified (no PDFs attached).")
+
+    coverage = CheckCoverage(
+        body_paragraphs_scanned=len(body_paras),
+        tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
+        references_scanned=len(ref_paras),
+        footnotes_scanned=0,
+        text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
+        citation_manager_fields_detected=(
+            snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
+        ),
+        pdf_page_checks_run=pdf_checks_run,
+        notes=tuple(coverage_notes),
+    )
+
+    actionable = [i for i in issues if i.severity in {"error", "warning"}]
+    verdict: Verdict
+    if not actionable:
+        verdict = "ready"
+        pdf_tail = (
+            "PDF page checks verified."
+            if pdf_checks_run
+            else "PDF page checks not verified (no PDFs attached)."
+        )
+        summary = (
+            f"Ready to submit ({meta.display_name} — {len(citations)} citation(s) and "
+            f"{len(parsed_refs)} reference(s) checked; {pdf_tail})"
+        )
+    else:
+        verdict = "needs_input"
+        summary = f"Needs your input on {len(actionable)} item(s) ({meta.display_name})."
+
+    return CheckReport(
+        style_id=canon_style,
+        verdict=verdict,
+        issues=tuple(issues),
+        coverage=coverage,
+        summary=summary,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Scoped, Zero-Hallucination convert() (harvard_ctr <-> apa7)
+# ---------------------------------------------------------------------------
+
+_SUPPORTED_CONVERT_STYLES: Final[frozenset[str]] = frozenset({"harvard_ctr", "apa7"})
+_NUMERIC_CITE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9])\[(?:\d{1,3}(?:\s*+[-\u2013,]\s*+\d{1,3}){0,6})\](?!\()",
+)
+_HARVARD_REF_DATE_NO_DOT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|no\s++date|in\s++press)[a-z]?\s*+\)\s++(?!\.)",
+    re.IGNORECASE,
+)
+_APA_REF_DATE_DOT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+(?:1[5-9]\d{2}|20\d{2}|n\.d\.|in\s++press)[a-z]?(?:,\s*+[^()]{1,35})?\s*+\)\.\s++",
+    re.IGNORECASE,
+)
+_SINGLE_QUOTED_REF_TITLE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\)\s++['\u2018][^'\u2018\u2019]{2,200}['\u2019]",
+)
+_PLAIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9\u00C0-\u024F']+")
+
+
+def _refuse_convert(
+    *,
+    source_style_id: str,
+    target_style_id: str,
+    code: str,
+    reason: str,
+    next_step: str,
+    coverage: CheckCoverage | None = None,
+) -> ConvertReport:
+    cov = coverage or CheckCoverage(pdf_page_checks_run=False, notes=(reason,))
+    return ConvertReport(
+        source_style_id=source_style_id,
+        target_style_id=target_style_id,
+        verdict="refused",
+        prose_words_changed=0,
+        issues=(
+            CheckIssue(
+                code=code,
+                severity="error",
+                message=reason,
+                suggestion=next_step,
+            ),
+        ),
+        coverage=cov,
+        summary=f"Refused: {reason} {next_step}".strip(),
+    )
+
+
+def _split_plain_text_preserving_appendix(
+    text: str,
+) -> tuple[list[DocxParagraph], list[DocxParagraph], str, list[str]]:
+    """Split inline draft text into body, references, heading, and verbatim post-ref lines."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    body: list[DocxParagraph] = []
+    refs: list[DocxParagraph] = []
+    post_ref: list[str] = []
+    ref_heading = ""
+    state = "body"
+    for idx, line in enumerate(lines):
+        para = DocxParagraph(index=idx, text=line, runs=(TextRun(line),))
+        if state == "body":
+            if is_reference_heading_line(line):
+                ref_heading = line
+                state = "references"
+            else:
+                body.append(para)
+        elif state == "references":
+            if is_appendix_stop_line(line):
+                state = "post_references"
+                post_ref.append(line)
+            else:
+                refs.append(para)
+        else:
+            post_ref.append(line)
+    return body, refs, ref_heading, post_ref
+
+
+def _has_unquoted_numeric_citations(paragraphs: Sequence[DocxParagraph]) -> bool:
+    for p in paragraphs:
+        if p.is_heading:
+            continue
+        q_spans = find_double_quoted_spans(p.text)
+        for m in _NUMERIC_CITE_RE.finditer(p.text):
+            if not is_strictly_inside_quotes(m.start(), m.end(), q_spans):
+                return True
+    return False
+
+
+def _detect_source_style_and_check_mixing(
+    body_paras: Sequence[DocxParagraph],
+    table_paras: Sequence[DocxParagraph],
+    ref_paras: Sequence[DocxParagraph],
+    *,
+    requested_source: str,
+    target_style_id: str,
+) -> tuple[str | None, tuple[str, str, str] | None]:
+    """Detect source style and check for mixed-style documents.
+
+    Returns ``(detected_style_id, refusal_tuple)`` where ``refusal_tuple`` is
+    ``(code, reason, next_step)`` when conversion must be refused.
+    """
+    all_prose = [*body_paras, *table_paras]
+    has_numeric = _has_unquoted_numeric_citations(all_prose)
+
+    # Scan parenthetical and narrative citations using a neutral author-date pass
+    apa_cit_amp = 0
+    harvard_cit_and = 0
+    narrative_amp = 0
+    apa_cit_strong = 0
+    harvard_cit_strong = 0
+    total_author_year_cits = 0
+
+    harvard_plugin = get_style("harvard_ctr")
+    if not isinstance(harvard_plugin, BaseStylePlugin):
+        return (
+            None,
+            (
+                "unsupported-style",
+                "Harvard (Cite Them Right, UK) parser is unavailable.",
+                "Ensure Camp Cite style plugins are properly registered.",
+            ),
+        )
+    # Pre-scan uninverted corporate authors in References (e.g. "Procter & Gamble (2022)")
+    ref_org_keys: set[str] = set()
+    for rp in ref_paras:
+        raw_rp = " ".join(rp.text.strip().split())
+        if not raw_rp:
+            continue
+        dm = _REF_DATE_PAREN_RE.search(raw_rp)
+        a_slot = raw_rp[: dm.start()].strip(" .") if dm else ""
+        if a_slot and (
+            is_organisation_name(a_slot) or ("," not in a_slot and len(a_slot.split()) >= 2)
+        ):
+            lk = _lead_author_key(a_slot)
+            if lk:
+                ref_org_keys.add(lk)
+            oa = _org_acronym(a_slot)
+            if oa:
+                ref_org_keys.add(oa)
+
+    for p in all_prose:
+        if p.is_heading:
+            continue
+        for cand in harvard_plugin.parse_citations(p.text):
+            total_author_year_cits += 1
+            if cand.cluster is None:
+                continue
+            parsed_items = cand.extra.get("parsed_items", ())
+            for meta in parsed_items:
+                author_t = str(meta.get("author_text", ""))
+                lead_k = str(meta.get("lead_key", ""))
+                is_org = is_organisation_name(author_t) or (bool(lead_k) and lead_k in ref_org_keys)
+                if cand.cluster.form == "parenthetical":
+                    if meta.get("has_amp") and not is_org:
+                        apa_cit_amp += 1
+                        apa_cit_strong += 1
+                    if meta.get("has_and") and not is_org:
+                        harvard_cit_and += 1
+                        harvard_cit_strong += 1
+                elif cand.cluster.form == "narrative":
+                    # Narrative 'and' is valid in BOTH APA 7th and Harvard CTR (neutral).
+                    # Narrative '&' is invalid in both styles and signals mixed/broken style.
+                    if meta.get("has_amp") and not is_org:
+                        narrative_amp += 1
+                sec = str(meta.get("secondary_connector", ""))
+                if sec == "as cited in":
+                    apa_cit_strong += 1
+                elif sec == "cited in":
+                    harvard_cit_strong += 1
+                yr_raw = str(meta.get("year_raw", "")).casefold()
+                if yr_raw.startswith("n.d"):
+                    apa_cit_strong += 1
+                elif yr_raw.startswith("no date"):
+                    harvard_cit_strong += 1
+
+    # Numeric citations mixed with author-year (or numeric-only)
+    if has_numeric:
+        if total_author_year_cits > 0 or ref_paras:
+            return (
+                None,
+                (
+                    "mixed-source-style",
+                    "Detected numeric citations (such as '[1]') mixed with author-year referencing.",
+                    "Standardise the document into a single supported source style (Harvard CTR or APA 7th) before converting.",
+                ),
+            )
+        return (
+            None,
+            (
+                "unsupported-style",
+                "Numeric citation styles are not supported for conversion yet.",
+                "Camp Cite currently converts between Harvard (Cite Them Right, UK) and APA 7th Edition.",
+            ),
+        )
+
+    # Scan References for Harvard vs APA structural markers
+    harvard_ref_strong = 0
+    apa_ref_strong = 0
+    harvard_ref_soft = 0
+    apa_ref_soft = 0
+
+    for rp in ref_paras:
+        raw = " ".join(rp.text.strip().split())
+        if not raw:
+            continue
+        date_m = _REF_DATE_PAREN_RE.search(raw)
+        author_slot = raw[: date_m.start()].strip() if date_m else ""
+        has_h_strong = False
+        has_a_strong = False
+
+        author_slot_is_org = is_organisation_name(author_slot)
+        if (
+            _AVAILABLE_AT_RE.search(raw)
+            or _ACCESSED_RE.search(raw)
+            or _SINGLE_QUOTED_REF_TITLE_RE.search(raw)
+            or (date_m is not None and date_m.group(1).casefold().startswith("no date"))
+            or (
+                "," in author_slot
+                and _AUTHOR_AND_RE.search(author_slot) is not None
+                and not author_slot_is_org
+            )
+        ):
+            has_h_strong = True
+        if (
+            _RETRIEVED_FROM_RE.search(raw)
+            or (date_m is not None and date_m.group(1).casefold().startswith("n.d"))
+            or (
+                "," in author_slot
+                and _AUTHOR_AMP_RE.search(author_slot) is not None
+                and not author_slot_is_org
+            )
+            or (
+                _AVAILABLE_AT_RE.search(raw) is None
+                and any(is_doi_url(tok) for tok in re.findall(r"https?://[^\s<>()\"']{4,260}", raw))
+            )
+        ):
+            has_a_strong = True
+
+        if has_h_strong and not has_a_strong:
+            harvard_ref_strong += 1
+        elif has_a_strong and not has_h_strong:
+            apa_ref_strong += 1
+        elif has_h_strong and has_a_strong:
+            # Single line mixes strong markers of both styles
+            harvard_ref_strong += 1
+            apa_ref_strong += 1
+
+        if _HARVARD_REF_DATE_NO_DOT_RE.search(raw):
+            harvard_ref_soft += 1
+        if _APA_REF_DATE_DOT_RE.search(raw):
+            apa_ref_soft += 1
+
+    # Mixed style checks (within body, within references, or body vs references)
+    if (
+        (apa_cit_amp > 0 and harvard_cit_and > 0)
+        or (apa_cit_strong > 0 and harvard_cit_strong > 0)
+        or (narrative_amp > 0 and (harvard_cit_strong > 0 or harvard_ref_strong > 0))
+    ):
+        return (
+            None,
+            (
+                "mixed-source-style",
+                "Detected mixed citation styles in the body text (both APA 7th and Harvard CTR conventions).",
+                "Make the draft consistent in one source style first, then run convert again.",
+            ),
+        )
+
+    if harvard_ref_strong > 0 and apa_ref_strong > 0:
+        return (
+            None,
+            (
+                "mixed-source-style",
+                "Detected mixed reference styles in the References list (both APA 7th and Harvard CTR entries).",
+                "Clean up mixed-style entries so the source list uses one consistent style before converting.",
+            ),
+        )
+
+    if (apa_cit_strong > 0 and harvard_ref_strong > 0) or (
+        harvard_cit_strong > 0 and apa_ref_strong > 0
+    ):
+        return (
+            None,
+            (
+                "mixed-source-style",
+                "Detected conflicting styles between in-text citations and the References list.",
+                "Align in-text citations and References to one consistent source style before converting.",
+            ),
+        )
+
+    if requested_source != "auto":
+        return (requested_source, None)
+
+    harvard_strong_total = harvard_cit_strong + harvard_ref_strong
+    apa_strong_total = apa_cit_strong + apa_ref_strong
+    if apa_strong_total > 0 and harvard_strong_total == 0:
+        detected = "apa7"
+    elif harvard_strong_total > 0 and apa_strong_total == 0:
+        detected = "harvard_ctr"
+    else:
+        harvard_score = harvard_strong_total * 3 + harvard_ref_soft
+        apa_score = apa_strong_total * 3 + apa_ref_soft
+        if harvard_score == 0 and apa_score == 0:
+            if total_author_year_cits == 0 and not ref_paras:
+                return (
+                    None,
+                    (
+                        "empty-input",
+                        "No citations or references were found to convert.",
+                        "Provide a draft containing citations and a References list.",
+                    ),
+                )
+            # Fallback when citations/references are style-neutral (e.g. single author + year):
+            detected = "apa7" if target_style_id == "harvard_ctr" else "harvard_ctr"
+            return (detected, None)
+        detected = "harvard_ctr" if harvard_score >= apa_score else "apa7"
+
+    if detected == target_style_id:
+        tgt_name = get_style(target_style_id).metadata.display_name
+        return (
+            None,
+            (
+                "same-source-and-target-style",
+                f"This document already appears to be formatted in {tgt_name}.",
+                "Choose a different target style or pass source_style explicitly if this is a draft conversion.",
+            ),
+        )
+    return (detected, None)
+
+
+def _card_all_surnames_folded(card: SourceCard) -> tuple[str, ...]:
+    creators = card.authors if card.authors else card.editors
+    out: list[str] = []
+    for c in creators:
+        name = c.literal.strip() if c.is_organisation else c.family.strip()
+        key = lead_author_key(name)
+        if key:
+            out.append(key)
+    return tuple(out)
+
+
+def _citation_named_surnames_folded(author_text: str) -> tuple[str, ...]:
+    cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
+    if not cleaned:
+        return ()
+    if is_organisation_name(cleaned):
+        return (lead_author_key(cleaned),)
+    parts = [p.strip() for p in re.split(r",?\s++(?:&|and)\s++|,\s++", cleaned) if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        if re.fullmatch(r"(?:[A-Z]\.?\s*+){1,3}", p):
+            continue
+        k = lead_author_key(p)
+        if k:
+            out.append(k)
+    return tuple(out)
+
+
+def _match_item_to_references(
+    meta: Mapping[str, Any],
+    ref_records: Sequence[tuple[SourceCard, str, str]],
+    *,
+    source_style_id: str,
+    target_style_id: str,
+) -> tuple[str, str]:
+    """Match one parsed citation item to parsed references.
+
+    Returns ``(status, detail)`` where ``status`` is one of:
+    - ``"linked"`` (``detail`` = matched ``source_id``)
+    - ``"ambiguous"`` (2+ distinct references match without disambiguation)
+    - ``"ambiguous-et-al"`` (APA ``et al.`` -> Harvard CTR with unknown 3-vs-4 author count)
+    - ``"orphan"`` (no matching reference found)
+    """
+    lead_key = str(meta.get("lead_key", ""))
+    year_norm = str(meta.get("year_norm", ""))
+    year_suffix = str(meta.get("year_suffix", ""))
+    author_text = str(meta.get("author_text", ""))
+    has_et_al = bool(meta.get("has_et_al", False))
+    named_surnames = _citation_named_surnames_folded(author_text)
+
+    if not lead_key:
+        return ("orphan", "")
+
+    candidates: list[SourceCard] = []
+    for card, ref_year_norm, _ref_suf in ref_records:
+        creators = card.authors if card.authors else card.editors
+        if not creators:
+            # Check anonymous title match
+            title_key = lead_author_key(card.title)
+            author_ok = bool(title_key and title_key == lead_key)
+        else:
+            first = creators[0]
+            first_raw = (first.literal or first.family) if first.is_organisation else first.family
+            ref_lead = lead_author_key(first_raw)
+            ref_abbr = (
+                (first.organisation_abbreviation or "").casefold() if first.is_organisation else ""
+            )
+            ref_acr = org_acronym(first_raw) if first.is_organisation else ""
+            author_ok = (
+                ref_lead == lead_key
+                or (bool(ref_abbr) and ref_abbr == lead_key)
+                or (bool(ref_acr) and ref_acr == lead_key)
+            )
+        if not author_ok:
+            continue
+
+        if year_norm and ref_year_norm:
+            if year_suffix:
+                if ref_year_norm != year_norm:
+                    continue
+            else:
+                # Citation has no a/b suffix: match exact base year (so 2020 matches 2020, 2020a, 2020b -> ambiguity!)
+                if ref_year_norm[:4].isdigit():
+                    ref_base = re.sub(r"[a-z]$", "", ref_year_norm)
+                elif ref_year_norm.startswith("nd") and len(ref_year_norm) == 3:
+                    ref_base = "nd"
+                elif ref_year_norm.startswith("inpress") and len(ref_year_norm) == 8:
+                    ref_base = "inpress"
+                else:
+                    ref_base = ref_year_norm
+                if ref_year_norm != year_norm and ref_base != year_norm:
+                    continue
+        candidates.append(card)
+
+    if not candidates:
+        if source_style_id == "apa7" and target_style_id == "harvard_ctr" and has_et_al:
+            return ("ambiguous-et-al", "")
+        return ("orphan", "")
+
+    # Narrow multi-author vs single-author collisions when citation names specific authors
+    if len(candidates) > 1 and not has_et_al and named_surnames:
+        exact_author_matches = [
+            c for c in candidates if _card_all_surnames_folded(c) == named_surnames
+        ]
+        if len(exact_author_matches) == 1:
+            candidates = exact_author_matches
+    elif len(candidates) > 1 and has_et_al:
+        multi_author_matches = [
+            c for c in candidates if len(c.authors or c.editors) >= 3 or c.has_et_al
+        ]
+        if len(multi_author_matches) == 1:
+            candidates = multi_author_matches
+
+    if len(candidates) > 1:
+        return ("ambiguous", "")
+
+    matched = candidates[0]
+    if source_style_id == "apa7" and target_style_id == "harvard_ctr" and has_et_al:
+        total_listed = len(matched.authors or matched.editors)
+        if matched.has_et_al and total_listed < 4:
+            return ("ambiguous-et-al", matched.source_id)
+
+    return ("linked", matched.source_id)
+
+
+def _resolver_matches_card(original: SourceCard, resolved: SourceCard) -> bool:
+    """Verify a resolver candidate genuinely matches ``original`` before merging missing fields."""
+    if original.doi.strip() and resolved.doi.strip():
+        return canonical_doi(original.doi) == canonical_doi(resolved.doi)
+    orig_title = fold_sort_text(original.title)
+    res_title = fold_sort_text(resolved.title)
+    if not orig_title or not res_title:
+        return False
+    orig_words = set(orig_title.split())
+    res_words = set(res_title.split())
+    if not orig_words:
+        return False
+    overlap = len(orig_words & res_words) / len(orig_words)
+    if overlap < 0.7:
+        return False
+    if (
+        original.published_date
+        and original.published_date.year is not None
+        and resolved.published_date
+        and resolved.published_date.year is not None
+        and original.published_date.year != resolved.published_date.year
+    ):
+        return False
+    return True
+
+
+def _enrich_missing_target_fields(
+    card: SourceCard,
+    *,
+    target_style_id: str,
+    resolver: MetadataResolver,
+) -> tuple[SourceCard, int]:
+    """Enrich missing target-style fields via ``resolver`` using metadata-only queries."""
+    missing, _chk = _missing_fields_for_style(
+        card,
+        style_id=target_style_id,
+        was_bare_offline=False,
+        ignore_explicit_no_date=True,
+    )
+    if not missing:
+        return (card, 0)
+
+    resolved: SourceCard | None = None
+    if card.doi.strip():
+        resolved = resolver.resolve_doi(card.doi.strip())
+    elif card.title.strip():
+        lead = card.authors[0].family if card.authors else ""
+        yr = card.published_date.year if card.published_date else None
+        matches = resolver.resolve_query(title=card.title.strip(), author=lead, year=yr)
+        if matches:
+            resolved = matches[0]
+
+    if resolved is None or not _resolver_matches_card(card, resolved):
+        return (card, 0)
+
+    merged = _merge_resolved_card(card, resolved)
+    filled = 0
+    for fld in (
+        "authors",
+        "editors",
+        "published_date",
+        "title",
+        "container_title",
+        "volume",
+        "issue",
+        "pages",
+        "publisher",
+        "publisher_place",
+        "institution",
+        "doi",
+        "url",
+    ):
+        if not getattr(card, fld) and getattr(merged, fld):
+            filled += 1
+    return (merged, filled)
+
+
+def _apply_text_replacements(
+    text: str,
+    replacements: Sequence[DocxSpanReplacement],
+) -> tuple[str, int]:
+    """Apply non-overlapping span replacements to ``text`` and return ``(new_text, prose_words_changed)``."""
+    if not replacements:
+        return (text, 0)
+    ordered = sorted(replacements, key=lambda r: r.start)
+    before_prose_chunks: list[str] = []
+    after_chunks: list[str] = []
+    after_prose_chunks: list[str] = []
+    cursor = 0
+    for rep in ordered:
+        if rep.start < cursor or rep.end > len(text):
+            continue
+        if text[rep.start : rep.end] != rep.expected_text:
+            continue
+        prose_slice = text[cursor : rep.start]
+        before_prose_chunks.append(prose_slice)
+        after_prose_chunks.append(prose_slice)
+        after_chunks.append(prose_slice)
+        after_chunks.append("".join(r.text for r in rep.replacement_runs))
+        cursor = rep.end
+    tail = text[cursor:]
+    before_prose_chunks.append(tail)
+    after_prose_chunks.append(tail)
+    after_chunks.append(tail)
+
+    before_words = _PLAIN_WORD_RE.findall(" ".join(before_prose_chunks))
+    after_words = _PLAIN_WORD_RE.findall(" ".join(after_prose_chunks))
+    diff_count = 0 if before_words == after_words else abs(len(before_words) - len(after_words)) + 1
+    return ("".join(after_chunks), diff_count)
+
+
+def _attach_narrative_possessive(
+    runs: tuple[TextRun, ...],
+    possessive_suffix: str,
+) -> tuple[TextRun, ...]:
+    """Re-attach a narrative possessive suffix (e.g. ``'s`` / ``’s`` / ``'``) before `` (Year)``."""
+    if not possessive_suffix or not runs:
+        return runs
+    out: list[TextRun] = []
+    inserted = False
+    for run in runs:
+        if not inserted and " (" in run.text:
+            pos = run.text.index(" (")
+            if not run.italic:
+                out.append(replace(run, text=run.text[:pos] + possessive_suffix + run.text[pos:]))
+            else:
+                if pos > 0:
+                    out.append(replace(run, text=run.text[:pos]))
+                out.append(TextRun(possessive_suffix))
+                out.append(replace(run, text=run.text[pos:]))
+            inserted = True
+        else:
+            out.append(run)
+    return tuple(out)
+
+
+def _strip_placeholder_entry(entry: ReferenceEntry) -> ReferenceEntry:
+    if not _PLACEHOLDER_RE.search(entry.text):
+        return entry
+    cleaned_runs = tuple(
+        replace(r, text=_PLACEHOLDER_RE.sub("", r.text))
+        for r in entry.runs
+        if _PLACEHOLDER_RE.sub("", r.text)
+    )
+    cleaned_text = "".join(r.text for r in cleaned_runs).strip()
+    return replace(entry, text=cleaned_text, runs=cleaned_runs)
+
+
+def convert(
+    target: Path | TextDraftInput | str,
+    *,
+    target_style: str,
+    source_style: str = "auto",
+    output_docx: Path | None = None,
+    resolver: MetadataResolver | None = None,
+    overwrite: bool = False,
+    allow_flatten_fields: bool = False,
+) -> ConvertReport:
+    """Convert citations and references between ``harvard_ctr`` and ``apa7`` with zero hallucination.
+
+    Only ``pathlib.Path`` targets open a ``.docx`` file from disk; ``str`` and
+    ``TextDraftInput`` are always parsed as inline text.
+    """
+    # 1. Validate target and explicit source styles
+    try:
+        target_plugin = get_style(target_style)
+    except KeyError:
+        return _refuse_convert(
+            source_style_id=source_style,
+            target_style_id=target_style,
+            code="unsupported-style",
+            reason=f"Target style '{target_style}' is not supported.",
+            next_step="Choose 'harvard_ctr' (Harvard (Cite Them Right, UK)) or 'apa7' (APA 7th Edition).",
+        )
+    target_meta = target_plugin.metadata
+    target_style_id = target_meta.style_id
+    if target_style_id not in _SUPPORTED_CONVERT_STYLES:
+        return _refuse_convert(
+            source_style_id=source_style,
+            target_style_id=target_style_id,
+            code="unsupported-style",
+            reason=f"Target style '{target_meta.display_name}' is not supported for conversion.",
+            next_step="Choose 'harvard_ctr' or 'apa7'.",
+        )
+
+    requested_source = source_style.strip().casefold() or "auto"
+    if requested_source != "auto":
+        try:
+            explicit_src_plugin = get_style(source_style)
+        except KeyError:
+            return _refuse_convert(
+                source_style_id=source_style,
+                target_style_id=target_style_id,
+                code="unsupported-style",
+                reason=f"Source style '{source_style}' is not supported.",
+                next_step="Use 'auto', 'harvard_ctr', or 'apa7'.",
+            )
+        if (
+            explicit_src_plugin.metadata.style_id not in _SUPPORTED_CONVERT_STYLES
+            or not explicit_src_plugin.metadata.capabilities.supports_parse
+        ):
+            return _refuse_convert(
+                source_style_id=explicit_src_plugin.metadata.style_id,
+                target_style_id=target_style_id,
+                code="unsupported-style",
+                reason=f"Source style '{explicit_src_plugin.metadata.display_name}' does not support conversion parsing.",
+                next_step="Choose 'harvard_ctr' or 'apa7' as the source style.",
+            )
+        requested_source = explicit_src_plugin.metadata.style_id
+        if requested_source == target_style_id:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="same-source-and-target-style",
+                reason=f"Source style and target style are both {target_meta.display_name}.",
+                next_step="Choose a different target style to convert into.",
+            )
+
+    # 2. Output overwrite & symlink safety BEFORE reading or writing
+    out_path: Path | None = Path(output_docx) if output_docx is not None else None
+    if out_path is not None:
+        try:
+            reject_symlink_chain(out_path)
+        except DocxRefusalError as exc:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code=exc.code,
+                reason=exc.reason,
+                next_step=exc.next_step,
+            )
+        if isinstance(target, Path) and out_path.resolve() == target.resolve():
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="same-file-overwrite",
+                reason="Refused to overwrite the original Word file in place.",
+                next_step="Choose a different output filename so the original document stays untouched.",
+            )
+        if out_path.exists() and not overwrite:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="file-exists",
+                reason=f"Refused to overwrite existing file '{out_path.name}'.",
+                next_step="Choose a new output filename or pass overwrite=True to replace it.",
+            )
+
+    # 3. Strict Path-only file reading vs inline text parsing
+    snapshot: DocxDocumentSnapshot | None = None
+    body_paras: list[DocxParagraph] = []
+    table_paras: list[DocxParagraph] = []
+    ref_paras: list[DocxParagraph] = []
+    ref_heading = ""
+    post_ref_lines: list[str] = []
+    coverage_notes: list[str] = []
+
+    if isinstance(target, Path):
+        try:
+            snapshot = read_docx(target)
+        except DocxRefusalError as exc:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code=exc.code,
+                reason=exc.reason,
+                next_step=exc.next_step,
+            )
+
+        # Strict refusal matrix for destructive Word structures
+        if snapshot.has_tracked_changes:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="tracked-changes-refused",
+                reason="This Word document contains active Track Changes, which cannot be preserved safely during style conversion.",
+                next_step="Accept or reject all Track Changes in Word, save a clean copy, and run convert again.",
+                coverage=snapshot.coverage,
+            )
+        if snapshot.has_comments:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="comments-refused",
+                reason=f"This Word document contains {snapshot.comment_count} unresolved Word comment(s), which cannot be preserved safely during conversion.",
+                next_step="Resolve or remove margin comments in Word and run convert again.",
+                coverage=snapshot.coverage,
+            )
+        if snapshot.has_footnotes or snapshot.has_endnotes:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="footnotes-endnotes-refused",
+                reason="This Word document contains footnotes or endnotes, which are outside scoped author-date conversion.",
+                next_step="Convert footnote/endnote citations manually or remove footnotes/endnotes before converting.",
+                coverage=snapshot.coverage,
+            )
+        if snapshot.has_text_boxes:
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="text-boxes-refused",
+                reason=f"This Word document contains {snapshot.text_box_count} text box(es), which cannot be safely converted automatically.",
+                next_step="Move text out of text boxes into regular paragraphs before converting.",
+                coverage=snapshot.coverage,
+            )
+        if snapshot.third_party_citation_fields and not allow_flatten_fields:
+            managers = ", ".join(snapshot.third_party_citation_fields)
+            return _refuse_convert(
+                source_style_id=requested_source,
+                target_style_id=target_style_id,
+                code="citation-manager-fields-refused",
+                reason=f"This Word document contains live citation-manager fields ({managers}).",
+                next_step=(
+                    f"Switch the referencing style directly inside {managers}, or pass "
+                    "allow_flatten_fields=True to convert a flattened copy."
+                ),
+                coverage=snapshot.coverage,
+            )
+
+        body_paras = list(snapshot.body_paragraphs)
+        table_paras = [p for p in snapshot.table_paragraphs if not p.in_post_references]
+        ref_paras = list(snapshot.reference_paragraphs)
+        ref_heading = snapshot.references_heading
+        coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]
+        if snapshot.third_party_citation_fields and allow_flatten_fields:
+            managers = ", ".join(snapshot.third_party_citation_fields)
+            coverage_notes.append(
+                f"Flattened third-party citation fields ({managers}) on the converted copy only."
+            )
+    elif isinstance(target, TextDraftInput):
+        if target.references.strip():
+            body_paras = [
+                DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
+                for i, line in enumerate(target.body.splitlines())
+                if line.strip()
+            ]
+            ref_lines_raw = [
+                line.strip() for line in target.references.splitlines() if line.strip()
+            ]
+            in_post = False
+            for i, line in enumerate(ref_lines_raw):
+                if in_post:
+                    post_ref_lines.append(line)
+                    continue
+                if is_reference_heading_line(line) and i == 0:
+                    ref_heading = line
+                    continue
+                if is_appendix_stop_line(line):
+                    in_post = True
+                    post_ref_lines.append(line)
+                    coverage_notes.append(
+                        f"Preserved post-references section starting at '{line}'."
+                    )
+                    continue
+                ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
+        else:
+            body_paras, ref_paras, ref_heading, post_ref_lines = (
+                _split_plain_text_preserving_appendix(target.body)
+            )
+            if post_ref_lines:
+                coverage_notes.append(
+                    f"Preserved {len(post_ref_lines)} post-references paragraph(s) verbatim."
+                )
+    elif isinstance(target, str):
+        body_paras, ref_paras, ref_heading, post_ref_lines = _split_plain_text_preserving_appendix(
+            target
+        )
+        if post_ref_lines:
+            coverage_notes.append(
+                f"Preserved {len(post_ref_lines)} post-references paragraph(s) verbatim."
+            )
+    else:
+        raise TypeError(f"Unsupported convert() target type: {type(target).__name__}")
+
+    # 4. Detect source style & refuse mixed styles
+    detected_source, refusal = _detect_source_style_and_check_mixing(
+        body_paras,
+        table_paras,
+        ref_paras,
+        requested_source=requested_source,
+        target_style_id=target_style_id,
+    )
+    if refusal is not None or detected_source is None:
+        code, reason, next_step = refusal or (
+            "unsupported-style",
+            "Could not determine a supported source style.",
+            "Specify source_style='harvard_ctr' or source_style='apa7'.",
+        )
+        return _refuse_convert(
+            source_style_id=requested_source,
+            target_style_id=target_style_id,
+            code=code,
+            reason=reason,
+            next_step=next_step,
+            coverage=snapshot.coverage if snapshot is not None else None,
+        )
+
+    source_style_id = detected_source
+    source_plugin = get_style(source_style_id)
+    if not isinstance(source_plugin, BaseStylePlugin):
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="unsupported-style",
+            reason=f"Source style '{source_style_id}' does not support parsing.",
+            next_step="Choose 'harvard_ctr' or 'apa7' as the source style.",
+            coverage=snapshot.coverage if snapshot is not None else None,
+        )
+    source_meta = source_plugin.metadata
+
+    # 5. Parse References list
+    ref_candidates: list[tuple[DocxParagraph, ParseCandidate]] = []
+    if ref_paras:
+        parsed_ref_cands = source_plugin.parse_references([p.text for p in ref_paras])
+        ref_candidates = list(zip(ref_paras, parsed_ref_cands, strict=True))
+
+    parsed_cards: list[SourceCard] = []
+    parsed_ref_records: list[tuple[SourceCard, str, str]] = []
+    unparsed_refs: list[tuple[int, DocxParagraph, ParseCandidate]] = []
+    elided_ref_ids: set[str] = set()
+    fields_enriched_online = 0
+    used_online_lookup = False
+
+    for idx, (orig_para, cand) in enumerate(ref_candidates):
+        if cand.card is None or cand.confidence == "low":
+            unparsed_refs.append((idx, orig_para, cand))
+            continue
+        card = cand.card
+        if "elided-author-list" in cand.warnings:
+            elided_ref_ids.add(card.source_id)
+        if resolver is not None:
+            missing_before, _ = _missing_fields_for_style(
+                card,
+                style_id=target_style_id,
+                was_bare_offline=False,
+                ignore_explicit_no_date=True,
+            )
+            if missing_before:
+                used_online_lookup = True
+                card, filled_now = _enrich_missing_target_fields(
+                    card, target_style_id=target_style_id, resolver=resolver
+                )
+                fields_enriched_online += filled_now
+        parsed_cards.append(card)
+        parsed_ref_records.append(
+            (
+                card,
+                str(cand.extra.get("year_norm", "")),
+                str(cand.extra.get("year_suffix", "")),
+            )
+        )
+
+    # 6. Parse in-text citations in body + tables
+    body_parsed_cits: list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]] = []
+    table_parsed_cits: list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]] = []
+    total_detected_citations = 0
+
+    for p in body_paras:
+        if p.is_heading:
+            continue
+        cands = source_plugin.parse_citations(p.text)
+        if cands:
+            total_detected_citations += len(cands)
+            body_parsed_cits.append((p, cands))
+
+    for p in table_paras:
+        cands = source_plugin.parse_citations(p.text)
+        if cands:
+            total_detected_citations += len(cands)
+            table_parsed_cits.append((p, cands))
+
+    # Refuse if body contains citations that depend on a missing or completely unparseable References list
+    if total_detected_citations > 0 and (not ref_paras or not parsed_cards):
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="missing-or-unparseable-references",
+            reason=(
+                "Body text contains in-text citations, but the References list is missing "
+                "or could not be parsed reliably."
+            ),
+            next_step="Include a clean References section in the document and run convert again.",
+            coverage=snapshot.coverage if snapshot is not None else None,
+        )
+
+    if total_detected_citations == 0 and not ref_paras:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="empty-input",
+            reason="No citations or references were found to convert.",
+            next_step="Provide a draft containing citations and/or a References list.",
+            coverage=snapshot.coverage if snapshot is not None else None,
+        )
+
+    # 7. Link citations to parsed references with strict flag-and-leave-untouched rules
+    issues: list[CheckIssue] = []
+    before_you_submit: list[str] = []
+    citations_unchanged = 0
+    matched_mismatches: set[int] = set()
+    field_mismatches = snapshot.field_visible_mismatches if snapshot is not None else ()
+
+    def _find_matching_field_mismatch(
+        location_num: int, is_table: bool, raw_cit: str
+    ) -> int | None:
+        for mm_idx, mm in enumerate(field_mismatches):
+            loc_low = mm.location.casefold()
+            if is_table and "table" not in loc_low:
+                continue
+            if not is_table and f"paragraph {location_num}" not in loc_low:
+                continue
+            if mm.visible_text and (mm.visible_text in raw_cit or raw_cit in mm.visible_text):
+                return mm_idx
+        return None
+
+    # Track linked clusters waiting for Pass 2 rendering
+    linked_targets: list[tuple[bool, int, ParseCandidate, CitationCluster]] = []
+    occ_counter = 0
+
+    def _process_paragraph_cits(
+        para: DocxParagraph,
+        cands: Sequence[ParseCandidate],
+        *,
+        is_table: bool,
+    ) -> None:
+        nonlocal citations_unchanged, occ_counter
+        loc_label = (
+            f"Table cell {para.index + 1}" if is_table else f"Body paragraph {para.index + 1}"
+        )
+        for cand in cands:
+            mm_idx = _find_matching_field_mismatch(para.index + 1, is_table, cand.raw_text)
+            if mm_idx is not None:
+                matched_mismatches.add(mm_idx)
+                citations_unchanged += 1
+                msg = (
+                    f"Left citation {cand.raw_text} untouched at {loc_label} because its "
+                    "visible text conflicts with the underlying Word citation field."
+                )
+                issues.append(
+                    CheckIssue(
+                        code="citation-field-mismatch",
+                        severity="error",
+                        message=msg,
+                        location=loc_label,
+                        suggestion="Refresh or re-insert this citation field in Word.",
+                    )
+                )
+                before_you_submit.append(f"{loc_label}: {msg}")
+                continue
+
+            if cand.extra.get("partial_cluster") or cand.cluster is None:
+                citations_unchanged += 1
+                msg = (
+                    f"Left multi-citation parenthesis {cand.raw_text} untouched at {loc_label} "
+                    "because part of the cluster could not be parsed cleanly."
+                )
+                issues.append(
+                    CheckIssue(
+                        code="partial-cluster-unresolved",
+                        severity="warning",
+                        message=msg,
+                        location=loc_label,
+                        suggestion=f"Update {cand.raw_text} manually to {target_meta.display_name}.",
+                    )
+                )
+                before_you_submit.append(
+                    f"{loc_label}: Review and convert {cand.raw_text} manually."
+                )
+                continue
+
+            parsed_metas = cand.extra.get("parsed_items", ())
+            resolved_items: list[CitationItem] = []
+            failures: list[str] = []
+            linked_count = 0
+
+            for item, meta in zip(cand.cluster.items, parsed_metas, strict=True):
+                status, detail = _match_item_to_references(
+                    meta,
+                    parsed_ref_records,
+                    source_style_id=source_style_id,
+                    target_style_id=target_style_id,
+                )
+                if status == "linked":
+                    linked_count += 1
+                    resolved_items.append(replace(item, source_id=detail))
+                else:
+                    failures.append(status)
+
+            if failures:
+                citations_unchanged += 1
+                if len(cand.cluster.items) > 1 and linked_count > 0:
+                    code = "partial-cluster-unresolved"
+                    msg = (
+                        f"Left entire parenthesis {cand.raw_text} untouched at {loc_label} "
+                        "because one or more cited works could not be resolved unambiguously."
+                    )
+                elif "ambiguous-et-al" in failures:
+                    code = "ambiguous-et-al-expansion"
+                    msg = (
+                        f"Left {cand.raw_text} untouched at {loc_label}: APA 'et al.' cannot be "
+                        "safely expanded to Harvard (Cite Them Right, UK) without knowing whether "
+                        "the source has 3 authors (list all 3) or 4+ authors ('et al.')."
+                    )
+                elif "ambiguous" in failures:
+                    code = "ambiguous-reference-link"
+                    msg = (
+                        f"Left {cand.raw_text} untouched at {loc_label}: matches multiple "
+                        "references with the same author and year without 'a'/'b' disambiguation."
+                    )
+                else:
+                    code = "unresolved-citation"
+                    msg = (
+                        f"Left {cand.raw_text} untouched at {loc_label}: no matching entry "
+                        "was found in the parsed References list."
+                    )
+                issues.append(
+                    CheckIssue(
+                        code=code,
+                        severity="warning",
+                        message=msg,
+                        location=loc_label,
+                        suggestion=f"Verify and convert {cand.raw_text} manually.",
+                    )
+                )
+                before_you_submit.append(f"{loc_label}: {msg}")
+                continue
+
+            new_cluster = CitationCluster(
+                occurrence_id=f"conv-{occ_counter}",
+                form=cand.cluster.form,
+                items=tuple(resolved_items),
+                position_index=occ_counter,
+                suppress_author=cand.cluster.suppress_author,
+            )
+            occ_counter += 1
+            linked_targets.append((is_table, para.index, cand, new_cluster))
+
+    for para, cands in body_parsed_cits:
+        _process_paragraph_cits(para, cands, is_table=False)
+    for para, cands in table_parsed_cits:
+        _process_paragraph_cits(para, cands, is_table=True)
+
+    # Report any remaining field mismatches not matched to a parsed citation span
+    for mm_idx, mm in enumerate(field_mismatches):
+        if mm_idx in matched_mismatches:
+            continue
+        msg = (
+            f"Broken or mismatched citation field at {mm.location}: "
+            f"visible text '{mm.visible_text or '(empty)'}'."
+        )
+        issues.append(
+            CheckIssue(
+                code="citation-field-mismatch",
+                severity="error",
+                message=msg,
+                location=mm.location,
+                suggestion="Refresh or re-insert this citation field in Word.",
+            )
+        )
+        before_you_submit.append(f"{mm.location}: {msg}")
+
+    # 8. Two-pass rendering in target_style
+    # For APA 21+ elided author lists converting to Harvard CTR offline, render lead author + et al.
+    # rather than emitting malformed "... and LastAuthor et al.", and flag for manual review below.
+    bib_cards = [
+        replace(c, authors=c.authors[:1], has_et_al=True)
+        if (target_style_id == "harvard_ctr" and c.source_id in elided_ref_ids and c.authors)
+        else c
+        for c in parsed_cards
+    ]
+    bib_plan: DocumentCitationPlan = target_plugin.plan_document(bib_cards)
+    # Build citation render plan keeping all bibliography cards & suffixes + first-mention tracking
+    all_clusters = tuple(item[3] for item in linked_targets)
+    if all_clusters and target_style_id == "apa7":
+        cite_plan = target_plugin.plan_document(bib_cards, all_clusters)
+        render_plan = replace(
+            bib_plan,
+            group_first_mention=cite_plan.group_first_mention,
+        )
+    else:
+        render_plan = bib_plan
+
+    body_replacements: dict[int, list[DocxSpanReplacement]] = {}
+    table_replacements: dict[int, list[DocxSpanReplacement]] = {}
+    preview_examples: list[tuple[str, str]] = []
+    citations_converted = 0
+
+    for is_table, p_idx, cand, cluster in linked_targets:
+        rendered = target_plugin.render_cluster(cluster, render_plan)
+        inline_runs = rendered.inline_runs
+        poss_suffix = str(cand.extra.get("possessive_suffix", ""))
+        if cluster.form == "narrative" and poss_suffix:
+            inline_runs = _attach_narrative_possessive(inline_runs, poss_suffix)
+        rendered_text = "".join(r.text for r in inline_runs)
+        rep = DocxSpanReplacement(
+            start=cand.start,
+            end=cand.end,
+            expected_text=cand.raw_text,
+            replacement_runs=inline_runs,
+        )
+        target_map = table_replacements if is_table else body_replacements
+        target_map.setdefault(p_idx, []).append(rep)
+        citations_converted += 1
+        if len(preview_examples) < 3 and rendered_text != cand.raw_text:
+            preview_examples.append((cand.raw_text, rendered_text))
+
+    # Render converted References list (zero [missing ...] brackets!)
+    raw_bib_entries = target_plugin.render_bibliography(bib_plan)
+    converted_ref_outputs: list[DocxConvertedReference] = []
+    references_converted = 0
+
+    # Map parsed_cards by id to original raw text for preview examples
+    raw_ref_by_id: dict[str, str] = {}
+    for orig_para, cand in ref_candidates:
+        if cand.card is not None and cand.confidence != "low":
+            raw_ref_by_id[cand.card.source_id] = orig_para.text
+
+    for entry in raw_bib_entries:
+        cleaned_entry = _strip_placeholder_entry(entry)
+        converted_ref_outputs.append(
+            DocxConvertedReference(text=cleaned_entry.text, runs=cleaned_entry.runs)
+        )
+        references_converted += 1
+        orig_raw = raw_ref_by_id.get(cleaned_entry.source_id, "")
+        if len(preview_examples) < 3 and orig_raw and orig_raw != cleaned_entry.text:
+            preview_examples.append((orig_raw, cleaned_entry.text))
+
+        if cleaned_entry.source_id in elided_ref_ids and target_style_id == "harvard_ctr":
+            elided_msg = (
+                f"{cleaned_entry.source_id}: Source APA 7th reference elides middle authors "
+                "('...' / '. . .') which cannot be reconstructed offline for Harvard (Cite Them Right, UK)."
+            )
+            before_you_submit.append(elided_msg)
+            issues.append(
+                CheckIssue(
+                    code="elided-author-list",
+                    severity="warning",
+                    message=elided_msg,
+                    location=f"Reference {cleaned_entry.source_id}",
+                    source_id=cleaned_entry.source_id,
+                    suggestion="Verify whether all authors should be restored from the original publication or kept as 'et al.'.",
+                )
+            )
+
+        card = bib_plan.cards[cleaned_entry.source_id]
+        missing_fields, missing_notes = _missing_fields_for_style(
+            card,
+            style_id=target_style_id,
+            was_bare_offline=False,
+            ignore_explicit_no_date=True,
+        )
+        if missing_fields:
+            for note in missing_notes:
+                before_you_submit.append(note)
+                issues.append(
+                    CheckIssue(
+                        code="missing-target-field",
+                        severity="warning",
+                        message=note,
+                        location=f"Reference {cleaned_entry.source_id}",
+                        source_id=cleaned_entry.source_id,
+                        suggestion=f"Add the missing {', '.join(missing_fields)} detail(s) before submitting.",
+                    )
+                )
+
+    # Preserve unparsed reference lines verbatim and flag them
+    references_unchanged = 0
+    for idx, orig_para, _cand in unparsed_refs:
+        references_unchanged += 1
+        converted_ref_outputs.append(
+            DocxConvertedReference(text=orig_para.text, runs=orig_para.runs)
+        )
+        loc = f"References entry #{idx + 1}"
+        msg = (
+            f"Preserved {loc} verbatim because it could not be parsed cleanly as "
+            f"{source_meta.display_name}."
+        )
+        issues.append(
+            CheckIssue(
+                code="unparsed-reference",
+                severity="warning",
+                message=msg,
+                location=loc,
+                suggestion=f"Convert {loc} manually to {target_meta.display_name}.",
+            )
+        )
+        before_you_submit.append(f"{loc}: {msg}")
+
+    if snapshot is not None and snapshot.third_party_citation_fields and allow_flatten_fields:
+        managers = ", ".join(snapshot.third_party_citation_fields)
+        before_you_submit.append(
+            f"Citation fields from {managers} were flattened to plain text on this copy; "
+            "your original file remains untouched."
+        )
+
+    # 9. Build converted_text (for inline text) OR write surgical copy (for .docx)
+    prose_words_changed = 0
+    converted_text = ""
+    written_docx = ""
+
+    if isinstance(target, Path):
+        # Verify prose safety across every body/table paragraph with replacements
+        for p in body_paras:
+            reps = body_replacements.get(p.index)
+            if reps:
+                _new_txt, diff = _apply_text_replacements(p.text, reps)
+                prose_words_changed += diff
+        for p in table_paras:
+            reps = table_replacements.get(p.index)
+            if reps:
+                _new_txt, diff = _apply_text_replacements(p.text, reps)
+                prose_words_changed += diff
+
+        if out_path is not None:
+            docx_skipped_spans: list[tuple[str, DocxSpanReplacement]] = []
+            try:
+                saved = convert_docx_copy(
+                    target,
+                    out_path,
+                    body_replacements=body_replacements,
+                    table_replacements=table_replacements,
+                    converted_references=converted_ref_outputs,
+                    target_layout=target_meta.bibliography_layout,
+                    target_heading=ref_heading or target_meta.default_heading,
+                    flatten_fields=allow_flatten_fields,
+                    overwrite=overwrite,
+                    skipped_out=docx_skipped_spans,
+                )
+                written_docx = str(saved)
+            except DocxRefusalError as exc:
+                return _refuse_convert(
+                    source_style_id=source_style_id,
+                    target_style_id=target_style_id,
+                    code=exc.code,
+                    reason=exc.reason,
+                    next_step=exc.next_step,
+                    coverage=snapshot.coverage if snapshot is not None else None,
+                )
+            for loc_label, skipped_rep in docx_skipped_spans:
+                citations_converted = max(0, citations_converted - 1)
+                citations_unchanged += 1
+                skip_msg = (
+                    f"Left citation {skipped_rep.expected_text} untouched at {loc_label} "
+                    "because its Word run contains complex formatting or unsupported XML elements."
+                )
+                issues.append(
+                    CheckIssue(
+                        code="docx-span-skipped",
+                        severity="warning",
+                        message=skip_msg,
+                        location=loc_label,
+                        suggestion=f"Update {skipped_rep.expected_text} manually in Word to {target_meta.display_name}.",
+                    )
+                )
+                before_you_submit.append(f"{loc_label}: {skip_msg}")
+    else:
+        out_body_lines: list[str] = []
+        for p in body_paras:
+            reps = body_replacements.get(p.index)
+            if reps:
+                new_line, diff = _apply_text_replacements(p.text, reps)
+                prose_words_changed += diff
+                out_body_lines.append(new_line)
+            else:
+                out_body_lines.append(p.text)
+
+        parts_out: list[str] = []
+        if out_body_lines:
+            parts_out.append("\n\n".join(out_body_lines))
+        if converted_ref_outputs:
+            heading_label = ref_heading or target_meta.default_heading
+            refs_block = "\n".join(r.text for r in converted_ref_outputs)
+            parts_out.append(f"{heading_label}\n{refs_block}")
+        if post_ref_lines:
+            parts_out.append("\n".join(post_ref_lines))
+        converted_text = "\n\n".join(parts_out)
+
+    # 10. Honest 3-tier verdict & summary
+    coverage = CheckCoverage(
+        body_paragraphs_scanned=len(body_paras),
+        tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
+        references_scanned=len(ref_paras),
+        footnotes_scanned=0,
+        text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
+        citation_manager_fields_detected=(
+            snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
+        ),
+        pdf_page_checks_run=False,
+        notes=tuple(coverage_notes),
+    )
+
+    items_left_unchanged = citations_unchanged + references_unchanged
+    actionable = [i for i in issues if i.severity in {"error", "warning"}]
+    needs_review_count = max(len(before_you_submit), len(actionable), items_left_unchanged)
+
+    verdict: Verdict
+    if needs_review_count == 0:
+        verdict = "ready"
+        summary = (
+            f"Ready to submit: converted {citations_converted} citation(s) and "
+            f"{references_converted} reference(s) from {source_meta.display_name} to "
+            f"{target_meta.display_name} ({prose_words_changed} prose words changed)."
+        )
+    else:
+        verdict = "needs_input"
+        summary = (
+            f"Needs your input on {needs_review_count} item(s): converted {citations_converted} "
+            f"citation(s) and {references_converted} reference(s) from {source_meta.display_name} "
+            f"to {target_meta.display_name} ({items_left_unchanged} left unchanged for review; "
+            f"{prose_words_changed} prose words changed)."
+        )
+
+    return ConvertReport(
+        source_style_id=source_style_id,
+        target_style_id=target_style_id,
+        verdict=verdict,
+        prose_words_changed=prose_words_changed,
+        citations_converted=citations_converted,
+        citations_unchanged_for_review=citations_unchanged,
+        references_converted=references_converted,
+        references_unchanged_for_review=references_unchanged,
+        fields_enriched_online=fields_enriched_online,
+        citations_updated=citations_converted,
+        items_left_unchanged=items_left_unchanged,
+        issues=tuple(issues),
+        coverage=coverage,
+        before_you_submit=tuple(before_you_submit),
+        checklist=tuple(before_you_submit),
+        preview_examples=tuple(preview_examples),
+        converted_text=converted_text,
+        output_docx=written_docx,
+        output_path=written_docx,
+        used_online_lookup=used_online_lookup,
+        summary=summary,
+    )

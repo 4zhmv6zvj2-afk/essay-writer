@@ -1,4 +1,4 @@
-"""Comprehensive tests for vNext PR 4: 7-tool MCP surface, <6 KB instructions, and Part B fixes."""
+"""Comprehensive tests for the 8-tool MCP surface (7 writer + 1 reviewer) and <6 KB instructions."""
 
 from __future__ import annotations
 
@@ -231,13 +231,13 @@ def _sample_claim_nodes() -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 1. MCP Surface Contract: 6 Writer + 1 Reviewer, Schemas, <6 KB Instructions
+# 1. MCP Surface Contract: 7 Writer + 1 Reviewer, Schemas, <6 KB Instructions
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.contract
 def test_vnext_exact_tool_counts_isolation_and_valid_output_schemas() -> None:
-    assert len(WRITER_TOOL_SPECS) == 6
+    assert len(WRITER_TOOL_SPECS) == 7
     assert len(REVIEWER_TOOL_SPECS) == 1
 
     writer_names = [tool.name for tool in WRITER_TOOL_SPECS]
@@ -318,13 +318,11 @@ def test_vnext_instructions_under_6kb_and_zero_deprecated_mcp_primitives() -> No
 
 
 # ---------------------------------------------------------------------------
-# 2. Full End-to-End 5-Phase Flow via 6 Writer Tools + 1 Isolated Reviewer
+# 2. Full End-to-End 5-Phase Flow via 7 Writer Tools + 1 Isolated Reviewer
 # ---------------------------------------------------------------------------
 
 
-def test_end_to_end_vnext_7_tool_mcp_workflow(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _setup_workspace(tmp_path, monkeypatch)
 
     # Phase 0: Create project

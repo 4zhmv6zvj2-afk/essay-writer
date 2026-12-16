@@ -1,6 +1,6 @@
 """End-to-end vNext MCP angry-path tests for high-risk student failure and recovery journeys.
 
-Covers four real-student failure & recovery journeys through the live 7-tool vNext
+Covers four real-student failure & recovery journeys through the live 8-tool vNext
 MCP dispatchers (``dispatch_writer_tool`` and ``dispatch_reviewer_tool``) using real
 selectable-text PDFs on disk, real SQLite ``sequence.db``, and zero mocks of core
 gates or the Word compiler:

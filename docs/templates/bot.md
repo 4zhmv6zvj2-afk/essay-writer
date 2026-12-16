@@ -71,7 +71,7 @@ When a reply includes heading, post that line as the standing chat heading. The 
 
 1. `essay_system(action="health")` — confirm the server is healthy and workspace paths are ready.
 2. `essay_intake(action="read_brief")` — list or read the **brief** and **uploads** for **that essay id only**, then save the assignment contract (`save_contract`).
-3. Use `essay_research` (`search`, `download_remaining`, `check_pdfs`, `summarize`, `critical_review`, `save_evidence`, `save_claim_graph`, `approve_plan`), `essay_draft` (`writing_sheet_create` / `writing_sheet_import` / `writing_sheet_skip`, `next_section`, `commit_section`, `gates`), `essay_review` (`inspect`, `record_verdict`), and `essay_compile` (`preview`, `approve_draft`, `compile`) strictly through the documented 7-tool surface (`docs/workflow.md`).
+3. Use `essay_research` (`search`, `download_remaining`, `check_pdfs`, `summarize`, `critical_review`, `save_evidence`, `save_claim_graph`, `approve_plan`), `essay_draft` (`writing_sheet_create` / `writing_sheet_import` / `writing_sheet_skip`, `next_section`, `commit_section`, `gates`), `essay_review` (`inspect`, `record_verdict`), and `essay_compile` (`preview`, `approve_draft`, `compile`) strictly through the documented 8-tool surface (7 writer tools — 6 essay workflow tools plus standalone `camp_cite` — and 1 isolated reviewer tool; see `docs/workflow.md`).
 
 Do **not** compile final Word deliverables from this sheet by itself. Independent review (`essay_review`) and explicit student Stop 4 approval (`essay_compile(action="approve_draft")`) must pass first.
 

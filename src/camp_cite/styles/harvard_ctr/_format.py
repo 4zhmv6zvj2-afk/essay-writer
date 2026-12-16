@@ -16,6 +16,7 @@ from camp_cite.styles.harvard_ctr._authors import (
     format_harvard_author,
     format_natural_initials_list,
     is_anonymous_periodical,
+    standalone_editor_author_text,
     structured_author_text,
 )
 
@@ -377,6 +378,8 @@ def format_reference_styled(
                 raw_author,
                 organisation=source.get("organisation") is True,
             )
+    if not author:
+        author = standalone_editor_author_text(source, style)
     year = (
         year_override
         if year_override is not None

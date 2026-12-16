@@ -1,16 +1,17 @@
 ---
 name: verify-essay-writer
 description: >-
-  Drive Essay Writer the way a student does, through the shared 7-tool MCP
-  surface (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`,
-  `essay_compile`, `essay_system`, plus `essay_review` on `--reviewer`). Use
+  Drive Essay Writer the way a student does, through the shared 8-tool MCP
+  surface (7 writer tools: `essay_project`, `essay_intake`, `essay_research`,
+  `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`,
+  plus `essay_review` on `--reviewer`). Use
   when proving research gathering, drafting and independent review, or final
   Word compilation.
 ---
 
 # Verify Essay Writer
 
-Drive the student path on the writer tools. The Build shell mounts the 6 writer tools from `essay_writer.mcp.server_vnext` (`WRITER_TOOL_SPECS`). The command it runs is `essay-writer` with no arguments, from `placeholders/mcp.config.json`. This harness starts that same server with `python -m essay_writer`.
+Drive the student path on the writer tools. The Build shell mounts the 7 writer tools from `essay_writer.mcp.server_vnext` (`WRITER_TOOL_SPECS`). The command it runs is `essay-writer` with no arguments, from `placeholders/mcp.config.json`. This harness starts that same server with `python -m essay_writer`.
 
 Keep one run on its own student folder. Set `ESSAY_WRITER_ROOT` to that folder. It must sit outside this checkout. On a machine where `/workspace` is the checkout, omitting `app_path` and `kb1_path` would write into the checkout. Always name both paths, and keep them outside the checkout.
 

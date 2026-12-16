@@ -1,4 +1,4 @@
-"""Tests for sole 7-tool default launch and workflow safety hardening.
+"""Tests for sole 8-tool default launch (7 writer + 1 reviewer) and workflow safety hardening.
 
 Covers:
 1. Bare ``server.main([])`` launches ``run_vnext_writer_stdio``;
@@ -166,7 +166,7 @@ def _seed_contract_evidence_plan(
 
 
 # ---------------------------------------------------------------------------
-# 1. Sole 7-tool default launch + --vnext compatibility aliases
+# 1. Sole 8-tool default launch (7 writer + 1 reviewer) + --vnext compatibility aliases
 # ---------------------------------------------------------------------------
 
 

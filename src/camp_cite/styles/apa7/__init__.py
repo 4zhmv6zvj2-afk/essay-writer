@@ -11,6 +11,7 @@ from camp_cite.model import (
     CitationCluster,
     CitationItem,
     DocumentCitationPlan,
+    ParseCandidate,
     ReferenceEntry,
     RenderedCitation,
     SourceCard,
@@ -43,6 +44,12 @@ from camp_cite.styles.apa7._format import (
     merge_runs,
     normalize_source_type,
     title_sort_key,
+)
+from camp_cite.styles.apa7._parse import (
+    parse_citations as _parse_apa7_citations,
+)
+from camp_cite.styles.apa7._parse import (
+    parse_references as _parse_apa7_references,
 )
 from camp_cite.styles.apa7._style import load_style
 from camp_cite.styles.base import BaseStylePlugin
@@ -240,7 +247,7 @@ class Apa7Plugin(BaseStylePlugin):
                 space_after_pt=float(layout.get("space_after_pt", 0.0)),
             ),
             capabilities=StyleCapabilities(
-                supports_parse=False,
+                supports_parse=True,
                 supports_check=False,
                 supports_secondary_citations=True,
                 supports_disambiguation_letters=True,
@@ -481,7 +488,8 @@ class Apa7Plugin(BaseStylePlugin):
                 )
 
             if suffix:
-                out.append(TextRun(f" {suffix}"))
+                sep_s = "" if suffix[0] in ",;:" else ", "
+                out.append(TextRun(f"{sep_s}{suffix}"))
             return (out, collapse_key, date_str)
 
         # Single-item narrative citation (or same-author multi-item narrative)
@@ -515,6 +523,9 @@ class Apa7Plugin(BaseStylePlugin):
                     _append_item_core(
                         runs, sec_author_runs, sec_quoted, date_str, loc_str, suppress=False
                     )
+                    if suffix:
+                        sep_s = "" if suffix[0] in ",;:" else ", "
+                        runs.append(TextRun(f"{sep_s}{suffix}"))
                     runs.append(TextRun(")"))
                     return RenderedCitation(inline_runs=merge_runs(runs))
 
@@ -537,9 +548,10 @@ class Apa7Plugin(BaseStylePlugin):
                 date_piece = f"{narr_paren_prefix}{date_str}" if narr_paren_prefix else date_str
                 if loc_str:
                     date_piece = f"{date_piece}, {loc_str}"
-                inner_parts.append(date_piece)
                 if suffix:
-                    inner_parts.append(suffix)
+                    sep_s = "" if suffix[0] in ",;:" else ", "
+                    date_piece = f"{date_piece}{sep_s}{suffix}"
+                inner_parts.append(date_piece)
                 runs.append(TextRun(f" ({' '.join(inner_parts)})"))
                 return RenderedCitation(inline_runs=merge_runs(runs))
 
@@ -631,6 +643,12 @@ class Apa7Plugin(BaseStylePlugin):
                 )
             )
         return tuple(entries)
+
+    def parse_citations(self, text: str) -> tuple[ParseCandidate, ...]:
+        return _parse_apa7_citations(text)
+
+    def parse_references(self, text: str | Sequence[str]) -> tuple[ParseCandidate, ...]:
+        return _parse_apa7_references(text)
 
 
 def _append_item_core(

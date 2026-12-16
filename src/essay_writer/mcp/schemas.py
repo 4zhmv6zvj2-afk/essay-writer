@@ -16,6 +16,7 @@ WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
     "essay_draft",
     "essay_compile",
     "essay_system",
+    "camp_cite",
 )
 
 REVIEWER_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_review",)
@@ -56,7 +57,7 @@ def vnext_reviewer_instructions() -> str:
 
 
 def base_output_schema(extra_properties: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Build the shared JSON Schema output contract advertised by all 7 MCP tools."""
+    """Build the shared JSON Schema output contract advertised by all 8 MCP tools."""
     properties: dict[str, Any] = {
         "ok": {"type": "boolean"},
         "tool": {"type": "string"},
@@ -475,6 +476,108 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "consensus_api_key": {"type": "string"},
                 "unpaywall_email": {"type": "string"},
                 "openalex_api_key": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": True,
+        },
+        output_schema=base_output_schema(),
+    ),
+    types.Tool(
+        name="camp_cite",
+        title="Camp Cite",
+        description=(
+            "Standalone referencing tool (no essay project required): list supported styles "
+            "(Harvard (Cite Them Right, UK) and APA 7th Edition), generate formatted in-text "
+            "citations and References lists (offline by default, optional .docx export), check "
+            "a Word (.docx) document or text draft for citation and reference accuracy, or "
+            "convert citations and references between Harvard (Cite Them Right, UK) and APA 7th Edition."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["styles", "generate", "check", "convert"],
+                },
+                "style_id": {
+                    "type": "string",
+                    "description": (
+                        "Referencing style id or alias: 'harvard_ctr' (Harvard (Cite Them Right, UK)) "
+                        "or 'apa7' (APA 7th Edition)."
+                    ),
+                },
+                "style": {
+                    "type": "string",
+                    "description": "Alias for style_id.",
+                },
+                "target_style": {
+                    "type": "string",
+                    "description": (
+                        "Target referencing style id or alias for convert: 'harvard_ctr' "
+                        "(Harvard (Cite Them Right, UK)) or 'apa7' (APA 7th Edition)."
+                    ),
+                },
+                "source_style": {
+                    "type": "string",
+                    "description": (
+                        "Optional source referencing style id/alias for convert, or 'auto' "
+                        "(defaults to 'auto')."
+                    ),
+                },
+                "sources": {
+                    "type": "array",
+                    "description": (
+                        "List of structured source objects or DOI/URL/title strings for generate "
+                        "(or optional source metadata for check)."
+                    ),
+                    "items": {
+                        "type": ["string", "object"],
+                        "additionalProperties": True,
+                    },
+                },
+                "allow_online_lookup": {
+                    "type": "boolean",
+                    "description": (
+                        "Optional opt-in for generate or convert to resolve missing bibliographic "
+                        "metadata (DOI/title/author only, never prose) via public registries. "
+                        "Defaults to false (offline)."
+                    ),
+                },
+                "allow_flatten_fields": {
+                    "type": "boolean",
+                    "description": (
+                        "Optional opt-in for convert to flatten third-party citation-manager "
+                        "fields (Zotero/EndNote/Mendeley/RefWorks) on the converted copy only. "
+                        "Defaults to false."
+                    ),
+                },
+                "output_docx": {
+                    "type": "string",
+                    "description": (
+                        "Optional .docx output path inside the workspace camp-cite/ folder for "
+                        "generate or convert."
+                    ),
+                },
+                "overwrite": {
+                    "type": "boolean",
+                    "description": "Allow replacing an existing output_docx file (defaults to false).",
+                },
+                "file_path": {
+                    "type": "string",
+                    "description": "Path to a Word (.docx) file to check or convert.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Plain-text draft containing body and References to check or convert.",
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Plain-text body prose to check or convert alongside references.",
+                },
+                "references": {
+                    "type": "string",
+                    "description": "Plain-text References section to check or convert alongside body.",
+                },
             },
             "required": ["action"],
             "additionalProperties": True,
