@@ -59,6 +59,7 @@ from essay_writer.mcp.common import summarize_manuscript_visuals
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
+from essay_writer.workspace.voice_profile import save_voice_profile
 
 
 def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -668,3 +669,251 @@ def test_verify_ready_for_compile_all_refusal_and_success_paths(
         with pytest.raises(CompileError) as exc_unrev:
             verify_ready_for_compile(store2, require_student_approval=require_approval)
         assert exc_unrev.value.code == "unreviewed-manuscript"
+
+
+# ---------------------------------------------------------------------------
+# 6. compute_phase staleness guards & evaluate_sequence profile fallback parity
+# ---------------------------------------------------------------------------
+
+
+def test_compute_phase_rejects_mismatched_wc_ack_when_called_with_default_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    seq_id = "WAV1030-1"
+    folder = sequence_dir("WAV1030", 1)
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "smith-2023.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "14",
+                    "Urban Congestion Pricing Evidence",
+                    "Peak cordon tolls improved central bus speeds by 14 percent across London corridors.",
+                ]
+            ]
+        )
+    )
+    store = SequenceStore(seq_id)
+    # Require >= 200 words so a short draft only passes when word_count_acknowledged=True.
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256="b" * 64,
+        genre="essay",
+        question="Does urban congestion pricing improve bus speeds?",
+        word_band=WordBand(min_words=200, max_words=2000, target_words=500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Transport Evidence",),
+        rubric_criteria=(RubricRow("Evidence", 100.0, "Uses verified opened sources."),),
+        gather_floor=1,
+    )
+    store.save_contract(contract, actor="student")
+    verified = verify_and_open_evidence(
+        seq_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Congestion Pricing Evidence",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    locator="sources/smith-2023.pdf",
+                    key_findings=("Peak cordon tolls improved central bus speeds by 14 percent.",),
+                ),
+            )
+        ),
+        base_dir=folder,
+    )
+    store.save_evidence(verified.catalog, actor="assistant")
+    graph = ClaimGraph(
+        thesis_or_purpose="Cordon pricing improves central bus speeds.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Peak cordon tolls improved central bus speeds by 14 percent.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="14"),),
+            ),
+        ),
+    )
+    store.save_claim_graph(graph, actor="assistant")
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
+    commit_res = commit_section(
+        store,
+        "sec-1",
+        "Transport Evidence",
+        (
+            "Peak cordon tolls improved central bus speeds by 14 percent across London corridors "
+            "[@S1, p. 14]. Reliable bus operations support sustained commuter mode shift."
+        ),
+        title="Urban Congestion Pricing",
+        word_count_acknowledged=True,
+    )
+    assert commit_res.gate_report.passed is True
+    # Record passing verdict and student approval, while live DB word_count_acknowledged remains False.
+    review_ctx = inspect_for_review(seq_id, word_count_acknowledged=True)
+    verdict = build_review_verdict(
+        review_ctx,
+        passed=True,
+        rubric_rows=(RubricRow("Evidence", 100.0, "Grounded in Smith (2023)."),),
+        examiner_summary="Your Evidence (100%) is grounded in Smith (2023) without mismatches.",
+    )
+    record_review_verdict(seq_id, verdict)
+    store.approve_draft_for_compile(commit_res.manuscript.ir_sha256, actor="student")
+    assert store.is_word_count_acknowledged(commit_res.manuscript.ir_sha256) is False
+
+    eval_wc_true = evaluate_sequence(
+        store, word_count_acknowledged=True, fallback_to_saved_profile=True
+    )
+    assert eval_wc_true.gate_report is not None and eval_wc_true.gate_report.passed is True
+    # Default word_count_acknowledged=None must compare against live store (False) -> VERIFY_AND_REVISE!
+    assert compute_phase(store, evaluation=eval_wc_true) is Phase.VERIFY_AND_REVISE
+    # Explicit word_count_acknowledged=True matches eval_wc_true -> COMPILE.
+    assert (
+        compute_phase(store, word_count_acknowledged=True, evaluation=eval_wc_true) is Phase.COMPILE
+    )
+
+
+def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seq_id, folder, store = _seed_sequence(
+        tmp_path, monkeypatch, module="WAV1031", review_pass=True, approve_draft=True
+    )
+    assert compute_phase(store) is Phase.COMPILE
+
+    stale_eval = evaluate_sequence(store, fallback_to_saved_profile=True)
+    assert stale_eval.gate_report is not None and stale_eval.gate_report.passed is True
+
+    counts = {"load": 0, "gates": 0}
+    orig_load = eval_mod.load_verified_source_texts
+    orig_gates = eval_mod.run_unified_gates
+
+    def _counting_load(*args: Any, **kwargs: Any) -> Any:
+        counts["load"] += 1
+        return orig_load(*args, **kwargs)
+
+    def _counting_gates(*args: Any, **kwargs: Any) -> Any:
+        counts["gates"] += 1
+        return orig_gates(*args, **kwargs)
+
+    monkeypatch.setattr(eval_mod, "load_verified_source_texts", _counting_load)
+    monkeypatch.setattr(eval_mod, "run_unified_gates", _counting_gates)
+
+    # Fresh matching evaluation reuses in 0 extra loads/gates.
+    assert compute_phase(store, evaluation=stale_eval) is Phase.COMPILE
+    assert counts == {"load": 0, "gates": 0}
+
+    # Case 1: Modified verified PDF on disk invalidates stale_eval via stat fingerprint.
+    pdf_path = folder / "sources" / "smith-2023.pdf"
+    orig_pdf_bytes = pdf_path.read_bytes()
+    pdf_path.write_bytes(orig_pdf_bytes + b"\n% tampered\n")
+    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 1, "gates": 1}
+
+    # Case 2: Deleted verified PDF on disk invalidates stale_eval via stat fingerprint.
+    pdf_path.unlink()
+    counts["load"] = 0
+    counts["gates"] = 0
+    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 1, "gates": 1}
+
+    # Case 2b: Replacing verified PDF with a symlink to identical bytes invalidates stale_eval.
+    external_pdf = tmp_path / "external-smith.pdf"
+    external_pdf.write_bytes(orig_pdf_bytes)
+    pdf_path.symlink_to(external_pdf)
+    counts["load"] = 0
+    counts["gates"] = 0
+    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 1, "gates": 1}
+    pdf_path.unlink()
+
+    # Restore PDF and capture a fresh evaluation before mutating the manuscript in sequence.db.
+    pdf_path.write_bytes(orig_pdf_bytes)
+    fresh_eval = evaluate_sequence(store, fallback_to_saved_profile=True)
+    assert compute_phase(store, evaluation=fresh_eval) is Phase.COMPILE
+
+    # Case 3: Live manuscript mutation in store (e.g. direct DB revision with a broken citation)
+    # must NOT be masked by passing the pre-mutation evaluation.
+    commit_section(
+        store,
+        "sec-1",
+        "Transport Evidence",
+        (
+            "Peak cordon tolls improved central bus speeds by 14 percent across London corridors "
+            "[@S99, p. 14]. Reliable bus operations support sustained commuter mode shift."
+        ),
+        title="Urban Congestion Pricing",
+    )
+    counts["load"] = 0
+    counts["gates"] = 0
+    assert compute_phase(store, evaluation=fresh_eval) is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 1, "gates": 1}
+
+
+def test_evaluate_sequence_profile_fallback_parity_with_global_voice_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_workspace(tmp_path, monkeypatch)
+    save_voice_profile(mode="preset", preset="esl_plain")
+
+    seq_id = "WAV1032-1"
+    folder = sequence_dir("WAV1032", 1)
+    sources_dir = folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    (sources_dir / "smith-2023.pdf").write_bytes(
+        make_standard_pdf(
+            [
+                [
+                    "14",
+                    "Urban Congestion Pricing Evidence",
+                    "Peak cordon tolls improved central bus speeds by 14 percent across London corridors.",
+                ]
+            ]
+        )
+    )
+    store = SequenceStore(seq_id)
+    store.initialize()
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Does urban congestion pricing improve bus speeds?",
+        word_band=WordBand(min_words=10, max_words=2000, target_words=500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Transport Evidence",),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    store.save_contract(contract, actor="student")
+    verified = verify_and_open_evidence(
+        seq_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Congestion Pricing Evidence",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    locator="sources/smith-2023.pdf",
+                    key_findings=("Peak cordon tolls improved central bus speeds by 14 percent.",),
+                ),
+            )
+        ),
+        base_dir=folder,
+    )
+    store.save_evidence(verified.catalog, actor="assistant")
+    # Sequence has no saved profile in sequence.db (student did not save or skip writing sheet yet).
+    assert store.load_profile() is None
+
+    # Default evaluate_sequence does NOT pull global voice-profile.json (matches compiler/reviewer/mcp).
+    eval_no_fallback = evaluate_sequence(store)
+    assert eval_no_fallback.profile is None
+
+    # Explicit fallback_to_saved_profile=True pulls global voice-profile.json (matches fsm._resolve_profile).
+    eval_with_fallback = evaluate_sequence(store, fallback_to_saved_profile=True)
+    assert eval_with_fallback.profile is not None
+    assert eval_with_fallback.profile.mode == "esl_plain"

@@ -7,6 +7,7 @@ source PDFs are always observed immediately. Zero MCP transport or server import
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -17,6 +18,7 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.engine.evidence_verify import (
     LoadedEvidenceTexts,
+    evidence_files_fingerprint,
     load_verified_source_texts,
 )
 from essay_writer.engine.gates import GateReport, run_unified_gates
@@ -29,6 +31,7 @@ class SequenceEvaluation:
     """Immutable per-call snapshot of a sequence's persisted inputs and live gate report."""
 
     essay_id: str
+    db_path: Path
     contract: AssignmentContract | None
     evidence: EvidenceCatalog | None
     claim_graph: ClaimGraph | None
@@ -37,6 +40,8 @@ class SequenceEvaluation:
     loaded_evidence: LoadedEvidenceTexts | None
     gate_report: GateReport | None
     word_count_acknowledged: bool
+    use_default_stylometry_profile: bool = True
+    evidence_files_fingerprint: tuple[tuple[str, str, int, int], ...] = ()
 
 
 def evaluate_sequence(
@@ -44,6 +49,7 @@ def evaluate_sequence(
     *,
     word_count_acknowledged: bool | None = None,
     use_default_stylometry_profile: bool = True,
+    fallback_to_saved_profile: bool = False,
 ) -> SequenceEvaluation:
     """Load persisted sequence state, open verified source texts, and run unified gates once.
 
@@ -55,12 +61,13 @@ def evaluate_sequence(
     evidence = store.load_evidence()
     claim_graph = store.load_claim_graph()
     profile = store.load_profile()
-    if profile is None:
+    if profile is None and fallback_to_saved_profile:
         profile = load_saved_stylometric_profile()
     manuscript = store.load_latest_manuscript()
     if manuscript is None:
         return SequenceEvaluation(
             essay_id=store.essay_id,
+            db_path=store.db_path,
             contract=contract,
             evidence=evidence,
             claim_graph=claim_graph,
@@ -71,12 +78,19 @@ def evaluate_sequence(
             word_count_acknowledged=(
                 word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
             ),
+            use_default_stylometry_profile=use_default_stylometry_profile,
+            evidence_files_fingerprint=(),
         )
 
     effective_wc_ack = (
         word_count_acknowledged
         if isinstance(word_count_acknowledged, bool)
         else store.is_word_count_acknowledged(manuscript.ir_sha256)
+    )
+    files_fp = evidence_files_fingerprint(
+        store.essay_id,
+        evidence,
+        base_dir=store.db_path.parent,
     )
     loaded_evidence = load_verified_source_texts(
         store.essay_id,
@@ -98,6 +112,7 @@ def evaluate_sequence(
     )
     return SequenceEvaluation(
         essay_id=store.essay_id,
+        db_path=store.db_path,
         contract=contract,
         evidence=evidence,
         claim_graph=claim_graph,
@@ -106,4 +121,6 @@ def evaluate_sequence(
         loaded_evidence=loaded_evidence,
         gate_report=gate_report,
         word_count_acknowledged=effective_wc_ack,
+        use_default_stylometry_profile=use_default_stylometry_profile,
+        evidence_files_fingerprint=files_fp,
     )

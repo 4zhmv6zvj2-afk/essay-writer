@@ -8,7 +8,9 @@ compiled essay. Reuses ``citations/cite_open.py`` for all PDF/text extraction
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -383,6 +385,39 @@ def verify_and_open_evidence(
         gathered_texts=tuple(gathered_list),
         edge_stripped_texts_by_source_id=MappingProxyType(edge_stripped_map),
     )
+
+
+def evidence_files_fingerprint(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+) -> tuple[tuple[str, str, int, int], ...]:
+    """Capture lightweight ``os.stat`` metadata for each evidence file without opening PDFs."""
+    if evidence is None or not evidence.records:
+        return ()
+    entries: list[tuple[str, str, int, int]] = []
+    for rec in evidence.records:
+        locator = rec.locator.strip()
+        if not locator:
+            entries.append((rec.source_id, "", -1, -1))
+            continue
+        try:
+            target = _resolve_evidence_path(
+                essay_id,
+                locator,
+                source_id=rec.source_id,
+                base_dir=base_dir,
+            )
+            st = os.stat(target)
+        except (ValueError, OSError):
+            entries.append((rec.source_id, locator, -1, -1))
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            entries.append((rec.source_id, locator, -1, -1))
+            continue
+        entries.append((rec.source_id, str(target), st.st_mtime_ns, st.st_size))
+    return tuple(entries)
 
 
 def load_verified_source_texts(

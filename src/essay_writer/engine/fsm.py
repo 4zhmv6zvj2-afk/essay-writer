@@ -45,7 +45,10 @@ from essay_writer.domain.stylometry import (
     recommended_writing_sheet_points,
     standard_profile,
 )
-from essay_writer.engine.evidence_verify import load_verified_source_texts
+from essay_writer.engine.evidence_verify import (
+    evidence_files_fingerprint,
+    load_verified_source_texts,
+)
 from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import SequenceEvaluation, evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -626,15 +629,12 @@ def compute_phase(
     if store.is_version_archived():
         return Phase.COMPLETE
 
-    usable_eval = (
-        evaluation if evaluation is not None and evaluation.essay_id == store.essay_id else None
-    )
-    contract = usable_eval.contract if usable_eval is not None else store.load_contract()
+    contract = store.load_contract()
     if contract is None or store.is_contract_reopen_required():
         return Phase.INGEST_CONTRACT
 
-    evidence = usable_eval.evidence if usable_eval is not None else store.load_evidence()
-    claim_graph = usable_eval.claim_graph if usable_eval is not None else store.load_claim_graph()
+    evidence = store.load_evidence()
+    claim_graph = store.load_claim_graph()
     if evidence is None or claim_graph is None:
         return Phase.EVIDENCE_GRAPH
     if not store.is_plan_approved():
@@ -643,9 +643,7 @@ def compute_phase(
     if store.is_drafting_reopen_required():
         return Phase.MICRO_SHEET_AND_DRAFTING
 
-    manuscript = (
-        usable_eval.manuscript if usable_eval is not None else store.load_latest_manuscript()
-    )
+    manuscript = store.load_latest_manuscript()
     if manuscript is None:
         return Phase.MICRO_SHEET_AND_DRAFTING
 
@@ -657,20 +655,38 @@ def compute_phase(
     elif not drafted_set:
         return Phase.MICRO_SHEET_AND_DRAFTING
 
+    expected_wc_ack = (
+        store.is_word_count_acknowledged(manuscript.ir_sha256)
+        if word_count_acknowledged is None
+        else word_count_acknowledged
+    )
+    live_profile = _resolve_profile(store)
     gate_report: GateReport | None = None
     if (
-        usable_eval is not None
-        and usable_eval.gate_report is not None
-        and usable_eval.manuscript is not None
-        and usable_eval.manuscript.ir_sha256 == manuscript.ir_sha256
-        and (
-            word_count_acknowledged is None
-            or usable_eval.word_count_acknowledged == word_count_acknowledged
-        )
+        evaluation is not None
+        and evaluation.essay_id == store.essay_id
+        and evaluation.db_path == store.db_path
+        and evaluation.gate_report is not None
+        and evaluation.use_default_stylometry_profile is True
+        and evaluation.word_count_acknowledged == expected_wc_ack
+        and evaluation.manuscript is not None
+        and evaluation.manuscript.ir_sha256 == manuscript.ir_sha256
+        and evaluation.contract is not None
+        and evaluation.contract.content_sha256() == contract.content_sha256()
+        and evaluation.evidence is not None
+        and evaluation.evidence.catalog_sha256 == evidence.catalog_sha256
+        and evaluation.claim_graph == claim_graph
+        and evaluation.profile == live_profile
+        and evaluation.evidence_files_fingerprint
+        == evidence_files_fingerprint(store.essay_id, evidence, base_dir=store.db_path.parent)
     ):
-        gate_report = usable_eval.gate_report
+        gate_report = evaluation.gate_report
     else:
-        fresh_eval = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
+        fresh_eval = evaluate_sequence(
+            store,
+            word_count_acknowledged=expected_wc_ack,
+            fallback_to_saved_profile=True,
+        )
         gate_report = fresh_eval.gate_report
     if gate_report is None or not gate_report.passed:
         return Phase.VERIFY_AND_REVISE
@@ -855,6 +871,7 @@ def resume_status(
         evaluation = evaluate_sequence(
             store,
             word_count_acknowledged=word_count_acknowledged,
+            fallback_to_saved_profile=True,
         )
         if evaluation.gate_report is not None:
             gate_blockers_count = len(evaluation.gate_report.blockers)
@@ -1482,6 +1499,7 @@ def commit_section(
     evaluation = evaluate_sequence(
         store,
         word_count_acknowledged=word_count_acknowledged,
+        fallback_to_saved_profile=True,
     )
     if evaluation.gate_report is None:
         raise RuntimeError(f"Failed to evaluate newly saved manuscript for {store.essay_id!r}.")
