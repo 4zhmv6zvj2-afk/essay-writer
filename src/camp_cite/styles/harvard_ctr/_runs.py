@@ -78,6 +78,7 @@ _SAVED_CASE_LEGAL_MARKER = re.compile(
     r"|\b(?:UKSC|UKHL|EWCA|EWHC|UKUT|UKPC|HKCFA|HKCFAR|HKCA|HKCFI|HCA|FCA|ECLI:EU:)\b"
     r"|\bCase\s++[CT]-\d{1,5}/\d{2,4}\b)"
 )
+_CASE_ABBREV_BEFORE_DOT = re.compile(r"(?:\bU\.S|\bS|\bCt|\bNo|\bv|\bSt)$")
 _SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
     r"(?:\([^)]{1,40}\)\s++(?=\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])"
     r"|\(Version\s++[^)]{1,40}\)"
@@ -126,11 +127,11 @@ def _title_break_end(rest: str) -> int:
         mark = match.group(0)
         if mark in "!?":
             return index + 1
-        before = rest[:index]
-        after = rest[index + 1 :]
+        before = rest[max(0, index - 8) : index]
+        after_ch = rest[index + 1 : index + 2]
         if _ABBREVIATION_BEFORE.search(before):
             continue
-        if before.endswith(tuple("0123456789")) and after[:1].isdigit():
+        if before and before[-1].isdigit() and after_ch.isdigit():
             continue
         return index
     if earliest_tag > 0:
@@ -316,12 +317,12 @@ def _try_style_saved_ctr_case(text: str) -> StyledLine | None:
         return None
     # Locate the sentence period ending the legal citation (ignoring abbreviations like U.S. / F.3d)
     cit_end = -1
+    tail_len = len(tail)
     for dot_m in re.finditer(r"\.", tail):
         pos = dot_m.start()
-        nxt = tail[pos + 1 :]
-        if not nxt or nxt.startswith(" "):
-            before_dot = tail[:pos]
-            if re.search(r"(?:\bU\.S|\bS|\bCt|\bNo|\bv|\bSt)$", before_dot):
+        if pos + 1 == tail_len or tail[pos + 1] == " ":
+            before_dot = tail[max(0, pos - 6) : pos]
+            if _CASE_ABBREV_BEFORE_DOT.search(before_dot):
                 continue
             cit_end = pos
             break

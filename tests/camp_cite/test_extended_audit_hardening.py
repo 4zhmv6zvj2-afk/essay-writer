@@ -1209,3 +1209,61 @@ def test_engine_hygiene_ctr_legal_accessed_conf_year_ephemeral_neutral_and_prove
     eph_issues = [i for i in rep_ctr.issues if i.code == "social-media-ephemeral-no-url"]
     assert len(eph_issues) == 1
     assert "in APA" not in eph_issues[0].message
+
+
+def test_review_hardening_linear_time_and_ctr_empty_law_and_dirty_preprint() -> None:
+    import time
+
+    from camp_cite.styles.harvard_ctr import style_reference_line
+
+    # 1. O(N) linear-time scaling in _runs.py (_try_style_saved_ctr_case & _title_break_end)
+    t0 = time.perf_counter()
+    _ = style_reference_line("'A' [2020] " + "." * 30_000)
+    elapsed_dots = time.perf_counter() - t0
+    assert elapsed_dots < 0.1, f"Dots case took {elapsed_dots:.4f}s"
+
+    t1 = time.perf_counter()
+    _ = style_reference_line("'A' (1954) " + "347 U.S. 483; " * 2_000)
+    elapsed_us = time.perf_counter() - t1
+    assert elapsed_us < 0.1, f"Repeated U.S. case took {elapsed_us:.4f}s"
+
+    t2 = time.perf_counter()
+    _ = style_reference_line("Smith, J. (2020) " + "A. " * 5_000)
+    elapsed_initials = time.perf_counter() - t2
+    assert elapsed_initials < 0.1, f"Repeated A. title took {elapsed_initials:.4f}s"
+
+    # 2. O(N) linear-time scaling in pages.py (bounded §{1,2})
+    evil_sec = "§" * 20_000 + "a\nb"
+    t3 = time.perf_counter()
+    _ = parse_locator(evil_sec)
+    _ = format_locator(Locator("statute_section", evil_sec))
+    elapsed_sec = time.perf_counter() - t3
+    assert elapsed_sec < 0.1, f"Repeated § locator took {elapsed_sec:.4f}s"
+
+    # 3. Empty-title CTR legislation has no leading space in runs[0].text
+    empty_title_law = SourceCard(
+        source_id="L_empty",
+        source_type=SourceType.LEGISLATION,
+        title="",
+        legal_citation="c. 15",
+        published_date=PartialDate(year=2010),
+    )
+    res_law = generate((empty_title_law,), style_id="harvard_ctr")
+    entry_law = res_law.entries[0]
+    assert not entry_law.runs[0].text.startswith(" ")
+    assert "".join(r.text for r in entry_law.runs) == entry_law.text
+
+    # 4. Dirty genre="  [Preprint]\u202e " on core work normalizes cleanly in CTR
+    dirty_preprint = SourceCard(
+        source_id="P_dirty",
+        source_type=SourceType.BOOK,
+        authors=(Contributor(family="Smith", given="Jane"),),
+        published_date=PartialDate(year=2024),
+        title="Working paper draft",
+        genre="  [Preprint]\u202e ",
+    )
+    res_pre = generate((dirty_preprint,), style_id="harvard_ctr")
+    pre_text = res_pre.entries[0].text
+    assert "[Preprint]" in pre_text
+    assert "\u202e" not in pre_text
+    assert pre_text.count("Preprint") == 1

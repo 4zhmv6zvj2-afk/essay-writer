@@ -560,9 +560,9 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
         if title:
             parts.append((title, True))
         if translated:
-            parts.append((f" [{translated}]", False))
+            parts.append((f"{' ' if parts else ''}[{translated}]", False))
         if eff_year:
-            parts.append((f" ({eff_year})", False))
+            parts.append((f"{' ' if parts else ''}({eff_year})", False))
         if legal_cit:
             if parts:
                 if legal_cit[0] in "([（":
@@ -573,7 +573,7 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
                 parts.append((legal_cit, False))
 
     if show_juris:
-        parts.append((f" ({jurisdiction})", False))
+        parts.append((f"{' ' if parts else ''}({jurisdiction})", False))
 
     web = not bool(doi) and bool(url)
     _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)

@@ -25,7 +25,7 @@ _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _RANGE_SEP = re.compile(r"\s*+[-–—]\s*+")
 _TIMESTAMP = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?))?$")
 _NON_PAGE_LOCATOR = re.compile(
-    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶+|figs?\.|figures?|secs?\.|sections?|§+|"
+    r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶{1,2}|figs?\.|figures?|secs?\.|sections?|§{1,2}|"
     r"tabs?\.|tables?|ss?\.|ll?\.|lines?|pts?\.|parts?|slides?|vols?\.|volumes?|"
     r"nos?\.|arts?\.|articles?|cls?\.|clauses?|schs?\.|schedules?|apps?\.|appendices?|"
     r"fns?\.|n\.)\s+\S",
@@ -33,7 +33,7 @@ _NON_PAGE_LOCATOR = re.compile(
 )
 
 _LABELED_PREFIXES: tuple[tuple[re.Pattern[str], LocatorKind], ...] = (
-    (re.compile(r"^(?:paras?\.|paragraphs?|¶+)\s+(.+)$", re.IGNORECASE), "paragraph"),
+    (re.compile(r"^(?:paras?\.|paragraphs?|¶{1,2})\s+(.+)$", re.IGNORECASE), "paragraph"),
     (re.compile(r"^(?:chs?\.|chapters?)\s+(.+)$", re.IGNORECASE), "chapter"),
     (re.compile(r"^(?:secs?\.|sections?)\s+(.+)$", re.IGNORECASE), "section"),
     (re.compile(r"^(?:figs?\.|figures?)\s+(.+)$", re.IGNORECASE), "figure"),
@@ -41,7 +41,7 @@ _LABELED_PREFIXES: tuple[tuple[re.Pattern[str], LocatorKind], ...] = (
     (re.compile(r"^(?:ll?\.|lines?)\s+(.+)$", re.IGNORECASE), "line"),
     (
         re.compile(
-            r"^(?:(?:§+|ss?\.|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)(.+)$",
+            r"^(?:(?:§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)(.+)$",
             re.IGNORECASE,
         ),
         "statute_section",
@@ -60,11 +60,11 @@ _DEFAULT_LABELS: dict[LocatorKind, tuple[str, str]] = {
     "statute_section": ("s.", "ss."),
 }
 _STATUTE_ALT_PREFIX = re.compile(
-    r"^(?:(?:§+|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)\S",
+    r"^(?:(?:§{1,2}|arts?\.|cls?\.|schs?\.)\s*+|(?:articles?|clauses?|schedules?)\s++)\S",
     re.IGNORECASE,
 )
 _STATUTE_VALUE_PREFIX = re.compile(
-    r"^(§+|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
+    r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
     re.IGNORECASE,
 )
 

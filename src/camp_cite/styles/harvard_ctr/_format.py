@@ -8,6 +8,7 @@ from typing import Any
 
 from camp_cite.pages import page_label, page_prefix, page_value_kind
 from camp_cite.styles.harvard_ctr._authors import (
+    clean_genre_key,
     clean_str,
     clean_text,
     is_anonymous_periodical,
@@ -113,11 +114,10 @@ def format_reference_styled(
     accessed = clean_text(source.get("accessed"))
     src_type = clean_str(source.get("type")).casefold()
     genre = clean_text(source.get("genre"))
+    genre_key = clean_genre_key(source.get("genre"))
     number = clean_text(source.get("number"))
     translator = _translator_note(source, style)
-    is_preprint = src_type in _PREPRINT_TYPES or (
-        genre is not None and genre.casefold() == "preprint"
-    )
+    is_preprint = src_type in _PREPRINT_TYPES or genre_key == "preprint"
     pub_date = _published_day_month(source, year)
 
     parts: list[tuple[str, bool]] = []
@@ -264,7 +264,7 @@ def format_reference_styled(
         extras.append(edition)
     if translator:
         extras.append(translator)
-    if genre and genre.casefold() != "preprint":
+    if genre and genre_key != "preprint":
         extras.append(f"{genre} {number}" if number else genre)
     elif number:
         extras.append(number)
