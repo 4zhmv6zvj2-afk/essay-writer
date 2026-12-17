@@ -67,8 +67,10 @@ MAX_OPENROUTER_BATCH_PAPERS: Final[int] = 20
 MAX_PAPER_ABSTRACT_CHARS: Final[int] = 1200
 MAX_SUB_QUESTIONS: Final[int] = 5
 MAX_MULTIMODAL_RAW_BYTES: Final[int] = 4 * 1024 * 1024
+MAX_MULTIMODAL_PART_BYTES: Final[int] = (12 * 1024 * 1024) // 10
 MAX_MULTIMODAL_PAGES: Final[int] = 3
 _PNG_MAGIC: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+_PDF_MAGIC: Final[bytes] = b"%PDF-"
 _GEMINI_PROVIDERS: Final[frozenset[str]] = frozenset({"google_cloud", "google_ai_studio"})
 
 _ON: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
@@ -630,9 +632,15 @@ def _validate_multimodal_image_parts(
         if not isinstance(item, tuple) or len(item) != 2:
             return None
         mime_type, raw_bytes = item
-        if mime_type != "image/png" or not isinstance(raw_bytes, bytes):
+        if not isinstance(raw_bytes, bytes) or len(raw_bytes) > MAX_MULTIMODAL_PART_BYTES:
             return None
-        if len(raw_bytes) <= len(_PNG_MAGIC) or not raw_bytes.startswith(_PNG_MAGIC):
+        if mime_type == "image/png":
+            if len(raw_bytes) <= len(_PNG_MAGIC) or not raw_bytes.startswith(_PNG_MAGIC):
+                return None
+        elif mime_type == "application/pdf":
+            if len(raw_bytes) <= len(_PDF_MAGIC) or not raw_bytes.startswith(_PDF_MAGIC):
+                return None
+        else:
             return None
         total_raw += len(raw_bytes)
         if total_raw > MAX_MULTIMODAL_RAW_BYTES:
@@ -690,13 +698,24 @@ def build_multimodal_decision_request_body(
         return None
     input_items: list[dict[str, str]] = [{"type": "text", "text": input_text}]
     for mime_type, raw_bytes in validated_images:
-        input_items.append(
-            {
-                "type": "image",
-                "mime_type": mime_type,
-                "data": base64.b64encode(raw_bytes).decode("ascii"),
-            }
-        )
+        b64_data = base64.b64encode(raw_bytes).decode("ascii")
+        if mime_type == "application/pdf":
+            input_items.append(
+                {
+                    "type": "document",
+                    "mime_type": "application/pdf",
+                    "data": b64_data,
+                    "resolution": "high",
+                }
+            )
+        else:
+            input_items.append(
+                {
+                    "type": "image",
+                    "mime_type": mime_type,
+                    "data": b64_data,
+                }
+            )
     payload = {
         "model": model,
         "input": input_items,

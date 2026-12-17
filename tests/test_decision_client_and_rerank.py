@@ -2685,7 +2685,30 @@ def test_multimodal_request_builder_wire_schema_and_validation() -> None:
         is None
     )
 
-    # Rejects non-PNG MIME types and invalid PNG magic bytes
+    # Accepts application/pdf alongside image/png and serializes PDF as document with resolution="high"
+    pdf1 = b"%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n"
+    mixed_body = decision_client.build_multimodal_decision_request_body(
+        "gemini-decision-2",
+        '{"claims":[{"id":"c01"}]}',
+        [("application/pdf", pdf1), ("image/png", png1)],
+        [q],
+    )
+    assert mixed_body is not None
+    mixed_parsed = json.loads(mixed_body.decode("utf-8"))
+    assert mixed_parsed["input"][0] == {"type": "text", "text": '{"claims":[{"id":"c01"}]}'}
+    assert mixed_parsed["input"][1] == {
+        "type": "document",
+        "mime_type": "application/pdf",
+        "data": base64.b64encode(pdf1).decode("ascii"),
+        "resolution": "high",
+    }
+    assert mixed_parsed["input"][2] == {
+        "type": "image",
+        "mime_type": "image/png",
+        "data": base64.b64encode(png1).decode("ascii"),
+    }
+
+    # Rejects unsupported MIME types and invalid/disguised magic bytes
     assert (
         decision_client.build_multimodal_decision_request_body(
             "gemini-decision-2", "hello", [("image/jpeg", png1)], [q]
@@ -2694,7 +2717,13 @@ def test_multimodal_request_builder_wire_schema_and_validation() -> None:
     )
     assert (
         decision_client.build_multimodal_decision_request_body(
-            "gemini-decision-2", "hello", [("application/pdf", b"%PDF-1.6 body")], [q]
+            "gemini-decision-2", "hello", [("application/pdf", png1)], [q]
+        )
+        is None
+    )
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("application/pdf", b"%PDF-")], [q]
         )
         is None
     )
@@ -2705,7 +2734,23 @@ def test_multimodal_request_builder_wire_schema_and_validation() -> None:
         is None
     )
 
-    # Rejects cumulative raw PNG bytes > MAX_MULTIMODAL_RAW_BYTES (4 MiB)
+    # Rejects single part > 1.2 MiB (MAX_MULTIMODAL_PART_BYTES) for both PNG and PDF
+    oversized_png = b"\x89PNG\r\n\x1a\n" + (b"x" * decision_client.MAX_MULTIMODAL_PART_BYTES)
+    oversized_pdf = b"%PDF-1.7\n" + (b"x" * decision_client.MAX_MULTIMODAL_PART_BYTES)
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("image/png", oversized_png)], [q]
+        )
+        is None
+    )
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("application/pdf", oversized_pdf)], [q]
+        )
+        is None
+    )
+
+    # Rejects cumulative raw attachment bytes > MAX_MULTIMODAL_RAW_BYTES (4 MiB)
     big_chunk = b"\x89PNG\r\n\x1a\n" + (b"x" * (2 * 1024 * 1024))
     assert (
         decision_client.build_multimodal_decision_request_body(
@@ -2865,6 +2910,32 @@ def test_multimodal_decisions_gemini_only_never_calls_openrouter_and_supports_gc
     assert gcp_kw["allowed_hosts"] == frozenset({"aiplatform.googleapis.com"})
     assert gcp_kw["max_attempts"] == 1
     assert gcp_kw["max_post_bytes"] == safe_url.MAX_MULTIMODAL_POST_BODY_BYTES
+
+    # 3b. Google Cloud accepts application/pdf document slices with resolution="high" (never OpenRouter)
+    calls.clear()
+    pdf1 = b"%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n"
+    res_gcp_pdf = decision_client.evaluate_multimodal_decisions_with_meta(
+        "check pdf claim", [("application/pdf", pdf1)], [q]
+    )
+    assert res_gcp_pdf is not None
+    assert len(calls) == 1  # OAuth token cached from previous GCP call
+    pdf_url, pdf_kw = calls[0]
+    assert urllib.parse.urlparse(pdf_url).hostname == "aiplatform.googleapis.com"
+    pdf_sent = json.loads(pdf_kw["data"].decode("utf-8"))
+    assert pdf_sent["input"][1]["type"] == "document"
+    assert pdf_sent["input"][1]["mime_type"] == "application/pdf"
+    assert pdf_sent["input"][1]["resolution"] == "high"
+
+    # OpenRouter-pinned rejects application/pdf too (0 HTTP calls)
+    calls.clear()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check pdf claim", [("application/pdf", pdf1)], [q]
+        )
+        is None
+    )
+    assert calls == []
 
     # 4. Under auto with both Gemini and OpenRouter configured, Gemini 500 NEVER falls over to OpenRouter!
     calls.clear()

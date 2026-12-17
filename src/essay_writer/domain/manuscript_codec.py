@@ -574,6 +574,42 @@ def strip_citation_markers(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def replace_citation_markers_with_slots(text: str, sid_to_slot: Mapping[str, str]) -> str:
+    """Replace bracketed and narrative ``@S#`` markers with opaque ``[srcXX]`` source slots.
+
+    Strips secondary author surnames and page numbers inside citation brackets while preserving
+    clause-level attribution so swapped multi-source citations stay distinguishable without
+    leaking author names or colliding with ``cXX`` question IDs.
+    """
+    if "@S" not in text:
+        return " ".join(text.split())
+
+    def _replace_bracket(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        slots: list[str] = []
+        seen: set[str] = set()
+        for item in _NARRATIVE_CITE_RE.finditer(inner):
+            sid = f"S{item.group(1)}"
+            slot = sid_to_slot.get(sid)
+            if isinstance(slot, str) and slot and slot not in seen:
+                seen.add(slot)
+                slots.append(slot)
+        if not slots:
+            return " "
+        return "[" + "; ".join(slots) + "]"
+
+    def _replace_narrative(match: re.Match[str]) -> str:
+        sid = f"S{match.group(1)}"
+        slot = sid_to_slot.get(sid)
+        if isinstance(slot, str) and slot:
+            return f"[{slot}]"
+        return " "
+
+    replaced = _BRACKET_CITE_RE.sub(_replace_bracket, text) if "[" in text else text
+    replaced = _NARRATIVE_CITE_RE.sub(_replace_narrative, replaced)
+    return " ".join(replaced.split())
+
+
 def _is_valid_secondary_author(author: str) -> bool:
     cleaned = " ".join(author.strip().split())
     if not cleaned or len(cleaned) > 160:
