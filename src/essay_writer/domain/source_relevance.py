@@ -1584,8 +1584,8 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 s = dv.supports_argument
                 sem = (0.55 * f) + (0.45 * s)
                 blended = (0.35 * lex_norm) + (0.65 * sem)
-                is_low_fit = (f < 0.30) or (s < 0.20) or (sem < 0.25)
-                is_borderline = (f < 0.50) or (s < 0.45) or (sem < 0.45)
+                is_low_fit = (f < 0.30) or (s < 0.20)
+                is_borderline = (f < 0.50) or (s < 0.45)
                 study_type: StudyType = dv.study_type  # type: ignore[assignment]
                 if min(f, s) >= 0.55 and sem >= 0.62 and blended >= 0.60:
                     non_borderline_band: RelevanceBand = "strong"
