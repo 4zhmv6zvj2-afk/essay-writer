@@ -530,9 +530,25 @@ def _contract_digest(contract: AssignmentContract | None) -> str:
     )
 
 
+_SAFE_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}(?:[a-z])?(?:-\d{2,4})?$")
+_SAFE_YEAR_LITERALS: Final[frozenset[str]] = frozenset({"n.d.", "in press", "forthcoming"})
+_SAFE_RHETORICAL_MOVES: Final[frozenset[str]] = frozenset(
+    {"argument", "counter_evidence", "method_critique", "case_analysis", "synthesis"}
+)
+
+
 def _source_year_safe(rec: EvidenceRecord) -> str:
-    raw = rec.year.strip() if isinstance(rec.year, str) else ""
-    return raw[:12]
+    raw = rec.year if isinstance(rec.year, str) else ""
+    collapsed = " ".join(raw.split())
+    if not collapsed:
+        return ""
+    cleaned = scrub_audit_text(raw, max_chars=24)
+    if not cleaned or cleaned != collapsed:
+        return ""
+    folded = cleaned.casefold()
+    if folded in _SAFE_YEAR_LITERALS or _SAFE_YEAR_RE.fullmatch(folded):
+        return folded
+    return ""
 
 
 def _has_verified_source_text(
@@ -734,11 +750,13 @@ def audit_plan_evidence(
                     if clean_q:
                         entry["planned_fact"] = clean_q
                 refs_out.append(entry)
+            raw_move = spec["rhetorical_move"]
+            safe_move = raw_move if raw_move in _SAFE_RHETORICAL_MOVES else "argument"
             claims_payload.append(
                 {
                     "id": spec["id"],
                     "section_id": scrub_audit_text(spec["section_id"], max_chars=60),
-                    "rhetorical_move": spec["rhetorical_move"],
+                    "rhetorical_move": safe_move,
                     "claim_text": scrub_audit_text(spec["raw_claim_text"], max_chars=claim_lim),
                     "evidence_refs": refs_out,
                 }

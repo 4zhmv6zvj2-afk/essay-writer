@@ -1399,3 +1399,137 @@ def test_retracted_and_tampered_sources_skipped_and_audit_toggle_aliases(
     )
     audit = audit_claim_graph(store)
     assert audit.semantic_plan_warnings == ()
+
+
+def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_audits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+        ManuscriptIR,
+    )
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("year-test-key"))
+
+    hostile_years = [
+        "/Users/alice",
+        "student@exa",
+        "<script>",
+        "\u202e2023",
+        "[S1]",
+    ]
+    valid_years = ["2023", "2024a", "n.d."]
+    all_years = [*hostile_years, *valid_years]
+
+    records = tuple(
+        EvidenceRecord(
+            source_id=f"S{i}",
+            title=f"Urban Transport Study {i}",
+            authors=("Smith, J.",),
+            year=yr,
+            locator=f"sources/study-{i}.pdf",
+            printed_pages=("1",),
+        )
+        for i, yr in enumerate(all_years, start=1)
+    )
+    catalog = EvidenceCatalog(records=records)
+    texts = {
+        f"S{i}": f"[p. 1]\nBus reliability improved by 12 percent in study {i}."
+        for i in range(1, len(all_years) + 1)
+    }
+
+    # 1. audit_plan_evidence outbound envelope
+    graph = ClaimGraph(
+        thesis_or_purpose="Urban transit reliability.",
+        nodes=tuple(
+            ClaimNode(
+                claim_id=f"C{i}",
+                section_id="sec-1",
+                claim_text=f"Bus reliability improved in study {i}.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id=f"S{i}", page="1"),),
+            )
+            for i in range(1, len(all_years) + 1)
+        ),
+    )
+    plan_envelopes: list[dict[str, Any]] = []
+
+    def fake_plan_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        plan_envelopes.append(json.loads(body["state"]))
+        return _resp(
+            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_plan_post)
+    plan_res = decision_audit.audit_plan_evidence(
+        "URB9300-1",
+        graph,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "plan_year",
+    )
+    assert plan_res is not None
+    assert len(plan_envelopes) == 1
+    plan_raw = json.dumps(plan_envelopes[0], ensure_ascii=False)
+    for hostile in hostile_years:
+        assert hostile not in plan_raw
+    plan_years_out = [src["year"] for src in plan_envelopes[0]["sources"].values()]
+    assert plan_years_out == ["", "", "", "", "", "2023", "2024a", "n.d."]
+
+    # 2. audit_draft_claims outbound envelope
+    decision_audit.reset_audit_cache_for_tests()
+    sentences = " ".join(
+        f"Bus reliability improved in study {i} [@S{i}, p. 1]."
+        for i in range(1, len(all_years) + 1)
+    )
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=sentences,
+    )
+    manuscript = ManuscriptIR(
+        sequence_id="URB9300-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256=catalog.catalog_sha256,
+        title="Transit Study",
+        sections=(sec,),
+    )
+    claim_envelopes: list[dict[str, Any]] = []
+
+    def fake_claim_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        claim_envelopes.append(json.loads(body["state"]))
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            if spec["type"] == "choice":
+                ans[qid] = {"choice": "supported"}
+            else:
+                ans[qid] = {"probability": 0.05}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_claim_post)
+    claim_res = decision_audit.audit_draft_claims(
+        "URB9300-1",
+        manuscript,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "claim_year",
+    )
+    assert claim_res is not None
+    assert len(claim_envelopes) == 1
+    claim_raw = json.dumps(claim_envelopes[0], ensure_ascii=False)
+    for hostile in hostile_years:
+        assert hostile not in claim_raw
+    claim_years_out = [src["year"] for src in claim_envelopes[0]["sources"].values()]
+    assert claim_years_out == ["", "", "", "", "", "2023", "2024a", "n.d."]
