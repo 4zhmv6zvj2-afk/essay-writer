@@ -72,20 +72,26 @@ def test_glossary_student_section_is_linked() -> None:
 
 
 def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
-    """The student tour names the 5 phases, the 3-4 student stops, and only real folders."""
+    """The student tour keeps plain English and real folders; the 5 phases live under the hood."""
+    readme = _read("README.md")
     student = " ".join(
-        _read("README.md").split("## Using Essay Bot (students)", 1)[1].split("## ", 1)[0].split()
+        readme.split("## Using Essay Writer (students)", 1)[1].split("\n## ", 1)[0].split()
     )
     assert "docs/workflow.md" in student
     assert "docs/academic-writing-helpers.md" in student
     assert "docs/GLOSSARY.md" not in student
-    assert "INGEST_CONTRACT" in student
-    assert "EVIDENCE_GRAPH" in student
-    assert "MICRO_SHEET_AND_DRAFTING" in student
-    assert "VERIFY_AND_REVISE" in student
-    assert "COMPILE" in student
     assert "does not invent a Documents path" in student
     assert "Documents/Essay Bot/<module>/<essay id>/" in student
+    under_hood = " ".join(
+        readme.split("## Under the hood (operators, security reviewers, and developers)", 1)[1]
+        .split("\n## ", 1)[0]
+        .split()
+    )
+    assert "INGEST_CONTRACT" in under_hood
+    assert "EVIDENCE_GRAPH" in under_hood
+    assert "MICRO_SHEET_AND_DRAFTING" in under_hood
+    assert "VERIFY_AND_REVISE" in under_hood
+    assert "COMPILE" in under_hood
     for name in (
         "docs/workflow.md",
         "docs/academic-writing-helpers.md",
