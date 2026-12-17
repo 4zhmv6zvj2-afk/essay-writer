@@ -43,7 +43,7 @@ StudyType = Literal[
     "empirical_study",
     "review_or_meta_analysis",
     "policy_or_theoretical",
-    "tangential_or_unclear",
+    "other_or_unclear_type",
 ]
 MatchMode = Literal["page", "keyword", "leading", "none"]
 SupportSignal = Literal[
@@ -67,7 +67,7 @@ VALID_STUDY_TYPES: Final[frozenset[str]] = frozenset(
         "empirical_study",
         "review_or_meta_analysis",
         "policy_or_theoretical",
-        "tangential_or_unclear",
+        "other_or_unclear_type",
     }
 )
 
@@ -675,7 +675,7 @@ class DecisionVerdict:
         sup = _validate_unit_float(self.supports_argument, "supports_argument")
         raw_type = self.study_type.strip().casefold() if isinstance(self.study_type, str) else ""
         normalized_type: StudyType = (
-            raw_type if raw_type in VALID_STUDY_TYPES else "tangential_or_unclear"  # type: ignore[assignment]
+            raw_type if raw_type in VALID_STUDY_TYPES else "other_or_unclear_type"  # type: ignore[assignment]
         )
         object.__setattr__(self, "discipline_fit", fit)
         object.__setattr__(self, "supports_argument", sup)
@@ -1428,21 +1428,30 @@ def select_decision_batch_indices(
     context: RelevanceContext,
     *,
     max_items: int = 25,
+    prefer_cocitation: bool = False,
 ) -> list[int]:
     """Select unique, non-retracted, non-off-topic candidate indices up to ``max_items``."""
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
         return []
     profile = _prepare_context_profile(context)
-    selected: list[int] = []
-    seen_dois: set[str] = set()
-    seen_titles: set[str] = set()
+    eligible: list[tuple[int, Mapping[str, Any], int, float, int]] = []
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping) or _is_retracted_candidate(cand):
             continue
         eval_cand = _candidate_with_effective_abstract(cand)
-        verdict, _score, _cites = _evaluate_candidate(eval_cand, context, profile)
+        verdict, lex_score, _cites = _evaluate_candidate(eval_cand, context, profile)
         if verdict.band == "off_topic":
             continue
+        co_cites = _non_negative_int(cand.get("co_citation_count")) if prefer_cocitation else 0
+        raw_cites = _non_negative_int(cand.get("cited_by_count"))
+        eligible.append((idx, cand, co_cites, lex_score, raw_cites))
+
+    eligible.sort(key=lambda item: (-item[2], -round(item[3], 6), -item[4], item[0]))
+
+    selected: list[int] = []
+    seen_dois: set[str] = set()
+    seen_titles: set[str] = set()
+    for idx, cand, _co_cites, _lex_score, _raw_cites in eligible:
         doi_key = _canonical_doi(cand.get("doi"))
         title_key = _normalized_title_key(cand.get("title"))
         if doi_key and doi_key in seen_dois:
@@ -1469,7 +1478,7 @@ def _qualitative_decision_reason(
         "empirical_study": "empirical study",
         "review_or_meta_analysis": "review or meta-analysis",
         "policy_or_theoretical": "policy or theoretical work",
-        "tangential_or_unclear": "unclear or tangential scope",
+        "other_or_unclear_type": "other or unclear study type",
     }[study_type]
     scope = "title and topic" if title_only else "title and abstract"
     if band == "strong":
@@ -1546,7 +1555,7 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 check_needed=False,
                 decision_applied=False,
             )
-            sort_score = lex_score
+            sort_score = min(1.0, max(0.0, lex_score))
             capped_cites = raw_cites if prefer_cocitation else 0
         else:
             entry_dv = verdicts_by_index.get(idx)
@@ -1567,54 +1576,35 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     check_needed=False,
                     decision_applied=False,
                 )
-                sort_score = lex_score
+                sort_score = min(1.0, max(0.0, lex_score))
                 capped_cites = raw_cites if prefer_cocitation else lex_cites
             else:
                 lex_norm = min(1.0, max(0.0, lex_score))
-                semantic_signal = (0.55 * dv.discipline_fit) + (0.45 * dv.supports_argument)
-                blended = (0.35 * lex_norm) + (0.65 * semantic_signal)
-                is_low_fit = (
-                    dv.discipline_fit < 0.25
-                    or semantic_signal < 0.25
-                    or (dv.study_type == "tangential_or_unclear" and semantic_signal < 0.40)
-                )
-                is_borderline = (
-                    dv.discipline_fit < 0.45
-                    or semantic_signal < 0.45
-                    or dv.study_type == "tangential_or_unclear"
-                )
+                f = dv.discipline_fit
+                s = dv.supports_argument
+                sem = (0.55 * f) + (0.45 * s)
+                blended = (0.35 * lex_norm) + (0.65 * sem)
+                is_low_fit = (f < 0.30) or (s < 0.20) or (sem < 0.25)
+                is_borderline = (f < 0.50) or (s < 0.45) or (sem < 0.45)
                 study_type: StudyType = dv.study_type  # type: ignore[assignment]
+                if min(f, s) >= 0.55 and sem >= 0.62 and blended >= 0.60:
+                    non_borderline_band: RelevanceBand = "strong"
+                elif blended >= 0.38:
+                    non_borderline_band = "partial"
+                else:
+                    non_borderline_band = "weak"
+
                 if lex_verdict.title_only:
-                    if (
-                        study_type == "tangential_or_unclear"
-                        and dv.discipline_fit >= 0.70
-                        and not is_low_fit
-                    ):
-                        final_band: RelevanceBand = "partial"
+                    if is_low_fit or is_borderline:
+                        final_band: RelevanceBand = "weak"
                         demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
                         check_needed = True
                         reason = (
-                            "Title-only record aligns in topic; verify full text before citing."
-                        )
-                    elif study_type == "tangential_or_unclear" or is_low_fit:
-                        final_band = "weak"
-                        demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
-                        check_needed = True
-                        reason = (
-                            "Title-only record flagged tangential or unclear; "
+                            "Title-only record shows limited discipline or argument support; "
                             "verify full text before citing."
                         )
-                    elif is_borderline:
-                        final_band = "partial" if blended >= 0.42 else "weak"
-                        demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
-                        check_needed = True
-                        reason = "Title-only record shows partial alignment; verify full text."
                     else:
-                        final_band = (
-                            "strong"
-                            if blended >= 0.60
-                            else ("partial" if blended >= 0.38 else "weak")
-                        )
+                        final_band = non_borderline_band
                         demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
                         check_needed = False
                         reason = _qualitative_decision_reason(
@@ -1631,9 +1621,7 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     check_needed = False
                     reason = "Limited discipline or argument support."
                 else:
-                    final_band = (
-                        "strong" if blended >= 0.60 else ("partial" if blended >= 0.38 else "weak")
-                    )
+                    final_band = non_borderline_band
                     demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
                     check_needed = False
                     reason = _qualitative_decision_reason(final_band, study_type, title_only=False)
@@ -1737,27 +1725,16 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     title_to_slot[title_key] = existing_slot
         entries = deduped
 
-    if prefer_cocitation:
-        entries.sort(
-            key=lambda item: (
-                -_BAND_RANK[item[1].verdict.band],
-                0 if item[1].decision_applied else 1,
-                -item[3],
-                -round(item[2], 6),
-                -item[4],
-                item[6],
-            )
+    entries.sort(
+        key=lambda item: (
+            -_BAND_RANK[item[1].verdict.band],
+            -(item[3] if prefer_cocitation else 0),
+            -round(item[2], 6),
+            -item[4],
+            0 if item[1].decision_applied else 1,
+            item[6],
         )
-    else:
-        entries.sort(
-            key=lambda item: (
-                -_BAND_RANK[item[1].verdict.band],
-                0 if item[1].decision_applied else 1,
-                -round(item[2], 6),
-                -item[4],
-                item[6],
-            )
-        )
+    )
 
     if apply_max_downloads and context.max_downloads is not None:
         entries = entries[: context.max_downloads]
