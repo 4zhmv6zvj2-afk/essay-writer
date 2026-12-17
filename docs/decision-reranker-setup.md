@@ -4,6 +4,7 @@ Essay Writer works out of the box with **zero API keys and zero accounts** using
 
 > **Privacy & safety first:**
 > - **Never paste API keys into chat.** On macOS, always save keys through the private native dialog (`essay-writer --set-keys`), which writes locally to `~/.essay-writer/setup.secrets.json` with `0600` permissions.
+> - **Installed macOS binary path:** On Antigravity Mac installs, the `essay-writer ...` commands below run via `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer` if `essay-writer` is not on your shell `PATH`.
 > - **Never run piped web-installer shell commands** (such as piping `curl` output into a shell). Always download Google's official signed installer or archive directly from `https://cloud.google.com/sdk/docs/install`.
 > - **Metadata only:** Only your sanitized research question, sub-questions, and public paper metadata (title, year, topic, abstract) are sent. Your drafts, uploaded PDFs, notes, and personal file paths are never sent.
 > - **Automatic fallback:** If a provider is unreachable, rate-limited, or unconfigured, Essay Writer silently falls back to the free built-in local ranker.
@@ -130,7 +131,8 @@ If you have more than one provider saved (for example, both Google Cloud and Ope
   ```
   - `auto` (default): tries configured providers in order (**Google Cloud** -> **Google AI Studio** -> **OpenRouter**) and falls back to the free built-in local ranker if needed.
   - `google_cloud`, `gemini`, or `openrouter`: pins neural reranking strictly to that single provider (falling back directly to the free local ranker if it fails or is not yet configured — never silently calling another saved provider) and saves `ESSAY_WRITER_DECISION_RERANK="1"`.
-  - `local` (aliases: `free_only`, `free`): pauses neural reranking onto the free built-in local ranker with zero network calls while keeping all saved keys intact.
+  - `local` (aliases: `free_only`, `free`): pauses neural reranking onto the free built-in local ranker with zero network calls while keeping all saved keys intact. This setting applies globally across essays until you switch back with `essay-writer --set-provider auto` (or another provider).
+- **Verify active mode:** Check `essay_system(action="health")` in chat or run `essay-writer --health` after switching to confirm `decision_reranker.mode` and `decision_reranker.provider_preference`.
 - **Environment variable override:** Setting `ESSAY_WRITER_DECISION_PROVIDER` (`auto`, `google_cloud`, `gemini`, `openrouter`, or `local`) in your shell or MCP environment overrides the saved preference for that session without modifying `setup.secrets.json`.
 
 ---
@@ -144,19 +146,42 @@ If you have more than one provider saved (for example, both Google Cloud and Ope
   essay-writer --clear-key gemini
   essay-writer --clear-key openrouter
   ```
-  When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes `ESSAY_WRITER_DECISION_RERANK` as well so you return cleanly to Tier 1 local ranking.
+  - Clearing a provider automatically removes a saved `ESSAY_WRITER_DECISION_PROVIDER` pin that pointed to the removed provider, so any other saved provider stays active under `auto` instead of dropping to `local_only`.
+  - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes `ESSAY_WRITER_DECISION_RERANK` as well so you return cleanly to Tier 1 local ranking, while preserving an explicit `local` pause if you set one.
 - **Instant temporary disable:** Setting `ESSAY_WRITER_DECISION_RERANK=0` (or `false`, `off`, `no`) in your environment **always** disables neural reranking immediately, even if keys are saved in `setup.secrets.json`.
+
+---
+
+## Troubleshooting & Health Codes
+
+| Signal / Code | Meaning | 1-Step Fix |
+| --- | --- | --- |
+| `adc_missing` / `gcloud_adc_missing` / `adc_ready: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing. | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
+| `adc_invalid` | Local ADC file is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove `~/.config/gcloud/application_default_credentials.json` (or run `gcloud auth application-default revoke`) and unset any `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service-account JSON file, then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
+| `unauthorized` / `http_401` / `http_403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|openrouter>` or `essay-writer --clear-key <gemini|openrouter>`. |
+| `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_PROVIDER` set in environment | An environment variable is overriding saved settings in `~/.essay-writer/setup.secrets.json` for this session. | Unset `ESSAY_WRITER_DECISION_RERANK` / `ESSAY_WRITER_DECISION_PROVIDER` in your shell or MCP host `"env"` block and restart your host, then confirm with `essay-writer --health`. |
 
 ---
 
 ## Linux and Windows (Non-macOS Environment Variables)
 
-The native `--set-keys` popup uses macOS dialogs and is only available on macOS. On **Linux** or **Windows**, configure the optional reranker through environment variables in your shell or MCP host configuration:
+The native `--set-keys` popup uses macOS dialogs and is only available on macOS. On **Linux** or **Windows**, add keys directly into your own MCP host `"env"` block or shell environment — **never paste keys into chat**:
+
+```json
+{
+  "env": {
+    "ESSAY_WRITER_DECISION_RERANK": "1",
+    "OPENROUTER_API_KEY": "YOUR_OPENROUTER_API_KEY"
+  }
+}
+```
+
+(For Google Cloud instead of OpenRouter, replace `"OPENROUTER_API_KEY"` with `"GOOGLE_CLOUD_PROJECT": "YOUR_PROJECT_ID"` after completing `gcloud auth application-default login` and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`.)
 
 1. **Explicit opt-in is required:** Set `ESSAY_WRITER_DECISION_RERANK=1`. Ambient provider keys in your shell without `ESSAY_WRITER_DECISION_RERANK=1` never trigger external calls.
 2. **Choose one provider:**
    - **Google Cloud (recommended):** Install the official Google Cloud CLI from `https://cloud.google.com/sdk/docs/install`, run `gcloud auth application-default login` (checking only the first Google Cloud data box) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and set `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID`.
-   - **Google AI Studio:** Confirm regional availability at `https://aistudio.google.com/docs/available-regions`, then set `GEMINI_API_KEY` in your MCP environment.
-   - **OpenRouter:** Set `OPENROUTER_API_KEY` in your MCP environment (defaults to `microsoft/microsoft-decision-1.1`).
+   - **Google AI Studio:** Confirm regional availability at `https://aistudio.google.com/docs/available-regions`, then set `GEMINI_API_KEY` in your MCP `"env"` block or shell environment.
+   - **OpenRouter:** Set `OPENROUTER_API_KEY` in your MCP `"env"` block or shell environment (defaults to `microsoft/microsoft-decision-1.1`).
 3. **Optional model override:** Set `ESSAY_WRITER_DECISION_MODEL` only if you want to override the provider default (`gemini-decision-2` on Google Cloud / AI Studio, or another OpenRouter decision model instead of `microsoft/microsoft-decision-1.1`).
-4. **Verify:** Run `essay-writer --health` to confirm `decision_reranker.enabled` is `true` and `decision_reranker.mode` shows your chosen provider, or run `essay-writer --test-keys` for free auth checks (`--clear-key` and `--test-keys` read `setup.secrets.json` on all platforms).
+4. **Verify:** If you added variables in your MCP host `"env"` JSON block, **restart or reload your MCP host** and verify in chat via `essay_system(action="health")` to confirm `decision_reranker.enabled` is `true` and `decision_reranker.mode` shows your chosen provider. Running `essay-writer --health` in a separate shell reads shell environment variables and `setup.secrets.json` (not the MCP host's `"env"` block), while `essay-writer --test-keys` specifically probes keys saved in `setup.secrets.json` (and `--clear-key` manages `setup.secrets.json` on all platforms).

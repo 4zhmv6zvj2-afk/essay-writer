@@ -2000,6 +2000,54 @@ def _card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
     return hits
 
 
+_MERGEABLE_HIT_FIELDS: tuple[str, ...] = (
+    "abstract",
+    "abstract_snippet",
+    "primary_topic",
+    "cited_by_count",
+    "decision",
+)
+
+
+def _has_hit_field(record: dict[str, Any], field: str) -> bool:
+    val = record.get(field)
+    if field in {"abstract", "abstract_snippet", "title"}:
+        return isinstance(val, str) and bool(val.strip())
+    if field == "primary_topic":
+        if isinstance(val, str):
+            return bool(val.strip())
+        if isinstance(val, dict):
+            display = val.get("display_name")
+            return isinstance(display, str) and bool(display.strip())
+        return False
+    if field == "cited_by_count":
+        return isinstance(val, int) and not isinstance(val, bool)
+    if field == "decision":
+        return isinstance(val, dict) and bool(val)
+    return val is not None
+
+
+def _copy_hit_field_value(field: str, value: Any) -> Any:
+    if field in {"decision", "primary_topic"} and isinstance(value, dict):
+        return dict(value)
+    return value
+
+
+def _merge_missing_hit_fields(target: dict[str, Any], source: dict[str, Any]) -> None:
+    """Merge missing relevance and URL metadata from a duplicate-DOI ``source`` onto ``target``."""
+    for field in _MERGEABLE_HIT_FIELDS:
+        if not _has_hit_field(target, field) and _has_hit_field(source, field):
+            target[field] = _copy_hit_field_value(field, source[field])
+    if not _has_hit_field(target, "title") and _has_hit_field(source, "title"):
+        target["title"] = source["title"].strip()
+    source_pdf = _http_url(source.get("pdf_url"))
+    source_oa = _http_url(source.get("oa_url"))
+    if source_pdf and not _http_url(target.get("pdf_url")):
+        target["pdf_url"] = source_pdf
+    if source_oa and not _http_url(target.get("oa_url")):
+        target["oa_url"] = source_oa
+
+
 def _filter_candidates_for_relevance(
     card: dict[str, Any],
     candidates: list[dict[str, Any]],
@@ -2019,16 +2067,24 @@ def _filter_candidates_for_relevance(
             if not isinstance(hit, dict) or is_retracted_source(hit):
                 continue
             doi_key = canonical_doi(hit.get("doi"))
-            if doi_key and doi_key not in by_doi:
-                by_doi[doi_key] = hit
+            if doi_key:
+                existing = by_doi.get(doi_key)
+                if existing is None:
+                    merged_hit = dict(hit)
+                    by_doi[doi_key] = merged_hit
+                else:
+                    _merge_missing_hit_fields(existing, hit)
+                    merged_hit = existing
+            else:
+                merged_hit = hit
             pdf_url = _http_url(hit.get("pdf_url"))
             oa_url = _http_url(hit.get("oa_url"))
             if pdf_url:
                 pdf_urls.add(pdf_url)
-                by_url.setdefault(pdf_url, hit)
+                by_url.setdefault(pdf_url, merged_hit)
             if oa_url:
                 oa_urls.add(oa_url)
-                by_url.setdefault(oa_url, hit)
+                by_url.setdefault(oa_url, merged_hit)
 
     enriched: list[dict[str, Any]] = []
     for row in candidates:
@@ -2039,9 +2095,11 @@ def _filter_candidates_for_relevance(
         if hit is None and isinstance(row_url, str):
             hit = by_url.get(row_url)
         if hit is not None:
-            for field in ("abstract", "primary_topic", "cited_by_count", "decision"):
-                if field in hit and field not in item:
-                    item[field] = hit[field]
+            for field in _MERGEABLE_HIT_FIELDS:
+                if not _has_hit_field(item, field) and _has_hit_field(hit, field):
+                    item[field] = _copy_hit_field_value(field, hit[field])
+            if not _has_hit_field(item, "abstract") and _has_hit_field(item, "abstract_snippet"):
+                item["abstract"] = item["abstract_snippet"]
             if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
                 item["title"] = hit["title"].strip()
         hit_pdf_url = _http_url(hit.get("pdf_url")) if hit is not None else None
