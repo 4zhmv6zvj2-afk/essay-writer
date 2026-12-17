@@ -245,6 +245,31 @@ def _has_any_float(obj: object) -> bool:
     return False
 
 
+def _is_provider_compatible_with_preference(
+    canonical_resolved: str | None,
+    *,
+    audit_kind: AuditKind,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> bool:
+    if canonical_resolved not in {"google_cloud", "gemini", "openrouter"}:
+        return False
+    if audit_kind == "claim_multimodal" and canonical_resolved not in {"google_cloud", "gemini"}:
+        return False
+    canonical_pref = decision_client.normalize_provider_preference(provider_preference)
+    if canonical_pref in {"google_cloud", "gemini", "openrouter"}:
+        return canonical_resolved == canonical_pref
+    if canonical_pref == "auto":
+        canonical_expected = decision_client.normalize_provider_preference(
+            expected_primary_provider
+        )
+        return (
+            canonical_expected in {"google_cloud", "gemini", "openrouter"}
+            and canonical_resolved == canonical_expected
+        )
+    return False
+
+
 def _validate_cache_entry(
     entry: object,
     *,
@@ -260,17 +285,12 @@ def _validate_cache_entry(
     if not isinstance(resolved_provider, str) or not resolved_provider.strip():
         return None
     canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
-    if canonical_resolved not in {"google_cloud", "gemini", "openrouter"}:
-        return None
-    if expected_kind == "claim_multimodal" and canonical_resolved not in {"google_cloud", "gemini"}:
-        return None
-    if provider_preference in {"google_cloud", "gemini", "openrouter"}:
-        if canonical_resolved != provider_preference:
-            return None
-    elif provider_preference == "auto":
-        if expected_primary_provider is None or canonical_resolved != expected_primary_provider:
-            return None
-    else:
+    if not _is_provider_compatible_with_preference(
+        canonical_resolved,
+        audit_kind=expected_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+    ):
         return None
     raw_verdicts = entry.get("verdicts")
     if not isinstance(raw_verdicts, dict) or not raw_verdicts:
@@ -414,13 +434,12 @@ def _cache_store(
     if not clean_verdicts:
         return
     canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
-    if canonical_provider not in {"google_cloud", "gemini", "openrouter"}:
-        return
-    if audit_kind == "claim_multimodal" and canonical_provider not in {"google_cloud", "gemini"}:
-        return
-    # Never persist a fallback-provider verdict under an "auto" cache slot when primary is configured.
-    if provider_preference == "auto" and (
-        expected_primary_provider is None or canonical_provider != expected_primary_provider
+    # Fail closed on unknown/mismatched preferences and never persist fallback verdicts under "auto".
+    if not _is_provider_compatible_with_preference(
+        canonical_provider,
+        audit_kind=audit_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
     ):
         return
     entry: dict[str, Any] = {

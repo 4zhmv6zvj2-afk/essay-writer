@@ -302,7 +302,7 @@ def test_set_audit_cli_clear_key_joint_state_and_vnext_health(
 
 
 # ---------------------------------------------------------------------------
-# 3. Printed-page seam, sanitizer slot delimiters, and pure domain helpers
+# 3. Printed-page seam, sanitizer bracket preservation, and pure domain helpers
 # ---------------------------------------------------------------------------
 
 
@@ -728,6 +728,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
             resolved_provider="openrouter",
             resolved_model="test-model",
             verdicts={"C1": "supports_claim"},
+            provider_preference="openrouter",
         )
     after_lru = json.loads(cache_path.read_text(encoding="utf-8"))
     assert len(after_lru["entries"]) == decision_audit.MAX_AUDIT_CACHE_ENTRIES
@@ -1549,12 +1550,12 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
 
 
 # ---------------------------------------------------------------------------
-# 8. v0.15.1 PR B1: ASCII-only year hardening, [R#] delimiter, pure helpers,
-#    and cross-provider qualitative rubric coverage audit
+# 8. ASCII-only year hardening, academic bracket preservation, partial refusal
+#    salvage, and provider routing guards
 # ---------------------------------------------------------------------------
 
 
-def test_safe_year_rejects_non_ascii_unicode_digits_and_r_delimiter_scrubbing() -> None:
+def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brackets() -> None:
     from essay_writer.domain.ir import EvidenceRecord
     from essay_writer.domain.source_relevance import sanitize_decision_text
     from essay_writer.research import decision_audit
@@ -3171,3 +3172,39 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     )
     assert hosts_called == []
     assert render_calls == []
+
+
+def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_preference(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.research import decision_audit
+
+    decision_audit.reset_audit_cache_for_tests()
+    reject_dir = tmp_path / "cache_store_reject"
+    reject_dir.mkdir()
+
+    # Unknown preference, explicit preference mismatch, empty preference, and local preference
+    # must all refuse both disk and in-memory writes (matching _validate_cache_entry).
+    rejected_cases = [
+        ("k_bogus", "bogus_pref", "google_cloud", "google_cloud", False),
+        ("k_bogus_mem", "bogus_pref", "google_cloud", "google_cloud", True),
+        ("k_mismatch", "openrouter", "gemini", "openrouter", False),
+        ("k_mismatch_mem", "openrouter", "gemini", "openrouter", True),
+        ("k_empty", "", "google_cloud", "google_cloud", False),
+        ("k_local", "local", "google_cloud", "google_cloud", False),
+    ]
+    for cache_key, pref, resolved, expected_primary, mem_only in rejected_cases:
+        decision_audit._cache_store(  # noqa: SLF001 - direct fail-closed storage guard probe
+            reject_dir,
+            "URB9702-1",
+            cache_key,
+            audit_kind="plan",
+            resolved_provider=resolved,
+            resolved_model="test-model",
+            verdicts={"C1": "supports_claim"},
+            provider_preference=pref,
+            expected_primary_provider=expected_primary,
+            force_memory_only=mem_only,
+        )
+        assert not (reject_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+        assert not decision_audit._MEM_CACHE  # noqa: SLF001 - must not populate memory cache either
