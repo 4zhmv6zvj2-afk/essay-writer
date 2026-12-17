@@ -80,7 +80,19 @@ _MAX_VISUAL_TRAVERSAL_OBJECTS = 16_384
 _MAX_VISUAL_FORM_DEPTH = 4
 _FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
     rb"/(?:Metadata|PieceInfo|AA|JavaScript|JS|OpenAction|Launch|RichMedia|"
-    rb"Filespec|EF|EmbeddedFiles|AcroForm|XFA|Annots)(?![A-Za-z0-9_])"
+    rb"Filespec|EF|EmbeddedFiles|AcroForm|XFA|Annots|ObjStm)(?![A-Za-z0-9_])"
+)
+_PDF_WS = frozenset(b" \t\r\n\f\x00")
+_PDF_DELIM = frozenset(b"()<>[]{}/%")
+_PDF_WS_OR_DELIM = _PDF_WS | _PDF_DELIM
+_PDF_TOP_SCAN_RE = re.compile(
+    rb"(?<![^ \t\r\n\f\x00()<>[\]{}/%])\d+[ \t\r\n\f\x00]+\d+[ \t\r\n\f\x00]+obj"
+    rb"(?=[ \t\r\n\f\x00()<>[\]{}/%])|[(\[<%]"
+)
+_PDF_STREAM_START_RE = re.compile(rb"[ \t\r\n\f\x00]*stream(?:\r\n|\n)")
+_PDF_ENDSTREAM_AFTER_BODY_RE = re.compile(rb"(?:\r\n|\n|\r)?endstream(?![A-Za-z0-9_])")
+_PDF_INDIRECT_REF_TAIL_RE = re.compile(
+    rb"[ \t\r\n\f\x00]+\d+[ \t\r\n\f\x00]+R(?=[ \t\r\n\f\x00()<>[\]{}/%]|$)"
 )
 MAX_PDF_CACHE_BYTES = MAX_DOC_TEXT_CHARS * 4 + 65_536
 
@@ -3548,12 +3560,15 @@ class _BoundedBytesWriter:
         self.exceeded = False
         self._buf = bytearray()
 
+    def abort(self) -> None:
+        self.exceeded = True
+        self._buf.clear()
+
     def write(self, data: bytes | bytearray | memoryview) -> int:
         size = len(data)
         self.total_bytes += size
         if self.exceeded or self.total_bytes > self.max_bytes:
-            self.exceeded = True
-            self._buf.clear()
+            self.abort()
             raise _ByteLimitExceeded(f"PDF slice exceeded {self.max_bytes} bytes")
         self._buf.extend(data)
         return size
@@ -3571,6 +3586,12 @@ def _save_pdf_bounded(dst_doc: Any, *, max_bytes: int) -> bytes | None:
         chunk_len = int(size)
         if chunk_len <= 0:
             return 1
+        if not p_data:
+            writer.abort()
+            return 0
+        if writer.exceeded or writer.total_bytes + chunk_len > writer.max_bytes:
+            writer.abort()
+            return 0
         try:
             writer.write(ctypes.string_at(p_data, chunk_len))
         except _ByteLimitExceeded:
@@ -3584,6 +3605,247 @@ def _save_pdf_bounded(dst_doc: Any, *, max_bytes: int) -> bytes | None:
     if not ok or writer.exceeded:
         return None
     return writer.getvalue()
+
+
+def _skip_pdf_ws_and_comments(data: bytes, pos: int) -> int:
+    n = len(data)
+    while pos < n:
+        b = data[pos]
+        if b in _PDF_WS:
+            pos += 1
+        elif b == 37:  # '%'
+            nl = data.find(b"\n", pos + 1)
+            cr = data.find(b"\r", pos + 1)
+            if nl < 0 and cr < 0:
+                return n
+            if nl < 0:
+                pos = cr + 1
+            elif cr < 0:
+                pos = nl + 1
+            else:
+                pos = min(nl, cr) + 1
+        else:
+            break
+    return pos
+
+
+def _skip_pdf_literal_string(data: bytes, pos: int) -> int:
+    """Skip a balanced PDF literal string starting at '('; return end index or -1 if malformed."""
+    n = len(data)
+    if pos >= n or data[pos] != 40:  # '('
+        return -1
+    depth = 1
+    pos += 1
+    while pos < n and depth > 0:
+        b = data[pos]
+        if b == 92:  # '\\'
+            pos += 2
+            continue
+        if b == 40:  # '('
+            depth += 1
+        elif b == 41:  # ')'
+            depth -= 1
+        pos += 1
+    return pos if depth == 0 else -1
+
+
+def _skip_pdf_array(data: bytes, pos: int) -> int:
+    """Skip a balanced PDF array starting at '['; return end index or -1 if malformed."""
+    n = len(data)
+    if pos >= n or data[pos] != 91:  # '['
+        return -1
+    depth = 1
+    pos += 1
+    while pos < n and depth > 0:
+        b = data[pos]
+        if b == 37:  # '%'
+            pos = _skip_pdf_ws_and_comments(data, pos)
+            continue
+        if b == 40:  # '('
+            end = _skip_pdf_literal_string(data, pos)
+            if end < 0:
+                return -1
+            pos = end
+            continue
+        if b == 60:  # '<'
+            if data[pos : pos + 2] == b"<<":
+                pos += 2
+                continue
+            gt = data.find(b">", pos + 1)
+            if gt < 0:
+                return -1
+            pos = gt + 1
+            continue
+        if b == 91:  # '['
+            depth += 1
+        elif b == 93:  # ']'
+            depth -= 1
+        pos += 1
+    return pos if depth == 0 else -1
+
+
+def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] | None:
+    """Parse a balanced PDF dictionary starting at '<<' and extract a direct literal /Length."""
+    n = len(data)
+    if data[pos : pos + 2] != b"<<":
+        return None
+    dict_depth = 1
+    array_depth = 0
+    pos += 2
+    length_value: int | None = None
+    length_invalid = False
+    while pos < n and dict_depth > 0:
+        b = data[pos]
+        if b == 37:  # '%'
+            pos = _skip_pdf_ws_and_comments(data, pos)
+            continue
+        if b == 40:  # '('
+            end = _skip_pdf_literal_string(data, pos)
+            if end < 0:
+                return None
+            pos = end
+            continue
+        if b == 60:  # '<'
+            if data[pos : pos + 2] == b"<<":
+                dict_depth += 1
+                pos += 2
+                continue
+            gt = data.find(b">", pos + 1)
+            if gt < 0:
+                return None
+            pos = gt + 1
+            continue
+        if b == 62:  # '>'
+            if data[pos : pos + 2] == b">>":
+                dict_depth -= 1
+                pos += 2
+                continue
+            return None
+        if b == 91:  # '['
+            array_depth += 1
+            pos += 1
+            continue
+        if b == 93:  # ']'
+            if array_depth == 0:
+                return None
+            array_depth -= 1
+            pos += 1
+            continue
+        if (
+            b == 47  # '/'
+            and dict_depth == 1
+            and array_depth == 0
+            and data.startswith(b"/Length", pos)
+        ):
+            after_name = pos + 7
+            if after_name >= n or data[after_name] in _PDF_WS_OR_DELIM:
+                if length_value is not None or after_name >= n or data[after_name] not in _PDF_WS:
+                    length_invalid = True
+                    pos = after_name
+                    continue
+                val_pos = after_name
+                while val_pos < n and data[val_pos] in _PDF_WS:
+                    val_pos += 1
+                d_start = val_pos
+                while val_pos < n and 48 <= data[val_pos] <= 57:
+                    val_pos += 1
+                after_val_ws = val_pos
+                while after_val_ws < n and data[after_val_ws] in _PDF_WS:
+                    after_val_ws += 1
+                if (
+                    val_pos == d_start
+                    or (val_pos < n and data[val_pos] not in _PDF_WS_OR_DELIM)
+                    or (after_val_ws < n and data[after_val_ws] == 37)  # '%' comment after /Length
+                    or _PDF_INDIRECT_REF_TAIL_RE.match(data, val_pos) is not None
+                ):
+                    length_invalid = True
+                    pos = after_name
+                    continue
+                length_value = int(data[d_start:val_pos])
+                pos = val_pos
+                continue
+        pos += 1
+    if dict_depth != 0 or array_depth != 0:
+        return None
+    return pos, (None if length_invalid else length_value)
+
+
+def _strip_verified_pdf_stream_bodies(pdf_bytes: bytes) -> bytes:
+    """Strip only length-verified PDF stream bodies so dictionary/structure tokens stay intact.
+
+    A ``stream\\r?\\n...endstream`` body is skipped only when its immediately preceding
+    indirect-object dictionary specifies a single explicit non-negative literal integer
+    ``/Length <N>`` (not an indirect ``N 0 R`` reference) and ``stream_body_start + N``
+    lands directly on optional ``\\r\\n``/``\\n``/``\\r`` + ``endstream``. Missing, indirect,
+    negative, ambiguous, malformed, or out-of-bounds lengths keep bytes intact (fail closed).
+    """
+    n = len(pdf_bytes)
+    out: list[bytes] = []
+    cursor = 0
+    pos = 0
+    while pos < n:
+        match = _PDF_TOP_SCAN_RE.search(pdf_bytes, pos)
+        if match is None:
+            break
+        start = match.start()
+        token = match.group(0)
+        if token == b"%":
+            pos = _skip_pdf_ws_and_comments(pdf_bytes, start)
+            continue
+        if token == b"(":
+            end = _skip_pdf_literal_string(pdf_bytes, start)
+            if end < 0:
+                break
+            pos = end
+            continue
+        if token == b"[":
+            end = _skip_pdf_array(pdf_bytes, start)
+            if end < 0:
+                break
+            pos = end
+            continue
+        if token == b"<":
+            if pdf_bytes[start : start + 2] == b"<<":
+                parsed = _parse_pdf_dict_and_length(pdf_bytes, start)
+                if parsed is None:
+                    break
+                pos = parsed[0]
+                continue
+            gt = pdf_bytes.find(b">", start + 1)
+            if gt < 0:
+                break
+            pos = gt + 1
+            continue
+
+        obj_body_pos = _skip_pdf_ws_and_comments(pdf_bytes, match.end())
+        if pdf_bytes[obj_body_pos : obj_body_pos + 2] != b"<<":
+            pos = obj_body_pos
+            continue
+        parsed = _parse_pdf_dict_and_length(pdf_bytes, obj_body_pos)
+        if parsed is None:
+            break
+        dict_end, length = parsed
+        stream_match = _PDF_STREAM_START_RE.match(pdf_bytes, dict_end)
+        if stream_match is None:
+            pos = dict_end
+            continue
+        stream_body_start = stream_match.end()
+        if length is None:
+            break
+        end_pos = stream_body_start + length
+        if end_pos > n:
+            break
+        end_match = _PDF_ENDSTREAM_AFTER_BODY_RE.match(pdf_bytes, end_pos)
+        if end_match is None:
+            break
+        out.append(pdf_bytes[cursor:stream_body_start])
+        cursor = end_pos
+        pos = end_match.end()
+
+    if not out:
+        return pdf_bytes
+    out.append(pdf_bytes[cursor:])
+    return b"".join(out)
 
 
 def slice_pdf_page_bytes(
@@ -3644,7 +3906,7 @@ def slice_pdf_page_bytes(
 
     if sliced is None or not sliced.startswith(b"%PDF-") or len(sliced) > max_pdf_bytes:
         return None
-    if _FORBIDDEN_SLICE_PDF_TOKENS_RE.search(sliced) is not None:
+    if _FORBIDDEN_SLICE_PDF_TOKENS_RE.search(_strip_verified_pdf_stream_bodies(sliced)) is not None:
         return None
     return sliced
 

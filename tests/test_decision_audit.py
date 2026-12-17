@@ -5131,10 +5131,13 @@ def _make_single_page_pdf_variant(
     with_image_xobject_metadata: bool = False,
     with_piece_info: bool = False,
     with_page_aa_js: bool = False,
+    with_obj_stm: bool = False,
     incompressible_image_bytes: int = 0,
+    raw_image_stream_payload: bytes | None = None,
 ) -> bytes:
     """Build a minimal valid 1-page PDF with configurable security test features."""
-    import os
+    import random
+    import zlib
 
     objs: list[bytes] = []
     # 1: Catalog
@@ -5143,6 +5146,7 @@ def _make_single_page_pdf_variant(
     objs.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
 
     extra_page_entries: list[bytes] = []
+    extra_resource_entries: list[bytes] = []
     xobj_entries: list[bytes] = []
     content_extra = b""
 
@@ -5180,7 +5184,11 @@ def _make_single_page_pdf_variant(
         )
         extra_page_entries.append(f"/Metadata {meta_id} 0 R".encode("ascii"))
 
-    if with_image_xobject_metadata or incompressible_image_bytes > 0:
+    if (
+        with_image_xobject_metadata
+        or incompressible_image_bytes > 0
+        or raw_image_stream_payload is not None
+    ):
         img_meta_clause = b""
         if with_image_xobject_metadata:
             imeta = b"<x:xmpmeta>IMAGE-XOBJ-SECRET-XMP</x:xmpmeta>"
@@ -5192,15 +5200,24 @@ def _make_single_page_pdf_variant(
                 + b"\nendstream"
             )
             img_meta_clause = f" /Metadata {imeta_id} 0 R".encode("ascii")
-        if incompressible_image_bytes > 0:
+        filter_clause = ""
+        if raw_image_stream_payload is not None:
+            pad = (-len(raw_image_stream_payload)) % 3
+            padded_rgb = raw_image_stream_payload + (b"\x00" * pad)
+            w, h = max(1, len(padded_rgb) // 3), 1
+            # Stored (level=0) FlateDecode keeps raw payload bytes verbatim after PDFium save.
+            img_raw = zlib.compress(padded_rgb, level=0)
+            filter_clause = " /Filter /FlateDecode"
+        elif incompressible_image_bytes > 0:
             w, h = 200, max(1, incompressible_image_bytes // 600)
-            img_raw = os.urandom(w * h * 3)
+            img_raw = random.Random(0).randbytes(w * h * 3)  # noqa: S311 - deterministic test fixture
         else:
             w, h = 2, 2
             img_raw = b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00"
         img_id = _add(
             f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} "
-            f"/ColorSpace /DeviceRGB /BitsPerComponent 8{img_meta_clause.decode('ascii')} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8{filter_clause}"
+            f"{img_meta_clause.decode('ascii')} "
             f"/Length {len(img_raw)} >>\nstream\n".encode("ascii")
             + img_raw
             + b"\nendstream"
@@ -5214,12 +5231,25 @@ def _make_single_page_pdf_variant(
     if with_page_aa_js:
         extra_page_entries.append(b"/AA << /O << /S /JavaScript /JS (app.alert('secret')) >> >>")
 
+    if with_obj_stm:
+        objstm_body = b"99 0 <</S /JavaScript /JS (app.alert('hidden'))>>"
+        objstm_id = _add(
+            f"<< /Type /ObjStm /N 1 /First 5 /Length {len(objstm_body)} >>\nstream\n".encode(
+                "ascii"
+            )
+            + objstm_body
+            + b"\nendstream"
+        )
+        extra_resource_entries.append(f"/CustomObj {objstm_id} 0 R".encode("ascii"))
+
     res_xobj = (b" /XObject << " + b" ".join(xobj_entries) + b" >>") if xobj_entries else b""
+    res_extra = (b" " + b" ".join(extra_resource_entries)) if extra_resource_entries else b""
     extra_clause = (b" " + b" ".join(extra_page_entries)) if extra_page_entries else b""
     objs[2] = (
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
         b"/Resources << /Font << /F1 4 0 R >>"
         + res_xobj
+        + res_extra
         + b" >> /Contents 5 0 R"
         + extra_clause
         + b" >>"
@@ -5355,3 +5385,155 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
         big_pdf, 0, essay_id=seq_id, max_bytes=1_200_000
     )
     assert att_big is not None and att_big[0] == "application/pdf"
+
+
+def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_closed_on_structure(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    from essay_writer.citations import cite_open
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9631-1"
+    seq_folder = work_dir(seq_id)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Clean 1-page PDF whose raw /Image stream pixels contain forbidden-looking token bytes
+    # MUST slice cleanly as application/pdf without false-positive rejection.
+    token_pixels = b"/AA /JS /EF /Metadata /PieceInfo "
+    clean_img_pdf = sources_dir / "clean-image-tokens.pdf"
+    clean_img_pdf.write_bytes(_make_single_page_pdf_variant(raw_image_stream_payload=token_pixels))
+    sliced = cite_open.slice_pdf_page_bytes(clean_img_pdf, 0, essay_id=seq_id)
+    assert sliced is not None
+    assert token_pixels in sliced
+    att_clean = cite_open.extract_pdf_page_visual_attachment(clean_img_pdf, 0, essay_id=seq_id)
+    assert att_clean is not None and att_clean[0] == "application/pdf"
+
+    # 2. Structural /Metadata, /PieceInfo, /AA JS, and /ObjStm MUST still fail closed -> PNG
+    for label, kwargs in (
+        ("page_meta", {"with_page_metadata": True}),
+        ("piece_info", {"with_piece_info": True}),
+        ("page_aa_js", {"with_page_aa_js": True}),
+        ("obj_stm", {"with_obj_stm": True}),
+    ):
+        variant_pdf = sources_dir / f"struct-{label}.pdf"
+        variant_pdf.write_bytes(_make_single_page_pdf_variant(**kwargs))
+        assert cite_open.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
+        att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
+        assert att is not None and att[0] == "image/png", label
+
+    # 3. Spoofed endstream, indirect/negative/missing/OOB /Length, and fake stream inside
+    # a dictionary literal string MUST fail closed (never strip hidden dictionary tokens).
+    bypass_samples: tuple[tuple[str, bytes], ...] = (
+        (
+            "spoofed_endstream_mismatched_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 4 >>\nstream\nabcd\n/AA << /O << /S /JS /JS (x) >> >>\nendstream\nendobj\n",
+        ),
+        (
+            "spoofed_endstream_trailing_dict",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstream\n<< /AA << /O << /S /JS /JS (x) >> >> >>\nendstream\nendobj\n",
+        ),
+        (
+            "indirect_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 2 0 R >>\nstream\n/AA /JS\nendstream\nendobj\n2 0 obj\n7\nendobj\n",
+        ),
+        (
+            "comment_split_indirect_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 7 % sneaky\n0 R >>\nstream\n/AA /JS\nendstream\nendobj\n",
+        ),
+        (
+            "negative_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length -5 >>\nstream\n/Metadata\nendstream\nendobj\n",
+        ),
+        (
+            "missing_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n/PieceInfo\nendstream\nendobj\n",
+        ),
+        (
+            "oob_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 999999 >>\nstream\n/EF\nendstream\nendobj\n",
+        ),
+        (
+            "obj_stm_dict",
+            b"%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Length 12 >>\nstream\n2 0 <</A 1>>\nendstream\nendobj\n",
+        ),
+        (
+            "duplicate_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 7 /Length 7 >>\nstream\n/AA /JS\nendstream\nendobj\n",
+        ),
+        (
+            "fake_stream_in_literal_string",
+            b"%PDF-1.7\n1 0 obj\n<< /Title (99 0 obj\n<< /Length 45 >>\nstream\n) /AA << /O << /S /JS /JS (evil) >> >> /End (endstream) >>\nendobj\n",
+        ),
+    )
+    for label, raw_pdf in bypass_samples:
+        stripped = cite_open._strip_verified_pdf_stream_bodies(raw_pdf)  # noqa: SLF001
+        assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped) is not None, label  # noqa: SLF001
+
+    # Verified stream with sibling /Length1 (e.g. TrueType font stream) and \r endstream EOL
+    # strips its verified body cleanly without rejecting /Length1 as a duplicate /Length.
+    font_stream_pdf = (
+        b"%PDF-1.7\n1 0 obj\n<< /Length1 9000 /Length 7 >>\nstream\n/AA /JS\rendstream\nendobj\n"
+    )
+    stripped_font = cite_open._strip_verified_pdf_stream_bodies(font_stream_pdf)  # noqa: SLF001
+    assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None  # noqa: SLF001
+
+    # End-to-end check: if serialized slice contains spoofed endstream or indirect /Length,
+    # slice_pdf_page_bytes returns None and extract_pdf_page_visual_attachment falls back to PNG.
+    base_clean = sources_dir / "clean-fallback-target.pdf"
+    base_clean.write_bytes(_make_single_page_pdf_variant())
+    for label, poisoned_slice in (
+        bypass_samples[0],
+        bypass_samples[2],
+        bypass_samples[6],
+    ):
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                cite_open,
+                "_save_pdf_bounded",
+                lambda _doc, *, max_bytes, _payload=poisoned_slice: _payload,
+            )
+            assert cite_open.slice_pdf_page_bytes(base_clean, 0, essay_id=seq_id) is None, label
+            att = cite_open.extract_pdf_page_visual_attachment(base_clean, 0, essay_id=seq_id)
+            assert att is not None and att[0] == "image/png", label
+
+    # 4. _save_pdf_bounded._write_block checks bounds BEFORE ctypes.string_at (no oversized copy)
+    big_pdf = sources_dir / "big-precheck.pdf"
+    big_pdf.write_bytes(_make_single_page_pdf_variant(incompressible_image_bytes=180_000))
+    copied_sizes: list[int] = []
+    real_string_at = ctypes.string_at
+
+    def tracking_string_at(ptr: Any, size: int = -1) -> bytes:
+        copied_sizes.append(int(size))
+        return real_string_at(ptr, size)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ctypes, "string_at", tracking_string_at)
+        assert (
+            cite_open.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000)
+            is None
+        )
+    assert sum(copied_sizes) <= 40_000
+
+    # Null p_data in _save_pdf_bounded._write_block fails closed before calling ctypes.string_at
+    null_string_at_calls = 0
+
+    def forbid_string_at(ptr: Any, size: int = -1) -> bytes:
+        nonlocal null_string_at_calls
+        null_string_at_calls += 1
+        return real_string_at(ptr, size)
+
+    def fake_save_null_ptr(_raw: Any, file_write_ref: Any, _flags: int) -> int:
+        fw = file_write_ref._obj  # noqa: SLF001
+        return int(fw.WriteBlock(ctypes.byref(fw), None, 16))
+
+    from types import SimpleNamespace
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ctypes, "string_at", forbid_string_at)
+        mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_null_ptr)
+        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
+    assert null_string_at_calls == 0
