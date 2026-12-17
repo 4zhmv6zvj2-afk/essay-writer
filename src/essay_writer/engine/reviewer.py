@@ -25,6 +25,7 @@ from essay_writer.domain.claim_audit import (
     extract_claim_audit_items,
     format_claim_support_note,
     merge_priority_audit_sentence_ids,
+    order_priority_rubric_criteria,
     priority_audit_sentence_ids,
     short_citation_for_record,
 )
@@ -134,6 +135,7 @@ class ReviewContext:
     claim_audit_items: tuple[Mapping[str, Any], ...] = ()
     rubric_audit_checklist: tuple[Mapping[str, Any], ...] = ()
     priority_audit_sentence_ids: tuple[str, ...] = ()
+    priority_rubric_criteria: tuple[str, ...] = ()
     planned_claims_by_section: Mapping[str, tuple[Mapping[str, Any], ...]] = MappingProxyType({})
 
     def to_dict(self) -> dict[str, Any]:
@@ -159,6 +161,7 @@ class ReviewContext:
             else None,
             "claim_audit_items": [dict(item) for item in self.claim_audit_items],
             "priority_audit_sentence_ids": list(self.priority_audit_sentence_ids),
+            "priority_rubric_criteria": list(self.priority_rubric_criteria),
             "planned_claims_by_section": planned_out,
             "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
             "untrusted": True,
@@ -242,6 +245,7 @@ def inspect_for_review(
             semantic_flags = None
 
     rubric_coverage: dict[int, str] = {}
+    rubric_priority_indices: list[int] = []
     if (
         semantic_live
         and not claim_provider_failed
@@ -254,9 +258,11 @@ def inspect_for_review(
                 contract,
                 work_dir=ro_store.db_path.parent,
                 is_archived=is_archived(ro_store.essay_id, folder=ro_store.db_path.parent),
+                priority_indices_out=rubric_priority_indices,
             )
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             rubric_coverage = {}
+            rubric_priority_indices = []
 
     annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, semantic_flags)
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
@@ -285,6 +291,15 @@ def inspect_for_review(
         if rubric_coverage
         else base_rubric_checklist
     )
+    priority_rubric = (
+        order_priority_rubric_criteria(
+            contract.rubric_criteria,
+            rubric_coverage,
+            rubric_priority_indices,
+        )
+        if (contract is not None and rubric_coverage)
+        else ()
+    )
 
     return ReviewContext(
         essay_id=ro_store.essay_id,
@@ -297,6 +312,7 @@ def inspect_for_review(
         claim_audit_items=claim_items,
         rubric_audit_checklist=rubric_checklist,
         priority_audit_sentence_ids=priority_ids,
+        priority_rubric_criteria=priority_rubric,
         planned_claims_by_section=planned_claims,
     )
 

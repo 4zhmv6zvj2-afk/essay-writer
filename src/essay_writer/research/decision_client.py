@@ -477,6 +477,18 @@ def _normalize_criteria(raw: Mapping[str, str] | Sequence[str] | None) -> dict[s
     return out
 
 
+def _normalize_score_criteria(raw: Mapping[str, str] | Sequence[str] | None) -> list[str]:
+    if raw is None or isinstance(raw, (str, bytes)):
+        return []
+    if isinstance(raw, Mapping):
+        return [
+            v.strip()
+            for k, v in raw.items()
+            if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+        ]
+    return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
+
+
 def _elapsed_ms(started: float) -> int:
     return max(0, int((time.monotonic() - started) * 1000.0))
 
@@ -586,9 +598,10 @@ def _build_request_body(
                 return None
             spec["criteria"] = criteria
         elif q.kind == "score":
-            levels = _normalize_criteria(q.criteria)
-            if levels:
-                spec["levels"] = levels
+            score_criteria = _normalize_score_criteria(q.criteria)
+            if not (2 <= len(score_criteria) <= 255):
+                return None
+            spec["criteria"] = score_criteria
         q_map[q.question_id] = spec
     payload = {
         "model": model,
@@ -738,8 +751,11 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
         )
 
     # question.kind == "score"
+    score_criteria = _normalize_score_criteria(question.criteria)
+    score_lo: float | None = -0.5 if len(score_criteria) >= 2 else None
+    score_hi: float | None = (len(score_criteria) - 0.5) if len(score_criteria) >= 2 else None
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        score_val = _finite_float(raw)
+        score_val = _finite_float(raw, lo=score_lo, hi=score_hi)
         if score_val is None:
             return None
         return DecisionAnswer(question_id=qid, kind="score", score=score_val)
@@ -750,7 +766,7 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
         val = raw.get(key)
         if val is None:
             continue
-        score_val = _finite_float(val)
+        score_val = _finite_float(val, lo=score_lo, hi=score_hi)
         break
     if score_val is None:
         return None
