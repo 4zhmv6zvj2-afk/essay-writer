@@ -8,6 +8,7 @@ port so ``mcp/tool_research.py`` stays a thin transport adapter with zero direct
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -522,17 +523,37 @@ def save_verified_evidence(
     source_relevance_by_id: dict[str, dict[str, Any]] = {}
     registry_retracted_ids: list[str] = []
 
-    for rec in verified.catalog.records:
+    def _run_registry_check(
+        key: tuple[str | None, str, str],
+    ) -> Mapping[str, Any] | None:
+        doi, title, year = key
         try:
-            registry_check: Mapping[str, Any] | None = (
-                active_providers.check_two_registry_existence(
-                    doi=rec.doi,
-                    title=rec.title,
-                    year=rec.year,
-                )
+            return active_providers.check_two_registry_existence(
+                doi=doi,
+                title=title,
+                year=year,
             )
         except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
-            registry_check = None
+            return None
+
+    unique_keys: list[tuple[str | None, str, str]] = list(
+        dict.fromkeys((rec.doi, rec.title, rec.year) for rec in verified.catalog.records)
+    )
+    registry_checks_by_key: dict[tuple[str | None, str, str], Mapping[str, Any] | None] = {}
+    if len(unique_keys) == 1:
+        only_key = unique_keys[0]
+        registry_checks_by_key[only_key] = _run_registry_check(only_key)
+    elif len(unique_keys) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(unique_keys))) as pool:
+            futures = {key: pool.submit(_run_registry_check, key) for key in unique_keys}
+            for key in unique_keys:
+                try:
+                    registry_checks_by_key[key] = futures[key].result()
+                except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
+                    registry_checks_by_key[key] = None
+
+    for rec in verified.catalog.records:
+        registry_check = registry_checks_by_key.get((rec.doi, rec.title, rec.year))
 
         final_rec = rec
         if (
