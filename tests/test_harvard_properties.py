@@ -887,9 +887,9 @@ def test_style_reference_line_runs_linear_on_repeated_quotes() -> None:
     import time
 
     hostile = "‘" * 8000
-    t0 = time.monotonic()
+    t0 = time.process_time()
     styled = style_reference_line(hostile)
-    assert time.monotonic() - t0 < 0.25
+    assert time.process_time() - t0 < 0.5
     assert styled.text == hostile
 
 

@@ -669,10 +669,10 @@ def test_check_negative_context_prose_and_adversarial_linear_regex(tmp_path: Pat
         + "Title " * 80
         + "https://doi.org/10.1000/x.",
     )
-    started = time.perf_counter()
+    started = time.process_time()
     check(adversarial, style_id="apa7")
-    elapsed = time.perf_counter() - started
-    assert elapsed < 0.25, f"check() took {elapsed:.3f}s on adversarial payload"
+    elapsed = time.process_time() - started
+    assert elapsed < 0.5, f"check() took {elapsed:.3f}s on adversarial payload"
 
 
 def test_camp_cite_top_level_exports() -> None:

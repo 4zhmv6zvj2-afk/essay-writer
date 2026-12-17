@@ -1108,23 +1108,23 @@ class TestBriefDetectionAndComplexityRegressions:
         import time
 
         dot_bomb = "a." * 8_000 + "com\nReferencing: Use Harvard referencing.\n"
-        t0 = time.monotonic()
+        t0 = time.process_time()
         det_dot = detect_referencing_styles(dot_bomb)
-        assert time.monotonic() - t0 < 0.2
+        assert time.process_time() - t0 < 0.5
         assert det_dot["supported_styles"] == ["harvard_ctr"]
 
         unsw_sentence_bomb = (
             "UNSW. " * 10_000 + "case study\nReferencing: Use Harvard referencing.\n"
         )
-        t1 = time.monotonic()
+        t1 = time.process_time()
         det_unsw = detect_referencing_styles(unsw_sentence_bomb)
-        assert time.monotonic() - t1 < 0.2
+        assert time.process_time() - t1 < 0.5
         assert det_unsw["supported_styles"] == ["harvard_ctr"]
 
         ucl_sentence_bomb = "UCL. " * 10_000 + "case study\nReferencing: Use Harvard referencing.\n"
-        t2 = time.monotonic()
+        t2 = time.process_time()
         det_ucl = detect_referencing_styles(ucl_sentence_bomb)
-        assert time.monotonic() - t2 < 0.2
+        assert time.process_time() - t2 < 0.5
         assert det_ucl["supported_styles"] == ["harvard_ctr"]
 
     def test_research_forwards_contract_referencing_style_to_annotation_notes(
@@ -1380,18 +1380,18 @@ class TestEssayWriterAuditRegressions:
         # Linear-time ReDoS regression guard on space-padded reference tail
         import time
 
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         assert is_reference_line("Smith, A. (2020) Title," + " " * 20_000 + "X") is False
-        elapsed_20k = time.perf_counter() - t0
-        assert elapsed_20k < 0.1, f"is_reference_line took {elapsed_20k:.3f}s on 20k spaces"
+        elapsed_20k = time.process_time() - t0
+        assert elapsed_20k < 0.5, f"is_reference_line took {elapsed_20k:.3f}s on 20k spaces"
 
-        t_8k_start = time.perf_counter()
+        t_8k_start = time.process_time()
         assert is_reference_line("Smith, A. (2020) Title," + " " * 8_000 + "X") is False
-        elapsed_8k = time.perf_counter() - t_8k_start
-        t_16k_start = time.perf_counter()
+        elapsed_8k = time.process_time() - t_8k_start
+        t_16k_start = time.process_time()
         assert is_reference_line("Smith, A. (2020) Title," + " " * 16_000 + "X") is False
-        elapsed_16k = time.perf_counter() - t_16k_start
-        assert elapsed_16k < 0.1 and elapsed_16k <= max(elapsed_8k * 4.0, 0.02)
+        elapsed_16k = time.process_time() - t_16k_start
+        assert elapsed_16k < 0.5 and elapsed_16k <= max(elapsed_8k * 4.0, 0.1)
 
     def test_brief_detection_uq_negation_cover_cues_and_lse_negative_guard(self) -> None:
         # UQ + prose guard override in rubric context

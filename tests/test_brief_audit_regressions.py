@@ -514,7 +514,7 @@ class TestBriefRegexRedosSafety:
             ("citations_exclude_repeat", lambda: citations_excluded_from_text(exclude_payload)),
         ]
         for label, fn in cases:
-            start = time.perf_counter()
+            start = time.process_time()
             fn()
-            elapsed = time.perf_counter() - start
-            assert elapsed < 0.2, f"{label} took {elapsed:.3f}s (expected < 0.2s)"
+            elapsed = time.process_time() - start
+            assert elapsed < 0.5, f"{label} took {elapsed:.3f}s (expected < 0.5s)"

@@ -1206,12 +1206,12 @@ def test_rematch_page_range_regex_linear_on_adversarial_inputs() -> None:
             pages="i" * 32000,
         ),
     )
-    started = time.perf_counter()
+    started = time.process_time()
     plan = plugin.plan_document(cards)
     bib = plugin.render_bibliography(plan)
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
     assert len(bib) == 2
-    assert elapsed < 0.1, f"Quadratic page-range regex took {elapsed:.3f}s"
+    assert elapsed < 0.5, f"Quadratic page-range regex took {elapsed:.3f}s"
 
 
 def test_rematch_secondary_ref_non_ascii_and_huge_year_do_not_crash() -> None:

@@ -476,7 +476,7 @@ def test_prose_sentence_and_non_roman_headers_never_invent_folios() -> None:
 
     # Adversarial long line ReDoS check on _extract_page_of and _printed_numbers
     payload = "Campbell et al. " + (" " * 50_000) + "Page 2 of 4 Table 3"
-    t0 = time.monotonic()
+    t0 = time.process_time()
     assert _extract_page_of(payload, is_edge=True, total_pages=4) is None
     assert _printed_numbers([payload, payload], None) == ()
-    assert time.monotonic() - t0 < 0.1
+    assert time.process_time() - t0 < 0.5

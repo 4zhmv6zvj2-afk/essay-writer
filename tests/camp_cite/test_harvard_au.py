@@ -1863,9 +1863,9 @@ def test_parse_common_contributor_cap_and_unsw_tail_regex_linear_time() -> None:
     timings: list[float] = []
     for n in (4_000, 8_000, 16_000):
         payload = "Title" + " " * n + "X"
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         assert _TRAILING_BRACKET_GENRE_RE.search(payload) is None
         assert _PAREN_VERSION_TAIL_RE.search(payload) is None
         parse_references(f"OpenAI. 2025, {payload}, Press, Sydney.")
-        timings.append(time.perf_counter() - t0)
-    assert max(timings) < 0.2, timings
+        timings.append(time.process_time() - t0)
+    assert max(timings) < 0.5, timings

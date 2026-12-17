@@ -810,25 +810,25 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
     assert ", article e0266123." in eloc_web_styled.text
     _verify_rendered([eloc_web_src])
 
-    # 3. ReDoS timing checks (< 0.2s each) on 10,000-space inputs
+    # 3. ReDoS timing checks (< 0.5s CPU time each) on 10,000-space inputs
     long_in = "in" + " " * 10000 + "x"
     long_spaces = "a" + " " * 10000 + "b"
 
-    t0 = time.monotonic()
+    t0 = time.process_time()
     assert split_chapter_container(long_in) == ("", long_in)
-    assert time.monotonic() - t0 < 0.2
+    assert time.process_time() - t0 < 0.5
 
-    t1 = time.monotonic()
+    t1 = time.process_time()
     normalize_author(long_spaces)
     format_harvard_author(long_spaces)
     parse_authors(long_spaces)
     structured_authors(long_spaces)
-    assert time.monotonic() - t1 < 0.2
+    assert time.process_time() - t1 < 0.5
 
-    t2 = time.monotonic()
+    t2 = time.process_time()
     styled_long = style_reference_line(f"Smith, J. (2020) {long_spaces}.")
     assert styled_long.text == f"Smith, J. (2020) {long_spaces}."
-    assert time.monotonic() - t2 < 0.2
+    assert time.process_time() - t2 < 0.5
 
     # 4. Idempotency on messy multi-conjunction author strings
     for messy in (

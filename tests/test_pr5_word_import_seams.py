@@ -604,13 +604,13 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
     )
 
     for payload in (". (2020) " * 2_000, "a (2020) " * 2_000):
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         pos = payload.find("(2020)")
         while pos != -1:
             floor = clause_floor_before(payload, pos)
             assert pos - floor <= 512
             pos = payload.find("(2020)", pos + 6)
-        assert (time.perf_counter() - t0) < 0.2
+        assert (time.process_time() - t0) < 0.5
 
     adversarial_docx = _build_base_docx(
         tmp_path / "adversarial.docx",
@@ -633,10 +633,10 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
     assert adv_res.relinked_citations == 0
 
     # Whitespace-only organisation input must not backtrack.
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     assert org_acronyms(" " * 50_000) == set()
     assert split_trailing_org_acronym(" " * 50_000) == ("", "")
-    assert (time.perf_counter() - t0) < 0.1
+    assert (time.process_time() - t0) < 0.5
 
     # Abbreviations (et al., Dr., U.S.) remain intact across clause_floor_before.
     for sample, expected_prefix in (

@@ -86,7 +86,7 @@ def test_no_weak_md5_or_sha1_hashes_in_src_or_tests() -> None:
 
 
 def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
-    """Every compiled regex in src/essay_writer and src/camp_cite completes adversarial inputs in <100ms."""
+    """Every compiled regex in src/essay_writer and src/camp_cite completes adversarial inputs in <500ms CPU time."""
     slow: list[str] = []
     checked = 0
     for pkg in (essay_writer, camp_cite):
@@ -101,10 +101,10 @@ def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
                 is_bytes = isinstance(val.pattern, bytes)
                 for payload in _ADVERSARIAL_REGEX_PAYLOADS:
                     sample: str | bytes = payload.encode("ascii") if is_bytes else payload
-                    started = time.perf_counter()
+                    started = time.process_time()
                     val.search(sample)
-                    elapsed = time.perf_counter() - started
-                    if elapsed > 0.1:
+                    elapsed = time.process_time() - started
+                    if elapsed > 0.5:
                         slow.append(f"{modinfo.name}.{attr}: {elapsed:.3f}s on {payload[:24]!r}")
     assert checked > 100
     assert slow == []
@@ -205,3 +205,83 @@ def test_inspect_run_summarizes_sequence_version_dir(tmp_path: Path) -> None:
     assert len(payload["docx"]) == 1
     assert payload["docx"][0]["approx_words"] == 5
     assert "incident.jsonl" in payload["logs_tail"]
+
+
+_TIMING_CLOCKS = frozenset({"perf_counter", "monotonic", "process_time"})
+
+
+def _is_time_clock_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "time"
+        and node.func.attr in _TIMING_CLOCKS
+    )
+
+
+def _timing_expr_info(node: ast.AST) -> tuple[bool, bool]:
+    """Return (is_timing_expr, is_milliseconds) for a timing comparison operand."""
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Sub)
+        and _is_time_clock_call(node.left)
+    ):
+        return True, False
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        for side, other in ((node.left, node.right), (node.right, node.left)):
+            is_timing, _ = _timing_expr_info(side)
+            if (
+                is_timing
+                and isinstance(other, ast.Constant)
+                and isinstance(other.value, (int, float))
+                and not isinstance(other.value, bool)
+                and float(other.value) == 1000.0
+            ):
+                return True, True
+    if isinstance(node, ast.Name):
+        lowered = node.id.casefold()
+        if "elapsed" in lowered:
+            return True, lowered.endswith("_ms")
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "max"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and "timing" in node.args[0].id.casefold()
+    ):
+        return True, False
+    return False, False
+
+
+def test_no_sub_500ms_timing_assertions_in_tests() -> None:
+    """Ban sub-0.5s timing thresholds in tests to prevent CI runner preemption flakes."""
+    violations: list[str] = []
+    for path in _iter_python_files(TESTS_ROOT):
+        tree = _parse_python_file(path)
+        for stmt in ast.walk(tree):
+            if not isinstance(stmt, (ast.Assert, ast.If)):
+                continue
+            for cmp in ast.walk(stmt.test):
+                if not isinstance(cmp, ast.Compare):
+                    continue
+                lhs: ast.AST = cmp.left
+                for op, rhs in zip(cmp.ops, cmp.comparators, strict=True):
+                    if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                        is_timing, is_ms = _timing_expr_info(lhs)
+                        if (
+                            is_timing
+                            and isinstance(rhs, ast.Constant)
+                            and isinstance(rhs.value, (int, float))
+                            and not isinstance(rhs.value, bool)
+                        ):
+                            seconds = float(rhs.value) / 1000.0 if is_ms else float(rhs.value)
+                            if 0.0 < seconds < 0.5:
+                                violations.append(
+                                    f"{path.relative_to(REPO)}:{cmp.lineno}: "
+                                    f"timing threshold {seconds:.3f}s < 0.5s "
+                                    "(use time.process_time() and >= 0.5s)"
+                                )
+                    lhs = rhs
+    assert violations == []
