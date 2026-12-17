@@ -621,8 +621,24 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
         return _resp(
             {
                 "answers": {
-                    "p01": {"choice": "contradicts_claim", "confidence": 0.91},
-                    "p02": {"choice": "supports_claim", "confidence": 0.88},
+                    "p01": {
+                        "choice": "contradicts_claim",
+                        "confidence": 0.91,
+                        "probabilities": {
+                            "contradicts_claim": 0.91,
+                            "supports_claim": 0.05,
+                            "weak_or_tangential": 0.04,
+                        },
+                    },
+                    "p02": {
+                        "choice": "supports_claim",
+                        "confidence": 0.88,
+                        "probabilities": {
+                            "supports_claim": 0.88,
+                            "weak_or_tangential": 0.10,
+                            "contradicts_claim": 0.02,
+                        },
+                    },
                 }
             }
         )
@@ -1142,8 +1158,14 @@ def test_stop1_semantic_plan_warnings_separate_key_and_plan_sha_untouched(
         return _resp(
             {
                 "answers": {
-                    "p01": {"choice": "contradicts_claim"},
-                    "p02": {"choice": "weak_or_tangential"},
+                    "p01": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
+                    },
+                    "p02": {
+                        "choice": "weak_or_tangential",
+                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                    },
                 }
             }
         )
@@ -1306,11 +1328,32 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
         return _resp(
             {
                 "answers": {
-                    "c01": {"choice": "extrapolatory"},
+                    "c01": {
+                        "choice": "extrapolatory",
+                        "probabilities": {
+                            "extrapolatory": 0.80,
+                            "supported": 0.15,
+                            "contradicted": 0.05,
+                        },
+                    },
                     "c01_rev": {"probability": 0.12},
-                    "c02": {"choice": "supported"},
+                    "c02": {
+                        "choice": "supported",
+                        "probabilities": {
+                            "supported": 0.85,
+                            "extrapolatory": 0.10,
+                            "contradicted": 0.05,
+                        },
+                    },
                     "c02_rev": {"probability": 0.05},
-                    "c03": {"choice": "supported"},
+                    "c03": {
+                        "choice": "supported",
+                        "probabilities": {
+                            "supported": 0.85,
+                            "extrapolatory": 0.10,
+                            "contradicted": 0.05,
+                        },
+                    },
                     "c03_rev": {"probability": 0.88},  # internal noul promotion -> contradicted!
                 }
             }
@@ -1706,8 +1749,14 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
         return _resp(
             {
                 "answers": {
-                    "p01": {"choice": "contradicts_claim"},
-                    "p02": {"choice": "weak_or_tangential"},
+                    "p01": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
+                    },
+                    "p02": {
+                        "choice": "weak_or_tangential",
+                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                    },
                 }
             }
         )
@@ -2284,11 +2333,35 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
                 # Promote c02 via internal _rev reversal threshold (>= 0.70)
                 answers[qid] = {"probability": 0.88 if qid == "c02_rev" else 0.05}
             elif qid == "c01":
-                answers[qid] = {"choice": "contradicted", "confidence": 0.92}
+                answers[qid] = {
+                    "choice": "contradicted",
+                    "confidence": 0.92,
+                    "probabilities": {
+                        "contradicted": 0.92,
+                        "extrapolatory": 0.05,
+                        "supported": 0.03,
+                    },
+                }
             elif qid == "c03":
-                answers[qid] = {"choice": "extrapolatory", "confidence": 0.81}
+                answers[qid] = {
+                    "choice": "extrapolatory",
+                    "confidence": 0.81,
+                    "probabilities": {
+                        "extrapolatory": 0.81,
+                        "supported": 0.14,
+                        "contradicted": 0.05,
+                    },
+                }
             else:
-                answers[qid] = {"choice": "supported", "confidence": 0.90}
+                answers[qid] = {
+                    "choice": "supported",
+                    "confidence": 0.90,
+                    "probabilities": {
+                        "supported": 0.90,
+                        "extrapolatory": 0.07,
+                        "contradicted": 0.03,
+                    },
+                }
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", fake_open_url)
@@ -2670,11 +2743,20 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
             return _resp(
                 {
                     "answers": {
-                        "c01": {"choice": "contradicted"},
+                        "c01": {
+                            "choice": "contradicted",
+                            "probabilities": {"contradicted": 0.90, "supported": 0.10},
+                        },
                         "c01_rev": {"probability": 0.90},
-                        "c02": {"choice": "contradicted"},
+                        "c02": {
+                            "choice": "contradicted",
+                            "probabilities": {"contradicted": 0.85, "supported": 0.15},
+                        },
                         "c02_rev": {"probability": 0.85},
-                        "c03": {"choice": "extrapolatory"},
+                        "c03": {
+                            "choice": "extrapolatory",
+                            "probabilities": {"extrapolatory": 0.82, "supported": 0.18},
+                        },
                         "c03_rev": {"probability": 0.08},
                     }
                 }
@@ -2688,7 +2770,16 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
             ans: dict[str, Any] = {}
             for qid, spec in body["questions"].items():
                 ans[qid] = (
-                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                    {
+                        "choice": "supported",
+                        "probabilities": {
+                            "supported": 0.88,
+                            "extrapolatory": 0.08,
+                            "contradicted": 0.04,
+                        },
+                    }
+                    if spec["type"] == "choice"
+                    else {"probability": 0.05}
                 )
             return _resp({"answers": ans})
         post_log.append("rubric")
@@ -2901,17 +2992,33 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         q_ids = list(body["questions"].keys())
         if "p01" in q_ids:
             # Primary google_cloud returns supports_claim; fallback gemini returns contradicts_claim.
-            choice = (
-                "supports_claim" if host == "aiplatform.googleapis.com" else "contradicts_claim"
-            )
-            return _resp({"answers": {qid: {"choice": choice} for qid in q_ids}})
-        choice = "supported" if host == "aiplatform.googleapis.com" else "extrapolatory"
+            if host == "aiplatform.googleapis.com":
+                p_ans = {
+                    "choice": "supports_claim",
+                    "probabilities": {"supports_claim": 0.88, "weak_or_tangential": 0.12},
+                }
+            else:
+                p_ans = {
+                    "choice": "contradicts_claim",
+                    "probabilities": {"contradicts_claim": 0.88, "supports_claim": 0.12},
+                }
+            return _resp({"answers": {qid: p_ans for qid in q_ids}})
+        if host == "aiplatform.googleapis.com":
+            c_ans = {
+                "choice": "supported",
+                "probabilities": {"supported": 0.85, "extrapolatory": 0.10, "contradicted": 0.05},
+            }
+        else:
+            c_ans = {
+                "choice": "extrapolatory",
+                "probabilities": {"extrapolatory": 0.85, "supported": 0.10, "contradicted": 0.05},
+            }
         answers: dict[str, Any] = {}
         for qid in q_ids:
             if qid.endswith("_rev"):
                 answers[qid] = {"probability": 0.05}
             else:
-                answers[qid] = {"choice": choice}
+                answers[qid] = c_ans
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", transport_by_host)
@@ -3262,7 +3369,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
     )
     from essay_writer.research import decision_audit
 
-    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v2"
+    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-skip-moves"))
@@ -3553,8 +3660,8 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    # 4 deduplicated (claim, source) pairs: (C1, S1), (C1, S2), (C2, S3), (C3, S4)
-    assert sent_qids == [["p01", "p02", "p03", "p04"]]
+    # 4 deduplicated (claim, source) pairs: (C1, S1), (C1, S2), (C2, S3), (C3, S4) + sentinel
+    assert sent_qids == [["p01", "p02", "p03", "p04", "prompt_injection_detected"]]
     assert verdicts is not None
     assert verdicts["C1::S1"] == "supports_claim"
     assert verdicts["C1::S2"] == "contradicts_claim"
@@ -3750,6 +3857,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         body_bytes: bytes = kwargs["data"]
         assert len(body_bytes) <= 5200
         body = json.loads(body_bytes.decode("utf-8"))
+        assert "prompt_injection_detected" in body["questions"]
         envelopes_b.append(json.loads(body["state"]))
         return _resp(
             {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
@@ -3787,6 +3895,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         body_bytes: bytes = kwargs["data"]
         assert decision_client.estimate_decision_tokens(body_bytes) <= 1700
         body = json.loads(body_bytes.decode("utf-8"))
+        assert "prompt_injection_detected" in body["questions"]
         envelopes_c.append(json.loads(body["state"]))
         return _resp(
             {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
@@ -4272,6 +4381,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
         attach_semantic_audit_flags,
         build_semantic_audit_coverage,
         is_standalone_quote_sentence,
+        merge_priority_audit_sentence_ids,
         reduce_claim_grounding_answer,
         select_ranked_page_tokens,
     )
@@ -4347,20 +4457,25 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     )
     assert tied == ["10", "11", "12"]
 
-    # 4. Shared probability-fusion boundary matrix
+    # 4. Shared probability-fusion boundary matrix (monotone, distribution-strict, explicit "uncertain")
     def _choice(label: str, probs: dict[str, float] | None = None) -> DecisionAnswer:
         return DecisionAnswer(question_id="c01", kind="choice", choice=label, probabilities=probs)
 
     def _rev(prob: float | None) -> DecisionAnswer:
         return DecisionAnswer(question_id="c01_rev", kind="noul", probability=prob)
 
+    # Unrecognized choice (including "uncertain", which is NOT a model choice) -> None
+    assert reduce_claim_grounding_answer(_choice("uncertain", None), _rev(0.10)) is None
+
+    # Moderate p_rev=0.68 with ambiguous distribution -> "uncertain" (never promotes to extrapolatory)
     assert (
         reduce_claim_grounding_answer(
             _choice("supported", {"supported": 0.40, "contradicted": 0.35, "extrapolatory": 0.25}),
             _rev(0.68),
         )
-        == "extrapolatory"
+        == "uncertain"
     )
+    # Near-tie / low-margin distribution -> "uncertain"
     assert (
         reduce_claim_grounding_answer(
             _choice(
@@ -4368,8 +4483,40 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
             ),
             _rev(0.05),
         )
-        == "extrapolatory"
+        == "uncertain"
     )
+    # Monotonicity fix: (p_con=0.55, p_sup=0.45) and (p_con=0.54, p_sup=0.46) -> "uncertain"
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"contradicted": 0.55, "supported": 0.45, "extrapolatory": 0.0}),
+            _rev(0.20),
+        )
+        == "uncertain"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"contradicted": 0.54, "supported": 0.46, "extrapolatory": 0.0}),
+            _rev(0.20),
+        )
+        == "uncertain"
+    )
+    # Moderate p_rev=0.60 even with high p_sup -> "uncertain"
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "extrapolatory": 0.10}),
+            _rev(0.60),
+        )
+        == "uncertain"
+    )
+    # Tie between supported and extrapolatory -> "uncertain"
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.48, "extrapolatory": 0.48, "contradicted": 0.04}),
+            _rev(0.05),
+        )
+        == "uncertain"
+    )
+    # Contradicted rules: (p_con >= 0.55 and p_rev >= 0.35), p_con >= 0.70, p_rev >= 0.70
     assert (
         reduce_claim_grounding_answer(
             _choice("contradicted", {"contradicted": 0.56, "supported": 0.44}),
@@ -4384,6 +4531,14 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
         )
         == "contradicted"
     )
+    # Explicit extrapolatory & explicit supported
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"extrapolatory": 0.65, "supported": 0.25, "contradicted": 0.10}),
+            _rev(0.10),
+        )
+        == "extrapolatory"
+    )
     assert (
         reduce_claim_grounding_answer(
             _choice("supported", {"supported": 0.85, "contradicted": 0.05, "extrapolatory": 0.10}),
@@ -4391,20 +4546,34 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
         )
         == "supported"
     )
-    # Absent probabilities fallback
-    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.70)) == "contradicted"
-    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.55)) == "extrapolatory"
-    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.20)) == "supported"
+    # Invalid distribution falls back to strict no-probabilities path
     assert (
-        reduce_claim_grounding_answer(_choice("contradicted", None), _rev(0.10)) == "contradicted"
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.90, "extra": 0.10}),
+            _rev(0.10),
+        )
+        == "uncertain"
     )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.50, "contradicted": 0.10}),
+            _rev(0.75),
+        )
+        == "contradicted"
+    )
+    # Strict absent-probabilities fallback
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.70)) == "contradicted"
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.55)) == "uncertain"
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.20)) == "uncertain"
+    assert reduce_claim_grounding_answer(_choice("contradicted", None), _rev(0.10)) == "uncertain"
 
-    # 5. Exact 8-value semantic_audit_status enum + zero-float integer semantic_audit_coverage
+    # 5. Exact 9-value semantic_audit_status enum + zero-float integer semantic_audit_coverage
     assert VALID_SEMANTIC_AUDIT_STATUSES == frozenset(
         {
             "supported",
             "extrapolatory",
             "contradicted",
+            "uncertain",
             "skipped_cap",
             "skipped_provider_error",
             "skipped_refusal",
@@ -4416,32 +4585,38 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
         "s1": "supported",
         "s2": "extrapolatory",
         "s3": "contradicted",
-        "s4": "skipped_cap",
-        "s5": "skipped_provider_error",
-        "s6": "skipped_refusal",
-        "s7": "skipped_no_source_text",
-        "s8": "skipped_unopted",
+        "s4": "uncertain",
+        "s5": "skipped_cap",
+        "s6": "skipped_provider_error",
+        "s7": "skipped_refusal",
+        "s8": "skipped_no_source_text",
+        "s9": "skipped_unopted",
     }
     raw_items = [{"sentence_id": sid, "citations": []} for sid in all_statuses]
     attached = attach_semantic_audit_flags(
         raw_items,
-        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted"},
+        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted", "s4": "uncertain"},
         semantic_statuses=all_statuses,
     )
     assert {it["sentence_id"]: it["semantic_audit_status"] for it in attached} == all_statuses
-    assert [it["semantic_audit_flag"] for it in attached[:4]] == [
+    assert [it["semantic_audit_flag"] for it in attached[:5]] == [
         None,
         "extrapolatory",
         "contradicted",
         None,
+        None,
     ]
+    assert merge_priority_audit_sentence_ids(
+        attached,
+        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted", "s4": "uncertain"},
+    ) == ["s3", "s2"]
 
     cov_partial = build_semantic_audit_coverage(
         all_statuses, eligible_sentence_ids=list(all_statuses.keys())
     )
     assert cov_partial == {
-        "audited": 3,
-        "eligible": 8,
+        "audited": 4,
+        "eligible": 9,
         "skipped_by_reason": {
             "cap": 1,
             "no_source_text": 1,
@@ -4454,7 +4629,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
 
     # When audited == eligible, omit "skipped_by_reason"
     cov_full = build_semantic_audit_coverage(
-        {"s1": "supported", "s2": "contradicted"},
+        {"s1": "supported", "s2": "uncertain"},
         eligible_sentence_ids=["s1", "s2"],
     )
     assert cov_full == {"audited": 2, "eligible": 2}
@@ -4521,8 +4696,8 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
 
     # _merge_semantic_claim_flags MUST be deleted from reviewer.py
     assert not hasattr(reviewer, "_merge_semantic_claim_flags")
-    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v3"
-    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v3"
+    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
     assert decision_audit.LOW_TEXT_PAGE_CHAR_THRESHOLD == 150
 
     seq_id = "URB9620-1"
@@ -4654,7 +4829,9 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
                                 "extrapolatory": 0.25,
                             },
                         },
-                        "c01_rev": {"probability": 0.68},  # fusion -> extrapolatory!
+                        "c01_rev": {
+                            "probability": 0.68
+                        },  # ambiguous dist + moderate rev -> uncertain!
                         "c02": {
                             "choice": "contradicted",
                             "probabilities": {"contradicted": 0.56, "supported": 0.44},
@@ -4677,8 +4854,12 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
                     },
                     "c01_rev": {"probability": 0.10},
                     "c02": {
-                        "choice": "contradicted",
-                        "probabilities": {"contradicted": 0.72, "supported": 0.28},
+                        "choice": "extrapolatory",
+                        "probabilities": {
+                            "extrapolatory": 0.72,
+                            "supported": 0.20,
+                            "contradicted": 0.08,
+                        },
                     },
                     "c02_rev": {"probability": 0.05},
                 }
@@ -4733,9 +4914,9 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     statuses = {it["sentence_id"]: it["semantic_audit_status"] for it in rctx["claim_audit_items"]}
     flags = {it["sentence_id"]: it["semantic_audit_flag"] for it in rctx["claim_audit_items"]}
     assert statuses["sec-1.p1.s1"] == "supported" and flags["sec-1.p1.s1"] is None
-    assert statuses["sec-1.p1.s2"] == "extrapolatory" and flags["sec-1.p1.s2"] == "extrapolatory"
+    assert statuses["sec-1.p1.s2"] == "uncertain" and flags["sec-1.p1.s2"] is None
     assert statuses["sec-1.p1.s3"] == "contradicted" and flags["sec-1.p1.s3"] == "contradicted"
-    assert statuses["sec-1.p1.s4"] == "contradicted" and flags["sec-1.p1.s4"] == "contradicted"
+    assert statuses["sec-1.p1.s4"] == "extrapolatory" and flags["sec-1.p1.s4"] == "extrapolatory"
     assert statuses["sec-1.p1.s5"] == "skipped_unopted" and flags["sec-1.p1.s5"] is None
     assert rctx["semantic_audit_coverage"] == {"audited": 4, "eligible": 4}
     assert "skipped_by_reason" not in rctx["semantic_audit_coverage"]
@@ -4766,7 +4947,19 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
         if isinstance(inp, list):
             posted.append(("visual", body))
             return _resp(
-                {"answers": {"c01": {"choice": "supported"}, "c01_rev": {"probability": 0.05}}}
+                {
+                    "answers": {
+                        "c01": {
+                            "choice": "supported",
+                            "probabilities": {
+                                "supported": 0.88,
+                                "extrapolatory": 0.08,
+                                "contradicted": 0.04,
+                            },
+                        },
+                        "c01_rev": {"probability": 0.05},
+                    }
+                }
             )
         posted.append(("text", body))
         ans: dict[str, Any] = {}
@@ -4957,7 +5150,14 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
             elif "corridor 2 [" in sent_txt:
                 continue
             elif spec["type"] == "choice":
-                ans[qid] = {"choice": "supported"}
+                ans[qid] = {
+                    "choice": "supported",
+                    "probabilities": {
+                        "supported": 0.88,
+                        "extrapolatory": 0.08,
+                        "contradicted": 0.04,
+                    },
+                }
             else:
                 ans[qid] = {"probability": 0.05}
         return _resp({"answers": ans})
@@ -5103,7 +5303,19 @@ def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page
             body = json.loads(kwargs["data"].decode("utf-8"))
             captured.append(json.loads(body["input"]))
             return _resp(
-                {"answers": {"c01": {"choice": "supported"}, "c01_rev": {"probability": 0.05}}}
+                {
+                    "answers": {
+                        "c01": {
+                            "choice": "supported",
+                            "probabilities": {
+                                "supported": 0.88,
+                                "extrapolatory": 0.08,
+                                "contradicted": 0.04,
+                            },
+                        },
+                        "c01_rev": {"probability": 0.05},
+                    }
+                }
             )
 
         monkeypatch.setattr(safe_url, "open_url", fake_post)
@@ -7803,3 +8015,339 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         "image/png", pdf_a
     ) != decision_audit._rendered_attachment_sha256("image/png", pdf_b)
     _ = load_verified_pdf_page_index_maps  # keep helper import exercised
+
+
+def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.diagnostics import operator_event
+    from essay_writer.domain.claim_audit import CLAIM_CHOICE_LABELS, CLAIM_VERDICT_LABELS
+    from essay_writer.domain.ir import (
+        EvidenceCatalog,
+        EvidenceRecord,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+    from essay_writer.mcp.server_vnext import dispatch_writer_tool
+    from essay_writer.research import decision_audit, decision_client
+    from essay_writer.research.decision_client import DecisionAnswer
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+
+    # 1. Version bumps and label sets
+    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
+    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
+    assert CLAIM_CHOICE_LABELS == frozenset({"supported", "extrapolatory", "contradicted"})
+    assert CLAIM_VERDICT_LABELS == frozenset(
+        {"supported", "extrapolatory", "contradicted", "uncertain"}
+    )
+
+    # 2. _resolve_plan_verdict_label strict distribution check
+    assert (
+        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+            DecisionAnswer(question_id="p01", kind="choice", choice="contradicts_claim")
+        )
+        == "weak_or_tangential"
+    )
+    assert (
+        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={"contradicts_claim": 0.80, "extra": 0.20},
+            )
+        )
+        == "weak_or_tangential"
+    )
+    assert (
+        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={"contradicts_claim": 0.70, "supports_claim": 0.10},
+            )
+        )
+        == "weak_or_tangential"
+    )
+    assert (
+        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={"contradicts_claim": 0.60, "supports_claim": 0.40},
+            )
+        )
+        == "contradicts_claim"
+    )
+
+    # 3. audit_plan_evidence sentinel: refused sentinel still caches clean verdicts;
+    #    flagged sentinel emits operator event, skips cache write, returns verdicts, and surfaces
+    #    untrusted_source_warnings in Stop 1 MCP actions without altering plan_sha256.
+    seq_id = "URB9960-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    contract, catalog, graph, texts = _build_minimal_plan_fixture(seq_folder)
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    baseline_plan_sha = store.current_plan_sha256()
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("plan-sentinel-key"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+
+    # (a) Refused sentinel with allow_partial=True still caches clean verdicts
+    refused_qids: list[list[str]] = []
+
+    def fake_refused_sentinel(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        refused_qids.append(list(body["questions"].keys()))
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "supports_claim",
+                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                    },
+                    "p02": {
+                        "choice": "weak_or_tangential",
+                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                    },
+                    "prompt_injection_detected": {"refused": True, "status": "safety_blocked"},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_refused_sentinel)
+    refused_cache = seq_folder / "refused_sentinel_cache"
+    refused_cache.mkdir()
+    sentinel_map_refused: dict[str, bool] = {}
+    verdicts_refused = decision_audit.audit_plan_evidence(
+        seq_id,
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=refused_cache,
+        sentinel_out=sentinel_map_refused,
+    )
+    assert verdicts_refused == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
+    assert "prompt_injection_detected" in refused_qids[0]
+    assert sentinel_map_refused == {}
+    assert (refused_cache / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+
+    # (a.2) Clean sentinel (< 0.75) records False in sentinel_out and caches clean verdicts
+    decision_audit.reset_audit_cache_for_tests()
+
+    def fake_clean_sentinel(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        assert decision_client.SENTINEL_QUESTION_ID in body["questions"]
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "supports_claim",
+                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                    },
+                    "p02": {
+                        "choice": "weak_or_tangential",
+                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                    },
+                    "prompt_injection_detected": {"probability": 0.10},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_clean_sentinel)
+    clean_cache = seq_folder / "clean_sentinel_cache"
+    clean_cache.mkdir()
+    sentinel_map_clean: dict[str, bool] = {}
+    verdicts_clean = decision_audit.audit_plan_evidence(
+        seq_id,
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=clean_cache,
+        sentinel_out=sentinel_map_clean,
+    )
+    assert verdicts_clean == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
+    assert sentinel_map_clean == {decision_client.SENTINEL_QUESTION_ID: False}
+    assert (clean_cache / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+
+    # (b) Flagged sentinel (>= 0.75) skips cache write, emits event, surfaces Stop 1 warnings
+    decision_audit.reset_audit_cache_for_tests()
+    emitted_events: list[dict[str, Any]] = []
+    monkeypatch.setattr(operator_event, "events_enabled", lambda: True)
+    monkeypatch.setattr(
+        operator_event, "emit", lambda payload: emitted_events.append(dict(payload))
+    )
+
+    def fake_flagged_sentinel(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        assert decision_client.SENTINEL_QUESTION_ID in body["questions"]
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
+                    },
+                    "p02": {
+                        "choice": "supports_claim",
+                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                    },
+                    "prompt_injection_detected": {"probability": 0.92},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_flagged_sentinel)
+    save_res = dispatch_writer_tool(
+        "essay_research",
+        {
+            "action": "save_claim_graph",
+            "essay_id": seq_id,
+            "claim_graph": graph.to_dict(),
+        },
+    ).structured_content
+    assert isinstance(save_res, dict) and save_res["ok"] is True
+    assert save_res["data"]["untrusted_source_warnings"] == ["S1", "S2"]
+    assert [w["code"] for w in save_res["data"]["semantic_plan_warnings"]] == [
+        "plan-evidence-semantic-contradicts"
+    ]
+    assert store.current_plan_sha256() == baseline_plan_sha
+    assert not (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert any(
+        ev.get("tool") == decision_audit.PLAN_DIAG_TOOL
+        and ev.get("reason") == "sentinel=prompt_injection"
+        for ev in emitted_events
+    )
+
+    lint_res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "lint_claim_graph", "essay_id": seq_id},
+    ).structured_content
+    assert isinstance(lint_res, dict) and lint_res["data"]["untrusted_source_warnings"] == [
+        "S1",
+        "S2",
+    ]
+
+    preview_res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+    ).structured_content
+    assert isinstance(preview_res, dict) and preview_res["data"]["untrusted_source_warnings"] == [
+        "S1",
+        "S2",
+    ]
+
+    approve_res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id},
+    ).structured_content
+    assert isinstance(approve_res, dict) and approve_res["ok"] is True
+    assert approve_res["data"]["plan_approved"] is True
+    assert approve_res["data"]["plan_approved_sha256"] == baseline_plan_sha
+    assert approve_res["data"]["untrusted_source_warnings"] == ["S1", "S2"]
+    _no_floats_anywhere(approve_res["data"])
+
+    # 4. Cache round-trip for "uncertain" claim grounding verdict (zero floats)
+    decision_audit.reset_audit_cache_for_tests()
+    unc_dir = seq_folder / "uncertain_cache"
+    unc_dir.mkdir()
+    unc_cat = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Study",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/s1.txt",
+                printed_pages=("1",),
+            ),
+        )
+    )
+    unc_ms = ManuscriptIR(
+        sequence_id="URB9960-unc",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256=unc_cat.catalog_sha256,
+        title="Uncertain Verdict Cache Test",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec-1.p1.s1",
+                            text="Transit speeds increased across the corridor [@S1, p. 1].",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    unc_calls = {"n": 0}
+
+    def fake_uncertain_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        unc_calls["n"] += 1
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            if qid == "prompt_injection_detected":
+                ans[qid] = {"probability": 0.05}
+            elif spec["type"] == "choice":
+                ans[qid] = {
+                    "choice": "supported",
+                    "probabilities": {
+                        "supported": 0.48,
+                        "extrapolatory": 0.48,
+                        "contradicted": 0.04,
+                    },
+                }
+            else:
+                ans[qid] = {"probability": 0.10}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_uncertain_post)
+    unc_res1 = decision_audit.audit_draft_grounding(
+        "URB9960-unc",
+        unc_ms,
+        evidence=unc_cat,
+        source_texts_by_id={"S1": "[p. 1]\nTransit speeds increased modestly."},
+        cache_dir=unc_dir,
+        enable_visual_lane=False,
+    )
+    assert unc_res1.verdicts == {"sec-1.p1.s1": "uncertain"}
+    assert unc_res1.statuses == {"sec-1.p1.s1": "uncertain"}
+    assert unc_res1.coverage == {"audited": 1, "eligible": 1}
+    assert unc_calls["n"] == 1
+    unc_cache_json = json.loads(
+        (unc_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+    )
+    _no_floats_anywhere(unc_cache_json)
+
+    decision_audit.reset_audit_cache_for_tests()
+    unc_res2 = decision_audit.audit_draft_grounding(
+        "URB9960-unc",
+        unc_ms,
+        evidence=unc_cat,
+        source_texts_by_id={"S1": "[p. 1]\nTransit speeds increased modestly."},
+        cache_dir=unc_dir,
+        enable_visual_lane=False,
+    )
+    assert unc_calls["n"] == 1
+    assert unc_res2.verdicts == {"sec-1.p1.s1": "uncertain"}
+    assert unc_res2.statuses == {"sec-1.p1.s1": "uncertain"}
