@@ -556,3 +556,59 @@ def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old
         assert stage1_report["reason"] == "python_missing"
         assert stage1_report["needs_consent"] is True
         assert stage1_report["next"] == "./bootstrap.sh --install-python"
+
+
+def test_stage1_mcp_bootstrap_uv_env_is_resolved_and_invoked_by_provision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Stage 1 exports MCP_BOOTSTRAP_UV, provision() resolves and invokes that exact uv."""
+    staged_uv = tmp_path / "staged-uv" / ("uv.exe" if os.name == "nt" else "uv")
+    staged_uv.parent.mkdir(parents=True)
+    staged_uv.write_text("#!/bin/sh\n", encoding="utf-8")
+    staged_uv.chmod(0o755)
+
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+    (tmp_path / "requirements-runtime.txt").write_text(
+        "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+
+    monkeypatch.setenv("MCP_BOOTSTRAP_UV", str(staged_uv))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "empty-home")
+
+    calls: list[tuple[str, list[str], dict[str, str]]] = []
+    commands: list[list[str]] = []
+
+    def _uv_runner(
+        command: list[str], cwd: Path, env: dict[str, str], timeout: int
+    ) -> dict[str, object]:
+        commands.append(list(command))
+        if command[1:] == ["--version"]:
+            return {"returncode": 0, "stdout": "uv 0.13.7\n", "stderr": ""}
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    code = boot.bootstrap(
+        ["--install-python", "--no-reviewer"],
+        tmp_path,
+        exec_fn=_exec_calls(calls),
+        run=_uv_runner,
+        current=(3, 11, 13),
+        probe=lambda _exe: (3, 15, 2),
+    )
+
+    assert code == 0
+    python = str(boot.venv_python(tmp_path))
+    assert [str(staged_uv), "--version"] in commands
+    assert [str(staged_uv), "python", "install", "3.15"] in commands
+    assert [str(staged_uv), "venv", ".venv", "--python", "3.15"] in commands
+    assert any(
+        cmd[0] == str(staged_uv) and "--require-hashes" in cmd and "requirements-runtime.txt" in cmd
+        for cmd in commands
+    )
+    assert any(
+        cmd[0] == str(staged_uv) and cmd[1:4] == ["pip", "install", "--python"] for cmd in commands
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == python

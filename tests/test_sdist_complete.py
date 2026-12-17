@@ -100,6 +100,27 @@ def test_manifest_ships_the_push_hook() -> None:
     assert _manifest_ships(path), "MANIFEST.in does not ship the push hook"
 
 
+BOOTSTRAP_STARTER_FILES = (
+    "bootstrap.sh",
+    "bootstrap.ps1",
+    "first_run.py",
+    "src/essay_writer/_vendor/python_mcp_bootstrap.py",
+    "src/essay_writer/_vendor/VENDOR.json",
+)
+
+
+def test_manifest_ships_the_bootstrap_starters() -> None:
+    missing_from_tree = [path for path in BOOTSTRAP_STARTER_FILES if not (ROOT / path).is_file()]
+    assert not missing_from_tree, f"bootstrap starter files missing from tree: {missing_from_tree}"
+
+    missing_from_manifest = [
+        path
+        for path in ("bootstrap.sh", "bootstrap.ps1", "first_run.py")
+        if not _manifest_ships(path)
+    ]
+    assert not missing_from_manifest, f"MANIFEST.in does not ship: {missing_from_manifest}"
+
+
 def test_readme_history_link_target_is_shipped() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert re.search(r"\[[^\]]*\]\(HISTORY\.md\)", readme), "README.md no longer links HISTORY.md"
