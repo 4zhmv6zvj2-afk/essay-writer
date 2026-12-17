@@ -92,7 +92,8 @@ _EMAIL = re.compile(
 )
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(
-    r"""Bearer[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s"',;}\]]+)""",
+    rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
+    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"',;}\]]+)""",
     re.IGNORECASE,
 )
 _TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
@@ -154,7 +155,8 @@ _AUTH_HEADER_QUOTED = re.compile(
 )
 _AUTH_HEADER = re.compile(
     r"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)[ \t]+)"""
-    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*\\"|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"'\\\r\n}]+)"""
+    rf"""(?!{re.escape(REDACTED)}(?:["'\\}}\r\n]|$))"""
+    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\r\n"'\\}]+)"""
 )
 _AUTH_COLON = re.compile(
     r"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization\s*:\s*)(?!\s*(?:bearer|basic|token)[ \t])[^\r\n]+"""
@@ -170,7 +172,10 @@ _SECRET_KV_INLINE = re.compile(
     rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
     rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
 )
-_X_API_KEY = re.compile(r"""(?i)(x-(?:goog-)?api-key\s*[:=]\s*)[^\s"'\\}]+""")
+_X_API_KEY = re.compile(
+    rf"""(?i)(x-(?:goog-)?api-key\s*[:=]\s*)(?!{re.escape(REDACTED)})"""
+    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"'\\\r\n}]+)"""
+)
 _QUERY_KEY = re.compile(
     r"""(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|openrouter_api_key|x-goog-api-key|key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#"'<>]+"""
 )
@@ -343,8 +348,8 @@ def _mask_known_patterns(text: str) -> str:
     cleaned = _COOKIE_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
-    cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)
     cleaned = _CREDENTIAL_URL.sub(lambda match: match.group(1) + REDACTED + "@", cleaned)
     cleaned = _GITHUB_PAT.sub(REDACTED, cleaned)

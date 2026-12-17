@@ -213,8 +213,59 @@ def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() ->
     scrubbed = redaction.redact_text(sample)
     for secret in (s1, s2_id, s2_sec, s3, s4, s5, s6_a, s6_b):
         assert secret not in scrubbed, f"leaked {secret!r} in {scrubbed!r}"
+    assert "[redacted]]" not in scrubbed
+    assert "Authorization: Bearer [redacted]" in scrubbed
     assert "https://api.example.org/v1" in scrubbed
     assert redaction.redact_text(scrubbed) == scrubbed
+
+    # Mid-line unquoted multi-token Bearer / Basic / Token headers must redact all tokens cleanly.
+    mid_multi = "\n".join(
+        [
+            f"req Authorization: Bearer {s6_a} {s6_b}",
+            f"req Proxy-Authorization: Basic {s6_a} {s6_b}",
+            f"req Authorization: Token {s2_id} {s2_sec}",
+        ]
+    )
+    red_mid = redaction.redact_text(mid_multi)
+    for secret in (s6_a, s6_b, s2_id, s2_sec):
+        assert secret not in red_mid, f"leaked {secret!r} in {red_mid!r}"
+    assert "[redacted]]" not in red_mid
+    assert red_mid.splitlines() == [
+        "req Authorization: Bearer [redacted]",
+        "req Proxy-Authorization: Basic [redacted]",
+        "req Authorization: Token [redacted]",
+    ]
+    assert redaction.redact_text(red_mid) == red_mid
+
+    # JSON-escaped & truncated Bearer headers/tokens and truncated x-api-key / x-goog-api-key headers.
+    opaque_tok = "opaque_token_98765"
+    opaque_key = "opaque_key_98765"
+    json_escaped_bearer = f'{{"error": "rejected Bearer \\"{opaque_tok}\\""}}'
+    red_json_bearer = redaction.redact_text(json_escaped_bearer)
+    assert opaque_tok not in red_json_bearer
+    assert "[redacted]]" not in red_json_bearer
+    parsed_err = json.loads(red_json_bearer)
+    assert parsed_err == {"error": "rejected Bearer [redacted]"}
+    assert redaction.redact_text(red_json_bearer) == red_json_bearer
+
+    truncated_cases = [
+        f'Bearer "{opaque_tok}',
+        f'req Authorization: Bearer \\"{opaque_tok}',
+        f'req x-api-key: "{opaque_key}',
+        f'req x-goog-api-key: \\"{opaque_key}',
+    ]
+    for case in truncated_cases:
+        red_case = redaction.redact_text(case)
+        assert opaque_tok not in red_case, f"leaked {opaque_tok!r} in {red_case!r}"
+        assert opaque_key not in red_case, f"leaked {opaque_key!r} in {red_case!r}"
+        assert "[redacted]]" not in red_case
+        assert redaction.redact_text(red_case) == red_case
+
+    # Benign prose mentioning authorization, bearer, and apikey without colons/secrets stays intact.
+    benign_prose = (
+        "The authorization, bearer, and apikey sections explain header naming conventions."
+    )
+    assert redaction.redact_text(benign_prose) == benign_prose
 
     # Valid JSON structure is preserved for both top-level keys and embedded header values.
     raw_json = json.dumps(
@@ -225,12 +276,14 @@ def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() ->
             "ok": True,
         }
     )
-    parsed = json.loads(redaction.redact_text(raw_json))
+    red_raw_json = redaction.redact_text(raw_json)
+    assert "[redacted]]" not in red_raw_json
+    parsed = json.loads(red_raw_json)
     assert parsed["authorization"] == redaction.REDACTED
     assert parsed["proxy-authorization"] == redaction.REDACTED
-    assert s6_a not in parsed["header_note"]
-    assert s6_b not in parsed["header_note"]
+    assert parsed["header_note"] == "Authorization: Bearer [redacted]"
     assert parsed["ok"] is True
+    assert redaction.redact_text(red_raw_json) == red_raw_json
 
     # Strictly linear O(N) runtime on adversarial backslash/quote tails after Bearer/Basic.
     adv = 'Authorization: Basic "' + "\\" * 4000 + "!\n"
