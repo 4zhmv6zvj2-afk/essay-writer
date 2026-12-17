@@ -8,10 +8,13 @@ import json
 import math
 import os
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
+from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Final
 
 from camp_cite import page_value_kind
@@ -2233,61 +2236,64 @@ def check_two_registry_existence(
 
     api_key = openalex_api_key()
     email = unpaywall_email()
-    extra_secrets = [value for value in (api_key, email) if value]
+    extra_secrets = tuple(value for value in (api_key, email) if value)
 
-    checked: list[str] = []
+    checked: list[str] = ["Crossref", "OpenAlex"]
     confirmed: list[str] = []
     retracted_in: list[str] = []
     errors: list[str] = []
-    requests_made = 0
+    requests_made = 2
 
-    registry_steps: tuple[tuple[str, Callable[[], tuple[bool, bool, str | None]]], ...] = (
-        (
-            "Crossref",
-            lambda: _check_crossref_registry(
-                cleaned_doi=cleaned_doi,
-                cleaned_title=cleaned_title,
-                wanted_year=wanted_year,
-                timeout_seconds=effective_timeout,
-                email=email,
-                extra_secrets=extra_secrets,
-            ),
-        ),
-        (
-            "OpenAlex",
-            lambda: _check_openalex_registry(
-                cleaned_doi=cleaned_doi,
-                cleaned_title=cleaned_title,
-                wanted_year=wanted_year,
-                timeout_seconds=effective_timeout,
-                api_key=api_key,
-                extra_secrets=extra_secrets,
-            ),
-        ),
-        (
-            "Semantic Scholar",
-            lambda: _check_semantic_scholar_registry(
-                cleaned_doi=cleaned_doi,
-                cleaned_title=cleaned_title,
-                wanted_year=wanted_year,
-                timeout_seconds=effective_timeout,
-                extra_secrets=extra_secrets,
-            ),
-        ),
-    )
+    # Run the two primary registries concurrently (2 confirmations are always required),
+    # then assemble results in deterministic Crossref -> OpenAlex order.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        crossref_future = pool.submit(
+            _check_crossref_registry,
+            cleaned_doi=cleaned_doi,
+            cleaned_title=cleaned_title,
+            wanted_year=wanted_year,
+            timeout_seconds=effective_timeout,
+            email=email,
+            extra_secrets=extra_secrets,
+        )
+        openalex_future = pool.submit(
+            _check_openalex_registry,
+            cleaned_doi=cleaned_doi,
+            cleaned_title=cleaned_title,
+            wanted_year=wanted_year,
+            timeout_seconds=effective_timeout,
+            api_key=api_key,
+            extra_secrets=extra_secrets,
+        )
+        primary_results = (
+            ("Crossref", crossref_future.result()),
+            ("OpenAlex", openalex_future.result()),
+        )
 
-    for registry_name, runner in registry_steps:
-        if len(confirmed) >= 2:
-            break
-        checked.append(registry_name)
-        requests_made += 1
-        found, is_retracted, err = runner()
+    for registry_name, (found, is_retracted, err) in primary_results:
         if err:
             errors.append(err)
         if found:
             confirmed.append(registry_name)
         if is_retracted:
             retracted_in.append(registry_name)
+
+    if len(confirmed) < 2:
+        checked.append("Semantic Scholar")
+        requests_made += 1
+        s2_found, s2_retracted, s2_err = _check_semantic_scholar_registry(
+            cleaned_doi=cleaned_doi,
+            cleaned_title=cleaned_title,
+            wanted_year=wanted_year,
+            timeout_seconds=effective_timeout,
+            extra_secrets=extra_secrets,
+        )
+        if s2_err:
+            errors.append(s2_err)
+        if s2_found:
+            confirmed.append("Semantic Scholar")
+        if s2_retracted:
+            retracted_in.append("Semantic Scholar")
 
     confirmed_sorted = sorted(confirmed)
     retracted_sorted = sorted(set(retracted_in))
@@ -2316,6 +2322,8 @@ def check_two_registry_existence(
 
 
 _BACKFILL_TIMEOUT_SECONDS: Final[float] = 5.0
+_BACKFILL_DEFAULT_DEADLINE_SECONDS: Final[float] = 10.0
+_BACKFILL_MAX_WORKERS: Final[int] = 4
 
 
 def _clean_backfilled_abstract(raw: object, *, extra_secrets: Sequence[str] = ()) -> str:
@@ -2350,6 +2358,7 @@ def _backfill_fetch_one(
     registry_name: str,
     extra_secrets: Sequence[str],
     fetch_json: Callable[[str, frozenset[str]], Any] | None,
+    timeout_seconds: float = _BACKFILL_TIMEOUT_SECONDS,
 ) -> tuple[Mapping[str, Any] | None, bool]:
     if not _is_pinned_registry_url(url, allowed_hosts=allowed_hosts, path_prefix=path_prefix):
         return None, False
@@ -2358,7 +2367,7 @@ def _backfill_fetch_one(
             url,
             allowed_hosts=allowed_hosts,
             path_prefix=path_prefix,
-            timeout_seconds=_BACKFILL_TIMEOUT_SECONDS,
+            timeout_seconds=timeout_seconds,
             registry_name=registry_name,
             extra_secrets=extra_secrets,
         )
@@ -2387,24 +2396,67 @@ def _backfill_fetch_one(
     return None, False
 
 
+def _extract_crossref_backfill_abstract(
+    payload: Mapping[str, Any] | None,
+    *,
+    extra_secrets: Sequence[str],
+) -> str:
+    if not isinstance(payload, Mapping):
+        return ""
+    message = payload.get("message")
+    if not isinstance(message, Mapping):
+        return ""
+    return _clean_backfilled_abstract(message.get("abstract"), extra_secrets=extra_secrets)
+
+
+def _extract_s2_backfill_abstract(
+    payload: Mapping[str, Any] | None,
+    *,
+    extra_secrets: Sequence[str],
+) -> tuple[str, str | None]:
+    if not isinstance(payload, Mapping):
+        return "", None
+    found_abs = _clean_backfilled_abstract(payload.get("abstract"), extra_secrets=extra_secrets)
+    if found_abs:
+        return found_abs, None
+    tldr = payload.get("tldr")
+    if isinstance(tldr, Mapping):
+        tldr_text = _clean_backfilled_abstract(tldr.get("text"), extra_secrets=extra_secrets)
+        if tldr_text:
+            return tldr_text, "semantic_scholar_tldr"
+    return "", None
+
+
 def backfill_missing_abstracts(
     hits: Sequence[dict[str, Any]],
     *,
     max_lookups: int = 5,
     fetch_json: Callable[[str, frozenset[str]], Any] | None = None,
+    deadline_seconds: float = _BACKFILL_DEFAULT_DEADLINE_SECONDS,
 ) -> int:
     """Bounded in-place abstract backfill for hits with missing abstracts and valid DOIs.
 
     Skips immediately unless ``resolver_mode() == "live"``. Prioritizes higher-cited
-    hits, caps total HTTP lookups at ``max_lookups`` (default 5), tries Crossref first
-    then Semantic Scholar (``abstract`` or ``tldr.text``), and stops Semantic Scholar
-    immediately for the remainder of the batch on HTTP 429.
+    hits, caps total HTTP lookups at ``max_lookups`` (default 5) and wall-clock time
+    at ``deadline_seconds`` (default 10s), tries Crossref first then Semantic Scholar
+    (``abstract`` or ``tldr.text``) via priority-preserving concurrent waves, and stops
+    Semantic Scholar immediately for the remainder of the batch on HTTP 429.
     """
     if resolver_mode() != "live":
         return 0
     if isinstance(max_lookups, bool) or not isinstance(max_lookups, int) or max_lookups <= 0:
         return 0
     if not hits:
+        return 0
+    if (
+        isinstance(deadline_seconds, bool)
+        or not isinstance(deadline_seconds, (int, float))
+        or not math.isfinite(float(deadline_seconds))
+    ):
+        effective_deadline = _BACKFILL_DEFAULT_DEADLINE_SECONDS
+    else:
+        effective_deadline = float(deadline_seconds)
+    if effective_deadline <= 0.0:
         return 0
 
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
@@ -2421,89 +2473,169 @@ def backfill_missing_abstracts(
         return 0
 
     candidates.sort(key=lambda item: (-item[0], item[1]))
+    unique_dois: list[str] = list(dict.fromkeys(doi for _cited, _idx, doi, _hit in candidates))
 
     api_key = openalex_api_key()
     email = unpaywall_email()
-    extra_secrets = [value for value in (api_key, email) if value]
+    extra_secrets = tuple(value for value in (api_key, email) if value)
+
+    def _crossref_url(doi: str) -> str:
+        url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='')}"
+        if email:
+            url += "?" + urllib.parse.urlencode({"mailto": email})
+        return url
+
+    def _s2_url(doi: str) -> str:
+        return (
+            "https://api.semanticscholar.org/graph/v1/paper/DOI:"
+            + urllib.parse.quote(doi, safe="/")
+            + "?"
+            + urllib.parse.urlencode({"fields": "abstract,tldr"})
+        )
 
     lookups_used = 0
-    filled = 0
     s2_rate_limited = False
+    next_doi_idx = 0
+    pending_s2: deque[str] = deque()
     resolved_by_doi: dict[str, tuple[str, str | None]] = {}
+    deadline = time.monotonic() + effective_deadline
+    pool: ThreadPoolExecutor | None = None
 
-    for _cited, _idx, cleaned_doi, hit in candidates:
-        if cleaned_doi in resolved_by_doi:
-            cached_abs, cached_src = resolved_by_doi[cleaned_doi]
-            if cached_abs:
-                hit["abstract"] = cached_abs
-                if cached_src:
-                    hit["abstract_source"] = cached_src
-                filled += 1
-            continue
+    try:
+        while lookups_used < max_lookups:
+            remaining_time = deadline - time.monotonic()
+            if remaining_time <= 0.0:
+                break
 
-        if lookups_used >= max_lookups:
-            break
+            remaining = max_lookups - lookups_used
+            has_s2_work = not s2_rate_limited and bool(pending_s2)
+            unstarted_dois = len(unique_dois) - next_doi_idx
+            if not has_s2_work and unstarted_dois <= 0:
+                break
 
-        found_abs = ""
-        found_source: str | None = None
+            s2_doi: str | None = None
+            if has_s2_work:
+                # Reserve 1 lookup for every already-missed higher-priority DOI before
+                # scheduling lower-priority Crossref lookups, and run at most 1 S2 call
+                # per wave so HTTP 429 immediately halts all subsequent S2 calls.
+                spare = remaining - len(pending_s2)
+                s2_doi = pending_s2.popleft()
+                cr_budget = (spare + 1) // 2 if spare > 0 else 0
+                batch_cr = min(cr_budget, _BACKFILL_MAX_WORKERS - 1, unstarted_dois)
+            elif s2_rate_limited:
+                batch_cr = min(remaining, _BACKFILL_MAX_WORKERS, unstarted_dois)
+            else:
+                batch_cr = min((remaining + 1) // 2, _BACKFILL_MAX_WORKERS, unstarted_dois)
 
-        # Stage 1: Crossref (pinned to api.crossref.org)
-        crossref_url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned_doi, safe='')}"
-        if email:
-            crossref_url += "?" + urllib.parse.urlencode({"mailto": email})
-        lookups_used += 1
-        cr_payload, _cr_rl = _backfill_fetch_one(
-            crossref_url,
-            allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
-            path_prefix="/works/",
-            registry_name="Crossref",
-            extra_secrets=extra_secrets,
-            fetch_json=fetch_json,
-        )
-        if isinstance(cr_payload, Mapping):
-            message = cr_payload.get("message")
-            if isinstance(message, Mapping):
-                found_abs = _clean_backfilled_abstract(
-                    message.get("abstract"),
-                    extra_secrets=extra_secrets,
-                )
+            cr_batch = unique_dois[next_doi_idx : next_doi_idx + batch_cr]
+            next_doi_idx += len(cr_batch)
+            wave_size = (1 if s2_doi is not None else 0) + len(cr_batch)
+            if wave_size <= 0:
+                break
 
-        # Stage 2: Semantic Scholar fallback when Crossref lacked abstract and budget remains
-        if not found_abs and not s2_rate_limited and lookups_used < max_lookups:
-            s2_url = (
-                "https://api.semanticscholar.org/graph/v1/paper/DOI:"
-                + urllib.parse.quote(cleaned_doi, safe="/")
-                + "?"
-                + urllib.parse.urlencode({"fields": "abstract,tldr"})
-            )
-            lookups_used += 1
-            s2_payload, s2_rl = _backfill_fetch_one(
-                s2_url,
-                allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
-                path_prefix="/graph/v1/paper/",
-                registry_name="Semantic Scholar",
-                extra_secrets=extra_secrets,
-                fetch_json=fetch_json,
-            )
-            if s2_rl:
-                s2_rate_limited = True
-            elif isinstance(s2_payload, Mapping):
-                found_abs = _clean_backfilled_abstract(
-                    s2_payload.get("abstract"),
-                    extra_secrets=extra_secrets,
-                )
-                if not found_abs:
-                    tldr = s2_payload.get("tldr")
-                    if isinstance(tldr, Mapping):
-                        tldr_text = _clean_backfilled_abstract(
-                            tldr.get("text"),
-                            extra_secrets=extra_secrets,
+            lookups_used += wave_size
+            req_timeout = min(_BACKFILL_TIMEOUT_SECONDS, max(0.05, remaining_time))
+
+            s2_result: tuple[Mapping[str, Any] | None, bool] | None = None
+            cr_results: list[tuple[str, tuple[Mapping[str, Any] | None, bool]]] = []
+
+            if wave_size == 1:
+                if s2_doi is not None:
+                    s2_result = _backfill_fetch_one(
+                        _s2_url(s2_doi),
+                        allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+                        path_prefix="/graph/v1/paper/",
+                        registry_name="Semantic Scholar",
+                        extra_secrets=extra_secrets,
+                        fetch_json=fetch_json,
+                        timeout_seconds=req_timeout,
+                    )
+                else:
+                    only_doi = cr_batch[0]
+                    cr_results.append(
+                        (
+                            only_doi,
+                            _backfill_fetch_one(
+                                _crossref_url(only_doi),
+                                allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
+                                path_prefix="/works/",
+                                registry_name="Crossref",
+                                extra_secrets=extra_secrets,
+                                fetch_json=fetch_json,
+                                timeout_seconds=req_timeout,
+                            ),
                         )
-                        if tldr_text:
-                            found_abs = tldr_text
-                            found_source = "semantic_scholar_tldr"
+                    )
+            else:
+                if pool is None:
+                    pool = ThreadPoolExecutor(max_workers=min(_BACKFILL_MAX_WORKERS, max_lookups))
+                s2_future: Future[tuple[Mapping[str, Any] | None, bool]] | None = None
+                if s2_doi is not None:
+                    s2_future = pool.submit(
+                        _backfill_fetch_one,
+                        _s2_url(s2_doi),
+                        allowed_hosts=_SEMANTIC_SCHOLAR_ALLOWED_HOSTS,
+                        path_prefix="/graph/v1/paper/",
+                        registry_name="Semantic Scholar",
+                        extra_secrets=extra_secrets,
+                        fetch_json=fetch_json,
+                        timeout_seconds=req_timeout,
+                    )
+                cr_futures: list[tuple[str, Future[tuple[Mapping[str, Any] | None, bool]]]] = [
+                    (
+                        doi,
+                        pool.submit(
+                            _backfill_fetch_one,
+                            _crossref_url(doi),
+                            allowed_hosts=_CROSSREF_ALLOWED_HOSTS,
+                            path_prefix="/works/",
+                            registry_name="Crossref",
+                            extra_secrets=extra_secrets,
+                            fetch_json=fetch_json,
+                            timeout_seconds=req_timeout,
+                        ),
+                    )
+                    for doi in cr_batch
+                ]
+                if s2_future is not None:
+                    s2_result = s2_future.result()
+                for doi, fut in cr_futures:
+                    cr_results.append((doi, fut.result()))
 
-        resolved_by_doi[cleaned_doi] = (found_abs, found_source)
+            if s2_doi is not None and s2_result is not None:
+                s2_payload, s2_rl = s2_result
+                if s2_rl:
+                    s2_rate_limited = True
+                    pending_s2.clear()
+                    resolved_by_doi[s2_doi] = ("", None)
+                else:
+                    resolved_by_doi[s2_doi] = _extract_s2_backfill_abstract(
+                        s2_payload,
+                        extra_secrets=extra_secrets,
+                    )
+
+            for doi, (cr_payload, _cr_rl) in cr_results:
+                found_abs = _extract_crossref_backfill_abstract(
+                    cr_payload,
+                    extra_secrets=extra_secrets,
+                )
+                if found_abs:
+                    resolved_by_doi[doi] = (found_abs, None)
+                elif not s2_rate_limited:
+                    pending_s2.append(doi)
+                    resolved_by_doi[doi] = ("", None)
+                else:
+                    resolved_by_doi[doi] = ("", None)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
+
+    filled = 0
+    for _cited, _idx, cleaned_doi, hit in candidates:
+        resolved = resolved_by_doi.get(cleaned_doi)
+        if not resolved:
+            continue
+        found_abs, found_source = resolved
         if found_abs:
             hit["abstract"] = found_abs
             if found_source:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -1029,3 +1031,108 @@ def test_mcp_search_wires_backfill_abstracts_default_true_and_override_false(
     )
     assert res_disabled.is_error is False, res_disabled
     assert captured[0]["backfill_abstracts"] is False
+
+
+def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_safety(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
+
+    # 1. Wave 1 executes multiple Crossref lookups concurrently (barrier fails if sequential).
+    hits: list[dict[str, Any]] = [
+        {"title": f"Paper {i}", "doi": f"10.1000/wave-{i}", "cited_by_count": 500 - i * 50}
+        for i in range(1, 6)
+    ]
+    wave1_barrier = threading.Barrier(2, timeout=1.5)
+    calls: list[str] = []
+
+    def _parallel_cr(url: str, allowed_hosts: frozenset[str]) -> dict[str, Any]:
+        calls.append(url)
+        host = urllib.parse.urlsplit(url).hostname
+        assert host == "api.crossref.org"
+        assert allowed_hosts == frozenset({"api.crossref.org"})
+        if "wave-1" in url or "wave-2" in url:
+            wave1_barrier.wait()
+        for idx in range(1, 6):
+            if f"wave-{idx}" in url:
+                return {"message": {"abstract": f"Abstract for paper {idx}."}}
+        raise AssertionError(url)
+
+    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5, fetch_json=_parallel_cr)
+    assert filled == 5
+    assert len(calls) == 5
+    for idx in range(5):
+        assert hits[idx]["abstract"] == f"Abstract for paper {idx + 1}."
+
+    # 2. Priority non-starvation: max_lookups=4 with 2 CR-misses must spend lookups 3 & 4 on S2(d1), S2(d2), never touching d3!
+    prio_hits: list[dict[str, Any]] = [
+        {"title": "Top 1", "doi": "10.1000/prio-1", "cited_by_count": 900},
+        {"title": "Top 2", "doi": "10.1000/prio-2", "cited_by_count": 700},
+        {"title": "Lower 3", "doi": "10.1000/prio-3", "cited_by_count": 100},
+    ]
+    prio_calls: list[str] = []
+
+    def _prio_fetch(url: str, allowed_hosts: frozenset[str]) -> dict[str, Any]:
+        prio_calls.append(url)
+        host = urllib.parse.urlsplit(url).hostname
+        if "prio-3" in url:
+            raise AssertionError("Lower-priority DOI must never starve higher-priority S2 fallback")
+        if host == "api.crossref.org":
+            return {"message": {}}
+        if host == "api.semanticscholar.org":
+            if "prio-1" in url:
+                return {"abstract": "S2 abstract 1."}
+            if "prio-2" in url:
+                return {"abstract": "S2 abstract 2."}
+        raise AssertionError(url)
+
+    prio_filled = resolvers.backfill_missing_abstracts(
+        prio_hits, max_lookups=4, fetch_json=_prio_fetch
+    )
+    assert prio_filled == 2
+    assert len(prio_calls) == 4
+    assert prio_hits[0]["abstract"] == "S2 abstract 1."
+    assert prio_hits[1]["abstract"] == "S2 abstract 2."
+    assert "abstract" not in prio_hits[2]
+
+    # 3. Wall-clock deadline_seconds caps slow waves cleanly and preserves already-fetched results.
+    zero_hits = [{"title": "Skipped", "doi": "10.1000/zero-deadline", "cited_by_count": 100}]
+    assert (
+        resolvers.backfill_missing_abstracts(
+            zero_hits,
+            max_lookups=5,
+            deadline_seconds=0.0,
+            fetch_json=lambda *_a: (_ for _ in ()).throw(AssertionError("must skip at 0 deadline")),
+        )
+        == 0
+    )
+
+    slow_hits: list[dict[str, Any]] = [
+        {"title": f"Slow {i}", "doi": f"10.1000/slow-{i}", "cited_by_count": 500 - i * 50}
+        for i in range(1, 6)
+    ]
+    slow_calls: list[str] = []
+
+    def _slow_fetch(url: str, allowed_hosts: frozenset[str]) -> dict[str, Any]:
+        slow_calls.append(url)
+        time.sleep(0.12)
+        for idx in range(1, 6):
+            if f"slow-{idx}" in url:
+                return {"message": {"abstract": f"Slow abstract {idx}."}}
+        raise AssertionError(url)
+
+    slow_filled = resolvers.backfill_missing_abstracts(
+        slow_hits,
+        max_lookups=5,
+        deadline_seconds=0.08,
+        fetch_json=_slow_fetch,
+    )
+    # Wave 1 completes in parallel (>= 2 hits filled), then deadline stops Wave 2 before all 5 run.
+    assert 2 <= slow_filled < 5
+    assert len(slow_calls) == slow_filled
+    for idx in range(slow_filled):
+        assert slow_hits[idx]["abstract"] == f"Slow abstract {idx + 1}."
+    assert "abstract" not in slow_hits[4]

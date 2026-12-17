@@ -311,3 +311,34 @@ def test_decision_reranker_skill_and_guide_hardening_details() -> None:
     assert "essay-writer --health" in linux_win_section
     assert "essay-writer --test-keys" in linux_win_section
     assert "setup.secrets.json" in linux_win_section
+
+
+def test_antigravity_skill_documents_parallel_pdf_screening_and_body_section_drafting() -> None:
+    skill = (
+        REPO / "src" / "essay_writer" / "prompts" / "vnext" / "antigravity_skill.md"
+    ).read_text(encoding="utf-8")
+    phase2 = _section(
+        skill,
+        "### Phase 2 — Evidence & Non-Templated Plan (`essay_research`)",
+        "### Phase 3 — Micro Writing Sheet & Fresh-Context Section Drafting (`essay_draft`)",
+    )
+    phase2_low = phase2.casefold()
+    assert "parallel" in phase2_low
+    assert "flash_lite" in phase2
+    assert "flash" in phase2
+    assert "subagent" in phase2_low
+    assert "without naming any model to the student" in phase2_low
+
+    phase3 = _section(
+        skill,
+        "### Phase 3 — Micro Writing Sheet & Fresh-Context Section Drafting (`essay_draft`)",
+        "### Phase 4 — Isolated Independent Review (`essay_review`)",
+    )
+    phase3_low = phase3.casefold()
+    assert 'model="inherit"' in phase3_low
+    assert "zero hardcoded model codenames" in phase3_low
+    assert "body sections in parallel" in phase3_low
+    assert 'essay_draft(action="next_section", section_id=...)' in phase3
+    assert 'essay_draft(action="commit_section")' in phase3
+    assert "concurrent write races" in phase3_low
+    assert "introduction and conclusion" in phase3_low

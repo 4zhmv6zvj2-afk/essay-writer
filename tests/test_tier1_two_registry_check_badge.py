@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from helpers import make_standard_pdf
 from essay_writer.domain.ir import (
     AssignmentContract,
     CoverSpec,
+    EvidenceCatalog,
     EvidenceRecord,
     ManuscriptIR,
     WordBand,
@@ -20,6 +22,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.engine import evidence_verify
 from essay_writer.engine.gates import run_unified_gates
+from essay_writer.engine.research_ops import ResearchProviders, save_verified_evidence
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.research import resolvers, safe_url
 from essay_writer.store.sequence_db import SequenceStore
@@ -141,8 +144,12 @@ def test_two_registry_confirms_crossref_and_openalex_and_stops_early(
     assert res["offline_skipped"] is False
     assert res["badge"] == "Confirmed in Crossref + OpenAlex"
     assert len(seen_calls) == 2
-    assert seen_calls[0]["allowed_hosts"] == frozenset({"api.crossref.org"})
-    assert seen_calls[1]["allowed_hosts"] == frozenset({"api.openalex.org"})
+    assert {
+        (urllib.parse.urlsplit(call["url"]).hostname, call["allowed_hosts"]) for call in seen_calls
+    } == {
+        ("api.crossref.org", frozenset({"api.crossref.org"})),
+        ("api.openalex.org", frozenset({"api.openalex.org"})),
+    }
     assert all(call["timeout"] == 4.0 for call in seen_calls)
     assert all(call["max_attempts"] == 1 for call in seen_calls)
 
@@ -189,11 +196,15 @@ def test_two_registry_falls_through_to_semantic_scholar_for_second_hit(
     assert res["confirmed_registries"] == ["OpenAlex", "Semantic Scholar"]
     assert res["two_of_three_confirmed"] is True
     assert res["badge"] == "Confirmed in OpenAlex + Semantic Scholar"
-    assert hosts_called == [
+    assert len(hosts_called) == 3
+    assert set(hosts_called[:2]) == {
         ("api.crossref.org", frozenset({"api.crossref.org"})),
         ("api.openalex.org", frozenset({"api.openalex.org"})),
-        ("api.semanticscholar.org", frozenset({"api.semanticscholar.org"})),
-    ]
+    }
+    assert hosts_called[2] == (
+        "api.semanticscholar.org",
+        frozenset({"api.semanticscholar.org"}),
+    )
 
 
 def test_two_registry_single_hit_zero_hits_and_429_timeout_fallback(
@@ -804,3 +815,230 @@ def test_provenance_badge_edge_cases_and_save_evidence_refusal_skips_network(
     fallback_badge = ok_res.structured_content["data"]["provenance_badges_by_id"]["S1"]
     assert fallback_badge["offline_skipped"] is True
     assert "PDF opened (p. 1)" in fallback_badge["badge"]
+
+
+def test_two_registry_runs_crossref_and_openalex_concurrently_with_deterministic_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
+
+    # A 2-party barrier proves Crossref and OpenAlex execute concurrently; sequential code deadlocks/breaks.
+    confirm_barrier = threading.Barrier(2, timeout=1.5)
+    openalex_finished_first = threading.Event()
+    hosts_seen: list[str | None] = []
+
+    def _concurrent_confirm(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname
+        hosts_seen.append(host)
+        if host == "api.crossref.org":
+            confirm_barrier.wait()
+            openalex_finished_first.wait(timeout=1.5)
+            return _fake_response(
+                {
+                    "status": "ok",
+                    "message": {
+                        "DOI": "10.1000/parallel.2024",
+                        "title": ["Parallel Registry Verification"],
+                    },
+                }
+            )
+        if host == "api.openalex.org":
+            confirm_barrier.wait()
+            openalex_finished_first.set()
+            return _fake_response(
+                {
+                    "id": "https://openalex.org/W4242",
+                    "doi": "https://doi.org/10.1000/parallel.2024",
+                    "title": "Parallel Registry Verification",
+                    "publication_year": 2024,
+                    "is_retracted": False,
+                }
+            )
+        raise AssertionError(f"Semantic Scholar must not be called after 2 hits: {url}")
+
+    monkeypatch.setattr(safe_url, "open_url", _concurrent_confirm)
+    res = resolvers.check_two_registry_existence(
+        doi="10.1000/parallel.2024",
+        title="Parallel Registry Verification",
+        year=2024,
+    )
+    assert res["checked_registries"] == ["Crossref", "OpenAlex"]
+    assert res["confirmed_registries"] == ["Crossref", "OpenAlex"]
+    assert res["two_of_three_confirmed"] is True
+    assert res["requests_made"] == 2
+    assert set(hosts_seen) == {"api.crossref.org", "api.openalex.org"}
+
+    # Even when OpenAlex errors before Crossref finishes, errors stay Crossref -> OpenAlex -> S2.
+    err_barrier = threading.Barrier(2, timeout=1.5)
+    oa_errored = threading.Event()
+
+    def _concurrent_errors(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
+            err_barrier.wait()
+            oa_errored.wait(timeout=1.5)
+            return _fake_response({"message": "down"}, status=503)
+        if host == "api.openalex.org":
+            err_barrier.wait()
+            oa_errored.set()
+            return _fake_response({"message": "bad gateway"}, status=502)
+        if host == "api.semanticscholar.org":
+            return _fake_response({"message": "rate limited"}, status=429)
+        raise AssertionError(f"Unexpected host: {host}")
+
+    monkeypatch.setattr(safe_url, "open_url", _concurrent_errors)
+    res_err = resolvers.check_two_registry_existence(doi="10.1000/err-order.2024")
+    assert res_err["checked_registries"] == ["Crossref", "OpenAlex", "Semantic Scholar"]
+    assert res_err["confirmed_registries"] == []
+    assert res_err["requests_made"] == 3
+    assert res_err["errors"] == [
+        "Crossref: HTTP 503.",
+        "OpenAlex: HTTP 502.",
+        "Semantic Scholar: HTTP 429.",
+    ]
+
+
+def test_save_verified_evidence_parallelizes_and_deduplicates_registry_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_id = "REG4090-1"
+    store = SequenceStore(seq_id)
+    store.initialize()
+    store.save_contract(_make_contract(), actor="student")
+
+    upload_dir = ws / "uploads" / "REG4090"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    locators: dict[str, str] = {}
+    for sid, fname, text in (
+        ("S1", "s1.txt", "Congestion pricing lowered central traffic volume."),
+        ("S2", "s2.txt", "Bus priority lanes improved commuter reliability."),
+        ("S3", "s3.txt", "Retracted study on urban toll elasticities."),
+        ("S4", "s4.txt", "Duplicate citation record for congestion pricing."),
+    ):
+        (upload_dir / fname).write_text(text, encoding="utf-8")
+        locators[sid] = f"uploads/REG4090/{fname}"
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Congestion Pricing Study",
+                authors=("Smith, J.",),
+                year="2023",
+                doi="10.1000/dup.2023",
+                locator=locators["S1"],
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Bus Priority Study",
+                authors=("Jones, K.",),
+                year="2022",
+                doi="10.1000/err.2022",
+                locator=locators["S2"],
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Retracted Toll Study",
+                authors=("Lee, M.",),
+                year="2021",
+                doi="10.1000/ret.2021",
+                locator=locators["S3"],
+            ),
+            # Exact same (doi, title, year) as S1 -> must reuse single lookup!
+            EvidenceRecord(
+                source_id="S4",
+                title="Congestion Pricing Study",
+                authors=("Smith, J.",),
+                year="2023",
+                doi="10.1000/dup.2023",
+                locator=locators["S4"],
+            ),
+        )
+    )
+
+    barrier = threading.Barrier(3, timeout=1.5)
+    recorded_keys: list[tuple[str | None, str | None, str | int | None]] = []
+
+    def _parallel_registry_check(
+        *,
+        doi: str | None = None,
+        title: str | None = None,
+        year: str | int | None = None,
+    ) -> dict[str, Any]:
+        recorded_keys.append((doi, title, year))
+        barrier.wait()
+        if doi == "10.1000/err.2022":
+            raise RuntimeError("transient registry failure")
+        if doi == "10.1000/ret.2021":
+            return {
+                "checked_registries": ["Crossref", "OpenAlex"],
+                "confirmed_registries": ["Crossref", "OpenAlex"],
+                "two_of_three_confirmed": True,
+                "retracted_by_registry": True,
+                "offline_skipped": False,
+            }
+        return {
+            "checked_registries": ["Crossref", "OpenAlex"],
+            "confirmed_registries": ["Crossref", "OpenAlex"],
+            "two_of_three_confirmed": True,
+            "retracted_by_registry": False,
+            "offline_skipped": False,
+        }
+
+    res = save_verified_evidence(
+        store,
+        catalog,
+        providers=ResearchProviders(check_two_registry_existence=_parallel_registry_check),
+    )
+
+    assert len(recorded_keys) == 3
+    assert [rec.source_id for rec in res.catalog.records] == ["S1", "S2", "S3", "S4"]
+    assert list(res.provenance_badges_by_id.keys()) == ["S1", "S2", "S3", "S4"]
+    assert list(res.study_quality_by_id.keys()) == ["S1", "S2", "S3", "S4"]
+    assert res.source_relevance_by_id is not None
+    assert list(res.source_relevance_by_id.keys()) == ["S1", "S2", "S3", "S4"]
+    assert res.provenance_badges_by_id["S1"]["two_of_three_confirmed"] is True
+    assert res.provenance_badges_by_id["S4"]["two_of_three_confirmed"] is True
+    assert res.provenance_badges_by_id["S2"]["offline_skipped"] is True
+    assert res.registry_retracted_ids == ("S3",)
+    assert res.catalog.records[2].retracted is True
+    assert res.catalog.records[0].retracted is False
+    assert res.catalog.records[1].retracted is False
+    assert res.catalog.records[3].retracted is False
+
+    # Single unique key (even across duplicate records) executes inline with zero threadpool overhead.
+    caller_thread = threading.current_thread()
+    inline_threads: list[threading.Thread] = []
+
+    def _inline_check(
+        *,
+        doi: str | None = None,
+        title: str | None = None,
+        year: str | int | None = None,
+    ) -> dict[str, Any]:
+        inline_threads.append(threading.current_thread())
+        return {
+            "checked_registries": ["Crossref", "OpenAlex"],
+            "confirmed_registries": ["Crossref", "OpenAlex"],
+            "two_of_three_confirmed": True,
+            "retracted_by_registry": False,
+            "offline_skipped": False,
+        }
+
+    single_key_catalog = EvidenceCatalog(records=(catalog.records[0], catalog.records[3]))
+    inline_res = save_verified_evidence(
+        store,
+        single_key_catalog,
+        providers=ResearchProviders(check_two_registry_existence=_inline_check),
+    )
+    assert inline_threads == [caller_thread]
+    assert [rec.source_id for rec in inline_res.catalog.records] == ["S1", "S4"]
+    assert inline_res.provenance_badges_by_id["S1"]["two_of_three_confirmed"] is True
+    assert inline_res.provenance_badges_by_id["S4"]["two_of_three_confirmed"] is True
