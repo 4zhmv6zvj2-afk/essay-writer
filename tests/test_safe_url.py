@@ -985,3 +985,215 @@ def test_consensus_search_newline_key_never_leaks_secret(
     assert "refused" in res_val
     assert "consensus-top-secret-xyz" not in str(res_val)
     assert "X-Injected" not in str(res_val)
+
+
+def test_open_url_post_body_validation_caps_and_single_attempt_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    assert safe_url.MAX_POST_BODY_BYTES == 128 * 1024
+
+    for bad_data in ("hello", bytearray(b"abc"), 123, {"a": 1}):
+        with pytest.raises(ValueError):
+            safe_url.open_url(
+                "https://api.example.org/decide",
+                max_bytes=1024,
+                method="POST",
+                data=bad_data,  # type: ignore[arg-type]
+                transport=lambda _req, _t: FakeRaw(b"{}"),
+            )
+
+    with pytest.raises(safe_url.TooLarge):
+        safe_url.open_url(
+            "https://api.example.org/decide",
+            max_bytes=1024,
+            method="POST",
+            data=b"x" * (safe_url.MAX_POST_BODY_BYTES + 1),
+            transport=lambda _req, _t: FakeRaw(b"{}"),
+        )
+
+    calls = {"n": 0}
+    seen_req: dict[str, Any] = {}
+
+    def flaky_post(req: urllib.request.Request, _timeout: float) -> Any:
+        calls["n"] += 1
+        seen_req["req"] = req
+        if calls["n"] == 1:
+            raise TimeoutError("timed out")
+        return FakeRaw(b'{"ok":true}')
+
+    with pytest.raises(safe_url.GaveUp) as caught:
+        safe_url.open_url(
+            "https://api.example.org/decide",
+            max_bytes=1024,
+            method="POST",
+            data=b'{"q":"test"}',
+            transport=flaky_post,
+        )
+    assert calls["n"] == 1
+    assert caught.value.status is None
+    assert seen_req["req"].data == b'{"q":"test"}'
+
+    # GET with data also defaults to 1 attempt (not retried implicitly).
+    calls["n"] = 0
+    with pytest.raises(safe_url.GaveUp):
+        safe_url.open_url(
+            "https://api.example.org/decide",
+            max_bytes=1024,
+            method="GET",
+            data=b"payload",
+            transport=flaky_post,
+        )
+    assert calls["n"] == 1
+
+    # Explicit max_attempts allows bounded retry on POST when caller requests it.
+    calls["n"] = 0
+    res = safe_url.open_url(
+        "https://api.example.org/decide",
+        max_bytes=1024,
+        method="POST",
+        data=b"{}",
+        max_attempts=2,
+        transport=flaky_post,
+    )
+    assert res.read() == b'{"ok":true}'
+    assert calls["n"] == 2
+
+
+def test_allow_redirects_false_blocks_3xx_and_sensitive_google_headers_strip_on_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    handler = safe_url._GuardedRedirectHandler()
+    req = urllib.request.Request(
+        "https://api.example.org/decide",
+        data=b'{"secret":"body"}',
+        headers={
+            "x-goog-api-key": "goog-key-123",
+            "x-goog-user-project": "proj-123",
+            "User-Agent": "essay-writer",
+        },
+        method="POST",
+    )
+    req._safe_url_allow_redirects = False  # type: ignore[attr-defined]
+    with pytest.raises(safe_url.BlockedURL):
+        handler.redirect_request(
+            req, None, 307, "Temporary Redirect", {}, "https://evil.example.org/x"
+        )
+
+    fp = FakeRaw(b"redirect-body")
+    with pytest.raises(safe_url.BlockedURL):
+        handler.http_error_302(req, fp, 302, "Found", {"location": "https://api.example.org/next"})
+    assert fp.closed is True
+
+    # Also verified via open_url with allow_redirects=False when transport returns/raises 3xx.
+    def _redirect_transport(request: urllib.request.Request, _t: float) -> Any:
+        raise urllib.error.HTTPError(
+            request.full_url,
+            307,
+            "Temporary Redirect",
+            {"Location": "https://other.example.org/hook"},  # type: ignore[arg-type]
+            io.BytesIO(b"nope"),
+        )
+
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://api.example.org/decide",
+            max_bytes=1024,
+            method="POST",
+            data=b"{}",
+            allow_redirects=False,
+            transport=_redirect_transport,
+        )
+
+    # When redirects ARE allowed, cross-host redirect strips Google sensitive headers too.
+    allow_req = urllib.request.Request(
+        "https://api.example.org/a",
+        headers={
+            "x-goog-api-key": "goog-key-123",
+            "x-goog-user-project": "proj-123",
+            "User-Agent": "essay-writer",
+        },
+    )
+    redirected = handler.redirect_request(
+        allow_req, None, 302, "Found", {}, "https://cdn.example.org/b"
+    )
+    assert redirected is not None
+    lowered = {k.casefold() for k in redirected.headers}
+    assert "x-goog-api-key" not in lowered
+    assert "x-goog-user-project" not in lowered
+    assert "user-agent" in lowered
+
+
+def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+
+    for bad_deadline in (0, -1.0, float("nan"), float("inf"), True, "10"):
+        with pytest.raises(ValueError):
+            safe_url.open_url(
+                "https://api.example.org/slow",
+                max_bytes=1024,
+                deadline_seconds=bad_deadline,  # type: ignore[arg-type]
+                transport=lambda _req, _t: FakeRaw(b"{}"),
+            )
+
+    class _AdvancingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def now(self) -> float:
+            self.t += 1.0
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            pass
+
+    class _DripStream:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def read(self, _size: int) -> bytes:
+            return b"a"
+
+        def close(self) -> None:
+            pass
+
+    # Without deadline_seconds, floor is 60s; with deadline_seconds=2.5, read_budget caps at 2.5s.
+    with pytest.raises(safe_url.GaveUp) as caught_dl:
+        safe_url.open_url(
+            "https://api.example.org/slow",
+            max_bytes=1024 * 1024,
+            deadline_seconds=2.5,
+            clock=_AdvancingClock(),
+            transport=lambda _req, _t: _DripStream(),
+        )
+    assert caught_dl.value.status is None
+
+    # HTTP 429 (non-quota-cap) and 503 on single-attempt POST expose GaveUp.status while keeping str(exc).
+    for status_code, expected_copy in (
+        (429, safe_url.RATE_COPY),
+        (503, safe_url.SERVER_COPY),
+    ):
+
+        def _err_transport(req: urllib.request.Request, _t: float, code: int = status_code) -> Any:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                "Err",
+                {},
+                io.BytesIO(b'{"error": "temporary"}'),
+            )
+
+        with pytest.raises(safe_url.GaveUp) as exc_info:
+            safe_url.open_url(
+                "https://api.example.org/decide",
+                max_bytes=4096,
+                method="POST",
+                data=b"{}",
+                deadline_seconds=2.0,
+                transport=_err_transport,
+            )
+        assert exc_info.value.status == status_code
+        assert str(exc_info.value) == expected_copy

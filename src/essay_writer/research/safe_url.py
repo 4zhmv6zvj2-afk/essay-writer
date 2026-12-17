@@ -45,6 +45,7 @@ DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_REDIRECTS = 3
 MAX_RESOLVED_ADDRESSES = 8
 MAX_URL_LENGTH = 4096
+MAX_POST_BODY_BYTES = 128 * 1024
 DEFAULT_TIMEOUT = 20.0
 READ_ATTEMPTS = 3
 MAX_RETRY_AFTER = 5.0
@@ -61,7 +62,16 @@ TRUSTED_EGRESS_ENV = "ESSAY_WRITER_TRUSTED_EGRESS"
 _FAKE_IP_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
 _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _READ_CHUNK = 64 * 1024
-_SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "x-api-key", "cookie"})
+_SENSITIVE_HEADERS = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "x-api-key",
+        "x-goog-api-key",
+        "x-goog-user-project",
+        "cookie",
+    }
+)
 _QUOTA_CAP_PHRASES = (
     "hard_cap_reached",
     "hard cap",
@@ -114,6 +124,11 @@ def is_quota_cap_body(body: bytes) -> bool:
     return is_quota_cap_text(sample)
 
 
+def resolver_mode() -> str:
+    """Active resolver mode ('live', 'fixture', or 'off')."""
+    return os.environ.get("ESSAY_WRITER_RESOLVERS", "live").strip().casefold() or "live"
+
+
 class Refused(urllib.error.URLError):
     """A fetch this module refuses. Subclasses URLError so callers catch it."""
 
@@ -133,6 +148,12 @@ class TooLarge(Refused):
 
 class GaveUp(Refused):
     """A read failed after its bounded attempts. The body was not returned."""
+
+    def __init__(self, reason: str | BaseException, *, status: int | None = None) -> None:
+        super().__init__(reason)
+        self.status: int | None = (
+            status if isinstance(status, int) and not isinstance(status, bool) else None
+        )
 
 
 class Clock:
@@ -417,6 +438,8 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         headers: Any,
         newurl: str,
     ) -> urllib.request.Request | None:
+        if getattr(req, "_safe_url_allow_redirects", True) is False:
+            raise BlockedURL("redirects are not allowed")
         followed = getattr(req, "_safe_url_redirects", 0)
         if not isinstance(followed, int) or followed < 0:
             followed = 0
@@ -443,6 +466,7 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             new._safe_url_addresses = addresses  # type: ignore[attr-defined]
             if allowed_hosts is not None:
                 new._safe_url_allowed_hosts = allowed_hosts  # type: ignore[attr-defined]
+            new._safe_url_allow_redirects = getattr(req, "_safe_url_allow_redirects", True)  # type: ignore[attr-defined]
             if hasattr(req, "_connect_timeout"):
                 new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
             if hasattr(req, "_read_timeout"):
@@ -464,6 +488,10 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Any,
     ) -> Any:
+        if getattr(req, "_safe_url_allow_redirects", True) is False:
+            if fp is not None:
+                _close(fp)
+            raise BlockedURL("redirects are not allowed")
         if "location" in headers:
             newurl = headers["location"]
         elif "uri" in headers:
@@ -898,29 +926,55 @@ def open_url(
     max_attempts: int | None = None,
     method: str = "GET",
     allowed_hosts: frozenset[str] | None = None,
+    data: bytes | None = None,
+    allow_redirects: bool = True,
+    deadline_seconds: float | None = None,
 ) -> Response:
     """Read a public http(s) address. The body is whole or TooLarge is raised.
 
     Connect and read each have a timeout. The default uses ``timeout`` for both.
-    A GET or HEAD retries a timeout, a dropped connection, a 429, or a 5xx
-    up to READ_ATTEMPTS. Any other method tries once. A retry waits on
-    ``clock``. An HTTP status that is not retried is returned as a Response.
+    A GET or HEAD without a body retries a timeout, a dropped connection, a 429,
+    or a 5xx up to READ_ATTEMPTS. POST or requests with ``data`` try once by
+    default. A retry waits on ``clock``. An HTTP status that is not retried is
+    returned as a Response.
     """
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer")
+    if data is not None:
+        if not isinstance(data, bytes):
+            raise ValueError("data must be bytes")
+        if len(data) > MAX_POST_BODY_BYTES:
+            raise TooLarge(TOO_LARGE_COPY)
+    deadline_cap: float | None = None
+    if deadline_seconds is not None:
+        if (
+            isinstance(deadline_seconds, bool)
+            or not isinstance(deadline_seconds, (int, float))
+            or not math.isfinite(deadline_seconds)
+            or deadline_seconds <= 0.0
+        ):
+            raise ValueError("deadline_seconds must be a positive finite number")
+        deadline_cap = float(deadline_seconds)
     verb = method.upper()
-    idempotent = verb in {"GET", "HEAD"}
+    idempotent = verb in {"GET", "HEAD"} and data is None
     default_attempts = READ_ATTEMPTS if idempotent else 1
     if max_attempts is None:
         attempts = default_attempts
     else:
-        attempts = max(1, min(int(max_attempts), READ_ATTEMPTS))
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int):
+            raise ValueError("max_attempts must be an integer")
+        attempts = max(1, min(max_attempts, READ_ATTEMPTS))
     timer = clock or _CLOCK
     opener = transport or _open
     connect = timeout if connect_timeout is None else connect_timeout
     read = timeout if read_timeout is None else read_timeout
     read_budget = max(60.0, float(read) * 6.0)
     error_budget = max(30.0, float(read) * 2.0)
+    if deadline_cap is not None:
+        connect = min(float(connect), deadline_cap)
+        read = min(float(read), deadline_cap)
+        read_budget = min(read_budget, deadline_cap)
+        error_budget = min(error_budget, deadline_cap)
     normalized_hosts = (
         frozenset(
             h.casefold().rstrip(".") for h in allowed_hosts if isinstance(h, str) and h.strip()
@@ -938,6 +992,7 @@ def open_url(
             try:
                 request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
                     clean,
+                    data=data,
                     headers=dict(safe_headers),
                     method=verb,
                 )
@@ -946,6 +1001,7 @@ def open_url(
             request._safe_url_addresses = addresses  # type: ignore[attr-defined]
             if normalized_hosts is not None:
                 request._safe_url_allowed_hosts = normalized_hosts  # type: ignore[attr-defined]
+            request._safe_url_allow_redirects = bool(allow_redirects)  # type: ignore[attr-defined]
             request._connect_timeout = connect  # type: ignore[attr-defined]
             request._read_timeout = read  # type: ignore[attr-defined]
             request._safe_url_clock = timer  # type: ignore[attr-defined]
@@ -955,6 +1011,9 @@ def open_url(
                 raise BlockedURL("invalid request header") from None
             except urllib.error.HTTPError as exc:
                 status = int(exc.code or 0)
+                if not allow_redirects and status in {301, 302, 303, 307, 308}:
+                    _close(exc)
+                    raise BlockedURL("redirects are not allowed") from None
                 if status == 429:
                     error_body = _read_error_body(
                         exc, max_bytes, clock=timer, read_budget=error_budget
@@ -965,19 +1024,23 @@ def open_url(
                     if action == "retry":
                         continue
                     if action == "gave_up":
-                        raise GaveUp(_status_copy(status)) from None
+                        raise GaveUp(_status_copy(status), status=status) from None
                     return Response(status, exc.headers, error_body)
                 action = _status_action(status, attempt, attempts, timer, exc, exc.headers)
                 if action == "retry":
                     continue
                 if action == "gave_up":
-                    raise GaveUp(_status_copy(status)) from None
+                    raise GaveUp(_status_copy(status), status=status) from None
                 return Response(
                     status,
                     exc.headers,
                     _read_error_body(exc, max_bytes, clock=timer, read_budget=error_budget),
                 )
             status = int(getattr(raw, "status", 200) or 200)
+            if not allow_redirects and status in {301, 302, 303, 307, 308}:
+                _close(raw)
+                raw = None
+                raise BlockedURL("redirects are not allowed")
             last_status = status
             response_headers = getattr(raw, "headers", None)
             if status == 429:
@@ -992,7 +1055,7 @@ def open_url(
                     continue
                 if action == "gave_up":
                     raw = None
-                    raise GaveUp(_status_copy(status)) from None
+                    raise GaveUp(_status_copy(status), status=status) from None
                 return Response(status, response_headers, body)
             action = _status_action(status, attempt, attempts, timer, raw, response_headers)
             if action == "retry":
@@ -1000,7 +1063,7 @@ def open_url(
                 continue
             if action == "gave_up":
                 raw = None
-                raise GaveUp(_status_copy(status)) from None
+                raise GaveUp(_status_copy(status), status=status) from None
             body = _read_capped(
                 raw, response_headers, max_bytes, clock=timer, read_budget=read_budget
             )
@@ -1026,4 +1089,7 @@ def open_url(
             if raw is not None:
                 _close(raw)
     _note_read("read-fallback", disposition="fallback")
-    raise GaveUp(_status_copy(last_status) if last_status else OFFLINE_COPY)
+    raise GaveUp(
+        _status_copy(last_status) if last_status else OFFLINE_COPY,
+        status=last_status or None,
+    )

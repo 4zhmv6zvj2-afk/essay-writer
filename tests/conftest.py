@@ -21,6 +21,7 @@ def _isolated_incident_cache():
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path_factory):
     """Isolate HOME, Path.home, and default workspace root for every test."""
+    from essay_writer.research.decision_client import clear_decision_token_cache
     from essay_writer.workspace import paths as essay_paths
 
     isolated_home = tmp_path_factory.mktemp("home")
@@ -36,10 +37,21 @@ def _isolated_home(tmp_path_factory):
             return Path(app).expanduser().resolve()
         return isolated_root.resolve()
 
+    clear_decision_token_cache()
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("HOME", str(isolated_home))
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
         mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
+        mp.setenv("CLOUDSDK_CONFIG", str(isolated_home / ".config" / "gcloud"))
+        for var in (
+            "GOOGLE_CLOUD_PROJECT",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "ESSAY_WRITER_DECISION_MODEL",
+            "ESSAY_WRITER_DECISION_RERANK",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+        ):
+            mp.delenv(var, raising=False)
         mp.setattr(
             Path,
             "home",
@@ -48,22 +60,37 @@ def _isolated_home(tmp_path_factory):
             ),
         )
         mp.setattr(essay_paths, "live_workspace_root", _isolated_live_workspace_root)
-        yield isolated_home
+        try:
+            yield isolated_home
+        finally:
+            clear_decision_token_cache()
 
 
 @pytest.fixture
 def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
     from essay_writer.diagnostics.build_status import reset_status
+    from essay_writer.research.decision_client import clear_decision_token_cache
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
 
+    clear_decision_token_cache()
     with pytest.MonkeyPatch.context() as mp:
         with workspace_root_lock():
             mp.setenv("HOME", str(tmp_path))
             mp.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
             mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
+            mp.setenv("CLOUDSDK_CONFIG", str(tmp_path / ".config" / "gcloud"))
+            for var in (
+                "GOOGLE_CLOUD_PROJECT",
+                "GEMINI_API_KEY",
+                "OPENROUTER_API_KEY",
+                "ESSAY_WRITER_DECISION_MODEL",
+                "ESSAY_WRITER_DECISION_RERANK",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+            ):
+                mp.delenv(var, raising=False)
             mp.setattr(Path, "home", classmethod(lambda cls: tmp_path))
             mp.setattr(
                 "essay_writer.install.setup.shutil.which",
@@ -77,6 +104,7 @@ def workspace(tmp_path):
         try:
             yield tmp_path
         finally:
+            clear_decision_token_cache()
             with workspace_root_lock():
                 reset_status()
 

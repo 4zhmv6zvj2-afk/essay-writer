@@ -30,6 +30,7 @@ from essay_writer.diagnostics.incident import note
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     find_uncovered_terms,
+    normalized_title_key,
     rank_and_filter_candidates,
     score_candidate_relevance,
     summarize_candidates_for_host,
@@ -41,6 +42,7 @@ from essay_writer.model_contract import (
 )
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import safe_url
+from essay_writer.research.decision_client import rerank_search_candidates
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
 from essay_writer.research.min_sources import (
@@ -2037,7 +2039,7 @@ def _filter_candidates_for_relevance(
         if hit is None and isinstance(row_url, str):
             hit = by_url.get(row_url)
         if hit is not None:
-            for field in ("abstract", "primary_topic", "cited_by_count"):
+            for field in ("abstract", "primary_topic", "cited_by_count", "decision"):
                 if field in hit and field not in item:
                     item[field] = hit[field]
             if not item.get("title") and isinstance(hit.get("title"), str) and hit["title"].strip():
@@ -2057,7 +2059,18 @@ def _filter_candidates_for_relevance(
                 item["oa_url"] = hit_oa_url
         enriched.append(item)
 
-    ranked = rank_and_filter_candidates(enriched, relevance_context, dedupe_by_doi=True)
+    raw_order = card.get("decision_order")
+    decision_order = (
+        [key for key in raw_order if isinstance(key, str) and key]
+        if isinstance(raw_order, list)
+        else None
+    )
+    ranked = rank_and_filter_candidates(
+        enriched,
+        relevance_context,
+        dedupe_by_doi=True,
+        decision_order=decision_order,
+    )
     cleaned: list[dict[str, Any]] = []
     for row in ranked:
         out: dict[str, Any] = {"url": row["url"]}
@@ -2069,6 +2082,82 @@ def _filter_candidates_for_relevance(
     return cleaned
 
 
+def _decision_hit_key(hit: dict[str, Any]) -> str:
+    doi_key = canonical_doi(hit.get("doi"))
+    if doi_key:
+        return f"doi:{doi_key}"
+    title_key = normalized_title_key(hit.get("title"))
+    if title_key:
+        return f"title:{title_key}"
+    return ""
+
+
+def _apply_decision_rerank_to_card(
+    card: dict[str, Any],
+    relevance_context: RelevanceContext | None,
+) -> None:
+    if relevance_context is None or resolver_mode() != "live":
+        return
+    hits = _card_hits_for_summary(card)
+    if not hits:
+        return
+    reranked = rerank_search_candidates(
+        hits,
+        relevance_context,
+        dedupe_by_doi=True,
+        apply_max_downloads=False,
+        skip_off_topic=False,
+        is_live=lambda: resolver_mode() == "live",
+    )
+    if reranked is None:
+        return
+
+    by_doi: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, dict[str, Any]] = {}
+    decision_order: list[str] = []
+    seen_order: set[str] = set()
+
+    for cand, outcome in reranked:
+        key = _decision_hit_key(cand)
+        if key and key not in seen_order:
+            seen_order.add(key)
+            decision_order.append(key)
+        if not outcome.decision_applied:
+            continue
+        dec_record: dict[str, Any] = {
+            "band": outcome.verdict.band,
+            "study_type": outcome.study_type,
+            "demoted": outcome.demoted,
+            "check_needed": outcome.check_needed,
+            "reason": outcome.verdict.reason,
+        }
+        doi_k = canonical_doi(cand.get("doi"))
+        title_k = normalized_title_key(cand.get("title"))
+        if doi_k:
+            by_doi[doi_k] = dec_record
+        if title_k:
+            by_title[title_k] = dec_record
+
+    for bucket in ("openalex", "consensus"):
+        block = card.get(bucket)
+        raw_hits = block.get("hits") if isinstance(block, dict) else None
+        if not isinstance(raw_hits, list):
+            continue
+        for hit in raw_hits:
+            if not isinstance(hit, dict) or is_retracted_source(hit):
+                continue
+            doi_k = canonical_doi(hit.get("doi"))
+            title_k = normalized_title_key(hit.get("title"))
+            matched = by_doi.get(doi_k) if doi_k else None
+            if matched is None and title_k:
+                matched = by_title.get(title_k)
+            if matched is not None:
+                hit["decision"] = dict(matched)
+
+    if decision_order:
+        card["decision_order"] = decision_order
+
+
 def _attach_relevance_summary(
     body: dict[str, Any],
     card: dict[str, Any],
@@ -2077,7 +2166,17 @@ def _attach_relevance_summary(
     if relevance_context is None:
         return
     summary_hits = _card_hits_for_summary(card)
-    body["candidate_summary"] = summarize_candidates_for_host(summary_hits, relevance_context)
+    raw_order = card.get("decision_order")
+    decision_order = (
+        [key for key in raw_order if isinstance(key, str) and key]
+        if isinstance(raw_order, list)
+        else None
+    )
+    body["candidate_summary"] = summarize_candidates_for_host(
+        summary_hits,
+        relevance_context,
+        decision_order=decision_order,
+    )
     body["uncovered_terms"] = find_uncovered_terms(summary_hits, relevance_context)
 
 
@@ -2168,6 +2267,7 @@ def essay_dig(
             oa_hits = oa_block.get("hits") if isinstance(oa_block, dict) else None
             if isinstance(oa_hits, list) and oa_hits:
                 backfill_missing_abstracts(oa_hits, max_lookups=5)
+        _apply_decision_rerank_to_card(card, relevance_context)
         body = _dig_reply(essay_id, query, step, card)
         _attach_relevance_summary(body, card, relevance_context)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)

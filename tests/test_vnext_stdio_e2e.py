@@ -28,6 +28,11 @@ _CREDENTIAL_ENV_VARS = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "GEMINI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GOOGLE_CLOUD_PROJECT",
+    "ESSAY_WRITER_DECISION_MODEL",
+    "ESSAY_WRITER_DECISION_RERANK",
+    "GOOGLE_APPLICATION_CREDENTIALS",
     "XAI_API_KEY",
 )
 
@@ -63,6 +68,7 @@ def _isolated_stdio_env(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
     )
     env["HOME"] = str(fake_home)
     env["USERPROFILE"] = str(fake_home)
+    env["CLOUDSDK_CONFIG"] = str(fake_home / ".config" / "gcloud")
     env["ESSAY_WRITER_ROOT"] = str(ws_root)
     env["PYTHONUTF8"] = "1"
     return env, fake_home, ws_root

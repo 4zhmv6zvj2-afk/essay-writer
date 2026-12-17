@@ -26,6 +26,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
+from essay_writer.research.decision_client import rerank_search_candidates
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     canonical_doi,
@@ -1460,6 +1461,7 @@ def _rank_snowball_bucket(
     relevance_context: RelevanceContext | None,
     limit: int,
     is_prior: bool,
+    decision_reranker: Callable[..., Any] | None = None,
 ) -> list[dict[str, Any]]:
     if limit <= 0 or not entries:
         return []
@@ -1486,8 +1488,33 @@ def _rank_snowball_bucket(
     scoring_inputs = [
         ({**rec, "abstract": full_abs} if full_abs else dict(rec)) for rec, full_abs in entries
     ]
+    rerank_fn = decision_reranker if decision_reranker is not None else rerank_search_candidates
+    reranked = rerank_fn(
+        scoring_inputs,
+        relevance_context,
+        skip_off_topic=False,
+        prefer_cocitation=True,
+        is_live=lambda: resolver_mode() == "live",
+    )
+    if reranked is not None:
+        out: list[dict[str, Any]] = []
+        for cand, outcome in reranked[:limit]:
+            cand.pop("abstract", None)
+            cand["relevance_band"] = outcome.verdict.band
+            cand["matched_terms"] = list(outcome.verdict.matched_terms[:10])
+            if outcome.decision_applied:
+                cand["decision"] = {
+                    "band": outcome.verdict.band,
+                    "study_type": outcome.study_type,
+                    "demoted": outcome.demoted,
+                    "check_needed": outcome.check_needed,
+                    "reason": outcome.verdict.reason,
+                }
+            out.append(cand)
+        return out
+
     ranked = rank_snowball_candidates(scoring_inputs, relevance_context)
-    out: list[dict[str, Any]] = []
+    out = []
     for cand, verdict in ranked[:limit]:
         cand.pop("abstract", None)
         cand["relevance_band"] = verdict.band
@@ -1505,6 +1532,7 @@ def openalex_snowball(
     relevance_context: RelevanceContext | None = None,
     exclude_dois: Collection[str] = (),
     exclude_titles: Collection[str] = (),
+    decision_reranker: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Free OpenAlex backward + forward citation snowballing from up to 3 seeds.
 
@@ -1768,6 +1796,7 @@ def openalex_snowball(
         relevance_context=relevance_context,
         limit=prior_limit,
         is_prior=True,
+        decision_reranker=decision_reranker,
     )
 
     later_entries: list[tuple[dict[str, Any], str]] = []
@@ -1817,6 +1846,7 @@ def openalex_snowball(
         relevance_context=relevance_context,
         limit=later_limit,
         is_prior=False,
+        decision_reranker=decision_reranker,
     )
 
     return {

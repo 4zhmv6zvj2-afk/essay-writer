@@ -154,6 +154,7 @@ def _setup_vnext_env(
     ws_root.mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(home / ".config" / "gcloud"))
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws_root))
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     for var in (
@@ -161,6 +162,12 @@ def _setup_vnext_env(
         "OPENALEX_API_KEY",
         "XAI_API_KEY",
         "ESSAY_WRITER_UNPAYWALL_EMAIL",
+        "GOOGLE_CLOUD_PROJECT",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "ESSAY_WRITER_DECISION_MODEL",
+        "ESSAY_WRITER_DECISION_RERANK",
+        "GOOGLE_APPLICATION_CREDENTIALS",
         MAC_HANDOFF_SECRET,
         "ESSAY_WRITER_MAC_HOME",
     ):

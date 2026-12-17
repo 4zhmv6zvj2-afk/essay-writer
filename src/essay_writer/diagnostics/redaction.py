@@ -55,13 +55,19 @@ _SECRET_NAMES = frozenset(
         "consensus_api_key",
         "openalex_api_key",
         "xai_api_key",
+        "gemini_api_key",
+        "openrouter_api_key",
         "unpaywall_email",
         "api_key",
         "api-key",
+        "x-api-key",
+        "x-goog-api-key",
         "apikey",
         "token",
         "access_token",
         "refresh_token",
+        "client_secret",
+        "private_key",
         "authorization",
         "proxy-authorization",
         "cookie",
@@ -76,7 +82,9 @@ _SECRET_NAMES = frozenset(
 _ENV_SECRETS = (
     "CONSENSUS_API_KEY",
     "ESSAY_WRITER_UNPAYWALL_EMAIL",
+    "GEMINI_API_KEY",
     "OPENALEX_API_KEY",
+    "OPENROUTER_API_KEY",
     "XAI_API_KEY",
 )
 _EMAIL = re.compile(
@@ -85,8 +93,10 @@ _EMAIL = re.compile(
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _TOKEN = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
+_OPENROUTER_KEY = re.compile(r"\bsk-or-v1-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
+_GOOGLE_OAUTH_TOKEN = re.compile(r"\bya29\.[0-9A-Za-z._\-]{8,}(?![0-9A-Za-z._\-])")
 _HOME_PATH = re.compile(
     r"""(?<![A-Za-z0-9._-])(?:/(?:private|System/Volumes/Data))?/(?:Users|home)/[^/\s"'`,;}\])<>\\]+""",
     re.IGNORECASE,
@@ -103,9 +113,11 @@ _SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 # from pieces so this pattern is not itself a stored credential.
 _REDACT_FIELDS = (
     "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
-    "consensus_api_key|openalex_api_key|xai_api_key|unpaywall_email|"
-    "proxy-authorization|set-cookie|cookie|"
-    "access_token|refresh_token|x-api-key|api_key|api-key|apikey|mailto|"
+    "GEMINI_API_KEY|OPENROUTER_API_KEY|"
+    "consensus_api_key|openalex_api_key|xai_api_key|gemini_api_key|openrouter_api_key|"
+    "unpaywall_email|proxy-authorization|set-cookie|cookie|"
+    "access_token|refresh_token|client_secret|private_key|x-goog-api-key|x-api-key|"
+    "api_key|api-key|apikey|mailto|"
     + "pass"
     + "word|"
     + "se"
@@ -143,9 +155,9 @@ _SECRET_KV_INLINE = re.compile(
     rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
     rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
 )
-_X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
+_X_API_KEY = re.compile(r"(?i)(x-(?:goog-)?api-key\s*[:=]\s*)\S+")
 _QUERY_KEY = re.compile(
-    r"(?i)([?&](?:api_key|api-key|apikey|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
+    r"(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|openrouter_api_key|x-goog-api-key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
 )
 
 _SECRET_FILE_CACHE_MAX = 64
@@ -317,6 +329,8 @@ def _mask_known_patterns(text: str) -> str:
     cleaned = _SLACK_TOKEN.sub(REDACTED, cleaned)
     cleaned = _XAI_TOKEN.sub(REDACTED, cleaned)
     cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
+    cleaned = _GOOGLE_OAUTH_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _OPENROUTER_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
     cleaned = _EMAIL.sub(REDACTED, cleaned)
     return cleaned
