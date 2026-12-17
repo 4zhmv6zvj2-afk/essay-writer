@@ -58,13 +58,14 @@ Every new essay moves through five deterministic phases tracked inside one `sequ
 - **Markers only in drafts:** Draft prose uses strict `[@S#]` / `[@S#, p. N]` / `@S#` markers; raw author-year citations and writer-authored References sections are blocked deterministically by Gate 1 (`citation-raw-author-year`, `citation-references-from-model`).
 - **Word-only & anonymous-marking rules:** Output is `.docx` only. Student names are omitted unless required by the brief; required registration numbers are stored once and never invented. Word counts outside the assignment band block compile until explicitly acknowledged by the student (`acknowledge_word_count`).
 - **Free look-ups & honest status:** OpenAlex, Crossref, doi.org, and Unpaywall fill blank metadata fields on opened sources only; author, year, and quotes always come from the opened file. Refused or skipped provider lookups are reported plainly.
+- **Optional smarter paper filtering:** Built-in deterministic relevance ranking runs free out of the box. Students who want optional neural paper reranking (Google Cloud `gemini-decision-2`, Google AI Studio, or OpenRouter) can configure it privately via `essay-writer --set-keys`; see `docs/decision-reranker-setup.md`.
 - **Referencing rules:** See `docs/referencing-harvard.md`.
 
 ## Zero-terminal maintenance (`essay_system`)
 
 Students run all maintenance actions directly from chat via `essay_system`:
 
-- `health` — server readiness, installed version, active providers, and projects on disk.
+- `health` — server readiness, installed version, active providers (including zero-network `decision_reranker` status), and projects on disk.
 - `setup` — workspace paths and search provider credentials (`CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`).
 - `update` — check for GitHub releases (`mode="check"`) or apply updates (`mode="apply"`, with a pre-update notice reminding students to finish any in-progress older-format essays first; CLI equivalents: `essay-writer --check-update` and `essay-writer --update`).
 - `backups` — native SHA-256-verified `sequence.db` snapshots (`create`, `list`, `restore` with `pending_tx` confirmation).

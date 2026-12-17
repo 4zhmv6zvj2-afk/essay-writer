@@ -142,7 +142,8 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--set-keys"]:
         from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, set_keys_via_mac_dialog
 
-        usage = "usage: essay-writer --set-keys [--key openalex|unpaywall|consensus]"
+        choices_usage = "|".join(VALID_KEY_CHOICES)
+        usage = f"usage: essay-writer --set-keys [--key {choices_usage}]"
         if len(args) == 1:
             only: str | None = None
         elif len(args) == 3 and args[1] == "--key" and args[2] in VALID_KEY_CHOICES:
@@ -158,7 +159,8 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--clear-key"]:
         from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, clear_saved_key
 
-        usage = "usage: essay-writer --clear-key openalex|unpaywall|consensus"
+        choices_usage = "|".join(VALID_KEY_CHOICES)
+        usage = f"usage: essay-writer --clear-key {choices_usage}"
         if len(args) != 2 or args[1] not in VALID_KEY_CHOICES:
             sys.stderr.write(f"{usage}\n")
             raise SystemExit(2)
@@ -171,7 +173,8 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--test-keys"]:
         from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, test_saved_keys
 
-        usage = "usage: essay-writer --test-keys [--key openalex|unpaywall|consensus]"
+        choices_usage = "|".join(VALID_KEY_CHOICES)
+        usage = f"usage: essay-writer --test-keys [--key {choices_usage}]"
         if len(args) == 1:
             test_only: str | None = None
         elif len(args) == 3 and args[1] == "--key" and args[2] in VALID_KEY_CHOICES:
@@ -191,9 +194,10 @@ def main(argv: list[str] | None = None) -> None:
             "--update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --vnext [--reviewer] | "
-            "--read-photo PATH | --set-keys [--key openalex|unpaywall|consensus] | "
-            "--clear-key openalex|unpaywall|consensus | "
-            "--test-keys [--key openalex|unpaywall|consensus] | "
+            "--read-photo PATH | "
+            "--set-keys [--key openalex|unpaywall|consensus|google_cloud|gemini|openrouter] | "
+            "--clear-key openalex|unpaywall|consensus|google_cloud|gemini|openrouter | "
+            "--test-keys [--key openalex|unpaywall|consensus|google_cloud|gemini|openrouter] | "
             "--install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "

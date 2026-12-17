@@ -150,3 +150,72 @@ def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     assert "Antigravity App" in prompt
     assert "terminal" in prompt.casefold()
     assert "attached release archive" not in prompt.casefold()
+
+
+def test_decision_reranker_setup_doc_links_traps_and_skill_pointer() -> None:
+    guide_path = REPO / "docs" / "decision-reranker-setup.md"
+    assert guide_path.is_file(), "expected docs/decision-reranker-setup.md"
+    guide = guide_path.read_text(encoding="utf-8")
+    lowered = guide.casefold()
+
+    for required in (
+        "gemini-decision-2",
+        "microsoft/microsoft-decision-1.1",
+        "developers.google.com/program/my-benefits",
+        "aistudio.google.com/docs/available-regions",
+        "aiplatform.googleapis.com",
+        "agent platform api",
+        "vision api",
+        "service-account",
+        "authorized_user",
+        "cloud.google.com/sdk/docs/install",
+        "$5",
+        "essay-writer --set-keys",
+        "essay-writer --test-keys",
+        "essay-writer --clear-key",
+        "essay_writer_decision_rerank",
+        "essay_writer_decision_model",
+        "linux",
+        "windows",
+    ):
+        assert required in lowered, f"missing {required!r} in docs/decision-reranker-setup.md"
+
+    # Keep docs plan-neutral and region-neutral (no Hong Kong / HK or specific consumer tier names).
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", guide, re.IGNORECASE)
+    antigravity_doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    decision_lines = [
+        line
+        for line in antigravity_doc.splitlines()
+        if "decision-reranker-setup.md" in line or "Decision Reranker" in line
+    ]
+    assert decision_lines
+    for line in decision_lines:
+        assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", line, re.IGNORECASE), line
+
+    # Never recommend curl | bash anywhere in the onboarding docs or skill.
+    pipe_shell_re = re.compile(r"\bcurl\b[^\n|]*\|\s*(?:ba)?sh\b", re.IGNORECASE)
+    for rel in (
+        "docs/decision-reranker-setup.md",
+        "docs/antigravity-setup.md",
+        "tools/doc_templates/workflow.md",
+        "docs/workflow.md",
+        "src/essay_writer/prompts/vnext/antigravity_skill.md",
+    ):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert not pipe_shell_re.search(text), f"forbidden curl-to-shell pattern in {rel}"
+
+    # Linked cleanly from workflow template, generated workflow, antigravity setup, and skill.
+    for rel in (
+        "tools/doc_templates/workflow.md",
+        "docs/workflow.md",
+        "docs/antigravity-setup.md",
+        "src/essay_writer/prompts/vnext/antigravity_skill.md",
+    ):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert "docs/decision-reranker-setup.md" in text, rel
+
+    skill = (REPO / "src/essay_writer/prompts/vnext/antigravity_skill.md").read_text(
+        encoding="utf-8"
+    )
+    assert "essay-writer --set-keys" in skill
+    assert "smarter paper filtering" in skill.casefold()

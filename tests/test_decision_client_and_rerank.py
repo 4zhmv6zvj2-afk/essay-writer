@@ -885,3 +885,350 @@ def test_offline_env_isolation_strips_decision_vars(tmp_path: Path) -> None:
         assert var not in os.environ
     cloudsdk = os.environ.get("CLOUDSDK_CONFIG", "")
     assert cloudsdk and cloudsdk.startswith(str(Path.home()))
+
+
+# ---------------------------------------------------------------------------
+# 3. Saved Setup Secrets Fallback, Zero-Network Health, and Setup Boundaries
+# ---------------------------------------------------------------------------
+
+
+def _write_setup_secrets(workspace_root: Path, secrets: dict[str, str]) -> Path:
+    setup_dir = workspace_root / "Essay-writer"
+    setup_dir.mkdir(parents=True, exist_ok=True)
+    secret_file = setup_dir / "setup.secrets.json"
+    secret_file.write_text(json.dumps(secrets, indent=2) + "\n", encoding="utf-8")
+    secret_file.chmod(0o600)
+    return secret_file
+
+
+def test_decision_client_reads_saved_setup_secrets_and_honors_env_override(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    saved_gemini = "saved-gemini-secret-xyz"
+    saved_model = "gemini-decision-2"
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "GEMINI_API_KEY": saved_gemini,
+            "ESSAY_WRITER_DECISION_MODEL": saved_model,
+        },
+    )
+
+    seen: list[dict[str, Any]] = []
+
+    def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
+        seen.append({"url": url, **kwargs})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        return _resp({"answers": {qid: {"probability": 0.9} for qid in body["questions"]}})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    q = decision_client.DecisionQuestion("fit", "noul", "Is it relevant?")
+
+    # Saved opt-in + saved key + saved model work when env vars are unset.
+    res = decision_client.evaluate_decisions("paper text", [q])
+    assert res is not None and res["fit"].probability == 0.9
+    assert len(seen) == 1
+    assert seen[0]["headers"]["x-goog-api-key"] == saved_gemini
+    assert json.loads(seen[0]["data"].decode("utf-8"))["model"] == saved_model
+
+    # Explicit env false/off/0/no ALWAYS disables even when saved opt-in is "1".
+    for off_val in ("0", "false", "off", "no", "FALSE", "Off"):
+        seen.clear()
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", off_val)
+        assert decision_client.evaluate_decisions("paper text", [q]) is None
+        assert seen == []
+
+    # Explicit env key and model override saved values.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "yes")
+    monkeypatch.setenv("GEMINI_API_KEY", "env-gemini-override")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_MODEL", "custom-model-2")
+    res_override = decision_client.evaluate_decisions("paper text", [q])
+    assert res_override is not None
+    assert seen[0]["headers"]["x-goog-api-key"] == "env-gemini-override"
+    assert json.loads(seen[0]["data"].decode("utf-8"))["model"] == "custom-model-2"
+
+
+def test_saved_keys_without_opt_in_never_trigger_network(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    _write_setup_secrets(
+        workspace,
+        {
+            "GOOGLE_CLOUD_PROJECT": "student-essay-1234",
+            "GEMINI_API_KEY": "saved-gemini-key",
+            "OPENROUTER_API_KEY": "saved-openrouter-key",
+        },
+    )
+    gcloud_dir = workspace / ".config" / "gcloud"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid",
+            "client_secret": "csec",
+            "refresh_token": "rtok",
+        },
+    )
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("network must not run")),
+    )
+    q = decision_client.DecisionQuestion("fit", "noul", "Is it relevant?")
+    assert decision_client.evaluate_decisions("paper text", [q]) is None
+
+
+def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from essay_writer.diagnostics.vnext_health import vnext_essay_health
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("health must not call network")),
+    )
+    real_run = subprocess.run
+
+    def _no_gcloud_subprocess(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("decision_reranker_health must not invoke subprocess")
+
+    monkeypatch.setattr(subprocess, "run", _no_gcloud_subprocess)
+
+    # 1. Fresh default: local_only
+    base = decision_client.decision_reranker_health()
+    assert base == {
+        "enabled": False,
+        "mode": "local_only",
+        "google_cloud_project_present": False,
+        "adc_present": False,
+        "adc_authorized_user": False,
+        "gemini_key_present": False,
+        "openrouter_key_present": False,
+    }
+    monkeypatch.setattr(subprocess, "run", real_run)
+    assert vnext_essay_health()["decision_reranker"] == base
+    monkeypatch.setattr(subprocess, "run", _no_gcloud_subprocess)
+
+    # 2. Ambient keys without opt-in stay local_only and disabled.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-secret-never-in-health")
+    ambient = decision_client.decision_reranker_health()
+    assert ambient["enabled"] is False
+    assert ambient["mode"] == "local_only"
+    assert ambient["openrouter_key_present"] is True
+    assert "or-secret-never-in-health" not in json.dumps(ambient)
+
+    # 3. Opt-in via saved setup secret enables openrouter mode.
+    _write_setup_secrets(workspace, {"ESSAY_WRITER_DECISION_RERANK": "1"})
+    or_health = decision_client.decision_reranker_health()
+    assert or_health["enabled"] is True
+    assert or_health["mode"] == "openrouter"
+
+    # 4. Gemini key takes priority over OpenRouter.
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "GEMINI_API_KEY": "gem-secret-never-in-health",
+        },
+    )
+    gem_health = decision_client.decision_reranker_health()
+    assert gem_health["enabled"] is True
+    assert gem_health["mode"] == "gemini_api_key"
+    assert gem_health["gemini_key_present"] is True
+    assert "gem-secret-never-in-health" not in json.dumps(gem_health)
+
+    # 5. Google Cloud project + symlink ADC -> adc_present=False, adc_authorized_user=False
+    gcloud_dir = workspace / ".config" / "gcloud"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    real_adc = workspace / "real-adc.json"
+    real_adc.write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid",
+                "client_secret": "csec-secret",
+                "refresh_token": "rtok-secret",
+            }
+        ),
+        encoding="utf-8",
+    )
+    adc_path = gcloud_dir / "application_default_credentials.json"
+    adc_path.symlink_to(real_adc)
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "GOOGLE_CLOUD_PROJECT": "essay-proj-1234",
+        },
+    )
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    sym_health = decision_client.decision_reranker_health()
+    assert sym_health == {
+        "enabled": False,
+        "mode": "local_only",
+        "google_cloud_project_present": True,
+        "adc_present": False,
+        "adc_authorized_user": False,
+        "gemini_key_present": False,
+        "openrouter_key_present": False,
+    }
+
+    # 6. Service-account ADC regular file -> adc_present=True, adc_authorized_user=False
+    adc_path.unlink()
+    _write_adc(gcloud_dir, {"type": "service_account", "client_email": "x@example.invalid"})
+    sa_health = decision_client.decision_reranker_health()
+    assert sa_health["adc_present"] is True
+    assert sa_health["adc_authorized_user"] is False
+    assert sa_health["enabled"] is False
+    assert sa_health["mode"] == "local_only"
+
+    # 7. Oversized >64KB ADC regular file -> adc_present=True, adc_authorized_user=False
+    _write_adc(gcloud_dir, b"x" * (decision_client.MAX_ADC_FILE_BYTES + 1))
+    big_health = decision_client.decision_reranker_health()
+    assert big_health["adc_present"] is True
+    assert big_health["adc_authorized_user"] is False
+    assert big_health["enabled"] is False
+
+    # 8. Valid authorized_user ADC -> mode == "google_cloud", enabled == True, zero paths/secrets
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-secret-123",
+            "client_secret": "csec-secret-456",
+            "refresh_token": "rtok-secret-789",
+        },
+    )
+    gcp_health = decision_client.decision_reranker_health()
+    assert gcp_health == {
+        "enabled": True,
+        "mode": "google_cloud",
+        "google_cloud_project_present": True,
+        "adc_present": True,
+        "adc_authorized_user": True,
+        "gemini_key_present": False,
+        "openrouter_key_present": False,
+    }
+    monkeypatch.setattr(subprocess, "run", real_run)
+    serialized = json.dumps(vnext_essay_health()["decision_reranker"])
+    monkeypatch.setattr(subprocess, "run", _no_gcloud_subprocess)
+    for forbidden in (
+        str(workspace),
+        "application_default_credentials.json",
+        "essay-proj-1234",
+        "cid-secret-123",
+        "csec-secret-456",
+        "rtok-secret-789",
+    ):
+        assert forbidden not in serialized
+
+    # 9. Env override "0" disables even when Google Cloud + ADC + saved opt-in are all valid.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "0")
+    disabled_health = decision_client.decision_reranker_health()
+    assert disabled_health["enabled"] is False
+    assert disabled_health["mode"] == "local_only"
+    assert disabled_health["google_cloud_project_present"] is True
+    assert disabled_health["adc_authorized_user"] is True
+
+
+def test_setup_excludes_decision_keys_from_skipped_searches_and_mcp_schemas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install.setup import essay_setup
+    from essay_writer.mcp.server_vnext import REVIEWER_TOOL_SPECS, WRITER_TOOL_SPECS
+
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    app = tmp_path / "app"
+    kb1 = tmp_path / "KB1"
+
+    preview = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")
+    assert preview["ok"] is True
+    assert set(preview["skipped_searches"]) == {"consensus", "unpaywall", "openalex"}
+
+    # Pre-existing decision secrets survive setup save and never enter setup.json.
+    secret_path = tmp_path / "setup.secrets.json"
+    secret_path.write_text(
+        json.dumps(
+            {
+                "GOOGLE_CLOUD_PROJECT": "essay-keep-proj",
+                "GEMINI_API_KEY": "gem-keep-secret",
+                "OPENROUTER_API_KEY": "or-keep-secret",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_path.chmod(0o600)
+
+    preview2 = essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="preview",
+        acknowledge_skipped_searches=True,
+    )
+    assert preview2["ok"] is True
+    saved = essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    assert saved["ok"] is True
+    setup_json_text = (tmp_path / "setup.json").read_text(encoding="utf-8")
+    for secret in ("essay-keep-proj", "gem-keep-secret", "or-keep-secret"):
+        assert secret not in setup_json_text
+    stored_after = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert stored_after["GOOGLE_CLOUD_PROJECT"] == "essay-keep-proj"
+    assert stored_after["GEMINI_API_KEY"] == "gem-keep-secret"
+    assert stored_after["OPENROUTER_API_KEY"] == "or-keep-secret"
+    assert stored_after["ESSAY_WRITER_DECISION_RERANK"] == "1"
+
+    # MCP tool input schemas must never accept raw decision API key parameters.
+    schema_text = json.dumps(
+        [spec.input_schema for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)]
+    ).casefold()
+    for forbidden in (
+        "gemini_api_key",
+        "openrouter_api_key",
+        "google_cloud_project",
+        "decision_rerank",
+    ):
+        assert forbidden not in schema_text
+
+
+def test_decision_client_reads_home_dot_secrets_without_setup_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import paths as essay_paths
+
+    home = tmp_path / "home"
+    dot_dir = home / ".essay-writer"
+    dot_dir.mkdir(parents=True)
+    secret_file = dot_dir / "setup.secrets.json"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENROUTER_API_KEY": "or-home-only-secret",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(essay_paths, "CLOUD_WORKSPACE", tmp_path / "no-cloud")
+
+    health = decision_client.decision_reranker_health()
+    assert health["enabled"] is True
+    assert health["mode"] == "openrouter"
+    assert health["openrouter_key_present"] is True

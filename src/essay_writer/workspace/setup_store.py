@@ -68,11 +68,14 @@ def setup_lock(record_path: Path) -> Iterator[None]:
 
 
 def secrets_present(secrets: Mapping[str, str]) -> dict[str, bool]:
-    """Non-secret presence booleans for search credentials."""
+    """Non-secret presence booleans for search and optional reranker credentials."""
     return {
-        "openalex": bool(secrets.get("OPENALEX_API_KEY")),
-        "unpaywall": bool(secrets.get("ESSAY_WRITER_UNPAYWALL_EMAIL")),
-        "consensus": bool(secrets.get("CONSENSUS_API_KEY")),
+        "openalex": bool(secrets.get("OPENALEX_API_KEY", "").strip()),
+        "unpaywall": bool(secrets.get("ESSAY_WRITER_UNPAYWALL_EMAIL", "").strip()),
+        "consensus": bool(secrets.get("CONSENSUS_API_KEY", "").strip()),
+        "google_cloud": bool(secrets.get("GOOGLE_CLOUD_PROJECT", "").strip()),
+        "gemini": bool(secrets.get("GEMINI_API_KEY", "").strip()),
+        "openrouter": bool(secrets.get("OPENROUTER_API_KEY", "").strip()),
     }
 
 
@@ -255,6 +258,8 @@ def read_setup_secret(name: str) -> str | None:
             record = Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     else:
         record = _paths.resolve_setup_record()
+        if record is None and not _paths.CLOUD_WORKSPACE.is_dir():
+            record = _paths.local_setup_record()
     if record is None:
         return None
     path = secrets_path(record)

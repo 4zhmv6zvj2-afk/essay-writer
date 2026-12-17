@@ -10,11 +10,18 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from essay_writer.research import safe_url
+from essay_writer.research import decision_client, safe_url
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import RepoSaveRefused
 
-VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
+VALID_KEY_CHOICES: tuple[str, ...] = (
+    "openalex",
+    "unpaywall",
+    "consensus",
+    "google_cloud",
+    "gemini",
+    "openrouter",
+)
 OSASCRIPT_PATH = "/usr/bin/osascript"
 DIALOG_TIMEOUT_SECONDS = 300
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -24,34 +31,71 @@ _ENV_OPENALEX = "OPENALEX_API_KEY"
 _ENV_UNPAYWALL = "ESSAY_WRITER_UNPAYWALL_EMAIL"
 _ENV_CONSENSUS = "CONSENSUS_API_KEY"
 _ENV_CONSENSUS_PAID = "ESSAY_WRITER_CONSENSUS_PAID"
+_ENV_GOOGLE_CLOUD_PROJECT = "GOOGLE_CLOUD_PROJECT"
+_ENV_GEMINI_API_KEY = "GEMINI_API_KEY"
+_ENV_OPENROUTER_API_KEY = "OPENROUTER_API_KEY"
+_ENV_DECISION_RERANK = "ESSAY_WRITER_DECISION_RERANK"
+
+_DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "openrouter"})
+_DECISION_ENV_KEYS: tuple[str, ...] = (
+    _ENV_GOOGLE_CLOUD_PROJECT,
+    _ENV_GEMINI_API_KEY,
+    _ENV_OPENROUTER_API_KEY,
+)
+_INVALID_CHOICE_REASON = (
+    "Choose openalex, unpaywall, consensus, google_cloud, gemini, or openrouter."
+)
 
 _OPENALEX_PROBE_URL = "https://api.openalex.org/works"
 _UNPAYWALL_PROBE_DOI = "10.1038/nature12373"
 _UNPAYWALL_PROBE_BASE = "https://api.unpaywall.org/v2/"
 _CONSENSUS_PROBE_URL = "https://api.consensus.app/v1/search"
+_GEMINI_PROBE_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+_OPENROUTER_PROBE_URL = "https://openrouter.ai/api/v1/key"
+
+_PROBE_ALLOWED_HOSTS: dict[str, frozenset[str]] = {
+    "openalex": frozenset({"api.openalex.org"}),
+    "unpaywall": frozenset({"api.unpaywall.org"}),
+    "consensus": frozenset({"api.consensus.app"}),
+    "google_cloud": decision_client.OAUTH_ALLOWED_HOSTS,
+    "gemini": frozenset({"generativelanguage.googleapis.com"}),
+    "openrouter": frozenset({"openrouter.ai"}),
+}
 
 _CHOICE_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "openalex": (_ENV_OPENALEX,),
     "unpaywall": (_ENV_UNPAYWALL,),
     "consensus": (_ENV_CONSENSUS, _ENV_CONSENSUS_PAID),
+    "google_cloud": (_ENV_GOOGLE_CLOUD_PROJECT,),
+    "gemini": (_ENV_GEMINI_API_KEY,),
+    "openrouter": (_ENV_OPENROUTER_API_KEY,),
 }
 
 _CHOICE_PRIMARY_KEY: dict[str, str] = {
     "openalex": _ENV_OPENALEX,
     "unpaywall": _ENV_UNPAYWALL,
     "consensus": _ENV_CONSENSUS,
+    "google_cloud": _ENV_GOOGLE_CLOUD_PROJECT,
+    "gemini": _ENV_GEMINI_API_KEY,
+    "openrouter": _ENV_OPENROUTER_API_KEY,
 }
 
 _HELPER_LABELS: dict[str, tuple[str, str]] = {
     "openalex": ("OpenAlex", "OpenAlex API key"),
     "unpaywall": ("Unpaywall", "Unpaywall email"),
     "consensus": ("Consensus", "Consensus API key"),
+    "google_cloud": ("Google Cloud", "Google Cloud project ID"),
+    "gemini": ("Google AI Studio", "Google AI Studio API key"),
+    "openrouter": ("OpenRouter", "OpenRouter API key"),
 }
 
 _PICKER_LABELS: tuple[tuple[str, str], ...] = (
     ("OpenAlex API key (free)", "openalex"),
     ("Unpaywall email (free PDFs)", "unpaywall"),
     ("Consensus API key (optional)", "consensus"),
+    ("Google Cloud Project (Gemini Decision 2)", "google_cloud"),
+    ("Google AI Studio API key (Gemini Decision 2)", "gemini"),
+    ("OpenRouter API key (Microsoft Decision 1.1)", "openrouter"),
 )
 _PICKER_SAVED_SUFFIX = " — saved"
 
@@ -79,15 +123,30 @@ set reply to display dialog "Choose your Consensus plan so Essay Writer stays wi
 return button returned of reply
 """
 
+_GOOGLE_CLOUD_DIALOG_SCRIPT = """\
+activate
+set reply to display dialog "Enter your Google Cloud Project ID to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):" with title "Essay Writer — Google Cloud Project" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
+return text returned of reply
+"""
+
+_GEMINI_DIALOG_SCRIPT = """\
+activate
+set reply to display dialog "Enter your Google AI Studio API key to turn on optional smarter paper filtering with Gemini Decision 2 (leave blank or click Skip):" with title "Essay Writer — Google AI Studio" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+return text returned of reply
+"""
+
+_OPENROUTER_DIALOG_SCRIPT = """\
+activate
+set reply to display dialog "Enter your OpenRouter API key to turn on optional smarter paper filtering, defaulting to Microsoft Decision 1.1 (leave blank or click Skip):" with title "Essay Writer — OpenRouter" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+return text returned of reply
+"""
+
 
 def _secrets_present(secrets: dict[str, str]) -> dict[str, bool]:
-    """Return non-secret boolean presence flags for stored search helpers."""
-    return {
-        "openalex": bool(secrets.get(_ENV_OPENALEX, "").strip()),
-        "unpaywall": bool(secrets.get(_ENV_UNPAYWALL, "").strip()),
-        "consensus": bool(secrets.get(_ENV_CONSENSUS, "").strip()),
-        "consensus_plan": secrets.get(_ENV_CONSENSUS_PAID, "").strip() in {"0", "1"},
-    }
+    """Return non-secret boolean presence flags for stored search and reranker helpers."""
+    present = setup_store.secrets_present(secrets)
+    present["consensus_plan"] = secrets.get(_ENV_CONSENSUS_PAID, "").strip() in {"0", "1"}
+    return present
 
 
 def _fail_result(
@@ -223,6 +282,7 @@ def _apply_secret_delta(
     *,
     updates: dict[str, str] | None = None,
     remove: tuple[str, ...] = (),
+    clear_decision_opt_in_if_empty: bool = False,
 ) -> tuple[dict[str, str], bool, bool]:
     """Re-read disk secrets inside setup_lock, apply delta, and persist atomically.
 
@@ -232,11 +292,21 @@ def _apply_secret_delta(
         return {}, False, False
     with setup_store.setup_lock(record_path):
         current = setup_store.read_secret_dict(secret_path)
-        if remove and not updates and not any(key in current for key in remove):
+        has_target = any(key in current for key in remove)
+        has_orphaned_decision_opt_in = (
+            clear_decision_opt_in_if_empty
+            and _ENV_DECISION_RERANK in current
+            and not any(current.get(key, "").strip() for key in _DECISION_ENV_KEYS)
+        )
+        if remove and not updates and not has_target and not has_orphaned_decision_opt_in:
             return current, False, False
         merged = {k: v for k, v in current.items() if k not in remove}
         if updates:
             merged.update(updates)
+        if clear_decision_opt_in_if_empty and not any(
+            merged.get(key, "").strip() for key in _DECISION_ENV_KEYS
+        ):
+            merged.pop(_ENV_DECISION_RERANK, None)
         mirrored = _persist_updates(record_path, secret_path, merged)
         return merged, True, mirrored
 
@@ -320,7 +390,7 @@ def set_keys_via_mac_dialog(
             "saved": [],
             "secret_file_written": False,
             "secrets_present": _secrets_present({}),
-            "reason": "Choose openalex, unpaywall, or consensus.",
+            "reason": _INVALID_CHOICE_REASON,
         }
 
     record_path = _resolve_record_path()
@@ -429,6 +499,69 @@ def set_keys_via_mac_dialog(
             updates[_ENV_CONSENSUS] = raw_value
             updates[_ENV_CONSENSUS_PAID] = paid_flag
             saved.append("consensus")
+        elif choice == "google_cloud":
+            status, detail = _run_osascript(_GOOGLE_CLOUD_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            project_id = _strip_osascript_newline(detail).strip()
+            if not project_id:
+                continue
+            if not decision_client.is_valid_gcp_project_id(project_id):
+                return _invalid_entry_reply(
+                    "Google Cloud project ID",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
+            updates[_ENV_GOOGLE_CLOUD_PROJECT] = project_id
+            updates[_ENV_DECISION_RERANK] = "1"
+            saved.append("google_cloud")
+        elif choice == "gemini":
+            status, detail = _run_osascript(_GEMINI_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            raw_value = _strip_osascript_newline(detail)
+            if not raw_value.strip():
+                continue
+            if not setup_store.is_valid_api_key(raw_value):
+                return _invalid_entry_reply(
+                    "Google AI Studio API key",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
+            updates[_ENV_GEMINI_API_KEY] = raw_value
+            updates[_ENV_DECISION_RERANK] = "1"
+            saved.append("gemini")
+        elif choice == "openrouter":
+            status, detail = _run_osascript(_OPENROUTER_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            raw_value = _strip_osascript_newline(detail)
+            if not raw_value.strip():
+                continue
+            if not setup_store.is_valid_api_key(raw_value):
+                return _invalid_entry_reply(
+                    "OpenRouter API key",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
+            updates[_ENV_OPENROUTER_API_KEY] = raw_value
+            updates[_ENV_DECISION_RERANK] = "1"
+            saved.append("openrouter")
 
     if not saved:
         latest = setup_store.read_secret_dict(secret_path)
@@ -459,6 +592,16 @@ def set_keys_via_mac_dialog(
         "secret_file_written": True,
         "secrets_present": _secrets_present(merged),
     }
+    if "google_cloud" in saved:
+        adc_ready = decision_client.adc_authorized_user_present()
+        reply["adc_ready"] = adc_ready
+        if not adc_ready:
+            reply["next"] = (
+                "Your Google Cloud project ID is saved, but Google Cloud sign-in "
+                "(Application Default Credentials) is not ready yet. Follow "
+                "docs/decision-reranker-setup.md to finish one-time sign-in, then run "
+                "the key check."
+            )
     if mirrored:
         reply["mirrored_beside_app"] = True
     return reply
@@ -472,7 +615,7 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
             "cleared": [],
             "secret_file_written": False,
             "secrets_present": _secrets_present({}),
-            "reason": "Choose openalex, unpaywall, or consensus.",
+            "reason": _INVALID_CHOICE_REASON,
         }
 
     record_path = _resolve_record_path()
@@ -484,6 +627,7 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
             record_path,
             secret_path,
             remove=target_keys,
+            clear_decision_opt_in_if_empty=(choice in _DECISION_CHOICES),
         )
     except (OSError, RepoSaveRefused):
         return {
@@ -514,7 +658,7 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
 
 
 def _probe_request(choice: str, value: str) -> tuple[str, dict[str, str]]:
-    """Build one minimal read-only probe URL and headers matching research/ request patterns."""
+    """Build one minimal free read-only probe URL and headers."""
     if choice == "openalex":
         url = _OPENALEX_PROBE_URL + "?" + urllib.parse.urlencode({"per_page": 1, "api_key": value})
         return url, {"User-Agent": "essay-writer"}
@@ -526,6 +670,13 @@ def _probe_request(choice: str, value: str) -> tuple[str, dict[str, str]]:
             + urllib.parse.urlencode({"email": value})
         )
         return url, {"User-Agent": "essay-writer"}
+    if choice == "gemini":
+        return _GEMINI_PROBE_URL, {"x-goog-api-key": value, "User-Agent": "essay-writer"}
+    if choice == "openrouter":
+        return _OPENROUTER_PROBE_URL, {
+            "Authorization": f"Bearer {value}",
+            "User-Agent": "essay-writer",
+        }
     url = _CONSENSUS_PROBE_URL + "?" + urllib.parse.urlencode({"query": "sleep"})
     return url, {"x-api-key": value, "User-Agent": "essay-writer"}
 
@@ -569,17 +720,66 @@ def _classify_probe_status(choice: str, status: int) -> dict[str, Any]:
 
 
 def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
-    """Send one minimal read-only probe through safe_url without leaking secrets or URLs."""
-    service, _label = _HELPER_LABELS[choice]
-    url, headers = _probe_request(choice, value)
+    """Send one minimal free probe through safe_url without leaking secrets or URLs."""
+    service, label = _HELPER_LABELS[choice]
+    fetch_kwargs: dict[str, Any] = {
+        "timeout": PROBE_TIMEOUT_SECONDS,
+        "max_bytes": PROBE_MAX_BYTES,
+        "max_attempts": 1,
+        "allowed_hosts": _PROBE_ALLOWED_HOSTS[choice],
+        "allow_redirects": False,
+    }
+    if choice == "google_cloud":
+        if not decision_client.is_valid_gcp_project_id(value):
+            return {
+                "configured": True,
+                "status": "error",
+                "message": (
+                    "The saved Google Cloud project ID is not valid. "
+                    "Update or clear it and try again."
+                ),
+            }
+        adc_state, form_bytes = decision_client.adc_oauth_probe_state()
+        if adc_state == "missing":
+            return {
+                "configured": True,
+                "status": "adc_missing",
+                "message": (
+                    "Google Cloud sign-in (Application Default Credentials) is missing on this "
+                    "computer. Follow docs/decision-reranker-setup.md to finish one-time sign-in, "
+                    "then try again."
+                ),
+            }
+        if adc_state != "ok" or form_bytes is None:
+            return {
+                "configured": True,
+                "status": "error",
+                "message": (
+                    "Local Google Cloud sign-in credentials are not a valid user login. "
+                    "Follow docs/decision-reranker-setup.md to refresh Application Default "
+                    "Credentials (skip service-account JSON keys), then try again."
+                ),
+            }
+        url = decision_client.OAUTH_TOKEN_URL
+        fetch_kwargs["method"] = "POST"
+        fetch_kwargs["data"] = form_bytes
+        fetch_kwargs["max_bytes"] = decision_client.MAX_ADC_FILE_BYTES
+        fetch_kwargs["headers"] = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": "essay-writer",
+        }
+    else:
+        if choice in {"gemini", "openrouter"} and not setup_store.is_valid_api_key(value):
+            return {
+                "configured": True,
+                "status": "error",
+                "message": f"The saved {label} is not valid. Update or clear it and try again.",
+            }
+        url, headers = _probe_request(choice, value)
+        fetch_kwargs["headers"] = headers
+
     try:
-        response = probe_fetch(
-            url,
-            timeout=PROBE_TIMEOUT_SECONDS,
-            max_bytes=PROBE_MAX_BYTES,
-            headers=headers,
-            max_attempts=1,
-        )
+        response = probe_fetch(url, **fetch_kwargs)
     except urllib.error.HTTPError as exc:
         return _classify_probe_status(choice, int(exc.code or 0))
     except safe_url.GaveUp as exc:
@@ -650,7 +850,7 @@ def test_saved_keys(
             "ok": False,
             "results": {},
             "secrets_present": _secrets_present({}),
-            "reason": "Choose openalex, unpaywall, or consensus.",
+            "reason": _INVALID_CHOICE_REASON,
         }
 
     record_path = _resolve_record_path()
