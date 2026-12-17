@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 — 2026-12-17
+
+- **Optional neural decision reranker & zero-terminal onboarding** (PRs #472, #473, #474, #475): added a stdlib Decisions API client supporting Google Cloud (`gemini-decision-2` via `authorized_user` ADC), Google AI Studio (`gemini-decision-2`), and OpenRouter (`microsoft/microsoft-decision-1.1` default with optional `ESSAY_WRITER_DECISION_MODEL`), keeping the free built-in local ranker as default; added private macOS key dialogs (`--set-keys`), free auth probes (`--test-keys`), key removal (`--clear-key`), cross-platform provider switching and free-only pause (`--set-provider`), structured secret-free debug events, and [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md).
+- **Reranker hardening, redaction, and onboarding polish** (PRs #476, #477): added fail-closed provider and model validation, duplicate DOI/title neural verdict propagation, calibrated high-fit title-only and publisher placeholder-abstract handling, end-to-end monotonic deadlines across OAuth/retry/fallback hops, UTF-8 batch byte budgeting, JSON `null`/camelCase wire tolerance, split-DOI `PREVIEW -> SAVE` metadata merging, stale provider-pin cleanup and pasted-whitespace trimming, troubleshooting health-code mappings, and hardened linear-time secret redaction for quoted/multi-token headers and Google OAuth tokens.
+- **Research & drafting performance** (PRs #471, #478, #479): parallelized two-registry provenance verification (`save_verified_evidence` and concurrent Crossref/OpenAlex checks in `check_two_registry_existence`), wave-parallelized `backfill_missing_abstracts` with a 10-second wall-clock cap and priority/429 invariance, updated the Antigravity skill and startup instructions for parallel lightweight PDF screening and parallel body-section drafting, and refactored `handle_camp_cite` into an action dispatch map.
+
 ## 0.14.0 — 2026-12-17
 
 - **Research intelligence & evidence curation** (PRs #454, #455, #458): added source relevance filtering, RCS summaries, passage extraction, plan evidence audit, `prune_evidence`, plan-ranked downloads, co-citation snowball ranking, and bounded abstract backfill.
