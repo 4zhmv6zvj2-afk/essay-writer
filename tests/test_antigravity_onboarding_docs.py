@@ -225,3 +225,89 @@ def test_decision_reranker_setup_doc_links_traps_and_skill_pointer() -> None:
     assert "essay-writer --clear-key" in skill
     assert "essay-writer --set-provider" in skill
     assert "smarter paper filtering" in skill.casefold()
+
+
+def test_decision_reranker_skill_and_guide_hardening_details() -> None:
+    installed_bin = "~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer"
+    installed_doc = (
+        "~/Library/Application Support/EssayWriter/install/docs/decision-reranker-setup.md"
+    )
+
+    skill = (REPO / "src/essay_writer/prompts/vnext/antigravity_skill.md").read_text(
+        encoding="utf-8"
+    )
+    decision_lines = [
+        line for line in skill.splitlines() if "Optional smarter paper filtering" in line
+    ]
+    assert len(decision_lines) == 1
+    decision_line = decision_lines[0]
+    for required in (
+        "docs/decision-reranker-setup.md",
+        installed_doc,
+        installed_bin,
+        "essay-writer --set-keys --key <google_cloud|gemini|openrouter>",
+        "essay-writer --test-keys --key <",
+        "essay-writer --clear-key <google_cloud|gemini|openrouter>",
+        "essay-writer --set-provider <google_cloud|gemini|openrouter|local|auto>",
+        "gcloud auth application-default login",
+        "gcloud auth application-default set-quota-project",
+    ):
+        assert required in decision_line, f"missing {required!r} in antigravity_skill.md line 20"
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", decision_line, re.IGNORECASE)
+
+    guide = (REPO / "docs" / "decision-reranker-setup.md").read_text(encoding="utf-8")
+    assert installed_bin in guide
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", guide, re.IGNORECASE)
+
+    switch_section = _section(
+        guide,
+        "## Switch Providers Without Deleting Keys",
+        "## Checking Status, Turning Off, or Clearing Saved Keys",
+    )
+    assert "globally" in switch_section.casefold()
+    assert "--set-provider auto" in switch_section
+    assert 'essay_system(action="health")' in switch_section
+    assert "essay-writer --health" in switch_section
+
+    status_section = _section(
+        guide,
+        "## Checking Status, Turning Off, or Clearing Saved Keys",
+        "## Troubleshooting & Health Codes",
+    )
+    assert "pin" in status_section.casefold()
+    assert "local" in status_section.casefold()
+
+    troubleshoot_section = _section(
+        guide,
+        "## Troubleshooting & Health Codes",
+        "## Linux and Windows (Non-macOS Environment Variables)",
+    )
+    for code in (
+        "adc_missing",
+        "gcloud_adc_missing",
+        "adc_ready: false",
+        "adc_invalid",
+        "~/.config/gcloud/application_default_credentials.json",
+        "gcloud auth application-default revoke",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "essay-writer --test-keys --key google_cloud",
+        "unauthorized",
+        "http_401",
+        "http_403",
+        "ESSAY_WRITER_DECISION_RERANK=0",
+        "ESSAY_WRITER_DECISION_PROVIDER",
+    ):
+        assert code in troubleshoot_section, f"missing {code!r} in Troubleshooting & Health Codes"
+
+    linux_win_section = guide[
+        guide.index("## Linux and Windows (Non-macOS Environment Variables)") :
+    ]
+    assert '"env"' in linux_win_section
+    assert "YOUR_OPENROUTER_API_KEY" in linux_win_section
+    assert "YOUR_PROJECT_ID" in linux_win_section
+    assert "never paste" in linux_win_section.casefold()
+    assert "restart or reload" in linux_win_section.casefold()
+    assert 'essay_system(action="health")' in linux_win_section
+    assert "essay-writer --health" in linux_win_section
+    assert "essay-writer --test-keys" in linux_win_section
+    assert "setup.secrets.json" in linux_win_section

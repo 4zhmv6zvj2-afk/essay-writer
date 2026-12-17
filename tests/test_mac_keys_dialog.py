@@ -2339,12 +2339,13 @@ def test_clear_saved_key_also_clears_provider_preference_when_last_decision_key_
     assert res_last["ok"] is True
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-keep"}
 
-    # Orphaned ESSAY_WRITER_DECISION_PROVIDER with zero decision keys is cleaned up by clearing any decision choice.
+    # Orphaned non-local ESSAY_WRITER_DECISION_PROVIDER with zero decision keys is cleaned up
+    # by clearing any decision choice, while an explicit "local" pause is preserved.
     secret_file.write_text(
         json.dumps(
             {
                 "OPENALEX_API_KEY": "oa-keep",
-                "ESSAY_WRITER_DECISION_PROVIDER": "local",
+                "ESSAY_WRITER_DECISION_PROVIDER": "openrouter",
             }
         )
         + "\n",
@@ -2354,7 +2355,7 @@ def test_clear_saved_key_also_clears_provider_preference_when_last_decision_key_
     assert res_non_dec["secret_file_written"] is False
     assert (
         json.loads(secret_file.read_text(encoding="utf-8"))["ESSAY_WRITER_DECISION_PROVIDER"]
-        == "local"
+        == "openrouter"
     )
 
     res_orphan = clear_saved_key("gemini")
@@ -2444,3 +2445,224 @@ def test_server_main_set_provider_cli_routing_and_exit_codes(
             "usage: essay-writer --set-provider auto|google_cloud|gemini|openrouter|local"
             in captured.err
         )
+
+
+def test_clear_saved_key_removes_stale_provider_pin_and_preserves_explicit_local(
+    isolated_home: Path,
+) -> None:
+    from essay_writer.research import decision_client
+
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+
+    # 1. Clearing the pinned provider removes the stale pin so remaining provider stays active under auto.
+    secret_file.write_text(
+        json.dumps(
+            {
+                "GOOGLE_CLOUD_PROJECT": "essay-proj-pinned",
+                "OPENROUTER_API_KEY": "or-remaining-key",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+                "ESSAY_WRITER_DECISION_PROVIDER": "google_cloud",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    res_gc = clear_saved_key("google_cloud")
+    assert res_gc["ok"] is True
+    assert res_gc["cleared"] == ["google_cloud"]
+    assert res_gc["secret_file_written"] is True
+    stored_gc = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert stored_gc == {
+        "OPENROUTER_API_KEY": "or-remaining-key",
+        "ESSAY_WRITER_DECISION_RERANK": "1",
+    }
+    health_after_gc = decision_client.decision_reranker_health()
+    assert health_after_gc["enabled"] is True
+    assert health_after_gc["mode"] == "openrouter"
+    assert health_after_gc["provider_preference"] == "auto"
+
+    # 2. Alias pin ("google_ai_studio") pointing to cleared "gemini" is also removed.
+    secret_file.write_text(
+        json.dumps(
+            {
+                "GEMINI_API_KEY": "gem-pinned-key",
+                "OPENROUTER_API_KEY": "or-remaining-key",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+                "ESSAY_WRITER_DECISION_PROVIDER": "google_ai_studio",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    res_gem = clear_saved_key("gemini")
+    assert res_gem["ok"] is True
+    assert res_gem["cleared"] == ["gemini"]
+    stored_gem = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert "ESSAY_WRITER_DECISION_PROVIDER" not in stored_gem
+    assert stored_gem["OPENROUTER_API_KEY"] == "or-remaining-key"
+    assert stored_gem["ESSAY_WRITER_DECISION_RERANK"] == "1"
+
+    # 3. Clearing the last decision key preserves an explicit "local" or "free_only" opt-out
+    # while still removing ESSAY_WRITER_DECISION_RERANK.
+    for local_val in ("local", "free_only"):
+        secret_file.write_text(
+            json.dumps(
+                {
+                    "OPENALEX_API_KEY": "oa-keep-local",
+                    "OPENROUTER_API_KEY": "or-last-key",
+                    "ESSAY_WRITER_DECISION_RERANK": "1",
+                    "ESSAY_WRITER_DECISION_PROVIDER": local_val,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        res_last = clear_saved_key("openrouter")
+        assert res_last["ok"] is True
+        assert res_last["cleared"] == ["openrouter"]
+        assert res_last["secret_file_written"] is True
+        stored_last = json.loads(secret_file.read_text(encoding="utf-8"))
+        assert stored_last == {
+            "OPENALEX_API_KEY": "oa-keep-local",
+            "ESSAY_WRITER_DECISION_PROVIDER": local_val,
+        }
+        health_local = decision_client.decision_reranker_health()
+        assert health_local["enabled"] is False
+        assert health_local["mode"] == "local_only"
+        assert health_local["provider_preference"] == "local"
+
+        # A subsequent clear of another decision choice leaves explicit local intact (no-op).
+        res_noop = clear_saved_key("gemini")
+        assert res_noop["ok"] is True
+        assert res_noop["cleared"] == []
+        assert res_noop["secret_file_written"] is False
+        assert (
+            json.loads(secret_file.read_text(encoding="utf-8"))["ESSAY_WRITER_DECISION_PROVIDER"]
+            == local_val
+        )
+
+
+@pytest.mark.parametrize(
+    ("choice", "env_key", "extra_replies"),
+    [
+        ("openalex", "OPENALEX_API_KEY", []),
+        ("consensus", "CONSENSUS_API_KEY", ["Free\n"]),
+        ("gemini", "GEMINI_API_KEY", []),
+        ("openrouter", "OPENROUTER_API_KEY", []),
+    ],
+)
+def test_set_keys_dialog_strips_outer_whitespace_and_rejects_embedded_controls(
+    isolated_home: Path,
+    choice: str,
+    env_key: str,
+    extra_replies: list[str],
+) -> None:
+    # Leading/trailing spaces and tabs around a pasted key are stripped before saving.
+    clean_key = f"{choice}-trimmed-secret-789"
+    padded_runner = _ScriptedRunner([f"  \t {clean_key} \t  \n", *extra_replies])
+    res_ok = set_keys_via_mac_dialog(only=choice, runner=padded_runner, platform="darwin")
+    assert res_ok["ok"] is True
+    assert res_ok["canceled"] is False
+    assert res_ok["saved"] == [choice]
+    assert res_ok["secret_file_written"] is True
+    assert clean_key not in json.dumps(res_ok)
+    secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
+    stored = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert stored[env_key] == clean_key
+
+    # Whitespace-only input is treated as skipped/canceled without rewriting the file.
+    prior_bytes = secret_file.read_bytes()
+    ws_runner = _ScriptedRunner(["   \t  \n"])
+    res_ws = set_keys_via_mac_dialog(only=choice, runner=ws_runner, platform="darwin")
+    assert res_ws["ok"] is True
+    assert res_ws["canceled"] is True
+    assert res_ws["saved"] == []
+    assert res_ws["secret_file_written"] is False
+    assert secret_file.read_bytes() == prior_bytes
+
+    # Embedded newlines, control chars, or inner spaces remain rejected even with outer padding.
+    for bad_padded in (
+        f"  {choice}-bad\nX-Injected: 1  ",
+        f"  {choice}-bad\x00key  ",
+        f"  {choice}-bad key  ",
+    ):
+        bad_runner = _ScriptedRunner([f"{bad_padded}\n"])
+        res_bad = set_keys_via_mac_dialog(only=choice, runner=bad_runner, platform="darwin")
+        assert res_bad["ok"] is False
+        assert res_bad["saved"] == []
+        assert res_bad["secret_file_written"] is False
+        assert "X-Injected" not in json.dumps(res_bad)
+        assert f"{choice}-bad" not in json.dumps(res_bad)
+        assert secret_file.read_bytes() == prior_bytes
+
+
+def test_set_decision_provider_surfaces_env_override_notes(
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENROUTER_API_KEY": "or-env-note-key",
+                "GEMINI_API_KEY": "gem-env-note-key",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    # 1. Explicit disable via ESSAY_WRITER_DECISION_RERANK (0/false/off/no) surfaces an override note.
+    for off_val in ("0", "false", "off", "no", "FALSE"):
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", off_val)
+        monkeypatch.delenv("ESSAY_WRITER_DECISION_PROVIDER", raising=False)
+        res = mac_keys_dialog.set_decision_provider("openrouter")
+        assert res["ok"] is True
+        assert res["provider"] == "openrouter"
+        assert res["decision_reranker"]["enabled"] is False
+        note = res.get("note")
+        assert isinstance(note, str) and note
+        assert "ESSAY_WRITER_DECISION_RERANK" in note
+        assert "override" in note.casefold()
+        assert not JARGON_RE.search(note), note
+
+    # 2. Differing ESSAY_WRITER_DECISION_PROVIDER in env surfaces an override note without leaking raw invalid values.
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_RERANK", raising=False)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "local")
+    res_diff = mac_keys_dialog.set_decision_provider("openrouter")
+    assert res_diff["ok"] is True
+    assert res_diff["decision_reranker"]["provider_preference"] == "local"
+    assert res_diff["decision_reranker"]["enabled"] is False
+    note_diff = res_diff.get("note")
+    assert isinstance(note_diff, str) and note_diff
+    assert "ESSAY_WRITER_DECISION_PROVIDER" in note_diff
+    assert "override" in note_diff.casefold()
+    assert not JARGON_RE.search(note_diff), note_diff
+
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "bogus_raw_env_secret")
+    res_bogus_env = mac_keys_dialog.set_decision_provider("openrouter")
+    assert res_bogus_env["ok"] is True
+    note_bogus = res_bogus_env.get("note")
+    assert isinstance(note_bogus, str) and note_bogus
+    assert "ESSAY_WRITER_DECISION_PROVIDER" in note_bogus
+    assert "bogus_raw_env_secret" not in json.dumps(res_bogus_env)
+
+    # 3. Matching ESSAY_WRITER_DECISION_PROVIDER (including canonical alias) does NOT trigger an override note.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_ai_studio")
+    res_same = mac_keys_dialog.set_decision_provider("gemini")
+    assert res_same["ok"] is True
+    assert res_same["decision_reranker"]["mode"] == "gemini_api_key"
+    assert "note" not in res_same
+
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "free_only")
+    res_same_local = mac_keys_dialog.set_decision_provider("local")
+    assert res_same_local["ok"] is True
+    assert "note" not in res_same_local
