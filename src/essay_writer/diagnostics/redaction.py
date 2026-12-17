@@ -155,7 +155,7 @@ _AUTH_HEADER_QUOTED = re.compile(
 )
 _AUTH_HEADER = re.compile(
     r"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)[ \t]+)"""
-    rf"""(?!{re.escape(REDACTED)}(?:["'\\}}\r\n]|$))"""
+    rf"""(?!{re.escape(REDACTED)})"""
     r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\r\n"'\\}]+)"""
 )
 _AUTH_COLON = re.compile(

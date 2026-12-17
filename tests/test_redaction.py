@@ -267,6 +267,22 @@ def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() ->
     )
     assert redaction.redact_text(benign_prose) == benign_prose
 
+    # Quoted Bearer values with trailing prose, inside JSON, or inside brackets stay idempotent.
+    quoted_tail = 'req Authorization: Bearer "tok123" tail'
+    red_quoted_tail = redaction.redact_text(quoted_tail)
+    assert red_quoted_tail == "req Authorization: Bearer [redacted] tail"
+    assert redaction.redact_text(red_quoted_tail) == red_quoted_tail
+
+    json_quoted_tail = json.dumps({"log": quoted_tail})
+    red_json_quoted_tail = redaction.redact_text(json_quoted_tail)
+    assert json.loads(red_json_quoted_tail) == {"log": "req Authorization: Bearer [redacted] tail"}
+    assert redaction.redact_text(red_json_quoted_tail) == red_json_quoted_tail
+
+    bracketed_bearer = '[Authorization: Bearer "tok123"]'
+    red_bracketed = redaction.redact_text(bracketed_bearer)
+    assert red_bracketed == "[Authorization: Bearer [redacted]]"
+    assert redaction.redact_text(red_bracketed) == red_bracketed
+
     # Valid JSON structure is preserved for both top-level keys and embedded header values.
     raw_json = json.dumps(
         {
