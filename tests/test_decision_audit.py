@@ -719,8 +719,8 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
         with zipfile.ZipFile(bundle_res["path"]) as zf:
             assert all(".decision-audit-cache" not in name for name in zf.namelist())
 
-    # LRU eviction caps on-disk cache at 16 entries
-    for idx in range(20):
+    # LRU eviction caps on-disk plan namespace at MAX_PLAN_CACHE_ENTRIES (64) entries
+    for idx in range(decision_audit.MAX_PLAN_CACHE_ENTRIES + 4):
         decision_audit._cache_store(  # noqa: SLF001 - testing bounded LRU storage directly
             seq_folder,
             "URB9100-1",
@@ -732,10 +732,12 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
             provider_preference="openrouter",
         )
     after_lru = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert len(after_lru["entries"]) == decision_audit.MAX_AUDIT_CACHE_ENTRIES
-    assert len(after_lru["order"]) == decision_audit.MAX_AUDIT_CACHE_ENTRIES
-    assert "k00" not in after_lru["entries"]
-    assert "k19" in after_lru["entries"]
+    assert after_lru["schema_version"] == 2
+    plan_ns = after_lru["namespaces"]["plan"]
+    assert len(plan_ns["entries"]) == decision_audit.MAX_PLAN_CACHE_ENTRIES
+    assert len(plan_ns["order"]) == decision_audit.MAX_PLAN_CACHE_ENTRIES
+    assert "k00" not in plan_ns["entries"]
+    assert f"k{decision_audit.MAX_PLAN_CACHE_ENTRIES + 3:02d}" in plan_ns["entries"]
 
 
 def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_429_cache(
@@ -894,7 +896,8 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     # Tamper stored resolved_provider to "gemini" -> pinned "openrouter" MUST reject it and re-fetch
     pin_cache = pin_dir / decision_audit.AUDIT_CACHE_FILENAME
     doc = json.loads(pin_cache.read_text(encoding="utf-8"))
-    for ent in doc["entries"].values():
+    assert doc["schema_version"] == 2
+    for ent in doc["namespaces"]["plan"]["entries"].values():
         ent["resolved_provider"] = "gemini"
     pin_cache.write_text(json.dumps(doc), encoding="utf-8")
     decision_audit.audit_plan_evidence(
@@ -1341,7 +1344,12 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
     cache_file = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
     cache_json = json.loads(cache_file.read_text(encoding="utf-8"))
     _no_floats_anywhere(cache_json)
-    cached_kinds = {entry["audit_kind"] for entry in cache_json["entries"].values()}
+    assert cache_json["schema_version"] == 2
+    cached_kinds = {
+        entry["audit_kind"]
+        for ns_obj in cache_json["namespaces"].values()
+        for entry in ns_obj["entries"].values()
+    }
     assert cached_kinds == {"claim"}
     # Semantic audit creates zero compile blockers
     assert rctx["gate_report"]["blockers"] == []
@@ -1543,11 +1551,14 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         cache_dir=tmp_path / "claim_year",
     )
     assert claim_res is not None
-    assert len(claim_envelopes) == 1
-    claim_raw = json.dumps(claim_envelopes[0], ensure_ascii=False)
+    assert len(claim_envelopes) == 2
+    claim_raw = json.dumps(claim_envelopes, ensure_ascii=False)
     for hostile in hostile_years:
         assert hostile not in claim_raw
-    claim_years_out = [src["year"] for src in claim_envelopes[0]["sources"].values()]
+    years_by_title = {
+        src["title"]: src["year"] for env in claim_envelopes for src in env["sources"].values()
+    }
+    claim_years_out = [years_by_title[f"Urban Transport Study {i}"] for i in range(1, 9)]
     assert claim_years_out == ["", "", "", "", "", "2023", "2024a", "n.d."]
 
 
@@ -3018,10 +3029,12 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     # when a higher-priority provider is configured; unknown resolved_provider is rejected for all kinds.
     cache_path = warm_dir / decision_audit.AUDIT_CACHE_FILENAME
     disk_data = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert disk_data["entries"]
-    poisoned_key = next(k for k, v in disk_data["entries"].items() if v.get("audit_kind") == "plan")
-    disk_data["entries"][poisoned_key]["resolved_provider"] = "openrouter"
-    disk_data["entries"][poisoned_key]["verdicts"] = {
+    assert disk_data["schema_version"] == 2
+    plan_entries = disk_data["namespaces"]["plan"]["entries"]
+    assert plan_entries
+    poisoned_key = next(k for k, v in plan_entries.items() if v.get("audit_kind") == "plan")
+    plan_entries[poisoned_key]["resolved_provider"] = "openrouter"
+    plan_entries[poisoned_key]["verdicts"] = {
         "C1": "contradicts_claim",
         "C2": "weak_or_tangential",
     }
@@ -3546,7 +3559,8 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
     cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
     cache_doc = json.loads(cache_path.read_text(encoding="utf-8"))
     _no_floats_anywhere(cache_doc)
-    stored_entry = next(iter(cache_doc["entries"].values()))
+    assert cache_doc["schema_version"] == 2
+    stored_entry = next(iter(cache_doc["namespaces"]["plan"]["entries"].values()))
     assert stored_entry["verdicts"]["C1::S2"] == "contradicts_claim"
     assert stored_entry["verdicts"]["C2::S3"] != "contradicts_claim"
 
@@ -3963,7 +3977,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
     cache_doc = json.loads(
         (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
-    for ent in cache_doc["entries"].values():
+    for ent in cache_doc["namespaces"]["plan"]["entries"].values():
         ent["confidence"] = 0.91
     (float_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(cache_doc), encoding="utf-8"
@@ -3988,7 +4002,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
     stale_doc = json.loads(
         (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
-    for ent in stale_doc["entries"].values():
+    for ent in stale_doc["namespaces"]["plan"]["entries"].values():
         ent["prompt_version"] = "plan_audit_v1"
     (stale_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(stale_doc), encoding="utf-8"
@@ -4786,10 +4800,9 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
         (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     _no_floats_anywhere(cache_doc)
-    mm_entries = [
-        e for e in cache_doc["entries"].values() if e.get("audit_kind") == "claim_multimodal"
-    ]
-    assert mm_entries and mm_entries[0].get("render_failed_pages") == ["S1:2"]
+    assert cache_doc["schema_version"] == 2
+    mm_entries = list(cache_doc["namespaces"]["claim_multimodal"]["entries"].values())
+    assert any(e.get("render_failed_pages") == ["S1:2"] for e in mm_entries)
 
     # Second run hits cache: ZERO re-renders and ZERO HTTP calls!
     extract_calls.clear()
@@ -4829,15 +4842,15 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PriorityQueueKey"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
 
-    # Build 23 sentences:
-    # - 1..18: plain grounded sentences (no cues, no flags)
-    # - 19: grounded sentence WITH negation/causal cue ("never causes")
-    # - 20: deterministic priority flag ("number_mismatch")
-    # - 21: Stop 1 carry-forward unresolved contradiction match on (S1, "9") -> MUST beat ALL others into top 20!
-    # - 22: plain grounded sentence (dropped by 20-sentence cap -> skipped_cap)
-    # - 23: cites S_MISSING (no verified source text -> skipped_no_source_text)
+    # Build 63 sentences:
+    # - 1..58: plain grounded sentences (no cues, no flags)
+    # - 59: grounded sentence WITH negation/causal cue ("never causes")
+    # - 60: deterministic priority flag ("number_mismatch")
+    # - 61: Stop 1 carry-forward unresolved contradiction match on (S1, "9") -> MUST beat ALL others into top 60!
+    # - 62: plain grounded sentence (dropped by 60-sentence cap -> skipped_cap)
+    # - 63: cites S2 (no verified source text -> skipped_no_source_text)
     units: list[SentenceUnit] = []
-    for i in range(1, 19):
+    for i in range(1, 59):
         units.append(
             SentenceUnit(
                 sentence_id=f"sec-1.p1.s{i}",
@@ -4847,35 +4860,35 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         )
     units.append(
         SentenceUnit(
-            sentence_id="sec-1.p1.s19",
+            sentence_id="sec-1.p1.s59",
             text="Congestion pricing never causes bus speeds to fall [@S1, p. 1].",
             origin="assistant",
         )
     )
     units.append(
         SentenceUnit(
-            sentence_id="sec-1.p1.s20",
+            sentence_id="sec-1.p1.s60",
             text="Bus speeds climbed by 99 percent [@S1, p. 1].",
             origin="assistant",
         )
     )
     units.append(
         SentenceUnit(
-            sentence_id="sec-1.p1.s21",
+            sentence_id="sec-1.p1.s61",
             text="Stop one contradiction claim on page nine [@S1, p. 9].",
             origin="assistant",
         )
     )
     units.append(
         SentenceUnit(
-            sentence_id="sec-1.p1.s22",
+            sentence_id="sec-1.p1.s62",
             text="Another plain corridor observation [@S1, p. 1].",
             origin="assistant",
         )
     )
     units.append(
         SentenceUnit(
-            sentence_id="sec-1.p1.s23",
+            sentence_id="sec-1.p1.s63",
             text="Missing text source claim [@S2, p. 1].",
             origin="assistant",
         )
@@ -4914,7 +4927,7 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         sections=(sec,),
     )
     audit_items = [
-        {"sentence_id": "sec-1.p1.s20", "citations": [{"support_signal": "number_mismatch"}]}
+        {"sentence_id": "sec-1.p1.s60", "citations": [{"support_signal": "number_mismatch"}]}
     ]
     carry = decision_audit.PlanContradictionCarryForward(
         source_pages=frozenset({("S1", "9")}),
@@ -4927,12 +4940,15 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         body = json.loads(kwargs["data"].decode("utf-8"))
         env = json.loads(body["input"])
         sent_claims.extend(env["claims"])
+        cid_to_sent = {c["id"]: c["sentence"] for c in env["claims"]}
         ans: dict[str, Any] = {}
-        # Refuse c01 (safety_blocked) and omit c02 (provider error/missing); answer c03..c20 cleanly
+        # Refuse corridor 1 (safety_blocked) and omit corridor 2 (provider error/missing); answer others cleanly
         for qid, spec in body["questions"].items():
-            if qid in {"c01", "c01_rev"}:
+            base_cid = qid[:-4] if qid.endswith("_rev") else qid
+            sent_txt = cid_to_sent.get(base_cid, "")
+            if "corridor 1 [" in sent_txt:
                 ans[qid] = {"refused": True, "status": "safety_blocked"}
-            elif qid in {"c02", "c02_rev"}:
+            elif "corridor 2 [" in sent_txt:
                 continue
             elif spec["type"] == "choice":
                 ans[qid] = {"choice": "supported"}
@@ -4950,22 +4966,22 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         unresolved_plan_contradictions=carry,
         cache_dir=tmp_path / "prio_cache",
     )
-    assert len(sent_claims) == 20
-    # s21 (Stop 1 carry-forward), s20 (det flag), s19 (negation/causal cue) ALL made the top 20!
-    assert res.statuses["sec-1.p1.s21"] == "supported"
-    assert res.statuses["sec-1.p1.s20"] == "supported"
-    assert res.statuses["sec-1.p1.s19"] == "supported"
-    # Trailing plain sentences s18 and s22 exceeded the 20-sentence cap -> skipped_cap!
-    assert res.statuses["sec-1.p1.s18"] == "skipped_cap"
-    assert res.statuses["sec-1.p1.s22"] == "skipped_cap"
-    # s23 had no verified source text -> skipped_no_source_text!
-    assert res.statuses["sec-1.p1.s23"] == "skipped_no_source_text"
-    # c01 (s1) refused -> skipped_refusal; c02 (s2) missing -> skipped_provider_error
+    assert len(sent_claims) == 60
+    # s61 (Stop 1 carry-forward), s60 (det flag), s59 (negation/causal cue) ALL made the top 60!
+    assert res.statuses["sec-1.p1.s61"] == "supported"
+    assert res.statuses["sec-1.p1.s60"] == "supported"
+    assert res.statuses["sec-1.p1.s59"] == "supported"
+    # Trailing plain sentences s58 and s62 exceeded the 60-sentence cap -> skipped_cap!
+    assert res.statuses["sec-1.p1.s58"] == "skipped_cap"
+    assert res.statuses["sec-1.p1.s62"] == "skipped_cap"
+    # s63 had no verified source text -> skipped_no_source_text!
+    assert res.statuses["sec-1.p1.s63"] == "skipped_no_source_text"
+    # s1 refused -> skipped_refusal; s2 missing -> skipped_provider_error
     assert res.statuses["sec-1.p1.s1"] == "skipped_refusal"
     assert res.statuses["sec-1.p1.s2"] == "skipped_provider_error"
     assert res.coverage == {
-        "audited": 18,
-        "eligible": 23,
+        "audited": 58,
+        "eligible": 63,
         "skipped_by_reason": {
             "cap": 2,
             "no_source_text": 1,
@@ -4987,8 +5003,8 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
     assert all(st == "skipped_unopted" for st in res_off.statuses.values())
     assert res_off.coverage == {
         "audited": 0,
-        "eligible": 23,
-        "skipped_by_reason": {"unopted": 23},
+        "eligible": 63,
+        "skipped_by_reason": {"unopted": 63},
     }
     _no_floats_anywhere(res_off.coverage)
 
@@ -5607,3 +5623,936 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
     assert neg_rc == [0]
     assert null_string_at_calls == 0
+
+
+# ---------------------------------------------------------------------------
+# 12. PR 4: Per-Claim Cache (schema_version 2), Source-Affinity Micro-Batching,
+#     >= 400-Char Floor, Capped Concurrency, & 25s Wall-Clock Budget
+# ---------------------------------------------------------------------------
+
+
+def _build_bulk_grounding_fixture(
+    sentence_count: int,
+    *,
+    source_count: int = 3,
+    page_text_len: int = 900,
+    multi_source_indices: set[int] | None = None,
+    separate_sections: bool = False,
+) -> tuple[Any, Any, dict[str, str]]:
+    from essay_writer.domain.ir import (
+        EvidenceCatalog,
+        EvidenceRecord,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+
+    records = tuple(
+        EvidenceRecord(
+            source_id=f"S{i}",
+            title=f"Urban Policy Study {i}",
+            authors=(f"Author{i}, A.",),
+            year="2024",
+            locator=f"sources/study-{i}.pdf",
+            printed_pages=("1", "2"),
+        )
+        for i in range(1, source_count + 1)
+    )
+    catalog = EvidenceCatalog(records=records)
+    texts: dict[str, str] = {}
+    repeat_count = max(60, (page_text_len // 14) + 5)
+    for i in range(1, source_count + 1):
+        p1 = f"Source {i} page one empirical transit data. " + (f"Evidence S{i}P1. " * repeat_count)
+        p2 = f"Source {i} page two complementary corridor findings. " + (
+            f"Evidence S{i}P2. " * repeat_count
+        )
+        texts[f"S{i}"] = f"[p. 1]\n{p1[:page_text_len]}\n[p. 2]\n{p2[:page_text_len]}"
+
+    ms_indices = multi_source_indices or set()
+    units: list[SentenceUnit] = []
+    for idx in range(1, sentence_count + 1):
+        sid_num = ((idx - 1) % source_count) + 1
+        if idx in ms_indices and source_count >= 2:
+            other_num = (sid_num % source_count) + 1
+            text = (
+                f"Corridor observation number {idx} combines primary findings [@S{sid_num}, p. 1] "
+                f"with secondary verification [@S{other_num}, p. 2]."
+            )
+        else:
+            text = f"Corridor observation number {idx} reports empirical transit effects [@S{sid_num}, p. 1]."
+        sec_tag = f"sec-{idx}" if separate_sections else "sec-1"
+        units.append(
+            SentenceUnit(
+                sentence_id=f"{sec_tag}.p1.s{idx}",
+                text=text,
+                origin="assistant",
+            )
+        )
+
+    if separate_sections:
+        sections = tuple(
+            SectionIR(
+                section_id=f"sec-{idx}",
+                heading=f"Section {idx}",
+                heading_locked_by_outline=False,
+                paragraphs=((unit,),),
+            )
+            for idx, unit in enumerate(units, start=1)
+        )
+    else:
+        sections = (
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=False,
+                paragraphs=(tuple(units),),
+            ),
+        )
+
+    manuscript = ManuscriptIR(
+        sequence_id="URB9940-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256=catalog.catalog_sha256,
+        title="Bulk Micro-Batch Test",
+        sections=sections,
+    )
+    return catalog, manuscript, texts
+
+
+def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit
+    from essay_writer.research import decision_audit
+    from essay_writer.workspace import durable
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PerClaimEdit30"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    catalog, manuscript, texts = _build_bulk_grounding_fixture(30, source_count=6)
+    cache_dir = tmp_path / "rev30_cache"
+    cache_dir.mkdir()
+
+    posted_batches: list[list[dict[str, Any]]] = []
+    write_calls = {"lock": 0, "replace": 0}
+    read_calls = {"n": 0}
+    real_lock = durable.file_lock
+    real_replace = durable.replace_secret_text
+    real_read_disk = decision_audit._read_disk_cache  # noqa: SLF001
+
+    def count_read(d: Path) -> Any:
+        read_calls["n"] += 1
+        return real_read_disk(d)
+
+    def count_lock(*args: Any, **kwargs: Any) -> Any:
+        write_calls["lock"] += 1
+        return real_lock(*args, **kwargs)
+
+    def count_replace(*args: Any, **kwargs: Any) -> Any:
+        write_calls["replace"] += 1
+        return real_replace(*args, **kwargs)
+
+    def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["input"])
+        posted_batches.append(list(env["claims"]))
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            if spec["type"] == "choice":
+                ans[qid] = {"choice": "supported"}
+            else:
+                ans[qid] = {"probability": 0.05}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_post)
+    monkeypatch.setattr(decision_audit, "_read_disk_cache", count_read)
+    monkeypatch.setattr(durable, "file_lock", count_lock)
+    monkeypatch.setattr(durable, "replace_secret_text", count_replace)
+
+    # First pass: 30 sentences across 6 micro-batches, exactly 1 pre-dispatch disk read
+    # and 1 locked post-join atomic cache write.
+    res1 = decision_audit.audit_draft_grounding(
+        "URB9940-1",
+        manuscript,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    assert res1.coverage == {"audited": 30, "eligible": 30}
+    assert len(posted_batches) == 6
+    assert sum(len(b) for b in posted_batches) == 30
+    assert write_calls == {"lock": 1, "replace": 1}
+    # 1 read before dispatching batches + 1 read inside the single post-join lock = 2 total.
+    assert read_calls["n"] == 2
+
+    # Edit ONLY the 30th sentence; 29 unchanged sentences MUST hit disk cache!
+    decision_audit.reset_audit_cache_for_tests()
+    posted_batches.clear()
+    write_calls["lock"] = 0
+    write_calls["replace"] = 0
+    old_units = list(manuscript.sections[0].paragraphs[0])
+    old_units[-1] = SentenceUnit(
+        sentence_id=old_units[-1].sentence_id,
+        text="Revised corridor observation number 30 reports sharper transit gains [@S6, p. 1].",
+        origin="assistant",
+    )
+    edited_ms = ManuscriptIR(
+        sequence_id=manuscript.sequence_id,
+        revision=2,
+        contract_sha256=manuscript.contract_sha256,
+        evidence_sha256=manuscript.evidence_sha256,
+        title=manuscript.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=False,
+                paragraphs=(tuple(old_units),),
+            ),
+        ),
+    )
+
+    res2 = decision_audit.audit_draft_grounding(
+        "URB9940-1",
+        edited_ms,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    assert res2.coverage == {"audited": 30, "eligible": 30}
+    assert len(posted_batches) == 1
+    assert len(posted_batches[0]) == 1
+    assert "Revised corridor observation number 30" in posted_batches[0][0]["sentence"]
+    assert write_calls == {"lock": 1, "replace": 1}
+
+
+def test_greedy_source_affinity_bin_packing_and_multisource_single_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        EvidenceCatalog,
+        EvidenceRecord,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("SourceAffinity"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # 12 interleaved sentences across S1 (5 claims, including 2 multi-source S1+S3),
+    # S2 (5 claims), and S3 (2 solo claims). S1 is heaviest (5), S2 has 5, S3 has 4 total.
+    records = tuple(
+        EvidenceRecord(
+            source_id=f"S{i}",
+            title=f"Transit Paper {i}",
+            authors=(f"Researcher{i}, A.",),
+            year="2024",
+            locator=f"sources/s{i}.pdf",
+            printed_pages=("1",),
+        )
+        for i in range(1, 4)
+    )
+    catalog = EvidenceCatalog(records=records)
+    texts = {
+        "S1": "[p. 1]\nS1-UNIQUE-MARKER bus headway improved markedly after pricing.",
+        "S2": "[p. 1]\nS2-UNIQUE-MARKER rail ridership rose steadily across peak hours.",
+        "S3": "[p. 1]\nS3-UNIQUE-MARKER cycling lanes expanded across inner boroughs.",
+    }
+    specs = [
+        ("s1", "Claim A1 cites S1 [@S1, p. 1]."),
+        ("s2", "Claim B1 cites S2 [@S2, p. 1]."),
+        ("s3", "Claim M1 cites both S1 and S3 [@S1, p. 1; @S3, p. 1]."),
+        ("s4", "Claim B2 cites S2 [@S2, p. 1]."),
+        ("s5", "Claim C1 cites S3 [@S3, p. 1]."),
+        ("s6", "Claim A2 cites S1 [@S1, p. 1]."),
+        ("s7", "Claim B3 cites S2 [@S2, p. 1]."),
+        ("s8", "Claim M2 cites both S1 and S3 [@S1, p. 1; @S3, p. 1]."),
+        ("s9", "Claim B4 cites S2 [@S2, p. 1]."),
+        ("s10", "Claim C2 cites S3 [@S3, p. 1]."),
+        ("s11", "Claim A3 cites S1 [@S1, p. 1]."),
+        ("s12", "Claim B5 cites S2 [@S2, p. 1]."),
+    ]
+    units = tuple(
+        SentenceUnit(sentence_id=f"sec-1.p1.{sid}", text=txt, origin="assistant")
+        for sid, txt in specs
+    )
+    ms = ManuscriptIR(
+        sequence_id="URB9941-1",
+        revision=1,
+        contract_sha256="b" * 64,
+        evidence_sha256=catalog.catalog_sha256,
+        title="Affinity Test",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Body",
+                heading_locked_by_outline=False,
+                paragraphs=(units,),
+            ),
+        ),
+    )
+
+    envelopes: list[dict[str, Any]] = []
+
+    def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["input"])
+        envelopes.append(env)
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            ans[qid] = (
+                {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+            )
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_post)
+    res = decision_audit.audit_draft_grounding(
+        "URB9941-1",
+        ms,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "affinity_cache",
+    )
+    assert res.coverage == {"audited": 12, "eligible": 12}
+    # 5 S1-group claims -> 1 batch of 5; 5 S2-group claims -> 1 batch of 5; 2 S3-group claims -> 1 batch of 2.
+    assert len(envelopes) == 3
+    assert sorted(len(e["claims"]) for e in envelopes) == [2, 5, 5]
+
+    # Every sentence appears in EXACTLY ONE micro-batch, and multi-source claims M1/M2
+    # carry BOTH sibling [srcXX] passages inside their single batch!
+    seen_tags: list[str] = []
+    for env in envelopes:
+        source_markers = {
+            slot: " ".join(src.get("pages", {}).values()) for slot, src in env["sources"].items()
+        }
+        batch_tags: list[str] = []
+        for claim in env["claims"]:
+            tag = claim["sentence"].split()[1]
+            seen_tags.append(tag)
+            batch_tags.append(tag)
+            if tag in {"M1", "M2"}:
+                ref_slots = [r["source"] for r in claim["cited_refs"]]
+                assert len(ref_slots) == 2
+                combined_text = " ".join(source_markers[s] for s in ref_slots)
+                assert "S1-UNIQUE-MARKER" in combined_text
+                assert "S3-UNIQUE-MARKER" in combined_text
+        if len(batch_tags) == 5 and all(t.startswith("B") for t in batch_tags):
+            assert set(batch_tags) == {"B1", "B2", "B3", "B4", "B5"}
+        elif len(batch_tags) == 5:
+            assert set(batch_tags) == {"A1", "A2", "A3", "M1", "M2"}
+        else:
+            assert set(batch_tags) == {"C1", "C2"}
+
+    assert sorted(seen_tags) == sorted(
+        ["A1", "A2", "A3", "B1", "B2", "B3", "B4", "B5", "C1", "C2", "M1", "M2"]
+    )
+
+    # 18,000-char passage cap per batch: 5 claims each citing a unique 4500-char page
+    # (22,500 chars total) MUST split into [4, 1] batches rather than exceeding 18,000 chars.
+    cat_18k, ms_18k, txt_18k = _build_bulk_grounding_fixture(5, source_count=5, page_text_len=4500)
+    envelopes_18k: list[dict[str, Any]] = []
+
+    def fake_post_18k(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        envelopes_18k.append(json.loads(body["input"]))
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_post_18k)
+    res_18k = decision_audit.audit_draft_grounding(
+        "URB9941-18k",
+        ms_18k,
+        evidence=cat_18k,
+        source_texts_by_id=txt_18k,
+        cache_dir=tmp_path / "cap18k_cache",
+    )
+    assert res_18k.coverage == {"audited": 5, "eligible": 5}
+    assert sorted(len(e["claims"]) for e in envelopes_18k) == [1, 4]
+
+
+def test_fifty_sentence_full_coverage_and_sixty_five_sentence_cap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("Cap60Test"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    def fake_ok(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.04})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_ok)
+
+    # 50-sentence essay achieves 100% coverage with skipped_by_reason omitted
+    cat50, ms50, txt50 = _build_bulk_grounding_fixture(50, source_count=10)
+    res50 = decision_audit.audit_draft_grounding(
+        "URB9942-50",
+        ms50,
+        evidence=cat50,
+        source_texts_by_id=txt50,
+        cache_dir=tmp_path / "cov50",
+    )
+    assert res50.coverage == {"audited": 50, "eligible": 50}
+    assert "skipped_by_reason" not in res50.coverage
+
+    # 65-sentence essay audits 60 and marks 5 skipped_cap
+    cat65, ms65, txt65 = _build_bulk_grounding_fixture(65, source_count=10)
+    res65 = decision_audit.audit_draft_grounding(
+        "URB9942-65",
+        ms65,
+        evidence=cat65,
+        source_texts_by_id=txt65,
+        cache_dir=tmp_path / "cov65",
+    )
+    assert res65.coverage == {
+        "audited": 60,
+        "eligible": 65,
+        "skipped_by_reason": {"cap": 5},
+    }
+    capped_ids = [sid for sid, st in res65.statuses.items() if st == "skipped_cap"]
+    assert len(capped_ids) == 5
+
+
+def test_claim_passage_shrink_floor_400_and_batch_split_never_crushes_passages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import decision_audit
+
+    # 1. Zero sub-400 tiers exist in _CLAIM_SHRINK_BUDGETS
+    assert decision_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
+    assert all(
+        page_lim >= 400
+        for _sent_lim, page_lim in decision_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
+    )
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("Floor400Key"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # 2. Tighten MAX_POST_BODY_BYTES so a 5-claim batch with 400-char unique passages
+    #    cannot fit, forcing batch splitting instead of shrinking passages below 400 chars!
+    cat, ms, texts = _build_bulk_grounding_fixture(5, source_count=5, page_text_len=1200)
+    posted_envelopes: list[dict[str, Any]] = []
+
+    def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        raw: bytes = kwargs["data"]
+        assert len(raw) <= safe_url.MAX_POST_BODY_BYTES
+        body = json.loads(raw.decode("utf-8"))
+        env = json.loads(body["input"])
+        posted_envelopes.append(env)
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 4600)
+    monkeypatch.setattr(safe_url, "open_url", fake_post)
+
+    res = decision_audit.audit_draft_grounding(
+        "URB9943-1",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "floor400_cache",
+    )
+    assert res.coverage == {"audited": 5, "eligible": 5}
+    assert len(posted_envelopes) >= 2
+    for env in posted_envelopes:
+        for src_obj in env["sources"].values():
+            for page_txt in src_obj.get("pages", {}).values():
+                assert len(page_txt) >= 390
+
+
+def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("MidRun429Key"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+
+    # 15 sentences across 3 batches (5 each). OpenRouter runs with max_workers=1 sequentially:
+    # Batch #1 succeeds; Batch #2 hits HTTP 429 -> Batch #3 is aborted with 0 HTTP calls!
+    cat, ms, texts = _build_bulk_grounding_fixture(15, source_count=3)
+    cache_dir = tmp_path / "mid429_cache"
+    cache_dir.mkdir()
+    calls = {"n": 0}
+    batch1_sentences: list[str] = []
+
+    def fake_429_second(_url: str, **kwargs: Any) -> safe_url.Response:
+        calls["n"] += 1
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["state"])
+        if calls["n"] == 1:
+            batch1_sentences.extend(c["sentence"] for c in env["claims"])
+            ans = {
+                qid: (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+                for qid, spec in body["questions"].items()
+            }
+            return _resp({"answers": ans})
+        return _resp({"error": "rate_limited"}, status=429)
+
+    monkeypatch.setattr(safe_url, "open_url", fake_429_second)
+    res1 = decision_audit.audit_draft_grounding(
+        "URB9944-1",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    assert calls["n"] == 2
+    assert len(batch1_sentences) == 5
+    assert res1.coverage == {
+        "audited": 5,
+        "eligible": 15,
+        "skipped_by_reason": {"provider_error": 10},
+    }
+
+    # Second inspect after recovery: the 5 Batch #1 verdicts hit disk cache (0 HTTP calls for them!),
+    # and ONLY the remaining 10 uncached sentences are submitted across 2 batches.
+    decision_audit.reset_audit_cache_for_tests()
+    resumed_claims: list[str] = []
+    resumed_calls = {"n": 0}
+
+    def fake_recover(_url: str, **kwargs: Any) -> safe_url.Response:
+        resumed_calls["n"] += 1
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["state"])
+        resumed_claims.extend(c["sentence"] for c in env["claims"])
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_recover)
+    res2 = decision_audit.audit_draft_grounding(
+        "URB9944-1",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    assert res2.coverage == {"audited": 15, "eligible": 15}
+    assert resumed_calls["n"] == 2
+    assert len(resumed_claims) == 10
+    assert set(batch1_sentences).isdisjoint(set(resumed_claims))
+
+
+def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from essay_writer.research import decision_audit
+
+    assert decision_audit.TEXT_MICROBATCH_DEADLINE_SECONDS == 8.0
+    assert decision_audit.CLAIM_GROUNDING_WALL_CLOCK_SECONDS == 25.0
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+
+    cat, ms, texts = _build_bulk_grounding_fixture(20, source_count=4)
+
+    # 1. OpenRouter -> max_workers == 1 (peak in-flight concurrency MUST be 1)
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("ConcOR"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    lock = threading.Lock()
+    in_flight = {"cur": 0, "max": 0}
+
+    def slow_or(_url: str, **kwargs: Any) -> safe_url.Response:
+        with lock:
+            in_flight["cur"] += 1
+            in_flight["max"] = max(in_flight["max"], in_flight["cur"])
+        try:
+            time.sleep(0.03)
+            body = json.loads(kwargs["data"].decode("utf-8"))
+            ans = {
+                qid: (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+                for qid, spec in body["questions"].items()
+            }
+            return _resp({"answers": ans})
+        finally:
+            with lock:
+                in_flight["cur"] -= 1
+
+    monkeypatch.setattr(safe_url, "open_url", slow_or)
+    res_or = decision_audit.audit_draft_grounding(
+        "URB9945-or",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "conc_or",
+    )
+    assert res_or.coverage == {"audited": 20, "eligible": 20}
+    assert in_flight["max"] == 1
+
+    # 2. Google Gemini -> max_workers == 2 (peak in-flight concurrency reaches 2 and never exceeds 2)
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("ConcGem"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    in_flight = {"cur": 0, "max": 0}
+    both_entered = threading.Barrier(2, timeout=2.0)
+    barrier_used = {"done": False}
+
+    def slow_gem(_url: str, **kwargs: Any) -> safe_url.Response:
+        with lock:
+            in_flight["cur"] += 1
+            in_flight["max"] = max(in_flight["max"], in_flight["cur"])
+            should_wait = not barrier_used["done"]
+        if should_wait:
+            try:
+                both_entered.wait()
+            except threading.BrokenBarrierError:
+                pass
+            with lock:
+                barrier_used["done"] = True
+        try:
+            time.sleep(0.02)
+            body = json.loads(kwargs["data"].decode("utf-8"))
+            ans = {
+                qid: (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+                for qid, spec in body["questions"].items()
+            }
+            return _resp({"answers": ans})
+        finally:
+            with lock:
+                in_flight["cur"] -= 1
+
+    monkeypatch.setattr(safe_url, "open_url", slow_gem)
+    res_gem = decision_audit.audit_draft_grounding(
+        "URB9945-gem",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "conc_gem",
+    )
+    assert res_gem.coverage == {"audited": 20, "eligible": 20}
+    assert in_flight["max"] == 2
+
+    # 3. Exceeding the 25.0s wall-clock ceiling stops unstarted batches cleanly and preserves completed ones.
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("WallClockOR"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    fake_clock = {"t": 1000.0}
+    wall_calls = {"n": 0}
+
+    def fake_monotonic() -> float:
+        return fake_clock["t"]
+
+    def wall_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        wall_calls["n"] += 1
+        # First batch advances virtual clock past 25.0s ceiling!
+        fake_clock["t"] += 26.0
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(decision_audit.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(safe_url, "open_url", wall_post)
+    wall_dir = tmp_path / "wall_clock"
+    wall_dir.mkdir()
+    res_wall = decision_audit.audit_draft_grounding(
+        "URB9945-wall",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=wall_dir,
+    )
+    assert wall_calls["n"] == 1
+    assert res_wall.coverage == {
+        "audited": 5,
+        "eligible": 20,
+        "skipped_by_reason": {"provider_error": 15},
+    }
+    wall_cache = json.loads((wall_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text("utf-8"))
+    assert len(wall_cache["namespaces"]["claim"]["entries"]) == 5
+
+
+def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("SchemaV2Cache"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    cache_dir = tmp_path / "v2_lru"
+    cache_dir.mkdir()
+    cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
+
+    # 1. Legacy schema_version: 1 file on disk fails open cleanly as empty/miss (no crash),
+    #    and load_unresolved_plan_contradictions also fails open cleanly.
+    _contract, _catalog, graph, _texts = _build_minimal_plan_fixture(tmp_path)
+    legacy_v1_doc = {
+        "schema_version": 1,
+        "entries": {
+            "legacy_k1": {
+                "audit_kind": "plan",
+                "resolved_provider": "gemini",
+                "resolved_model": "gemini-decision-2",
+                "prompt_version": decision_audit.PLAN_AUDIT_PROMPT_VERSION,
+                "graph_sha256": decision_audit._sha256_canonical(graph.to_dict()),  # noqa: SLF001
+                "verdicts": {"C1::S1": "contradicts_claim"},
+            }
+        },
+        "order": ["legacy_k1"],
+    }
+    cache_path.write_text(json.dumps(legacy_v1_doc), encoding="utf-8")
+    assert (
+        decision_audit._cache_lookup(  # noqa: SLF001
+            cache_dir,
+            "legacy_k1",
+            audit_kind="plan",
+            provider_preference="gemini",
+        )
+        is None
+    )
+    assert decision_audit.load_unresolved_plan_contradictions(cache_dir, graph).is_empty
+
+    # 2. Writing to the directory upgrades cleanly to schema_version: 2 with 0600 permissions
+    #    and independent per-namespace LRU rings: plan=64, claim=512, claim_multimodal=128.
+    plan_writes = [
+        (
+            "plan",
+            f"{i:064x}",
+            {
+                "audit_kind": "plan",
+                "resolved_provider": "gemini",
+                "resolved_model": "gemini-decision-2",
+                "verdicts": {"C1::S1": "supports_claim"},
+            },
+        )
+        for i in range(70)
+    ]
+    mm_writes = [
+        (
+            "claim_multimodal",
+            f"{1000 + i:064x}",
+            {
+                "audit_kind": "claim_multimodal",
+                "resolved_provider": "gemini",
+                "resolved_model": "gemini-decision-2",
+                "verdict": "supported",
+            },
+        )
+        for i in range(135)
+    ]
+    claim_writes = [
+        (
+            "claim",
+            f"{2000 + i:064x}",
+            {
+                "audit_kind": "claim",
+                "resolved_provider": "gemini",
+                "resolved_model": "gemini-decision-2",
+                "verdict": "supported",
+            },
+        )
+        for i in range(520)
+    ]
+    decision_audit._cache_store_many(  # noqa: SLF001
+        cache_dir,
+        "URB9946-1",
+        [*plan_writes, *mm_writes, *claim_writes],
+        provider_preference="gemini",
+    )
+    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    raw_bytes = cache_path.read_bytes()
+    assert len(raw_bytes) <= decision_audit.MAX_AUDIT_CACHE_BYTES
+    doc = json.loads(raw_bytes.decode("utf-8"))
+    _no_floats_anywhere(doc)
+    assert doc["schema_version"] == 2
+    assert len(doc["namespaces"]["plan"]["entries"]) == 64
+    assert len(doc["namespaces"]["plan"]["order"]) == 64
+    assert f"{0:064x}" not in doc["namespaces"]["plan"]["entries"]
+    assert f"{69:064x}" in doc["namespaces"]["plan"]["entries"]
+    assert len(doc["namespaces"]["claim_multimodal"]["entries"]) == 128
+    assert len(doc["namespaces"]["claim_multimodal"]["order"]) == 128
+    assert f"{1000:064x}" not in doc["namespaces"]["claim_multimodal"]["entries"]
+    assert f"{1134:064x}" in doc["namespaces"]["claim_multimodal"]["entries"]
+    assert len(doc["namespaces"]["claim"]["entries"]) == 512
+    assert len(doc["namespaces"]["claim"]["order"]) == 512
+    assert f"{2000:064x}" not in doc["namespaces"]["claim"]["entries"]
+    assert f"{2519:064x}" in doc["namespaces"]["claim"]["entries"]
+
+    # 3. Byte-cap eviction on write keeps cache strictly <= 256 KiB even with huge plan entries
+    big_dir = tmp_path / "v2_bytecap"
+    big_dir.mkdir()
+    big_verdicts = {f"C{j:02d}::S{j:02d}": "supports_claim" for j in range(1, 200)}
+    big_plans = [
+        (
+            "plan",
+            f"{i:064x}",
+            {
+                "audit_kind": "plan",
+                "resolved_provider": "gemini",
+                "resolved_model": "gemini-decision-2",
+                "verdicts": big_verdicts,
+            },
+        )
+        for i in range(64)
+    ]
+    decision_audit._cache_store_many(  # noqa: SLF001
+        big_dir,
+        "URB9946-2",
+        big_plans,
+        provider_preference="gemini",
+    )
+    big_path = big_dir / decision_audit.AUDIT_CACHE_FILENAME
+    assert big_path.is_file()
+    assert len(big_path.read_bytes()) <= decision_audit.MAX_AUDIT_CACHE_BYTES
+    big_doc = json.loads(big_path.read_text("utf-8"))
+    assert big_doc["schema_version"] == 2
+    assert f"{63:064x}" in big_doc["namespaces"]["plan"]["entries"]
+
+    # 4. Zero-float and Gemini-only multimodal guards reject poisoned entries on write
+    bad_dir = tmp_path / "v2_bad"
+    bad_dir.mkdir()
+    decision_audit._cache_store_many(  # noqa: SLF001
+        bad_dir,
+        "URB9946-3",
+        [
+            (
+                "claim",
+                f"{9001:064x}",
+                {
+                    "audit_kind": "claim",
+                    "resolved_provider": "gemini",
+                    "resolved_model": "gemini-decision-2",
+                    "verdict": "supported",
+                    "probability": 0.9,
+                },
+            ),
+            (
+                "claim_multimodal",
+                f"{9002:064x}",
+                {
+                    "audit_kind": "claim_multimodal",
+                    "resolved_provider": "openrouter",
+                    "resolved_model": "microsoft/microsoft-decision-1.1",
+                    "verdict": "supported",
+                },
+            ),
+        ],
+        provider_preference="gemini",
+    )
+    assert not (bad_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+
+    # 5. Symlinked lock file and multi-hop symlinked cache file are refused on _cache_store_many
+    sym_lock_dir = tmp_path / "v2_sym_lock"
+    sym_lock_dir.mkdir()
+    victim_lock = tmp_path / "victim_lock.txt"
+    victim_lock.write_text("UNTOUCHED", encoding="utf-8")
+    (sym_lock_dir / decision_audit.AUDIT_CACHE_LOCK_FILENAME).symlink_to(victim_lock)
+    decision_audit._cache_store_many(  # noqa: SLF001
+        sym_lock_dir,
+        "URB9946-4",
+        [
+            (
+                "claim",
+                f"{9003:064x}",
+                {
+                    "audit_kind": "claim",
+                    "resolved_provider": "gemini",
+                    "resolved_model": "gemini-decision-2",
+                    "verdict": "supported",
+                },
+            )
+        ],
+        provider_preference="gemini",
+    )
+    assert not (sym_lock_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert victim_lock.read_text(encoding="utf-8") == "UNTOUCHED"
+
+    # 6. Partial/refused items inside a succeeded batch are NOT cached while complete items ARE cached
+    part_dir = tmp_path / "v2_partial_batch"
+    part_dir.mkdir()
+    cat_p, ms_p, txt_p = _build_bulk_grounding_fixture(5, source_count=1)
+    part_calls = {"n": 0}
+    second_pass_claims: list[str] = []
+
+    def fake_partial_batch(_url: str, **kwargs: Any) -> safe_url.Response:
+        part_calls["n"] += 1
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["input"])
+        if part_calls["n"] == 2:
+            second_pass_claims.extend(c["sentence"] for c in env["claims"])
+        cid_to_sent = {c["id"]: c["sentence"] for c in env["claims"]}
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            base_cid = qid[:-4] if qid.endswith("_rev") else qid
+            if part_calls["n"] == 1 and "number 1 " in cid_to_sent.get(base_cid, ""):
+                ans[qid] = {"refused": True, "status": "safety_blocked"}
+            elif spec["type"] == "choice":
+                ans[qid] = {"choice": "supported"}
+            else:
+                ans[qid] = {"probability": 0.05}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_partial_batch)
+    p1 = decision_audit.audit_draft_grounding(
+        "URB9946-5",
+        ms_p,
+        evidence=cat_p,
+        source_texts_by_id=txt_p,
+        cache_dir=part_dir,
+    )
+    assert p1.coverage == {
+        "audited": 4,
+        "eligible": 5,
+        "skipped_by_reason": {"refusal": 1},
+    }
+    decision_audit.reset_audit_cache_for_tests()
+    p2 = decision_audit.audit_draft_grounding(
+        "URB9946-5",
+        ms_p,
+        evidence=cat_p,
+        source_texts_by_id=txt_p,
+        cache_dir=part_dir,
+    )
+    assert p2.coverage == {"audited": 5, "eligible": 5}
+    assert part_calls["n"] == 2
+    assert len(second_pass_claims) == 1
+    assert "number 1 " in second_pass_claims[0]
