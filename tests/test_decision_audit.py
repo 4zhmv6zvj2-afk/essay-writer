@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -1839,7 +1840,7 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
     seen_providers: list[tuple[str, str, dict[str, Any]]] = []
 
     def fake_cross_provider(url: str, **kwargs: Any) -> safe_url.Response:
-        if "oauth2.googleapis.com" in url:
+        if urllib.parse.urlparse(url).hostname == "oauth2.googleapis.com":
             return _resp({"access_token": "ya29.fake-test-token-value", "expires_in": 3600})
         body = json.loads(kwargs["data"].decode("utf-8"))
         # Strictly choice primitive (never score) with ordered 4 levels
@@ -1868,7 +1869,7 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
         manuscript, contract, work_dir=tmp_path / "or_dir"
     )
     assert res_or == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
-    assert "openrouter.ai" in seen_providers[-1][0]
+    assert urllib.parse.urlparse(seen_providers[-1][0]).hostname == "openrouter.ai"
     assert seen_providers[-1][1] == "state"
 
     # 3b. Gemini AI Studio
@@ -1878,7 +1879,9 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
         manuscript, contract, work_dir=tmp_path / "gem_dir"
     )
     assert res_gem == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
-    assert "generativelanguage.googleapis.com" in seen_providers[-1][0]
+    assert (
+        urllib.parse.urlparse(seen_providers[-1][0]).hostname == "generativelanguage.googleapis.com"
+    )
     assert seen_providers[-1][1] == "input"
 
     # 3c. Google Cloud (ADC + OAuth)
@@ -1904,7 +1907,7 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
         manuscript, contract, work_dir=tmp_path / "gcp_dir"
     )
     assert res_gcp == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
-    assert "aiplatform.googleapis.com" in seen_providers[-1][0]
+    assert urllib.parse.urlparse(seen_providers[-1][0]).hostname == "aiplatform.googleapis.com"
     assert seen_providers[-1][1] == "input"
     assert adc_secret not in json.dumps(seen_providers[-1][2])
 
