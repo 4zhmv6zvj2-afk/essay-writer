@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import http.client
+import inspect
 import json
 import math
 import os
@@ -1465,6 +1466,7 @@ def _rank_snowball_bucket(
     limit: int,
     is_prior: bool,
     decision_reranker: Callable[..., Any] | None = None,
+    sentinel_out: dict[str, bool] | None = None,
 ) -> list[dict[str, Any]]:
     if limit <= 0 or not entries:
         return []
@@ -1492,12 +1494,24 @@ def _rank_snowball_bucket(
         ({**rec, "abstract": full_abs} if full_abs else dict(rec)) for rec, full_abs in entries
     ]
     rerank_fn = decision_reranker if decision_reranker is not None else rerank_search_candidates
+    rerank_kwargs: dict[str, Any] = {
+        "skip_off_topic": False,
+        "prefer_cocitation": True,
+        "is_live": lambda: resolver_mode() == "live",
+    }
+    if sentinel_out is not None:
+        if decision_reranker is None:
+            rerank_kwargs["sentinel_out"] = sentinel_out
+        else:
+            sig = inspect.signature(rerank_fn)
+            if "sentinel_out" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                rerank_kwargs["sentinel_out"] = sentinel_out
     reranked = rerank_fn(
         scoring_inputs,
         relevance_context,
-        skip_off_topic=False,
-        prefer_cocitation=True,
-        is_live=lambda: resolver_mode() == "live",
+        **rerank_kwargs,
     )
     if reranked is not None:
         out: list[dict[str, Any]] = []
@@ -1794,12 +1808,14 @@ def openalex_snowball(
                     seen_candidate_keys.add(dedupe_key)
                     prior_entries.append((record, full_abs))
 
+    sentinel_out: dict[str, bool] = {}
     prior_classics = _rank_snowball_bucket(
         prior_entries,
         relevance_context=relevance_context,
         limit=prior_limit,
         is_prior=True,
         decision_reranker=decision_reranker,
+        sentinel_out=sentinel_out,
     )
 
     later_entries: list[tuple[dict[str, Any], str]] = []
@@ -1850,9 +1866,10 @@ def openalex_snowball(
         limit=later_limit,
         is_prior=False,
         decision_reranker=decision_reranker,
+        sentinel_out=sentinel_out,
     )
 
-    return {
+    out_payload: dict[str, Any] = {
         "mode": mode,
         "seed_dois": cleaned_seeds,
         "seeds": resolved_seeds,
@@ -1861,6 +1878,9 @@ def openalex_snowball(
         "requests_made": requests_made,
         "errors": errors,
     }
+    if sentinel_out.get("prompt_injection_detected") is True:
+        out_payload["untrusted_source_warning"] = True
+    return out_payload
 
 
 _CROSSREF_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.crossref.org"})

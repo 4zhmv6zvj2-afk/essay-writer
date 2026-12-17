@@ -574,12 +574,21 @@ def strip_citation_markers(text: str) -> str:
     return " ".join(cleaned.split())
 
 
-def replace_citation_markers_with_slots(text: str, sid_to_slot: Mapping[str, str]) -> str:
+def replace_citation_markers_with_slots(
+    text: str,
+    sid_to_slot: Mapping[str, str],
+    *,
+    mark_secondary: bool = False,
+) -> str:
     """Replace bracketed and narrative ``@S#`` markers with opaque ``[srcXX]`` source slots.
 
     Strips secondary author surnames and page numbers inside citation brackets while preserving
     clause-level attribution so swapped multi-source citations stay distinguishable without
     leaking author names or colliding with ``cXX`` question IDs.
+
+    When ``mark_secondary=True``, bracketed clauses parsed as secondary citations emit
+    ``secondary via {slot}`` while direct clauses emit ``{slot}`` (e.g.
+    ``[secondary via src01; src02]``), and narrative ``@S#`` markers stay ``[srcXX]``.
     """
     if "@S" not in text:
         return " ".join(text.split())
@@ -588,12 +597,34 @@ def replace_citation_markers_with_slots(text: str, sid_to_slot: Mapping[str, str
         inner = match.group(1)
         slots: list[str] = []
         seen: set[str] = set()
-        for item in _NARRATIVE_CITE_RE.finditer(inner):
-            sid = f"S{item.group(1)}"
-            slot = sid_to_slot.get(sid)
-            if isinstance(slot, str) and slot and slot not in seen:
-                seen.add(slot)
-                slots.append(slot)
+        if not mark_secondary:
+            for item in _NARRATIVE_CITE_RE.finditer(inner):
+                sid = f"S{item.group(1)}"
+                slot = sid_to_slot.get(sid)
+                if isinstance(slot, str) and slot and slot not in seen:
+                    seen.add(slot)
+                    slots.append(slot)
+        else:
+            for raw_part in inner.split(";"):
+                stripped_part = raw_part.strip()
+                if not stripped_part:
+                    continue
+                secondary = _parse_secondary_part(stripped_part)
+                if secondary is not None:
+                    sid = secondary[0]
+                    slot = sid_to_slot.get(sid)
+                    if isinstance(slot, str) and slot:
+                        token = f"secondary via {slot}"
+                        if token not in seen:
+                            seen.add(token)
+                            slots.append(token)
+                    continue
+                for item in _NARRATIVE_CITE_RE.finditer(raw_part):
+                    sid = f"S{item.group(1)}"
+                    slot = sid_to_slot.get(sid)
+                    if isinstance(slot, str) and slot and slot not in seen:
+                        seen.add(slot)
+                        slots.append(slot)
         if not slots:
             return " "
         return "[" + "; ".join(slots) + "]"

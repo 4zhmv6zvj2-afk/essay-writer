@@ -2159,6 +2159,7 @@ def _apply_decision_rerank_to_card(
     hits = _card_hits_for_summary(card)
     if not hits:
         return
+    sentinel_out: dict[str, bool] = {}
     reranked = rerank_search_candidates(
         hits,
         relevance_context,
@@ -2166,7 +2167,10 @@ def _apply_decision_rerank_to_card(
         apply_max_downloads=False,
         skip_off_topic=False,
         is_live=lambda: resolver_mode() == "live",
+        sentinel_out=sentinel_out,
     )
+    if sentinel_out.get("prompt_injection_detected") is True:
+        card["untrusted_source_warning"] = True
     if reranked is None:
         return
 
