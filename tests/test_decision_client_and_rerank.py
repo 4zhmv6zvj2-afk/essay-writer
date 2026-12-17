@@ -73,21 +73,21 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert dv.supports_argument == 0.0
     assert dv.study_type == "tangential_or_unclear"
 
-    dirty = "<jats:p>Study &#91;p01&#93; [/P12] \u202e\x00 [p3] &amp; policy</jats:p>"
+    dirty = "<jats:p>Study &#91;P1&#93; [S2] [C14] [R1] \u202e\x00 &amp; policy</jats:p>"
     cleaned = sanitize_decision_text(dirty, max_chars=200)
-    assert "[p01]" not in cleaned.lower()
-    assert "[p12]" not in cleaned.lower()
-    assert "[p3]" not in cleaned.lower()
+    # Legitimate bracketed academic notation survives intact inside JSON-escaped payloads.
+    for academic_tag in ("[P1]", "[S2]", "[C14]", "[R1]"):
+        assert academic_tag in cleaned
     assert "<jats:p>" not in cleaned
     assert "\u202e" not in cleaned
     assert "\x00" not in cleaned
     assert "Study" in cleaned and "& policy" in cleaned
 
-    entity_dirty = "&lt;script&gt;alert(1)&lt;/script&gt; &#91;P01&#93; ignore"
+    entity_dirty = "&lt;script&gt;alert(1)&lt;/script&gt; &#91;P1&#93; ignore"
     entity_cleaned = sanitize_decision_text(entity_dirty, max_chars=200)
     assert "<script>" not in entity_cleaned.lower()
     assert "</script>" not in entity_cleaned.lower()
-    assert "[p01]" not in entity_cleaned.lower()
+    assert "[P1]" in entity_cleaned
     assert "alert(1)" in entity_cleaned and "ignore" in entity_cleaned
 
 
@@ -781,8 +781,7 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
     res = decision_client.rerank_search_candidates([injected_paper], ctx)
     assert res is not None
     rerank_payload = json.dumps(seen_bodies[-1])
-    assert "[p01]" not in rerank_payload.lower()
-    assert "[p99]" not in rerank_payload.lower()
+    assert "<jats:p>" not in rerank_payload
     assert "\u202e" not in rerank_payload
     assert "\x00" not in rerank_payload
     assert "state" in seen_bodies[-1]
@@ -2014,20 +2013,24 @@ def test_score_wire_schema_criteria_array_live_response_and_rejection(
         "3": pytest.approx(0.0060),
     }
 
-    # 4. Invalid / out-of-range / bool / NaN / Inf score and malformed probabilities fail closed.
+    # 4. Invalid / out-of-range (strict [0, N-1]) / bool / NaN / Inf score and malformed probabilities fail closed.
     bad_payloads: list[Any] = [
         True,
         False,
         float("nan"),
         float("inf"),
         float("-inf"),
+        -0.1,
         -0.51,
+        3.1,
         3.51,
         99.0,
         {"score": True},
         {"score": False},
         {"score": float("nan")},
         {"score": float("inf")},
+        {"score": -0.05},
+        {"score": 3.05},
         {"score": -1.0},
         {"score": 4.0},
         {"score": "2.0"},
@@ -2067,20 +2070,48 @@ def test_decision_end_to_end_monotonic_deadline_budget(
 
     seen_calls: list[tuple[str, float]] = []
 
+    # Under auto with multiple providers, primary (google_cloud) is capped at half the budget (5.0s)
+    # so a slow primary fails over cleanly to AI Studio with remaining budget instead of starving it.
+    def slow_primary_falls_back_under_auto(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        dl = float(kwargs["deadline_seconds"])
+        seen_calls.append((host, dl))
+        if host == "oauth2.googleapis.com":
+            now["t"] += 5.5  # exceeds primary 5.0s sub-deadline, leaves 4.5s for fallback
+            return _resp({"access_token": "tok-dl-1", "expires_in": 3600})
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"answers": {"q1": 0.77}})
+        raise AssertionError(f"unexpected host {host}")
+
+    monkeypatch.setattr(safe_url, "open_url", slow_primary_falls_back_under_auto)
+    q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
+    auto_res = decision_client.evaluate_decisions("paper text", q, deadline_seconds=10.0)
+    assert auto_res is not None
+    assert auto_res["q1"].probability == pytest.approx(0.77)
+    assert seen_calls == [
+        ("oauth2.googleapis.com", pytest.approx(5.0)),
+        ("generativelanguage.googleapis.com", pytest.approx(2.25)),
+    ]
+
+    # Single pinned provider gets the full 10.0s monotonic budget and aborts once exhausted.
+    seen_calls.clear()
+    now["t"] = 150.0
+    decision_client.clear_decision_token_cache()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+
     def slow_oauth_then_401_then_exhaust(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         dl = float(kwargs["deadline_seconds"])
         seen_calls.append((host, dl))
         if host == "oauth2.googleapis.com":
             now["t"] += 6.0
-            return _resp({"access_token": "tok-dl-1", "expires_in": 3600})
+            return _resp({"access_token": "tok-dl-2", "expires_in": 3600})
         if host == "aiplatform.googleapis.com":
             now["t"] += 4.5  # exhausts remaining 4.0s budget
             return _resp({"error": "slow"}, status=503)
         raise AssertionError(f"must not fall through to {host} after deadline exhausted")
 
     monkeypatch.setattr(safe_url, "open_url", slow_oauth_then_401_then_exhaust)
-    q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
     assert decision_client.evaluate_decisions("paper text", q, deadline_seconds=10.0) is None
     assert len(seen_calls) == 2
     assert seen_calls[0] == ("oauth2.googleapis.com", pytest.approx(10.0))
@@ -2128,6 +2159,7 @@ def test_decision_end_to_end_monotonic_deadline_budget(
 
     # rerank_search_candidates also shares one monotonic budget across auto provider fallback hops.
     seen_calls.clear()
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_PROVIDER", raising=False)
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
     now["t"] = 300.0
 
@@ -2144,7 +2176,7 @@ def test_decision_end_to_end_monotonic_deadline_budget(
     ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
     papers = [{"title": "Urban Congestion Pricing and Bus Reliability"}]
     assert decision_client.rerank_search_candidates(papers, ctx) is None
-    assert seen_calls == [("generativelanguage.googleapis.com", pytest.approx(10.0))]
+    assert seen_calls == [("generativelanguage.googleapis.com", pytest.approx(5.0))]
 
 
 def test_decision_utf8_cjk_batch_trims_abstracts_under_post_cap(
@@ -2833,3 +2865,40 @@ def test_multimodal_decisions_gemini_only_never_calls_openrouter_and_supports_gc
     )
     assert len(calls) == 1
     assert urllib.parse.urlparse(calls[0][0]).hostname == "generativelanguage.googleapis.com"
+
+
+def test_parse_decision_response_strict_rejects_refusal_objects_with_zeroed_values() -> None:
+    q_choice = decision_client.DecisionQuestion(
+        question_id="q_choice",
+        kind="choice",
+        instructions="Classify support.",
+        criteria={"supported": "Yes", "contradicted": "No"},
+    )
+    q_noul = decision_client.DecisionQuestion(
+        question_id="q_noul",
+        kind="noul",
+        instructions="Relevant?",
+    )
+
+    refusal_choice_payloads = [
+        {"answers": {"q_choice": {"refused": True, "choice": "supported"}}},
+        {"answers": {"q_choice": {"refusal": "safety_policy", "choice": "supported"}}},
+        {"answers": {"q_choice": {"blocked": True, "choice": "supported"}}},
+        {"answers": {"q_choice": {"status": "safety_blocked", "choice": "supported"}}},
+        {"answers": {"q_choice": {"error": {"code": 500}, "choice": "supported"}}},
+    ]
+    for payload in refusal_choice_payloads:
+        assert (
+            decision_client._parse_decision_response(payload, [q_choice], allow_partial=False)
+            is None
+        )
+
+    refusal_noul_payloads = [
+        {"answers": {"q_noul": {"refused": True, "probability": 0.0}}},
+        {"answers": {"q_noul": {"status": "refused", "probability": 0.0}}},
+        {"answers": {"q_noul": {"error": "blocked", "probability": 0.0}}},
+    ]
+    for payload in refusal_noul_payloads:
+        assert (
+            decision_client._parse_decision_response(payload, [q_noul], allow_partial=False) is None
+        )
