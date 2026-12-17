@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
+
+from mcp import types
 
 import camp_cite
 from camp_cite import (
@@ -420,297 +422,311 @@ def _finalize_auto_convert_output(
     raise ValueError("Could not allocate a unique output filename inside camp-cite/.")
 
 
-def handle_camp_cite(args: Mapping[str, Any]) -> Any:
-    """Handle standalone ``camp_cite`` MCP calls (``styles``, ``generate``, ``check``, ``convert``)."""
-    action = require_str(args, "action", "an action")
+def _action_styles(args: Mapping[str, Any]) -> types.CallToolResult:
+    del args
+    styles_payload: list[dict[str, Any]] = [
+        {
+            "style_id": meta.style_id,
+            "display_name": meta.display_name,
+            "family": meta.family,
+            "aliases": list(meta.aliases),
+            "default_heading": meta.default_heading,
+            "edition": meta.edition,
+        }
+        for meta in camp_cite.list_styles()
+    ]
+    names = ", ".join(str(item["display_name"]) for item in styles_payload)
+    return make_result(
+        tool="camp_cite",
+        action="styles",
+        ok=True,
+        summary=f"Camp Cite supports {len(styles_payload)} referencing styles: {names}.",
+        data={"styles": styles_payload},
+    )
 
-    if action == "styles":
-        styles_payload: list[dict[str, Any]] = [
-            {
-                "style_id": meta.style_id,
-                "display_name": meta.display_name,
-                "family": meta.family,
-                "aliases": list(meta.aliases),
-                "default_heading": meta.default_heading,
-                "edition": meta.edition,
-            }
-            for meta in camp_cite.list_styles()
+
+def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
+    style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
+    raw_sources, sources_err = _validate_sources_arg(args.get("sources"), required=True)
+    if sources_err is not None:
+        return make_result(
+            tool="camp_cite",
+            action="generate",
+            ok=False,
+            error_code="invalid-input",
+            summary=sources_err,
+        )
+    allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
+    overwrite = coerce_bool(args.get("overwrite"), default=False)
+    raw_output_docx = optional_str(args, "output_docx")
+    validated_out: Path | None = (
+        _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
+    )
+    resolver = _EssayWriterMetadataResolver() if allow_online else None
+    try:
+        gen_result = camp_cite.generate(
+            raw_sources,
+            style_id=style_id,
+            resolver=resolver,
+            output_docx=validated_out,
+            overwrite=overwrite,
+        )
+    except DocxRefusalError as exc:
+        return make_result(
+            tool="camp_cite",
+            action="generate",
+            ok=False,
+            error_code=exc.code,
+            summary=exc.reason,
+            next_step=exc.next_step,
+        )
+    except ValueError as exc:
+        return make_result(
+            tool="camp_cite",
+            action="generate",
+            ok=False,
+            error_code="invalid-input",
+            summary=str(exc),
+        )
+    except KeyError as exc:
+        return make_result(
+            tool="camp_cite",
+            action="generate",
+            ok=False,
+            error_code="invalid-input",
+            summary=str(exc),
+        )
+
+    payload = _serialize_generate_result(gen_result)
+    if resolver is not None and resolver.budget_exhausted:
+        payload["warnings"] = [
+            *payload["warnings"],
+            (
+                f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
+                "remaining sources were formatted using supplied fields only."
+            ),
         ]
-        names = ", ".join(str(item["display_name"]) for item in styles_payload)
-        return make_result(
-            tool="camp_cite",
-            action=action,
-            ok=True,
-            summary=f"Camp Cite supports {len(styles_payload)} referencing styles: {names}.",
-            data={"styles": styles_payload},
+    if gen_result.used_online_lookup:
+        payload["untrusted"] = True
+        payload["untrusted_notice"] = UNTRUSTED_FENCE
+
+    return make_result(
+        tool="camp_cite",
+        action="generate",
+        ok=True,
+        summary=gen_result.summary,
+        data=payload,
+    )
+
+
+def _action_check(args: Mapping[str, Any]) -> types.CallToolResult:
+    style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
+    raw_file = optional_str(args, "file_path")
+    raw_text = optional_str(args, "text")
+    raw_body = optional_str(args, "body")
+    raw_refs = optional_str(args, "references")
+
+    target: Path | TextDraftInput
+    if raw_file:
+        target = _validate_camp_cite_input_path(raw_file)
+    elif raw_body is not None or raw_refs is not None:
+        target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
+    elif raw_text:
+        # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
+        target = TextDraftInput(body=raw_text)
+    else:
+        raise ValueError(
+            "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to check."
         )
 
-    if action == "generate":
-        style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
-        raw_sources, sources_err = _validate_sources_arg(args.get("sources"), required=True)
-        if sources_err is not None:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=sources_err,
-            )
-        allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
-        overwrite = coerce_bool(args.get("overwrite"), default=False)
-        raw_output_docx = optional_str(args, "output_docx")
-        validated_out: Path | None = (
-            _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
-        )
-        resolver = _EssayWriterMetadataResolver() if allow_online else None
-        try:
-            gen_result = camp_cite.generate(
-                raw_sources,
-                style_id=style_id,
-                resolver=resolver,
-                output_docx=validated_out,
-                overwrite=overwrite,
-            )
-        except DocxRefusalError as exc:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code=exc.code,
-                summary=exc.reason,
-                next_step=exc.next_step,
-            )
-        except ValueError as exc:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=str(exc),
-            )
-        except KeyError as exc:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=str(exc),
-            )
-
-        payload = _serialize_generate_result(gen_result)
-        if resolver is not None and resolver.budget_exhausted:
-            payload["warnings"] = [
-                *payload["warnings"],
-                (
-                    f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
-                    "remaining sources were formatted using supplied fields only."
-                ),
-            ]
-        if gen_result.used_online_lookup:
-            payload["untrusted"] = True
-            payload["untrusted_notice"] = UNTRUSTED_FENCE
-
+    sources_seq, sources_err = _validate_sources_arg(args.get("sources"), required=False)
+    if sources_err is not None:
         return make_result(
             tool="camp_cite",
-            action=action,
-            ok=True,
-            summary=gen_result.summary,
-            data=payload,
+            action="check",
+            ok=False,
+            error_code="invalid-input",
+            summary=sources_err,
         )
-
-    if action == "check":
-        style_id = optional_str(args, "style_id") or optional_str(args, "style") or "harvard_ctr"
-        raw_file = optional_str(args, "file_path")
-        raw_text = optional_str(args, "text")
-        raw_body = optional_str(args, "body")
-        raw_refs = optional_str(args, "references")
-
-        target: Path | TextDraftInput
-        if raw_file:
-            target = _validate_camp_cite_input_path(raw_file)
-        elif raw_body is not None or raw_refs is not None:
-            target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
-        elif raw_text:
-            # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
-            target = TextDraftInput(body=raw_text)
-        else:
-            raise ValueError(
-                "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to check."
-            )
-
-        sources_seq, sources_err = _validate_sources_arg(args.get("sources"), required=False)
-        if sources_err is not None:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=sources_err,
-            )
-        try:
-            report = camp_cite.check(
-                target,
-                style_id=style_id,
-                sources=sources_seq,
-            )
-        except ValueError as exc:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=str(exc),
-            )
-        except KeyError as exc:
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=str(exc),
-            )
-
-        serialized = _serialize_check_report(report)
-        serialized["untrusted"] = True
-        serialized["untrusted_notice"] = UNTRUSTED_FENCE
-        if report.verdict == "refused":
-            first_issue = report.issues[0] if report.issues else None
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code=first_issue.code if first_issue else "check-refused",
-                summary=first_issue.message if first_issue else report.summary,
-                next_step=first_issue.suggestion if first_issue else None,
-                data=serialized,
-            )
-
+    try:
+        report = camp_cite.check(
+            target,
+            style_id=style_id,
+            sources=sources_seq,
+        )
+    except ValueError as exc:
         return make_result(
             tool="camp_cite",
-            action=action,
-            ok=True,
-            summary=report.summary,
+            action="check",
+            ok=False,
+            error_code="invalid-input",
+            summary=str(exc),
+        )
+    except KeyError as exc:
+        return make_result(
+            tool="camp_cite",
+            action="check",
+            ok=False,
+            error_code="invalid-input",
+            summary=str(exc),
+        )
+
+    serialized = _serialize_check_report(report)
+    serialized["untrusted"] = True
+    serialized["untrusted_notice"] = UNTRUSTED_FENCE
+    if report.verdict == "refused":
+        first_issue = report.issues[0] if report.issues else None
+        return make_result(
+            tool="camp_cite",
+            action="check",
+            ok=False,
+            error_code=first_issue.code if first_issue else "check-refused",
+            summary=first_issue.message if first_issue else report.summary,
+            next_step=first_issue.suggestion if first_issue else None,
             data=serialized,
         )
 
-    if action == "convert":
-        target_style = (
-            optional_str(args, "target_style")
-            or optional_str(args, "style_id")
-            or optional_str(args, "style")
+    return make_result(
+        tool="camp_cite",
+        action="check",
+        ok=True,
+        summary=report.summary,
+        data=serialized,
+    )
+
+
+def _action_convert(args: Mapping[str, Any]) -> types.CallToolResult:
+    target_style = (
+        optional_str(args, "target_style")
+        or optional_str(args, "style_id")
+        or optional_str(args, "style")
+    )
+    if not target_style:
+        raise ValueError(
+            "Please provide 'target_style' ('harvard_ctr', 'harvard_au', or 'apa7') to convert."
         )
-        if not target_style:
-            raise ValueError(
-                "Please provide 'target_style' ('harvard_ctr', 'harvard_au', or 'apa7') to convert."
-            )
-        source_style = optional_str(args, "source_style") or "auto"
-        allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
-        allow_flatten = coerce_bool(args.get("allow_flatten_fields"), default=False)
-        overwrite = coerce_bool(args.get("overwrite"), default=False)
+    source_style = optional_str(args, "source_style") or "auto"
+    allow_online = coerce_bool(args.get("allow_online_lookup"), default=False)
+    allow_flatten = coerce_bool(args.get("allow_flatten_fields"), default=False)
+    overwrite = coerce_bool(args.get("overwrite"), default=False)
 
-        raw_file = optional_str(args, "file_path")
-        raw_text = optional_str(args, "text")
-        raw_body = optional_str(args, "body")
-        raw_refs = optional_str(args, "references")
+    raw_file = optional_str(args, "file_path")
+    raw_text = optional_str(args, "text")
+    raw_body = optional_str(args, "body")
+    raw_refs = optional_str(args, "references")
 
-        conv_target: Path | TextDraftInput
-        if raw_file:
-            conv_target = _validate_camp_cite_input_path(raw_file)
-        elif raw_body is not None or raw_refs is not None:
-            conv_target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
-        elif raw_text:
-            # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
-            conv_target = TextDraftInput(body=raw_text)
-        else:
-            raise ValueError(
-                "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to convert."
-            )
-
-        raw_output_docx = optional_str(args, "output_docx")
-        explicit_out: Path | None = (
-            _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
+    conv_target: Path | TextDraftInput
+    if raw_file:
+        conv_target = _validate_camp_cite_input_path(raw_file)
+    elif raw_body is not None or raw_refs is not None:
+        conv_target = TextDraftInput(body=raw_body or "", references=raw_refs or "")
+    elif raw_text:
+        # Always wrap pasted text in TextDraftInput so it can never be treated as a file path.
+        conv_target = TextDraftInput(body=raw_text)
+    else:
+        raise ValueError(
+            "Please provide a 'file_path' (.docx) or 'text' / 'body' and 'references' to convert."
         )
-        auto_stage: Path | None = None
-        if explicit_out is None and isinstance(conv_target, Path):
-            stage_name = (
-                f"staging-{_safe_output_stem(conv_target.stem)}-{secrets.token_hex(6)}.docx"
+
+    raw_output_docx = optional_str(args, "output_docx")
+    explicit_out: Path | None = (
+        _validate_camp_cite_output_path(raw_output_docx) if raw_output_docx else None
+    )
+    auto_stage: Path | None = None
+    if explicit_out is None and isinstance(conv_target, Path):
+        stage_name = f"staging-{_safe_output_stem(conv_target.stem)}-{secrets.token_hex(6)}.docx"
+        auto_stage = _validate_camp_cite_output_path(stage_name)
+
+    resolver = _EssayWriterMetadataResolver() if allow_online else None
+    out_arg = explicit_out if explicit_out is not None else auto_stage
+    try:
+        conv_report = camp_cite.convert(
+            conv_target,
+            target_style=target_style,
+            source_style=source_style,
+            output_docx=out_arg,
+            resolver=resolver,
+            overwrite=overwrite if explicit_out is not None else False,
+            allow_flatten_fields=allow_flatten,
+        )
+        if (
+            auto_stage is not None
+            and conv_report.verdict in {"ready", "needs_input"}
+            and auto_stage.is_file()
+            and isinstance(conv_target, Path)
+        ):
+            final_out = _finalize_auto_convert_output(
+                auto_stage,
+                stem=conv_target.stem,
+                target_style_id=conv_report.target_style_id,
+                review_copy=(conv_report.verdict == "needs_input"),
             )
-            auto_stage = _validate_camp_cite_output_path(stage_name)
-
-        resolver = _EssayWriterMetadataResolver() if allow_online else None
-        out_arg = explicit_out if explicit_out is not None else auto_stage
-        try:
-            conv_report = camp_cite.convert(
-                conv_target,
-                target_style=target_style,
-                source_style=source_style,
-                output_docx=out_arg,
-                resolver=resolver,
-                overwrite=overwrite if explicit_out is not None else False,
-                allow_flatten_fields=allow_flatten,
+            conv_report = replace(
+                conv_report,
+                output_docx=str(final_out),
+                output_path=str(final_out),
             )
-            if (
-                auto_stage is not None
-                and conv_report.verdict in {"ready", "needs_input"}
-                and auto_stage.is_file()
-                and isinstance(conv_target, Path)
-            ):
-                final_out = _finalize_auto_convert_output(
-                    auto_stage,
-                    stem=conv_target.stem,
-                    target_style_id=conv_report.target_style_id,
-                    review_copy=(conv_report.verdict == "needs_input"),
-                )
-                conv_report = replace(
-                    conv_report,
-                    output_docx=str(final_out),
-                    output_path=str(final_out),
-                )
-        finally:
-            if auto_stage is not None and auto_stage.exists():
-                try:
-                    auto_stage.unlink()
-                except OSError:
-                    pass
+    finally:
+        if auto_stage is not None and auto_stage.exists():
+            try:
+                auto_stage.unlink()
+            except OSError:
+                pass
 
-        conv_payload = _serialize_convert_report(conv_report)
-        if resolver is not None and resolver.budget_exhausted:
-            conv_payload["before_you_submit"] = [
-                *conv_payload["before_you_submit"],
-                (
-                    f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
-                    "remaining missing fields were left blank for your review."
-                ),
-            ]
-        conv_payload["untrusted"] = True
-        conv_payload["untrusted_notice"] = UNTRUSTED_FENCE
+    conv_payload = _serialize_convert_report(conv_report)
+    if resolver is not None and resolver.budget_exhausted:
+        conv_payload["before_you_submit"] = [
+            *conv_payload["before_you_submit"],
+            (
+                f"Online lookup limit reached ({MAX_ONLINE_LOOKUPS} per call); "
+                "remaining missing fields were left blank for your review."
+            ),
+        ]
+    conv_payload["untrusted"] = True
+    conv_payload["untrusted_notice"] = UNTRUSTED_FENCE
 
-        if conv_report.verdict == "refused":
-            first_issue = conv_report.issues[0] if conv_report.issues else None
-            return make_result(
-                tool="camp_cite",
-                action=action,
-                ok=False,
-                error_code=first_issue.code if first_issue else "convert-refused",
-                summary=first_issue.message if first_issue else conv_report.summary,
-                next_step=first_issue.suggestion if first_issue else None,
-                data=conv_payload,
-            )
-
+    if conv_report.verdict == "refused":
+        first_issue = conv_report.issues[0] if conv_report.issues else None
         return make_result(
             tool="camp_cite",
-            action=action,
-            ok=True,
-            summary=conv_report.summary,
+            action="convert",
+            ok=False,
+            error_code=first_issue.code if first_issue else "convert-refused",
+            summary=first_issue.message if first_issue else conv_report.summary,
+            next_step=first_issue.suggestion if first_issue else None,
             data=conv_payload,
         )
 
     return make_result(
         tool="camp_cite",
-        action=action,
-        ok=False,
-        error_code="unknown-action",
-        summary=(
-            f"Unknown camp_cite action '{action}'. Use 'styles', 'generate', 'check', or 'convert'."
-        ),
+        action="convert",
+        ok=True,
+        summary=conv_report.summary,
+        data=conv_payload,
     )
+
+
+_ACTION_HANDLERS: Final[dict[str, Callable[[Mapping[str, Any]], types.CallToolResult]]] = {
+    "styles": _action_styles,
+    "generate": _action_generate,
+    "check": _action_check,
+    "convert": _action_convert,
+}
+
+
+def handle_camp_cite(args: Mapping[str, Any]) -> types.CallToolResult:
+    """Handle standalone ``camp_cite`` MCP calls (``styles``, ``generate``, ``check``, ``convert``)."""
+    action = require_str(args, "action", "an action")
+    handler = _ACTION_HANDLERS.get(action)
+    if handler is None:
+        return make_result(
+            tool="camp_cite",
+            action=action,
+            ok=False,
+            error_code="unknown-action",
+            summary=(
+                f"Unknown camp_cite action '{action}'. "
+                "Use 'styles', 'generate', 'check', or 'convert'."
+            ),
+        )
+    return handler(args)

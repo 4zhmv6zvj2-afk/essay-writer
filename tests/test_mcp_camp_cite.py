@@ -1221,3 +1221,63 @@ def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
     assert "Policy Review" in ref_text
     for bad_ch in ("\x00", "\x07", "\x0b", "\x1f", "\u202e", "\u2066", "\u200e"):
         assert bad_ch not in ref_text
+
+
+def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import essay_writer.mcp.tool_camp_cite as tool_camp_cite_mod
+    from essay_writer.mcp.common import make_result
+
+    _setup_workspace(tmp_path, monkeypatch)
+
+    handlers = tool_camp_cite_mod._ACTION_HANDLERS
+    assert set(handlers) == {"styles", "generate", "check", "convert"}
+    assert handlers["styles"] is tool_camp_cite_mod._action_styles
+    assert handlers["generate"] is tool_camp_cite_mod._action_generate
+    assert handlers["check"] is tool_camp_cite_mod._action_check
+    assert handlers["convert"] is tool_camp_cite_mod._action_convert
+    assert all(callable(fn) for fn in handlers.values())
+
+    # Unknown action returns structured unknown-action refusal both directly and via writer dispatch
+    for res in (
+        tool_camp_cite_mod.handle_camp_cite({"action": "bogus"}),
+        dispatch_writer_tool("camp_cite", {"action": "bogus"}),
+    ):
+        assert res.is_error is True
+        sc = _assert_conforms(res)
+        assert sc["ok"] is False
+        assert sc["action"] == "bogus"
+        assert sc["error_code"] == "unknown-action"
+        assert sc["summary"] == (
+            "Unknown camp_cite action 'bogus'. Use 'styles', 'generate', 'check', or 'convert'."
+        )
+
+    # Missing/blank action preserves require_str validation
+    with pytest.raises(ValueError, match="action"):
+        tool_camp_cite_mod.handle_camp_cite({})
+    missing_res = dispatch_writer_tool("camp_cite", {})
+    assert missing_res.is_error is True
+    sc_missing = _assert_conforms(missing_res)
+    assert sc_missing["ok"] is False
+    assert sc_missing["error_code"] == "invalid-input"
+
+    # handle_camp_cite delegates through _ACTION_HANDLERS rather than inline branches
+    seen_args: list[dict[str, Any]] = []
+
+    def _stub_styles(args: Any) -> types.CallToolResult:
+        seen_args.append(dict(args))
+        return make_result(
+            tool="camp_cite",
+            action="styles",
+            ok=True,
+            summary="Delegated styles stub.",
+            data={"styles": []},
+        )
+
+    monkeypatch.setitem(tool_camp_cite_mod._ACTION_HANDLERS, "styles", _stub_styles)
+    delegated = tool_camp_cite_mod.handle_camp_cite({"action": "styles"})
+    sc_delegated = _assert_conforms(delegated)
+    assert sc_delegated["ok"] is True
+    assert sc_delegated["summary"] == "Delegated styles stub."
+    assert seen_args == [{"action": "styles"}]
