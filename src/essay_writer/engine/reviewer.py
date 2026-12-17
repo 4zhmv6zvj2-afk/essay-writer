@@ -52,6 +52,7 @@ from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import decision_client, safe_url
 from essay_writer.research.decision_audit import (
+    CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
     audit_draft_grounding,
     load_unresolved_plan_contradictions,
 )
@@ -275,6 +276,7 @@ def inspect_for_review(
                 cited_file_fingerprints=evaluation.evidence_files_fingerprint,
                 cache_dir=ro_store.db_path.parent,
                 is_archived=seq_archived,
+                wall_clock_seconds=CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
             )
             semantic_verdicts = dict(grounding.verdicts) or None
             semantic_statuses = dict(grounding.statuses)

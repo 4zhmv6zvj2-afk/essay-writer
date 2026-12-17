@@ -11,6 +11,7 @@ validated qualitative labels only (zero floats, zero prompts, zero prose).
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -18,7 +19,8 @@ import os
 import re
 import stat
 import threading
-from collections import OrderedDict
+import time
+from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,9 +78,26 @@ AuditKind = Literal["plan", "claim", "claim_multimodal"]
 
 AUDIT_CACHE_FILENAME: Final[str] = ".decision-audit-cache.json"
 AUDIT_CACHE_LOCK_FILENAME: Final[str] = ".decision-audit-cache.lock"
-MAX_AUDIT_CACHE_ENTRIES: Final[int] = 16
+AUDIT_CACHE_SCHEMA_VERSION: Final[int] = 2
+MAX_PLAN_CACHE_ENTRIES: Final[int] = 64
+MAX_CLAIM_CACHE_ENTRIES: Final[int] = 512
+MAX_MULTIMODAL_CACHE_ENTRIES: Final[int] = 128
+MAX_AUDIT_CACHE_ENTRIES: Final[int] = MAX_PLAN_CACHE_ENTRIES
+AUDIT_CACHE_NAMESPACE_CAPS: Final[dict[AuditKind, int]] = {
+    "plan": MAX_PLAN_CACHE_ENTRIES,
+    "claim": MAX_CLAIM_CACHE_ENTRIES,
+    "claim_multimodal": MAX_MULTIMODAL_CACHE_ENTRIES,
+}
+_CACHE_NAMESPACES: Final[tuple[AuditKind, ...]] = ("plan", "claim", "claim_multimodal")
 MAX_AUDIT_CACHE_BYTES: Final[int] = 256 * 1024
 MAX_AUDIT_ITEMS: Final[int] = 20
+MAX_CLAIM_AUDIT_SENTENCES: Final[int] = 60
+MAX_TEXT_MICROBATCH_CLAIMS: Final[int] = 5
+MAX_TEXT_MICROBATCH_PASSAGE_CHARS: Final[int] = 18_000
+MAX_TEXT_MICROBATCHES: Final[int] = 12
+CLAIM_MIN_PASSAGE_CHARS: Final[int] = 400
+TEXT_MICROBATCH_DEADLINE_SECONDS: Final[float] = 8.0
+CLAIM_GROUNDING_WALL_CLOCK_SECONDS: Final[float] = 25.0
 MAX_RANGE_PAGES: Final[int] = 3
 MAX_EXPANDED_RANGE_CANDIDATES: Final[int] = 50
 LOW_TEXT_PAGE_CHAR_THRESHOLD: Final[int] = 150
@@ -169,7 +188,9 @@ _PLAN_SHRINK_BUDGETS: Final[tuple[tuple[int, int, int, int, int], ...]] = (
     (140, 60, 0, 300, 80),
 )
 
-# Progressive (sentence_chars, page_chars) budgets.
+# Progressive (sentence_chars, page_chars) budgets for Text Lane micro-batches.
+# Hard minimum passage floor is >= CLAIM_MIN_PASSAGE_CHARS (400); oversized multi-claim
+# batches split smaller instead of ever shrinking passages below 400 chars.
 _CLAIM_SHRINK_BUDGETS: Final[tuple[tuple[int, int], ...]] = (
     (600, 4500),
     (500, 3000),
@@ -178,9 +199,6 @@ _CLAIM_SHRINK_BUDGETS: Final[tuple[tuple[int, int], ...]] = (
     (350, 900),
     (300, 600),
     (240, 400),
-    (180, 250),
-    (140, 150),
-    (100, 80),
 )
 
 # Progressive (sentence_chars, sibling_page_chars) budgets for Visual Lane.
@@ -218,8 +236,11 @@ _PRIORITY_SIGNALS: Final[frozenset[str]] = frozenset(
     {"number_mismatch", "no_overlap", "weak_overlap", "excerpt_unlocated"}
 )
 
+_CacheNamespaceState = tuple[dict[str, dict[str, Any]], list[str]]
+_CacheNamespaces = dict[AuditKind, _CacheNamespaceState]
+
 _MEM_CACHE_LOCK = threading.Lock()
-_MEM_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_MEM_CACHE: dict[AuditKind, OrderedDict[tuple[str, str], dict[str, Any]]] = {}
 
 
 def reset_audit_cache_for_tests() -> None:
@@ -388,7 +409,145 @@ def _validate_cache_entry(
     return validated[0] if validated is not None else None
 
 
-def _read_disk_cache(cache_dir: Path) -> tuple[dict[str, dict[str, Any]], list[str]] | None:
+def _empty_cache_namespaces() -> _CacheNamespaces:
+    return {ns: ({}, []) for ns in _CACHE_NAMESPACES}
+
+
+def _validate_single_claim_entry(
+    entry: object,
+    *,
+    expected_kind: Literal["claim", "claim_multimodal"],
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> ClaimVerdictLabel | None:
+    if not isinstance(entry, dict) or _has_any_float(entry):
+        return None
+    if entry.get("audit_kind") != expected_kind:
+        return None
+    resolved_provider = entry.get("resolved_provider")
+    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
+        return None
+    canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
+    if not _is_provider_compatible_with_preference(
+        canonical_resolved,
+        audit_kind=expected_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+    ):
+        return None
+    verdict = entry.get("verdict")
+    if not isinstance(verdict, str) or verdict not in CLAIM_VERDICT_LABELS:
+        return None
+    return verdict  # type: ignore[return-value]
+
+
+def _validate_failed_page_entry(
+    entry: object,
+    *,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> tuple[str, ...] | None:
+    if not isinstance(entry, dict) or _has_any_float(entry):
+        return None
+    if entry.get("audit_kind") != "claim_multimodal":
+        return None
+    resolved_provider = entry.get("resolved_provider")
+    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
+        return None
+    canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
+    if not _is_provider_compatible_with_preference(
+        canonical_resolved,
+        audit_kind="claim_multimodal",
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+    ):
+        return None
+    raw_failed = entry.get("render_failed_pages")
+    if not isinstance(raw_failed, list) or not raw_failed:
+        return None
+    cleaned_failed: list[str] = []
+    for item in raw_failed:
+        if not isinstance(item, str) or not item.strip():
+            return None
+        cleaned_failed.append(item.strip())
+    return tuple(sorted(set(cleaned_failed)))
+
+
+def _sanitize_cache_entry_for_write(
+    audit_kind: AuditKind,
+    raw_entry: Mapping[str, Any],
+    *,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> dict[str, Any] | None:
+    if audit_kind not in AUDIT_CACHE_NAMESPACE_CAPS:
+        return None
+    if not isinstance(raw_entry, Mapping) or _has_any_float(raw_entry):
+        return None
+    if raw_entry.get("audit_kind") != audit_kind:
+        return None
+    resolved_provider = raw_entry.get("resolved_provider")
+    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
+        return None
+    canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
+    if not _is_provider_compatible_with_preference(
+        canonical_provider,
+        audit_kind=audit_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+    ):
+        return None
+    resolved_model = str(raw_entry.get("resolved_model", "")).strip()[:80]
+    out: dict[str, Any] = {
+        "audit_kind": audit_kind,
+        "resolved_provider": canonical_provider,
+        "resolved_model": resolved_model,
+    }
+    raw_pv = raw_entry.get("prompt_version")
+    if isinstance(raw_pv, str) and raw_pv.strip():
+        out["prompt_version"] = raw_pv.strip()
+    raw_gsha = raw_entry.get("graph_sha256")
+    if isinstance(raw_gsha, str) and raw_gsha.strip():
+        out["graph_sha256"] = raw_gsha.strip()
+
+    allowed = _allowed_labels_for_kind(audit_kind)
+    has_payload = False
+    if "verdicts" in raw_entry:
+        raw_verdicts = raw_entry.get("verdicts")
+        if not isinstance(raw_verdicts, Mapping):
+            return None
+        clean_verdicts = {
+            str(k): str(v)
+            for k, v in raw_verdicts.items()
+            if isinstance(k, str) and k and isinstance(v, str) and v in allowed
+        }
+        if not clean_verdicts:
+            return None
+        out["verdicts"] = clean_verdicts
+        has_payload = True
+    elif "verdict" in raw_entry and audit_kind in {"claim", "claim_multimodal"}:
+        verdict = raw_entry.get("verdict")
+        if not isinstance(verdict, str) or verdict not in CLAIM_VERDICT_LABELS:
+            return None
+        out["verdict"] = verdict
+        has_payload = True
+
+    if "render_failed_pages" in raw_entry:
+        raw_failed = raw_entry.get("render_failed_pages")
+        if not isinstance(raw_failed, (list, tuple)):
+            return None
+        clean_failed = sorted({p.strip() for p in raw_failed if isinstance(p, str) and p.strip()})
+        if clean_failed:
+            out["render_failed_pages"] = clean_failed
+            if audit_kind == "claim_multimodal":
+                has_payload = True
+
+    if not has_payload or _has_any_float(out):
+        return None
+    return out
+
+
+def _read_disk_cache(cache_dir: Path) -> _CacheNamespaces | None:
     if not _is_safe_regular_dir(cache_dir):
         return None
     cache_path = cache_dir / AUDIT_CACHE_FILENAME
@@ -431,15 +590,80 @@ def _read_disk_cache(cache_dir: Path) -> tuple[dict[str, dict[str, Any]], list[s
         payload = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+    if (
+        not isinstance(payload, dict)
+        or _has_any_float(payload)
+        or payload.get("schema_version") != AUDIT_CACHE_SCHEMA_VERSION
+    ):
         return None
-    entries = payload.get("entries")
-    order = payload.get("order")
-    if not isinstance(entries, dict) or not isinstance(order, list):
+    raw_namespaces = payload.get("namespaces")
+    if not isinstance(raw_namespaces, dict):
         return None
-    clean_entries = {k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, dict)}
-    clean_order = [k for k in order if isinstance(k, str) and k in clean_entries]
-    return clean_entries, clean_order
+    parsed = _empty_cache_namespaces()
+    for ns in _CACHE_NAMESPACES:
+        ns_obj = raw_namespaces.get(ns)
+        if not isinstance(ns_obj, dict):
+            continue
+        entries = ns_obj.get("entries")
+        order = ns_obj.get("order")
+        if not isinstance(entries, dict) or not isinstance(order, list):
+            continue
+        clean_entries = {
+            k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, dict)
+        }
+        seen_order: set[str] = set()
+        clean_order_rev: list[str] = []
+        for k in reversed(order):
+            if isinstance(k, str) and k in clean_entries and k not in seen_order:
+                seen_order.add(k)
+                clean_order_rev.append(k)
+        clean_order_rev.reverse()
+        parsed[ns] = (clean_entries, clean_order_rev)
+    return parsed
+
+
+def _serialize_and_fit_cache_v2(namespaces: _CacheNamespaces) -> str | None:
+    for ns in _CACHE_NAMESPACES:
+        entries, order = namespaces[ns]
+        cap = AUDIT_CACHE_NAMESPACE_CAPS[ns]
+        clean_order = [k for k in order if k in entries]
+        while len(clean_order) > cap:
+            evicted = clean_order.pop(0)
+            entries.pop(evicted, None)
+        namespaces[ns] = (entries, clean_order)
+
+    def _encode() -> str:
+        doc = {
+            "schema_version": AUDIT_CACHE_SCHEMA_VERSION,
+            "namespaces": {
+                ns: {
+                    "entries": namespaces[ns][0],
+                    "order": namespaces[ns][1],
+                }
+                for ns in _CACHE_NAMESPACES
+            },
+        }
+        return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+
+    payload_text = _encode()
+    while len(payload_text.encode("utf-8")) > MAX_AUDIT_CACHE_BYTES:
+        victim_ns: AuditKind | None = None
+        best_score: tuple[int, int, str] | None = None
+        for ns in _CACHE_NAMESPACES:
+            _entries, order = namespaces[ns]
+            if not order:
+                continue
+            score = (len(order), AUDIT_CACHE_NAMESPACE_CAPS[ns], ns)
+            if best_score is None or score > best_score:
+                best_score = score
+                victim_ns = ns
+        if victim_ns is None:
+            return None
+        v_entries, v_order = namespaces[victim_ns]
+        evicted_key = v_order.pop(0)
+        v_entries.pop(evicted_key, None)
+        payload_text = _encode()
+    return payload_text
 
 
 def _mem_cache_key(cache_dir: Path, cache_key: str) -> tuple[str, str]:
@@ -460,7 +684,7 @@ def _cache_lookup_with_meta(
 ) -> tuple[dict[str, str], tuple[str, ...]] | None:
     loaded = _read_disk_cache(cache_dir)
     if loaded is not None:
-        entries, _order = loaded
+        entries, _order = loaded[audit_kind]
         hit = _validate_cache_entry_full(
             entries.get(cache_key),
             expected_kind=audit_kind,
@@ -472,7 +696,10 @@ def _cache_lookup_with_meta(
 
     mem_key = _mem_cache_key(cache_dir, cache_key)
     with _MEM_CACHE_LOCK:
-        mem_entry = _MEM_CACHE.get(mem_key)
+        ns_mem = _MEM_CACHE.get(audit_kind)
+        if ns_mem is None:
+            return None
+        mem_entry = ns_mem.get(mem_key)
         if mem_entry is None:
             return None
         hit = _validate_cache_entry_full(
@@ -482,7 +709,84 @@ def _cache_lookup_with_meta(
             expected_primary_provider=expected_primary_provider,
         )
         if hit is not None:
-            _MEM_CACHE.move_to_end(mem_key)
+            ns_mem.move_to_end(mem_key)
+            return hit
+    return None
+
+
+def _lookup_single_claim_from_snapshot(
+    disk_snapshot: _CacheNamespaces | None,
+    cache_dir: Path,
+    cache_key: str,
+    *,
+    audit_kind: Literal["claim", "claim_multimodal"],
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> ClaimVerdictLabel | None:
+    if disk_snapshot is not None:
+        entries, _order = disk_snapshot[audit_kind]
+        hit = _validate_single_claim_entry(
+            entries.get(cache_key),
+            expected_kind=audit_kind,
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if hit is not None:
+            return hit
+
+    mem_key = _mem_cache_key(cache_dir, cache_key)
+    with _MEM_CACHE_LOCK:
+        ns_mem = _MEM_CACHE.get(audit_kind)
+        if ns_mem is None:
+            return None
+        mem_entry = ns_mem.get(mem_key)
+        if mem_entry is None:
+            return None
+        hit = _validate_single_claim_entry(
+            mem_entry,
+            expected_kind=audit_kind,
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if hit is not None:
+            ns_mem.move_to_end(mem_key)
+            return hit
+    return None
+
+
+def _lookup_failed_page_from_snapshot(
+    disk_snapshot: _CacheNamespaces | None,
+    cache_dir: Path,
+    cache_key: str,
+    *,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> tuple[str, ...] | None:
+    if disk_snapshot is not None:
+        entries, _order = disk_snapshot["claim_multimodal"]
+        hit = _validate_failed_page_entry(
+            entries.get(cache_key),
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if hit is not None:
+            return hit
+
+    mem_key = _mem_cache_key(cache_dir, cache_key)
+    with _MEM_CACHE_LOCK:
+        ns_mem = _MEM_CACHE.get("claim_multimodal")
+        if ns_mem is None:
+            return None
+        mem_entry = ns_mem.get(mem_key)
+        if mem_entry is None:
+            return None
+        hit = _validate_failed_page_entry(
+            mem_entry,
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if hit is not None:
+            ns_mem.move_to_end(mem_key)
             return hit
     return None
 
@@ -505,13 +809,107 @@ def _cache_lookup(
     return hit[0] if hit is not None else None
 
 
-def _store_mem_cache(cache_dir: Path, cache_key: str, entry: dict[str, Any]) -> None:
+def _store_mem_cache(
+    cache_dir: Path,
+    audit_kind: AuditKind,
+    cache_key: str,
+    entry: dict[str, Any],
+) -> None:
     mem_key = _mem_cache_key(cache_dir, cache_key)
+    cap = AUDIT_CACHE_NAMESPACE_CAPS[audit_kind]
     with _MEM_CACHE_LOCK:
-        _MEM_CACHE[mem_key] = entry
-        _MEM_CACHE.move_to_end(mem_key)
-        while len(_MEM_CACHE) > MAX_AUDIT_CACHE_ENTRIES:
-            _MEM_CACHE.popitem(last=False)
+        ns_mem = _MEM_CACHE.setdefault(audit_kind, OrderedDict())
+        ns_mem[mem_key] = entry
+        ns_mem.move_to_end(mem_key)
+        while len(ns_mem) > cap:
+            ns_mem.popitem(last=False)
+
+
+def _store_mem_cache_many(
+    cache_dir: Path,
+    validated_items: Sequence[tuple[AuditKind, str, dict[str, Any]]],
+) -> None:
+    for audit_kind, cache_key, entry in validated_items:
+        _store_mem_cache(cache_dir, audit_kind, cache_key, entry)
+
+
+def _cache_store_many(
+    cache_dir: Path,
+    essay_id: str,
+    items: Sequence[tuple[AuditKind, str, Mapping[str, Any]]],
+    *,
+    provider_preference: str = "",
+    expected_primary_provider: str | None = None,
+    force_memory_only: bool = False,
+) -> None:
+    validated_items: list[tuple[AuditKind, str, dict[str, Any]]] = []
+    for audit_kind, cache_key, raw_entry in items:
+        if not isinstance(cache_key, str) or not cache_key:
+            continue
+        sanitized = _sanitize_cache_entry_for_write(
+            audit_kind,
+            raw_entry,
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        if sanitized is not None:
+            validated_items.append((audit_kind, cache_key, sanitized))
+    if not validated_items:
+        return
+
+    cache_path = cache_dir / AUDIT_CACHE_FILENAME
+    lock_path = cache_dir / AUDIT_CACHE_LOCK_FILENAME
+    if (
+        force_memory_only
+        or not _is_safe_regular_dir(cache_dir)
+        or _is_archived_dir(cache_dir, essay_id)
+        or durable.repo_save_refused(cache_path)
+    ):
+        _store_mem_cache_many(cache_dir, validated_items)
+        return
+
+    for candidate in (cache_path, lock_path):
+        try:
+            st = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            _store_mem_cache_many(cache_dir, validated_items)
+            return
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            _store_mem_cache_many(cache_dir, validated_items)
+            return
+
+    try:
+        durable.refuse_repo_write(cache_path)
+        with durable.file_lock(lock_path, file_mode=0o600):
+            if not _is_safe_regular_dir(cache_dir):
+                _store_mem_cache_many(cache_dir, validated_items)
+                return
+            try:
+                st_after = cache_path.lstat()
+                if stat.S_ISLNK(st_after.st_mode) or not stat.S_ISREG(st_after.st_mode):
+                    _store_mem_cache_many(cache_dir, validated_items)
+                    return
+            except FileNotFoundError:
+                pass
+
+            loaded = _read_disk_cache(cache_dir)
+            namespaces = loaded if loaded is not None else _empty_cache_namespaces()
+            for audit_kind, cache_key, entry in validated_items:
+                entries, order = namespaces[audit_kind]
+                entries[cache_key] = entry
+                order = [k for k in order if k != cache_key and k in entries]
+                order.append(cache_key)
+                namespaces[audit_kind] = (entries, order)
+
+            payload_text = _serialize_and_fit_cache_v2(namespaces)
+            if payload_text is None:
+                _store_mem_cache_many(cache_dir, validated_items)
+                return
+            durable.replace_secret_text(cache_path, payload_text)
+    except (OSError, durable.RepoSaveRefused, RuntimeError):
+        _store_mem_cache_many(cache_dir, validated_items)
 
 
 def _cache_store(
@@ -530,28 +928,11 @@ def _cache_store(
     render_failed_pages: Sequence[str] = (),
     force_memory_only: bool = False,
 ) -> None:
-    allowed = _allowed_labels_for_kind(audit_kind)
-    clean_verdicts = {
-        str(k): str(v)
-        for k, v in verdicts.items()
-        if isinstance(k, str) and k and isinstance(v, str) and v in allowed
-    }
-    if not clean_verdicts:
-        return
-    canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
-    # Fail closed on unknown/mismatched preferences and never persist fallback verdicts under "auto".
-    if not _is_provider_compatible_with_preference(
-        canonical_provider,
-        audit_kind=audit_kind,
-        provider_preference=provider_preference,
-        expected_primary_provider=expected_primary_provider,
-    ):
-        return
     entry: dict[str, Any] = {
         "audit_kind": audit_kind,
-        "resolved_provider": canonical_provider,
+        "resolved_provider": resolved_provider,
         "resolved_model": str(resolved_model).strip()[:80],
-        "verdicts": clean_verdicts,
+        "verdicts": dict(verdicts),
     }
     if isinstance(prompt_version, str) and prompt_version.strip():
         entry["prompt_version"] = prompt_version.strip()
@@ -562,75 +943,14 @@ def _cache_store(
     )
     if clean_failed_pages:
         entry["render_failed_pages"] = clean_failed_pages
-    if _has_any_float(entry):
-        return
-
-    cache_path = cache_dir / AUDIT_CACHE_FILENAME
-    lock_path = cache_dir / AUDIT_CACHE_LOCK_FILENAME
-    if (
-        force_memory_only
-        or not _is_safe_regular_dir(cache_dir)
-        or _is_archived_dir(cache_dir, essay_id)
-        or durable.repo_save_refused(cache_path)
-    ):
-        _store_mem_cache(cache_dir, cache_key, entry)
-        return
-
-    for candidate in (cache_path, lock_path):
-        try:
-            st = candidate.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            _store_mem_cache(cache_dir, cache_key, entry)
-            return
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            _store_mem_cache(cache_dir, cache_key, entry)
-            return
-
-    try:
-        durable.refuse_repo_write(cache_path)
-        with durable.file_lock(lock_path, file_mode=0o600):
-            if not _is_safe_regular_dir(cache_dir):
-                _store_mem_cache(cache_dir, cache_key, entry)
-                return
-            try:
-                st_after = cache_path.lstat()
-                if stat.S_ISLNK(st_after.st_mode) or not stat.S_ISREG(st_after.st_mode):
-                    _store_mem_cache(cache_dir, cache_key, entry)
-                    return
-            except FileNotFoundError:
-                pass
-
-            loaded = _read_disk_cache(cache_dir)
-            entries: dict[str, dict[str, Any]]
-            order: list[str]
-            if loaded is not None:
-                entries, order = loaded
-            else:
-                entries, order = {}, []
-            entries[cache_key] = entry
-            order = [k for k in order if k != cache_key and k in entries]
-            order.append(cache_key)
-            while len(order) > MAX_AUDIT_CACHE_ENTRIES:
-                evicted = order.pop(0)
-                entries.pop(evicted, None)
-            payload_text = (
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "entries": entries,
-                        "order": order,
-                    },
-                    indent=2,
-                    sort_keys=True,
-                    ensure_ascii=True,
-                )
-                + "\n"
-            )
-            durable.replace_secret_text(cache_path, payload_text)
-    except (OSError, durable.RepoSaveRefused, RuntimeError):
-        _store_mem_cache(cache_dir, cache_key, entry)
+    _cache_store_many(
+        cache_dir,
+        essay_id,
+        [(audit_kind, cache_key, entry)],
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+        force_memory_only=force_memory_only,
+    )
 
 
 def _lookup_page_map_text(page_map: Mapping[str, str] | None, token: str) -> str | None:
@@ -962,7 +1282,7 @@ def load_unresolved_plan_contradictions(
         loaded = _read_disk_cache(resolved_dir)
         if loaded is None:
             return PlanContradictionCarryForward()
-        entries, order = loaded
+        entries, order = loaded["plan"]
         for cache_key in reversed(order):
             entry = entries.get(cache_key)
             if not isinstance(entry, dict):
@@ -986,7 +1306,8 @@ def load_unresolved_plan_contradictions(
         except OSError:
             dir_key = str(resolved_dir)
         with _MEM_CACHE_LOCK:
-            mem_items = list(_MEM_CACHE.items())
+            plan_mem = _MEM_CACHE.get("plan")
+            mem_items = list(plan_mem.items()) if plan_mem is not None else []
         for (entry_dir, _key), entry in reversed(mem_items):
             if entry_dir != dir_key or not isinstance(entry, dict):
                 continue
@@ -1680,6 +2001,678 @@ def _status_for_missing_answer(
     return "skipped_provider_error"
 
 
+def _build_per_claim_cache_key(
+    *,
+    audit_kind: Literal["claim", "claim_multimodal"],
+    prompt_version: str,
+    provider_preference: str,
+    model_override: str,
+    normalized_sentence_with_slots: str,
+    preceding_sentence: str,
+    sorted_cited_passage_hashes: Sequence[str],
+    sorted_rendered_page_sha256s: Sequence[str] = (),
+) -> str:
+    payload: list[object] = [
+        audit_kind,
+        prompt_version,
+        provider_preference,
+        model_override,
+        normalized_sentence_with_slots,
+        preceding_sentence,
+        list(sorted_cited_passage_hashes),
+    ]
+    if audit_kind == "claim_multimodal":
+        payload.append(list(sorted_rendered_page_sha256s))
+    return _sha256_canonical(payload)
+
+
+def _build_failed_page_cache_key(
+    *,
+    prompt_version: str,
+    provider_preference: str,
+    model_override: str,
+    source_id: str,
+    pdf_page_idx: int,
+    file_sha256: str,
+    file_fingerprints: Sequence[list[object]],
+) -> str:
+    return _sha256_canonical(
+        [
+            "render_failed_page",
+            prompt_version,
+            provider_preference,
+            model_override,
+            source_id,
+            pdf_page_idx,
+            file_sha256,
+            list(file_fingerprints),
+        ]
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedTextRef:
+    source_id: str
+    matched_tokens: tuple[str, ...]
+    page_texts: Mapping[str, str]
+    fallback_passage: str
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedTextClaim:
+    cand: _GroundingCandidate
+    refs: tuple[_PreparedTextRef, ...]
+    source_ids: tuple[str, ...]
+    preceding_sentence: str
+    cache_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadyTextBatch:
+    items: tuple[_PreparedTextClaim, ...]
+    input_text: str
+    questions: tuple[decision_client.DecisionQuestion, ...]
+    slot_to_item: Mapping[str, _PreparedTextClaim]
+
+
+@dataclass(frozen=True, slots=True)
+class _TextBatchOutcome:
+    batch: _ReadyTextBatch
+    evaluated: tuple[dict[str, decision_client.DecisionAnswer], str, str] | None = None
+    skipped: Mapping[str, str] = ()  # type: ignore[assignment]
+
+
+def _resolve_source_passage_hashes(
+    refs: Sequence[_PreparedTextRef],
+    *,
+    local_sid_to_slot: Mapping[str, str],
+    evidence: EvidenceCatalog,
+    cited_file_fingerprints: Sequence[tuple[str, str, int, int]],
+    max_page_chars: int,
+) -> list[str]:
+    hashes: list[str] = []
+    for ref in refs:
+        rec = evidence.get(ref.source_id)
+        local_slot = local_sid_to_slot.get(ref.source_id, "")
+        title_scrubbed = scrub_audit_text(rec.title, max_chars=200) if rec is not None else ""
+        year_safe = _source_year_safe(rec) if rec is not None else ""
+        file_sha = rec.file_sha256 if rec is not None else ""
+        fp = _normalize_fingerprints(cited_file_fingerprints, {ref.source_id})
+        if ref.matched_tokens:
+            for tok in ref.matched_tokens:
+                raw_page = ref.page_texts.get(tok, "")
+                clean_page = scrub_audit_text(raw_page, max_chars=max_page_chars)
+                hashes.append(
+                    _sha256_canonical(
+                        [
+                            local_slot,
+                            title_scrubbed,
+                            year_safe,
+                            file_sha,
+                            fp,
+                            "page",
+                            tok,
+                            clean_page,
+                        ]
+                    )
+                )
+        elif ref.fallback_passage:
+            clean_pass = scrub_audit_text(ref.fallback_passage, max_chars=max_page_chars)
+            hashes.append(
+                _sha256_canonical(
+                    [local_slot, title_scrubbed, year_safe, file_sha, fp, "excerpt", clean_pass]
+                )
+            )
+        else:
+            hashes.append(
+                _sha256_canonical(
+                    [local_slot, title_scrubbed, year_safe, file_sha, fp, "meta_only"]
+                )
+            )
+    hashes.sort()
+    return hashes
+
+
+def _prepare_text_claim(
+    cand: _GroundingCandidate,
+    *,
+    evidence: EvidenceCatalog,
+    source_texts_by_id: Mapping[str, str] | None,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None,
+    cited_file_fingerprints: Sequence[tuple[str, str, int, int]],
+    provider_preference: str,
+    model_override: str,
+    page_text_cache: dict[tuple[str, str], str],
+) -> _PreparedTextClaim | None:
+    prose_only = strip_citation_markers(cand.unit.text)
+    refs: list[_PreparedTextRef] = []
+    source_ids: list[str] = []
+    seen_sids: set[str] = set()
+    seen_ref_keys: set[tuple[str, tuple[str, ...]]] = set()
+
+    for t_anchor in cand.text_anchors:
+        source_id = t_anchor.source_id
+        if evidence.get(source_id) is None:
+            continue
+        page_map = page_maps_by_source_id.get(source_id) if page_maps_by_source_id else None
+        full_text = (source_texts_by_id.get(source_id) or "") if source_texts_by_id else ""
+        matched_tokens: list[str] = []
+        ref_page_texts: dict[str, str] = {}
+        for tok in t_anchor.selected_tokens:
+            if (source_id, tok) not in page_text_cache:
+                page_txt = _lookup_page_map_text(page_map, tok)
+                if page_txt is None and full_text:
+                    page_txt = extract_full_page_text(full_text, tok, max_page_chars=8000)
+                if page_txt:
+                    page_text_cache[(source_id, tok)] = page_txt
+            cached_txt = page_text_cache.get((source_id, tok))
+            if cached_txt:
+                matched_tokens.append(tok)
+                ref_page_texts[tok] = cached_txt
+
+        fallback_passage = ""
+        if not matched_tokens and full_text:
+            passage = extract_best_passage(
+                full_text,
+                prose_only,
+                page=t_anchor.raw_page,
+                max_chars=2400,
+            )
+            fallback_passage = passage.text
+
+        ref_key = (source_id, tuple(matched_tokens))
+        if matched_tokens and ref_key in seen_ref_keys:
+            continue
+        seen_ref_keys.add(ref_key)
+        if source_id not in seen_sids:
+            seen_sids.add(source_id)
+            source_ids.append(source_id)
+        refs.append(
+            _PreparedTextRef(
+                source_id=source_id,
+                matched_tokens=tuple(matched_tokens),
+                page_texts=ref_page_texts,
+                fallback_passage=fallback_passage,
+            )
+        )
+
+    if not refs or not source_ids:
+        return None
+
+    local_sid_to_slot = {sid: f"src{idx:02d}" for idx, sid in enumerate(source_ids, start=1)}
+    normalized_sentence = scrub_audit_text(
+        replace_citation_markers_with_slots(cand.unit.text, local_sid_to_slot),
+        max_chars=_CLAIM_SHRINK_BUDGETS[0][0],
+    )
+    preceding_sentence = _scrub_preceding_sentence(cand.preceding_text)
+    sorted_passage_hashes = _resolve_source_passage_hashes(
+        refs,
+        local_sid_to_slot=local_sid_to_slot,
+        evidence=evidence,
+        cited_file_fingerprints=cited_file_fingerprints,
+        max_page_chars=_CLAIM_SHRINK_BUDGETS[0][1],
+    )
+    cache_key = _build_per_claim_cache_key(
+        audit_kind="claim",
+        prompt_version=CLAIM_AUDIT_PROMPT_VERSION,
+        provider_preference=provider_preference,
+        model_override=model_override,
+        normalized_sentence_with_slots=normalized_sentence,
+        preceding_sentence=preceding_sentence,
+        sorted_cited_passage_hashes=sorted_passage_hashes,
+    )
+    return _PreparedTextClaim(
+        cand=cand,
+        refs=tuple(refs),
+        source_ids=tuple(source_ids),
+        preceding_sentence=preceding_sentence,
+        cache_key=cache_key,
+    )
+
+
+def _compute_multimodal_claim_cache_key(
+    cand: _GroundingCandidate,
+    *,
+    selected_page_set: set[tuple[str, int]],
+    page_tokens_by_pair: Mapping[tuple[str, int], set[str]],
+    evidence: EvidenceCatalog,
+    source_texts_by_id: Mapping[str, str] | None,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None,
+    page_visual_metrics: Mapping[str, Mapping[str, tuple[int, int, float, bool] | tuple[int, int]]]
+    | None,
+    cited_file_fingerprints: Sequence[tuple[str, str, int, int]],
+    provider_preference: str,
+    model_override: str,
+) -> str:
+    local_sid_to_slot: dict[str, str] = {}
+
+    def _local_slot(sid: str) -> str:
+        existing = local_sid_to_slot.get(sid)
+        if existing is not None:
+            return existing
+        slot = f"src{len(local_sid_to_slot) + 1:02d}"
+        local_sid_to_slot[sid] = slot
+        return slot
+
+    vis_pairs: list[tuple[str, int]] = []
+    seen_vis_pairs: set[tuple[str, int]] = set()
+    for sid, _tok, pidx in cand.visual_refs:
+        pair = (sid, pidx)
+        if pair in selected_page_set and pair not in seen_vis_pairs:
+            seen_vis_pairs.add(pair)
+            vis_pairs.append(pair)
+            _local_slot(sid)
+    for t_anchor in cand.text_anchors:
+        _local_slot(t_anchor.source_id)
+
+    prose_only = strip_citation_markers(cand.unit.text)
+    sibling_refs: list[_PreparedTextRef] = []
+    seen_sib_keys: set[tuple[str, tuple[str, ...]]] = set()
+    for t_anchor in cand.text_anchors:
+        sid = t_anchor.source_id
+        metrics_map = page_visual_metrics.get(sid) if page_visual_metrics else None
+        non_visual_tokens: list[str] = []
+        for tok in t_anchor.selected_tokens:
+            vis_entry = _lookup_page_visual_entry(metrics_map, tok)
+            if vis_entry is not None and (sid, vis_entry[0]) in selected_page_set:
+                continue
+            non_visual_tokens.append(tok)
+        if t_anchor.selected_tokens and not non_visual_tokens:
+            continue
+        page_map = page_maps_by_source_id.get(sid) if page_maps_by_source_id else None
+        full_text = (source_texts_by_id.get(sid) or "") if source_texts_by_id else ""
+        matched_tokens: list[str] = []
+        page_texts: dict[str, str] = {}
+        for tok in non_visual_tokens:
+            page_txt = _lookup_page_map_text(page_map, tok)
+            if page_txt is None and full_text:
+                page_txt = extract_full_page_text(full_text, tok, max_page_chars=8000)
+            if page_txt:
+                matched_tokens.append(tok)
+                page_texts[tok] = page_txt
+        fallback_passage = ""
+        if not matched_tokens and full_text:
+            passage = extract_best_passage(
+                full_text,
+                prose_only,
+                page=t_anchor.raw_page,
+                max_chars=2400,
+            )
+            fallback_passage = passage.text
+        if not matched_tokens and not fallback_passage:
+            continue
+        ref_key = (sid, tuple(matched_tokens))
+        if matched_tokens and ref_key in seen_sib_keys:
+            continue
+        seen_sib_keys.add(ref_key)
+        sibling_refs.append(
+            _PreparedTextRef(
+                source_id=sid,
+                matched_tokens=tuple(matched_tokens),
+                page_texts=page_texts,
+                fallback_passage=fallback_passage,
+            )
+        )
+
+    sorted_passage_hashes = _resolve_source_passage_hashes(
+        sibling_refs,
+        local_sid_to_slot=local_sid_to_slot,
+        evidence=evidence,
+        cited_file_fingerprints=cited_file_fingerprints,
+        max_page_chars=_MULTIMODAL_SHRINK_BUDGETS[0][1],
+    )
+    rendered_page_hashes: list[str] = []
+    for sid, pidx in vis_pairs:
+        rec = evidence.get(sid)
+        rendered_page_hashes.append(
+            _sha256_canonical(
+                [
+                    local_sid_to_slot[sid],
+                    pidx,
+                    sorted(page_tokens_by_pair.get((sid, pidx), set())),
+                    rec.file_sha256 if rec is not None else "",
+                    _normalize_fingerprints(cited_file_fingerprints, {sid}),
+                    scrub_audit_text(rec.title, max_chars=200) if rec is not None else "",
+                    _source_year_safe(rec) if rec is not None else "",
+                ]
+            )
+        )
+    rendered_page_hashes.sort()
+
+    normalized_sentence = scrub_audit_text(
+        replace_citation_markers_with_slots(cand.unit.text, local_sid_to_slot),
+        max_chars=_MULTIMODAL_SHRINK_BUDGETS[0][0],
+    )
+    preceding_sentence = _scrub_preceding_sentence(cand.preceding_text)
+    return _build_per_claim_cache_key(
+        audit_kind="claim_multimodal",
+        prompt_version=MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+        provider_preference=provider_preference,
+        model_override=model_override,
+        normalized_sentence_with_slots=normalized_sentence,
+        preceding_sentence=preceding_sentence,
+        sorted_cited_passage_hashes=sorted_passage_hashes,
+        sorted_rendered_page_sha256s=rendered_page_hashes,
+    )
+
+
+def _batch_passage_char_footprint(items: Sequence[_PreparedTextClaim]) -> int:
+    max_page_lim = _CLAIM_SHRINK_BUDGETS[0][1]
+    dedup_pages: dict[tuple[str, str], int] = {}
+    fallback_total = 0
+    for item in items:
+        for ref in item.refs:
+            if ref.matched_tokens:
+                for tok in ref.matched_tokens:
+                    key = (ref.source_id, tok)
+                    if key not in dedup_pages:
+                        dedup_pages[key] = min(len(ref.page_texts.get(tok, "")), max_page_lim)
+            elif ref.fallback_passage:
+                fallback_total += min(len(ref.fallback_passage), max_page_lim)
+    return sum(dedup_pages.values()) + fallback_total
+
+
+def _pack_text_microbatches(
+    missed_claims: Sequence[_PreparedTextClaim],
+    *,
+    max_claims_per_batch: int = MAX_TEXT_MICROBATCH_CLAIMS,
+    max_passage_chars_per_batch: int = MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+    max_batches: int = MAX_TEXT_MICROBATCHES,
+) -> list[list[_PreparedTextClaim]]:
+    """Greedy source-affinity bin-packing for cache-missed Text Lane claims.
+
+    Assigns every claim to its heaviest-cited source group (deterministic tie-break by
+    source ID then manuscript order), packs chunks into micro-batches capped at
+    ``max_claims_per_batch`` and ``max_passage_chars_per_batch``, and guarantees each
+    claim appears in exactly one micro-batch with all sibling source passages intact.
+    """
+    if not missed_claims:
+        return []
+
+    source_freq: Counter[str] = Counter()
+    for item in missed_claims:
+        for sid in item.source_ids:
+            source_freq[sid] += 1
+
+    groups: dict[str, list[_PreparedTextClaim]] = {}
+    for item in missed_claims:
+        primary_sid = min(item.source_ids, key=lambda sid: (-source_freq[sid], sid))
+        groups.setdefault(primary_sid, []).append(item)
+
+    ordered_group_sids = sorted(
+        groups.keys(),
+        key=lambda sid: (-len(groups[sid]), -source_freq[sid], sid),
+    )
+
+    # Split each source group into contiguous chunks that each respect both caps.
+    chunks: list[list[_PreparedTextClaim]] = []
+    for sid in ordered_group_sids:
+        group_items = sorted(groups[sid], key=lambda it: it.cand.order_idx)
+        cur_chunk: list[_PreparedTextClaim] = []
+        for item in group_items:
+            if not cur_chunk:
+                cur_chunk = [item]
+                continue
+            candidate_chunk = [*cur_chunk, item]
+            if (
+                len(candidate_chunk) <= max_claims_per_batch
+                and _batch_passage_char_footprint(candidate_chunk) <= max_passage_chars_per_batch
+            ):
+                cur_chunk = candidate_chunk
+            else:
+                chunks.append(cur_chunk)
+                cur_chunk = [item]
+        if cur_chunk:
+            chunks.append(cur_chunk)
+
+    # Greedily place whole chunks into bins preferring source overlap and tight fit.
+    bins: list[list[_PreparedTextClaim]] = []
+    bin_sources: list[set[str]] = []
+    for chunk in chunks:
+        chunk_sids = {sid for item in chunk for sid in item.source_ids}
+        best_idx: int | None = None
+        best_rank: tuple[int, int, int] | None = None
+        for idx, existing in enumerate(bins):
+            if len(existing) + len(chunk) > max_claims_per_batch:
+                continue
+            combined = [*existing, *chunk]
+            if _batch_passage_char_footprint(combined) > max_passage_chars_per_batch:
+                continue
+            overlap = len(chunk_sids & bin_sources[idx])
+            remaining_slots = max_claims_per_batch - len(combined)
+            rank = (-overlap, remaining_slots, idx)
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_idx = idx
+        if best_idx is not None:
+            bins[best_idx].extend(chunk)
+            bin_sources[best_idx].update(chunk_sids)
+        else:
+            bins.append(list(chunk))
+            bin_sources.append(set(chunk_sids))
+
+    # If fragmented small groups exceeded max_batches, coalesce smallest tail bins into
+    # earlier bins with room so typical 60-claim essays stay within <= 12 micro-batches.
+    while len(bins) > max_batches:
+        smallest_idx = min(range(len(bins)), key=lambda i: (len(bins[i]), i))
+        donor = bins[smallest_idx]
+        moved_any = False
+        remaining_donor: list[_PreparedTextClaim] = []
+        for item in donor:
+            placed = False
+            item_sids = set(item.source_ids)
+            best_target: int | None = None
+            best_target_rank: tuple[int, int, int] | None = None
+            for idx, target in enumerate(bins):
+                if idx == smallest_idx or len(target) >= max_claims_per_batch:
+                    continue
+                combined = [*target, item]
+                if _batch_passage_char_footprint(combined) > max_passage_chars_per_batch:
+                    continue
+                overlap = len(item_sids & bin_sources[idx])
+                rank = (-overlap, max_claims_per_batch - len(combined), idx)
+                if best_target_rank is None or rank < best_target_rank:
+                    best_target_rank = rank
+                    best_target = idx
+            if best_target is not None:
+                bins[best_target].append(item)
+                bin_sources[best_target].update(item_sids)
+                moved_any = True
+                placed = True
+            if not placed:
+                remaining_donor.append(item)
+        if not moved_any:
+            break
+        if remaining_donor:
+            bins[smallest_idx] = remaining_donor
+            bin_sources[smallest_idx] = {s for it in remaining_donor for s in it.source_ids}
+        else:
+            bins.pop(smallest_idx)
+            bin_sources.pop(smallest_idx)
+
+    # Sort claims inside each bin by manuscript order, and order bins by highest priority
+    # then earliest manuscript sentence so urgent claims finish first.
+    ordered_bins = [sorted(b, key=lambda it: it.cand.order_idx) for b in bins if b]
+    ordered_bins.sort(
+        key=lambda b: (
+            min(it.cand.priority_tier for it in b),
+            min(it.cand.order_idx for it in b),
+        )
+    )
+    return ordered_bins
+
+
+def _build_text_batch_envelope(
+    batch_items: Sequence[_PreparedTextClaim],
+    evidence: EvidenceCatalog,
+    *,
+    sentence_limit: int,
+    page_limit: int,
+) -> tuple[str, list[decision_client.DecisionQuestion], dict[str, _PreparedTextClaim]]:
+    sid_to_slot: dict[str, str] = {}
+    slot_to_record: dict[str, EvidenceRecord] = {}
+    dedup_pages: dict[tuple[str, str], str] = {}
+
+    for item in batch_items:
+        for ref in item.refs:
+            if ref.source_id not in sid_to_slot:
+                rec = evidence.get(ref.source_id)
+                if rec is None:
+                    continue
+                slot = f"src{len(sid_to_slot) + 1:02d}"
+                sid_to_slot[ref.source_id] = slot
+                slot_to_record[slot] = rec
+
+    claims_payload: list[dict[str, Any]] = []
+    questions: list[decision_client.DecisionQuestion] = []
+    slot_to_item: dict[str, _PreparedTextClaim] = {}
+
+    for idx, item in enumerate(batch_items, start=1):
+        cid = f"c{idx:02d}"
+        slot_to_item[cid] = item
+        slotted_sentence = replace_citation_markers_with_slots(item.cand.unit.text, sid_to_slot)
+        refs_out: list[dict[str, Any]] = []
+        for ref in item.refs:
+            ref_slot = sid_to_slot.get(ref.source_id)
+            if ref_slot is None:
+                continue
+            ref_entry: dict[str, Any] = {"source": ref_slot}
+            if ref.matched_tokens:
+                ref_entry["pages"] = list(ref.matched_tokens)
+                for tok in ref.matched_tokens:
+                    if (ref_slot, tok) not in dedup_pages:
+                        raw_page = ref.page_texts.get(tok, "")
+                        if raw_page:
+                            dedup_pages[(ref_slot, tok)] = raw_page
+            elif ref.fallback_passage:
+                clean_pass = scrub_audit_text(ref.fallback_passage, max_chars=page_limit)
+                if clean_pass:
+                    ref_entry["excerpt"] = clean_pass
+            refs_out.append(ref_entry)
+
+        claim_obj: dict[str, Any] = {
+            "id": cid,
+            "section_id": scrub_audit_text(item.cand.section_id, max_chars=60),
+            "sentence": scrub_audit_text(slotted_sentence, max_chars=sentence_limit),
+            "cited_refs": refs_out,
+        }
+        if item.preceding_sentence:
+            claim_obj["preceding_sentence"] = item.preceding_sentence
+        claims_payload.append(claim_obj)
+
+        questions.append(
+            decision_client.DecisionQuestion(
+                question_id=cid,
+                kind="choice",
+                instructions=(
+                    f"Classify whether draft claim {cid} is supported, extrapolatory, or "
+                    "contradicted by its bundled cited source passage(s)."
+                ),
+                criteria=_CLAIM_CRITERIA,
+            )
+        )
+        questions.append(
+            decision_client.DecisionQuestion(
+                question_id=f"{cid}_rev",
+                kind="noul",
+                instructions=(
+                    f"Does draft claim {cid} reverse, negate, or directly invert the direction "
+                    "or meaning of its cited source passage(s)?"
+                ),
+            )
+        )
+
+    sources_payload: dict[str, dict[str, Any]] = {}
+    for slot, rec in slot_to_record.items():
+        pages_obj: dict[str, str] = {}
+        for (p_slot, p_tok), raw_page in dedup_pages.items():
+            if p_slot == slot:
+                clean_page = scrub_audit_text(raw_page, max_chars=page_limit)
+                if clean_page:
+                    pages_obj[p_tok] = clean_page
+        src_obj: dict[str, Any] = {
+            "title": scrub_audit_text(rec.title, max_chars=200),
+            "year": _source_year_safe(rec),
+        }
+        if pages_obj:
+            src_obj["pages"] = pages_obj
+        sources_payload[slot] = src_obj
+
+    envelope = {
+        "instruction": _CLAIM_UNTRUSTED_INSTRUCTION,
+        "sources": sources_payload,
+        "claims": claims_payload,
+    }
+    return (
+        json.dumps(envelope, ensure_ascii=False, separators=(",", ":")),
+        questions,
+        slot_to_item,
+    )
+
+
+def _fit_or_split_text_batches(
+    packed_batches: Sequence[Sequence[_PreparedTextClaim]],
+    evidence: EvidenceCatalog,
+    *,
+    enforce_or_cap: bool,
+    statuses: dict[str, SemanticAuditStatus],
+) -> list[_ReadyTextBatch]:
+    """Fit each micro-batch within byte/token caps at >= 400 chars, splitting rather than crushing."""
+    ready: list[_ReadyTextBatch] = []
+    queue: deque[list[_PreparedTextClaim]] = deque(list(b) for b in packed_batches if b)
+
+    while queue:
+        batch = queue.popleft()
+        fitted_text: str | None = None
+        fitted_questions: list[decision_client.DecisionQuestion] = []
+        fitted_slot_to_item: dict[str, _PreparedTextClaim] = {}
+        for sent_lim, page_lim in _CLAIM_SHRINK_BUDGETS:
+            cand_text, cand_questions, cand_slots = _build_text_batch_envelope(
+                batch,
+                evidence,
+                sentence_limit=sent_lim,
+                page_limit=page_lim,
+            )
+            if (
+                decision_client.build_decision_request_body(
+                    decision_client.MAX_MODEL_PLACEHOLDER,
+                    cand_text,
+                    cand_questions,
+                    input_field="state",
+                    enforce_openrouter_token_cap=enforce_or_cap,
+                )
+                is not None
+            ):
+                fitted_text = cand_text
+                fitted_questions = cand_questions
+                fitted_slot_to_item = cand_slots
+                break
+
+        if fitted_text is not None:
+            ready.append(
+                _ReadyTextBatch(
+                    items=tuple(batch),
+                    input_text=fitted_text,
+                    questions=tuple(fitted_questions),
+                    slot_to_item=fitted_slot_to_item,
+                )
+            )
+        elif len(batch) > 1:
+            mid = len(batch) // 2
+            queue.appendleft(batch[mid:])
+            queue.appendleft(batch[:mid])
+        else:
+            decision_client.emit_decision_diagnostic(
+                diag_tool=CLAIM_DIAG_TOOL,
+                outcome="payload_too_large",
+                question_count=2,
+                item_count=1,
+            )
+            statuses[batch[0].cand.unit.sentence_id] = "skipped_provider_error"
+
+    return ready
+
+
 def audit_draft_grounding(
     essay_id: str,
     manuscript: ManuscriptIR,
@@ -1703,14 +2696,29 @@ def audit_draft_grounding(
     failed_providers_out: set[str] | None = None,
     enable_visual_lane: bool = True,
     enable_text_lane: bool = True,
+    wall_clock_seconds: float = CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
 ) -> DraftGroundingResult:
     """Unified Two-Lane Claim Grounding orchestrator (Visual Lane first, then disjoint Text Lane).
 
     Resolves Visual Lane PDF slices / RGB Sub-filtered PNGs first so mixed text+visual sentences
     route exclusively to the Visual Lane (with sibling text passages bundled) while remaining
-    sentences route to the Text Lane. Returns strictly qualitative labels, explicit
-    ``semantic_audit_status`` per eligible sentence, and zero-float integer coverage counts.
+    sentences route to the Text Lane via greedy source-affinity micro-batching (up to 60
+    sentences, ``>= 400``-char passage floor, capped concurrency, and bounded wall-clock
+    ceiling) backed by a per-claim ``schema_version: 2`` LRU cache.
     """
+    grounding_started = time.monotonic()
+    effective_wall_clock = (
+        float(wall_clock_seconds)
+        if (
+            not isinstance(wall_clock_seconds, bool)
+            and isinstance(wall_clock_seconds, (int, float))
+            and math.isfinite(wall_clock_seconds)
+            and wall_clock_seconds > 0.0
+        )
+        else CLAIM_GROUNDING_WALL_CLOCK_SECONDS
+    )
+    wall_deadline_at = grounding_started + effective_wall_clock
+
     # Step 0: Collect all eligible cited sentences (skipping standalone pure quotes <= 4 framing words)
     # alongside their read-only preceding_sentence within each section.
     eligible_entries: list[tuple[int, str, SentenceUnit, str | None, tuple[Any, ...]]] = []
@@ -1853,13 +2861,13 @@ def audit_draft_grounding(
             coverage=build_semantic_audit_coverage(statuses, eligible_sentence_ids=eligible_sids),
         )
 
-    # Order eligible sentences by priority queue and enforce MAX_AUDIT_ITEMS cap.
+    # Order eligible sentences by priority queue and enforce MAX_CLAIM_AUDIT_SENTENCES (60) cap.
     prioritized_all = sorted(
         auditable_candidates,
         key=lambda c: (c.priority_tier, c.order_idx),
     )
-    chosen_priority_order = prioritized_all[:MAX_AUDIT_ITEMS]
-    for dropped in prioritized_all[MAX_AUDIT_ITEMS:]:
+    chosen_priority_order = prioritized_all[:MAX_CLAIM_AUDIT_SENTENCES]
+    for dropped in prioritized_all[MAX_CLAIM_AUDIT_SENTENCES:]:
         statuses[dropped.unit.sentence_id] = "skipped_cap"
     chosen = sorted(chosen_priority_order, key=lambda c: c.order_idx)
 
@@ -1870,8 +2878,13 @@ def audit_draft_grounding(
     text_sentence_ids: set[str] = set()
     render_failed_pages: list[str] = []
 
+    # Perform ONE cache read before dispatching Visual Lane & Text Lane micro-batches,
+    # and accumulate all newly verified verdicts for ONE post-join atomic cache write.
+    disk_snapshot = _read_disk_cache(resolved_dir)
+    pending_cache_writes: list[tuple[AuditKind, str, dict[str, Any]]] = []
+
     # ------------------------------------------------------------------
-    # Step 1: Visual Lane selection, cache check, & attachment prep FIRST
+    # Step 1: Visual Lane selection, per-claim cache check, & attachment prep FIRST
     # ------------------------------------------------------------------
     if (
         gemini_visual_eligible
@@ -1897,71 +2910,84 @@ def audit_draft_grounding(
                 if any((sid, pidx) in selected_page_set for sid, _tok, pidx in cand.visual_refs)
             ]
             if visual_candidates:
-                base_text, base_questions, _base_slots, referenced_sids = (
-                    _build_multimodal_claim_envelope(
-                        selected_pages,
-                        visual_candidates,
-                        evidence,
-                        page_tokens_by_pair,
+                mm_claim_keys: dict[str, str] = {}
+                mm_missed_candidates: list[_GroundingCandidate] = []
+                for cand in visual_candidates:
+                    sent_id = cand.unit.sentence_id
+                    ck = _compute_multimodal_claim_cache_key(
+                        cand,
+                        selected_page_set=selected_page_set,
+                        page_tokens_by_pair=page_tokens_by_pair,
+                        evidence=evidence,
                         source_texts_by_id=source_texts_by_id,
                         page_maps_by_source_id=page_maps_by_source_id,
                         page_visual_metrics=page_visual_metrics,
-                        sentence_limit=_MULTIMODAL_SHRINK_BUDGETS[0][0],
-                        sibling_page_limit=_MULTIMODAL_SHRINK_BUDGETS[0][1],
+                        cited_file_fingerprints=cited_file_fingerprints,
+                        provider_preference=provider_pref,
+                        model_override=model_override,
                     )
-                )
-                pdf_sha_rows: list[list[object]] = []
-                for sid in sorted(referenced_sids):
-                    rec = evidence.get(sid)
-                    pdf_sha_rows.append([sid, rec.file_sha256 if rec is not None else ""])
-                combined_fingerprints = [
-                    *pdf_sha_rows,
-                    *_normalize_fingerprints(cited_file_fingerprints, referenced_sids),
-                ]
-                canonical_digest = _sha256_canonical(
-                    {
-                        "pages": [[sid, pidx] for sid, pidx in selected_pages],
-                        "questions_digest": _questions_digest(base_text, base_questions),
-                    }
-                )
-                mm_cache_key = _build_cache_key(
-                    audit_kind="claim_multimodal",
-                    prompt_version=MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
-                    provider_preference=provider_pref,
-                    model_override=model_override,
-                    primary_hash=manuscript.ir_sha256,
-                    contract_sha256=_contract_digest(contract),
-                    catalog_sha256=evidence.catalog_sha256,
-                    cited_file_fingerprints=combined_fingerprints,
-                    canonical_input_digest=canonical_digest,
-                )
+                    mm_claim_keys[sent_id] = ck
+                    cached_mm_lbl = _lookup_single_claim_from_snapshot(
+                        disk_snapshot,
+                        resolved_dir,
+                        ck,
+                        audit_kind="claim_multimodal",
+                        provider_preference=provider_pref,
+                        expected_primary_provider=expected_primary,
+                    )
+                    if cached_mm_lbl is not None:
+                        verdicts[sent_id] = cached_mm_lbl
+                        statuses[sent_id] = cached_mm_lbl
+                        visual_sentence_ids.add(sent_id)
+                    else:
+                        mm_missed_candidates.append(cand)
 
-                cached_mm = _cache_lookup_with_meta(
-                    resolved_dir,
-                    mm_cache_key,
-                    audit_kind="claim_multimodal",
-                    provider_preference=provider_pref,
-                    expected_primary_provider=expected_primary,
-                )
-                if cached_mm is not None:
-                    cached_verdicts, cached_failed_pages = cached_mm
-                    render_failed_pages.extend(cached_failed_pages)
-                    for cand in visual_candidates:
-                        sent_id = cand.unit.sentence_id
-                        lbl = cached_verdicts.get(sent_id)
-                        if isinstance(lbl, str) and lbl in CLAIM_VERDICT_LABELS:
-                            verdicts[sent_id] = lbl  # type: ignore[assignment]
-                            statuses[sent_id] = lbl  # type: ignore[assignment]
-                            visual_sentence_ids.add(sent_id)
-                else:
-                    # Cache miss: slice/render pages upfront so disjoint routing knows exact prepared set.
+                # Check cached render_failed_pages per selected visual page so failed pages
+                # never trigger re-render retry loops across subsequent inspects.
+                failed_page_keys: dict[tuple[str, int], str] = {}
+                known_failed_pages: set[tuple[str, int]] = set()
+                for sid, pdf_page_idx in selected_pages:
+                    rec = evidence.get(sid)
+                    fp_key = _build_failed_page_cache_key(
+                        prompt_version=MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+                        provider_preference=provider_pref,
+                        model_override=model_override,
+                        source_id=sid,
+                        pdf_page_idx=pdf_page_idx,
+                        file_sha256=rec.file_sha256 if rec is not None else "",
+                        file_fingerprints=_normalize_fingerprints(cited_file_fingerprints, {sid}),
+                    )
+                    failed_page_keys[(sid, pdf_page_idx)] = fp_key
+                    cached_failed = _lookup_failed_page_from_snapshot(
+                        disk_snapshot,
+                        resolved_dir,
+                        fp_key,
+                        provider_preference=provider_pref,
+                        expected_primary_provider=expected_primary,
+                    )
+                    if cached_failed is not None:
+                        render_failed_pages.extend(cached_failed)
+                        known_failed_pages.add((sid, pdf_page_idx))
+
+                if mm_missed_candidates:
+                    needed_page_set = {
+                        (sid, pidx)
+                        for cand in mm_missed_candidates
+                        for sid, _tok, pidx in cand.visual_refs
+                        if (sid, pidx) in selected_page_set
+                        and (sid, pidx) not in known_failed_pages
+                    }
+                    pages_to_render = [p for p in selected_pages if p in needed_page_set]
+
                     prepared_pages: list[tuple[str, int]] = []
                     attachment_parts: list[tuple[str, bytes]] = []
+                    newly_failed_pages: list[tuple[str, int]] = []
                     remaining_raw = decision_client.MAX_MULTIMODAL_RAW_BYTES
-                    for sid, pdf_page_idx in selected_pages:
+                    for sid, pdf_page_idx in pages_to_render:
                         pdf_path = verified_pdf_paths.get(sid)
                         if pdf_path is None or remaining_raw <= 0:
                             render_failed_pages.append(f"{sid}:{pdf_page_idx}")
+                            newly_failed_pages.append((sid, pdf_page_idx))
                             continue
                         cite_essay_id: str | None = None
                         try:
@@ -1978,16 +3004,18 @@ def audit_draft_grounding(
                         )
                         if attachment is None or len(attachment[1]) > remaining_raw:
                             render_failed_pages.append(f"{sid}:{pdf_page_idx}")
+                            newly_failed_pages.append((sid, pdf_page_idx))
                             continue
                         remaining_raw -= len(attachment[1])
                         prepared_pages.append((sid, pdf_page_idx))
                         attachment_parts.append(attachment)
 
+                    mm_provider_for_failed_pages: tuple[str, str] | None = None
                     if prepared_pages and attachment_parts:
                         prepared_set = set(prepared_pages)
                         visual_active = [
                             cand
-                            for cand in visual_candidates
+                            for cand in mm_missed_candidates
                             if any(
                                 (sid, pidx) in prepared_set for sid, _tok, pidx in cand.visual_refs
                             )
@@ -2031,78 +3059,116 @@ def audit_draft_grounding(
                                 decision_client.emit_decision_diagnostic(
                                     diag_tool=MULTIMODAL_CLAIM_DIAG_TOOL,
                                     outcome="payload_too_large",
-                                    question_count=len(base_questions),
+                                    question_count=len(visual_active) * 2,
                                     item_count=len(visual_active),
                                 )
                                 for cand in visual_active:
                                     statuses[cand.unit.sentence_id] = "skipped_provider_error"
                             else:
-                                mm_skipped: dict[str, str] = {}
-                                mm_failed_provs: set[str] = set()
-                                evaluated_mm = (
-                                    decision_client.evaluate_multimodal_decisions_with_meta(
-                                        fitted_text,
-                                        attachment_parts,
-                                        fitted_questions,
-                                        opt_in_gate="audit",
-                                        diag_tool=MULTIMODAL_CLAIM_DIAG_TOOL,
-                                        is_live=live_check,
-                                        transport=transport,
-                                        outcomes_out=outcomes_out,
-                                        allow_partial=True,
-                                        skipped_out=mm_skipped,
-                                        exclude_providers=active_excluded,
-                                        failed_providers_out=mm_failed_provs,
-                                    )
-                                )
-                                if mm_failed_provs:
-                                    active_excluded.update(mm_failed_provs)
-                                    if failed_providers_out is not None:
-                                        failed_providers_out.update(mm_failed_provs)
-                                if evaluated_mm is None:
-                                    for cid, sent_id in fitted_slots.items():
-                                        statuses[sent_id] = _status_for_missing_answer(
-                                            cid, mm_skipped
-                                        )
+                                remaining_mm_wall = wall_deadline_at - time.monotonic()
+                                if remaining_mm_wall <= 0.0:
+                                    for _cid, sent_id in fitted_slots.items():
+                                        statuses[sent_id] = "skipped_provider_error"
                                 else:
-                                    answers_mm, provider_name_mm, model_name_mm = evaluated_mm
-                                    visual_verdicts: dict[str, ClaimVerdictLabel] = {}
-                                    for cid, sent_id in fitted_slots.items():
-                                        ans_choice = answers_mm.get(cid)
-                                        ans_rev = answers_mm.get(f"{cid}_rev")
-                                        if ans_choice is None or ans_rev is None:
+                                    mm_skipped: dict[str, str] = {}
+                                    mm_failed_provs: set[str] = set()
+                                    evaluated_mm = (
+                                        decision_client.evaluate_multimodal_decisions_with_meta(
+                                            fitted_text,
+                                            attachment_parts,
+                                            fitted_questions,
+                                            deadline_seconds=min(20.0, remaining_mm_wall),
+                                            opt_in_gate="audit",
+                                            diag_tool=MULTIMODAL_CLAIM_DIAG_TOOL,
+                                            is_live=live_check,
+                                            transport=transport,
+                                            outcomes_out=outcomes_out,
+                                            allow_partial=True,
+                                            skipped_out=mm_skipped,
+                                            exclude_providers=active_excluded,
+                                            failed_providers_out=mm_failed_provs,
+                                        )
+                                    )
+                                    if mm_failed_provs:
+                                        active_excluded.update(mm_failed_provs)
+                                        if failed_providers_out is not None:
+                                            failed_providers_out.update(mm_failed_provs)
+                                    if evaluated_mm is None:
+                                        for cid, sent_id in fitted_slots.items():
                                             statuses[sent_id] = _status_for_missing_answer(
                                                 cid, mm_skipped
                                             )
-                                            continue
-                                        label = reduce_claim_grounding_answer(ans_choice, ans_rev)
-                                        if label is None:
-                                            statuses[sent_id] = "skipped_provider_error"
-                                            continue
-                                        visual_verdicts[sent_id] = label
-                                        verdicts[sent_id] = label
-                                        statuses[sent_id] = label
-
-                                    if visual_verdicts and len(visual_verdicts) == len(
-                                        fitted_slots
-                                    ):
-                                        _cache_store(
-                                            resolved_dir,
-                                            essay_id,
-                                            mm_cache_key,
-                                            audit_kind="claim_multimodal",
-                                            resolved_provider=provider_name_mm,
-                                            resolved_model=model_name_mm,
-                                            verdicts=visual_verdicts,
-                                            provider_preference=provider_pref,
-                                            expected_primary_provider=expected_primary,
-                                            prompt_version=MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
-                                            render_failed_pages=render_failed_pages,
-                                            force_memory_only=bool(is_archived),
+                                    else:
+                                        answers_mm, provider_name_mm, model_name_mm = evaluated_mm
+                                        mm_provider_for_failed_pages = (
+                                            provider_name_mm,
+                                            model_name_mm,
                                         )
+                                        for cid, sent_id in fitted_slots.items():
+                                            ans_choice = answers_mm.get(cid)
+                                            ans_rev = answers_mm.get(f"{cid}_rev")
+                                            if ans_choice is None or ans_rev is None:
+                                                statuses[sent_id] = _status_for_missing_answer(
+                                                    cid, mm_skipped
+                                                )
+                                                continue
+                                            label = reduce_claim_grounding_answer(
+                                                ans_choice, ans_rev
+                                            )
+                                            if label is None:
+                                                statuses[sent_id] = "skipped_provider_error"
+                                                continue
+                                            verdicts[sent_id] = label
+                                            statuses[sent_id] = label
+                                            pending_cache_writes.append(
+                                                (
+                                                    "claim_multimodal",
+                                                    mm_claim_keys[sent_id],
+                                                    {
+                                                        "audit_kind": "claim_multimodal",
+                                                        "resolved_provider": provider_name_mm,
+                                                        "resolved_model": model_name_mm,
+                                                        "prompt_version": MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+                                                        "verdict": label,
+                                                    },
+                                                )
+                                            )
+
+                    if newly_failed_pages:
+                        if mm_provider_for_failed_pages is None:
+                            fallback_mm_prov = (
+                                provider_pref
+                                if provider_pref in {"google_cloud", "gemini"}
+                                else (
+                                    expected_primary
+                                    if expected_primary in {"google_cloud", "gemini"}
+                                    else None
+                                )
+                            )
+                            if fallback_mm_prov is not None:
+                                mm_provider_for_failed_pages = (
+                                    fallback_mm_prov,
+                                    model_override or decision_client.DEFAULT_GOOGLE_MODEL,
+                                )
+                        if mm_provider_for_failed_pages is not None:
+                            fp_prov, fp_model = mm_provider_for_failed_pages
+                            for sid, pdf_page_idx in newly_failed_pages:
+                                pending_cache_writes.append(
+                                    (
+                                        "claim_multimodal",
+                                        failed_page_keys[(sid, pdf_page_idx)],
+                                        {
+                                            "audit_kind": "claim_multimodal",
+                                            "resolved_provider": fp_prov,
+                                            "resolved_model": fp_model,
+                                            "prompt_version": MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+                                            "render_failed_pages": [f"{sid}:{pdf_page_idx}"],
+                                        },
+                                    )
+                                )
 
     # ------------------------------------------------------------------
-    # Step 2: Disjoint Text Lane on all remaining chosen sentences
+    # Step 2: Disjoint Text Lane (Per-Claim Cache + Source-Affinity Micro-Batching)
     # ------------------------------------------------------------------
     remaining_candidates = [c for c in chosen if c.unit.sentence_id not in visual_sentence_ids]
     text_active: list[_GroundingCandidate] = []
@@ -2114,255 +3180,156 @@ def audit_draft_grounding(
             statuses[cand.unit.sentence_id] = "skipped_no_source_text"
 
     if enable_text_lane and text_active:
-        sid_to_slot: dict[str, str] = {}
-        slot_to_record: dict[str, EvidenceRecord] = {}
-        dedup_pages: dict[tuple[str, str], str] = {}
-        claim_specs: list[dict[str, Any]] = []
-        questions: list[decision_client.DecisionQuestion] = []
-        slot_to_sentence_id: dict[str, str] = {}
-
-        # Pre-assign slots in order of appearance so inline [srcXX] replacements cover all refs.
+        page_text_cache: dict[tuple[str, str], str] = {}
+        missed_claims: list[_PreparedTextClaim] = []
         for cand in text_active:
-            for t_anchor in cand.text_anchors:
-                if t_anchor.source_id not in sid_to_slot:
-                    rec = evidence.get(t_anchor.source_id)
-                    if rec is None:
-                        continue
-                    slot = f"src{len(sid_to_slot) + 1:02d}"
-                    sid_to_slot[t_anchor.source_id] = slot
-                    slot_to_record[slot] = rec
-
-        for idx, cand in enumerate(text_active, start=1):
-            cid = f"c{idx:02d}"
-            slot_to_sentence_id[cid] = cand.unit.sentence_id
-            prose_only = strip_citation_markers(cand.unit.text)
-            slotted_sentence = replace_citation_markers_with_slots(cand.unit.text, sid_to_slot)
-            bundled_refs: list[dict[str, Any]] = []
-            seen_ref_keys: set[tuple[str, tuple[str, ...]]] = set()
-
-            for t_anchor in cand.text_anchors:
-                source_id = t_anchor.source_id
-                text_slot = sid_to_slot.get(source_id)
-                if text_slot is None:
-                    continue
-                page_map = page_maps_by_source_id.get(source_id) if page_maps_by_source_id else None
-                full_text = (source_texts_by_id.get(source_id) or "") if source_texts_by_id else ""
-                matched_tokens: list[str] = []
-                for tok in t_anchor.selected_tokens:
-                    if (text_slot, tok) not in dedup_pages:
-                        page_txt = _lookup_page_map_text(page_map, tok)
-                        if page_txt is None and full_text:
-                            page_txt = extract_full_page_text(full_text, tok, max_page_chars=8000)
-                        if page_txt:
-                            dedup_pages[(text_slot, tok)] = page_txt
-                    if (text_slot, tok) in dedup_pages:
-                        matched_tokens.append(tok)
-
-                fallback_passage = ""
-                if not matched_tokens and full_text:
-                    passage = extract_best_passage(
-                        full_text,
-                        prose_only,
-                        page=t_anchor.raw_page,
-                        max_chars=2400,
-                    )
-                    fallback_passage = passage.text
-
-                ref_key = (text_slot, tuple(matched_tokens))
-                if matched_tokens and ref_key in seen_ref_keys:
-                    continue
-                seen_ref_keys.add(ref_key)
-                bundled_refs.append(
-                    {
-                        "source": text_slot,
-                        "pages": matched_tokens,
-                        "raw_passage": fallback_passage,
-                    }
-                )
-
-            claim_specs.append(
-                {
-                    "id": cid,
-                    "section_id": cand.section_id,
-                    "raw_sentence": slotted_sentence,
-                    "preceding_sentence": _scrub_preceding_sentence(cand.preceding_text),
-                    "refs": bundled_refs,
-                }
-            )
-            questions.append(
-                decision_client.DecisionQuestion(
-                    question_id=cid,
-                    kind="choice",
-                    instructions=(
-                        f"Classify whether draft claim {cid} is supported, extrapolatory, or "
-                        "contradicted by its bundled cited source passage(s)."
-                    ),
-                    criteria=_CLAIM_CRITERIA,
-                )
-            )
-            questions.append(
-                decision_client.DecisionQuestion(
-                    question_id=f"{cid}_rev",
-                    kind="noul",
-                    instructions=(
-                        f"Does draft claim {cid} reverse, negate, or directly invert the direction "
-                        "or meaning of its cited source passage(s)?"
-                    ),
-                )
-            )
-
-        enforce_or_cap = decision_client.should_enforce_openrouter_token_cap(
-            exclude_providers=active_excluded
-        )
-        fitted_input_text: str | None = None
-        for sent_lim, page_lim in _CLAIM_SHRINK_BUDGETS:
-            sources_payload: dict[str, dict[str, Any]] = {}
-            for slot, rec in slot_to_record.items():
-                pages_obj: dict[str, str] = {}
-                for (p_slot, p_tok), raw_page in dedup_pages.items():
-                    if p_slot == slot:
-                        clean_page = scrub_audit_text(raw_page, max_chars=page_lim)
-                        if clean_page:
-                            pages_obj[p_tok] = clean_page
-                src_obj: dict[str, Any] = {
-                    "title": scrub_audit_text(rec.title, max_chars=200),
-                    "year": _source_year_safe(rec),
-                }
-                if pages_obj:
-                    src_obj["pages"] = pages_obj
-                sources_payload[slot] = src_obj
-
-            claims_payload: list[dict[str, Any]] = []
-            for spec in claim_specs:
-                refs_out: list[dict[str, Any]] = []
-                for ref_item in spec["refs"]:
-                    ref_entry: dict[str, Any] = {"source": ref_item["source"]}
-                    if ref_item["pages"]:
-                        ref_entry["pages"] = list(ref_item["pages"])
-                    elif ref_item["raw_passage"]:
-                        clean_pass = scrub_audit_text(ref_item["raw_passage"], max_chars=page_lim)
-                        if clean_pass:
-                            ref_entry["excerpt"] = clean_pass
-                    refs_out.append(ref_entry)
-                claim_item: dict[str, Any] = {
-                    "id": spec["id"],
-                    "section_id": scrub_audit_text(spec["section_id"], max_chars=60),
-                    "sentence": scrub_audit_text(spec["raw_sentence"], max_chars=sent_lim),
-                    "cited_refs": refs_out,
-                }
-                if spec["preceding_sentence"]:
-                    claim_item["preceding_sentence"] = spec["preceding_sentence"]
-                claims_payload.append(claim_item)
-
-            envelope = {
-                "instruction": _CLAIM_UNTRUSTED_INSTRUCTION,
-                "sources": sources_payload,
-                "claims": claims_payload,
-            }
-            candidate_text = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-            if (
-                decision_client.build_decision_request_body(
-                    decision_client.MAX_MODEL_PLACEHOLDER,
-                    candidate_text,
-                    questions,
-                    input_field="state",
-                    enforce_openrouter_token_cap=enforce_or_cap,
-                )
-                is not None
-            ):
-                fitted_input_text = candidate_text
-                break
-
-        if fitted_input_text is None:
-            decision_client.emit_decision_diagnostic(
-                diag_tool=CLAIM_DIAG_TOOL,
-                outcome="payload_too_large",
-                question_count=len(questions),
-                item_count=len(text_active),
-            )
-            for cand in text_active:
-                statuses[cand.unit.sentence_id] = "skipped_provider_error"
-        else:
-            cited_sids = set(sid_to_slot.keys())
-            text_cache_key = _build_cache_key(
-                audit_kind="claim",
-                prompt_version=CLAIM_AUDIT_PROMPT_VERSION,
+            prepared = _prepare_text_claim(
+                cand,
+                evidence=evidence,
+                source_texts_by_id=source_texts_by_id,
+                page_maps_by_source_id=page_maps_by_source_id,
+                cited_file_fingerprints=cited_file_fingerprints,
                 provider_preference=provider_pref,
                 model_override=model_override,
-                primary_hash=manuscript.ir_sha256,
-                contract_sha256=_contract_digest(contract),
-                catalog_sha256=evidence.catalog_sha256,
-                cited_file_fingerprints=_normalize_fingerprints(
-                    cited_file_fingerprints, cited_sids
-                ),
-                canonical_input_digest=_questions_digest(fitted_input_text, questions),
+                page_text_cache=page_text_cache,
             )
-            cached_text = _cache_lookup(
+            if prepared is None:
+                statuses[cand.unit.sentence_id] = "skipped_no_source_text"
+                continue
+            cached_lbl = _lookup_single_claim_from_snapshot(
+                disk_snapshot,
                 resolved_dir,
-                text_cache_key,
+                prepared.cache_key,
                 audit_kind="claim",
                 provider_preference=provider_pref,
                 expected_primary_provider=expected_primary,
             )
-            if cached_text is not None:
-                for sent_id, lbl in cached_text.items():
-                    if lbl in CLAIM_VERDICT_LABELS:
-                        verdicts[sent_id] = lbl  # type: ignore[assignment]
-                        statuses[sent_id] = lbl  # type: ignore[assignment]
+            if cached_lbl is not None:
+                verdicts[cand.unit.sentence_id] = cached_lbl
+                statuses[cand.unit.sentence_id] = cached_lbl
             else:
-                text_skipped: dict[str, str] = {}
-                text_failed_provs: set[str] = set()
-                evaluated_text = decision_client.evaluate_decisions_with_meta(
-                    fitted_input_text,
-                    questions,
-                    opt_in_gate="audit",
-                    diag_tool=CLAIM_DIAG_TOOL,
-                    is_live=live_check,
-                    transport=transport,
-                    outcomes_out=outcomes_out,
-                    allow_partial=True,
-                    skipped_out=text_skipped,
-                    exclude_providers=active_excluded,
-                    failed_providers_out=text_failed_provs,
-                )
-                if text_failed_provs:
-                    active_excluded.update(text_failed_provs)
-                    if failed_providers_out is not None:
-                        failed_providers_out.update(text_failed_provs)
-                if evaluated_text is None:
-                    for cid, sent_id in slot_to_sentence_id.items():
-                        statuses[sent_id] = _status_for_missing_answer(cid, text_skipped)
-                else:
-                    answers_txt, provider_name_txt, model_name_txt = evaluated_text
-                    text_verdicts: dict[str, ClaimVerdictLabel] = {}
-                    for cid, sent_id in slot_to_sentence_id.items():
+                missed_claims.append(prepared)
+
+        if missed_claims:
+            packed_batches = _pack_text_microbatches(
+                missed_claims,
+                max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
+                max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+                max_batches=MAX_TEXT_MICROBATCHES,
+            )
+            enforce_or_cap = decision_client.should_enforce_openrouter_token_cap(
+                exclude_providers=active_excluded
+            )
+            ready_batches = _fit_or_split_text_batches(
+                packed_batches,
+                evidence,
+                enforce_or_cap=enforce_or_cap,
+                statuses=statuses,
+            )
+
+            if ready_batches:
+                max_workers = 1 if enforce_or_cap else 2
+                state_lock = threading.Lock()
+                all_failed_provs: set[str] = set()
+
+                def _run_text_batch(ready_batch: _ReadyTextBatch) -> _TextBatchOutcome:
+                    remaining_wall = wall_deadline_at - time.monotonic()
+                    if remaining_wall <= 0.0:
+                        return _TextBatchOutcome(batch=ready_batch, evaluated=None, skipped={})
+                    with state_lock:
+                        excluded_snapshot = frozenset(active_excluded)
+                    if (
+                        decision_client.primary_configured_provider(
+                            exclude_providers=excluded_snapshot
+                        )
+                        is None
+                    ):
+                        return _TextBatchOutcome(batch=ready_batch, evaluated=None, skipped={})
+
+                    batch_deadline = min(TEXT_MICROBATCH_DEADLINE_SECONDS, remaining_wall)
+                    batch_skipped: dict[str, str] = {}
+                    batch_failed_provs: set[str] = set()
+                    batch_outcomes: list[str] = []
+                    evaluated = decision_client.evaluate_decisions_with_meta(
+                        ready_batch.input_text,
+                        ready_batch.questions,
+                        deadline_seconds=batch_deadline,
+                        opt_in_gate="audit",
+                        diag_tool=CLAIM_DIAG_TOOL,
+                        is_live=live_check,
+                        transport=transport,
+                        outcomes_out=batch_outcomes,
+                        allow_partial=True,
+                        skipped_out=batch_skipped,
+                        exclude_providers=excluded_snapshot,
+                        failed_providers_out=batch_failed_provs,
+                    )
+                    with state_lock:
+                        if batch_outcomes and outcomes_out is not None:
+                            outcomes_out.extend(batch_outcomes)
+                        if batch_failed_provs:
+                            active_excluded.update(batch_failed_provs)
+                            all_failed_provs.update(batch_failed_provs)
+                    return _TextBatchOutcome(
+                        batch=ready_batch,
+                        evaluated=evaluated,
+                        skipped=batch_skipped,
+                    )
+
+                batch_outcomes_list: list[_TextBatchOutcome] = []
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(_run_text_batch, rb) for rb in ready_batches]
+                    for fut in futures:
+                        batch_outcomes_list.append(fut.result())
+
+                if all_failed_provs and failed_providers_out is not None:
+                    failed_providers_out.update(all_failed_provs)
+
+                for outcome in batch_outcomes_list:
+                    if outcome.evaluated is None:
+                        for cid, item in outcome.batch.slot_to_item.items():
+                            statuses[item.cand.unit.sentence_id] = _status_for_missing_answer(
+                                cid, outcome.skipped
+                            )
+                        continue
+                    answers_txt, provider_name_txt, model_name_txt = outcome.evaluated
+                    for cid, item in outcome.batch.slot_to_item.items():
+                        sent_id = item.cand.unit.sentence_id
                         ans_choice = answers_txt.get(cid)
                         ans_rev = answers_txt.get(f"{cid}_rev")
                         if ans_choice is None or ans_rev is None:
-                            statuses[sent_id] = _status_for_missing_answer(cid, text_skipped)
+                            statuses[sent_id] = _status_for_missing_answer(cid, outcome.skipped)
                             continue
                         label = reduce_claim_grounding_answer(ans_choice, ans_rev)
                         if label is None:
                             statuses[sent_id] = "skipped_provider_error"
                             continue
-                        text_verdicts[sent_id] = label
                         verdicts[sent_id] = label
                         statuses[sent_id] = label
-
-                    if text_verdicts and len(text_verdicts) == len(slot_to_sentence_id):
-                        _cache_store(
-                            resolved_dir,
-                            essay_id,
-                            text_cache_key,
-                            audit_kind="claim",
-                            resolved_provider=provider_name_txt,
-                            resolved_model=model_name_txt,
-                            verdicts=text_verdicts,
-                            provider_preference=provider_pref,
-                            expected_primary_provider=expected_primary,
-                            prompt_version=CLAIM_AUDIT_PROMPT_VERSION,
-                            force_memory_only=bool(is_archived),
+                        pending_cache_writes.append(
+                            (
+                                "claim",
+                                item.cache_key,
+                                {
+                                    "audit_kind": "claim",
+                                    "resolved_provider": provider_name_txt,
+                                    "resolved_model": model_name_txt,
+                                    "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+                                    "verdict": label,
+                                },
+                            )
                         )
+
+    # Single post-join locked atomic cache write for all succeeded Visual & Text claims.
+    if pending_cache_writes:
+        _cache_store_many(
+            resolved_dir,
+            essay_id,
+            pending_cache_writes,
+            provider_preference=provider_pref,
+            expected_primary_provider=expected_primary,
+            force_memory_only=bool(is_archived),
+        )
 
     return DraftGroundingResult(
         verdicts=verdicts,
