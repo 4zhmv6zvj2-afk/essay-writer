@@ -808,17 +808,29 @@ def _extract_raw_answers_map(payload: object) -> dict[str, Any] | None:
     return dict(payload)
 
 
-def _parse_probabilities(raw_probs: object) -> dict[str, float] | None:
-    if not isinstance(raw_probs, dict):
+def _parse_probabilities(
+    raw_probs: object,
+    *,
+    allowed_keys: Collection[str] | None = None,
+) -> dict[str, float] | None:
+    if not isinstance(raw_probs, dict) or not raw_probs:
         return None
+    allowed_set = set(allowed_keys) if allowed_keys else None
     parsed: dict[str, float] = {}
     for k, v in raw_probs.items():
         if not isinstance(k, str) or not k:
+            return None
+        if allowed_set is not None and k not in allowed_set:
             return None
         prob = _finite_float(v, lo=0.0, hi=1.0)
         if prob is None:
             return None
         parsed[k] = prob
+    if abs(sum(parsed.values()) - 1.0) > 0.02:
+        return None
+    if allowed_keys:
+        for key in allowed_keys:
+            parsed.setdefault(key, 0.0)
     return parsed
 
 
@@ -856,7 +868,8 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
         return DecisionAnswer(question_id=qid, kind="noul", probability=prob, confidence=conf)
 
     if question.kind == "choice":
-        allowed = set(_normalize_criteria(question.criteria).keys())
+        allowed_keys = list(_normalize_criteria(question.criteria).keys())
+        allowed = set(allowed_keys)
         if isinstance(raw, str):
             winner = raw.strip()
             if not winner or (allowed and winner not in allowed):
@@ -867,7 +880,7 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
         probs: dict[str, float] | None = None
         raw_probs = raw.get("probabilities")
         if raw_probs is not None:
-            probs = _parse_probabilities(raw_probs)
+            probs = _parse_probabilities(raw_probs, allowed_keys=allowed_keys or None)
             if probs is None:
                 return None
         winner_str: str | None = None
@@ -922,7 +935,10 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
     probs = None
     raw_probs = raw.get("probabilities")
     if raw_probs is not None:
-        probs = _parse_probabilities(raw_probs)
+        score_allowed = (
+            [str(i) for i in range(len(score_criteria))] if len(score_criteria) >= 2 else None
+        )
+        probs = _parse_probabilities(raw_probs, allowed_keys=score_allowed)
         if probs is None:
             return None
     raw_conf = raw.get("confidence")
@@ -2082,16 +2098,16 @@ def _build_rerank_payload(
 def _answers_to_verdicts(
     answers: Mapping[str, DecisionAnswer],
     prefix_to_index: Mapping[str, int],
-) -> dict[int, DecisionVerdict] | None:
+) -> dict[int, DecisionVerdict]:
     verdicts: dict[int, DecisionVerdict] = {}
     for pid, cand_idx in prefix_to_index.items():
         ans_fit = answers.get(f"{pid}_fit")
         ans_sup = answers.get(f"{pid}_support")
         ans_type = answers.get(f"{pid}_type")
         if ans_fit is None or ans_sup is None or ans_type is None:
-            return None
+            continue
         if ans_fit.probability is None or ans_sup.probability is None or ans_type.choice is None:
-            return None
+            continue
         study_type: StudyType = (
             ans_type.choice  # type: ignore[assignment]
             if ans_type.choice in VALID_STUDY_TYPES
@@ -2104,7 +2120,7 @@ def _answers_to_verdicts(
                 study_type=study_type,
             )
         except ValueError:
-            return None
+            continue
     return verdicts
 
 
@@ -2240,7 +2256,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         sentinel_out.setdefault(SENTINEL_QUESTION_ID, False)
 
     verdicts_by_index = _answers_to_verdicts(answers, active_prefix_map)
-    if verdicts_by_index is None:
+    if not verdicts_by_index:
         _emit_decision_event(
             outcome="fallback_local",
             question_count=len(active_prefix_map) * 3 + 1,
