@@ -253,13 +253,17 @@ _SLOT_TAG_RE: Final[re.Pattern[str]] = re.compile(
 _PDF_TRAILER_ID_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"/ID\s*+\[\s*+<[0-9A-Fa-f]{1,64}>\s*+<[0-9A-Fa-f]{1,64}>\s*+\]"
 )
+_PDF_META_DATE_RE: Final[re.Pattern[bytes]] = re.compile(
+    rb"/(?:CreationDate|ModDate)\s*+\([^)]{1,40}\)"
+)
 
 
 def _rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
-    """Hash rendered PDF slice / PNG bytes deterministically (normalizing random PDF trailer /ID)."""
-    payload = (
-        _PDF_TRAILER_ID_RE.sub(b"/ID[]", raw_bytes) if mime_type == "application/pdf" else raw_bytes
-    )
+    """Hash rendered PDF slice / PNG bytes deterministically across save timestamps and IDs."""
+    if mime_type == "application/pdf":
+        payload = _PDF_META_DATE_RE.sub(b"", _PDF_TRAILER_ID_RE.sub(b"/ID[]", raw_bytes))
+    else:
+        payload = raw_bytes
     return hashlib.sha256(payload).hexdigest()
 
 

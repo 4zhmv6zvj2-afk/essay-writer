@@ -6565,7 +6565,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
 
 
 # ---------------------------------------------------------------------------
-# 13. v0.15.2: Grounding Piggybacks, Secondary Slots, Author Surnames, & Sentinel
+# 13. Grounding Piggybacks, Secondary Slots, Author Surnames, & Sentinel
 # ---------------------------------------------------------------------------
 
 
@@ -7779,4 +7779,27 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
     assert multi_calls["n"] == 2
     assert m2.untrusted_source_warnings == ("S1", "S2")
+
+    # 4. PDF attachment hashing is invariant across /CreationDate, /ModDate, and random trailer /ID
+    pdf_a = (
+        b"%PDF-1.7\r\n3 0 obj\r\n<</CreationDate(D:20261218014002+08'00')"
+        b"/ModDate(D:20261218014002+08'00')/Creator(PDFium)>>\r\nendobj\r\n"
+        b"4 0 obj\r\nstream\r\npage-body-A\r\nendstream\r\nendobj\r\n"
+        b"trailer\r\n<</Size 5/ID[<AAA1><BBB2>]>>\r\n"
+    )
+    pdf_b = (
+        b"%PDF-1.7\r\n3 0 obj\r\n<</CreationDate(D:20261218014003+08'00')"
+        b"/ModDate(D:20261218014009+08'00')/Creator(PDFium)>>\r\nendobj\r\n"
+        b"4 0 obj\r\nstream\r\npage-body-A\r\nendstream\r\nendobj\r\n"
+        b"trailer\r\n<</Size 5/ID[<CCC3><DDD4>]>>\r\n"
+    )
+    pdf_c = pdf_a.replace(b"page-body-A", b"page-body-B")
+    h_pdf_a = decision_audit._rendered_attachment_sha256("application/pdf", pdf_a)  # noqa: SLF001
+    h_pdf_b = decision_audit._rendered_attachment_sha256("application/pdf", pdf_b)  # noqa: SLF001
+    h_pdf_c = decision_audit._rendered_attachment_sha256("application/pdf", pdf_c)  # noqa: SLF001
+    assert h_pdf_a == h_pdf_b
+    assert h_pdf_a != h_pdf_c
+    assert decision_audit._rendered_attachment_sha256(  # noqa: SLF001
+        "image/png", pdf_a
+    ) != decision_audit._rendered_attachment_sha256("image/png", pdf_b)
     _ = load_verified_pdf_page_index_maps  # keep helper import exercised
