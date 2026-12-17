@@ -34,6 +34,32 @@ JARGON_RE = re.compile(
 )
 
 
+EXPECTED_USAGE_CHOICES = "openalex|unpaywall|consensus|google_cloud|gemini|openrouter"
+
+EXPECTED_PICKER_LABELS = (
+    ("OpenAlex API key (free)", "openalex"),
+    ("Unpaywall email (free PDFs)", "unpaywall"),
+    ("Consensus API key (optional)", "consensus"),
+    ("Google Cloud Project (Gemini Decision 2)", "google_cloud"),
+    ("Google AI Studio API key (Gemini Decision 2)", "gemini"),
+    ("OpenRouter API key (Microsoft Decision 1.1)", "openrouter"),
+)
+
+
+def _empty_present(**overrides: bool) -> dict[str, bool]:
+    base = {
+        "openalex": False,
+        "unpaywall": False,
+        "consensus": False,
+        "consensus_plan": False,
+        "google_cloud": False,
+        "gemini": False,
+        "openrouter": False,
+    }
+    base.update(overrides)
+    return base
+
+
 @pytest.fixture
 def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate Path.home(), ESSAY_WRITER_ROOT, and CLOUD_WORKSPACE under tmp_path."""
@@ -41,6 +67,7 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(home / ".config" / "gcloud"))
     monkeypatch.setattr(essay_paths, "CLOUD_WORKSPACE", tmp_path / "no-cloud-workspace")
     return home
 
@@ -128,12 +155,12 @@ def test_full_multiselect_flow_saves_secrets_and_hides_keys(
         "canceled": False,
         "saved": ["openalex", "unpaywall", "consensus"],
         "secret_file_written": True,
-        "secrets_present": {
-            "openalex": True,
-            "unpaywall": True,
-            "consensus": True,
-            "consensus_plan": True,
-        },
+        "secrets_present": _empty_present(
+            openalex=True,
+            unpaywall=True,
+            consensus=True,
+            consensus_plan=True,
+        ),
     }
     serialized = json.dumps(result)
     for raw in (oa_val, email_val, con_val):
@@ -181,12 +208,10 @@ def test_comma_separated_picker_output_parses_selected_items(isolated_home: Path
     assert result["ok"] is True
     assert result["canceled"] is False
     assert result["saved"] == ["openalex", "unpaywall"]
-    assert result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": True,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert result["secrets_present"] == _empty_present(
+        openalex=True,
+        unpaywall=True,
+    )
     stored = json.loads((isolated_home / ".essay-writer" / "setup.secrets.json").read_text())
     assert stored == {
         "OPENALEX_API_KEY": "oa-comma-key",
@@ -341,12 +366,7 @@ def test_cancel_on_picker_writes_no_files(isolated_home: Path, picker_reply: Any
         "canceled": True,
         "saved": [],
         "secret_file_written": False,
-        "secrets_present": {
-            "openalex": False,
-            "unpaywall": False,
-            "consensus": False,
-            "consensus_plan": False,
-        },
+        "secrets_present": _empty_present(),
     }
     assert not (isolated_home / ".essay-writer").exists()
 
@@ -370,12 +390,7 @@ def test_cancel_on_consensus_plan_refuses_to_store_key_without_plan(
         "canceled": True,
         "saved": [],
         "secret_file_written": False,
-        "secrets_present": {
-            "openalex": False,
-            "unpaywall": False,
-            "consensus": False,
-            "consensus_plan": False,
-        },
+        "secrets_present": _empty_present(),
     }
     assert con_val not in json.dumps(solo)
     assert not (isolated_home / ".essay-writer").exists()
@@ -488,11 +503,7 @@ def test_dialog_prompts_explain_usefulness_and_optionality_in_plain_language(
     picker, oa, uw, con, plan = (call["input"].casefold() for call in runner.calls)
 
     # Picker order and labels stay clear and stable.
-    assert mac_keys_dialog._PICKER_LABELS == (
-        ("OpenAlex API key (free)", "openalex"),
-        ("Unpaywall email (free PDFs)", "unpaywall"),
-        ("Consensus API key (optional)", "consensus"),
-    )
+    assert mac_keys_dialog._PICKER_LABELS == EXPECTED_PICKER_LABELS
 
     # Every dialog states usefulness and optionality in plain language with zero jargon.
     assert "optional" in picker and "papers" in picker and "skip" in picker
@@ -569,13 +580,13 @@ def test_server_main_cli_routing_exit_codes_and_usage(
     ):
         with pytest.raises(SystemExit) as caught_bad:
             server_main(bad_args)
-        assert "usage: essay-writer --set-keys [--key openalex|unpaywall|consensus]" in str(
+        assert f"usage: essay-writer --set-keys [--key {EXPECTED_USAGE_CHOICES}]" in str(
             caught_bad.value
         )
 
     with pytest.raises(SystemExit) as caught_usage:
         server_main(["--not-a-flag"])
-    assert "--set-keys [--key openalex|unpaywall|consensus]" in str(caught_usage.value)
+    assert f"--set-keys [--key {EXPECTED_USAGE_CHOICES}]" in str(caught_usage.value)
 
 
 def test_server_main_end_to_end_never_leaks_secret_to_stdout_or_stderr(
@@ -719,12 +730,12 @@ def test_picker_shows_saved_indicator_without_secret_interpolation(isolated_home
     assert saved_result["canceled"] is False
     assert saved_result["saved"] == ["openalex", "consensus"]
     assert saved_result["secret_file_written"] is True
-    assert saved_result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": True,
-        "consensus": True,
-        "consensus_plan": True,
-    }
+    assert saved_result["secrets_present"] == _empty_present(
+        openalex=True,
+        unpaywall=True,
+        consensus=True,
+        consensus_plan=True,
+    )
 
     picker_script = saved_runner.calls[0]["input"]
     assert picker_script.startswith("activate\n")
@@ -781,11 +792,7 @@ def test_parse_picker_selection_accepts_plain_and_saved_labels(
     raw_output: str, expected: list[str] | None
 ) -> None:
     assert mac_keys_dialog._parse_picker_selection(raw_output) == expected
-    assert mac_keys_dialog._PICKER_LABELS == (
-        ("OpenAlex API key (free)", "openalex"),
-        ("Unpaywall email (free PDFs)", "unpaywall"),
-        ("Consensus API key (optional)", "consensus"),
-    )
+    assert mac_keys_dialog._PICKER_LABELS == EXPECTED_PICKER_LABELS
 
 
 def test_invalid_unpaywall_email_preserves_earlier_valid_keys_and_syncs_setup_json(
@@ -823,12 +830,7 @@ def test_invalid_unpaywall_email_preserves_earlier_valid_keys_and_syncs_setup_js
     assert result["canceled"] is False
     assert result["saved"] == ["openalex"]
     assert result["secret_file_written"] is True
-    assert result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": False,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert result["secrets_present"] == _empty_present(openalex=True)
     reason = result.get("reason")
     assert isinstance(reason, str) and reason
     assert "unpaywall" in reason.casefold()
@@ -902,12 +904,10 @@ def test_invalid_unpaywall_email_preserves_existing_valid_email_and_new_openalex
     assert result["ok"] is False
     assert result["saved"] == ["openalex"]
     assert result["secret_file_written"] is True
-    assert result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": True,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert result["secrets_present"] == _empty_present(
+        openalex=True,
+        unpaywall=True,
+    )
     serialized = json.dumps(result)
     for raw in (existing_email, oa_val, bad_email):
         assert raw not in serialized
@@ -956,12 +956,7 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
         "ok": True,
         "cleared": ["consensus"],
         "secret_file_written": True,
-        "secrets_present": {
-            "openalex": True,
-            "unpaywall": True,
-            "consensus": False,
-            "consensus_plan": False,
-        },
+        "secrets_present": _empty_present(openalex=True, unpaywall=True),
     }
     serialized = json.dumps(res_con)
     for raw in (oa_val, email_val, con_val, mac_dir):
@@ -989,12 +984,7 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
     assert res_uw["ok"] is True
     assert res_uw["cleared"] == ["unpaywall"]
     assert res_uw["secret_file_written"] is True
-    assert res_uw["secrets_present"] == {
-        "openalex": False,
-        "unpaywall": False,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert res_uw["secrets_present"] == _empty_present()
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "ESSAY_WRITER_MAC_DIR": mac_dir,
     }
@@ -1040,12 +1030,10 @@ def test_clear_saved_key_syncs_setup_json_and_beside_app_mirror(
     assert result["cleared"] == ["consensus"]
     assert result["secret_file_written"] is True
     assert result["mirrored_beside_app"] is True
-    assert result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": True,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert result["secrets_present"] == _empty_present(
+        openalex=True,
+        unpaywall=True,
+    )
 
     assert stat.S_IMODE(home_secret.stat().st_mode) == 0o600
     assert stat.S_IMODE(beside_secret.stat().st_mode) == 0o600
@@ -1067,12 +1055,7 @@ def test_clear_saved_key_is_idempotent_when_absent(isolated_home: Path) -> None:
         "ok": True,
         "cleared": [],
         "secret_file_written": False,
-        "secrets_present": {
-            "openalex": False,
-            "unpaywall": False,
-            "consensus": False,
-            "consensus_plan": False,
-        },
+        "secrets_present": _empty_present(),
     }
     assert not (isolated_home / ".essay-writer").exists()
 
@@ -1087,12 +1070,7 @@ def test_clear_saved_key_is_idempotent_when_absent(isolated_home: Path) -> None:
         "ok": True,
         "cleared": [],
         "secret_file_written": False,
-        "secrets_present": {
-            "openalex": True,
-            "unpaywall": False,
-            "consensus": False,
-            "consensus_plan": False,
-        },
+        "secrets_present": _empty_present(openalex=True),
     }
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-only"}
 
@@ -1175,12 +1153,7 @@ def test_clear_saved_key_write_failure_fails_closed(
 def test_test_saved_keys_unconfigured_skips_network(isolated_home: Path) -> None:
     all_res = mac_keys_dialog.test_saved_keys(fetcher=_forbid_fetcher)
     assert all_res["ok"] is True
-    assert all_res["secrets_present"] == {
-        "openalex": False,
-        "unpaywall": False,
-        "consensus": False,
-        "consensus_plan": False,
-    }
+    assert all_res["secrets_present"] == _empty_present()
     assert set(all_res["results"].keys()) == set(VALID_KEY_CHOICES)
     for choice in VALID_KEY_CHOICES:
         entry = all_res["results"][choice]
@@ -1231,12 +1204,12 @@ def test_test_saved_keys_probes_all_helpers_with_expected_requests(isolated_home
 
     result = mac_keys_dialog.test_saved_keys(fetcher=_ok_fetcher)
     assert result["ok"] is True
-    assert result["secrets_present"] == {
-        "openalex": True,
-        "unpaywall": True,
-        "consensus": True,
-        "consensus_plan": True,
-    }
+    assert result["secrets_present"] == _empty_present(
+        openalex=True,
+        unpaywall=True,
+        consensus=True,
+        consensus_plan=True,
+    )
     assert len(seen_calls) == 3
 
     oa_call, uw_call, con_call = seen_calls
@@ -1260,12 +1233,14 @@ def test_test_saved_keys_probes_all_helpers_with_expected_requests(isolated_home
     assert con_val not in con_call["url"]
     assert con_call["max_attempts"] == 1
 
-    for choice in VALID_KEY_CHOICES:
+    for choice in ("openalex", "unpaywall", "consensus"):
         entry = result["results"][choice]
         assert entry["configured"] is True
         assert entry["status"] == "ok"
         assert isinstance(entry["message"], str) and entry["message"]
         assert not JARGON_RE.search(entry["message"]), entry["message"]
+    for choice in ("google_cloud", "gemini", "openrouter"):
+        assert result["results"][choice]["status"] == "not_configured"
 
     serialized = json.dumps(result)
     for raw in (oa_val, email_val, con_val, "api_key=", "email="):
@@ -1336,7 +1311,7 @@ def test_test_saved_keys_classifies_failures_without_leaking_secrets(
 
     result = mac_keys_dialog.test_saved_keys(fetcher=_failing_fetcher)
     assert result["ok"] is False
-    for choice in VALID_KEY_CHOICES:
+    for choice in ("openalex", "unpaywall", "consensus"):
         entry = result["results"][choice]
         assert entry["configured"] is True
         assert entry["status"] == expected_status
@@ -1476,7 +1451,7 @@ def test_server_main_clear_key_cli_routing_and_exit_codes(
             server_main(bad_args)
         assert caught_bad.value.code == 2
         captured = capsys.readouterr()
-        assert "usage: essay-writer --clear-key openalex|unpaywall|consensus" in captured.err
+        assert f"usage: essay-writer --clear-key {EXPECTED_USAGE_CHOICES}" in captured.err
 
 
 def test_server_main_test_keys_cli_routing_and_exit_codes(
@@ -1551,15 +1526,13 @@ def test_server_main_test_keys_cli_routing_and_exit_codes(
             server_main(bad_args)
         assert caught_bad.value.code == 2
         captured = capsys.readouterr()
-        assert (
-            "usage: essay-writer --test-keys [--key openalex|unpaywall|consensus]" in captured.err
-        )
+        assert f"usage: essay-writer --test-keys [--key {EXPECTED_USAGE_CHOICES}]" in captured.err
 
     with pytest.raises(SystemExit) as caught_usage:
         server_main(["--not-a-flag"])
     usage_text = str(caught_usage.value)
-    assert "--clear-key openalex|unpaywall|consensus" in usage_text
-    assert "--test-keys [--key openalex|unpaywall|consensus]" in usage_text
+    assert f"--clear-key {EXPECTED_USAGE_CHOICES}" in usage_text
+    assert f"--test-keys [--key {EXPECTED_USAGE_CHOICES}]" in usage_text
 
 
 def test_server_main_clear_and_test_end_to_end_never_leak_secrets(
@@ -1621,7 +1594,7 @@ def test_server_main_clear_and_test_end_to_end_never_leak_secrets(
     assert json.loads(captured_retest.out)["ok"] is True
 
 
-@pytest.mark.parametrize("choice", ["openalex", "consensus"])
+@pytest.mark.parametrize("choice", ["openalex", "consensus", "gemini", "openrouter"])
 @pytest.mark.parametrize(
     "bad_key",
     [
@@ -1726,3 +1699,431 @@ def test_persist_updates_rolls_back_primary_on_mirror_write_failure(
     assert beside_secret.read_text(encoding="utf-8") == initial_secret_text
     assert home_record.read_text(encoding="utf-8") == initial_record_text
     assert beside_record.read_text(encoding="utf-8") == initial_record_text
+
+
+# ---------------------------------------------------------------------------
+# Decision Reranker Choices: google_cloud, gemini, openrouter
+# ---------------------------------------------------------------------------
+
+
+def test_picker_labels_have_no_commas_quotes_backslashes_and_parse_all_six() -> None:
+    assert VALID_KEY_CHOICES == (
+        "openalex",
+        "unpaywall",
+        "consensus",
+        "google_cloud",
+        "gemini",
+        "openrouter",
+    )
+    assert mac_keys_dialog._PICKER_LABELS == EXPECTED_PICKER_LABELS
+    for label, choice in mac_keys_dialog._PICKER_LABELS:
+        assert "," not in label, label
+        assert '"' not in label, label
+        assert "\\" not in label, label
+        assert not JARGON_RE.search(label), label
+        assert choice in VALID_KEY_CHOICES
+        if choice in {"google_cloud", "gemini", "openrouter"}:
+            assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", label, re.IGNORECASE), label
+
+    comma_all = ", ".join(label for label, _ in EXPECTED_PICKER_LABELS) + "\n"
+    assert mac_keys_dialog._parse_picker_selection(comma_all) == list(VALID_KEY_CHOICES)
+
+    saved_comma = (
+        "Google Cloud Project (Gemini Decision 2) — saved, "
+        "OpenRouter API key (Microsoft Decision 1.1)\n"
+    )
+    assert mac_keys_dialog._parse_picker_selection(saved_comma) == ["google_cloud", "openrouter"]
+
+
+def test_google_cloud_dialog_saves_offline_checks_adc_and_never_calls_gcloud(
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(safe_url, "open_url", _forbid_fetcher)
+
+    # 1. Missing ADC: Save succeeds offline, sets ESSAY_WRITER_DECISION_RERANK="1", reports adc_ready=False.
+    runner_no_adc = _ScriptedRunner(["essay-student-2026\n"])
+    res_no_adc = set_keys_via_mac_dialog(
+        only="google_cloud", runner=runner_no_adc, platform="darwin"
+    )
+    assert res_no_adc["ok"] is True
+    assert res_no_adc["canceled"] is False
+    assert res_no_adc["saved"] == ["google_cloud"]
+    assert res_no_adc["secret_file_written"] is True
+    assert res_no_adc["secrets_present"] == _empty_present(google_cloud=True)
+    assert res_no_adc["adc_ready"] is False
+    assert "docs/decision-reranker-setup.md" in res_no_adc.get("next", "")
+    assert "essay-student-2026" not in json.dumps(res_no_adc)
+
+    script = runner_no_adc.calls[0]["input"]
+    assert script.startswith("activate\n")
+    assert "tell application" not in script.casefold()
+    assert "with hidden answer" not in script
+    assert "optional" in script.casefold()
+    assert not JARGON_RE.search(script), script
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", script, re.IGNORECASE), script
+
+    secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
+    assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {
+        "GOOGLE_CLOUD_PROJECT": "essay-student-2026",
+        "ESSAY_WRITER_DECISION_RERANK": "1",
+    }
+
+    # 2. Valid authorized_user ADC present: Save reports adc_ready=True and omits missing-ADC next note.
+    gcloud_dir = isolated_home / ".config" / "gcloud"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    (gcloud_dir / "application_default_credentials.json").write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid-local",
+                "client_secret": "csec-local",
+                "refresh_token": "rtok-local",
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner_with_adc = _ScriptedRunner(["123456789012\n"])
+    res_with_adc = set_keys_via_mac_dialog(
+        only="google_cloud", runner=runner_with_adc, platform="darwin"
+    )
+    assert res_with_adc["ok"] is True
+    assert res_with_adc["adc_ready"] is True
+    assert "next" not in res_with_adc
+    assert "123456789012" not in json.dumps(res_with_adc)
+    assert json.loads(secret_file.read_text(encoding="utf-8"))["GOOGLE_CLOUD_PROJECT"] == (
+        "123456789012"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_project",
+    [
+        "UPPER-CASE-123",
+        "short",
+        "-leading-dash",
+        "trailing-dash-",
+        "has space-123",
+        "bad_underscore_1",
+        "my-proj\nX-Injected: 1",
+        "a" * 35,
+    ],
+)
+def test_google_cloud_dialog_rejects_invalid_project_id_without_echo(
+    isolated_home: Path,
+    bad_project: str,
+) -> None:
+    runner = _ScriptedRunner([f"{bad_project}\n"])
+    result = set_keys_via_mac_dialog(only="google_cloud", runner=runner, platform="darwin")
+    assert result["ok"] is False
+    assert result["saved"] == []
+    assert result["secret_file_written"] is False
+    assert isinstance(result.get("reason"), str) and result["reason"]
+    assert bad_project not in json.dumps(result)
+    assert not (isolated_home / ".essay-writer").exists()
+
+
+def test_gemini_and_openrouter_dialogs_hide_input_and_save_opt_in(
+    isolated_home: Path,
+) -> None:
+    gem_val = "gem-secret-dialog-12345"
+    or_val = "or-secret-dialog-67890"
+    runner = _ScriptedRunner(
+        [
+            (
+                "Google AI Studio API key (Gemini Decision 2)\n"
+                "OpenRouter API key (Microsoft Decision 1.1)\n"
+            ),
+            f"{gem_val}\n",
+            f"{or_val}\n",
+        ]
+    )
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+    assert result == {
+        "ok": True,
+        "canceled": False,
+        "saved": ["gemini", "openrouter"],
+        "secret_file_written": True,
+        "secrets_present": _empty_present(gemini=True, openrouter=True),
+    }
+    serialized = json.dumps(result)
+    assert gem_val not in serialized
+    assert or_val not in serialized
+
+    assert len(runner.calls) == 3
+    for dialog_call in runner.calls[1:]:
+        script = dialog_call["input"]
+        assert script.startswith("activate\n")
+        assert "with hidden answer" in script
+        assert "tell application" not in script.casefold()
+        assert "optional" in script.casefold()
+        assert not JARGON_RE.search(script), script
+        assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", script, re.IGNORECASE), script
+
+    secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
+    assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {
+        "GEMINI_API_KEY": gem_val,
+        "OPENROUTER_API_KEY": or_val,
+        "ESSAY_WRITER_DECISION_RERANK": "1",
+    }
+
+
+def test_clear_saved_key_clears_decision_opt_in_only_when_no_decision_key_remains(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": "oa-keep-1",
+                "GOOGLE_CLOUD_PROJECT": "essay-proj-123",
+                "OPENROUTER_API_KEY": "or-key-456",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    # Clearing openalex keeps decision keys and opt-in intact.
+    res_oa = clear_saved_key("openalex")
+    assert res_oa["ok"] is True
+    assert res_oa["cleared"] == ["openalex"]
+    stored_after_oa = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert stored_after_oa["ESSAY_WRITER_DECISION_RERANK"] == "1"
+
+    # Clearing google_cloud while openrouter remains keeps ESSAY_WRITER_DECISION_RERANK.
+    res_gcp = clear_saved_key("google_cloud")
+    assert res_gcp["ok"] is True
+    assert res_gcp["cleared"] == ["google_cloud"]
+    assert res_gcp["secrets_present"] == _empty_present(openrouter=True)
+    stored_after_gcp = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert "GOOGLE_CLOUD_PROJECT" not in stored_after_gcp
+    assert stored_after_gcp["OPENROUTER_API_KEY"] == "or-key-456"
+    assert stored_after_gcp["ESSAY_WRITER_DECISION_RERANK"] == "1"
+
+    # Clearing the last decision key (openrouter) also removes ESSAY_WRITER_DECISION_RERANK.
+    res_or = clear_saved_key("openrouter")
+    assert res_or["ok"] is True
+    assert res_or["cleared"] == ["openrouter"]
+    assert res_or["secrets_present"] == _empty_present()
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {}
+
+
+def test_clear_saved_key_cleans_orphaned_decision_opt_in_when_no_decision_keys_exist(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": "oa-keep-orphan",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    # Clearing a non-decision choice must not touch orphaned ESSAY_WRITER_DECISION_RERANK.
+    res_unpaywall = clear_saved_key("unpaywall")
+    assert res_unpaywall["ok"] is True
+    assert res_unpaywall["cleared"] == []
+    assert res_unpaywall["secret_file_written"] is False
+    assert (
+        json.loads(secret_file.read_text(encoding="utf-8"))["ESSAY_WRITER_DECISION_RERANK"] == "1"
+    )
+
+    # Clearing any decision choice removes the orphaned opt-in flag while preserving non-decision keys.
+    res_orphan = clear_saved_key("google_cloud")
+    assert res_orphan["ok"] is True
+    assert res_orphan["cleared"] == ["google_cloud"]
+    assert res_orphan["secret_file_written"] is True
+    assert res_orphan["secrets_present"] == _empty_present(openalex=True)
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {
+        "OPENALEX_API_KEY": "oa-keep-orphan",
+    }
+
+    # A second call is now an idempotent no-op.
+    res_second = clear_saved_key("google_cloud")
+    assert res_second["ok"] is True
+    assert res_second["cleared"] == []
+    assert res_second["secret_file_written"] is False
+
+
+def test_test_saved_keys_decision_providers_use_free_endpoints_only(
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(subprocess, "run", _forbid_runner)
+
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    gem_val = "gem-probe-secret-111"
+    or_val = "or-probe-secret-222"
+    proj_val = "essay-proj-9999"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "GOOGLE_CLOUD_PROJECT": proj_val,
+                "GEMINI_API_KEY": gem_val,
+                "OPENROUTER_API_KEY": or_val,
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    # 1. Missing ADC: google_cloud returns adc_missing with ZERO network calls.
+    res_missing_adc = mac_keys_dialog.test_saved_keys(only="google_cloud", fetcher=_forbid_fetcher)
+    assert res_missing_adc["ok"] is False
+    gc_missing = res_missing_adc["results"]["google_cloud"]
+    assert gc_missing["configured"] is True
+    assert gc_missing["status"] == "adc_missing"
+    assert "docs/decision-reranker-setup.md" in gc_missing["message"]
+    assert proj_val not in json.dumps(res_missing_adc)
+
+    # 2. Symlink ADC: google_cloud returns offline error with ZERO network calls.
+    gcloud_dir = isolated_home / ".config" / "gcloud"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    real_adc = isolated_home / "real-adc.json"
+    real_adc.write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid-1",
+                "client_secret": "csec-secret-1",
+                "refresh_token": "rtok-secret-1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    adc_path = gcloud_dir / "application_default_credentials.json"
+    adc_path.symlink_to(real_adc)
+    res_sym = mac_keys_dialog.test_saved_keys(only="google_cloud", fetcher=_forbid_fetcher)
+    assert res_sym["ok"] is False
+    assert res_sym["results"]["google_cloud"]["status"] == "error"
+    assert "docs/decision-reranker-setup.md" in res_sym["results"]["google_cloud"]["message"]
+
+    # 3. Service-account ADC: google_cloud returns offline error with ZERO network calls.
+    adc_path.unlink()
+    adc_path.write_text(
+        json.dumps({"type": "service_account", "client_email": "sa@example.invalid"}),
+        encoding="utf-8",
+    )
+    res_sa = mac_keys_dialog.test_saved_keys(only="google_cloud", fetcher=_forbid_fetcher)
+    assert res_sa["ok"] is False
+    assert res_sa["results"]["google_cloud"]["status"] == "error"
+    assert "docs/decision-reranker-setup.md" in res_sa["results"]["google_cloud"]["message"]
+
+    # 4. Valid authorized_user ADC + gemini + openrouter: ONLY free probes, ZERO /decisions calls.
+    adc_path.write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid-valid",
+                "client_secret": "csec-secret-valid",
+                "refresh_token": "rtok-secret-valid",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    seen_calls: list[dict[str, Any]] = []
+    oauth_token_secret = "oauth-access-token-never-echo-999"
+
+    def _free_probe_fetcher(url: str, **kwargs: Any) -> safe_url.Response:
+        seen_calls.append({"url": url, **kwargs})
+        assert "/decisions" not in url
+        if url == "https://oauth2.googleapis.com/token":
+            return safe_url.Response(
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"access_token": oauth_token_secret, "expires_in": 3600}).encode(),
+            )
+        return safe_url.Response(200, {"Content-Type": "application/json"}, b'{"ok":true}')
+
+    res_all = mac_keys_dialog.test_saved_keys(fetcher=_free_probe_fetcher)
+    assert res_all["ok"] is True
+    assert len(seen_calls) == 3
+
+    gc_call, gem_call, or_call = seen_calls
+    assert gc_call["url"] == "https://oauth2.googleapis.com/token"
+    assert gc_call["method"] == "POST"
+    assert gc_call["allowed_hosts"] == frozenset({"oauth2.googleapis.com"})
+    assert gc_call["allow_redirects"] is False
+    assert gc_call["max_attempts"] == 1
+    assert gc_call["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    assert b"grant_type=refresh_token" in gc_call["data"]
+
+    assert gem_call["url"] == "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+    assert gem_call["headers"]["x-goog-api-key"] == gem_val
+    assert gem_val not in gem_call["url"]
+    assert gem_call["allowed_hosts"] == frozenset({"generativelanguage.googleapis.com"})
+    assert gem_call["allow_redirects"] is False
+    assert gem_call["max_attempts"] == 1
+
+    assert or_call["url"] == "https://openrouter.ai/api/v1/key"
+    assert or_call["headers"]["Authorization"] == f"Bearer {or_val}"
+    assert or_val not in or_call["url"]
+    assert or_call["allowed_hosts"] == frozenset({"openrouter.ai"})
+    assert or_call["allow_redirects"] is False
+    assert or_call["max_attempts"] == 1
+
+    for choice in ("google_cloud", "gemini", "openrouter"):
+        assert res_all["results"][choice]["configured"] is True
+        assert res_all["results"][choice]["status"] == "ok"
+
+    serialized = json.dumps(res_all)
+    for sensitive in (
+        gem_val,
+        or_val,
+        proj_val,
+        oauth_token_secret,
+        "csec-secret-valid",
+        "rtok-secret-valid",
+    ):
+        assert sensitive not in serialized
+
+
+def test_test_saved_keys_rejects_malformed_saved_decision_values_without_network(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    bad_proj = "INVALID_PROJECT_ID"
+    bad_gem = "gem-bad\nX-Injected: 1"
+    bad_or = "or-bad key"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "GOOGLE_CLOUD_PROJECT": bad_proj,
+                "GEMINI_API_KEY": bad_gem,
+                "OPENROUTER_API_KEY": bad_or,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    res = mac_keys_dialog.test_saved_keys(fetcher=_forbid_fetcher)
+    assert res["ok"] is False
+    for choice in ("google_cloud", "gemini", "openrouter"):
+        assert res["results"][choice]["configured"] is True
+        assert res["results"][choice]["status"] == "error"
+    serialized = json.dumps(res)
+    for raw in (bad_proj, bad_gem, bad_or, "X-Injected"):
+        assert raw not in serialized

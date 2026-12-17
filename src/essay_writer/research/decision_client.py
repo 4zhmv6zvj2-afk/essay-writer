@@ -33,6 +33,7 @@ from essay_writer.domain.source_relevance import (
     select_decision_batch_indices,
 )
 from essay_writer.research import safe_url
+from essay_writer.workspace import setup_store
 
 DecisionKind = Literal["noul", "choice", "score"]
 
@@ -54,12 +55,15 @@ MAX_PAPER_ABSTRACT_CHARS: Final[int] = 1200
 MAX_SUB_QUESTIONS: Final[int] = 5
 
 _ON: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
+_OFF: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 _PROJECT_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20})$")
 _MODEL_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._:/-]{2,80}$")
 _QUESTION_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-_OAUTH_TOKEN_URL: Final[str] = "https://oauth2.googleapis.com/token"  # noqa: S105 - public OAuth URL
-_OAUTH_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"oauth2.googleapis.com"})
+OAUTH_TOKEN_URL: Final[str] = "https://oauth2.googleapis.com/token"  # noqa: S105 - public OAuth URL
+OAUTH_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"oauth2.googleapis.com"})
+_OAUTH_TOKEN_URL: Final[str] = OAUTH_TOKEN_URL
+_OAUTH_ALLOWED_HOSTS: Final[frozenset[str]] = OAUTH_ALLOWED_HOSTS
 _AIPLATFORM_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"aiplatform.googleapis.com"})
 _AISTUDIO_URL: Final[str] = "https://generativelanguage.googleapis.com/v1beta/decisions"
 _AISTUDIO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"generativelanguage.googleapis.com"})
@@ -118,9 +122,27 @@ def clear_decision_token_cache() -> None:
         _TOKEN_CACHE.clear()
 
 
+def _env_or_secret(name: str) -> str | None:
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        return raw
+    return setup_store.read_setup_secret(name)
+
+
 def _rerank_opted_in() -> bool:
-    raw = os.environ.get(RERANK_ENV, "")
-    return isinstance(raw, str) and raw.strip().casefold() in _ON
+    raw_env = os.environ.get(RERANK_ENV)
+    if isinstance(raw_env, str) and raw_env.strip():
+        folded = raw_env.strip().casefold()
+        if folded in _OFF:
+            return False
+        return folded in _ON
+    stored = setup_store.read_setup_secret(RERANK_ENV)
+    return isinstance(stored, str) and stored.strip().casefold() in _ON
+
+
+def is_valid_gcp_project_id(value: object) -> bool:
+    """True when ``value`` matches a valid Google Cloud project ID or numeric project number."""
+    return isinstance(value, str) and bool(value) and _PROJECT_RE.fullmatch(value) is not None
 
 
 def _valid_header_secret(raw: object) -> str | None:
@@ -153,18 +175,26 @@ def _resolve_model_override(explicit_model: str | None) -> tuple[str | None, boo
     if explicit_model is not None:
         valid = _valid_model_name(explicit_model)
         return valid, valid is not None
-    raw_env = os.environ.get(MODEL_ENV)
-    if raw_env is None or not raw_env.strip():
+    raw_model = _env_or_secret(MODEL_ENV)
+    if raw_model is None or not raw_model.strip():
         return None, True
-    valid = _valid_model_name(raw_env)
+    valid = _valid_model_name(raw_model)
     return valid, valid is not None
 
 
 def _valid_project_id() -> str | None:
-    raw = os.environ.get(PROJECT_ENV, "").strip()
-    if not raw or _PROJECT_RE.fullmatch(raw) is None:
+    raw = _env_or_secret(PROJECT_ENV)
+    if not raw or not is_valid_gcp_project_id(raw):
         return None
     return raw
+
+
+def _gemini_api_key() -> str | None:
+    return _valid_header_secret(_env_or_secret(GEMINI_KEY_ENV))
+
+
+def _openrouter_api_key() -> str | None:
+    return _valid_header_secret(_env_or_secret(OPENROUTER_KEY_ENV))
 
 
 def _adc_credentials_path() -> Path:
@@ -559,14 +589,84 @@ def _post_decision_json(
     return parsed, status
 
 
+def _adc_file_is_present(adc_path: Path) -> bool:
+    try:
+        st = adc_path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def adc_authorized_user_present() -> bool:
+    """Zero-network, zero-subprocess check that valid local authorized_user ADC exists."""
+    return _read_adc_authorized_user(_adc_credentials_path()) is not None
+
+
+def adc_oauth_probe_state() -> tuple[Literal["ok", "missing", "invalid"], bytes | None]:
+    """Inspect local ADC offline and return refresh form bytes when valid.
+
+    Never invokes subprocesses or network calls, and never exposes filesystem paths.
+    """
+    adc_path = _adc_credentials_path()
+    try:
+        adc_path.lstat()
+    except FileNotFoundError:
+        return "missing", None
+    except OSError:
+        return "invalid", None
+    loaded = _read_adc_authorized_user(adc_path)
+    if loaded is None:
+        return "invalid", None
+    client_id, client_secret, refresh_token, _mtime_ns = loaded
+    form = urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
+        }
+    ).encode("utf-8")
+    return "ok", form
+
+
+def decision_reranker_health() -> dict[str, Any]:
+    """Zero-network, zero-subprocess, zero-secret health summary for the decision reranker."""
+    opted_in = _rerank_opted_in()
+    project_present = _valid_project_id() is not None
+    adc_path = _adc_credentials_path()
+    adc_present = _adc_file_is_present(adc_path)
+    adc_auth = _read_adc_authorized_user(adc_path) is not None if adc_present else False
+    gemini_present = _gemini_api_key() is not None
+    openrouter_present = _openrouter_api_key() is not None
+
+    mode: Literal["local_only", "google_cloud", "gemini_api_key", "openrouter"] = "local_only"
+    if opted_in:
+        if project_present and adc_auth:
+            mode = "google_cloud"
+        elif gemini_present:
+            mode = "gemini_api_key"
+        elif openrouter_present:
+            mode = "openrouter"
+
+    return {
+        "enabled": mode != "local_only",
+        "mode": mode,
+        "google_cloud_project_present": project_present,
+        "adc_present": adc_present,
+        "adc_authorized_user": adc_auth,
+        "gemini_key_present": gemini_present,
+        "openrouter_key_present": openrouter_present,
+    }
+
+
 def _configured_providers() -> tuple[str, ...]:
     providers: list[str] = []
     project = _valid_project_id()
     if project is not None and _read_adc_authorized_user(_adc_credentials_path()) is not None:
         providers.append("google_cloud")
-    if _valid_header_secret(os.environ.get(GEMINI_KEY_ENV)) is not None:
+    if _gemini_api_key() is not None:
         providers.append("google_ai_studio")
-    if _valid_header_secret(os.environ.get(OPENROUTER_KEY_ENV)) is not None:
+    if _openrouter_api_key() is not None:
         providers.append("openrouter")
     return tuple(providers)
 
@@ -644,7 +744,7 @@ def _call_provider(
         return _parse_decision_response(payload, questions)
 
     if provider == "google_ai_studio":
-        api_key = _valid_header_secret(os.environ.get(GEMINI_KEY_ENV))
+        api_key = _gemini_api_key()
         if api_key is None:
             return None
         model = model_override or DEFAULT_GOOGLE_MODEL
@@ -667,7 +767,7 @@ def _call_provider(
         return _parse_decision_response(payload, questions)
 
     if provider == "openrouter":
-        api_key = _valid_header_secret(os.environ.get(OPENROUTER_KEY_ENV))
+        api_key = _openrouter_api_key()
         if api_key is None:
             return None
         model = (

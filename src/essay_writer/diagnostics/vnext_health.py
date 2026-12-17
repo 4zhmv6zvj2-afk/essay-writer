@@ -20,6 +20,7 @@ from essay_writer.brief.programme import (
 )
 from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.decision_client import decision_reranker_health
 from essay_writer.research.resolvers import unpaywall_email
 from essay_writer.research.search import openalex_status
 from essay_writer.store.sequence_db import SequenceStore
@@ -311,6 +312,7 @@ def build_health_report(
         "consensus": setup_store.consensus_status(),
         "openalex": openalex_status(),
         "unpaywall": {"email_present": unpaywall_email() is not None},
+        "decision_reranker": decision_reranker_health(),
         "invent_forbid": True,
         "opening": ["new", "continue", "roll-forward", "archive", "unarchive", "delete"],
         "first_turn_card": prompt_text("chat/chat.md", "first_turn_card"),
