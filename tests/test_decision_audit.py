@@ -5122,3 +5122,236 @@ def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page
     # Page range pp. 10-15 ranked by lexical overlap -> top 3 pages are 12, 14, 15 (not blindly 10, 11, 12)
     s1_ref = c_orig["cited_refs"][0]
     assert s1_ref["pages"] == ["12", "14", "15"]
+
+
+def _make_single_page_pdf_variant(
+    *,
+    with_freetext_ap: bool = False,
+    with_page_metadata: bool = False,
+    with_image_xobject_metadata: bool = False,
+    with_piece_info: bool = False,
+    with_page_aa_js: bool = False,
+    incompressible_image_bytes: int = 0,
+) -> bytes:
+    """Build a minimal valid 1-page PDF with configurable security test features."""
+    import os
+
+    objs: list[bytes] = []
+    # 1: Catalog
+    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    # 2: Pages
+    objs.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+
+    extra_page_entries: list[bytes] = []
+    xobj_entries: list[bytes] = []
+    content_extra = b""
+
+    # Reserve slots dynamically starting at 6
+    # 3: Page (placeholder, filled below)
+    objs.append(b"")
+    # 4: Font
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    # 5: Contents (placeholder, filled below)
+    objs.append(b"")
+
+    def _add(obj_bytes: bytes) -> int:
+        objs.append(obj_bytes)
+        return len(objs)
+
+    if with_freetext_ap:
+        ap_id = _add(
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length 26 >>\n"
+            b"stream\n1 0 0 rg 0 0 200 50 re f\nendstream"
+        )
+        annot_id = _add(
+            f"<< /Type /Annot /Subtype /FreeText /Rect [100 500 300 550] "
+            f"/Contents (VISIBLE-FREE-TEXT-SECRET) /AP << /N {ap_id} 0 R >> >>".encode("ascii")
+        )
+        extra_page_entries.append(f"/Annots [{annot_id} 0 R]".encode("ascii"))
+
+    if with_page_metadata:
+        meta_stream = b"<x:xmpmeta>PAGE-LEVEL-SECRET-XMP</x:xmpmeta>"
+        meta_id = _add(
+            f"<< /Type /Metadata /Subtype /XML /Length {len(meta_stream)} >>\nstream\n".encode(
+                "ascii"
+            )
+            + meta_stream
+            + b"\nendstream"
+        )
+        extra_page_entries.append(f"/Metadata {meta_id} 0 R".encode("ascii"))
+
+    if with_image_xobject_metadata or incompressible_image_bytes > 0:
+        img_meta_clause = b""
+        if with_image_xobject_metadata:
+            imeta = b"<x:xmpmeta>IMAGE-XOBJ-SECRET-XMP</x:xmpmeta>"
+            imeta_id = _add(
+                f"<< /Type /Metadata /Subtype /XML /Length {len(imeta)} >>\nstream\n".encode(
+                    "ascii"
+                )
+                + imeta
+                + b"\nendstream"
+            )
+            img_meta_clause = f" /Metadata {imeta_id} 0 R".encode("ascii")
+        if incompressible_image_bytes > 0:
+            w, h = 200, max(1, incompressible_image_bytes // 600)
+            img_raw = os.urandom(w * h * 3)
+        else:
+            w, h = 2, 2
+            img_raw = b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00"
+        img_id = _add(
+            f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8{img_meta_clause.decode('ascii')} "
+            f"/Length {len(img_raw)} >>\nstream\n".encode("ascii")
+            + img_raw
+            + b"\nendstream"
+        )
+        xobj_entries.append(f"/Im0 {img_id} 0 R".encode("ascii"))
+        content_extra = b"\nq 200 0 0 200 72 200 cm /Im0 Do Q"
+
+    if with_piece_info:
+        extra_page_entries.append(b"/PieceInfo << /Illustrator << /Private (SECRET-APP-DATA) >> >>")
+
+    if with_page_aa_js:
+        extra_page_entries.append(b"/AA << /O << /S /JavaScript /JS (app.alert('secret')) >> >>")
+
+    res_xobj = (b" /XObject << " + b" ".join(xobj_entries) + b" >>") if xobj_entries else b""
+    extra_clause = (b" " + b" ".join(extra_page_entries)) if extra_page_entries else b""
+    objs[2] = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >>"
+        + res_xobj
+        + b" >> /Contents 5 0 R"
+        + extra_clause
+        + b" >>"
+    )
+    stream_body = (
+        b"BT /F1 12 Tf 72 720 Td (10) Tj 0 -20 Td (Figure 1 summary) Tj ET" + content_extra
+    )
+    objs[4] = (
+        f"<< /Length {len(stream_body)} >>\nstream\n".encode("ascii") + stream_body + b"\nendstream"
+    )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for idx, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
+def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded_save(
+    workspace: Path,
+) -> None:
+    from essay_writer.citations import cite_open
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9630-1"
+    seq_folder = work_dir(seq_id)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # Finding 1: Visible /FreeText with /AP appearance stream MUST NOT render into fallback PNG
+    clean_pdf = sources_dir / "clean.pdf"
+    clean_pdf.write_bytes(_make_single_page_pdf_variant())
+    freetext_pdf = sources_dir / "freetext.pdf"
+    freetext_pdf.write_bytes(_make_single_page_pdf_variant(with_freetext_ap=True))
+
+    clean_png = cite_open.render_pdf_page_png_bytes(clean_pdf, 0, essay_id=seq_id)
+    assert clean_png is not None
+    att_freetext = cite_open.extract_pdf_page_visual_attachment(freetext_pdf, 0, essay_id=seq_id)
+    assert att_freetext is not None
+    assert att_freetext[0] == "image/png"
+    assert att_freetext[1] == clean_png
+
+    # Finding 2: Page-level /Metadata, image-XObject /Metadata, /PieceInfo, and /AA JS
+    # MUST fail closed in slice_pdf_page_bytes (None) and fall back to image/png!
+    for label, kwargs in (
+        ("page_meta", {"with_page_metadata": True}),
+        ("img_xobj_meta", {"with_image_xobject_metadata": True}),
+        ("piece_info", {"with_piece_info": True}),
+        ("page_aa_js", {"with_page_aa_js": True}),
+    ):
+        variant_pdf = sources_dir / f"{label}.pdf"
+        variant_pdf.write_bytes(_make_single_page_pdf_variant(**kwargs))
+        assert cite_open.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
+        att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
+        assert att is not None and att[0] == "image/png", label
+
+    # Finding 3: Deep Form XObject DAG / traversal cap stays bounded cleanly
+    assert cite_open._MAX_VISUAL_FORM_DEPTH <= 4  # noqa: SLF001
+    assert cite_open._MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384  # noqa: SLF001
+    dag_objs: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> /XObject << /F0 6 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length 46 >>\nstream\nBT /F1 12 Tf 72 720 Td (10) Tj ET\n/F0 Do\nendstream",
+    ]
+    # 6-deep Form XObject DAG (each level calls the next twice -> 2^6 branches if unpruned)
+    for lvl in range(6):
+        if lvl < 5:
+            next_id = 7 + lvl
+            body = f"/F{lvl + 1} Do /F{lvl + 1} Do".encode("ascii")
+            dag_objs.append(
+                f"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] "
+                f"/Resources << /XObject << /F{lvl + 1} {next_id} 0 R >> >> "
+                f"/Length {len(body)} >>\nstream\n".encode("ascii")
+                + body
+                + b"\nendstream"
+            )
+        else:
+            leaf = b"10 10 40 40 re f"
+            dag_objs.append(
+                f"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] "
+                f"/Length {len(leaf)} >>\nstream\n".encode("ascii")
+                + leaf
+                + b"\nendstream"
+            )
+    dag_out = bytearray(b"%PDF-1.4\n")
+    dag_offs: list[int] = [0]
+    for i, ob in enumerate(dag_objs, start=1):
+        dag_offs.append(len(dag_out))
+        dag_out.extend(f"{i} 0 obj\n".encode("ascii") + ob + b"\nendobj\n")
+    dag_xref = len(dag_out)
+    dag_out.extend(f"xref\n0 {len(dag_objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in dag_offs[1:]:
+        dag_out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    dag_out.extend(
+        f"trailer\n<< /Size {len(dag_objs) + 1} /Root 1 0 R >>\nstartxref\n{dag_xref}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    dag_pdf = sources_dir / "form-dag.pdf"
+    dag_pdf.write_bytes(bytes(dag_out))
+    dag_metrics = cite_open.extract_printed_page_visual_metrics(dag_pdf, essay_id=seq_id)
+    assert "10" in dag_metrics and dag_metrics["10"][0] == 0
+
+    # Finding 4: _BoundedBytesWriter aborts early without allocating past max_bytes,
+    # and slice_pdf_page_bytes rejects oversized incompressible page early & falls back to PNG
+    writer = cite_open._BoundedBytesWriter(max_bytes=64)  # noqa: SLF001
+    assert writer.write(b"a" * 32) == 32
+    assert writer.getvalue() == b"a" * 32
+    with pytest.raises(cite_open._ByteLimitExceeded):  # noqa: SLF001
+        writer.write(b"b" * 33)
+    assert writer.exceeded is True
+    assert writer.getvalue() == b""
+
+    big_pdf = sources_dir / "big-incompressible.pdf"
+    big_pdf.write_bytes(_make_single_page_pdf_variant(incompressible_image_bytes=180_000))
+    assert cite_open.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000) is None
+    att_big = cite_open.extract_pdf_page_visual_attachment(
+        big_pdf, 0, essay_id=seq_id, max_bytes=1_200_000
+    )
+    assert att_big is not None and att_big[0] == "application/pdf"

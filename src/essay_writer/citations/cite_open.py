@@ -15,8 +15,8 @@ number stays in the article-number slot.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
-import io
 import itertools
 import json
 import os
@@ -76,6 +76,12 @@ MAX_PAGE_IMAGE_SIDE = 5000
 MAX_PAGE_IMAGE_PIXELS = 20_000_000
 _MULTIMODAL_RENDER_DPIS: tuple[int, ...] = (140, 110)
 _MAX_VISUAL_PAGE_OBJECTS = 4096
+_MAX_VISUAL_TRAVERSAL_OBJECTS = 16_384
+_MAX_VISUAL_FORM_DEPTH = 4
+_FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
+    rb"/(?:Metadata|PieceInfo|AA|JavaScript|JS|OpenAction|Launch|RichMedia|"
+    rb"Filespec|EF|EmbeddedFiles|AcroForm|XFA|Annots)(?![A-Za-z0-9_])"
+)
 MAX_PDF_CACHE_BYTES = MAX_DOC_TEXT_CHARS * 4 + 65_536
 
 # PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
@@ -3387,11 +3393,13 @@ def _inspect_pdf_pages_visual_objects(
     results: dict[int, tuple[float, bool]] = {}
     if not page_indices:
         return results
-    visual_filter = [
-        pdfium.raw.FPDF_PAGEOBJ_IMAGE,
-        pdfium.raw.FPDF_PAGEOBJ_PATH,
-        pdfium.raw.FPDF_PAGEOBJ_SHADING,
-    ]
+    visual_filter_set = frozenset(
+        {
+            pdfium.raw.FPDF_PAGEOBJ_IMAGE,
+            pdfium.raw.FPDF_PAGEOBJ_PATH,
+            pdfium.raw.FPDF_PAGEOBJ_SHADING,
+        }
+    )
     doc = None
     with PDFIUM_LOCK:
         try:
@@ -3414,11 +3422,17 @@ def _inspect_pdf_pages_visual_objects(
                     min_b = float("inf")
                     max_r = float("-inf")
                     max_t = float("-inf")
+                    visited = 0
                     inspected = 0
                     for obj in itertools.islice(
-                        pdf_page.get_objects(filter=visual_filter),
-                        _MAX_VISUAL_PAGE_OBJECTS + 1,
+                        pdf_page.get_objects(filter=None, max_depth=_MAX_VISUAL_FORM_DEPTH),
+                        _MAX_VISUAL_TRAVERSAL_OBJECTS + 1,
                     ):
+                        visited += 1
+                        if visited > _MAX_VISUAL_TRAVERSAL_OBJECTS:
+                            break
+                        if obj.type not in visual_filter_set:
+                            continue
                         inspected += 1
                         if inspected > _MAX_VISUAL_PAGE_OBJECTS:
                             has_visual = True
@@ -3519,6 +3533,59 @@ def extract_printed_page_visual_metrics(
     return metrics_map
 
 
+class _ByteLimitExceeded(Exception):
+    """Raised by ``_BoundedBytesWriter`` as soon as a write would exceed ``max_bytes``."""
+
+
+class _BoundedBytesWriter:
+    """In-memory byte writer that aborts early without retaining memory past ``max_bytes``."""
+
+    def __init__(self, *, max_bytes: int) -> None:
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+            raise ValueError("max_bytes must be a positive integer")
+        self.max_bytes = max_bytes
+        self.total_bytes = 0
+        self.exceeded = False
+        self._buf = bytearray()
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        size = len(data)
+        self.total_bytes += size
+        if self.exceeded or self.total_bytes > self.max_bytes:
+            self.exceeded = True
+            self._buf.clear()
+            raise _ByteLimitExceeded(f"PDF slice exceeded {self.max_bytes} bytes")
+        self._buf.extend(data)
+        return size
+
+    def getvalue(self) -> bytes:
+        return b"" if self.exceeded else bytes(self._buf)
+
+
+def _save_pdf_bounded(dst_doc: Any, *, max_bytes: int) -> bytes | None:
+    """Serialize ``dst_doc`` with early abort in PDFium as soon as ``max_bytes`` is exceeded."""
+    writer = _BoundedBytesWriter(max_bytes=max_bytes)
+    cb_type = dict(pdfium.raw.FPDF_FILEWRITE._fields_)["WriteBlock"]
+
+    def _write_block(_self: Any, p_data: Any, size: int) -> int:
+        chunk_len = int(size)
+        if chunk_len <= 0:
+            return 1
+        try:
+            writer.write(ctypes.string_at(p_data, chunk_len))
+        except _ByteLimitExceeded:
+            return 0
+        return 1
+
+    file_write = pdfium.raw.FPDF_FILEWRITE()
+    file_write.version = 1
+    file_write.WriteBlock = cb_type(_write_block)
+    ok = pdfium.raw.FPDF_SaveAsCopy(dst_doc.raw, ctypes.byref(file_write), 0)
+    if not ok or writer.exceeded:
+        return None
+    return writer.getvalue()
+
+
 def slice_pdf_page_bytes(
     path: Path,
     page_index: int,
@@ -3545,6 +3612,8 @@ def slice_pdf_page_bytes(
                 return None
             if src_doc.get_formtype() != pdfium.raw.FORMTYPE_NONE:
                 return None
+            if src_doc.count_attachments() > 0:
+                return None
             src_page = src_doc[page_index]
             try:
                 annot_count = int(pdfium.raw.FPDFPage_GetAnnotCount(src_page.raw))
@@ -3564,9 +3633,7 @@ def slice_pdf_page_bytes(
             finally:
                 dst_page.close()
 
-            buf = io.BytesIO()
-            dst_doc.save(buf)
-            sliced = buf.getvalue()
+            sliced = _save_pdf_bounded(dst_doc, max_bytes=max_pdf_bytes)
         except Exception:  # noqa: BLE001 - corrupt/unsupported page falls back cleanly to PNG
             return None
         finally:
@@ -3575,7 +3642,9 @@ def slice_pdf_page_bytes(
             if src_doc is not None:
                 src_doc.close()
 
-    if not sliced.startswith(b"%PDF-") or len(sliced) > max_pdf_bytes:
+    if sliced is None or not sliced.startswith(b"%PDF-") or len(sliced) > max_pdf_bytes:
+        return None
+    if _FORBIDDEN_SLICE_PDF_TOKENS_RE.search(sliced) is not None:
         return None
     return sliced
 
@@ -3687,7 +3756,13 @@ def render_pdf_page_png_bytes(
                         est_h = pt_h * scale
                     if est_w * est_h > MAX_PAGE_IMAGE_PIXELS:
                         scale *= (MAX_PAGE_IMAGE_PIXELS / (est_w * est_h)) ** 0.5
-                    bitmap = pdf_page.render(scale=scale, rev_byteorder=True, grayscale=False)
+                    bitmap = pdf_page.render(
+                        scale=scale,
+                        rev_byteorder=True,
+                        grayscale=False,
+                        draw_annots=False,
+                        may_draw_forms=False,
+                    )
                     try:
                         width = int(bitmap.width)
                         height = int(bitmap.height)
