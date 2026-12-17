@@ -518,7 +518,27 @@ _DOUBLE_L_EXCEPTIONS: Final[frozenset[str]] = frozenset(
 # Strictly linear O(N) regexes (no nested quantifiers, disjoint character classes).
 _POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)?")
-_JATS_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^<>]{1,200}>")
+_JATS_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^<>]{1,600}>")
+_PLACEHOLDER_ABSTRACT_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:abstract\s*:\s*)?"
+    r"(?:"
+    r"(?:an?\s+)?abstract\s+(?:is\s+)?(?:not\s+available|unavailable)"
+    r"|no\s+abstract\s+(?:is\s+)?(?:available|provided)"
+    r"|this\s+(?:article|paper|document|record|item|chapter)\s+has\s+no\s+abstract"
+    r")"
+    r"(?:\s+for\s+this\s+(?:article|paper|content|document|record|item|chapter|book|work))?"
+    r"(?:\s+so\s+a\s+preview\s+has\s+been\s+provided)?"
+    r"[.!;:,\s\-–—]*",
+    re.IGNORECASE,
+)
+_BOILERPLATE_NOTICE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:©|\(c\)|copyright|all\s+rights\s+reserved|rights\s+reserved|no\s+part\s+of\s+this|"
+    r"reproduced|transmitted|republication|permission|permissions|publisher|published\s+by|"
+    r"elsevier|wiley|springer|taylor\s*&\s*francis|sage\s+publications|"
+    r"oxford\s+university\s+press|cambridge\s+university\s+press|informa|"
+    r"preview|full\s+text|available\s+online|access\s+options)",
+    re.IGNORECASE,
+)
 _DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
     re.IGNORECASE,
@@ -721,8 +741,49 @@ def _sanitize_remote_text(text: object) -> str:
         return ""
     cleaned = _JATS_TAG_RE.sub(" ", text) if "<" in text else text
     cleaned = html.unescape(cleaned)
+    if "<" in cleaned:
+        cleaned = _JATS_TAG_RE.sub(" ", cleaned)
     cleaned = unicodedata.normalize("NFC", cleaned).translate(_BIDI_AND_CONTROL_TRANS)
     return " ".join(cleaned.split()).strip()
+
+
+def _is_placeholder_abstract(text: object) -> bool:
+    """True when an abstract is only a publisher 'no abstract available' / copyright placeholder."""
+    cleaned = _sanitize_remote_text(text)
+    if not cleaned:
+        return True
+    sentences = [part.strip() for part in _SENTENCE_BREAK_RE.split(cleaned) if part.strip()]
+    if not sentences:
+        return True
+    found_placeholder = False
+    for sentence in sentences:
+        match = _PLACEHOLDER_ABSTRACT_PREFIX_RE.match(sentence)
+        if match is not None:
+            found_placeholder = True
+            remainder = sentence[match.end() :].strip()
+            if not remainder:
+                continue
+            if _BOILERPLATE_NOTICE_MARKER_RE.search(remainder) is not None:
+                continue
+            if len(tokenize_academic_terms(remainder)) < 4:
+                continue
+            return False
+        if _BOILERPLATE_NOTICE_MARKER_RE.search(sentence) is not None:
+            continue
+        if len(tokenize_academic_terms(sentence)) < 4:
+            continue
+        return False
+    return found_placeholder
+
+
+def _candidate_with_effective_abstract(candidate: Mapping[str, Any]) -> Mapping[str, Any]:
+    raw_abs = candidate.get("abstract")
+    if isinstance(raw_abs, str) and raw_abs.strip():
+        return candidate
+    raw_snippet = candidate.get("abstract_snippet")
+    if isinstance(raw_snippet, str) and raw_snippet.strip():
+        return {**candidate, "abstract": raw_snippet}
+    return candidate
 
 
 def canonical_doi(raw: object) -> str:
@@ -1012,32 +1073,36 @@ def _evaluate_candidate(
         denom,
     ) = profile
 
+    title_raw = candidate.get("title")
+    abstract_raw = candidate.get("abstract")
+    abstract_text = abstract_raw if isinstance(abstract_raw, str) else ""
+    if abstract_text and _is_placeholder_abstract(abstract_text):
+        abstract_text = ""
+    abstract_tokens = tokenize_academic_terms(abstract_text)
+    title_only = len(abstract_tokens) < _TITLE_ONLY_ABSTRACT_THRESHOLD
+
     if not query_weights:
         return (
             RelevanceVerdict(
                 band="weak",
                 matched_terms=(),
                 matched_bigrams=(),
-                title_only=True,
+                title_only=title_only,
                 reason="No query terms provided.",
             ),
             0.0,
             0,
         )
 
-    title_raw = candidate.get("title")
-    abstract_raw = candidate.get("abstract")
     topic_str = _candidate_primary_topic(candidate)
 
     title_tokens = tokenize_academic_terms(title_raw if isinstance(title_raw, str) else "")
-    abstract_tokens = tokenize_academic_terms(abstract_raw if isinstance(abstract_raw, str) else "")
     topic_tokens = tokenize_academic_terms(topic_str)
 
     title_set = set(title_tokens)
     abstract_set = set(abstract_tokens)
     topic_set = set(topic_tokens)
     all_cand_terms = title_set | abstract_set | topic_set
-    title_only = len(abstract_tokens) < _TITLE_ONLY_ABSTRACT_THRESHOLD
 
     matched_list: list[str] = []
     weighted_sum = 0.0
@@ -1218,11 +1283,12 @@ def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
     decision_order: Sequence[str] | None = None,
 ) -> list[tuple[CandidateT, RelevanceVerdict]]:
     profile = _prepare_context_profile(context)
-    order_map = (
-        {key: pos for pos, key in enumerate(decision_order) if isinstance(key, str) and key}
-        if decision_order
-        else None
-    )
+    order_map: dict[str, int] | None = None
+    if decision_order:
+        order_map = {}
+        for pos, key in enumerate(decision_order):
+            if isinstance(key, str) and key:
+                order_map.setdefault(key, pos)
 
     # Tuple layout: (candidate, verdict, order_pos, score, capped_cites, url_prio, first_idx)
     entries: list[tuple[CandidateT, RelevanceVerdict, int, float, int, int, int]] = []
@@ -1372,9 +1438,7 @@ def select_decision_batch_indices(
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping) or _is_retracted_candidate(cand):
             continue
-        eval_cand: Mapping[str, Any] = cand
-        if not cand.get("abstract") and isinstance(cand.get("abstract_snippet"), str):
-            eval_cand = {**cand, "abstract": cand["abstract_snippet"]}
+        eval_cand = _candidate_with_effective_abstract(cand)
         verdict, _score, _cites = _evaluate_candidate(eval_cand, context, profile)
         if verdict.band == "off_topic":
             continue
@@ -1428,14 +1492,31 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
     profile = _prepare_context_profile(context)
     effective_skip = context.skip_off_topic if skip_off_topic is None else skip_off_topic
 
+    doi_verdicts: dict[str, DecisionVerdict] = {}
+    title_verdicts: dict[str, DecisionVerdict] = {}
+    for v_idx, raw_dv in verdicts_by_index.items():
+        if not isinstance(raw_dv, DecisionVerdict):
+            continue
+        if isinstance(v_idx, bool) or not isinstance(v_idx, int):
+            continue
+        if v_idx < 0 or v_idx >= len(candidates):
+            continue
+        v_cand = candidates[v_idx]
+        if not isinstance(v_cand, Mapping):
+            continue
+        v_doi = _canonical_doi(v_cand.get("doi"))
+        if v_doi and v_doi not in doi_verdicts:
+            doi_verdicts[v_doi] = raw_dv
+        v_title = _normalized_title_key(v_cand.get("title"))
+        if v_title and v_title not in title_verdicts:
+            title_verdicts[v_title] = raw_dv
+
     # Tuple layout: (cand, outcome, sort_score, co_cites, capped_cites, url_prio, first_idx)
     entries: list[tuple[CandidateT, QualitativeDecision, float, int, int, int, int]] = []
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping):
             continue
-        eval_cand: Mapping[str, Any] = cand
-        if not cand.get("abstract") and isinstance(cand.get("abstract_snippet"), str):
-            eval_cand = {**cand, "abstract": cand["abstract_snippet"]}
+        eval_cand = _candidate_with_effective_abstract(cand)
         lex_verdict, lex_score, lex_cites = _evaluate_candidate(eval_cand, context, profile)
         co_cites = _non_negative_int(cand.get("co_citation_count"))
         raw_cites = min(_non_negative_int(cand.get("cited_by_count")), _MAX_CITED_BY_TIEBREAK)
@@ -1467,8 +1548,16 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
             sort_score = lex_score
             capped_cites = raw_cites if prefer_cocitation else 0
         else:
-            raw_dv = verdicts_by_index.get(idx)
-            dv = raw_dv if isinstance(raw_dv, DecisionVerdict) else None
+            entry_dv = verdicts_by_index.get(idx)
+            dv = entry_dv if isinstance(entry_dv, DecisionVerdict) else None
+            if dv is None:
+                cand_doi = _canonical_doi(cand.get("doi"))
+                if cand_doi and cand_doi in doi_verdicts:
+                    dv = doi_verdicts[cand_doi]
+                else:
+                    cand_title = _normalized_title_key(cand.get("title"))
+                    if cand_title and cand_title in title_verdicts:
+                        dv = title_verdicts[cand_title]
             if dv is None:
                 outcome = QualitativeDecision(
                     verdict=lex_verdict,
@@ -1495,8 +1584,19 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 )
                 study_type: StudyType = dv.study_type  # type: ignore[assignment]
                 if lex_verdict.title_only:
-                    if study_type == "tangential_or_unclear" or is_low_fit:
-                        final_band: RelevanceBand = "weak"
+                    if (
+                        study_type == "tangential_or_unclear"
+                        and dv.discipline_fit >= 0.70
+                        and not is_low_fit
+                    ):
+                        final_band: RelevanceBand = "partial"
+                        demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
+                        check_needed = True
+                        reason = (
+                            "Title-only record aligns in topic; verify full text before citing."
+                        )
+                    elif study_type == "tangential_or_unclear" or is_low_fit:
+                        final_band = "weak"
                         demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
                         check_needed = True
                         reason = (
@@ -1589,14 +1689,14 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     prev_idx,
                 ) = deduped[existing_slot]
                 prev_rank_key = (
-                    _BAND_RANK[prev_outcome.verdict.band],
                     1 if prev_outcome.decision_applied else 0,
+                    _BAND_RANK[prev_outcome.verdict.band],
                     round(prev_score, 6),
                     prev_cites,
                 )
                 curr_rank_key = (
-                    _BAND_RANK[outcome.verdict.band],
                     1 if outcome.decision_applied else 0,
+                    _BAND_RANK[outcome.verdict.band],
                     round(sort_score, 6),
                     capped_cites,
                 )
@@ -1608,18 +1708,17 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 else:
                     winner_cand = prev_cand
                     winner_prio = prev_prio
+                best_co = max(prev_co, co_cites)
                 if curr_rank_key > prev_rank_key:
-                    best_outcome, best_score, best_co, best_cites = (
+                    best_outcome, best_score, best_cites = (
                         outcome,
                         sort_score,
-                        co_cites,
                         capped_cites,
                     )
                 else:
-                    best_outcome, best_score, best_co, best_cites = (
+                    best_outcome, best_score, best_cites = (
                         prev_outcome,
                         prev_score,
-                        prev_co,
                         prev_cites,
                     )
                 deduped[existing_slot] = (
@@ -1693,9 +1792,7 @@ def rank_snowball_candidates(
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping):
             continue
-        eval_cand: Mapping[str, Any] = cand
-        if not cand.get("abstract") and isinstance(cand.get("abstract_snippet"), str):
-            eval_cand = {**cand, "abstract": cand["abstract_snippet"]}
+        eval_cand = _candidate_with_effective_abstract(cand)
         verdict, score, _band_cites = _evaluate_candidate(eval_cand, effective_ctx, profile)
         co_cites = _non_negative_int(cand.get("co_citation_count"))
         capped_cites = min(_non_negative_int(cand.get("cited_by_count")), _MAX_CITED_BY_TIEBREAK)

@@ -97,6 +97,8 @@ _OPENROUTER_KEY = re.compile(r"\bsk-or-v1-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _XAI_TOKEN = re.compile(r"\bxai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])")
 _GOOGLE_API_KEY = re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])")
 _GOOGLE_OAUTH_TOKEN = re.compile(r"\bya29\.[0-9A-Za-z._\-]{8,}(?![0-9A-Za-z._\-])")
+_GOOGLE_REFRESH_TOKEN = re.compile(r"\b1//0[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")
+_GOOGLE_CLIENT_SECRET = re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])")
 _HOME_PATH = re.compile(
     r"""(?<![A-Za-z0-9._-])(?:/(?:private|System/Volumes/Data))?/(?:Users|home)/[^/\s"'`,;}\])<>\\]+""",
     re.IGNORECASE,
@@ -115,7 +117,7 @@ _REDACT_FIELDS = (
     "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
     "GEMINI_API_KEY|OPENROUTER_API_KEY|"
     "consensus_api_key|openalex_api_key|xai_api_key|gemini_api_key|openrouter_api_key|"
-    "unpaywall_email|proxy-authorization|set-cookie|cookie|"
+    "unpaywall_email|set-cookie|cookie|"
     "access_token|refresh_token|client_secret|private_key|x-goog-api-key|x-api-key|"
     "api_key|api-key|apikey|mailto|"
     + "pass"
@@ -131,33 +133,35 @@ _REDACT_FIELDS = (
 )
 _SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s*).+$")
 _AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?(?:proxy-)?authorization\s*=\s*).+$")
-_SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
+_SECRET_JSON = re.compile(
+    rf'(?i)("(?:{_REDACT_FIELDS}|(?:proxy-)?authorization)"\s*:\s*")(?:\\.|[^"\\])*(")'
+)
 _SECRET_ESCAPED_JSON = re.compile(
-    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\|\\[^"\\]|[^"\\])*(\\")'
+    rf'(?i)(\\"(?:{_REDACT_FIELDS}|(?:proxy-)?authorization)\\"\s*:\s*\\")(?:\\\\|\\[^"\\]|[^"\\])*(\\")'
 )
 _SECRET_SINGLE_JSON = re.compile(
-    rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
+    rf"(?i)('(?:{_REDACT_FIELDS}|(?:proxy-)?authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
 )
 _AUTH_HEADER = re.compile(
-    r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)\s+)[^\s"'\r\n}]+"""
+    r"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization\s*:\s*(?:bearer|basic|token|apikey)\s+)[^\s"'\\\r\n}]+"""
 )
 _AUTH_COLON = re.compile(
-    r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:proxy-)?authorization\s*:\s*)(?!\s*(?:bearer|basic|token)\s)[^\r\n]+"""
+    r"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization\s*:\s*)(?!\s*(?:bearer|basic|token|apikey)\s)[^\r\n]+"""
 )
-_COOKIE_HEADER = re.compile(r"""(?i)(?<![A-Za-z0-9_.\"-])\b((?:set-)?cookie\s*:\s*)[^\r\n]+""")
+_COOKIE_HEADER = re.compile(r"""(?i)(?<![A-Za-z0-9_.-])\b((?:set-)?cookie\s*:\s*)[^\r\n]+""")
 _SECRET_KV_QUOTED = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
+    rf"(?i)(?<![A-Za-z0-9_.-])((?:{_REDACT_FIELDS}|(?:proxy-)?authorization)\s*[:=]\s*)"
     rf"""(?:\\"(?:\\\\|\\[^"\\]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
 )
 _SECRET_KV_INLINE = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_.\"-])"
+    rf"(?i)(?<![A-Za-z0-9_.-])"
     rf"((?:proxy-)?authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
     rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
     rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
 )
-_X_API_KEY = re.compile(r"(?i)(x-(?:goog-)?api-key\s*[:=]\s*)\S+")
+_X_API_KEY = re.compile(r"""(?i)(x-(?:goog-)?api-key\s*[:=]\s*)[^\s"'\\}]+""")
 _QUERY_KEY = re.compile(
-    r"(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|openrouter_api_key|x-goog-api-key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#]+"
+    r"""(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|openrouter_api_key|x-goog-api-key|key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#"'<>]+"""
 )
 
 _SECRET_FILE_CACHE_MAX = 64
@@ -330,6 +334,8 @@ def _mask_known_patterns(text: str) -> str:
     cleaned = _XAI_TOKEN.sub(REDACTED, cleaned)
     cleaned = _GOOGLE_API_KEY.sub(REDACTED, cleaned)
     cleaned = _GOOGLE_OAUTH_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _GOOGLE_REFRESH_TOKEN.sub(REDACTED, cleaned)
+    cleaned = _GOOGLE_CLIENT_SECRET.sub(REDACTED, cleaned)
     cleaned = _OPENROUTER_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
     cleaned = _EMAIL.sub(REDACTED, cleaned)

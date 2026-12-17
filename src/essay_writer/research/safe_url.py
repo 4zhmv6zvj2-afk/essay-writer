@@ -807,19 +807,20 @@ def _read_capped(
     *,
     clock: Clock | None = None,
     read_budget: float | None = None,
+    deadline_at: float | None = None,
 ) -> bytes:
     """Read the whole body. Raise TooLarge rather than return a short read."""
     if _declared_too_large(headers, max_bytes):
         raise TooLarge(TOO_LARGE_COPY)
-    deadline = (
-        clock.now() + float(read_budget)
-        if clock is not None and read_budget is not None and read_budget > 0
-        else None
-    )
+    deadline: float | None = None
+    if clock is not None and read_budget is not None and read_budget > 0:
+        deadline = clock.now() + float(read_budget)
+    if deadline_at is not None:
+        deadline = deadline_at if deadline is None else min(deadline, deadline_at)
     chunks: list[bytes] = []
     total = 0
     while True:
-        if deadline is not None and clock is not None and clock.now() > deadline:
+        if deadline is not None and clock is not None and clock.now() >= deadline:
             raise TimeoutError("read deadline exceeded")
         chunk = raw.read(_READ_CHUNK)
         if not chunk:
@@ -839,9 +840,17 @@ def _read_error_body(
     *,
     clock: Clock | None = None,
     read_budget: float | None = None,
+    deadline_at: float | None = None,
 ) -> bytes:
     try:
-        return _read_capped(exc, exc.headers, max_bytes, clock=clock, read_budget=read_budget)
+        return _read_capped(
+            exc,
+            exc.headers,
+            max_bytes,
+            clock=clock,
+            read_budget=read_budget,
+            deadline_at=deadline_at,
+        )
     finally:
         try:
             exc.close()
@@ -889,6 +898,26 @@ def _retry_after_seconds(headers: Any) -> float | None:
     return min(delay, MAX_RETRY_AFTER)
 
 
+def _retry_sleep(
+    clock: Clock,
+    attempt: int,
+    *,
+    delay: float | None = None,
+    deadline_at: float | None = None,
+) -> bool:
+    """Sleep for retry backoff bounded by deadline_at. Return False when budget is exhausted."""
+    now = clock.now()
+    wait = (0.05 * (2**attempt) + (now % 0.01)) if delay is None else delay
+    if deadline_at is not None:
+        remaining = deadline_at - now
+        if remaining <= 0.0:
+            return False
+        wait = min(wait, remaining)
+    _note_read("read-retry", disposition="retry")
+    clock.sleep(wait)
+    return True
+
+
 def _status_action(
     status: int,
     attempt: int,
@@ -896,19 +925,19 @@ def _status_action(
     timer: Clock,
     body: Any,
     headers: Any = None,
+    *,
+    deadline_at: float | None = None,
 ) -> Literal["retry", "gave_up", "keep"]:
     """Close and classify one retryable HTTP status. Other statuses stay open."""
     if status not in _RETRY_STATUSES:
         return "keep"
     _close(body)
     if attempt + 1 < attempts:
-        _note_read("read-retry", disposition="retry")
         delay = _retry_after_seconds(headers) if status in {429, 503} else None
-        if delay is not None:
-            timer.sleep(delay)
-        else:
-            _pause(timer, attempt)
-        return "retry"
+        if _retry_sleep(timer, attempt, delay=delay, deadline_at=deadline_at):
+            return "retry"
+        _note_read("read-fallback", disposition="fallback")
+        return "gave_up"
     _note_read("read-fallback", disposition="fallback")
     return "gave_up"
 
@@ -966,6 +995,7 @@ def open_url(
         attempts = max(1, min(max_attempts, READ_ATTEMPTS))
     timer = clock or _CLOCK
     opener = transport or _open
+    deadline_at: float | None = (timer.now() + deadline_cap) if deadline_cap is not None else None
     connect = timeout if connect_timeout is None else connect_timeout
     read = timeout if read_timeout is None else read_timeout
     read_budget = max(60.0, float(read) * 6.0)
@@ -987,6 +1017,18 @@ def open_url(
     safe_headers = _validate_headers(headers)
     last_status = 0
     for attempt in range(attempts):
+        attempt_connect = float(connect)
+        attempt_read = float(read)
+        if deadline_at is not None:
+            remaining = deadline_at - timer.now()
+            if remaining <= 0.0:
+                _note_read("read-fallback", disposition="fallback")
+                raise GaveUp(
+                    _status_copy(last_status) if last_status else TIMEOUT_COPY,
+                    status=last_status or None,
+                )
+            attempt_connect = min(attempt_connect, remaining)
+            attempt_read = min(attempt_read, remaining)
         raw: Any = None
         try:
             try:
@@ -1002,31 +1044,52 @@ def open_url(
             if normalized_hosts is not None:
                 request._safe_url_allowed_hosts = normalized_hosts  # type: ignore[attr-defined]
             request._safe_url_allow_redirects = bool(allow_redirects)  # type: ignore[attr-defined]
-            request._connect_timeout = connect  # type: ignore[attr-defined]
-            request._read_timeout = read  # type: ignore[attr-defined]
+            request._connect_timeout = attempt_connect  # type: ignore[attr-defined]
+            request._read_timeout = attempt_read  # type: ignore[attr-defined]
             request._safe_url_clock = timer  # type: ignore[attr-defined]
             try:
-                raw = opener(request, connect)
+                raw = opener(request, attempt_connect)
             except ValueError:
                 raise BlockedURL("invalid request header") from None
             except urllib.error.HTTPError as exc:
                 status = int(exc.code or 0)
+                last_status = status
                 if not allow_redirects and status in {301, 302, 303, 307, 308}:
                     _close(exc)
                     raise BlockedURL("redirects are not allowed") from None
                 if status == 429:
                     error_body = _read_error_body(
-                        exc, max_bytes, clock=timer, read_budget=error_budget
+                        exc,
+                        max_bytes,
+                        clock=timer,
+                        read_budget=error_budget,
+                        deadline_at=deadline_at,
                     )
                     if is_quota_cap_body(error_body):
                         return Response(status, exc.headers, error_body)
-                    action = _status_action(status, attempt, attempts, timer, exc, exc.headers)
+                    action = _status_action(
+                        status,
+                        attempt,
+                        attempts,
+                        timer,
+                        exc,
+                        exc.headers,
+                        deadline_at=deadline_at,
+                    )
                     if action == "retry":
                         continue
                     if action == "gave_up":
                         raise GaveUp(_status_copy(status), status=status) from None
                     return Response(status, exc.headers, error_body)
-                action = _status_action(status, attempt, attempts, timer, exc, exc.headers)
+                action = _status_action(
+                    status,
+                    attempt,
+                    attempts,
+                    timer,
+                    exc,
+                    exc.headers,
+                    deadline_at=deadline_at,
+                )
                 if action == "retry":
                     continue
                 if action == "gave_up":
@@ -1034,7 +1097,13 @@ def open_url(
                 return Response(
                     status,
                     exc.headers,
-                    _read_error_body(exc, max_bytes, clock=timer, read_budget=error_budget),
+                    _read_error_body(
+                        exc,
+                        max_bytes,
+                        clock=timer,
+                        read_budget=error_budget,
+                        deadline_at=deadline_at,
+                    ),
                 )
             status = int(getattr(raw, "status", 200) or 200)
             if not allow_redirects and status in {301, 302, 303, 307, 308}:
@@ -1045,11 +1114,24 @@ def open_url(
             response_headers = getattr(raw, "headers", None)
             if status == 429:
                 body = _read_capped(
-                    raw, response_headers, max_bytes, clock=timer, read_budget=error_budget
+                    raw,
+                    response_headers,
+                    max_bytes,
+                    clock=timer,
+                    read_budget=error_budget,
+                    deadline_at=deadline_at,
                 )
                 if is_quota_cap_body(body):
                     return Response(status, response_headers, body)
-                action = _status_action(status, attempt, attempts, timer, raw, response_headers)
+                action = _status_action(
+                    status,
+                    attempt,
+                    attempts,
+                    timer,
+                    raw,
+                    response_headers,
+                    deadline_at=deadline_at,
+                )
                 if action == "retry":
                     raw = None
                     continue
@@ -1057,7 +1139,15 @@ def open_url(
                     raw = None
                     raise GaveUp(_status_copy(status), status=status) from None
                 return Response(status, response_headers, body)
-            action = _status_action(status, attempt, attempts, timer, raw, response_headers)
+            action = _status_action(
+                status,
+                attempt,
+                attempts,
+                timer,
+                raw,
+                response_headers,
+                deadline_at=deadline_at,
+            )
             if action == "retry":
                 raw = None
                 continue
@@ -1065,7 +1155,12 @@ def open_url(
                 raw = None
                 raise GaveUp(_status_copy(status), status=status) from None
             body = _read_capped(
-                raw, response_headers, max_bytes, clock=timer, read_budget=read_budget
+                raw,
+                response_headers,
+                max_bytes,
+                clock=timer,
+                read_budget=read_budget,
+                deadline_at=deadline_at,
             )
             return Response(status, response_headers, body)
         except GaveUp:
@@ -1078,9 +1173,8 @@ def open_url(
             raise
         except (http.client.HTTPException, TimeoutError, urllib.error.URLError, OSError) as exc:
             if attempt + 1 < attempts and _retryable(exc):
-                _note_read("read-retry", disposition="retry")
-                _pause(timer, attempt)
-                continue
+                if _retry_sleep(timer, attempt, deadline_at=deadline_at):
+                    continue
             if _retryable(exc):
                 _note_read("read-fallback", disposition="fallback")
                 raise GaveUp(_failure_copy(exc)) from exc

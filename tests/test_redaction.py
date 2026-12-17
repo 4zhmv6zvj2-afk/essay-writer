@@ -107,3 +107,76 @@ def test_repo_hygiene_flags_openrouter_sk_or_v1_keys(tmp_path: Path) -> None:
     (repo / "leak.py").write_text(f"KEY = {or_token!r}\n", encoding="utf-8")
     violations = hygiene.scan_repo(repo, include_untracked=True)
     assert any("secret material" in v for v in violations)
+
+
+def test_redacts_double_quoted_headers_inline_kv_google_oauth_and_query_key() -> None:
+    refresh_val = "1//" + "0gAbCdEfGhIjKlMnOpQrStUvWxYz01"
+    client_sec_val = "GOCSPX" + "-BareClientSecret987654"
+    basic_val = "dXNlcjpzZWNyZXRwYXNz"
+    apikey_val = "ApiKeyDoubleQuoted999"
+    cookie_val = "DoubleQuotedCookie777"
+    set_cookie_val = "DoubleQuotedSetCookie666"
+    inline_refresh_val = "InlineRefreshVal555"
+    inline_csec_val = "InlineClientSec444"
+    qkey_1 = "QueryParamKeySecret111"
+    qkey_2 = "QueryParamKeySecret222"
+
+    sample = "\n".join(
+        [
+            f'curl -H "Authorization: Basic {basic_val}" https://api.example.org/v1',
+            f'curl -H "Authorization: ApiKey {apikey_val}" https://api.example.org/v1',
+            f'curl -H "Proxy-Authorization: Basic {basic_val}" https://api.example.org/v1',
+            f'curl -H "Cookie: session={cookie_val}; theme=dark" https://api.example.org/v1',
+            f'resp -H "Set-Cookie: sid={set_cookie_val}; Path=/; HttpOnly"',
+            f'curl -d "refresh_token={inline_refresh_val}&client_secret={inline_csec_val}"',
+            f"bare oauth refresh {refresh_val} and bare client secret {client_sec_val}",
+            f"https://generativelanguage.googleapis.com/v1beta/decisions?key={qkey_1}",
+            f"https://example.org/endpoint?foo=bar&key={qkey_2}#top",
+            f'multi "Authorization: Basic {basic_val}" {refresh_val} {client_sec_val} ?key={qkey_1}',
+        ]
+    )
+
+    scrubbed = redaction.redact_text(sample)
+    for secret in (
+        refresh_val,
+        client_sec_val,
+        basic_val,
+        apikey_val,
+        cookie_val,
+        set_cookie_val,
+        inline_refresh_val,
+        inline_csec_val,
+        qkey_1,
+        qkey_2,
+    ):
+        assert secret not in scrubbed, f"leaked {secret!r} in {scrubbed!r}"
+    assert redaction.redact_text(scrubbed) == scrubbed
+
+    # Preserves valid JSON structure when redacting JSON keys and query params.
+    raw_json = json.dumps(
+        {
+            "authorization": f"Basic {basic_val}",
+            "cookie": f"sid={cookie_val}",
+            "refresh_token": refresh_val,
+            "client_secret": client_sec_val,
+            "url": f"https://example.org/v1?key={qkey_1}",
+            "ok": True,
+        }
+    )
+    parsed = json.loads(redaction.redact_text(raw_json))
+    assert parsed["authorization"] == redaction.REDACTED
+    assert parsed["cookie"] == redaction.REDACTED
+    assert parsed["refresh_token"] == redaction.REDACTED
+    assert parsed["client_secret"] == redaction.REDACTED
+    assert parsed["url"] == f"https://example.org/v1?key={redaction.REDACTED}"
+    assert parsed["ok"] is True
+
+    # Benign prose without secrets stays intact.
+    benign = "Key findings for section 1//0 show key=primary behavior in GOCSPX notes."
+    assert redaction.redact_text(benign) == benign
+
+    # Strictly linear O(N) runtime on adversarial repeated prefixes.
+    adv = ("1//" + "0abc " + "GOCSPX" + "-short " + "?key= ") * 2000
+    t0 = time.monotonic()
+    _ = redaction.redact_text(adv)
+    assert time.monotonic() - t0 < 1.0
