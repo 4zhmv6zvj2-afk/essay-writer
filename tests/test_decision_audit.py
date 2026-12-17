@@ -2664,3 +2664,790 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
         sub_res2["data"]["review_context"]["priority_rubric_criteria"]
         == sub_rctx["priority_rubric_criteria"]
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Multimodal Scanned-PDF Page Index, In-Memory PNG Rendering, & Review Grounding
+# ---------------------------------------------------------------------------
+
+
+def test_cite_open_page_index_map_and_in_memory_png_render_zero_disk_writes(
+    workspace: Path,
+    tmp_path: Path,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.citations import cite_open
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9601-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # Real 2-page PDF: page 1 (printed 10) has >= 100 chars; page 2 (printed 11) is a low-text figure page (< 100 chars)
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "10",
+                "Congestion pricing across central bus corridors produced statistically robust "
+                "improvements in peak headway reliability across twelve metropolitan routes.",
+            ],
+            [
+                "11",
+                "Figure 2: Bus speed chart",
+            ],
+        ]
+    )
+    pdf_path = sources_dir / "scanned-chart.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    txt_path = sources_dir / "notes.txt"
+    txt_path.write_text("Plain text source notes.", encoding="utf-8")
+
+    # Symlinked PDF inside essay folder pointing outside -> must be rejected everywhere
+    outside_pdf = tmp_path / "outside.pdf"
+    outside_pdf.write_bytes(pdf_bytes)
+    symlink_pdf = sources_dir / "escape.pdf"
+    symlink_pdf.symlink_to(outside_pdf)
+
+    # Tampered PDF whose on-disk SHA does not match catalog
+    tampered_pdf = sources_dir / "tampered.pdf"
+    tampered_pdf.write_bytes(pdf_bytes)
+
+    before_entries = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+
+    # 1. extract_printed_page_index_map returns {printed_page: (0-based_idx, stripped_char_count)}
+    idx_map = cite_open.extract_printed_page_index_map(pdf_path, essay_id=seq_id)
+    assert "10" in idx_map and "11" in idx_map
+    p10_idx, p10_chars = idx_map["10"]
+    p11_idx, p11_chars = idx_map["11"]
+    assert p10_idx == 0 and p10_chars >= 100
+    assert p11_idx == 1 and p11_chars < 100
+
+    # Rejects symlinks, non-.pdf, and unconfined paths
+    assert cite_open.extract_printed_page_index_map(symlink_pdf, essay_id=seq_id) == {}
+    assert cite_open.extract_printed_page_index_map(txt_path, essay_id=seq_id) == {}
+    assert cite_open.extract_printed_page_index_map(outside_pdf, essay_id=seq_id) == {}
+
+    # 2. render_pdf_page_png_bytes renders valid metadata-stripped PNG in memory with zero disk writes
+    png_bytes = cite_open.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id)
+    assert png_bytes is not None
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    assert b"IHDR" in png_bytes and b"IDAT" in png_bytes and b"IEND" in png_bytes
+    assert b"%PDF-" not in png_bytes
+    assert len(png_bytes) <= 1_200_000
+
+    # Rejects impossible tight cap cleanly (returns None), invalid indices, symlinks, non-.pdf, unconfined
+    assert (
+        cite_open.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id, max_png_bytes=32) is None
+    )
+    assert cite_open.render_pdf_page_png_bytes(pdf_path, -1, essay_id=seq_id) is None
+    assert cite_open.render_pdf_page_png_bytes(pdf_path, 99, essay_id=seq_id) is None
+    assert cite_open.render_pdf_page_png_bytes(pdf_path, True, essay_id=seq_id) is None  # type: ignore[arg-type]
+    assert cite_open.render_pdf_page_png_bytes(symlink_pdf, 0, essay_id=seq_id) is None
+    assert cite_open.render_pdf_page_png_bytes(txt_path, 0, essay_id=seq_id) is None
+    assert cite_open.render_pdf_page_png_bytes(outside_pdf, 0, essay_id=seq_id) is None
+
+    # 3. load_verified_pdf_page_index_maps skips retracted, missing, symlinked, non-.pdf, and SHA-tampered
+    good_sha = file_sha256(pdf_path)
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Verified Scanned Chart Paper",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/scanned-chart.pdf",
+                file_sha256=good_sha,
+                printed_pages=("10", "11"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Retracted Paper",
+                authors=("Jones, A.",),
+                year="2023",
+                locator="sources/scanned-chart.pdf",
+                file_sha256=good_sha,
+                printed_pages=("10", "11"),
+                retracted=True,
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Missing Paper",
+                authors=("Lee, K.",),
+                year="2022",
+                locator="sources/missing.pdf",
+                file_sha256=good_sha,
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Symlinked Paper",
+                authors=("Patel, R.",),
+                year="2022",
+                locator="sources/escape.pdf",
+                file_sha256=good_sha,
+            ),
+            EvidenceRecord(
+                source_id="S5",
+                title="Non-PDF Source",
+                authors=("Kim, D.",),
+                year="2021",
+                locator="sources/notes.txt",
+                file_sha256=file_sha256(txt_path),
+            ),
+            EvidenceRecord(
+                source_id="S6",
+                title="SHA Tampered Paper",
+                authors=("Brown, M.",),
+                year="2024",
+                locator="sources/tampered.pdf",
+                file_sha256="0" * 64,
+            ),
+        )
+    )
+    pdf_paths, page_index_maps = load_verified_pdf_page_index_maps(
+        seq_id, catalog, base_dir=seq_folder
+    )
+    assert set(pdf_paths.keys()) == {"S1"}
+    assert set(page_index_maps.keys()) == {"S1"}
+    assert page_index_maps["S1"]["11"][0] == 1
+    assert page_index_maps["S1"]["11"][1] < 100
+
+    # Zero disk writes anywhere inside seq_folder (no page-images/, no extracted-text/, no pdf-read-gaps.json)
+    after_entries = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+    assert after_entries == before_entries
+    assert not (seq_folder / "page-images").exists()
+    assert not (seq_folder / "extracted-text").exists()
+
+
+def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circuits(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.citations import cite_open
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
+    from essay_writer.research import decision_audit
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9602-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 5-page PDF: page 10 (>= 100 chars), pages 11, 12, 13, 14 (< 100 chars each)
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "10",
+                "Congestion pricing reduced average bus journey times across twelve metropolitan "
+                "transit corridors during weekday peak periods with consistent statistical precision.",
+            ],
+            ["11", "Figure 1: Peak delay"],
+            ["12", "Table 2: Route speeds"],
+            ["13", "Figure 3: Fare revenue"],
+            ["14", "Figure 4: Fleet reliability"],
+        ]
+    )
+    pdf_path = sources_dir / "secret-student-upload-name.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    sha1 = file_sha256(pdf_path)
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Charts Study",
+                authors=("SecretAuthorSurname, Jane",),
+                year="2024",
+                locator="sources/secret-student-upload-name.pdf",
+                file_sha256=sha1,
+                printed_pages=("10", "11", "12", "13", "14"),
+            ),
+        )
+    )
+    pdf_paths, idx_maps = load_verified_pdf_page_index_maps(seq_id, catalog, base_dir=seq_folder)
+    assert set(idx_maps["S1"].keys()) == {"10", "11", "12", "13", "14"}
+    assert idx_maps["S1"]["10"][1] >= 100
+    for ptok in ("11", "12", "13", "14"):
+        assert idx_maps["S1"][ptok][1] < 100
+
+    # High-text only manuscript -> 0 renders & 0 HTTP calls
+    high_sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown="Bus journeys shortened in peak hours [@S1, p. 10].",
+    )
+    high_ms = _build_manuscript(seq_id, (high_sec,), title="SECRET MANUSCRIPT TITLE")
+
+    # Low-text manuscript citing 4 distinct low-text pages + 1 duplicate + 1 pure quote + PII/path
+    low_sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=(
+            "Figure 1 proves delays fell 40 percent for student@example.com in /Users/alice/private [@S1, p. 11]. "
+            "A second sentence also cites the same chart [@S1, p. 11]. "
+            "Table 2 shows route speeds doubled [@S1, p. 12]. "
+            "Figure 3 shows fare revenue tripled [@S1, p. 13]. "
+            "Figure 4 shows reliability quadrupled [@S1, p. 14]. "
+            '"Figure 1: Peak delay" [@S1, p. 11].'
+        ),
+    )
+    low_ms = _build_manuscript(seq_id, (low_sec,), title="SECRET MANUSCRIPT TITLE")
+
+    render_calls: list[tuple[str, int]] = []
+    real_render = cite_open.render_pdf_page_png_bytes
+
+    def spy_render(
+        path: Path, page_index: int, *, essay_id: str | None = None, max_png_bytes: int = 1_200_000
+    ) -> bytes | None:
+        render_calls.append((path.name, page_index))
+        return real_render(path, page_index, essay_id=essay_id, max_png_bytes=max_png_bytes)
+
+    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+
+    posted_bodies: list[dict[str, Any]] = []
+    post_mode = {"status": 200}
+
+    def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
+        assert urllib.parse.urlparse(url).hostname in {
+            "generativelanguage.googleapis.com",
+            "aiplatform.googleapis.com",
+            "oauth2.googleapis.com",
+        }
+        if urllib.parse.urlparse(url).hostname == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-mm-cache-test", "expires_in": 3600})
+        if post_mode["status"] == 429:
+            return _resp({"error": "rate_limited"}, status=429)
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        posted_bodies.append(body)
+        qids = list(body["questions"].keys())
+        answers: dict[str, Any] = {}
+        for qid in qids:
+            if qid.endswith("_rev"):
+                # Promote c02 via internal _rev reversal threshold (>= 0.70)
+                answers[qid] = {"probability": 0.88 if qid == "c02_rev" else 0.05}
+            elif qid == "c01":
+                answers[qid] = {"choice": "contradicted", "confidence": 0.92}
+            elif qid == "c03":
+                answers[qid] = {"choice": "extrapolatory", "confidence": 0.81}
+            else:
+                answers[qid] = {"choice": "supported", "confidence": 0.90}
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("mm-openrouter"))
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("MmAuditKey"))
+
+    # 1. OpenRouter-pinned session -> 0 renders & 0 HTTP calls
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_index_maps=idx_maps,
+            cache_dir=seq_folder,
+        )
+        is None
+    )
+    assert render_calls == [] and posted_bodies == []
+
+    # 2. Gemini active, but high-text page (>= 100 chars) only -> 0 renders & 0 HTTP calls
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            seq_id,
+            high_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_index_maps=idx_maps,
+            cache_dir=seq_folder,
+        )
+        is None
+    )
+    assert render_calls == [] and posted_bodies == []
+
+    # 3. 429 error returns None and NEVER writes cache
+    post_mode["status"] = 429
+    outcomes_429: list[str] = []
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_index_maps=idx_maps,
+            cache_dir=seq_folder,
+            outcomes_out=outcomes_429,
+        )
+        is None
+    )
+    assert "rate_limited" in outcomes_429
+    assert not (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).exists()
+
+    # 4. Healthy run: 1 single POST packing 3 deduplicated pages (cap=3) and 4 eligible non-quote sentences
+    post_mode["status"] = 200
+    render_calls.clear()
+    posted_bodies.clear()
+    verdicts = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=seq_folder,
+    )
+    assert verdicts is not None
+    assert len(posted_bodies) == 1
+    assert len(render_calls) == 3  # deduplicated + capped at MAX_MULTIMODAL_AUDIT_PAGES=3
+
+    sent = posted_bodies[0]
+    assert isinstance(sent["input"], list)
+    assert sent["input"][0]["type"] == "text"
+    image_items = [part for part in sent["input"][1:] if part.get("type") == "image"]
+    assert len(image_items) == 3
+    assert all(part["mime_type"] == "image/png" for part in image_items)
+
+    # Privacy envelope checks: scrubbed email/path, opaque IDs, no locator/filename/author/title
+    text_blob = sent["input"][0]["text"]
+    env = json.loads(text_blob)
+    assert [img["image_id"] for img in env["images"]] == ["img01", "img02", "img03"]
+    assert "secret-student-upload-name" not in text_blob
+    assert "SecretAuthorSurname" not in text_blob
+    assert "SECRET MANUSCRIPT TITLE" not in text_blob
+    assert "student@example.com" not in text_blob
+    assert "/Users/alice/private" not in text_blob
+    # Pure quote sentence (6th sentence) and 4th-page sentence (p. 14 beyond cap=3) excluded
+    assert len(env["claims"]) == 4
+
+    # Verdicts include reversal promotion on c02 -> contradicted, zero floats
+    sents_in_order = [u.sentence_id for p in low_sec.paragraphs for u in p]
+    assert verdicts[sents_in_order[0]] == "contradicted"
+    assert verdicts[sents_in_order[1]] == "contradicted"  # promoted via c02_rev=0.88
+    assert verdicts[sents_in_order[2]] == "extrapolatory"
+    assert verdicts[sents_in_order[3]] == "supported"
+    assert sents_in_order[4] not in verdicts  # page 14 beyond 3-page cap
+    assert sents_in_order[5] not in verdicts  # pure quote skipped
+
+    # Cache file is 0600, contains ZERO image bytes, ZERO floats, ZERO prose
+    cache_path = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
+    assert cache_path.is_file()
+    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    raw_cache = cache_path.read_text(encoding="utf-8")
+    parsed_cache = json.loads(raw_cache)
+    _no_floats_anywhere(parsed_cache)
+    assert "iVBOR" not in raw_cache  # base64 PNG prefix must NEVER be cached
+    assert "Figure 1 proves" not in raw_cache
+    assert not (seq_folder / "page-images").exists()
+
+    # 5. Repeat call hits cache with 0 renders & 0 HTTP calls!
+    render_calls.clear()
+    posted_bodies.clear()
+    verdicts_cached = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=seq_folder,
+    )
+    assert verdicts_cached == verdicts
+    assert render_calls == []
+    assert posted_bodies == []
+
+    # 5b. Cache invalidates on cited PDF file_sha256 change
+    updated_catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Charts Study",
+                authors=("SecretAuthorSurname, Jane",),
+                year="2024",
+                locator="sources/secret-student-upload-name.pdf",
+                file_sha256="f" * 64,
+                printed_pages=("10", "11", "12", "13", "14"),
+            ),
+        )
+    )
+    verdicts_rehashed = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=updated_catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=seq_folder,
+    )
+    assert verdicts_rehashed == verdicts
+    assert len(posted_bodies) == 1
+    assert len(render_calls) == 3
+
+    # 5c. Provider-pin isolation: switching pin from gemini to google_cloud does NOT reuse gemini cache
+    gcloud_dir = tmp_path / "gcloud_mm_iso"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    (gcloud_dir / "application_default_credentials.json").write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid.apps.googleusercontent.com",
+                "client_secret": "csecret-iso",
+                "refresh_token": "1//refresh-iso",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "essay-mm-iso-2026")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+    render_calls.clear()
+    posted_bodies.clear()
+    verdicts_gcp = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=seq_folder,
+    )
+    assert verdicts_gcp == verdicts
+    assert len(posted_bodies) == 1
+    assert len(render_calls) == 3
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # 5d. Symlinked cache file is never written or read through (falls back to memory LRU)
+    sym_dir = tmp_path / "mm_sym_cache"
+    sym_dir.mkdir()
+    victim = tmp_path / "mm_victim.json"
+    victim.write_text('{"untouched": true}\n', encoding="utf-8")
+    (sym_dir / decision_audit.AUDIT_CACHE_FILENAME).symlink_to(victim)
+    decision_audit.reset_audit_cache_for_tests()
+    render_calls.clear()
+    posted_bodies.clear()
+    s1 = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=sym_dir,
+    )
+    s2 = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=sym_dir,
+    )
+    assert s1 == s2 == verdicts
+    assert len(posted_bodies) == 1
+    assert victim.read_text(encoding="utf-8") == '{"untouched": true}\n'
+
+    # 5e. Oversized PNGs (render returning None) fail closed cleanly with 0 HTTP calls
+    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", lambda *_a, **_kw: None)
+    decision_audit.reset_audit_cache_for_tests()
+    posted_bodies.clear()
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            seq_id,
+            low_ms,
+            evidence=catalog,
+            verified_pdf_paths=pdf_paths,
+            page_index_maps=idx_maps,
+            cache_dir=tmp_path / "mm_oversized",
+        )
+        is None
+    )
+    assert posted_bodies == []
+    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+
+    # 6. Archived mode uses memory LRU without creating disk cache
+    arch_dir = tmp_path / "mm_archived"
+    arch_dir.mkdir()
+    decision_audit.reset_audit_cache_for_tests()
+    render_calls.clear()
+    posted_bodies.clear()
+    a1 = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=arch_dir,
+        is_archived=True,
+    )
+    a2 = decision_audit.audit_draft_claims_multimodal(
+        seq_id,
+        low_ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_index_maps=idx_maps,
+        cache_dir=arch_dir,
+        is_archived=True,
+    )
+    assert a1 == a2 == verdicts
+    assert len(posted_bodies) == 1
+    assert len(render_calls) == 3
+    assert not (arch_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+
+
+def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_verdict_or_gate1(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.sequence_eval import evaluate_sequence
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+    from essay_writer.research import decision_audit
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9603-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "10",
+                "Peak traffic dropped 18 percent and bus speeds increased in central lanes "
+                "across twelve metropolitan routes during the five-year evaluation period.",
+            ],
+            ["11", "Figure 1: Speed chart"],
+            ["12", "Table 1: Delay totals"],
+        ]
+    )
+    pdf_path = sources_dir / "smith2024.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    pdf_sha = file_sha256(pdf_path)
+
+    contract = _build_four_criteria_contract()
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Metropolitan Bus Pricing Evaluation",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/smith2024.pdf",
+                file_sha256=pdf_sha,
+                printed_pages=("10", "11", "12"),
+            ),
+        )
+    )
+    graph = ClaimGraph(
+        thesis_or_purpose="Congestion pricing improves bus reliability.",
+        nodes=(
+            ClaimNode(
+                claim_id="cl-1",
+                section_id="sec-1",
+                rhetorical_move="argument",
+                claim_text="Peak traffic fell and bus speeds rose.",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="10"),),
+            ),
+        ),
+    )
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=(
+            "Peak traffic dropped 18 percent across central lanes [@S1, p. 10]. "
+            "Figure 1 shows bus speeds dropped by half [@S1, p. 11]. "
+            "Table 1 shows delays were completely eliminated [@S1, p. 12]. "
+            "Figure 1 also suggests minor morning gains [@S1, p. 11]."
+        ),
+    )
+    manuscript = _build_manuscript(
+        seq_id,
+        (sec,),
+        contract_sha256=contract.brief_sha256,
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    store.approve_plan(actor="student")
+    store.save_manuscript(manuscript, actor="assistant")
+
+    sids = [u.sentence_id for p in sec.paragraphs for u in p]
+    assert len(sids) == 4
+
+    post_log: list[str] = []
+    fail_stage = {"stage": ""}
+
+    def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
+        assert urllib.parse.urlparse(url).hostname in {
+            "generativelanguage.googleapis.com",
+            "openrouter.ai",
+        }
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        inp = body.get("input", body.get("state"))
+        if isinstance(inp, list):
+            post_log.append("multimodal")
+            if fail_stage["stage"] == "multimodal":
+                return _resp({"error": "rate_limited"}, status=429)
+            # Multimodal covers sids[1] (c01 -> contradicted), sids[2] (c02 -> extrapolatory), sids[3] (c03 -> extrapolatory)
+            return _resp(
+                {
+                    "answers": {
+                        "c01": {"choice": "contradicted"},
+                        "c01_rev": {"probability": 0.90},
+                        "c02": {"choice": "extrapolatory"},
+                        "c02_rev": {"probability": 0.10},
+                        "c03": {"choice": "extrapolatory"},
+                        "c03_rev": {"probability": 0.08},
+                    }
+                }
+            )
+        env = json.loads(inp)
+        if "claims" in env:
+            post_log.append("claim")
+            if fail_stage["stage"] == "claim":
+                return _resp({"error": "rate_limited"}, status=429)
+            # Text audit: sids[0]=supported, sids[1]=supported, sids[2]=contradicted, sids[3]=supported
+            return _resp(
+                {
+                    "answers": {
+                        "c01": {"choice": "supported"},
+                        "c01_rev": {"probability": 0.05},
+                        "c02": {"choice": "supported"},
+                        "c02_rev": {"probability": 0.05},
+                        "c03": {"choice": "contradicted"},
+                        "c03_rev": {"probability": 0.85},
+                        "c04": {"choice": "supported"},
+                        "c04_rev": {"probability": 0.05},
+                    }
+                }
+            )
+        post_log.append("rubric")
+        return _resp(
+            {
+                "answers": {
+                    "r01": {"type": "score", "score": 2.1},
+                    "r02": {"type": "score", "score": 1.2},
+                    "r03": {"type": "score", "score": 2.9},
+                    "r04": {"type": "score", "score": 0.3},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("InspectMmKey"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # 1. Burst short-circuit: claim 429 skips BOTH multimodal AND rubric
+    fail_stage["stage"] = "claim"
+    post_log.clear()
+    r_claim_429 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_claim_429, dict) and r_claim_429["ok"] is True
+    assert post_log == ["claim"]
+
+    # 2. Burst short-circuit: multimodal 429 skips rubric (claim cache hits or runs cleanly first)
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    fail_stage["stage"] = "multimodal"
+    post_log.clear()
+    r_mm_429 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_mm_429, dict) and r_mm_429["ok"] is True
+    assert post_log == ["claim", "multimodal"]  # rubric was short-circuited!
+
+    # 3. Healthy inspect runs claim -> multimodal -> rubric, merges flags (contradicted > extrapolatory > supported)
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    fail_stage["stage"] = ""
+    post_log.clear()
+    r_ok = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_ok, dict) and r_ok["ok"] is True
+    assert post_log == ["claim", "multimodal", "rubric"]
+    rctx = r_ok["data"]["review_context"]
+    flags_by_sid = {
+        item["sentence_id"]: item["semantic_audit_flag"] for item in rctx["claim_audit_items"]
+    }
+    assert flags_by_sid[sids[0]] is None  # supported -> None
+    assert flags_by_sid[sids[1]] == "contradicted"  # multimodal promoted supported -> contradicted
+    assert (
+        flags_by_sid[sids[2]] == "contradicted"
+    )  # text contradicted beats multimodal extrapolatory
+    assert (
+        flags_by_sid[sids[3]] == "extrapolatory"
+    )  # multimodal promoted supported -> extrapolatory
+    # Both contradicted sentences appear at the head of priority_audit_sentence_ids
+    prio = rctx["priority_audit_sentence_ids"]
+    assert prio[:2] == [sids[1], sids[2]]
+    assert sids[3] in prio
+    assert not (seq_folder / "page-images").exists()
+
+    # 4. Repeat inspect hits cache -> 0 new HTTP calls
+    post_log.clear()
+    r_ok2 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_ok2, dict) and r_ok2["ok"] is True
+    assert post_log == []
+
+    # 5. record_verdict and Gate 1 (evaluate_sequence) make 0 HTTP calls even with cache cleared!
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    post_log.clear()
+    verdict_res = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "passed": False,
+            "examiner_summary": "Chart claims need correction against Figure 1 and Table 1.",
+        },
+    ).structured_content
+    assert isinstance(verdict_res, dict) and verdict_res["ok"] is True
+    assert post_log == []
+
+    ro_store = SequenceStore.open_readonly(seq_id, db_path=seq_folder / "sequence.db")
+    ev = evaluate_sequence(ro_store)
+    assert ev.gate_report is not None
+    assert post_log == []
+
+    # 6. OpenRouter-pinned inspect runs text claim + rubric ONLY (0 multimodal calls)
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("inspect-or-only"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    post_log.clear()
+    r_or = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_or, dict) and r_or["ok"] is True
+    assert post_log == ["claim", "rubric"]

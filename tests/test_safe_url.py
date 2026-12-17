@@ -1366,3 +1366,144 @@ def test_open_url_enforces_end_to_end_monotonic_deadline_across_connect_read_and
             transport=_slow_400_body,
         )
     assert clock5.slept == []
+
+
+def test_multimodal_post_body_cap_requires_google_host_pin_and_no_redirects(monkeypatch):
+    _public_dns(monkeypatch)
+    assert safe_url.MAX_POST_BODY_BYTES == 128 * 1024
+    assert safe_url.MAX_MULTIMODAL_POST_BODY_BYTES == 6 * 1024 * 1024
+    assert safe_url.MULTIMODAL_POST_ALLOWED_HOSTS == frozenset(
+        {"aiplatform.googleapis.com", "generativelanguage.googleapis.com"}
+    )
+
+    over_default = b"x" * (safe_url.MAX_POST_BODY_BYTES + 1)
+    transport_calls: list[str] = []
+
+    def fake_transport(req: urllib.request.Request, _timeout: float) -> FakeRaw:
+        transport_calls.append(req.full_url)
+        return FakeRaw(b'{"ok":true}')
+
+    # Default cap (max_post_bytes=None) still rejects 128 KiB + 1 even on Google hosts.
+    with pytest.raises(safe_url.TooLarge):
+        safe_url.open_url(
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+            method="POST",
+            data=over_default,
+            max_bytes=1024,
+            allow_redirects=False,
+            allowed_hosts=frozenset({"aiplatform.googleapis.com"}),
+            transport=fake_transport,
+        )
+
+    # Invalid max_post_bytes values fail closed with ValueError.
+    for bad_cap in (
+        0,
+        -1,
+        True,
+        False,
+        "1024",
+        safe_url.MAX_MULTIMODAL_POST_BODY_BYTES + 1,
+    ):
+        with pytest.raises(ValueError):
+            safe_url.open_url(
+                "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+                method="POST",
+                data=b"{}",
+                max_bytes=1024,
+                allow_redirects=False,
+                allowed_hosts=frozenset({"aiplatform.googleapis.com"}),
+                max_post_bytes=bad_cap,  # type: ignore[arg-type]
+                transport=fake_transport,
+            )
+
+    # Above 128 KiB requires allow_redirects=False and strict Google multimodal host pin.
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+            method="POST",
+            data=over_default,
+            max_bytes=1024,
+            allow_redirects=True,
+            allowed_hosts=frozenset({"aiplatform.googleapis.com"}),
+            max_post_bytes=safe_url.MAX_MULTIMODAL_POST_BODY_BYTES,
+            transport=fake_transport,
+        )
+
+    for bad_hosts, url in (
+        (
+            None,
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+        ),
+        (
+            frozenset(),
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+        ),
+        (frozenset({"openrouter.ai"}), "https://openrouter.ai/api/v1/decisions"),
+        (
+            frozenset({"aiplatform.googleapis.com", "evil.example.com"}),
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+        ),
+    ):
+        with pytest.raises(safe_url.BlockedURL):
+            safe_url.open_url(
+                url,
+                method="POST",
+                data=over_default,
+                max_bytes=1024,
+                allow_redirects=False,
+                allowed_hosts=bad_hosts,
+                max_post_bytes=safe_url.MAX_MULTIMODAL_POST_BODY_BYTES,
+                transport=fake_transport,
+            )
+
+    # Over custom max_post_bytes raises TooLarge before hitting transport.
+    with pytest.raises(safe_url.TooLarge):
+        safe_url.open_url(
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            method="POST",
+            data=b"y" * (safe_url.MAX_POST_BODY_BYTES + 2048),
+            max_bytes=1024,
+            allow_redirects=False,
+            allowed_hosts=frozenset({"generativelanguage.googleapis.com"}),
+            max_post_bytes=safe_url.MAX_POST_BODY_BYTES + 1024,
+            transport=fake_transport,
+        )
+
+    assert transport_calls == []
+
+    # Valid pinned multimodal POST succeeds on both allowed Google hosts.
+    for host, url in (
+        (
+            "aiplatform.googleapis.com",
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo/locations/global/decisions",
+        ),
+        (
+            "generativelanguage.googleapis.com",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+        ),
+    ):
+        with safe_url.open_url(
+            url,
+            method="POST",
+            data=over_default,
+            max_bytes=1024,
+            allow_redirects=False,
+            allowed_hosts=frozenset({host}),
+            max_post_bytes=safe_url.MAX_MULTIMODAL_POST_BODY_BYTES,
+            transport=fake_transport,
+        ) as resp:
+            assert resp.status == 200
+            assert resp.read() == b'{"ok":true}'
+
+    assert len(transport_calls) == 2
+
+    # Tighter custom cap <= 128 KiB works on any normal host and enforces the tighter cap.
+    with pytest.raises(safe_url.TooLarge):
+        safe_url.open_url(
+            "https://api.example.org/submit",
+            method="POST",
+            data=b"12345",
+            max_bytes=1024,
+            max_post_bytes=4,
+            transport=fake_transport,
+        )
