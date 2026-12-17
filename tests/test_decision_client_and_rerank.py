@@ -457,7 +457,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
             else:
                 answers[qid] = {
                     "choice": "empirical_study",
-                    "probabilities": {"empirical_study": 0.9},
+                    "probabilities": {"empirical_study": 0.9, "other_or_unclear_type": 0.1},
                 }
         return _resp({"answers": answers})
 
@@ -604,9 +604,9 @@ def test_search_preview_runs_reranker_once_and_save_preserves_parity_offline(
             else:
                 answers[qid] = {
                     "choice": "other_or_unclear_type" if is_grid else "empirical_study",
-                    "probabilities": {"other_or_unclear_type": 0.9}
+                    "probabilities": {"other_or_unclear_type": 0.9, "empirical_study": 0.1}
                     if is_grid
-                    else {"empirical_study": 0.95},
+                    else {"empirical_study": 0.95, "other_or_unclear_type": 0.05},
                 }
         return _resp({"answers": answers})
 
@@ -731,7 +731,7 @@ def test_search_preview_runs_reranker_after_backfill_and_falls_back_cleanly(
             else:
                 answers[qid] = {
                     "choice": "empirical_study",
-                    "probabilities": {"empirical_study": 0.9},
+                    "probabilities": {"empirical_study": 0.9, "other_or_unclear_type": 0.1},
                 }
         return _resp({"answers": answers})
 
@@ -894,9 +894,9 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
             else:
                 answers[qid] = {
                     "choice": "other_or_unclear_type" if is_grid else "empirical_study",
-                    "probabilities": {"other_or_unclear_type": 0.9}
+                    "probabilities": {"other_or_unclear_type": 0.9, "empirical_study": 0.1}
                     if is_grid
-                    else {"empirical_study": 0.96},
+                    else {"empirical_study": 0.96, "other_or_unclear_type": 0.04},
                 }
         return _resp({"answers": answers})
 
@@ -3532,7 +3532,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     ]
 
     # 1. Refused/missing sentinel with allow_partial=True does NOT disable reranking;
-    #    missing p01_fit still falls back to None.
+    #    missing p01_fit salvages paper 2 while paper 1 falls back to lexical.
     def refused_sentinel_open(url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers: dict[str, Any] = {}
@@ -3544,7 +3544,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
             else:
                 answers[qid] = {
                     "choice": "empirical_study",
-                    "probabilities": {"empirical_study": 0.9},
+                    "probabilities": {"empirical_study": 0.9, "other_or_unclear_type": 0.1},
                 }
         return _resp({"answers": answers})
 
@@ -3554,7 +3554,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     assert res_refused is not None
     assert sent_refused == {}
 
-    # Missing paper question still returns None
+    # Missing paper 1 question salvages paper 2 (decision_applied=True) with lexical fallback on paper 1
     def missing_paper_q_open(url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers = {
@@ -3565,7 +3565,41 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", missing_paper_q_open)
+    res_salvaged = decision_client.rerank_search_candidates(papers, ctx)
+    assert res_salvaged is not None
+    by_doi = {cand["doi"]: out for cand, out in res_salvaged}
+    assert by_doi["10.1000/inject-1"].decision_applied is False
+    assert by_doi["10.1000/clean-2"].decision_applied is True
+
+    # When ALL papers are incomplete, rerank returns None and emits fallback_local
+    events_before = (
+        len(ml_events_path().read_text(encoding="utf-8").splitlines())
+        if ml_events_path().exists()
+        else 0
+    )
+
+    def all_incomplete_open(url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        answers = {
+            qid: (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            for qid, spec in body["questions"].items()
+            if not qid.endswith("_fit")
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", all_incomplete_open)
     assert decision_client.rerank_search_candidates(papers, ctx) is None
+    new_ev_rows = [
+        json.loads(line)
+        for line in ml_events_path().read_text(encoding="utf-8").splitlines()[events_before:]
+        if line.strip()
+    ]
+    assert any(
+        r.get("tool") == "decision_rerank"
+        and r.get("ok") is False
+        and r.get("error") == "fallback_local"
+        for r in new_ev_rows
+    )
 
     # 2. Flagged sentinel (>= 0.75) emits allowlisted operator_event and populates card + SAVE digest parity
     def flagged_sentinel_open(url: str, **kwargs: Any) -> safe_url.Response:
@@ -3579,7 +3613,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
             else:
                 answers[qid] = {
                     "choice": "empirical_study",
-                    "probabilities": {"empirical_study": 0.9},
+                    "probabilities": {"empirical_study": 0.9, "other_or_unclear_type": 0.1},
                 }
         return _resp({"answers": answers})
 
@@ -3796,3 +3830,151 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     )
     assert sb_end2end.get("untrusted_source_warning") is True
     _no_floats_anywhere(sb_end2end)
+
+
+def test_parse_single_answer_probabilities_validation_and_canonicalization() -> None:
+    q_noul = decision_client.DecisionQuestion("q_noul", "noul", "Fit?")
+    noul_ans = decision_client._parse_single_answer(q_noul, {"probability": 0.73})
+    assert noul_ans is not None and noul_ans.probability == pytest.approx(0.73)
+
+    q_choice = decision_client.DecisionQuestion(
+        "q_choice",
+        "choice",
+        "Stance?",
+        criteria=["supports", "neutral", "contradicts"],
+    )
+    # Unknown key rejected
+    assert (
+        decision_client._parse_single_answer(
+            q_choice,
+            {"choice": "supports", "probabilities": {"supports": 0.8, "invented": 0.2}},
+        )
+        is None
+    )
+    # Non-unit sum or empty dict rejected
+    for bad_probs in (
+        {},
+        {"supports": 0.90},
+        {"supports": 0.97},
+        {"supports": 0.80, "neutral": 0.23},
+        {"supports": 0.80, "neutral": 0.35},
+    ):
+        assert (
+            decision_client._parse_single_answer(
+                q_choice, {"choice": "supports", "probabilities": bad_probs}
+            )
+            is None
+        )
+    # Sums within [0.98, 1.02] tolerance are accepted and zero-filled
+    tol_low = decision_client._parse_single_answer(
+        q_choice, {"choice": "supports", "probabilities": {"supports": 0.99}}
+    )
+    assert tol_low is not None and tol_low.probabilities == {
+        "supports": pytest.approx(0.99),
+        "neutral": 0.0,
+        "contradicts": 0.0,
+    }
+    tol_high = decision_client._parse_single_answer(
+        q_choice, {"choice": "supports", "probabilities": {"supports": 0.80, "neutral": 0.21}}
+    )
+    assert tol_high is not None and tol_high.probabilities == {
+        "supports": pytest.approx(0.80),
+        "neutral": pytest.approx(0.21),
+        "contradicts": 0.0,
+    }
+    # Valid partial map summing to 1.0 accepted and zero-filled over allowed labels
+    partial_choice = decision_client._parse_single_answer(
+        q_choice,
+        {"choice": "supports", "probabilities": {"supports": 0.85, "neutral": 0.15}},
+    )
+    assert partial_choice is not None
+    assert partial_choice.probabilities == {
+        "supports": pytest.approx(0.85),
+        "neutral": pytest.approx(0.15),
+        "contradicts": 0.0,
+    }
+    # probabilities=None still accepted
+    none_choice = decision_client._parse_single_answer(
+        q_choice, {"choice": "supports", "probabilities": None}
+    )
+    assert none_choice is not None and none_choice.probabilities is None
+
+    q_score = decision_client.DecisionQuestion(
+        "q_score",
+        "score",
+        "Rubric depth?",
+        criteria=["missing", "surface", "developed", "thorough"],
+    )
+    # Unknown index key or non-unit sum rejected
+    for bad_score_probs in (
+        {},
+        {"0": 0.90},
+        {"0": 0.80, "1": 0.35},
+        {"1": 0.80, "4": 0.20},
+        {"extra": 1.0},
+    ):
+        assert (
+            decision_client._parse_single_answer(
+                q_score, {"score": 2.0, "probabilities": bad_score_probs}
+            )
+            is None
+        )
+    # Valid partial map summing to 1.0 accepted and zero-filled over 0..3
+    partial_score = decision_client._parse_single_answer(
+        q_score, {"score": 2.0, "probabilities": {"1": 0.25, "2": 0.75}}
+    )
+    assert partial_score is not None
+    assert partial_score.probabilities == {
+        "0": 0.0,
+        "1": pytest.approx(0.25),
+        "2": pytest.approx(0.75),
+        "3": 0.0,
+    }
+    # probabilities=None still accepted for score
+    none_score = decision_client._parse_single_answer(
+        q_score, {"score": 2.0, "probabilities": None}
+    )
+    assert none_score is not None and none_score.probabilities is None
+
+
+def test_apply_decision_verdicts_dead_sem_gate_removal_grid_equivalence() -> None:
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    cand = {
+        "title": "Urban Congestion Pricing and Bus Reliability",
+        "abstract": (
+            "Urban congestion pricing improves city bus reliability and reduces commuter delay "
+            "across metropolitan transit corridors using longitudinal administrative headway data "
+            "and empirical bus speed measurements across central urban corridors."
+        ),
+        "doi": "10.1000/grid-equiv",
+    }
+    assert len(tokenize_academic_terms(cand["abstract"])) >= 20
+    grid = [i / 20.0 for i in range(21)]
+    for f in grid:
+        for s in grid:
+            sem = (0.55 * f) + (0.45 * s)
+            old_low = (f < 0.30) or (s < 0.20) or (sem < 0.25)
+            new_low = (f < 0.30) or (s < 0.20)
+            old_border = (f < 0.50) or (s < 0.45) or (sem < 0.45)
+            new_border = (f < 0.50) or (s < 0.45)
+            assert new_low == old_low
+            assert new_border == old_border
+
+            out = apply_decision_verdicts(
+                [cand],
+                {
+                    0: DecisionVerdict(
+                        discipline_fit=f, supports_argument=s, study_type="empirical_study"
+                    )
+                },
+                ctx,
+                skip_off_topic=False,
+            )[0][1]
+            assert out.decision_applied is True
+            if old_low:
+                assert out.verdict.band == "off_topic"
+            elif old_border:
+                assert out.verdict.band == "weak"
+                assert out.verdict.reason == "Limited discipline or argument support."
+            else:
+                assert out.verdict.reason != "Limited discipline or argument support."
