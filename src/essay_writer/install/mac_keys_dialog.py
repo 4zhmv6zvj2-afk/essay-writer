@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import os
 import subprocess
 import sys
 import urllib.error
@@ -40,6 +41,7 @@ _ENV_DECISION_RERANK = "ESSAY_WRITER_DECISION_RERANK"
 _ENV_DECISION_PROVIDER = decision_client.PROVIDER_ENV
 
 _DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "openrouter"})
+_RERANK_OFF_VALUES: frozenset[str] = frozenset({"0", "false", "off", "no"})
 _DECISION_ENV_KEYS: tuple[str, ...] = (
     _ENV_GOOGLE_CLOUD_PROJECT,
     _ENV_GEMINI_API_KEY,
@@ -287,6 +289,7 @@ def _apply_secret_delta(
     updates: dict[str, str] | None = None,
     remove: tuple[str, ...] = (),
     clear_decision_opt_in_if_empty: bool = False,
+    cleared_decision_provider: str | None = None,
     ensure_decision_opt_in_if_present: bool = False,
 ) -> tuple[dict[str, str], bool, bool]:
     """Re-read disk secrets inside setup_lock, apply delta, and persist atomically.
@@ -303,9 +306,19 @@ def _apply_secret_delta(
         has_decision_keys = any(merged.get(key, "").strip() for key in _DECISION_ENV_KEYS)
         if ensure_decision_opt_in_if_present and has_decision_keys:
             merged[_ENV_DECISION_RERANK] = "1"
+        if cleared_decision_provider is not None:
+            saved_pref = decision_client.normalize_provider_preference(
+                merged.get(_ENV_DECISION_PROVIDER)
+            )
+            if saved_pref == cleared_decision_provider:
+                merged.pop(_ENV_DECISION_PROVIDER, None)
         if clear_decision_opt_in_if_empty and not has_decision_keys:
             merged.pop(_ENV_DECISION_RERANK, None)
-            merged.pop(_ENV_DECISION_PROVIDER, None)
+            saved_pref = decision_client.normalize_provider_preference(
+                merged.get(_ENV_DECISION_PROVIDER)
+            )
+            if saved_pref != "local":
+                merged.pop(_ENV_DECISION_PROVIDER, None)
         if not updates and merged == current:
             return current, False, False
         mirrored = _persist_updates(record_path, secret_path, merged)
@@ -433,8 +446,8 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            raw_value = _strip_osascript_newline(detail)
-            if not raw_value.strip():
+            raw_value = _strip_osascript_newline(detail).strip()
+            if not raw_value:
                 continue
             if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
@@ -473,8 +486,8 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            raw_value = _strip_osascript_newline(detail)
-            if not raw_value.strip():
+            raw_value = _strip_osascript_newline(detail).strip()
+            if not raw_value:
                 continue
             if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
@@ -527,8 +540,8 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            raw_value = _strip_osascript_newline(detail)
-            if not raw_value.strip():
+            raw_value = _strip_osascript_newline(detail).strip()
+            if not raw_value:
                 continue
             if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
@@ -548,8 +561,8 @@ def set_keys_via_mac_dialog(
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
                 continue
-            raw_value = _strip_osascript_newline(detail)
-            if not raw_value.strip():
+            raw_value = _strip_osascript_newline(detail).strip()
+            if not raw_value:
                 continue
             if not setup_store.is_valid_api_key(raw_value):
                 return _invalid_entry_reply(
@@ -629,6 +642,7 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
             secret_path,
             remove=target_keys,
             clear_decision_opt_in_if_empty=(choice in _DECISION_CHOICES),
+            cleared_decision_provider=(choice if choice in _DECISION_CHOICES else None),
         )
     except (OSError, RepoSaveRefused):
         return {
@@ -656,6 +670,27 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
     if mirrored:
         reply["mirrored_beside_app"] = True
     return reply
+
+
+def _env_override_note(normalized: str) -> str | None:
+    parts: list[str] = []
+    raw_rerank = os.environ.get(_ENV_DECISION_RERANK, "").strip().casefold()
+    if raw_rerank in _RERANK_OFF_VALUES:
+        parts.append(
+            f"{_ENV_DECISION_RERANK} is disabled in your environment, which overrides "
+            "the saved preference and keeps neural paper filtering off for the current session."
+        )
+    raw_env_provider = os.environ.get(_ENV_DECISION_PROVIDER, "").strip()
+    if raw_env_provider:
+        effective_env_pref = (
+            decision_client.normalize_provider_preference(raw_env_provider) or "auto"
+        )
+        if effective_env_pref != normalized:
+            parts.append(
+                f"{_ENV_DECISION_PROVIDER} is set to {effective_env_pref!r} in your environment, "
+                "which overrides the saved preference for the current session."
+            )
+    return " ".join(parts) if parts else None
 
 
 def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) -> str | None:
@@ -760,9 +795,15 @@ def set_decision_provider(provider: str) -> dict[str, Any]:
     }
     if mirrored:
         reply["mirrored_beside_app"] = True
-    note = _missing_provider_credentials_note(normalized, health)
-    if note is not None:
-        reply["note"] = note
+    notes: list[str] = []
+    env_note = _env_override_note(normalized)
+    if env_note is not None:
+        notes.append(env_note)
+    cred_note = _missing_provider_credentials_note(normalized, health)
+    if cred_note is not None:
+        notes.append(cred_note)
+    if notes:
+        reply["note"] = " ".join(notes)
     return reply
 
 

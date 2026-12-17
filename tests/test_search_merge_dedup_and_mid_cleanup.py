@@ -826,3 +826,203 @@ def test_build_status_registers_atexit_cleanup() -> None:
     src = Path(build_status.__file__).read_text(encoding="utf-8")
     assert "atexit.register(terminate_all_mid_processes)" in src
     assert callable(atexit.register)
+
+
+# ---------------------------------------------------------------------------
+# 7. Duplicate-DOI metadata merge in PREVIEW -> SAVE relevance filtering
+# ---------------------------------------------------------------------------
+
+
+def test_filter_candidates_merges_duplicate_doi_metadata_and_preserves_pdf_across_preview_save(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import copy
+
+    from essay_writer.domain.source_relevance import RelevanceContext
+
+    del workspace
+    ctx = RelevanceContext(
+        question="How do maritime chokepoints affect global crude freight security?",
+        skip_off_topic=True,
+        max_downloads=5,
+    )
+
+    # 1. Direct unit test: OpenAlex supplies pdf_url with generic title & no abstract;
+    # Consensus supplies abstract, primary_topic, cited_by_count, decision with no pdf_url.
+    card: dict[str, Any] = {
+        "openalex": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Evidence from recent datasets",
+                    "year": 2024,
+                    "doi": "10.1000/split-meta",
+                    "pdf_url": "https://repo.example.org/split-meta.pdf",
+                },
+                {
+                    "title": "Longitudinal findings in international shipping",
+                    "year": 2023,
+                    "doi": "10.1000/snippet-only",
+                    "pdf_url": "https://repo.example.org/snippet-only.pdf",
+                },
+                {
+                    "title": "Comparative logistics overview",
+                    "year": 2022,
+                    "doi": "10.1000/oa-then-pdf",
+                    "oa_url": "https://repo.example.org/oa-landing",
+                },
+                {
+                    "title": "Comparative logistics overview",
+                    "year": 2022,
+                    "doi": "https://doi.org/10.1000/OA-THEN-PDF",
+                    "pdf_url": "https://repo.example.org/oa-then-pdf.pdf",
+                },
+            ],
+        },
+        "consensus": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Evidence from recent datasets",
+                    "year": 2024,
+                    "doi": "https://doi.org/10.1000/SPLIT-META",
+                    "abstract": (
+                        "Empirical study of maritime chokepoints, crude tanker rerouting, "
+                        "and global freight security shocks."
+                    ),
+                    "primary_topic": "Maritime Economics",
+                    "cited_by_count": 84,
+                    "decision": {
+                        "band": "strong",
+                        "study_type": "empirical_study",
+                        "demoted": False,
+                        "check_needed": False,
+                        "reason": "Direct maritime chokepoint freight security study.",
+                    },
+                },
+                {
+                    "title": "Longitudinal findings in international shipping",
+                    "year": 2023,
+                    "doi": "10.1000/snippet-only",
+                    "abstract_snippet": (
+                        "Evaluates maritime chokepoints and crude freight security disruptions."
+                    ),
+                },
+                {
+                    "title": "Comparative logistics overview",
+                    "year": 2022,
+                    "doi": "10.1000/oa-then-pdf",
+                    "abstract": "Maritime chokepoints disrupt global crude freight security.",
+                },
+            ],
+        },
+        "unpaywall": [],
+    }
+    candidates = [
+        {
+            "url": "https://repo.example.org/split-meta.pdf",
+            "doi": "10.1000/split-meta",
+            "title": "Evidence from recent datasets",
+        },
+        {
+            "url": "https://repo.example.org/snippet-only.pdf",
+            "doi": "10.1000/snippet-only",
+            "title": "Longitudinal findings in international shipping",
+        },
+        {
+            "url": "https://repo.example.org/oa-landing",
+            "doi": "10.1000/oa-then-pdf",
+            "title": "Comparative logistics overview",
+        },
+        {
+            "url": "https://repo.example.org/oa-then-pdf.pdf",
+            "doi": "10.1000/oa-then-pdf",
+            "title": "Comparative logistics overview",
+        },
+    ]
+
+    card_before = copy.deepcopy(card)
+    candidates_before = copy.deepcopy(candidates)
+
+    filtered = search._filter_candidates_for_relevance(card, candidates, ctx)
+
+    # Caller dicts must never be mutated.
+    assert card == card_before
+    assert candidates == candidates_before
+
+    by_doi_urls = {row["doi"]: row["url"] for row in filtered}
+    assert by_doi_urls["10.1000/split-meta"] == "https://repo.example.org/split-meta.pdf"
+    assert by_doi_urls["10.1000/snippet-only"] == "https://repo.example.org/snippet-only.pdf"
+    # Higher-priority pdf_url is preserved over oa_url for the same DOI.
+    assert by_doi_urls["10.1000/oa-then-pdf"] == "https://repo.example.org/oa-then-pdf.pdf"
+
+    # 2. End-to-end PREVIEW -> SAVE test: PDF approved in PREVIEW via Consensus abstract
+    # must actually be downloaded in SAVE instead of being dropped.
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "1")
+    monkeypatch.setenv("CONSENSUS_API_KEY", "test-consensus-merge-key")
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr(search, "unpaywall_email", lambda: None)
+
+    seq = open_sequence()
+    confirm_download_words(seq, ctx.question)
+    pdf_bytes = _minimal_pdf("Maritime chokepoints crude freight security findings.")
+
+    def fake_get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        del headers
+        host = (urlparse(url).hostname or "").casefold()
+        if host == "api.openalex.org":
+            return {
+                "results": [
+                    {
+                        "title": "Evidence from recent datasets",
+                        "publication_year": 2024,
+                        "doi": "https://doi.org/10.1000/e2e-split",
+                        "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
+                        "best_oa_location": {"pdf_url": "https://repo.example.org/e2e-split.pdf"},
+                    }
+                ]
+            }
+        if host == "api.consensus.app":
+            return {
+                "plan": "free",
+                "results": [
+                    {
+                        "title": "Evidence from recent datasets",
+                        "publish_year": 2024,
+                        "doi": "10.1000/e2e-split",
+                        "authors": ["Ada Lovelace"],
+                        "abstract": (
+                            "Maritime chokepoints directly threaten global crude freight security "
+                            "and tanker insurance markets."
+                        ),
+                    }
+                ],
+            }
+        return {"results": []}
+
+    fetched_urls: list[str] = []
+
+    def fake_fetch(url: str) -> tuple[int, str | None, bytes]:
+        fetched_urls.append(url)
+        return 200, "application/pdf", pdf_bytes
+
+    monkeypatch.setattr(search, "_get_json", fake_get_json)
+    monkeypatch.setattr(downloads, "fetch_url", fake_fetch)
+
+    preview = essay_dig(seq, "maritime chokepoints", "preview", relevance_context=ctx)
+    assert preview["ok"] is True
+    summary_dois = {item["doi"] for item in preview.get("candidate_summary", [])}
+    assert "10.1000/e2e-split" in summary_dois
+
+    saved = essay_dig(
+        seq,
+        "maritime chokepoints",
+        "save",
+        previewFingerprint=preview["previewFingerprint"],
+        relevance_context=ctx,
+    )
+    assert saved["ok"] is True and saved["stored"] is True
+    assert fetched_urls == ["https://repo.example.org/e2e-split.pdf"]
+    assert any(row.get("doi") == "10.1000/e2e-split" for row in saved.get("pdf_files", []))
