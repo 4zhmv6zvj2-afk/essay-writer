@@ -6565,7 +6565,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
 
 
 # ---------------------------------------------------------------------------
-# 13. v0.15.2: Grounding Piggybacks, Secondary Slots, Author Surnames, & Sentinel
+# 13. Grounding Piggybacks, Secondary Slots, Author Surnames, & Sentinel
 # ---------------------------------------------------------------------------
 
 
