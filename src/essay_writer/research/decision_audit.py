@@ -2,10 +2,11 @@
 
 Strictly gated behind ``ESSAY_WRITER_DECISION_AUDIT`` (independent of
 ``ESSAY_WRITER_DECISION_RERANK``) and ``safe_url.resolver_mode() == "live"``.
-Enforces PII/secret/path/delimiter scrubbing, explicit allowlisted JSON
-envelopes, single-pass ``128 KiB`` progressive char-budget shrinking, and a
-hidden ``0600`` symlink-guarded bounded LRU cache (``.decision-audit-cache.json``)
-storing validated qualitative labels only (zero floats, zero prompts, zero prose).
+Enforces PII/secret/path scrubbing with JSON-escaped framing that preserves
+academic bracket notation, explicit allowlisted JSON envelopes, single-pass
+``128 KiB`` progressive char-budget shrinking, and a hidden ``0600``
+symlink-guarded bounded LRU cache (``.decision-audit-cache.json``) storing
+validated qualitative labels only (zero floats, zero prompts, zero prose).
 """
 
 from __future__ import annotations
@@ -259,16 +260,17 @@ def _validate_cache_entry(
     if not isinstance(resolved_provider, str) or not resolved_provider.strip():
         return None
     canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
+    if canonical_resolved not in {"google_cloud", "gemini", "openrouter"}:
+        return None
     if expected_kind == "claim_multimodal" and canonical_resolved not in {"google_cloud", "gemini"}:
         return None
     if provider_preference in {"google_cloud", "gemini", "openrouter"}:
         if canonical_resolved != provider_preference:
             return None
-    elif (
-        provider_preference == "auto"
-        and expected_primary_provider is not None
-        and canonical_resolved != expected_primary_provider
-    ):
+    elif provider_preference == "auto":
+        if expected_primary_provider is None or canonical_resolved != expected_primary_provider:
+            return None
+    else:
         return None
     raw_verdicts = entry.get("verdicts")
     if not isinstance(raw_verdicts, dict) or not raw_verdicts:
@@ -411,14 +413,14 @@ def _cache_store(
     }
     if not clean_verdicts:
         return
-    canonical_provider = (
-        decision_client.normalize_provider_preference(resolved_provider) or resolved_provider
-    )
+    canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
+    if canonical_provider not in {"google_cloud", "gemini", "openrouter"}:
+        return
+    if audit_kind == "claim_multimodal" and canonical_provider not in {"google_cloud", "gemini"}:
+        return
     # Never persist a fallback-provider verdict under an "auto" cache slot when primary is configured.
-    if (
-        provider_preference == "auto"
-        and expected_primary_provider is not None
-        and canonical_provider != expected_primary_provider
+    if provider_preference == "auto" and (
+        expected_primary_provider is None or canonical_provider != expected_primary_provider
     ):
         return
     entry: dict[str, Any] = {
@@ -650,6 +652,9 @@ def audit_plan_evidence(
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     if not live_check():
         return None
+    expected_primary = decision_client.primary_configured_provider()
+    if expected_primary is None:
+        return None
     if evidence is None or not evidence.records or not graph.nodes:
         return None
 
@@ -854,9 +859,6 @@ def audit_plan_evidence(
         return None
 
     provider_pref = decision_client.decision_provider_preference()
-    expected_primary = decision_client.primary_configured_provider(
-        exclude_providers=exclude_providers
-    )
     model_override = decision_client.decision_model_override() or ""
     cited_sids = set(sid_to_slot.keys())
     cache_key = _build_cache_key(
@@ -969,6 +971,9 @@ def audit_draft_claims(
         return None
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     if not live_check():
+        return None
+    expected_primary = decision_client.primary_configured_provider()
+    if expected_primary is None:
         return None
     if evidence is None or not evidence.records:
         return None
@@ -1175,9 +1180,6 @@ def audit_draft_claims(
         return None
 
     provider_pref = decision_client.decision_provider_preference()
-    expected_primary = decision_client.primary_configured_provider(
-        exclude_providers=exclude_providers
-    )
     model_override = decision_client.decision_model_override() or ""
     cited_sids = set(sid_to_slot.keys())
     cache_key = _build_cache_key(
@@ -1394,6 +1396,9 @@ def audit_draft_claims_multimodal(
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     if not live_check():
         return None
+    expected_primary = decision_client.primary_configured_provider()
+    if expected_primary is None:
+        return None
     if not decision_client.has_gemini_audit_provider(exclude_providers=exclude_providers):
         return None
     if evidence is None or not evidence.records or not verified_pdf_paths or not page_index_maps:
@@ -1478,9 +1483,6 @@ def audit_draft_claims_multimodal(
 
     # Build canonical cache key and check cache BEFORE rendering any PDF pages (0 renders on hit).
     provider_pref = decision_client.decision_provider_preference()
-    expected_primary = decision_client.primary_configured_provider(
-        exclude_providers=exclude_providers
-    )
     model_override = decision_client.decision_model_override() or ""
     cited_sids = {sid for sid, _pidx in selected_pages}
     pdf_sha_rows: list[list[object]] = []

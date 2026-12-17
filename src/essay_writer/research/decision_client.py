@@ -936,7 +936,10 @@ def _parse_decision_response(
             return None
         parsed: dict[str, DecisionAnswer] = {}
         for q in questions:
-            ans = _parse_single_answer(q, raw_map[q.question_id])
+            raw_val = raw_map[q.question_id]
+            if _is_refusal_answer(raw_val):
+                return None
+            ans = _parse_single_answer(q, raw_val)
             if ans is None:
                 return None
             parsed[q.question_id] = ans

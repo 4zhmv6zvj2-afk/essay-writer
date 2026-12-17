@@ -2865,3 +2865,40 @@ def test_multimodal_decisions_gemini_only_never_calls_openrouter_and_supports_gc
     )
     assert len(calls) == 1
     assert urllib.parse.urlparse(calls[0][0]).hostname == "generativelanguage.googleapis.com"
+
+
+def test_parse_decision_response_strict_rejects_refusal_objects_with_zeroed_values() -> None:
+    q_choice = decision_client.DecisionQuestion(
+        question_id="q_choice",
+        kind="choice",
+        instructions="Classify support.",
+        criteria={"supported": "Yes", "contradicted": "No"},
+    )
+    q_noul = decision_client.DecisionQuestion(
+        question_id="q_noul",
+        kind="noul",
+        instructions="Relevant?",
+    )
+
+    refusal_choice_payloads = [
+        {"answers": {"q_choice": {"refused": True, "choice": "supported"}}},
+        {"answers": {"q_choice": {"refusal": "safety_policy", "choice": "supported"}}},
+        {"answers": {"q_choice": {"blocked": True, "choice": "supported"}}},
+        {"answers": {"q_choice": {"status": "safety_blocked", "choice": "supported"}}},
+        {"answers": {"q_choice": {"error": {"code": 500}, "choice": "supported"}}},
+    ]
+    for payload in refusal_choice_payloads:
+        assert (
+            decision_client._parse_decision_response(payload, [q_choice], allow_partial=False)
+            is None
+        )
+
+    refusal_noul_payloads = [
+        {"answers": {"q_noul": {"refused": True, "probability": 0.0}}},
+        {"answers": {"q_noul": {"status": "refused", "probability": 0.0}}},
+        {"answers": {"q_noul": {"error": "blocked", "probability": 0.0}}},
+    ]
+    for payload in refusal_noul_payloads:
+        assert (
+            decision_client._parse_decision_response(payload, [q_noul], allow_partial=False) is None
+        )

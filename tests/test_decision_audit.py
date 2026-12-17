@@ -2764,3 +2764,410 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     ).structured_content
     assert isinstance(r_or, dict) and r_or["ok"] is True
     assert post_log == ["claim"]
+
+
+def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.research import decision_audit
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+
+    # Configure both google_cloud (primary) and gemini (fallback) under provider_preference="auto".
+    gcloud_dir = tmp_path / "gcloud_auto_guard"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    (gcloud_dir / "application_default_credentials.json").write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid.apps.googleusercontent.com",
+                "client_secret": "csecret-guard",
+                "refresh_token": "1//refresh-guard",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "essay-auto-guard-2026")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("AutoGuardGem"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("auto-guard-or"))
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    seq_dir = tmp_path / "seq_auto_guard"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    contract, catalog, graph, texts = _build_minimal_plan_fixture(seq_dir)
+
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown="Peak vehicle traffic dropped 18 percent across central lanes [@S1, p. 12].",
+    )
+    manuscript = _build_manuscript(
+        "URB9701-1",
+        (sec,),
+        contract_sha256=contract.brief_sha256,
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    claim_sid = [u.sentence_id for p in sec.paragraphs for u in p][0]
+
+    # Multimodal fixture (low-text PDF page)
+    mm_pdf = seq_dir / "sources" / "chart-lowtext.pdf"
+    mm_pdf.write_bytes(make_standard_pdf([["10", "Figure 1"]]))
+    mm_sha = file_sha256(mm_pdf)
+    mm_catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Charts",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/chart-lowtext.pdf",
+                file_sha256=mm_sha,
+                printed_pages=("10",),
+            ),
+        )
+    )
+    mm_sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown="Figure 1 shows bus speeds increased dramatically [@S1, p. 10].",
+    )
+    mm_ms = _build_manuscript(
+        "URB9701-1",
+        (mm_sec,),
+        contract_sha256=contract.brief_sha256,
+        evidence_sha256=mm_catalog.catalog_sha256,
+    )
+    mm_sid = [u.sentence_id for p in mm_sec.paragraphs for u in p][0]
+    mm_pdf_paths = {"S1": mm_pdf}
+    mm_idx_maps = {"S1": {"10": (0, 8)}}
+
+    hosts_called: list[str] = []
+    render_calls: list[tuple[Path, int]] = []
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"B" * 32)
+
+    def spy_render(pdf_path: Path, page_idx: int, **_kw: Any) -> bytes:
+        render_calls.append((pdf_path, page_idx))
+        return fake_png
+
+    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+
+    def transport_by_host(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        hosts_called.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-auto-guard", "expires_in": 3600})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        q_ids = list(body["questions"].keys())
+        if "p01" in q_ids:
+            # Primary google_cloud returns supports_claim; fallback gemini returns contradicts_claim.
+            choice = (
+                "supports_claim" if host == "aiplatform.googleapis.com" else "contradicts_claim"
+            )
+            return _resp({"answers": {qid: {"choice": choice} for qid in q_ids}})
+        choice = "supported" if host == "aiplatform.googleapis.com" else "extrapolatory"
+        answers: dict[str, Any] = {}
+        for qid in q_ids:
+            if qid.endswith("_rev"):
+                answers[qid] = {"probability": 0.05}
+            else:
+                answers[qid] = {"choice": choice}
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", transport_by_host)
+
+    # (a.1) Cold cache + exclude_providers=("google_cloud",) under "auto":
+    # Fallback gemini succeeds, but MUST NOT write a fallback verdict into the "auto" cache slot.
+    cold_dir = tmp_path / "cold_excluded"
+    cold_dir.mkdir()
+    res_plan_fb = decision_audit.audit_plan_evidence(
+        "URB9701-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cold_dir,
+        exclude_providers=("google_cloud",),
+    )
+    assert res_plan_fb == {"C1": "contradicts_claim", "C2": "contradicts_claim"}
+    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+
+    hosts_called.clear()
+    res_claim_fb = decision_audit.audit_draft_claims(
+        "URB9701-1",
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cold_dir,
+        exclude_providers=("google_cloud",),
+    )
+    assert res_claim_fb == {claim_sid: "extrapolatory"}
+    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+
+    hosts_called.clear()
+    render_calls.clear()
+    res_mm_fb = decision_audit.audit_draft_claims_multimodal(
+        "URB9701-1",
+        mm_ms,
+        contract=contract,
+        evidence=mm_catalog,
+        verified_pdf_paths=mm_pdf_paths,
+        page_index_maps=mm_idx_maps,
+        cache_dir=cold_dir,
+        exclude_providers=("google_cloud",),
+    )
+    assert res_mm_fb == {mm_sid: "extrapolatory"}
+    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert len(render_calls) == 1
+    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not decision_audit._MEM_CACHE  # noqa: SLF001 - fallback must not populate memory cache either
+
+    # (a.2) Warm cache from primary google_cloud + subsequent exclude_providers=("google_cloud",) under "auto":
+    # Must still HIT the valid google_cloud cache entry (0 HTTP calls, 0 renders) and never overwrite it!
+    warm_dir = tmp_path / "warm_primary"
+    warm_dir.mkdir()
+    hosts_called.clear()
+    render_calls.clear()
+    assert decision_audit.audit_plan_evidence(
+        "URB9701-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=warm_dir,
+    ) == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert decision_audit.audit_draft_claims(
+        "URB9701-1",
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=warm_dir,
+    ) == {claim_sid: "supported"}
+    assert decision_audit.audit_draft_claims_multimodal(
+        "URB9701-1",
+        mm_ms,
+        contract=contract,
+        evidence=mm_catalog,
+        verified_pdf_paths=mm_pdf_paths,
+        page_index_maps=mm_idx_maps,
+        cache_dir=warm_dir,
+    ) == {mm_sid: "supported"}
+    assert (warm_dir / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+
+    hosts_called.clear()
+    render_calls.clear()
+    assert decision_audit.audit_plan_evidence(
+        "URB9701-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=warm_dir,
+        exclude_providers=("google_cloud",),
+    ) == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert decision_audit.audit_draft_claims(
+        "URB9701-1",
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=warm_dir,
+        exclude_providers=("google_cloud",),
+    ) == {claim_sid: "supported"}
+    assert decision_audit.audit_draft_claims_multimodal(
+        "URB9701-1",
+        mm_ms,
+        contract=contract,
+        evidence=mm_catalog,
+        verified_pdf_paths=mm_pdf_paths,
+        page_index_maps=mm_idx_maps,
+        cache_dir=warm_dir,
+        exclude_providers=("google_cloud",),
+    ) == {mm_sid: "supported"}
+    assert hosts_called == []
+    assert render_calls == []
+
+    # (b) Already-written poisoned fallback "openrouter" entry under "auto" is rejected on _cache_lookup
+    # when a higher-priority provider is configured; unknown resolved_provider is rejected for all kinds.
+    cache_path = warm_dir / decision_audit.AUDIT_CACHE_FILENAME
+    disk_data = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert disk_data["entries"]
+    poisoned_key = next(k for k, v in disk_data["entries"].items() if v.get("audit_kind") == "plan")
+    disk_data["entries"][poisoned_key]["resolved_provider"] = "openrouter"
+    disk_data["entries"][poisoned_key]["verdicts"] = {
+        "C1": "contradicts_claim",
+        "C2": "weak_or_tangential",
+    }
+    cache_path.write_text(json.dumps(disk_data), encoding="utf-8")
+    decision_audit.reset_audit_cache_for_tests()
+
+    assert (
+        decision_audit._cache_lookup(  # noqa: SLF001 - direct regression check on poisoned fallback entry
+            warm_dir,
+            poisoned_key,
+            audit_kind="plan",
+            provider_preference="auto",
+            expected_primary_provider="google_cloud",
+        )
+        is None
+    )
+    assert (
+        decision_audit._validate_cache_entry(  # noqa: SLF001 - reject unknown provider for all audit kinds
+            {
+                "audit_kind": "plan",
+                "resolved_provider": "bogus_provider",
+                "verdicts": {"C1": "supports_claim"},
+            },
+            expected_kind="plan",
+            provider_preference="auto",
+            expected_primary_provider="google_cloud",
+        )
+        is None
+    )
+    assert (
+        decision_audit._validate_cache_entry(  # noqa: SLF001 - reject local/auto as resolved_provider
+            {
+                "audit_kind": "claim",
+                "resolved_provider": "auto",
+                "verdicts": {claim_sid: "supported"},
+            },
+            expected_kind="claim",
+            provider_preference="auto",
+            expected_primary_provider="google_cloud",
+        )
+        is None
+    )
+
+    # End-to-end: poisoned on-disk openrouter plan entry is ignored and refreshed from primary google_cloud.
+    hosts_called.clear()
+    refreshed = decision_audit.audit_plan_evidence(
+        "URB9701-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=warm_dir,
+    )
+    assert refreshed == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert hosts_called == ["aiplatform.googleapis.com"]
+
+    # (c) Fail-closed when expected_primary is None (invalid ESSAY_WRITER_DECISION_MODEL or no credentials):
+    # cached "auto" entries MUST NOT be returned (and _validate_cache_entry/_cache_lookup reject expected_primary=None).
+    assert (
+        decision_audit._validate_cache_entry(  # noqa: SLF001 - fail-closed when expected_primary is None
+            {
+                "audit_kind": "plan",
+                "resolved_provider": "google_cloud",
+                "verdicts": {"C1": "supports_claim"},
+            },
+            expected_kind="plan",
+            provider_preference="auto",
+            expected_primary_provider=None,
+        )
+        is None
+    )
+    assert (
+        decision_audit._cache_lookup(  # noqa: SLF001 - disk lookup fails closed when expected_primary is None
+            warm_dir,
+            poisoned_key,
+            audit_kind="plan",
+            provider_preference="auto",
+            expected_primary_provider=None,
+        )
+        is None
+    )
+
+    hosts_called.clear()
+    render_calls.clear()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_MODEL", "https://evil.invalid/model?x=1")
+    assert (
+        decision_audit.audit_plan_evidence(
+            "URB9701-1",
+            graph,
+            contract=contract,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert (
+        decision_audit.audit_draft_claims(
+            "URB9701-1",
+            manuscript,
+            contract=contract,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            "URB9701-1",
+            mm_ms,
+            contract=contract,
+            evidence=mm_catalog,
+            verified_pdf_paths=mm_pdf_paths,
+            page_index_maps=mm_idx_maps,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert hosts_called == []
+    assert render_calls == []
+
+    # Same fail-closed behavior when NO provider credentials are configured at all.
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_MODEL", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert (
+        decision_audit.audit_plan_evidence(
+            "URB9701-1",
+            graph,
+            contract=contract,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert (
+        decision_audit.audit_draft_claims(
+            "URB9701-1",
+            manuscript,
+            contract=contract,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert (
+        decision_audit.audit_draft_claims_multimodal(
+            "URB9701-1",
+            mm_ms,
+            contract=contract,
+            evidence=mm_catalog,
+            verified_pdf_paths=mm_pdf_paths,
+            page_index_maps=mm_idx_maps,
+            cache_dir=warm_dir,
+        )
+        is None
+    )
+    assert hosts_called == []
+    assert render_calls == []
