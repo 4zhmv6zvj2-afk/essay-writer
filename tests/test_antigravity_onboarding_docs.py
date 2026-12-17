@@ -218,4 +218,6 @@ def test_decision_reranker_setup_doc_links_traps_and_skill_pointer() -> None:
         encoding="utf-8"
     )
     assert "essay-writer --set-keys" in skill
+    assert "essay-writer --test-keys" in skill
+    assert "essay-writer --clear-key" in skill
     assert "smarter paper filtering" in skill.casefold()
