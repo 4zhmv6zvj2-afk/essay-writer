@@ -39,11 +39,20 @@ from essay_writer.workspace import setup_store
 DecisionKind = Literal["noul", "choice", "score"]
 
 RERANK_ENV: Final[str] = "ESSAY_WRITER_DECISION_RERANK"
+PROVIDER_ENV: Final[str] = "ESSAY_WRITER_DECISION_PROVIDER"
 MODEL_ENV: Final[str] = "ESSAY_WRITER_DECISION_MODEL"
 PROJECT_ENV: Final[str] = "GOOGLE_CLOUD_PROJECT"
 GEMINI_KEY_ENV: Final[str] = "GEMINI_API_KEY"
 OPENROUTER_KEY_ENV: Final[str] = "OPENROUTER_API_KEY"
 CLOUDSDK_CONFIG_ENV: Final[str] = "CLOUDSDK_CONFIG"
+
+VALID_PROVIDER_PREFERENCES: Final[tuple[str, ...]] = (
+    "auto",
+    "google_cloud",
+    "gemini",
+    "openrouter",
+    "local",
+)
 
 DEFAULT_GOOGLE_MODEL: Final[str] = "gemini-decision-2"
 DEFAULT_OPENROUTER_MODEL: Final[str] = "microsoft/microsoft-decision-1.1"
@@ -146,7 +155,38 @@ def _env_or_secret(name: str) -> str | None:
     return setup_store.read_setup_secret(name)
 
 
+_PROVIDER_ALIASES: Final[dict[str, str]] = {
+    "google_ai_studio": "gemini",
+    "free": "local",
+    "free_only": "local",
+    "free-only": "local",
+}
+
+
+def normalize_provider_preference(raw: object) -> str | None:
+    """Normalize a decision provider preference or alias to a canonical value, or None."""
+    if not isinstance(raw, str):
+        return None
+    folded = raw.strip().casefold()
+    if not folded:
+        return None
+    mapped = _PROVIDER_ALIASES.get(folded, folded)
+    if mapped in VALID_PROVIDER_PREFERENCES:
+        return mapped
+    return None
+
+
+def _provider_preference() -> str:
+    raw_env = os.environ.get(PROVIDER_ENV)
+    if isinstance(raw_env, str) and raw_env.strip():
+        return normalize_provider_preference(raw_env) or "auto"
+    stored = setup_store.read_setup_secret(PROVIDER_ENV)
+    return normalize_provider_preference(stored) or "auto"
+
+
 def _rerank_opted_in() -> bool:
+    if _provider_preference() == "local":
+        return False
     raw_env = os.environ.get(RERANK_ENV)
     if isinstance(raw_env, str) and raw_env.strip():
         folded = raw_env.strip().casefold()
@@ -725,6 +765,7 @@ def adc_oauth_probe_state() -> tuple[Literal["ok", "missing", "invalid"], bytes 
 
 def decision_reranker_health() -> dict[str, Any]:
     """Zero-network, zero-subprocess, zero-secret health summary for the decision reranker."""
+    pref = _provider_preference()
     opted_in = _rerank_opted_in()
     project_present = _valid_project_id() is not None
     adc_path = _adc_credentials_path()
@@ -734,17 +775,28 @@ def decision_reranker_health() -> dict[str, Any]:
     openrouter_present = _openrouter_api_key() is not None
 
     mode: Literal["local_only", "google_cloud", "gemini_api_key", "openrouter"] = "local_only"
-    if opted_in:
-        if project_present and adc_auth:
-            mode = "google_cloud"
-        elif gemini_present:
-            mode = "gemini_api_key"
-        elif openrouter_present:
-            mode = "openrouter"
+    if opted_in and pref != "local":
+        if pref == "auto":
+            if project_present and adc_auth:
+                mode = "google_cloud"
+            elif gemini_present:
+                mode = "gemini_api_key"
+            elif openrouter_present:
+                mode = "openrouter"
+        elif pref == "google_cloud":
+            if project_present and adc_auth:
+                mode = "google_cloud"
+        elif pref == "gemini":
+            if gemini_present:
+                mode = "gemini_api_key"
+        elif pref == "openrouter":
+            if openrouter_present:
+                mode = "openrouter"
 
     return {
         "enabled": mode != "local_only",
         "mode": mode,
+        "provider_preference": pref,
         "google_cloud_project_present": project_present,
         "adc_present": adc_present,
         "adc_authorized_user": adc_auth,
@@ -754,13 +806,29 @@ def decision_reranker_health() -> dict[str, Any]:
 
 
 def _configured_providers() -> tuple[str, ...]:
+    pref = _provider_preference()
+    if pref == "local":
+        return ()
+    has_gcp = (
+        _valid_project_id() is not None
+        and _read_adc_authorized_user(_adc_credentials_path()) is not None
+    )
+    has_gemini = _gemini_api_key() is not None
+    has_openrouter = _openrouter_api_key() is not None
+
+    if pref == "google_cloud":
+        return ("google_cloud",) if has_gcp else ()
+    if pref == "gemini":
+        return ("google_ai_studio",) if has_gemini else ()
+    if pref == "openrouter":
+        return ("openrouter",) if has_openrouter else ()
+
     providers: list[str] = []
-    project = _valid_project_id()
-    if project is not None and _read_adc_authorized_user(_adc_credentials_path()) is not None:
+    if has_gcp:
         providers.append("google_cloud")
-    if _gemini_api_key() is not None:
+    if has_gemini:
         providers.append("google_ai_studio")
-    if _openrouter_api_key() is not None:
+    if has_openrouter:
         providers.append("openrouter")
     return tuple(providers)
 

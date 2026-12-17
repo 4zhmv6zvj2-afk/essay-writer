@@ -1533,6 +1533,7 @@ def test_server_main_test_keys_cli_routing_and_exit_codes(
     usage_text = str(caught_usage.value)
     assert f"--clear-key {EXPECTED_USAGE_CHOICES}" in usage_text
     assert f"--test-keys [--key {EXPECTED_USAGE_CHOICES}]" in usage_text
+    assert "--set-provider auto|google_cloud|gemini|openrouter|local" in usage_text
 
 
 def test_server_main_clear_and_test_end_to_end_never_leak_secrets(
@@ -2127,3 +2128,319 @@ def test_test_saved_keys_rejects_malformed_saved_decision_values_without_network
     serialized = json.dumps(res)
     for raw in (bad_proj, bad_gem, bad_or, "X-Injected"):
         assert raw not in serialized
+
+
+def test_set_decision_provider_cross_platform_local_pin_auto_and_mirrors(
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(subprocess, "run", _forbid_runner)
+    monkeypatch.setattr(safe_url, "open_url", _forbid_fetcher)
+
+    assert mac_keys_dialog.VALID_PROVIDER_PREFERENCES == (
+        "auto",
+        "google_cloud",
+        "gemini",
+        "openrouter",
+        "local",
+    )
+
+    # Works cross-platform (linux, win32, darwin) without AppleScript or gcloud.
+    for plat in ("linux", "win32", "darwin"):
+        monkeypatch.setattr(sys, "platform", plat)
+        bad_res = mac_keys_dialog.set_decision_provider("not_a_provider\nsecret")
+        assert bad_res["ok"] is False
+        assert bad_res["secret_file_written"] is False
+        assert isinstance(bad_res.get("reason"), str) and bad_res["reason"]
+        assert not JARGON_RE.search(bad_res["reason"]), bad_res["reason"]
+        assert "not_a_provider" not in json.dumps(bad_res)
+        assert not (isolated_home / ".essay-writer").exists()
+
+    # Empty / whitespace provider rejected without writing anything.
+    for empty_val in ("", "   "):
+        res_empty = mac_keys_dialog.set_decision_provider(empty_val)
+        assert res_empty["ok"] is False
+        assert res_empty["secret_file_written"] is False
+        assert not (isolated_home / ".essay-writer").exists()
+
+    # Setting "auto" when no secrets file exists is a clean no-op with helpful note.
+    res_auto_empty = mac_keys_dialog.set_decision_provider("auto")
+    assert res_auto_empty["ok"] is True
+    assert res_auto_empty["provider"] == "auto"
+    assert res_auto_empty["secret_file_written"] is False
+    assert res_auto_empty["decision_reranker"]["provider_preference"] == "auto"
+    assert res_auto_empty["decision_reranker"]["enabled"] is False
+    assert isinstance(res_auto_empty.get("note"), str) and res_auto_empty["note"]
+    assert not (isolated_home / ".essay-writer").exists()
+
+    # Set up beside-app mirror + saved keys for google_cloud and openrouter + openalex.
+    app_parent = tmp_path / "EssayWriter"
+    app_dir = app_parent / "app"
+    app_dir.mkdir(parents=True)
+    home_dir = isolated_home / ".essay-writer"
+    home_dir.mkdir(mode=0o700)
+    home_record = home_dir / "setup.json"
+    beside_record = app_parent / "setup.json"
+    rec = (
+        json.dumps(
+            {
+                "app_path": str(app_dir),
+                "app": str(app_dir),
+                "kb1": str(app_parent / "KB1"),
+                "openalex_key": False,
+                "unpaywall_email": False,
+                "consensus_key": False,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    home_record.write_text(rec, encoding="utf-8")
+    beside_record.write_text(rec, encoding="utf-8")
+
+    home_secret = home_dir / "setup.secrets.json"
+    beside_secret = app_parent / "setup.secrets.json"
+    or_val = "or-provider-secret-999"
+    oa_val = "oa-provider-secret-111"
+    proj_val = "essay-proj-provider-1"
+    home_secret.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": oa_val,
+                "GOOGLE_CLOUD_PROJECT": proj_val,
+                "OPENROUTER_API_KEY": or_val,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    home_secret.chmod(0o600)
+
+    # Pinning "openrouter" on Linux sets provider + opt-in, mirrors beside app, and syncs record booleans.
+    monkeypatch.setattr(sys, "platform", "linux")
+    res_or = mac_keys_dialog.set_decision_provider("OpenRouter")
+    assert res_or["ok"] is True
+    assert res_or["provider"] == "openrouter"
+    assert res_or["secret_file_written"] is True
+    assert res_or["mirrored_beside_app"] is True
+    assert res_or["secrets_present"] == _empty_present(
+        openalex=True, google_cloud=True, openrouter=True
+    )
+    assert res_or["decision_reranker"]["enabled"] is True
+    assert res_or["decision_reranker"]["mode"] == "openrouter"
+    assert res_or["decision_reranker"]["provider_preference"] == "openrouter"
+    assert "note" not in res_or
+    assert stat.S_IMODE(home_secret.stat().st_mode) == 0o600
+    assert stat.S_IMODE(beside_secret.stat().st_mode) == 0o600
+    for sensitive in (or_val, oa_val, proj_val, str(isolated_home), str(tmp_path)):
+        assert sensitive not in json.dumps(res_or)
+    assert json.loads(home_secret.read_text(encoding="utf-8")) == {
+        "OPENALEX_API_KEY": oa_val,
+        "GOOGLE_CLOUD_PROJECT": proj_val,
+        "OPENROUTER_API_KEY": or_val,
+        "ESSAY_WRITER_DECISION_PROVIDER": "openrouter",
+        "ESSAY_WRITER_DECISION_RERANK": "1",
+    }
+    assert json.loads(home_record.read_text(encoding="utf-8"))["openalex_key"] is True
+    assert json.loads(beside_record.read_text(encoding="utf-8"))["openalex_key"] is True
+
+    # Switching to "local" (and aliases "free" / "free_only" / "free-only") pauses onto local_only while keeping all saved keys intact.
+    monkeypatch.setattr(sys, "platform", "win32")
+    for raw_local in ("local", "free", "free_only", "free-only"):
+        res_local = mac_keys_dialog.set_decision_provider(raw_local)
+        assert res_local["ok"] is True
+        assert res_local["provider"] == "local"
+        assert res_local["secret_file_written"] is True
+        assert res_local["decision_reranker"]["enabled"] is False
+        assert res_local["decision_reranker"]["mode"] == "local_only"
+        assert res_local["decision_reranker"]["provider_preference"] == "local"
+        assert res_local["secrets_present"] == _empty_present(
+            openalex=True, google_cloud=True, openrouter=True
+        )
+        assert "note" not in res_local
+        stored_local = json.loads(home_secret.read_text(encoding="utf-8"))
+        assert stored_local["GOOGLE_CLOUD_PROJECT"] == proj_val
+        assert stored_local["OPENROUTER_API_KEY"] == or_val
+        assert stored_local["ESSAY_WRITER_DECISION_PROVIDER"] == "local"
+
+    # Switching to "google_ai_studio" normalizes to "gemini" and adds a note since no Gemini key is saved.
+    res_gem = mac_keys_dialog.set_decision_provider("google_ai_studio")
+    assert res_gem["ok"] is True
+    assert res_gem["provider"] == "gemini"
+    assert res_gem["secret_file_written"] is True
+    assert res_gem["decision_reranker"]["enabled"] is False
+    assert res_gem["decision_reranker"]["mode"] == "local_only"
+    assert res_gem["decision_reranker"]["provider_preference"] == "gemini"
+    assert "note" in res_gem and "gemini" in res_gem["note"].casefold()
+
+    # Switching to "google_cloud" when ADC is missing includes a helpful note.
+    res_gcp = mac_keys_dialog.set_decision_provider("google_cloud")
+    assert res_gcp["ok"] is True
+    assert res_gcp["provider"] == "google_cloud"
+    assert res_gcp["decision_reranker"]["enabled"] is False
+    assert res_gcp["decision_reranker"]["mode"] == "local_only"
+    assert "note" in res_gcp
+
+    # Switching back to "auto" removes ESSAY_WRITER_DECISION_PROVIDER and keeps ESSAY_WRITER_DECISION_RERANK="1".
+    res_auto = mac_keys_dialog.set_decision_provider("auto")
+    assert res_auto["ok"] is True
+    assert res_auto["provider"] == "auto"
+    assert res_auto["secret_file_written"] is True
+    stored_auto = json.loads(home_secret.read_text(encoding="utf-8"))
+    assert "ESSAY_WRITER_DECISION_PROVIDER" not in stored_auto
+    assert stored_auto["ESSAY_WRITER_DECISION_RERANK"] == "1"
+    assert res_auto["decision_reranker"]["provider_preference"] == "auto"
+    assert res_auto["decision_reranker"]["mode"] == "openrouter"
+
+    # Setting "auto" when only non-decision keys exist does NOT set ESSAY_WRITER_DECISION_RERANK="1".
+    home_secret.write_text(
+        json.dumps({"OPENALEX_API_KEY": oa_val, "ESSAY_WRITER_DECISION_PROVIDER": "local"}) + "\n",
+        encoding="utf-8",
+    )
+    res_auto_no_dec = mac_keys_dialog.set_decision_provider("auto")
+    assert res_auto_no_dec["ok"] is True
+    assert res_auto_no_dec["secret_file_written"] is True
+    assert json.loads(home_secret.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": oa_val}
+    assert "note" in res_auto_no_dec
+
+
+def test_clear_saved_key_also_clears_provider_preference_when_last_decision_key_removed(
+    isolated_home: Path,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": "oa-keep",
+                "GOOGLE_CLOUD_PROJECT": "essay-proj-keep",
+                "OPENROUTER_API_KEY": "or-keep",
+                "ESSAY_WRITER_DECISION_RERANK": "1",
+                "ESSAY_WRITER_DECISION_PROVIDER": "openrouter",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    secret_file.chmod(0o600)
+
+    # Clearing one decision key while another remains preserves ESSAY_WRITER_DECISION_PROVIDER.
+    res_partial = clear_saved_key("google_cloud")
+    assert res_partial["ok"] is True
+    stored_partial = json.loads(secret_file.read_text(encoding="utf-8"))
+    assert stored_partial["ESSAY_WRITER_DECISION_PROVIDER"] == "openrouter"
+    assert stored_partial["ESSAY_WRITER_DECISION_RERANK"] == "1"
+
+    # Clearing the last decision key removes BOTH ESSAY_WRITER_DECISION_RERANK and ESSAY_WRITER_DECISION_PROVIDER.
+    res_last = clear_saved_key("openrouter")
+    assert res_last["ok"] is True
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-keep"}
+
+    # Orphaned ESSAY_WRITER_DECISION_PROVIDER with zero decision keys is cleaned up by clearing any decision choice.
+    secret_file.write_text(
+        json.dumps(
+            {
+                "OPENALEX_API_KEY": "oa-keep",
+                "ESSAY_WRITER_DECISION_PROVIDER": "local",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    res_non_dec = clear_saved_key("unpaywall")
+    assert res_non_dec["secret_file_written"] is False
+    assert (
+        json.loads(secret_file.read_text(encoding="utf-8"))["ESSAY_WRITER_DECISION_PROVIDER"]
+        == "local"
+    )
+
+    res_orphan = clear_saved_key("gemini")
+    assert res_orphan["ok"] is True
+    assert res_orphan["secret_file_written"] is True
+    assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-keep"}
+
+
+def test_server_main_set_provider_cli_routing_and_exit_codes(
+    isolated_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    recorded: list[str] = []
+
+    def _fake_set_provider(provider: str) -> dict[str, Any]:
+        recorded.append(provider)
+        norm = (
+            "gemini"
+            if provider.strip().casefold() == "google_ai_studio"
+            else provider.strip().casefold()
+        )
+        return {
+            "ok": True,
+            "provider": norm,
+            "decision_reranker": {
+                "enabled": False,
+                "mode": "local_only",
+                "provider_preference": norm,
+                "google_cloud_project_present": False,
+                "adc_present": False,
+                "adc_authorized_user": False,
+                "gemini_key_present": False,
+                "openrouter_key_present": False,
+            },
+            "secret_file_written": True,
+            "secrets_present": _empty_present(),
+        }
+
+    monkeypatch.setattr(
+        "essay_writer.install.mac_keys_dialog.set_decision_provider", _fake_set_provider
+    )
+
+    for choice in (
+        *mac_keys_dialog.VALID_PROVIDER_PREFERENCES,
+        "google_ai_studio",
+        "OpenRouter",
+        "free",
+        "free_only",
+    ):
+        server_main(["--set-provider", choice])
+        out = json.loads(capsys.readouterr().out)
+        assert out["ok"] is True
+    assert recorded == [
+        *mac_keys_dialog.VALID_PROVIDER_PREFERENCES,
+        "google_ai_studio",
+        "OpenRouter",
+        "free",
+        "free_only",
+    ]
+
+    monkeypatch.setattr(
+        "essay_writer.install.mac_keys_dialog.set_decision_provider",
+        lambda _p: {
+            "ok": False,
+            "secret_file_written": False,
+            "secrets_present": _empty_present(),
+            "reason": "Could not write.",
+        },
+    )
+    with pytest.raises(SystemExit) as caught_fail:
+        server_main(["--set-provider", "local"])
+    assert caught_fail.value.code == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    for bad_args in (
+        ["--set-provider"],
+        ["--set-provider", "bogus"],
+        ["--set-provider", "local", "--extra"],
+        ["--set-provider", "--key", "local"],
+    ):
+        with pytest.raises(SystemExit) as caught_bad:
+            server_main(bad_args)
+        assert caught_bad.value.code == 2
+        captured = capsys.readouterr()
+        assert (
+            "usage: essay-writer --set-provider auto|google_cloud|gemini|openrouter|local"
+            in captured.err
+        )

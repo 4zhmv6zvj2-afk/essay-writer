@@ -22,6 +22,8 @@ VALID_KEY_CHOICES: tuple[str, ...] = (
     "gemini",
     "openrouter",
 )
+VALID_PROVIDER_PREFERENCES: tuple[str, ...] = decision_client.VALID_PROVIDER_PREFERENCES
+normalize_provider_preference = decision_client.normalize_provider_preference
 OSASCRIPT_PATH = "/usr/bin/osascript"
 DIALOG_TIMEOUT_SECONDS = 300
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -35,6 +37,7 @@ _ENV_GOOGLE_CLOUD_PROJECT = "GOOGLE_CLOUD_PROJECT"
 _ENV_GEMINI_API_KEY = "GEMINI_API_KEY"
 _ENV_OPENROUTER_API_KEY = "OPENROUTER_API_KEY"
 _ENV_DECISION_RERANK = "ESSAY_WRITER_DECISION_RERANK"
+_ENV_DECISION_PROVIDER = decision_client.PROVIDER_ENV
 
 _DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "openrouter"})
 _DECISION_ENV_KEYS: tuple[str, ...] = (
@@ -45,6 +48,7 @@ _DECISION_ENV_KEYS: tuple[str, ...] = (
 _INVALID_CHOICE_REASON = (
     "Choose openalex, unpaywall, consensus, google_cloud, gemini, or openrouter."
 )
+_INVALID_PROVIDER_REASON = "Choose auto, google_cloud, gemini, openrouter, or local."
 
 _OPENALEX_PROBE_URL = "https://api.openalex.org/works"
 _UNPAYWALL_PROBE_DOI = "10.1038/nature12373"
@@ -283,6 +287,7 @@ def _apply_secret_delta(
     updates: dict[str, str] | None = None,
     remove: tuple[str, ...] = (),
     clear_decision_opt_in_if_empty: bool = False,
+    ensure_decision_opt_in_if_present: bool = False,
 ) -> tuple[dict[str, str], bool, bool]:
     """Re-read disk secrets inside setup_lock, apply delta, and persist atomically.
 
@@ -292,21 +297,17 @@ def _apply_secret_delta(
         return {}, False, False
     with setup_store.setup_lock(record_path):
         current = setup_store.read_secret_dict(secret_path)
-        has_target = any(key in current for key in remove)
-        has_orphaned_decision_opt_in = (
-            clear_decision_opt_in_if_empty
-            and _ENV_DECISION_RERANK in current
-            and not any(current.get(key, "").strip() for key in _DECISION_ENV_KEYS)
-        )
-        if remove and not updates and not has_target and not has_orphaned_decision_opt_in:
-            return current, False, False
         merged = {k: v for k, v in current.items() if k not in remove}
         if updates:
             merged.update(updates)
-        if clear_decision_opt_in_if_empty and not any(
-            merged.get(key, "").strip() for key in _DECISION_ENV_KEYS
-        ):
+        has_decision_keys = any(merged.get(key, "").strip() for key in _DECISION_ENV_KEYS)
+        if ensure_decision_opt_in_if_present and has_decision_keys:
+            merged[_ENV_DECISION_RERANK] = "1"
+        if clear_decision_opt_in_if_empty and not has_decision_keys:
             merged.pop(_ENV_DECISION_RERANK, None)
+            merged.pop(_ENV_DECISION_PROVIDER, None)
+        if not updates and merged == current:
+            return current, False, False
         mirrored = _persist_updates(record_path, secret_path, merged)
         return merged, True, mirrored
 
@@ -654,6 +655,114 @@ def clear_saved_key(choice: str) -> dict[str, Any]:
     }
     if mirrored:
         reply["mirrored_beside_app"] = True
+    return reply
+
+
+def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) -> str | None:
+    if provider == "google_cloud":
+        if not health.get("google_cloud_project_present"):
+            return (
+                "Google Cloud is selected, but no Google Cloud project ID is configured yet. "
+                "Save one with search-keys setup or set GOOGLE_CLOUD_PROJECT; until then, "
+                "Essay Writer uses the free local filter."
+            )
+        if not health.get("adc_authorized_user"):
+            return (
+                "Google Cloud is selected and your project ID is saved, but Google Cloud sign-in "
+                "(Application Default Credentials) is not ready yet. Follow "
+                "docs/decision-reranker-setup.md to finish one-time sign-in; until then, "
+                "Essay Writer uses the free local filter."
+            )
+        return None
+    if provider == "gemini":
+        if not health.get("gemini_key_present"):
+            return (
+                "Google AI Studio is selected, but no Gemini API key is configured yet. "
+                "Save one with search-keys setup or set GEMINI_API_KEY; until then, "
+                "Essay Writer uses the free local filter."
+            )
+        return None
+    if provider == "openrouter":
+        if not health.get("openrouter_key_present"):
+            return (
+                "OpenRouter is selected, but no OpenRouter API key is configured yet. "
+                "Save one with search-keys setup or set OPENROUTER_API_KEY; until then, "
+                "Essay Writer uses the free local filter."
+            )
+        return None
+    if provider == "auto":
+        has_any = (
+            bool(health.get("google_cloud_project_present") and health.get("adc_authorized_user"))
+            or bool(health.get("gemini_key_present"))
+            or bool(health.get("openrouter_key_present"))
+        )
+        if not has_any:
+            return (
+                "Automatic provider selection is active, with no neural reranker credentials "
+                "configured yet. Essay Writer uses the free built-in local filter until you "
+                "configure a provider."
+            )
+    return None
+
+
+def set_decision_provider(provider: str) -> dict[str, Any]:
+    """Persist the cross-platform decision provider preference without deleting saved keys."""
+    normalized = decision_client.normalize_provider_preference(provider)
+    if normalized is None:
+        return {
+            "ok": False,
+            "secret_file_written": False,
+            "secrets_present": _secrets_present({}),
+            "reason": _INVALID_PROVIDER_REASON,
+        }
+
+    record_path = _resolve_record_path()
+    secret_path = setup_store.secrets_path(record_path)
+
+    try:
+        if normalized == "auto":
+            updated, wrote, mirrored = _apply_secret_delta(
+                record_path,
+                secret_path,
+                remove=(_ENV_DECISION_PROVIDER,),
+                ensure_decision_opt_in_if_present=True,
+            )
+        elif normalized == "local":
+            updated, wrote, mirrored = _apply_secret_delta(
+                record_path,
+                secret_path,
+                updates={_ENV_DECISION_PROVIDER: "local"},
+            )
+        else:
+            updated, wrote, mirrored = _apply_secret_delta(
+                record_path,
+                secret_path,
+                updates={
+                    _ENV_DECISION_PROVIDER: normalized,
+                    _ENV_DECISION_RERANK: "1",
+                },
+            )
+    except (OSError, RepoSaveRefused):
+        return {
+            "ok": False,
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(setup_store.read_secret_dict(secret_path)),
+            "reason": "Could not write the local search-keys file.",
+        }
+
+    health = decision_client.decision_reranker_health()
+    reply: dict[str, Any] = {
+        "ok": True,
+        "provider": normalized,
+        "decision_reranker": health,
+        "secret_file_written": wrote,
+        "secrets_present": _secrets_present(updated),
+    }
+    if mirrored:
+        reply["mirrored_beside_app"] = True
+    note = _missing_provider_credentials_note(normalized, health)
+    if note is not None:
+        reply["note"] = note
     return reply
 
 

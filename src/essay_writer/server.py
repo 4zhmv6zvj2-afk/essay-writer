@@ -188,6 +188,24 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
+    if args[:1] == ["--set-provider"]:
+        from essay_writer.install.mac_keys_dialog import (
+            VALID_PROVIDER_PREFERENCES,
+            normalize_provider_preference,
+            set_decision_provider,
+        )
+
+        choices_usage = "|".join(VALID_PROVIDER_PREFERENCES)
+        usage = f"usage: essay-writer --set-provider {choices_usage}"
+        if len(args) != 2 or normalize_provider_preference(args[1]) is None:
+            sys.stderr.write(f"{usage}\n")
+            raise SystemExit(2)
+        payload = set_decision_provider(args[1])
+        json.dump(payload, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        if payload.get("ok") is not True:
+            raise SystemExit(1)
+        return
     if args:
         raise SystemExit(
             "usage: essay-writer [--version | --health | --check-update | "
@@ -198,6 +216,7 @@ def main(argv: list[str] | None = None) -> None:
             "--set-keys [--key openalex|unpaywall|consensus|google_cloud|gemini|openrouter] | "
             "--clear-key openalex|unpaywall|consensus|google_cloud|gemini|openrouter | "
             "--test-keys [--key openalex|unpaywall|consensus|google_cloud|gemini|openrouter] | "
+            "--set-provider auto|google_cloud|gemini|openrouter|local | "
             "--install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
