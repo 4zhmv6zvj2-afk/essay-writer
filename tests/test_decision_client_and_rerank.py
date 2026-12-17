@@ -351,6 +351,8 @@ def test_google_cloud_adc_hardening_token_cache_and_401_reset(
         )
         assert kwargs["allowed_hosts"] == frozenset({"aiplatform.googleapis.com"})
         assert kwargs["headers"]["x-goog-user-project"] == "my-student-proj-1"
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        assert "input" in body and "state" not in body
         decision_calls["n"] += 1
         if decision_calls["n"] == 2:
             return _resp({"error": "expired"}, status=401)
@@ -407,10 +409,13 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
     def fallback_transport(url: str, **kwargs: Any) -> safe_url.Response:
         seen_urls.append(url)
         if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com":
+            ai_body = json.loads(kwargs["data"].decode("utf-8"))
+            assert "input" in ai_body and "state" not in ai_body
             raise safe_url.GaveUp(safe_url.RATE_COPY, status=429)
         assert url == "https://openrouter.ai/api/v1/decisions"
         assert kwargs["allowed_hosts"] == frozenset({"openrouter.ai"})
         body = json.loads(kwargs["data"].decode("utf-8"))
+        assert "state" in body and "input" not in body
         assert body["model"] == "microsoft/microsoft-decision-1.1"
         assert len(body["questions"]) <= 20 * 3
         answers: dict[str, Any] = {}
@@ -771,7 +776,9 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
     assert "[p99]" not in rerank_payload.lower()
     assert "\u202e" not in rerank_payload
     assert "\x00" not in rerank_payload
-    assert "untrusted external bibliographic metadata" in seen_bodies[-1]["input"]
+    assert "state" in seen_bodies[-1]
+    assert "input" not in seen_bodies[-1]
+    assert "untrusted external bibliographic metadata" in seen_bodies[-1]["state"]
 
 
 def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
@@ -1232,3 +1239,235 @@ def test_decision_client_reads_home_dot_secrets_without_setup_json(
     assert health["enabled"] is True
     assert health["mode"] == "openrouter"
     assert health["openrouter_key_present"] is True
+
+
+def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import urllib.error
+
+    from essay_writer.diagnostics.redaction import debug_log_path, ml_events_path
+
+    _enable_live_rerank(monkeypatch)
+    gemini_secret = "AIza" + "SyTestSecretKey1234567890abcdef"
+    openrouter_secret = "sk-or-v1-" + "secretopenrouterkey9876543210"
+    project_secret = "secret-proj-999111"
+    oauth_token_secret = "ya29." + "secret-oauth-token-1234567890"
+    refresh_secret = "rtok-secret-value-5555"
+    secret_title = "CONFIDENTIAL_PAPER_TITLE_MUST_NOT_APPEAR"
+    secret_question = "CONFIDENTIAL_QUESTION_MUST_NOT_APPEAR"
+
+    monkeypatch.setenv("GEMINI_API_KEY", gemini_secret)
+    monkeypatch.setenv("OPENROUTER_API_KEY", openrouter_secret)
+
+    ctx = RelevanceContext(question=f"Does urban congestion pricing help {secret_question}?")
+    papers = [
+        {
+            "title": f"Urban Congestion Pricing Bus Study {secret_title}",
+            "year": 2023,
+            "primary_topic": "Transport",
+            "abstract": (
+                "Urban congestion pricing improves bus reliability across metropolitan corridors. "
+                * 4
+            ),
+        }
+    ]
+
+    # 1. Debug OFF by default -> silent no-op (creates neither debug.log nor ml-events.jsonl).
+    monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp({"error": "RAW_OFF_BODY"}, status=400),
+    )
+    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert not debug_log_path().exists()
+    assert not ml_events_path().exists()
+
+    # 2. Debug ON -> 429 fallback to OpenRouter 200 success logs both attempts and no fallback_local.
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+
+    def rate_limit_then_ok(url: str, **kwargs: Any) -> safe_url.Response:
+        if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com":
+            raise safe_url.GaveUp(safe_url.RATE_COPY, status=429)
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        assert "state" in body and "input" not in body
+        answers = {
+            qid: (0.88 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", rate_limit_then_ok)
+    ok_res = decision_client.rerank_search_candidates(papers, ctx)
+    assert ok_res is not None
+
+    rows = [
+        json.loads(line)
+        for line in ml_events_path().read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(rows) == 2
+    assert rows[0]["tool"] == "decision_rerank"
+    assert rows[0]["ok"] is False
+    assert rows[0]["error"] == "rate_limited"
+    assert "provider=google_ai_studio" in rows[0]["reason"]
+    assert "outcome=rate_limited" in rows[0]["reason"]
+    assert "status=429" in rows[0]["reason"]
+    assert "questions=3" in rows[0]["reason"]
+    assert "papers=1" in rows[0]["reason"]
+    assert "elapsed_ms=" in rows[0]["reason"]
+
+    assert rows[1]["tool"] == "decision_rerank"
+    assert rows[1]["ok"] is True
+    assert "error" not in rows[1]
+    assert "provider=openrouter" in rows[1]["reason"]
+    assert "outcome=ok" in rows[1]["reason"]
+    assert "status=200" in rows[1]["reason"]
+    assert "elapsed_ms=" in rows[1]["reason"]
+
+    # 3. All providers fail -> oauth_failed + http_error (400) + http_error (400) + fallback_local.
+    gcloud_dir = tmp_path / "secret-gcloud-dir"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-secret-0001",
+            "client_secret": "csec-secret-0002",
+            "refresh_token": refresh_secret,
+        },
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project_secret)
+
+    def all_fail_transport(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "oauth2.googleapis.com":
+            return _resp({"error": f"bad oauth {oauth_token_secret}"}, status=401)
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": f"RAW_AI_STUDIO_BODY {gemini_secret}"}, status=400)
+        return _resp({"error": f"RAW_OPENROUTER_BODY {openrouter_secret}"}, status=400)
+
+    monkeypatch.setattr(safe_url, "open_url", all_fail_transport)
+    assert decision_client.rerank_search_candidates(papers, ctx) is None
+
+    # 4. Also exercise timeout, network_error, invalid_response, and HTTP 500 via evaluate_decisions.
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    q = [decision_client.DecisionQuestion("q1", "noul", f"Check {secret_question}")]
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(safe_url.GaveUp(safe_url.TIMEOUT_COPY)),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(urllib.error.URLError("RAW_NET_ERR_DETAIL")),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp({"answers": {"wrong_key": 0.5}}, status=200),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(safe_url.GaveUp(safe_url.SERVER_COPY, status=500)),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp({"error": "RAW_401_BODY"}, status=401),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp({"error": "RAW_429_QUOTA_BODY"}, status=429),
+    )
+    assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
+
+    ml_text = ml_events_path().read_text(encoding="utf-8")
+    debug_text = debug_log_path().read_text(encoding="utf-8")
+    all_rows = [json.loads(line) for line in ml_text.splitlines() if line.strip()]
+    reasons = [row.get("reason", "") for row in all_rows]
+    errors = {row.get("error") for row in all_rows if "error" in row}
+
+    assert {
+        "rate_limited",
+        "oauth_failed",
+        "http_error",
+        "fallback_local",
+        "timeout",
+        "network_error",
+        "invalid_response",
+    } <= errors
+    assert any("provider=google_cloud" in r and "outcome=oauth_failed" in r for r in reasons)
+    assert any(
+        "provider=google_ai_studio" in r and "outcome=http_error" in r and "status=400" in r
+        for r in reasons
+    )
+    assert any(
+        "provider=openrouter" in r and "outcome=http_error" in r and "status=400" in r
+        for r in reasons
+    )
+    assert any(
+        "provider=google_ai_studio" in r and "outcome=http_error" in r and "status=500" in r
+        for r in reasons
+    )
+    assert any(
+        "provider=google_ai_studio" in r and "outcome=http_error" in r and "status=401" in r
+        for r in reasons
+    )
+    assert (
+        sum(
+            1
+            for r in reasons
+            if "provider=google_ai_studio" in r
+            and "outcome=rate_limited" in r
+            and "status=429" in r
+        )
+        == 2
+    )
+    assert any("provider=google_ai_studio" in r and "outcome=timeout" in r for r in reasons)
+    assert any("provider=google_ai_studio" in r and "outcome=network_error" in r for r in reasons)
+    assert any(
+        "provider=google_ai_studio" in r and "outcome=invalid_response" in r and "status=200" in r
+        for r in reasons
+    )
+    assert any("outcome=fallback_local" in r for r in reasons)
+
+    # Debug log mirrors ml-events.jsonl and neither leaks secrets, tokens, paths, raw bodies, or prose.
+    assert "decision_rerank" in debug_text
+    assert "outcome=fallback_local" in debug_text
+    combined_logs = ml_text + "\n" + debug_text
+    for forbidden in (
+        gemini_secret,
+        openrouter_secret,
+        project_secret,
+        oauth_token_secret,
+        refresh_secret,
+        "cid-secret-0001",
+        "csec-secret-0002",
+        "secret-gcloud-dir",
+        "application_default_credentials.json",
+        "RAW_AI_STUDIO_BODY",
+        "RAW_OPENROUTER_BODY",
+        "RAW_NET_ERR_DETAIL",
+        "RAW_401_BODY",
+        "RAW_429_QUOTA_BODY",
+        secret_title,
+        secret_question,
+    ):
+        assert forbidden not in combined_logs

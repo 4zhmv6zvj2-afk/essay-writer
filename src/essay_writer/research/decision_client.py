@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from essay_writer.diagnostics import operator_event
 from essay_writer.domain.source_relevance import (
     VALID_STUDY_TYPES,
     DecisionVerdict,
@@ -69,6 +70,22 @@ _AISTUDIO_URL: Final[str] = "https://generativelanguage.googleapis.com/v1beta/de
 _AISTUDIO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"generativelanguage.googleapis.com"})
 _OPENROUTER_URL: Final[str] = "https://openrouter.ai/api/v1/decisions"
 _OPENROUTER_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"openrouter.ai"})
+_DIAG_TOOL: Final[str] = "decision_rerank"
+_ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {"google_cloud", "google_ai_studio", "openrouter"}
+)
+_ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
+    {
+        "ok",
+        "http_error",
+        "rate_limited",
+        "timeout",
+        "network_error",
+        "invalid_response",
+        "oauth_failed",
+        "fallback_local",
+    }
+)
 
 _STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
     "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
@@ -365,10 +382,65 @@ def _normalize_criteria(raw: Mapping[str, str] | Sequence[str] | None) -> dict[s
     return out
 
 
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.monotonic() - started) * 1000.0))
+
+
+def _emit_decision_event(
+    *,
+    outcome: str,
+    provider: str | None = None,
+    status: int | None = None,
+    question_count: int | None = None,
+    paper_count: int | None = None,
+    provider_count: int | None = None,
+    elapsed_ms: int | None = None,
+) -> None:
+    """Emit one secret-free diagnostic record when ESSAY_WRITER_DEBUG is enabled."""
+    if not operator_event.events_enabled():
+        return
+    if outcome not in _ALLOWED_DIAG_OUTCOMES:
+        return
+    parts: list[str] = []
+    if provider in _ALLOWED_DIAG_PROVIDERS:
+        parts.append(f"provider={provider}")
+    parts.append(f"outcome={outcome}")
+    if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+        parts.append(f"status={status}")
+    if (
+        isinstance(provider_count, int)
+        and not isinstance(provider_count, bool)
+        and provider_count >= 0
+    ):
+        parts.append(f"providers={provider_count}")
+    if (
+        isinstance(question_count, int)
+        and not isinstance(question_count, bool)
+        and question_count >= 0
+    ):
+        parts.append(f"questions={question_count}")
+    if isinstance(paper_count, int) and not isinstance(paper_count, bool) and paper_count >= 0:
+        parts.append(f"papers={paper_count}")
+    if isinstance(elapsed_ms, int) and not isinstance(elapsed_ms, bool) and elapsed_ms >= 0:
+        parts.append(f"elapsed_ms={elapsed_ms}")
+    event: dict[str, object] = {
+        "tool": _DIAG_TOOL,
+        "phase": "read",
+        "ok": outcome == "ok",
+        "reason": " ".join(parts),
+    }
+    if outcome != "ok":
+        event["error"] = outcome
+    if isinstance(paper_count, int) and not isinstance(paper_count, bool) and paper_count >= 0:
+        event["sources_n"] = paper_count
+    operator_event.emit(event)
+
+
 def _build_request_body(
     model: str,
     input_text: str,
     questions: Sequence[DecisionQuestion],
+    input_field: str = "input",
 ) -> bytes | None:
     q_map: dict[str, dict[str, Any]] = {}
     for q in questions:
@@ -388,7 +460,7 @@ def _build_request_body(
         q_map[q.question_id] = spec
     payload = {
         "model": model,
-        "input": input_text,
+        input_field: input_text,
         "questions": q_map,
     }
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -543,6 +615,16 @@ def _parse_decision_response(
     return parsed
 
 
+def _is_timeout_gave_up(exc: safe_url.GaveUp) -> bool:
+    if isinstance(exc.__cause__, TimeoutError) or isinstance(exc.reason, TimeoutError):
+        return True
+    return exc.reason == safe_url.TIMEOUT_COPY
+
+
+def _classify_http_status(status: int) -> str:
+    return "rate_limited" if status == 429 else "http_error"
+
+
 def _post_decision_json(
     url: str,
     *,
@@ -551,8 +633,8 @@ def _post_decision_json(
     allowed_hosts: frozenset[str],
     deadline_seconds: float,
     transport: safe_url.Transport | None = None,
-) -> tuple[dict[str, Any] | None, int | None]:
-    """POST one decision payload through safe_url. Returns (json_dict, http_status)."""
+) -> tuple[dict[str, Any] | None, int | None, str]:
+    """POST one decision payload through safe_url. Returns (json_dict, http_status, outcome)."""
     try:
         with safe_url.open_url(
             url,
@@ -569,24 +651,36 @@ def _post_decision_json(
             status = int(getattr(response, "status", 200) or 200)
             raw_body = response.read()
     except safe_url.GaveUp as exc:
-        return None, exc.status
+        if exc.status is not None:
+            return None, exc.status, _classify_http_status(exc.status)
+        if _is_timeout_gave_up(exc):
+            return None, None, "timeout"
+        return None, None, "network_error"
+    except TimeoutError:
+        return None, None, "timeout"
+    except urllib.error.HTTPError as exc:
+        err_status = int(exc.code or 0) or None
+        if err_status is not None:
+            return None, err_status, _classify_http_status(err_status)
+        return None, None, "network_error"
     except (
         safe_url.Refused,
         urllib.error.URLError,
-        TimeoutError,
         OSError,
         ValueError,
-    ):
-        return None, None
+    ) as exc:
+        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+            return None, None, "timeout"
+        return None, None, "network_error"
     if status < 200 or status >= 300:
-        return None, status
+        return None, status, _classify_http_status(status)
     try:
         parsed = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return None, status
+        return None, status, "invalid_response"
     if not isinstance(parsed, dict):
-        return None, status
-    return parsed, status
+        return None, status, "invalid_response"
+    return parsed, status, "ok"
 
 
 def _adc_file_is_present(adc_path: Path) -> bool:
@@ -679,13 +773,53 @@ def _call_provider(
     model_override: str | None,
     deadline_seconds: float,
     transport: safe_url.Transport | None,
+    paper_count: int | None = None,
 ) -> dict[str, DecisionAnswer] | None:
+    started = time.monotonic()
+    q_count = len(questions)
+
+    def _finish_payload(
+        payload: dict[str, Any] | None,
+        status: int | None,
+        outcome: str,
+    ) -> dict[str, DecisionAnswer] | None:
+        if payload is None:
+            _emit_decision_event(
+                provider=provider,
+                outcome=outcome,
+                status=status,
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
+            return None
+        parsed = _parse_decision_response(payload, questions)
+        if parsed is None:
+            _emit_decision_event(
+                provider=provider,
+                outcome="invalid_response",
+                status=status,
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
+            return None
+        _emit_decision_event(
+            provider=provider,
+            outcome="ok",
+            status=status,
+            question_count=q_count,
+            paper_count=paper_count,
+            elapsed_ms=_elapsed_ms(started),
+        )
+        return parsed
+
     if provider == "google_cloud":
         project = _valid_project_id()
         if project is None:
             return None
         model = model_override or DEFAULT_GOOGLE_MODEL
-        body = _build_request_body(model, input_text, questions)
+        body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
             return None
         quoted_project = urllib.parse.quote(project, safe="")
@@ -697,9 +831,16 @@ def _call_provider(
             transport=transport,
         )
         if token_info is None:
+            _emit_decision_event(
+                provider=provider,
+                outcome="oauth_failed",
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
             return None
         token, cache_key, from_cache = token_info
-        payload, status = _post_decision_json(
+        payload, status, outcome = _post_decision_json(
             url,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -714,6 +855,14 @@ def _call_provider(
         if status == 401:
             _invalidate_token_key(cache_key)
             if not from_cache:
+                _emit_decision_event(
+                    provider=provider,
+                    outcome="http_error",
+                    status=401,
+                    question_count=q_count,
+                    paper_count=paper_count,
+                    elapsed_ms=_elapsed_ms(started),
+                )
                 return None
             refreshed = _get_gcloud_access_token(
                 project,
@@ -722,9 +871,16 @@ def _call_provider(
                 transport=transport,
             )
             if refreshed is None:
+                _emit_decision_event(
+                    provider=provider,
+                    outcome="oauth_failed",
+                    question_count=q_count,
+                    paper_count=paper_count,
+                    elapsed_ms=_elapsed_ms(started),
+                )
                 return None
             token2, cache_key2, _from_cache2 = refreshed
-            payload, status = _post_decision_json(
+            payload, status, outcome = _post_decision_json(
                 url,
                 headers={
                     "Authorization": f"Bearer {token2}",
@@ -738,20 +894,26 @@ def _call_provider(
             )
             if status == 401:
                 _invalidate_token_key(cache_key2)
+                _emit_decision_event(
+                    provider=provider,
+                    outcome="http_error",
+                    status=401,
+                    question_count=q_count,
+                    paper_count=paper_count,
+                    elapsed_ms=_elapsed_ms(started),
+                )
                 return None
-        if payload is None:
-            return None
-        return _parse_decision_response(payload, questions)
+        return _finish_payload(payload, status, outcome)
 
     if provider == "google_ai_studio":
         api_key = _gemini_api_key()
         if api_key is None:
             return None
         model = model_override or DEFAULT_GOOGLE_MODEL
-        body = _build_request_body(model, input_text, questions)
+        body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
             return None
-        payload, _status = _post_decision_json(
+        payload, status, outcome = _post_decision_json(
             _AISTUDIO_URL,
             headers={
                 "x-goog-api-key": api_key,
@@ -762,9 +924,7 @@ def _call_provider(
             deadline_seconds=deadline_seconds,
             transport=transport,
         )
-        if payload is None:
-            return None
-        return _parse_decision_response(payload, questions)
+        return _finish_payload(payload, status, outcome)
 
     if provider == "openrouter":
         api_key = _openrouter_api_key()
@@ -775,10 +935,10 @@ def _call_provider(
             if (model_override is not None and model_override != DEFAULT_GOOGLE_MODEL)
             else DEFAULT_OPENROUTER_MODEL
         )
-        body = _build_request_body(model, input_text, questions)
+        body = _build_request_body(model, input_text, questions, input_field="state")
         if body is None:
             return None
-        payload, _status = _post_decision_json(
+        payload, status, outcome = _post_decision_json(
             _OPENROUTER_URL,
             headers={
                 "Authorization": f"Bearer {api_key}",
@@ -789,9 +949,7 @@ def _call_provider(
             deadline_seconds=deadline_seconds,
             transport=transport,
         )
-        if payload is None:
-            return None
-        return _parse_decision_response(payload, questions)
+        return _finish_payload(payload, status, outcome)
 
     return None
 
@@ -827,7 +985,11 @@ def evaluate_decisions(
     ):
         return None
 
-    for provider in _configured_providers():
+    providers = _configured_providers()
+    if not providers:
+        return None
+    started = time.monotonic()
+    for provider in providers:
         result = _call_provider(
             provider,
             input_text=input_text,
@@ -838,6 +1000,12 @@ def evaluate_decisions(
         )
         if result is not None:
             return result
+    _emit_decision_event(
+        outcome="fallback_local",
+        question_count=len(questions),
+        provider_count=len(providers),
+        elapsed_ms=_elapsed_ms(started),
+    )
     return None
 
 
@@ -997,6 +1165,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
 
     answers: dict[str, DecisionAnswer] | None = None
     active_prefix_map: dict[str, int] = {}
+    started = time.monotonic()
 
     if google_providers:
         input_text, questions, prefix_to_index = _build_rerank_payload(
@@ -1010,6 +1179,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 model_override=model_override,
                 deadline_seconds=DEFAULT_DEADLINE_SECONDS,
                 transport=transport,
+                paper_count=len(batch_indices),
             )
             if answers is not None:
                 active_prefix_map = prefix_to_index
@@ -1028,15 +1198,30 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 model_override=model_override,
                 deadline_seconds=DEFAULT_DEADLINE_SECONDS,
                 transport=transport,
+                paper_count=len(or_indices),
             )
             if answers is not None:
                 active_prefix_map = prefix_to_index
 
     if answers is None:
+        _emit_decision_event(
+            outcome="fallback_local",
+            question_count=len(batch_indices) * 3,
+            paper_count=len(batch_indices),
+            provider_count=len(providers),
+            elapsed_ms=_elapsed_ms(started),
+        )
         return None
 
     verdicts_by_index = _answers_to_verdicts(answers, active_prefix_map)
     if verdicts_by_index is None:
+        _emit_decision_event(
+            outcome="fallback_local",
+            question_count=len(active_prefix_map) * 3,
+            paper_count=len(active_prefix_map),
+            provider_count=len(providers),
+            elapsed_ms=_elapsed_ms(started),
+        )
         return None
 
     return apply_decision_verdicts(
