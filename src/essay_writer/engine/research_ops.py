@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from essay_writer.domain.claim_audit import (
+    PLAN_AUDIT_SKIPPED_MOVES,
     build_semantic_plan_warnings,
     extract_source_disagreements,
 )
@@ -476,7 +477,12 @@ def _run_semantic_plan_audit_best_effort(
         return ()
     if evidence is None or not evidence.records or not graph.nodes:
         return ()
-    cited_ids = {ref.source_id for node in graph.nodes for ref in node.evidence_refs}
+    cited_ids = {
+        ref.source_id
+        for node in graph.nodes
+        if node.rhetorical_move not in PLAN_AUDIT_SKIPPED_MOVES
+        for ref in node.evidence_refs
+    }
     cited_records = tuple(
         rec for rec in evidence.records if rec.source_id in cited_ids and not rec.retracted
     )

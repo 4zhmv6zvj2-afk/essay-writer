@@ -455,18 +455,19 @@ def test_domain_claim_audit_pure_helpers_priority_flags_and_plan_warnings() -> N
     warnings = build_semantic_plan_warnings(
         graph,
         {
-            "C1": "contradicts_claim",
-            "C2": "weak_or_tangential",
-            "C3": "supports_claim",
-            "C99": "contradicts_claim",
+            "C1::S1": "contradicts_claim",
+            "C2::S1": "weak_or_tangential",
+            "C3::S1": "supports_claim",
+            "C99::S1": "contradicts_claim",
         },
         ev,
     )
-    assert [w.code for w in warnings] == [
-        "plan-evidence-semantic-contradicts",
-        "plan-evidence-semantic-weak",
-    ]
+    assert [w.code for w in warnings] == ["plan-evidence-semantic-contradicts"]
     assert all(w.severity == "advisory" and w.gate_group == "claim_graph" for w in warnings)
+    assert "sec-1" in warnings[0].message
+    assert "C1" in warnings[0].message
+    assert "S1" in warnings[0].message
+    assert "p. 12" in warnings[0].message
     _no_floats_anywhere([w.to_dict() for w in warnings])
 
 
@@ -639,7 +640,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
         cache_dir=seq_folder,
         outcomes_out=plan_outcomes,
     )
-    assert res1 == {"C1": "contradicts_claim", "C2": "supports_claim"}
+    assert res1 == {"C1::S1": "contradicts_claim", "C2::S2": "supports_claim"}
     assert plan_outcomes == ["ok"]
     assert calls["n"] == 1
 
@@ -776,7 +777,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         source_texts_by_id=texts,
         cache_dir=sym_dir,
     )
-    assert out == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert out == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert victim.read_text(encoding="utf-8") == '{"untouched": true}\n'
     # Second call hits in-memory LRU fallback without touching symlink
     out2 = decision_audit.audit_plan_evidence(
@@ -805,7 +806,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         source_texts_by_id=texts,
         cache_dir=link_parent,
     )
-    assert out_link == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert out_link == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert not (real_parent / decision_audit.AUDIT_CACHE_FILENAME).exists()
     assert calls["n"] == 1
 
@@ -831,7 +832,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         source_texts_by_id=texts,
         cache_dir=arch_dir,
     )
-    assert r1 == r2 == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert r1 == r2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert calls["n"] == 1
     assert not (arch_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
     assert not (arch_dir / decision_audit.AUDIT_CACHE_LOCK_FILENAME).exists()
@@ -870,7 +871,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
             source_texts_by_id=texts,
             cache_dir=ro_dir,
         )
-        assert ro1 == ro2 == {"C1": "supports_claim", "C2": "supports_claim"}
+        assert ro1 == ro2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
         assert calls["n"] == 1
         assert not (ro_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
     finally:
@@ -1159,11 +1160,12 @@ def test_stop1_semantic_plan_warnings_separate_key_and_plan_sha_untouched(
     assert save_on["data"]["lint_warnings"] == baseline_lint
     assert store.current_plan_sha256() == baseline_plan_sha
     sem_warn = save_on["data"]["semantic_plan_warnings"]
-    assert [w["code"] for w in sem_warn] == [
-        "plan-evidence-semantic-contradicts",
-        "plan-evidence-semantic-weak",
-    ]
+    assert [w["code"] for w in sem_warn] == ["plan-evidence-semantic-contradicts"]
     assert all(w["severity"] == "advisory" for w in sem_warn)
+    assert "sec-1" in sem_warn[0]["message"]
+    assert "C1" in sem_warn[0]["message"]
+    assert "S1" in sem_warn[0]["message"]
+    assert "p. 12" in sem_warn[0]["message"]
     # Search card abstract enriched, student_note never sent
     assert len(sent_payloads) == 1
     assert "Empirical traffic sensors confirm congestion dropped 18%" in sent_payloads[0]
@@ -1620,7 +1622,7 @@ def test_partial_refusal_salvage_and_no_partial_cache_poisoning(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert plan_res == {"C1": "supports_claim"}
+    assert plan_res == {"C1::S1": "supports_claim"}
     assert not (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
     # 2. 100%-refused response returns None and records skipped_out="refusal".
@@ -1705,7 +1707,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert res1 == {"C1": "contradicts_claim", "C2": "weak_or_tangential"}
+    assert res1 == {"C1::S1": "contradicts_claim", "C2::S2": "weak_or_tangential"}
     assert hosts_called == ["generativelanguage.googleapis.com", "openrouter.ai"]
     assert not (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
@@ -1720,7 +1722,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert res2 == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert res2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert hosts_called == ["generativelanguage.googleapis.com"]
     assert (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
@@ -1734,7 +1736,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert res3 == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert res3 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert hosts_called == []
 
 
@@ -2899,7 +2901,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=cold_dir,
         exclude_providers=("google_cloud",),
     )
-    assert res_plan_fb == {"C1": "contradicts_claim", "C2": "contradicts_claim"}
+    assert res_plan_fb == {"C1::S1": "contradicts_claim", "C2::S2": "contradicts_claim"}
     assert hosts_called == ["generativelanguage.googleapis.com"]
     assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
@@ -2948,7 +2950,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=warm_dir,
-    ) == {"C1": "supports_claim", "C2": "supports_claim"}
+    ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert decision_audit.audit_draft_claims(
         "URB9701-1",
         manuscript,
@@ -2978,7 +2980,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
         exclude_providers=("google_cloud",),
-    ) == {"C1": "supports_claim", "C2": "supports_claim"}
+    ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert decision_audit.audit_draft_claims(
         "URB9701-1",
         manuscript,
@@ -3062,7 +3064,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
     )
-    assert refreshed == {"C1": "supports_claim", "C2": "supports_claim"}
+    assert refreshed == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert hosts_called == ["aiplatform.googleapis.com"]
 
     # (c) Fail-closed when expected_primary is None (invalid ESSAY_WRITER_DECISION_MODEL or no credentials):
@@ -3208,3 +3210,776 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
         )
         assert not (reject_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
         assert not decision_audit._MEM_CACHE  # noqa: SLF001 - must not populate memory cache either
+
+
+# ---------------------------------------------------------------------------
+# 9. Stop 1 Contradiction Radar (plan_audit_v2): per-(claim, source),
+#    confidence floor, skipped moves, fallback tag, >=300 floor, carry-forward
+# ---------------------------------------------------------------------------
+
+
+def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.claim_audit import build_semantic_plan_warnings
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.research import decision_audit
+
+    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v2"
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-skip-moves"))
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Main Transport Study",
+                authors=("Smith, J.",),
+                year="2023",
+                locator="sources/s1.pdf",
+                printed_pages=("12",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Opposing Rural Equity Study",
+                authors=("Jones, A.",),
+                year="2024",
+                locator="sources/s2.pdf",
+                printed_pages=("6",),
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Sample Attrition Critique",
+                authors=("Lee, K.",),
+                year="2024",
+                locator="sources/s3.pdf",
+                printed_pages=("9",),
+            ),
+        )
+    )
+    texts = {
+        "S1": "[p. 12]\nCentral congestion fell 18 percent after tolling.",
+        "S2": "[p. 6]\nOuter commuters paid higher fares without rail alternatives.",
+        "S3": "[p. 9]\nPanel attrition exceeded 35 percent in the baseline survey.",
+    }
+
+    # Graph with ONLY counter_evidence and method_critique -> 0 HTTP calls, returns None
+    only_skipped_graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing has trade-offs.",
+        nodes=(
+            ClaimNode(
+                claim_id="C_CE",
+                section_id="sec-2",
+                claim_text="However, Jones finds outer commuters faced higher weekly fares.",
+                rhetorical_move="counter_evidence",
+                evidence_refs=(EvidenceSpanRef(source_id="S2", page="6"),),
+            ),
+            ClaimNode(
+                claim_id="C_MC",
+                section_id="sec-3",
+                claim_text="Lee's sample suffered heavy panel attrition limiting generalizability.",
+                rhetorical_move="method_critique",
+                evidence_refs=(EvidenceSpanRef(source_id="S3", page="9"),),
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("counter_evidence / method_critique nodes must never trigger POST")
+        ),
+    )
+    assert (
+        decision_audit.audit_plan_evidence(
+            "URB9801-1",
+            only_skipped_graph,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=tmp_path / "only_skipped",
+        )
+        is None
+    )
+
+    # Defense-in-depth: build_semantic_plan_warnings also ignores counter_evidence / method_critique
+    assert (
+        build_semantic_plan_warnings(
+            only_skipped_graph,
+            {"C_CE::S2": "contradicts_claim", "C_MC::S3": "contradicts_claim"},
+            catalog,
+        )
+        == ()
+    )
+
+    # Mixed graph: ONLY argument node is sent in the plan-audit batch
+    mixed_graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing reduces peak traffic.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Tolling increased inner-zone delays.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+            *only_skipped_graph.nodes,
+        ),
+    )
+    sent_envelopes: list[dict[str, Any]] = []
+
+    def capture_mixed(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        sent_envelopes.append(json.loads(body["state"]))
+        return _resp(
+            {
+                "answers": {
+                    qid: {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
+                    }
+                    for qid in body["questions"].keys()
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", capture_mixed)
+    verdicts = decision_audit.audit_plan_evidence(
+        "URB9801-1",
+        mixed_graph,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "mixed_skipped",
+    )
+    assert verdicts == {"C1::S1": "contradicts_claim"}
+    assert len(sent_envelopes) == 1
+    assert len(sent_envelopes[0]["claims"]) == 1
+    assert sent_envelopes[0]["claims"][0]["rhetorical_move"] == "argument"
+    raw_env = json.dumps(sent_envelopes[0])
+    assert "counter_evidence" not in raw_env
+    assert "method_critique" not in raw_env
+    assert "panel attrition" not in raw_env.lower()
+
+
+def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.claim_audit import build_semantic_plan_warnings
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-confidence"))
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Bus Reliability Study",
+                authors=("Smith, J.",),
+                year="2023",
+                locator="sources/s1.pdf",
+                printed_pages=("12",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Commuter Cost Evaluation",
+                authors=("Jones, A.",),
+                year="2024",
+                locator="sources/s2.pdf",
+                printed_pages=("6",),
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Borderline Traffic Paper",
+                authors=("Patel, R.",),
+                year="2024",
+                locator="sources/s3.pdf",
+                printed_pages=("4",),
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Tangential Rail Note",
+                authors=("Kim, D.",),
+                year="2022",
+                locator="sources/s4.pdf",
+                printed_pages=("8",),
+            ),
+        )
+    )
+    texts = {
+        "S1": "[p. 12]\nBus speeds improved 14 percent after tolling began.",
+        "S2": "[p. 6]\nCommuter fares rose 22 percent without rebates in outer rings.",
+        "S3": "[p. 4]\nMixed evidence on midday delivery truck speeds.",
+        "S4": "[p. 8]\nFreight rail maintenance schedules vary seasonally.",
+    }
+    # C1 cites S1 (supporting) and S2 (contradicting) plus a duplicate S2 ref (must dedup by (C1, S2)).
+    # C2 cites S3 (borderline P(contradicts)=0.55 < 0.60 -> suppressed!).
+    # C3 cites S4 (weak_or_tangential -> never emits plan-evidence-semantic-weak!).
+    graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing improves transit reliability and affordability.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Tolling improved bus speeds and eliminated all outer commuter fare increases.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="12"),
+                    EvidenceSpanRef(source_id="S2", page="6"),
+                    EvidenceSpanRef(source_id="S2", page="6"),
+                ),
+            ),
+            ClaimNode(
+                claim_id="C2",
+                section_id="sec-2",
+                claim_text="Midday truck deliveries slowed dramatically after tolling.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S3", page="4"),),
+            ),
+            ClaimNode(
+                claim_id="C3",
+                section_id="sec-3",
+                claim_text="Freight schedules shifted toward night windows.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S4", page="8"),),
+            ),
+        ),
+    )
+
+    calls = {"n": 0}
+    sent_qids: list[list[str]] = []
+
+    def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        calls["n"] += 1
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        qids = list(body["questions"].keys())
+        sent_qids.append(qids)
+        return _resp(
+            {
+                "answers": {
+                    # p01 = (C1, S1): supports_claim
+                    "p01": {
+                        "choice": "supports_claim",
+                        "probabilities": {
+                            "supports_claim": 0.88,
+                            "weak_or_tangential": 0.10,
+                            "contradicts_claim": 0.02,
+                        },
+                    },
+                    # p02 = (C1, S2): high-confidence contradicts_claim (0.65 >= 0.60) -> EMIT!
+                    "p02": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {
+                            "supports_claim": 0.15,
+                            "weak_or_tangential": 0.20,
+                            "contradicts_claim": 0.65,
+                        },
+                    },
+                    # p03 = (C2, S3): low-confidence contradicts_claim (0.55 < 0.60) -> SUPPRESS!
+                    "p03": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {
+                            "supports_claim": 0.15,
+                            "weak_or_tangential": 0.30,
+                            "contradicts_claim": 0.55,
+                        },
+                    },
+                    # p04 = (C3, S4): weak_or_tangential -> NEVER emit plan-evidence-semantic-weak!
+                    "p04": {
+                        "choice": "weak_or_tangential",
+                        "probabilities": {
+                            "supports_claim": 0.20,
+                            "weak_or_tangential": 0.70,
+                            "contradicts_claim": 0.10,
+                        },
+                    },
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_post)
+    cache_dir = tmp_path / "conf_cache"
+    cache_dir.mkdir()
+    verdicts = decision_audit.audit_plan_evidence(
+        "URB9802-1",
+        graph,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    # 4 deduplicated (claim, source) pairs: (C1, S1), (C1, S2), (C2, S3), (C3, S4)
+    assert sent_qids == [["p01", "p02", "p03", "p04"]]
+    assert verdicts is not None
+    assert verdicts["C1::S1"] == "supports_claim"
+    assert verdicts["C1::S2"] == "contradicts_claim"
+    assert verdicts["C2::S3"] != "contradicts_claim"
+    assert verdicts["C3::S4"] == "weak_or_tangential"
+
+    # Disk cache has zero floats and did NOT cache C2::S3 as contradicts_claim
+    cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
+    cache_doc = json.loads(cache_path.read_text(encoding="utf-8"))
+    _no_floats_anywhere(cache_doc)
+    stored_entry = next(iter(cache_doc["entries"].values()))
+    assert stored_entry["verdicts"]["C1::S2"] == "contradicts_claim"
+    assert stored_entry["verdicts"]["C2::S3"] != "contradicts_claim"
+
+    # Reload from cache reproduces exact same high-confidence contradiction set (0 HTTP calls)
+    verdicts_cached = decision_audit.audit_plan_evidence(
+        "URB9802-1",
+        graph,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+    )
+    assert verdicts_cached == verdicts
+    assert calls["n"] == 1
+
+    # build_semantic_plan_warnings pinpoints ONLY (sec-1, C1, S2, p. 6) and emits zero weak warnings
+    warnings = build_semantic_plan_warnings(graph, verdicts_cached, catalog)
+    assert len(warnings) == 1
+    w = warnings[0]
+    assert w.code == "plan-evidence-semantic-contradicts"
+    assert w.severity == "advisory"
+    assert w.gate_group == "claim_graph"
+    assert w.section_id == "sec-1"
+    assert "sec-1" in w.message
+    assert "C1" in w.message
+    assert "S2" in w.message
+    assert "p. 6" in w.message
+    assert "S1" not in w.message
+    assert all(f.code != "plan-evidence-semantic-weak" for f in warnings)
+
+
+def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pairs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.research import decision_audit
+
+    # Hard floor invariant: no tier in _PLAN_SHRINK_BUDGETS shrinks excerpt_chars below 300.
+    assert all(budget[3] >= 300 for budget in decision_audit._PLAN_SHRINK_BUDGETS)  # noqa: SLF001
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-floor-fallback"))
+
+    # Part A: page_match_status tags (matched vs fallback_unverified_page vs abstract_only)
+    catalog_a = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Exact Page Study",
+                authors=("Smith, J.",),
+                year="2023",
+                locator="sources/s1.pdf",
+                printed_pages=("12",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Unnumbered Passage Study",
+                authors=("Jones, A.",),
+                year="2024",
+                locator="sources/s2.pdf",
+                printed_pages=("99",),
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Page Map Only Study",
+                authors=("Lee, K.",),
+                year="2024",
+                locator="sources/s3.pdf",
+                printed_pages=("5",),
+            ),
+        )
+    )
+    texts_a = {
+        "S1": "[p. 12]\nUrban bus corridors achieved 18 percent lower peak headways after tolling.",
+        # No [p. 99] marker in text -> matched_tokens empty -> extract_best_passage fallback runs!
+        "S2": (
+            "Outer commuter fares increased across suburban bus corridors after tolling began, "
+            "while targeted transit rebates softened household transport burdens significantly."
+        ),
+    }
+    # S3 has page_map for page "5" only, no full_text, and claim cites page "99" -> abstract_only!
+    page_maps_a = {"S3": {"5": "Page five content about urban cycling lanes."}}
+    graph_a = ClaimGraph(
+        thesis_or_purpose="Congestion pricing improves transit reliability.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Peak bus headways improved on central corridors.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+            ClaimNode(
+                claim_id="C2",
+                section_id="sec-1",
+                claim_text="Suburban commuter fares increased after tolling.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S2", page="99"),),
+            ),
+            ClaimNode(
+                claim_id="C3",
+                section_id="sec-1",
+                claim_text="Cycling lanes expanded in peripheral zones.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S3", page="99"),),
+            ),
+        ),
+    )
+
+    envelopes_a: list[dict[str, Any]] = []
+
+    def capture_a(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        envelopes_a.append(json.loads(body["state"]))
+        return _resp(
+            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", capture_a)
+    res_a = decision_audit.audit_plan_evidence(
+        "URB9803-a",
+        graph_a,
+        evidence=catalog_a,
+        abstracts_by_source_id={"S3": "Cycling lane expansion abstract."},
+        source_texts_by_id=texts_a,
+        page_maps_by_source_id=page_maps_a,
+        cache_dir=tmp_path / "status_cache",
+    )
+    assert res_a is not None
+    assert len(envelopes_a) == 1
+    claims_a = envelopes_a[0]["claims"]
+    assert claims_a[0]["evidence_refs"][0]["page_match_status"] == "matched"
+    assert claims_a[1]["evidence_refs"][0]["page_match_status"] == "fallback_unverified_page"
+    assert claims_a[1]["evidence_refs"][0].get("excerpt")
+    assert claims_a[2]["evidence_refs"][0]["page_match_status"] == "abstract_only"
+
+    # Part B: Oversized payload drops trailing (claim, source) pairs instead of shrinking excerpts < 300 chars
+    decision_audit.reset_audit_cache_for_tests()
+    long_page = (
+        "Empirical urban transit reliability improved steadily across metropolitan bus corridors. "
+        * 20
+    )
+    assert len(long_page) > 600
+    records_b = tuple(
+        EvidenceRecord(
+            source_id=f"S{i}",
+            title=f"Transit Reliability Evaluation {i}",
+            authors=(f"Author{i}, A.",),
+            year="2024",
+            locator=f"sources/s{i}.pdf",
+            printed_pages=("1",),
+        )
+        for i in range(1, 13)
+    )
+    catalog_b = EvidenceCatalog(records=records_b)
+    texts_b = {f"S{i}": f"[p. 1]\nStudy {i}: {long_page}" for i in range(1, 13)}
+    nodes_b = tuple(
+        ClaimNode(
+            claim_id=f"C{i}",
+            section_id="sec-1",
+            claim_text=f"Claim {i}: Bus corridor reliability improved across the metropolitan network.",
+            rhetorical_move="argument",
+            evidence_refs=(EvidenceSpanRef(source_id=f"S{i}", page="1"),),
+        )
+        for i in range(1, 13)
+    )
+    graph_b = ClaimGraph(thesis_or_purpose="Urban transit reliability.", nodes=nodes_b)
+
+    # Tighten MAX_POST_BODY_BYTES so all 12 pairs cannot fit at excerpt_chars=300, forcing trailing drops.
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 5200)
+    envelopes_b: list[dict[str, Any]] = []
+
+    def capture_b(_url: str, **kwargs: Any) -> safe_url.Response:
+        body_bytes: bytes = kwargs["data"]
+        assert len(body_bytes) <= 5200
+        body = json.loads(body_bytes.decode("utf-8"))
+        envelopes_b.append(json.loads(body["state"]))
+        return _resp(
+            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", capture_b)
+    res_b = decision_audit.audit_plan_evidence(
+        "URB9803-b",
+        graph_b,
+        evidence=catalog_b,
+        source_texts_by_id=texts_b,
+        cache_dir=tmp_path / "drop_trailing_cache",
+    )
+    assert res_b is not None
+    assert 1 <= len(res_b) < 12
+    assert "C1::S1" in res_b
+    assert "C12::S12" not in res_b
+    assert len(envelopes_b) == 1
+    # Every kept source page excerpt MUST preserve >= 300 chars (never shrunk to 80/120/180)!
+    kept_pages = [
+        page_text
+        for src in envelopes_b[0]["sources"].values()
+        for page_text in src.get("pages", {}).values()
+    ]
+    assert kept_pages
+    assert all(len(page_text) >= 290 for page_text in kept_pages)
+
+    # Part C: OpenRouter token cap also drops trailing pairs without shrinking excerpts < 300 chars
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 128 * 1024)
+    monkeypatch.setattr(decision_client, "OPENROUTER_MAX_ESTIMATED_TOKENS", 1700)
+    envelopes_c: list[dict[str, Any]] = []
+
+    def capture_c(_url: str, **kwargs: Any) -> safe_url.Response:
+        body_bytes: bytes = kwargs["data"]
+        assert decision_client.estimate_decision_tokens(body_bytes) <= 1700
+        body = json.loads(body_bytes.decode("utf-8"))
+        envelopes_c.append(json.loads(body["state"]))
+        return _resp(
+            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", capture_c)
+    res_c = decision_audit.audit_plan_evidence(
+        "URB9803-c",
+        graph_b,
+        evidence=catalog_b,
+        source_texts_by_id=texts_b,
+        cache_dir=tmp_path / "drop_trailing_or_cache",
+    )
+    assert res_c is not None
+    assert 1 <= len(res_c) < 12
+    assert "C1::S1" in res_c
+    assert "C12::S12" not in res_c
+    kept_pages_c = [
+        page_text
+        for src in envelopes_c[0]["sources"].values()
+        for page_text in src.get("pages", {}).values()
+    ]
+    assert kept_pages_c
+    assert all(len(page_text) >= 290 for page_text in kept_pages_c)
+
+
+def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-carry-forward"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Bus Reliability Study",
+                authors=("Smith, J.",),
+                year="2023",
+                locator="sources/s1.pdf",
+                printed_pages=("12", "13"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Commuter Fare Study",
+                authors=("Jones, A.",),
+                year="2024",
+                locator="sources/s2.pdf",
+                printed_pages=("6",),
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Unpaged Policy Report",
+                authors=("Lee, K.",),
+                year="2024",
+                locator="sources/s3.pdf",
+            ),
+        )
+    )
+    texts = {
+        "S1": "[p. 12]\nPeak vehicle traffic dropped 18 percent.\n[p. 13]\nBus speeds rose 14 percent.",
+        "S2": "[p. 6]\nTargeted bus rebates eased commuter burdens.",
+        "S3": "Overall transit ridership expanded after pricing reform.",
+    }
+    graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing improves transit reliability.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Tolling doubled inner-city traffic delays.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="p. 12"),
+                    EvidenceSpanRef(source_id="S2", page="6"),
+                ),
+            ),
+            ClaimNode(
+                claim_id="C2",
+                section_id="sec-2",
+                claim_text="Transit ridership collapsed after pricing reform.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S3", page=None),),
+            ),
+        ),
+    )
+
+    cache_dir = tmp_path / "carry_seq"
+    cache_dir.mkdir()
+
+    def fake_stop1(_url: str, **_kwargs: Any) -> safe_url.Response:
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.82, "supports_claim": 0.18},
+                    },
+                    "p02": {
+                        "choice": "supports_claim",
+                        "probabilities": {"contradicts_claim": 0.05, "supports_claim": 0.95},
+                    },
+                    "p03": {
+                        "choice": "contradicts_claim",
+                        "probabilities": {"contradicts_claim": 0.74, "supports_claim": 0.26},
+                    },
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_stop1)
+    assert (
+        decision_audit.audit_plan_evidence(
+            "URB9804-1",
+            graph,
+            evidence=catalog,
+            source_texts_by_id=texts,
+            cache_dir=cache_dir,
+        )
+        is not None
+    )
+
+    # Clear memory cache and forbid any network calls for carry-forward lookup!
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("load_unresolved_plan_contradictions must make 0 HTTP calls")
+        ),
+    )
+
+    cf = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    assert cf.source_pages == frozenset({("S1", "12"), ("S3", "")})
+    assert cf.section_sources == frozenset({("sec-1", "S1"), ("sec-2", "S3")})
+    assert not cf.is_empty
+
+    # Fails open cleanly when unopted (AUDIT=0)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
+    cf_off = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    assert cf_off.source_pages == frozenset()
+    assert cf_off.section_sources == frozenset()
+    assert cf_off.is_empty
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+
+    # Respects "auto" primary-provider validation: adding higher-priority GEMINI_API_KEY
+    # rejects cached openrouter entry under "auto"
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("HigherPriCarry"))
+    cf_auto_mismatch = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    assert cf_auto_mismatch.is_empty
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    # Fails open when claim graph changed (student edited plan -> stale contradictions cleared)
+    edited_graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing reduces peak traffic.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Peak vehicle traffic dropped 18 percent after tolling.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="p. 12"),),
+            ),
+        ),
+    )
+    assert decision_audit.load_unresolved_plan_contradictions(cache_dir, edited_graph).is_empty
+
+    # Fails open when cache directory is missing
+    assert decision_audit.load_unresolved_plan_contradictions(
+        tmp_path / "missing_dir", graph
+    ).is_empty
+
+    # Fails open when cache file is corrupt JSON
+    corrupt_dir = tmp_path / "corrupt_seq"
+    corrupt_dir.mkdir()
+    (corrupt_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text("{not-json", encoding="utf-8")
+    assert decision_audit.load_unresolved_plan_contradictions(corrupt_dir, graph).is_empty
+
+    # Fails open when cache file contains a float (zero-float guard)
+    float_dir = tmp_path / "float_seq"
+    float_dir.mkdir()
+    cache_doc = json.loads(
+        (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+    )
+    for ent in cache_doc["entries"].values():
+        ent["confidence"] = 0.91
+    (float_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
+        json.dumps(cache_doc), encoding="utf-8"
+    )
+    assert decision_audit.load_unresolved_plan_contradictions(float_dir, graph).is_empty
+
+    # Fails open when cache file is a multi-hop symlink or cache_dir is a symlink
+    sym_dir = tmp_path / "sym_carry"
+    sym_dir.mkdir()
+    hop = tmp_path / "carry_hop.json"
+    hop.symlink_to(cache_dir / decision_audit.AUDIT_CACHE_FILENAME)
+    (sym_dir / decision_audit.AUDIT_CACHE_FILENAME).symlink_to(hop)
+    assert decision_audit.load_unresolved_plan_contradictions(sym_dir, graph).is_empty
+
+    link_dir = tmp_path / "link_carry_dir"
+    link_dir.symlink_to(cache_dir)
+    assert decision_audit.load_unresolved_plan_contradictions(link_dir, graph).is_empty
+
+    # Fails open when cached entry is stale plan_audit_v1 (not plan_audit_v2)
+    stale_dir = tmp_path / "stale_v1_carry"
+    stale_dir.mkdir()
+    stale_doc = json.loads(
+        (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+    )
+    for ent in stale_doc["entries"].values():
+        ent["prompt_version"] = "plan_audit_v1"
+    (stale_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
+        json.dumps(stale_doc), encoding="utf-8"
+    )
+    assert decision_audit.load_unresolved_plan_contradictions(stale_dir, graph).is_empty

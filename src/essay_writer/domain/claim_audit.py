@@ -514,32 +514,77 @@ def merge_priority_audit_sentence_ids(
     return [*tier0, *tier1, *tier2, *tier3]
 
 
+PLAN_AUDIT_SKIPPED_MOVES: Final[frozenset[str]] = frozenset({"counter_evidence", "method_critique"})
+_PAGE_PREFIX_PRESENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:pp?\.|pages?|sec\.|s\.|para\.|ch\.|fig\.|table)\b",
+    re.IGNORECASE,
+)
+
+
+def plan_verdict_key(claim_id: str, source_id: str) -> str:
+    """Return canonical ``claim_id::source_id`` verdict key for a Stop 1 audit pair."""
+    return f"{claim_id}::{source_id}"
+
+
+def parse_plan_verdict_key(key: str) -> tuple[str, str] | None:
+    """Parse canonical ``claim_id::source_id`` verdict key back into ``(claim_id, source_id)``."""
+    if not isinstance(key, str) or "::" not in key:
+        return None
+    claim_id, source_id = key.rsplit("::", 1)
+    if not claim_id or not source_id:
+        return None
+    return claim_id, source_id
+
+
+def _format_plan_page_label(page: str | None) -> str:
+    if not isinstance(page, str):
+        return ""
+    cleaned = " ".join(page.split()).strip()
+    if not cleaned:
+        return ""
+    if _PAGE_PREFIX_PRESENT_RE.match(cleaned):
+        return cleaned
+    return f"p. {cleaned}"
+
+
 def build_semantic_plan_warnings(
     graph: ClaimGraph,
     semantic_verdicts: Mapping[str, str] | None,
     evidence: EvidenceCatalog | None = None,
 ) -> tuple[GateFinding, ...]:
-    """Build advisory Stop 1 ``GateFinding``s from validated qualitative semantic plan verdicts."""
+    """Build advisory Stop 1 ``GateFinding``s for high-confidence per-(claim, source) contradictions."""
     if not semantic_verdicts or not graph.nodes:
         return ()
 
     findings: list[GateFinding] = []
+    seen_pairs: set[tuple[str, str]] = set()
     for node in graph.nodes:
-        verdict = semantic_verdicts.get(node.claim_id)
-        if verdict not in {"contradicts_claim", "weak_or_tangential"}:
+        if node.rhetorical_move in PLAN_AUDIT_SKIPPED_MOVES:
             continue
-        cites = [
-            short_citation_for_record(
-                evidence.get(ref.source_id) if evidence is not None else None,
-                ref.source_id,
-            )
-            for ref in node.evidence_refs
-        ]
-        cite_label = ", ".join(dict.fromkeys(cites)) if cites else "the cited paper(s)"
         claim_preview = " ".join(node.claim_text.split()).strip()
         if len(claim_preview) > 140:
             claim_preview = claim_preview[:137].rstrip() + "..."
-        if verdict == "contradicts_claim":
+        for ref in node.evidence_refs:
+            pair = (node.claim_id, ref.source_id)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            verdict = semantic_verdicts.get(plan_verdict_key(node.claim_id, ref.source_id))
+            if verdict != "contradicts_claim":
+                continue
+            cite_label = short_citation_for_record(
+                evidence.get(ref.source_id) if evidence is not None else None,
+                ref.source_id,
+            )
+            page_label = _format_plan_page_label(ref.page)
+            source_pointer = (
+                f"@{ref.source_id} ({cite_label}, {page_label})"
+                if page_label
+                else f"@{ref.source_id} ({cite_label})"
+            )
+            remediation_target = (
+                f"@{ref.source_id} ({page_label})" if page_label else f"@{ref.source_id}"
+            )
             findings.append(
                 GateFinding(
                     code="plan-evidence-semantic-contradicts",
@@ -547,31 +592,14 @@ def build_semantic_plan_warnings(
                     gate_group="claim_graph",
                     section_id=node.section_id,
                     message=(
-                        f"Section {node.section_id} claim '{claim_preview}' may run against "
-                        f"what {cite_label} appears to report."
+                        f"Section {node.section_id}, claim {node.claim_id} ('{claim_preview}') "
+                        f"may directly contradict {source_pointer}."
                     ),
                     excerpt=node.claim_text[:180],
                     remediation=(
-                        "Re-read the cited page or abstract before drafting; adjust the planned "
-                        "claim, frame it as counter-evidence, or link a paper that supports it."
-                    ),
-                )
-            )
-        else:
-            findings.append(
-                GateFinding(
-                    code="plan-evidence-semantic-weak",
-                    severity="advisory",
-                    gate_group="claim_graph",
-                    section_id=node.section_id,
-                    message=(
-                        f"Section {node.section_id} claim '{claim_preview}' looks only loosely "
-                        f"connected to {cite_label}."
-                    ),
-                    excerpt=node.claim_text[:180],
-                    remediation=(
-                        "Check whether this paper directly addresses the planned point, or add "
-                        "a closer source before approving the plan."
+                        f"Open {remediation_target} before drafting and explain the conflict to "
+                        "the student; adjust the planned claim, frame it as counter-evidence, "
+                        "or cite a paper that supports it."
                     ),
                 )
             )
