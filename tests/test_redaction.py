@@ -1,0 +1,109 @@
+"""Focused tests for credential, header, and token redaction + repo hygiene checks."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from essay_writer.diagnostics import redaction
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _load_hygiene() -> Any:
+    path = REPO / "tools" / "check_repo_hygiene.py"
+    spec = importlib.util.spec_from_file_location("_test_check_repo_hygiene", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["_test_check_repo_hygiene"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_redacts_decision_provider_keys_adc_fields_and_tokens() -> None:
+    gemini_val = "AI" + "za" + "SyTestDecisionKey123456"
+    openrouter_val = "sk" + "-or-v1-" + "0123456789abcdef01234567"
+    oauth_val = "ya" + "29." + "a0AfB_byTestBearerToken1234567890"
+    client_secret_val = "GOCSPX-testSecretValue9876"
+    private_key_val = "-----BEGIN " + "PRIVATE KEY-----abc123"
+
+    sample = "\n".join(
+        [
+            f"GEMINI_API_KEY={gemini_val}",
+            f"OPENROUTER_API_KEY={openrouter_val}",
+            f"gemini_api_key: {gemini_val}",
+            f"openrouter_api_key: {openrouter_val}",
+            f"x-goog-api-key: {gemini_val}",
+            f"Authorization: Bearer {oauth_val}",
+            f"raw oauth {oauth_val} and openrouter {openrouter_val}",
+            json.dumps(
+                {
+                    "client_secret": client_secret_val,
+                    "private_key": private_key_val,
+                    "gemini_api_key": gemini_val,
+                    "openrouter_api_key": openrouter_val,
+                    "x-goog-api-key": gemini_val,
+                }
+            ),
+        ]
+    )
+
+    scrubbed = redaction.redact_text(sample)
+    for secret in (
+        gemini_val,
+        openrouter_val,
+        oauth_val,
+        client_secret_val,
+        "abc123",
+    ):
+        assert secret not in scrubbed
+    assert redaction.REDACTED in scrubbed
+    assert redaction.redact_text(scrubbed) == scrubbed
+
+
+def test_redacts_env_secrets_and_linear_runtime_on_ya29_tokens(monkeypatch: Any) -> None:
+    gemini_val = "custom-gemini-env-secret-999"
+    openrouter_val = "custom-openrouter-env-secret-888"
+    monkeypatch.setenv("GEMINI_API_KEY", gemini_val)
+    monkeypatch.setenv("OPENROUTER_API_KEY", openrouter_val)
+
+    line = f"failed calling provider with {gemini_val} and {openrouter_val}"
+    scrubbed = redaction.scrub(line)
+    assert gemini_val not in scrubbed
+    assert openrouter_val not in scrubbed
+    assert redaction.REDACTED in scrubbed
+
+    # Negative-context prose without secrets stays intact.
+    benign = "Google ya29 tokens are short-lived and OpenRouter models run over HTTPS."
+    assert redaction.redact_text(benign) == benign
+
+    # Strictly linear O(N) runtime even with repeated ya29. prefixes.
+    payload = ("ya" + "29.abc.def_" * 2 + " ") * 2000
+    t0 = time.monotonic()
+    _ = redaction.redact_text(payload)
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_repo_hygiene_flags_openrouter_sk_or_v1_keys(tmp_path: Path) -> None:
+    hygiene = _load_hygiene()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for cmd in (
+        ["git", "init", "-q", "."],
+        ["git", "config", "user.name", "Test"],
+        ["git", "config", "user.email", "test@example.invalid"],
+    ):
+        subprocess.run(cmd, cwd=repo, check=True)
+    (repo / ".gitignore").write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+
+    or_token = "sk" + "-or-v1-" + "abcdef1234567890abcdef1234567890"
+    (repo / "leak.py").write_text(f"KEY = {or_token!r}\n", encoding="utf-8")
+    violations = hygiene.scan_repo(repo, include_untracked=True)
+    assert any("secret material" in v for v in violations)

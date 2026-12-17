@@ -42,6 +42,12 @@ API_KEYS = (
     "ESSAY_WRITER_UNPAYWALL_EMAIL",
     "ESSAY_WRITER_CONSENSUS",
     "ESSAY_WRITER_CONSENSUS_PAID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GEMINI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "ESSAY_WRITER_DECISION_MODEL",
+    "ESSAY_WRITER_DECISION_RERANK",
+    "GOOGLE_APPLICATION_CREDENTIALS",
 )
 INCIDENT_NAMES = ("incident.jsonl", "incident.jsonl.1")
 OLD_STATE = b'{"kept": 1}\n'
@@ -180,6 +186,7 @@ def _probe_env(tests: Path) -> dict[str, str]:
     env["ESSAY_WRITER_RESOLVERS"] = "off"
     for name in API_KEYS:
         env.pop(name, None)
+    env["CLOUDSDK_CONFIG"] = str(tests.parent / ".config" / "gcloud")
     env.pop("ESSAY_WRITER_ROOT", None)
     return env
 
@@ -312,10 +319,13 @@ def _fresh_root(root: Path) -> None:
     (root / "Essay-writer").mkdir()
     os.environ["ESSAY_WRITER_ROOT"] = str(root)
     os.environ["ESSAY_WRITER_RESOLVERS"] = "off"
+    os.environ["CLOUDSDK_CONFIG"] = str(root / ".config" / "gcloud")
     for name in API_KEYS:
         os.environ.pop(name, None)
     from essay_writer.diagnostics.build_status import reset_status
+    from essay_writer.research.decision_client import clear_decision_token_cache
 
+    clear_decision_token_cache()
     reset_status()
 
 
