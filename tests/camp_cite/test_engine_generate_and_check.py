@@ -973,3 +973,108 @@ def test_generate_preserves_date_ranges_original_fields_and_structured_contribut
     assert "1908" in entries_by_id["C1"]
     assert "Politeia" in entries_by_id["C1"]
     assert entries_by_id["ST1"].startswith("Mao Zedong. (2020).")
+
+
+def test_check_cross_style_lints_missing_year_and_honest_summary(tmp_path: Path) -> None:
+    # 1. APA 7 draft with Harvard CTR reference -> flagged (never ready)
+    apa_with_ctr = TextDraftInput(
+        body="Urban policy works (Smith, 2023).",
+        references="Smith, A. (2023) 'Urban policy', Policy Journal, 12(3), pp. 10-20.",
+    )
+    rep_apa_ctr = check(apa_with_ctr, style_id="apa7")
+    assert rep_apa_ctr.verdict == "needs_input"
+    apa_ctr_codes = {i.code for i in rep_apa_ctr.issues}
+    assert "ref-missing-period-after-year-apa" in apa_ctr_codes
+    assert "ref-single-quoted-title-in-apa" in apa_ctr_codes
+    assert "ref-journal-page-prefix-in-apa" in apa_ctr_codes
+
+    # 2. APA 7 draft with UNSW Harvard reference -> flagged
+    apa_with_unsw = TextDraftInput(
+        body="Urban policy works (Smith 2023).",
+        references="Smith, A 2023, 'Urban policy', Policy Journal, vol. 12, no. 3, pp. 10-20.",
+    )
+    rep_apa_unsw = check(apa_with_unsw, style_id="apa7")
+    assert rep_apa_unsw.verdict == "needs_input"
+    apa_unsw_codes = {i.code for i in rep_apa_unsw.issues}
+    assert "ref-unparenthesized-year-in-apa" in apa_unsw_codes
+    assert "ref-vol-label-in-apa" in apa_unsw_codes
+
+    # 3. APA book chapter with (pp. 10-20) and title starting with quoted word must NOT false-positive
+    apa_valid_edge = TextDraftInput(
+        body="Care matters (Brown, 2022; Green, 2023).",
+        references=(
+            "Brown, B. (2022). Care work. In C. Editor (Ed.), Handbook (pp. 10\u201320). Academic Press.\n"
+            "Green, G. (2023). 'Good enough' parenting in practice. Oxford University Press."
+        ),
+    )
+    rep_apa_edge = check(apa_valid_edge, style_id="apa7")
+    assert rep_apa_edge.verdict == "ready", rep_apa_edge.issues
+
+    # 4. Cite Them Right draft with APA-formatted reference -> flagged
+    ctr_with_apa = TextDraftInput(
+        body="Urban policy works (Smith, 2023).",
+        references="Smith, A. (2023). Urban policy. Policy Journal, 12(3), 10\u201320. https://doi.org/10.1000/x",
+    )
+    rep_ctr_apa = check(ctr_with_apa, style_id="harvard_ctr")
+    assert rep_ctr_apa.verdict == "needs_input"
+    ctr_apa_codes = {i.code for i in rep_ctr_apa.issues}
+    assert "ref-period-after-year-in-harvard" in ctr_apa_codes
+    assert "ref-bare-url-without-available-at-harvard" in ctr_apa_codes
+
+    # 5. Valid anonymous CTR book with period after year does NOT trigger ref-period-after-year-in-harvard
+    ctr_anon_book = TextDraftInput(
+        body="Guidance applies (The Oxford guide, 2020).",
+        references="The Oxford guide (2020). London: Oxford University Press.",
+    )
+    rep_ctr_anon = check(ctr_anon_book, style_id="harvard_ctr")
+    assert "ref-period-after-year-in-harvard" not in {i.code for i in rep_ctr_anon.issues}
+
+    # 6. Missing year in APA, CTR, and UNSW does NOT silently match dated citations and flags ref-missing-year
+    for sid in ("apa7", "harvard_ctr", "harvard_au"):
+        body_cite = "(Smith 2023)" if sid == "harvard_au" else "(Smith, 2023)"
+        no_year = TextDraftInput(
+            body=f"Urban policy works {body_cite}.",
+            references="Smith, A. Urban policy. Academic Press.",
+        )
+        rep_no_yr = check(no_year, style_id=sid)
+        assert rep_no_yr.verdict == "needs_input"
+        no_yr_codes = {i.code for i in rep_no_yr.issues}
+        assert "ref-missing-year" in no_yr_codes
+        assert "orphan-citation" in no_yr_codes
+        assert "uncited-reference" in no_yr_codes
+
+    # 7. Undated legal statute still passes cleanly without ref-missing-year
+    statute_draft = TextDraftInput(
+        body="Privacy rules apply (Personal Data (Privacy) Ordinance).",
+        references="Personal Data (Privacy) Ordinance (Cap. 486).",
+    )
+    rep_statute = check(statute_draft, style_id="harvard_ctr")
+    assert rep_statute.verdict == "ready", rep_statute.issues
+    assert "ref-missing-year" not in {i.code for i in rep_statute.issues}
+
+    # 8. Honest summary copy (never claims "Ready to submit") and plain-text italics note
+    clean_txt = TextDraftInput(
+        body="Urban policy works (Smith, 2023).",
+        references="Smith, A. (2023). Urban policy. Academic Press.",
+    )
+    rep_txt = check(clean_txt, style_id="apa7")
+    assert rep_txt.verdict == "ready"
+    assert "Ready to submit" not in rep_txt.summary
+    assert "No issues found in automated checks" in rep_txt.summary
+    assert "plain-text italics" in rep_txt.summary
+    assert any("italics" in note.casefold() for note in rep_txt.coverage.notes)
+
+    clean_docx = _write_docx(
+        tmp_path / "clean_apa.docx",
+        [
+            ("Urban policy works (Smith, 2023).", "Normal", False),
+            ("References", "Heading 1", False),
+            ("Smith, A. (2023). |Urban policy|. Academic Press.", "Normal", True),
+        ],
+    )
+    rep_docx = check(clean_docx, style_id="apa7")
+    assert rep_docx.verdict == "ready", rep_docx.issues
+    assert "Ready to submit" not in rep_docx.summary
+    assert "No issues found in automated checks" in rep_docx.summary
+    assert "plain-text italics" not in rep_docx.summary
+    assert not any("plain-text" in note.casefold() for note in rep_docx.coverage.notes)

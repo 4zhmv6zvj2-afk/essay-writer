@@ -547,8 +547,9 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "Standalone referencing tool (no essay project required): list supported styles "
             "(Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), "
             "generate formatted in-text citations and References lists (offline by default, "
-            "optional .docx export), check a Word (.docx) document or text draft for citation "
-            "and reference accuracy, or convert citations and references between supported styles."
+            "optional .docx export), check a Word (.docx) document or text draft for "
+            "citation-reference matching, ordering, and style lints, or convert citations and "
+            "references between supported styles."
         ),
         input_schema={
             "type": "object",

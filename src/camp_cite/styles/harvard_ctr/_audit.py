@@ -49,6 +49,18 @@ _CTR_SOCIAL_PLATFORM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"['\u2019]\s++\[[^\]\n]{1,60}\]",
 )
 _CASE_V_HEAD_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
+_REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s*+[a-z])?|forthcoming(?:\s++[a-z])?)(?:,\s*+[^()]{1,40})?\s*+\)",
+    re.IGNORECASE,
+)
+_BARE_HTTP_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s<>()\"']{4,260}",
+    re.IGNORECASE,
+)
+_UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r",\s*+vol\.\s*+\d{1,5}\b",
+    re.IGNORECASE,
+)
 
 
 def _is_ctr_social_ref_line(text: str) -> bool:
@@ -285,6 +297,63 @@ def is_ctr_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
 def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
     """Run UK Cite Them Right Harvard reference-list formatting lint rules."""
     issues: list[CheckIssue] = []
+    is_legal = looks_like_legal_reference_line(ref.raw) or _is_ctr_roman_case_line(ref.raw)
+    if not is_legal:
+        if ref.has_unparen_year and not ref.has_paren_year:
+            issues.append(
+                CheckIssue(
+                    code="ref-unparenthesized-year-in-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses an unparenthesized publication year.",
+                    location=ref.location,
+                    suggestion="Enclose the publication year in parentheses in Harvard (Cite Them Right, UK), e.g. 'Smith, A. (2023)'.",
+                )
+            )
+        if ref.has_paren_year:
+            date_pos_m = _REF_DATE_PAREN_RE.search(
+                ref.raw, max(0, len(ref.author_slot))
+            ) or _REF_DATE_PAREN_RE.search(ref.raw)
+            if date_pos_m is not None and ref.raw[date_pos_m.end() :].startswith("."):
+                author_trimmed = ref.author_slot.rstrip()
+                has_personal_author = bool(
+                    not author_trimmed.startswith(("'", "\u2018"))
+                    and "," in author_trimmed
+                    and parse_reference_author_slot(strip_trailing_bracket_qual(author_trimmed))[0]
+                )
+                if author_trimmed.endswith(".") or has_personal_author:
+                    issues.append(
+                        CheckIssue(
+                            code="ref-period-after-year-in-harvard",
+                            severity="error",
+                            message=f"{ref.location} places a period after '({strip_control_and_bidi(ref.year_raw)})' (APA style).",
+                            location=ref.location,
+                            suggestion="Remove the period after '(Year)' in Harvard (Cite Them Right, UK).",
+                        )
+                    )
+        if _UNSW_VOL_LABEL_RE.search(ref.after_date):
+            issues.append(
+                CheckIssue(
+                    code="ref-vol-label-in-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses 'vol.' label before volume number (UNSW Harvard style).",
+                    location=ref.location,
+                    suggestion="Format volume and issue as 'volume(issue)' in Harvard (Cite Them Right, UK).",
+                )
+            )
+    if (
+        _BARE_HTTP_URL_RE.search(ref.raw) is not None
+        and _AVAILABLE_AT_RE.search(ref.raw) is None
+        and _RETRIEVED_FROM_RE.search(ref.raw) is None
+    ):
+        issues.append(
+            CheckIssue(
+                code="ref-bare-url-without-available-at-harvard",
+                severity="error",
+                message=f"{ref.location} includes a bare URL/DOI link without 'Available at:'.",
+                location=ref.location,
+                suggestion="Prefix URLs and DOIs with 'Available at:' in Harvard (Cite Them Right, UK).",
+            )
+        )
     if ref.year_raw.strip().casefold().startswith("n.d"):
         issues.append(
             CheckIssue(

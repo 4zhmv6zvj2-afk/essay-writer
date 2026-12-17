@@ -369,6 +369,10 @@ def _is_quoted_roman_case_line(text: str) -> bool:
     return looks_like_legal_reference_line(text) or bool(re.search(r"\bv\.?\s++[A-Z]", text[:220]))
 
 
+def _is_legal_reference(raw: str) -> bool:
+    return looks_like_legal_reference_line(raw) or _is_quoted_roman_case_line(raw)
+
+
 def _is_unparsed_extended_reference(text: str) -> bool:
     """True when a free-text reference line has extended-type cues that free-text parsers cannot reconstruct cleanly."""
     return bool(
@@ -1194,6 +1198,27 @@ def _check_reference_formatting(
             )
         )
 
+    if not ref.year_norm and not _is_legal_reference(ref.raw):
+        style_id = plugin.metadata.style_id
+        if style_id == "harvard_ctr":
+            undated_hint = "'(no date)'"
+        elif style_id == "harvard_au":
+            undated_hint = "'n.d.,'"
+        else:
+            undated_hint = "'(n.d.)'"
+        issues.append(
+            CheckIssue(
+                code="ref-missing-year",
+                severity="error",
+                message=f"{ref.location} is missing a publication year or undated marker.",
+                location=ref.location,
+                suggestion=(
+                    f"Add the publication year (or {undated_hint} if genuinely undated) "
+                    f"in {plugin.metadata.display_name}."
+                ),
+            )
+        )
+
     issues.extend(plugin.check_reference_entry(ref, from_docx=from_docx))
 
 
@@ -1211,7 +1236,7 @@ def _reference_matches_citation(ref: ParsedReferenceInfo, cit: ExtractedCitation
     if not author_match:
         return False
     if not ref.year_norm or not cit.year_norm:
-        return True
+        return _is_legal_reference(ref.raw)
     if ref.year_norm == cit.year_norm or cit.year_norm in ref.alt_year_norms:
         return True
     return False
@@ -1433,7 +1458,9 @@ def check(
 
     # 3. Extract and check in-text citations across body + tables
     known_yearless_keys = frozenset(
-        ref.lead_key for ref in parsed_refs if ref.lead_key and not ref.year_norm
+        ref.lead_key
+        for ref in parsed_refs
+        if ref.lead_key and not ref.year_norm and _is_legal_reference(ref.raw)
     )
     citations: list[ExtractedCitationInfo] = []
     for p in body_paras:
@@ -1625,6 +1652,9 @@ def check(
     else:
         coverage_notes.append("PDF page/quote checks not verified (no PDFs attached).")
 
+    if not from_docx:
+        coverage_notes.append("Plain-text input: italics formatting not verified.")
+
     coverage = CheckCoverage(
         body_paragraphs_scanned=len(body_paras),
         tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
@@ -1642,14 +1672,21 @@ def check(
     verdict: Verdict
     if not actionable:
         verdict = "ready"
+        scope_note = (
+            "checked citation-reference matching, ordering, and style lints; "
+            "verify full handbook formatting manually"
+            if from_docx
+            else "checked citation-reference matching, ordering, and style lints; "
+            "plain-text italics and full handbook formatting not verified"
+        )
         pdf_tail = (
             "PDF page checks verified."
             if pdf_checks_run
             else "PDF page checks not verified (no PDFs attached)."
         )
         summary = (
-            f"Ready to submit ({meta.display_name} — {len(citations)} citation(s) and "
-            f"{len(parsed_refs)} reference(s) checked; {pdf_tail})"
+            f"No issues found in automated checks ({meta.display_name} — {len(citations)} citation(s) and "
+            f"{len(parsed_refs)} reference(s) scanned; {scope_note}; {pdf_tail})"
         )
     else:
         verdict = "needs_input"
