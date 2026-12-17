@@ -6,8 +6,9 @@ and ``essay_writer.domain.*``.
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
@@ -24,6 +25,7 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
+    find_quote_spans,
     format_roman_page,
     is_non_page_locator,
     parse_roman_page,
@@ -56,6 +58,41 @@ _LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
 )
 SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
 VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
+ClaimVerdictLabel = Literal["supported", "extrapolatory", "contradicted"]
+CLAIM_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
+    {"supported", "extrapolatory", "contradicted"}
+)
+SemanticAuditStatus = Literal[
+    "supported",
+    "extrapolatory",
+    "contradicted",
+    "skipped_cap",
+    "skipped_provider_error",
+    "skipped_refusal",
+    "skipped_no_source_text",
+    "skipped_unopted",
+]
+VALID_SEMANTIC_AUDIT_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        "supported",
+        "extrapolatory",
+        "contradicted",
+        "skipped_cap",
+        "skipped_provider_error",
+        "skipped_refusal",
+        "skipped_no_source_text",
+        "skipped_unopted",
+    }
+)
+_SKIPPED_STATUS_TO_REASON: Final[dict[str, str]] = {
+    "skipped_cap": "cap",
+    "skipped_provider_error": "provider_error",
+    "skipped_refusal": "refusal",
+    "skipped_no_source_text": "no_source_text",
+    "skipped_unopted": "unopted",
+}
+_FRAMING_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
+INTEGRATED_QUOTE_MIN_FRAMING_WORDS: Final[int] = 5
 _PAGE_PREFIX_CLEAN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:pp?\.|pages?)\s*", re.IGNORECASE
 )
@@ -440,11 +477,149 @@ def expand_bounded_page_tokens(page: str | None, *, max_pages: int = 3) -> tuple
     return tuple(tokens)
 
 
+def is_standalone_quote_sentence(sentence_text: str, origin: str) -> bool:
+    """True when ``origin == 'quote'`` has <= 4 non-quote framing words (skip standalone quotes).
+
+    Integrated quotes with > 4 framing words (e.g. interpretive framing around a quoted phrase)
+    return ``False`` so they are audited by claim grounding.
+    """
+    if origin != "quote":
+        return False
+    cleaned = strip_citation_markers(sentence_text)
+    if not cleaned:
+        return True
+    spans = find_quote_spans(cleaned, include_delimiters=True)
+    if not spans:
+        return True
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start > cursor:
+            parts.append(cleaned[cursor:start])
+        cursor = max(cursor, end)
+    if cursor < len(cleaned):
+        parts.append(cleaned[cursor:])
+    framing_text = " ".join(parts)
+    framing_words = _FRAMING_WORD_RE.findall(framing_text)
+    return len(framing_words) < INTEGRATED_QUOTE_MIN_FRAMING_WORDS
+
+
+def select_ranked_page_tokens(
+    tokens: Sequence[str],
+    *,
+    claim_text: str,
+    page_text_lookup: Callable[[str], str | None],
+    max_pages: int = 3,
+) -> list[str]:
+    """Select up to ``max_pages`` tokens; when ``len(tokens) > max_pages``, rank by lexical overlap."""
+    if max_pages <= 0 or not tokens:
+        return []
+    deduped = list(dict.fromkeys(tokens))
+    if len(deduped) <= max_pages:
+        return deduped
+    claim_terms = set(tokenize_academic_terms(strip_citation_markers(claim_text)))
+    scored: list[tuple[int, int, str]] = []
+    for order_idx, tok in enumerate(deduped):
+        page_txt = page_text_lookup(tok)
+        overlap = (
+            len(claim_terms & set(tokenize_academic_terms(page_txt)))
+            if (claim_terms and isinstance(page_txt, str) and page_txt.strip())
+            else 0
+        )
+        scored.append((-overlap, order_idx, tok))
+    scored.sort()
+    top = scored[:max_pages]
+    top.sort(key=lambda item: item[1])
+    return [tok for _neg_ov, _idx, tok in top]
+
+
+def _valid_unit_probability(raw: object) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    val = float(raw)
+    if not math.isfinite(val) or val < 0.0 or val > 1.0:
+        return None
+    return val
+
+
+def reduce_claim_grounding_answer(
+    choice_answer: Any,
+    reversal_answer: Any,
+) -> ClaimVerdictLabel | None:
+    """Fuse 3-way choice distribution + reversal ``noul`` probability into one qualitative label.
+
+    Discards all floats immediately; returns ``None`` only when ``choice_answer`` is missing or
+    has an unrecognized choice label.
+    """
+    if choice_answer is None:
+        return None
+    raw_choice = getattr(choice_answer, "choice", None)
+    if not isinstance(raw_choice, str) or raw_choice not in CLAIM_VERDICT_LABELS:
+        return None
+
+    raw_rev = getattr(reversal_answer, "probability", None) if reversal_answer is not None else None
+    p_rev = _valid_unit_probability(raw_rev)
+    if p_rev is None:
+        p_rev = 0.0
+
+    raw_probs = getattr(choice_answer, "probabilities", None)
+    if isinstance(raw_probs, Mapping) and raw_probs:
+        p_con = _valid_unit_probability(raw_probs.get("contradicted")) or 0.0
+        p_ext = _valid_unit_probability(raw_probs.get("extrapolatory")) or 0.0
+        p_sup = _valid_unit_probability(raw_probs.get("supported")) or 0.0
+        if p_rev >= 0.70 or (p_con >= 0.55 and p_rev >= 0.35) or p_con >= 0.70:
+            return "contradicted"
+        if (
+            p_sup < 0.45
+            or (0.50 <= p_rev < 0.70)
+            or (0.40 <= p_con < 0.55)
+            or (raw_choice == "extrapolatory" and p_ext >= 0.45)
+        ):
+            return "extrapolatory"
+        return "supported"
+
+    if p_rev >= 0.70:
+        return "contradicted"
+    if 0.50 <= p_rev < 0.70:
+        return "extrapolatory"
+    if raw_choice == "contradicted":
+        return "contradicted"
+    if raw_choice == "extrapolatory":
+        return "extrapolatory"
+    return "supported"
+
+
+def build_semantic_audit_coverage(
+    semantic_statuses: Mapping[str, str],
+    *,
+    eligible_sentence_ids: Collection[str],
+) -> dict[str, Any]:
+    """Build zero-float integer coverage summary; omits ``skipped_by_reason`` when fully audited."""
+    eligible = len(eligible_sentence_ids)
+    audited = 0
+    skipped_counts: dict[str, int] = {}
+    for sid in eligible_sentence_ids:
+        status = semantic_statuses.get(sid, "skipped_unopted")
+        if status in CLAIM_VERDICT_LABELS:
+            audited += 1
+        else:
+            reason = _SKIPPED_STATUS_TO_REASON.get(status, "unopted")
+            skipped_counts[reason] = skipped_counts.get(reason, 0) + 1
+    if audited == eligible:
+        return {"audited": audited, "eligible": eligible}
+    return {
+        "audited": audited,
+        "eligible": eligible,
+        "skipped_by_reason": {k: v for k, v in sorted(skipped_counts.items()) if v > 0},
+    }
+
+
 def attach_semantic_audit_flags(
     audit_items: Sequence[Mapping[str, Any]],
     semantic_flags: Mapping[str, str] | None,
+    semantic_statuses: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Attach qualitative-only ``semantic_audit_flag`` (contradicted/extrapolatory/None) to claim items."""
+    """Attach qualitative-only ``semantic_audit_flag`` and ``semantic_audit_status`` to claim items."""
     out: list[dict[str, Any]] = []
     for item in audit_items:
         copied = dict(item)
@@ -455,7 +630,17 @@ def attach_semantic_audit_flags(
             if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
             else None
         )
+        raw_status = (
+            semantic_statuses.get(sid) if (isinstance(sid, str) and semantic_statuses) else None
+        )
+        if isinstance(raw_status, str) and raw_status in VALID_SEMANTIC_AUDIT_STATUSES:
+            status: str = raw_status
+        elif isinstance(raw_flag, str) and raw_flag in CLAIM_VERDICT_LABELS:
+            status = raw_flag
+        else:
+            status = "skipped_unopted"
         copied["semantic_audit_flag"] = flag
+        copied["semantic_audit_status"] = status
         out.append(copied)
     return out
 

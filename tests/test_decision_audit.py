@@ -1891,7 +1891,19 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     seq_folder = work_dir(seq_id)
     (seq_folder / "sources").mkdir(parents=True, exist_ok=True)
     pdf_path = seq_folder / "sources" / "chart.pdf"
-    pdf_path.write_bytes(make_standard_pdf([["1", "Figure 1"]]))
+    pdf_path.write_bytes(
+        make_standard_pdf(
+            [
+                ["1", "Figure 1"],
+                [
+                    "2",
+                    "Ridership climbed consistently across all central metropolitan",
+                    "transit corridors during the five-year evaluation period with",
+                    "high weekday reliability and lower peak headway variance.",
+                ],
+            ]
+        )
+    )
 
     contract = _build_four_criteria_contract(
         question="Does the chart confirm higher transit ridership?",
@@ -1904,7 +1916,7 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
                 authors=("Lee, K.",),
                 year="2024",
                 locator="sources/chart.pdf",
-                printed_pages=("1",),
+                printed_pages=("1", "2"),
                 key_findings=("Ridership climbed.",),
             ),
         )
@@ -1916,7 +1928,10 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     sec = parse_section_markdown(
         section_id="body-1",
         heading="Analysis",
-        body_markdown="Figure 1 demonstrates that ridership fell sharply [@S1, p. 1].",
+        body_markdown=(
+            "Figure 1 demonstrates that ridership fell sharply [@S1, p. 1]. "
+            "Weekday corridor ridership rose over five years [@S1, p. 2]."
+        ),
     )
     ms = _build_manuscript(
         seq_id,
@@ -1972,11 +1987,12 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
         db_path=seq_folder / "sequence.db",
         include_semantic_audit=True,
     )
-    # Text claim failed OAuth on google_cloud -> fell back to AI Studio;
-    # google_cloud was then circuit-broken so multimodal went STRAIGHT to AI Studio (only 1 OAuth call total)!
+    # Visual lane failed OAuth on google_cloud -> fell back to AI Studio;
+    # google_cloud was then circuit-broken so text lane went STRAIGHT to AI Studio (only 1 OAuth call total)!
     assert called_hosts.count("oauth2.googleapis.com") == 1
     assert called_hosts.count("generativelanguage.googleapis.com") == 2
     assert rctx.claim_audit_items[0]["semantic_audit_flag"] == "contradicted"
+    assert rctx.claim_audit_items[1]["semantic_audit_flag"] is None
     assert rctx.priority_rubric_criteria == ()
 
 
@@ -2159,13 +2175,14 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     sources_dir = seq_folder / "sources"
     sources_dir.mkdir(parents=True, exist_ok=True)
 
-    # 5-page PDF: page 10 (>= 100 chars), pages 11, 12, 13, 14 (< 100 chars each)
+    # 5-page PDF: page 10 (>= 150 chars), pages 11, 12, 13, 14 (< 150 chars each)
     pdf_bytes = make_standard_pdf(
         [
             [
                 "10",
-                "Congestion pricing reduced average bus journey times across twelve metropolitan "
-                "transit corridors during weekday peak periods with consistent statistical precision.",
+                "Congestion pricing reduced average bus journey times across",
+                "twelve metropolitan transit corridors during weekday peak",
+                "periods with consistent statistical precision and reliability.",
             ],
             ["11", "Figure 1: Peak delay"],
             ["12", "Table 2: Route speeds"],
@@ -2220,15 +2237,15 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     low_ms = _build_manuscript(seq_id, (low_sec,), title="SECRET MANUSCRIPT TITLE")
 
     render_calls: list[tuple[str, int]] = []
-    real_render = cite_open.render_pdf_page_png_bytes
+    real_extract = cite_open.extract_pdf_page_visual_attachment
 
-    def spy_render(
-        path: Path, page_index: int, *, essay_id: str | None = None, max_png_bytes: int = 1_200_000
-    ) -> bytes | None:
+    def spy_extract(
+        path: Path, page_index: int, *, essay_id: str | None = None, max_bytes: int = 1_200_000
+    ) -> tuple[str, bytes] | None:
         render_calls.append((path.name, page_index))
-        return real_render(path, page_index, essay_id=essay_id, max_png_bytes=max_png_bytes)
+        return real_extract(path, page_index, essay_id=essay_id, max_bytes=max_bytes)
 
-    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract)
 
     posted_bodies: list[dict[str, Any]] = []
     post_mode = {"status": 200}
@@ -2332,9 +2349,12 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     sent = posted_bodies[0]
     assert isinstance(sent["input"], list)
     assert sent["input"][0]["type"] == "text"
-    image_items = [part for part in sent["input"][1:] if part.get("type") == "image"]
-    assert len(image_items) == 3
-    assert all(part["mime_type"] == "image/png" for part in image_items)
+    doc_items = [part for part in sent["input"][1:] if part.get("type") == "document"]
+    assert len(doc_items) == 3
+    assert all(
+        part["mime_type"] == "application/pdf" and part.get("resolution") == "high"
+        for part in doc_items
+    )
 
     # Privacy envelope checks: scrubbed email/path, opaque IDs, no locator/filename/author/title
     text_blob = sent["input"][0]["text"]
@@ -2470,8 +2490,10 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     assert len(posted_bodies) == 1
     assert victim.read_text(encoding="utf-8") == '{"untouched": true}\n'
 
-    # 5e. Oversized PNGs (render returning None) fail closed cleanly with 0 HTTP calls
-    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", lambda *_a, **_kw: None)
+    # 5e. Oversized/unsliceable pages (extract returning None) fail closed cleanly with 0 HTTP calls
+    monkeypatch.setattr(
+        decision_audit, "extract_pdf_page_visual_attachment", lambda *_a, **_kw: None
+    )
     decision_audit.reset_audit_cache_for_tests()
     posted_bodies.clear()
     assert (
@@ -2486,7 +2508,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         is None
     )
     assert posted_bodies == []
-    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract)
 
     # 6. Archived mode uses memory LRU without creating disk cache
     arch_dir = tmp_path / "mm_archived"
@@ -2549,8 +2571,9 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
         [
             [
                 "10",
-                "Peak traffic dropped 18 percent and bus speeds increased in central lanes "
-                "across twelve metropolitan routes during the five-year evaluation period.",
+                "Peak traffic dropped 18 percent and bus speeds increased in",
+                "central lanes across twelve metropolitan routes during the",
+                "five-year evaluation period with weekday reliability gains.",
             ],
             ["11", "Figure 1: Speed chart"],
             ["12", "Table 1: Delay totals"],
@@ -2626,14 +2649,14 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
             post_log.append("multimodal")
             if fail_stage["stage"] == "multimodal":
                 return _resp({"error": "rate_limited"}, status=429)
-            # Multimodal covers sids[1] (c01 -> contradicted), sids[2] (c02 -> extrapolatory), sids[3] (c03 -> extrapolatory)
+            # Visual Lane covers sids[1] (c01 -> contradicted), sids[2] (c02 -> contradicted), sids[3] (c03 -> extrapolatory)
             return _resp(
                 {
                     "answers": {
                         "c01": {"choice": "contradicted"},
                         "c01_rev": {"probability": 0.90},
-                        "c02": {"choice": "extrapolatory"},
-                        "c02_rev": {"probability": 0.10},
+                        "c02": {"choice": "contradicted"},
+                        "c02_rev": {"probability": 0.85},
                         "c03": {"choice": "extrapolatory"},
                         "c03_rev": {"probability": 0.08},
                     }
@@ -2644,21 +2667,13 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
             post_log.append("claim")
             if fail_stage["stage"] == "claim":
                 return _resp({"error": "rate_limited"}, status=429)
-            # Text audit: sids[0]=supported, sids[1]=supported, sids[2]=contradicted, sids[3]=supported
-            return _resp(
-                {
-                    "answers": {
-                        "c01": {"choice": "supported"},
-                        "c01_rev": {"probability": 0.05},
-                        "c02": {"choice": "supported"},
-                        "c02_rev": {"probability": 0.05},
-                        "c03": {"choice": "contradicted"},
-                        "c03_rev": {"probability": 0.85},
-                        "c04": {"choice": "supported"},
-                        "c04_rev": {"probability": 0.05},
-                    }
-                }
-            )
+            # Disjoint Text Lane covers ONLY sids[0] (or all 4 under OpenRouter-pinned)
+            ans: dict[str, Any] = {}
+            for qid, spec in body["questions"].items():
+                ans[qid] = (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+            return _resp({"answers": ans})
         post_log.append("rubric")
         return _resp(
             {
@@ -2677,27 +2692,27 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("InspectMmKey"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
 
-    # 1. Burst short-circuit: claim 429 on pinned Gemini excludes Gemini from multimodal too
-    fail_stage["stage"] = "claim"
-    post_log.clear()
-    r_claim_429 = dispatch_reviewer_tool(
-        "essay_review", {"action": "inspect", "essay_id": seq_id}
-    ).structured_content
-    assert isinstance(r_claim_429, dict) and r_claim_429["ok"] is True
-    assert post_log == ["claim"]
-
-    # 2. Multimodal 429 fails open cleanly without blocking review inspect
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    # 1. Burst short-circuit: Visual Lane 429 on pinned Gemini excludes Gemini from Text Lane too
     fail_stage["stage"] = "multimodal"
     post_log.clear()
     r_mm_429 = dispatch_reviewer_tool(
         "essay_review", {"action": "inspect", "essay_id": seq_id}
     ).structured_content
     assert isinstance(r_mm_429, dict) and r_mm_429["ok"] is True
-    assert post_log == ["claim", "multimodal"]
+    assert post_log == ["multimodal"]
 
-    # 3. Healthy inspect runs claim -> multimodal (no rubric Decisions call), merges flags (contradicted > extrapolatory > supported)
+    # 2. Text Lane 429 fails open cleanly after Visual Lane succeeds without blocking review inspect
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    fail_stage["stage"] = "claim"
+    post_log.clear()
+    r_claim_429 = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r_claim_429, dict) and r_claim_429["ok"] is True
+    assert post_log == ["multimodal", "claim"]
+
+    # 3. Healthy inspect runs Visual Lane FIRST -> disjoint Text Lane SECOND (zero duplicate work, no merge helper)
     (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
     decision_audit.reset_audit_cache_for_tests()
     fail_stage["stage"] = ""
@@ -2706,21 +2721,17 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
         "essay_review", {"action": "inspect", "essay_id": seq_id}
     ).structured_content
     assert isinstance(r_ok, dict) and r_ok["ok"] is True
-    assert post_log == ["claim", "multimodal"]
+    assert post_log == ["multimodal", "claim"]
     rctx = r_ok["data"]["review_context"]
     assert rctx["priority_rubric_criteria"] == []
     assert all("coverage_signal" not in row for row in rctx["rubric_audit_checklist"])
     flags_by_sid = {
         item["sentence_id"]: item["semantic_audit_flag"] for item in rctx["claim_audit_items"]
     }
-    assert flags_by_sid[sids[0]] is None  # supported -> None
-    assert flags_by_sid[sids[1]] == "contradicted"  # multimodal promoted supported -> contradicted
-    assert (
-        flags_by_sid[sids[2]] == "contradicted"
-    )  # text contradicted beats multimodal extrapolatory
-    assert (
-        flags_by_sid[sids[3]] == "extrapolatory"
-    )  # multimodal promoted supported -> extrapolatory
+    assert flags_by_sid[sids[0]] is None  # Text Lane supported -> None
+    assert flags_by_sid[sids[1]] == "contradicted"  # Visual Lane contradicted
+    assert flags_by_sid[sids[2]] == "contradicted"  # Visual Lane contradicted
+    assert flags_by_sid[sids[3]] == "extrapolatory"  # Visual Lane extrapolatory
     # Both contradicted sentences appear at the head of priority_audit_sentence_ids
     prio = rctx["priority_audit_sentence_ids"]
     assert prio[:2] == [sids[1], sids[2]]
@@ -2858,11 +2869,11 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     render_calls: list[tuple[Path, int]] = []
     fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"B" * 32)
 
-    def spy_render(pdf_path: Path, page_idx: int, **_kw: Any) -> bytes:
+    def spy_extract_mm(pdf_path: Path, page_idx: int, **_kw: Any) -> tuple[str, bytes]:
         render_calls.append((pdf_path, page_idx))
-        return fake_png
+        return ("image/png", fake_png)
 
-    monkeypatch.setattr(decision_audit, "render_pdf_page_png_bytes", spy_render)
+    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract_mm)
 
     def transport_by_host(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
@@ -3983,3 +3994,1364 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
         json.dumps(stale_doc), encoding="utf-8"
     )
     assert decision_audit.load_unresolved_plan_contradictions(stale_dir, graph).is_empty
+
+
+# ---------------------------------------------------------------------------
+# 11. PR 3b: Visual metrics, metadata-stripped PDF slicing, RGB Sub-filtered
+#     PNG fallback (>= 110 DPI floor), Two-Lane Claim Grounding, & hardening
+# ---------------------------------------------------------------------------
+
+
+def _make_rich_visual_pdf(
+    *,
+    include_secret_metadata: bool = True,
+    annotate_page2: bool = False,
+) -> bytes:
+    """Build a 3-page PDF: p.10 text-only, p.11 large raster image (>0.25 area), p.12 vector chart (+optional annot)."""
+    objs: list[bytes] = []
+    # 1: Catalog (+ optional Metadata ref 12)
+    if include_secret_metadata:
+        objs.append(b"<< /Type /Catalog /Pages 2 0 R /Metadata 12 0 R >>")
+    else:
+        objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    # 2: Pages
+    objs.append(b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>")
+    # 3: Page 0 (printed 10, text-only >= 150 chars)
+    objs.append(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>"
+    )
+    # 4: Page 1 (printed 11, text + 350x420 raster image -> ratio ~0.303 > 0.25)
+    objs.append(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> /XObject << /Im0 10 0 R >> >> /Contents 8 0 R >>"
+    )
+    # 5: Page 2 (printed 12, text + vector rectangle + optional review annotation)
+    annot_clause = b" /Annots [13 0 R]" if annotate_page2 else b""
+    objs.append(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 9 0 R" + annot_clause + b" >>"
+    )
+    # 6: Font
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    # 7: Page 0 content (text-only, >= 160 chars)
+    p0_stream = (
+        b"BT /F1 12 Tf 72 720 Td (10) Tj 0 -20 Td "
+        b"(Congestion pricing across central bus corridors produced statistically robust ) Tj 0 -16 Td "
+        b"(improvements in peak headway reliability across twelve metropolitan routes over five years.) Tj ET"
+    )
+    objs.append(
+        f"<< /Length {len(p0_stream)} >>\nstream\n".encode("ascii") + p0_stream + b"\nendstream"
+    )
+    # 8: Page 1 content (text >= 160 chars PLUS 350x420 image -> ratio ~0.303 > 0.25)
+    p1_stream = (
+        b"BT /F1 12 Tf 72 720 Td (11) Tj 0 -20 Td "
+        b"(This page has dense prose exceeding one hundred and fifty characters discussing ) Tj 0 -16 Td "
+        b"(bus reliability trends and transit headway variance alongside a large embedded plot.) Tj ET\n"
+        b"q 350 0 0 420 72 100 cm /Im0 Do Q"
+    )
+    objs.append(
+        f"<< /Length {len(p1_stream)} >>\nstream\n".encode("ascii") + p1_stream + b"\nendstream"
+    )
+    # 9: Page 2 content (text >= 160 chars PLUS vector box 200x160 -> has_visual_object=True, image ratio=0)
+    p2_stream = (
+        b"BT /F1 12 Tf 72 720 Td (12) Tj 0 -20 Td "
+        b"(Figure 3 summarizes vector route speed comparisons across every metropolitan zone ) Tj 0 -16 Td "
+        b"(with dense accompanying methodology commentary exceeding one hundred and sixty chars.) Tj ET\n"
+        b"0.2 0.4 0.8 rg 72 200 200 160 re f"
+    )
+    objs.append(
+        f"<< /Length {len(p2_stream)} >>\nstream\n".encode("ascii") + p2_stream + b"\nendstream"
+    )
+    # 10: 2x2 RGB Image XObject
+    img_raw = b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00"
+    objs.append(
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 "
+        b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>\nstream\n"
+        + img_raw
+        + b"\nendstream"
+    )
+    # 11: Info dict with private metadata
+    objs.append(
+        b"<< /Author (SecretPdfAuthorName) /Title (SecretPdfDocTitle) /Subject (PrivateReviewNotes) >>"
+    )
+    # 12: XMP metadata stream
+    xmp = b"<x:xmpmeta>SecretXmpPayloadToken</x:xmpmeta>"
+    objs.append(
+        f"<< /Type /Metadata /Subtype /XML /Length {len(xmp)} >>\nstream\n".encode("ascii")
+        + xmp
+        + b"\nendstream"
+    )
+    # 13: Interactive text annotation (sticky-note review comment)
+    objs.append(
+        b"<< /Type /Annot /Subtype /Text /Rect [100 600 120 620] "
+        b"/Contents (HIDDEN-REVIEW-COMMENT-DO-NOT-LEAK) >>"
+    )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for idx, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    info_ref = b" /Info 11 0 R" if include_secret_metadata else b""
+    out.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R".encode("ascii")
+        + info_ref
+        + f" >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)
+
+
+def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_png(
+    workspace: Path,
+    tmp_path: Path,
+) -> None:
+    import struct
+    import zlib
+
+    import pypdfium2 as pdfium
+
+    from essay_writer.citations import cite_open
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.engine.evidence_verify import load_verified_pdf_page_visual_metrics
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9610-1"
+    seq_folder = work_dir(seq_id)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    pdf_path = sources_dir / "rich-visual.pdf"
+    pdf_path.write_bytes(_make_rich_visual_pdf(include_secret_metadata=True, annotate_page2=True))
+    outside_pdf = tmp_path / "outside-rich.pdf"
+    outside_pdf.write_bytes(pdf_path.read_bytes())
+    symlink_pdf = sources_dir / "escape-rich.pdf"
+    symlink_pdf.symlink_to(outside_pdf)
+
+    # 1. Per-page visual metrics: (pdf_page_index, body_char_count, max_image_area_ratio, has_visual_object)
+    metrics = cite_open.extract_printed_page_visual_metrics(pdf_path, essay_id=seq_id)
+    assert set(metrics.keys()) == {"10", "11", "12"}
+    p10_idx, p10_chars, p10_ratio, p10_vis = metrics["10"]
+    p11_idx, p11_chars, p11_ratio, p11_vis = metrics["11"]
+    p12_idx, p12_chars, p12_ratio, p12_vis = metrics["12"]
+    assert p10_idx == 0 and p10_chars >= 150 and p10_ratio == 0.0 and p10_vis is False
+    assert p11_idx == 1 and p11_chars >= 150 and p11_ratio > 0.25 and p11_vis is True
+    assert p12_idx == 2 and p12_chars >= 150 and p12_ratio == 0.0 and p12_vis is True
+    assert cite_open.extract_printed_page_visual_metrics(symlink_pdf, essay_id=seq_id) == {}
+    assert cite_open.extract_printed_page_visual_metrics(outside_pdf, essay_id=seq_id) == {}
+
+    # load_verified_pdf_page_visual_metrics verifies SHA and skips symlinks
+    cat = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Rich Visual Paper",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/rich-visual.pdf",
+                file_sha256=file_sha256(pdf_path),
+                printed_pages=("10", "11", "12"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Symlinked Paper",
+                authors=("Jones, A.",),
+                year="2024",
+                locator="sources/escape-rich.pdf",
+                file_sha256=file_sha256(pdf_path),
+                printed_pages=("10",),
+            ),
+        )
+    )
+    paths_v, metrics_v = load_verified_pdf_page_visual_metrics(seq_id, cat, base_dir=seq_folder)
+    assert set(paths_v.keys()) == {"S1"}
+    assert set(metrics_v["S1"].keys()) == {"10", "11", "12"}
+
+    # 2. Single-page PDF slicing strips Info/XMP metadata and produces a 1-page %PDF- slice
+    sliced = cite_open.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id)
+    assert sliced is not None
+    assert sliced.startswith(b"%PDF-")
+    assert len(sliced) <= 1_200_000
+    assert b"SecretPdfAuthorName" not in sliced
+    assert b"SecretPdfDocTitle" not in sliced
+    assert b"PrivateReviewNotes" not in sliced
+    assert b"SecretXmpPayloadToken" not in sliced
+    chk = pdfium.PdfDocument(sliced)
+    try:
+        assert len(chk) == 1
+        meta = chk.get_metadata_dict()
+        assert meta.get("Author", "") == ""
+        assert meta.get("Title", "") == ""
+        assert meta.get("Subject", "") == ""
+    finally:
+        chk.close()
+
+    # Rejects impossible byte cap, symlinks, outside paths, invalid indices
+    assert cite_open.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id, max_pdf_bytes=32) is None
+    assert cite_open.slice_pdf_page_bytes(symlink_pdf, 1, essay_id=seq_id) is None
+    assert cite_open.slice_pdf_page_bytes(outside_pdf, 1, essay_id=seq_id) is None
+    assert cite_open.slice_pdf_page_bytes(pdf_path, -1, essay_id=seq_id) is None
+
+    # 3. Annotated page (page index 2) MUST be rejected by PDF slicer -> falls back to RGB Sub-filtered PNG!
+    assert cite_open.slice_pdf_page_bytes(pdf_path, 2, essay_id=seq_id) is None
+    att_clean = cite_open.extract_pdf_page_visual_attachment(pdf_path, 1, essay_id=seq_id)
+    assert att_clean is not None and att_clean[0] == "application/pdf"
+    att_annot = cite_open.extract_pdf_page_visual_attachment(pdf_path, 2, essay_id=seq_id)
+    assert att_annot is not None and att_annot[0] == "image/png"
+    png_bytes = att_annot[1]
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    assert b"HIDDEN-REVIEW-COMMENT-DO-NOT-LEAK" not in png_bytes
+
+    # Verify PNG uses full-color RGB (color_type=2) and Sub filter (filter byte 1 on every scanline)
+    # IHDR chunk starts at byte 8: 4-byte length + b"IHDR" + 13-byte data
+    assert png_bytes[12:16] == b"IHDR"
+    width, height, bit_depth, color_type, _comp, _filt, _inter = struct.unpack(
+        ">IIBBBBB", png_bytes[16:29]
+    )
+    assert bit_depth == 8
+    assert color_type == 2  # full RGB, never silently downgraded to grayscale!
+    # Parse IDAT payload and check filter byte == 1 on scanlines
+    pos = 8
+    idat_chunks: list[bytes] = []
+    while pos < len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        cdata = png_bytes[pos + 8 : pos + 8 + length]
+        if ctype == b"IDAT":
+            idat_chunks.append(cdata)
+        pos += 12 + length
+    raw_scanlines = zlib.decompress(b"".join(idat_chunks))
+    stride = 1 + width * 3
+    assert len(raw_scanlines) == height * stride
+    assert all(raw_scanlines[row * stride] == 1 for row in range(height))
+
+    # 4. Strict >= 110 DPI floor: _MULTIMODAL_RENDER_DPIS drops 85 DPI
+    assert cite_open._MULTIMODAL_RENDER_DPIS == (140, 110)  # noqa: SLF001
+    assert min(cite_open._MULTIMODAL_RENDER_DPIS) >= 110  # noqa: SLF001
+    # If PNG at 110 DPI still exceeds max_png_bytes, returns None (never downgrades to 85 DPI)
+    png_110 = cite_open.render_pdf_page_png_bytes(pdf_path, 2, essay_id=seq_id)
+    assert png_110 is not None
+    assert (
+        cite_open.render_pdf_page_png_bytes(
+            pdf_path, 2, essay_id=seq_id, max_png_bytes=max(1, len(png_110) // 4)
+        )
+        is None
+    )
+
+
+def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_coverage() -> None:
+    from essay_writer.domain.claim_audit import (
+        VALID_SEMANTIC_AUDIT_STATUSES,
+        attach_semantic_audit_flags,
+        build_semantic_audit_coverage,
+        is_standalone_quote_sentence,
+        reduce_claim_grounding_answer,
+        select_ranked_page_tokens,
+    )
+    from essay_writer.domain.manuscript_codec import replace_citation_markers_with_slots
+    from essay_writer.research.decision_client import DecisionAnswer
+
+    # 1. [srcXX] attribution slots distinguish swapped multi-source citations without leaking author names
+    slot_map = {"S1": "src01", "S2": "src02"}
+    original = "Bus speeds rose [@S1, p. 4] whereas delays fell [@S2, p. 8]."
+    swapped = "Bus speeds rose [@S2, p. 8] whereas delays fell [@S1, p. 4]."
+    slotted_orig = replace_citation_markers_with_slots(original, slot_map)
+    slotted_swap = replace_citation_markers_with_slots(swapped, slot_map)
+    assert slotted_orig == "Bus speeds rose [src01] whereas delays fell [src02]."
+    assert slotted_swap == "Bus speeds rose [src02] whereas delays fell [src01]."
+    assert slotted_orig != slotted_swap
+
+    # Multi-source single bracket, narrative, and secondary citation (author surname stripped!)
+    assert (
+        replace_citation_markers_with_slots("Joint finding [@S1, p. 4; @S2, p. 8].", slot_map)
+        == "Joint finding [src01; src02]."
+    )
+    assert (
+        replace_citation_markers_with_slots(
+            "@S1 reported gains [SecretAuthor, 1999, cited in @S2, p. 8].", slot_map
+        )
+        == "[src01] reported gains [src02]."
+    )
+    assert (
+        replace_citation_markers_with_slots("Unmapped [@S99, p. 1] kept clean.", slot_map)
+        == "Unmapped kept clean."
+    )
+
+    # 2. Integrated quote (> 4 framing words) audited; standalone quote (<= 4 framing words) skipped
+    assert is_standalone_quote_sentence('"Peak delays fell sharply" [@S1, p. 4].', "quote") is True
+    assert (
+        is_standalone_quote_sentence(
+            'Smith notes, "peak delays fell sharply" [@S1, p. 4].', "quote"
+        )
+        is True
+    )
+    assert (
+        is_standalone_quote_sentence(
+            'These results prove congestion tolls failed because "peak delays fell sharply" [@S1, p. 4].',
+            "quote",
+        )
+        is False
+    )
+    assert is_standalone_quote_sentence("Short paraphrase [@S1, p. 4].", "assistant") is False
+
+    # 3. Smart page range ranking (> 3 pages selects top 3 by lexical overlap, deterministic tie-break)
+    pages = {
+        "10": "Unrelated introductory bibliography and acknowledgments.",
+        "11": "General administrative summary of the metropolitan district.",
+        "12": "Bus corridor congestion tolling reduced peak headway variance sharply.",
+        "13": "Appendix listing municipal committee meeting dates.",
+        "14": "Congestion tolling lowered bus headway delays across corridors.",
+        "15": "Peak bus reliability improved after congestion tolling rollout.",
+    }
+    picked = select_ranked_page_tokens(
+        ("10", "11", "12", "13", "14", "15"),
+        claim_text="Congestion tolling reduced peak bus headway variance.",
+        page_text_lookup=pages.get,
+        max_pages=3,
+    )
+    assert picked == ["12", "14", "15"]
+
+    # Deterministic tie-break by page order when overlap is tied (all 0)
+    tied = select_ranked_page_tokens(
+        ("10", "11", "12", "13", "14"),
+        claim_text="Quantum entanglement spectroscopy.",
+        page_text_lookup=pages.get,
+        max_pages=3,
+    )
+    assert tied == ["10", "11", "12"]
+
+    # 4. Shared probability-fusion boundary matrix
+    def _choice(label: str, probs: dict[str, float] | None = None) -> DecisionAnswer:
+        return DecisionAnswer(question_id="c01", kind="choice", choice=label, probabilities=probs)
+
+    def _rev(prob: float | None) -> DecisionAnswer:
+        return DecisionAnswer(question_id="c01_rev", kind="noul", probability=prob)
+
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.40, "contradicted": 0.35, "extrapolatory": 0.25}),
+            _rev(0.68),
+        )
+        == "extrapolatory"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice(
+                "contradicted", {"contradicted": 0.38, "extrapolatory": 0.36, "supported": 0.26}
+            ),
+            _rev(0.05),
+        )
+        == "extrapolatory"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("contradicted", {"contradicted": 0.56, "supported": 0.44}),
+            _rev(0.36),
+        )
+        == "contradicted"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("contradicted", {"contradicted": 0.72, "supported": 0.28}),
+            _rev(0.05),
+        )
+        == "contradicted"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "extrapolatory": 0.10}),
+            _rev(0.10),
+        )
+        == "supported"
+    )
+    # Absent probabilities fallback
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.70)) == "contradicted"
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.55)) == "extrapolatory"
+    assert reduce_claim_grounding_answer(_choice("supported", None), _rev(0.20)) == "supported"
+    assert (
+        reduce_claim_grounding_answer(_choice("contradicted", None), _rev(0.10)) == "contradicted"
+    )
+
+    # 5. Exact 8-value semantic_audit_status enum + zero-float integer semantic_audit_coverage
+    assert VALID_SEMANTIC_AUDIT_STATUSES == frozenset(
+        {
+            "supported",
+            "extrapolatory",
+            "contradicted",
+            "skipped_cap",
+            "skipped_provider_error",
+            "skipped_refusal",
+            "skipped_no_source_text",
+            "skipped_unopted",
+        }
+    )
+    all_statuses = {
+        "s1": "supported",
+        "s2": "extrapolatory",
+        "s3": "contradicted",
+        "s4": "skipped_cap",
+        "s5": "skipped_provider_error",
+        "s6": "skipped_refusal",
+        "s7": "skipped_no_source_text",
+        "s8": "skipped_unopted",
+    }
+    raw_items = [{"sentence_id": sid, "citations": []} for sid in all_statuses]
+    attached = attach_semantic_audit_flags(
+        raw_items,
+        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted"},
+        semantic_statuses=all_statuses,
+    )
+    assert {it["sentence_id"]: it["semantic_audit_status"] for it in attached} == all_statuses
+    assert [it["semantic_audit_flag"] for it in attached[:4]] == [
+        None,
+        "extrapolatory",
+        "contradicted",
+        None,
+    ]
+
+    cov_partial = build_semantic_audit_coverage(
+        all_statuses, eligible_sentence_ids=list(all_statuses.keys())
+    )
+    assert cov_partial == {
+        "audited": 3,
+        "eligible": 8,
+        "skipped_by_reason": {
+            "cap": 1,
+            "no_source_text": 1,
+            "provider_error": 1,
+            "refusal": 1,
+            "unopted": 1,
+        },
+    }
+    _no_floats_anywhere(cov_partial)
+
+    # When audited == eligible, omit "skipped_by_reason"
+    cov_full = build_semantic_audit_coverage(
+        {"s1": "supported", "s2": "contradicted"},
+        eligible_sentence_ids=["s1", "s2"],
+    )
+    assert cov_full == {"audited": 2, "eligible": 2}
+    assert "skipped_by_reason" not in cov_full
+    _no_floats_anywhere(cov_full)
+
+
+def test_scrub_audit_text_blocks_double_encoded_entities_and_file_or_label_prefixed_paths() -> None:
+    from essay_writer.research import decision_audit
+
+    dbl_or_token = "sk" + "&amp;#45;" + "or-v1-" + ("a" * 32)
+    zw_google_token = "AI" + "za" + "\u200b" + "Sy" + ("B" * 33)
+    hostile = (
+        "Check alice&amp;#64;example.com "
+        f"{dbl_or_token} {zw_google_token} "
+        "&amp;#47;Users/alice/thesis.pdf &amp;#126;/Private/dbl_tilde.pdf "
+        "C&amp;#58;\\Users\\alice\\draft.docx "
+        "file:///workspace/my-essay/notes.md file://localhost/tmp/draft.txt "
+        "path:/workspace/my-essay/notes.md dir:~/Documents/draft.docx "
+        "C:/Users/alice\\secret.docx "
+        "Keep https://example.org/workspace/paper and [P1] [src01] intact."
+    )
+    cleaned = decision_audit.scrub_audit_text(hostile, max_chars=800)
+    for leaked in (
+        "alice@example.com",
+        "alice&",
+        "sk-or-v1-",
+        "AI" + "zaSy",
+        "/Users/alice/thesis.pdf",
+        "~/Private/dbl_tilde.pdf",
+        "draft.docx",
+        "file:///workspace",
+        "file://localhost/tmp",
+        "/workspace/my-essay/notes.md",
+        "~/Documents/draft.docx",
+        "secret.docx",
+    ):
+        assert leaked not in cleaned, f"Leaked {leaked!r} in {cleaned!r}"
+    assert "https://example.org/workspace/paper" in cleaned
+    assert "[P1]" in cleaned and "[src01]" in cleaned
+
+
+def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_no_merge_helper(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+    from essay_writer.engine import reviewer
+    from essay_writer.engine.evidence_verify import load_verified_pdf_page_visual_metrics
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+    from essay_writer.research import decision_audit
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    # _merge_semantic_claim_flags MUST be deleted from reviewer.py
+    assert not hasattr(reviewer, "_merge_semantic_claim_flags")
+    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v2"
+    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v2"
+    assert decision_audit.LOW_TEXT_PAGE_CHAR_THRESHOLD == 150
+
+    seq_id = "URB9620-1"
+    seq_folder = work_dir(seq_id)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # S1: rich 3-page PDF (p.10 prose-only >=150 chars, p.11 raster image >0.25 area, p.12 vector + annotation)
+    s1_pdf = sources_dir / "visual-study.pdf"
+    s1_pdf.write_bytes(_make_rich_visual_pdf(include_secret_metadata=True, annotate_page2=True))
+    # S2: plain text prose source (sibling source for mixed text+image sentence)
+    s2_txt = sources_dir / "sibling-prose.txt"
+    s2_txt.write_text(
+        "[p. 4]\nSibling study confirmed municipal subsidies rose by 15 percent during the trial.\n",
+        encoding="utf-8",
+    )
+
+    contract = _build_four_criteria_contract()
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Rich Visual Study",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/visual-study.pdf",
+                file_sha256=file_sha256(s1_pdf),
+                printed_pages=("10", "11", "12"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Sibling Subsidy Report",
+                authors=("Jones, A.",),
+                year="2023",
+                locator="sources/sibling-prose.txt",
+                file_sha256=file_sha256(s2_txt),
+                printed_pages=("4",),
+            ),
+        )
+    )
+    graph = ClaimGraph(
+        thesis_or_purpose="Transit pricing and subsidies affect reliability.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                rhetorical_move="argument",
+                claim_text="Headway reliability improved.",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="10"),),
+            ),
+        ),
+    )
+
+    # 4 sentences:
+    # s1: prose-only p.10 -> Text Lane
+    # s2: mixed text+image citing S1 p.11 (max_image_area_ratio > 0.25) AND S2 p.4 (sibling text) -> Visual Lane ONLY!
+    # s3: Figure 3 cue + vector object on S1 p.12 (annotated -> PNG fallback!) -> Visual Lane ONLY!
+    # s4: integrated quote (> 4 framing words) on S2 p.4 -> Text Lane (audited!)
+    # s5: standalone quote (<= 4 framing words) on S2 p.4 -> skipped!
+    sec = SectionIR(
+        section_id="sec-1",
+        heading="Analysis",
+        heading_locked_by_outline=False,
+        paragraphs=(
+            (
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s1",
+                    text="Peak headway reliability improved across twelve routes [@S1, p. 10].",
+                    origin="assistant",
+                ),
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s2",
+                    text="Transit variance narrowed [@S1, p. 11] while subsidies rose [@S2, p. 4].",
+                    origin="assistant",
+                ),
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s3",
+                    text="Figure 3 shows route speeds rose in every zone [@S1, p. 12].",
+                    origin="assistant",
+                ),
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s4",
+                    text='These findings prove subsidies worked because "municipal subsidies rose by 15 percent" [@S2, p. 4].',
+                    origin="quote",
+                ),
+                SentenceUnit(
+                    sentence_id="sec-1.p1.s5",
+                    text='"Municipal subsidies rose by 15 percent" [@S2, p. 4].',
+                    origin="quote",
+                ),
+            ),
+        ),
+    )
+    manuscript = ManuscriptIR(
+        sequence_id=seq_id,
+        revision=1,
+        contract_sha256=contract.brief_sha256,
+        evidence_sha256=catalog.catalog_sha256,
+        title="Two Lane Transit Review",
+        sections=(sec,),
+    )
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    store.approve_plan(actor="student")
+    store.save_manuscript(manuscript, actor="assistant")
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("TwoLaneGemKey"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    posted: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_two_lane_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        inp = body.get("input")
+        if isinstance(inp, list):
+            posted.append(("visual", body))
+            return _resp(
+                {
+                    "answers": {
+                        "c01": {
+                            "choice": "supported",
+                            "probabilities": {
+                                "supported": 0.40,
+                                "contradicted": 0.35,
+                                "extrapolatory": 0.25,
+                            },
+                        },
+                        "c01_rev": {"probability": 0.68},  # fusion -> extrapolatory!
+                        "c02": {
+                            "choice": "contradicted",
+                            "probabilities": {"contradicted": 0.56, "supported": 0.44},
+                        },
+                        "c02_rev": {"probability": 0.36},  # fusion -> contradicted!
+                    }
+                }
+            )
+        posted.append(("text", body))
+        return _resp(
+            {
+                "answers": {
+                    "c01": {
+                        "choice": "supported",
+                        "probabilities": {
+                            "supported": 0.85,
+                            "contradicted": 0.05,
+                            "extrapolatory": 0.10,
+                        },
+                    },
+                    "c01_rev": {"probability": 0.10},
+                    "c02": {
+                        "choice": "contradicted",
+                        "probabilities": {"contradicted": 0.72, "supported": 0.28},
+                    },
+                    "c02_rev": {"probability": 0.05},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_two_lane_post)
+    r = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(r, dict) and r["ok"] is True
+
+    # Visual Lane ran FIRST, Text Lane ran SECOND (strictly disjoint!)
+    assert [lane for lane, _b in posted] == ["visual", "text"]
+
+    # Inspect Visual Lane payload:
+    # - Attachment 1 (p.11 clean) is native application/pdf document with resolution="high"
+    # - Attachment 2 (p.12 annotated) fell back to image/png!
+    vis_body = posted[0][1]
+    assert vis_body["input"][1]["type"] == "document"
+    assert vis_body["input"][1]["mime_type"] == "application/pdf"
+    assert vis_body["input"][1]["resolution"] == "high"
+    assert vis_body["input"][2]["type"] == "image"
+    assert vis_body["input"][2]["mime_type"] == "image/png"
+    vis_env = json.loads(vis_body["input"][0]["text"])
+    assert len(vis_env["claims"]) == 2
+    # Mixed-citation sentence s2 bundled sibling text from S2 inside Visual Lane JSON and uses [srcXX] slots!
+    s2_claim = vis_env["claims"][0]
+    assert "[src01]" in s2_claim["sentence"] and "[src02]" in s2_claim["sentence"]
+    assert "preceding_sentence" in s2_claim and len(s2_claim["preceding_sentence"]) <= 250
+    assert s2_claim["cited_refs"] and "sources" in vis_env
+    assert any("subsidies rose" in json.dumps(v) for v in vis_env["sources"].values())
+
+    # Inspect Text Lane payload:
+    # - Strictly disjoint: contains s1 and integrated quote s4 ONLY (never s2, s3, or standalone quote s5!)
+    txt_body = posted[1][1]
+    txt_env = json.loads(txt_body["input"])
+    assert len(txt_env["claims"]) == 2
+    assert (
+        "preceding_sentence" not in txt_env["claims"][0]
+    )  # first sentence in section omits preceding_sentence
+    assert "preceding_sentence" in txt_env["claims"][1]  # s4 includes preceding_sentence (s3)
+    assert "[src01]" in txt_env["claims"][0]["sentence"]
+    assert "municipal subsidies" in txt_env["claims"][1]["sentence"]
+
+    # Check ReviewContext statuses, flags, and zero-float integer coverage (audited == eligible -> omits skipped_by_reason)
+    rctx = r["data"]["review_context"]
+    _no_floats_anywhere(rctx["claim_audit_items"])
+    _no_floats_anywhere(rctx["priority_audit_sentence_ids"])
+    _no_floats_anywhere(rctx["priority_rubric_criteria"])
+    _no_floats_anywhere(rctx["semantic_audit_coverage"])
+    statuses = {it["sentence_id"]: it["semantic_audit_status"] for it in rctx["claim_audit_items"]}
+    flags = {it["sentence_id"]: it["semantic_audit_flag"] for it in rctx["claim_audit_items"]}
+    assert statuses["sec-1.p1.s1"] == "supported" and flags["sec-1.p1.s1"] is None
+    assert statuses["sec-1.p1.s2"] == "extrapolatory" and flags["sec-1.p1.s2"] == "extrapolatory"
+    assert statuses["sec-1.p1.s3"] == "contradicted" and flags["sec-1.p1.s3"] == "contradicted"
+    assert statuses["sec-1.p1.s4"] == "contradicted" and flags["sec-1.p1.s4"] == "contradicted"
+    assert statuses["sec-1.p1.s5"] == "skipped_unopted" and flags["sec-1.p1.s5"] is None
+    assert rctx["semantic_audit_coverage"] == {"audited": 4, "eligible": 4}
+    assert "skipped_by_reason" not in rctx["semantic_audit_coverage"]
+
+    # Partial render failure caches render_failed_pages so 2nd run does 0 re-renders and 0 HTTP calls!
+    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    pdf_paths, visual_metrics = load_verified_pdf_page_visual_metrics(
+        seq_id, catalog, base_dir=seq_folder
+    )
+    real_extract = decision_audit.extract_pdf_page_visual_attachment
+    extract_calls: list[int] = []
+
+    def fail_page2(
+        path: Path, page_index: int, *, essay_id: str | None = None, max_bytes: int = 1_200_000
+    ) -> tuple[str, bytes] | None:
+        extract_calls.append(page_index)
+        if page_index == 2:
+            return None  # simulate render failure on p.12
+        return real_extract(path, page_index, essay_id=essay_id, max_bytes=max_bytes)
+
+    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", fail_page2)
+    posted.clear()
+
+    def fake_partial_render_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        inp = body.get("input")
+        if isinstance(inp, list):
+            posted.append(("visual", body))
+            return _resp(
+                {"answers": {"c01": {"choice": "supported"}, "c01_rev": {"probability": 0.05}}}
+            )
+        posted.append(("text", body))
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            ans[qid] = (
+                {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+            )
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_partial_render_post)
+    page_maps = {
+        "S1": {
+            "10": "Congestion pricing text.",
+            "11": "Plot text.",
+            "12": "Figure 3 vector speed text.",
+        },
+        "S2": {"4": "Sibling subsidies rose by 15 percent."},
+    }
+    res1 = decision_audit.audit_draft_grounding(
+        seq_id,
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id={"S1": "Congestion pricing.", "S2": "Municipal subsidies rose."},
+        page_maps_by_source_id=page_maps,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=visual_metrics,
+        cache_dir=seq_folder,
+    )
+    assert res1.render_failed_pages == ("S1:2",)
+    # s3 (whose visual page failed rendering) fell back to Text Lane cleanly!
+    assert "sec-1.p1.s2" in res1.visual_sentence_ids
+    assert "sec-1.p1.s3" in res1.text_sentence_ids
+    assert len(posted) == 2
+    assert len(extract_calls) == 2
+    cache_doc = json.loads(
+        (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+    )
+    _no_floats_anywhere(cache_doc)
+    mm_entries = [
+        e for e in cache_doc["entries"].values() if e.get("audit_kind") == "claim_multimodal"
+    ]
+    assert mm_entries and mm_entries[0].get("render_failed_pages") == ["S1:2"]
+
+    # Second run hits cache: ZERO re-renders and ZERO HTTP calls!
+    extract_calls.clear()
+    posted.clear()
+    res2 = decision_audit.audit_draft_grounding(
+        seq_id,
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id={"S1": "Congestion pricing.", "S2": "Municipal subsidies rose."},
+        page_maps_by_source_id=page_maps,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=visual_metrics,
+        cache_dir=seq_folder,
+    )
+    assert extract_calls == []
+    assert posted == []
+    assert res2.verdicts == res1.verdicts
+    assert res2.render_failed_pages == ("S1:2",)
+
+
+def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_text_statuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        EvidenceCatalog,
+        EvidenceRecord,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PriorityQueueKey"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # Build 23 sentences:
+    # - 1..18: plain grounded sentences (no cues, no flags)
+    # - 19: grounded sentence WITH negation/causal cue ("never causes")
+    # - 20: deterministic priority flag ("number_mismatch")
+    # - 21: Stop 1 carry-forward unresolved contradiction match on (S1, "9") -> MUST beat ALL others into top 20!
+    # - 22: plain grounded sentence (dropped by 20-sentence cap -> skipped_cap)
+    # - 23: cites S_MISSING (no verified source text -> skipped_no_source_text)
+    units: list[SentenceUnit] = []
+    for i in range(1, 19):
+        units.append(
+            SentenceUnit(
+                sentence_id=f"sec-1.p1.s{i}",
+                text=f"Municipal buses operated on corridor {i} [@S1, p. 1].",
+                origin="assistant",
+            )
+        )
+    units.append(
+        SentenceUnit(
+            sentence_id="sec-1.p1.s19",
+            text="Congestion pricing never causes bus speeds to fall [@S1, p. 1].",
+            origin="assistant",
+        )
+    )
+    units.append(
+        SentenceUnit(
+            sentence_id="sec-1.p1.s20",
+            text="Bus speeds climbed by 99 percent [@S1, p. 1].",
+            origin="assistant",
+        )
+    )
+    units.append(
+        SentenceUnit(
+            sentence_id="sec-1.p1.s21",
+            text="Stop one contradiction claim on page nine [@S1, p. 9].",
+            origin="assistant",
+        )
+    )
+    units.append(
+        SentenceUnit(
+            sentence_id="sec-1.p1.s22",
+            text="Another plain corridor observation [@S1, p. 1].",
+            origin="assistant",
+        )
+    )
+    units.append(
+        SentenceUnit(
+            sentence_id="sec-1.p1.s23",
+            text="Missing text source claim [@S2, p. 1].",
+            origin="assistant",
+        )
+    )
+    sec = SectionIR(
+        section_id="sec-1",
+        heading="Analysis",
+        heading_locked_by_outline=False,
+        paragraphs=(tuple(units),),
+    )
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Corridors",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/s1.pdf",
+                printed_pages=("1", "9"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Unopened Source",
+                authors=("Lee, K.",),
+                year="2023",
+                locator="sources/s2.pdf",
+            ),
+        )
+    )
+    ms = ManuscriptIR(
+        sequence_id="URB9621-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256=catalog.catalog_sha256,
+        title="Priority Test",
+        sections=(sec,),
+    )
+    audit_items = [
+        {"sentence_id": "sec-1.p1.s20", "citations": [{"support_signal": "number_mismatch"}]}
+    ]
+    carry = decision_audit.PlanContradictionCarryForward(
+        source_pages=frozenset({("S1", "9")}),
+        section_sources=frozenset(),
+    )
+
+    sent_claims: list[dict[str, Any]] = []
+
+    def fake_prio_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["input"])
+        sent_claims.extend(env["claims"])
+        ans: dict[str, Any] = {}
+        # Refuse c01 (safety_blocked) and omit c02 (provider error/missing); answer c03..c20 cleanly
+        for qid, spec in body["questions"].items():
+            if qid in {"c01", "c01_rev"}:
+                ans[qid] = {"refused": True, "status": "safety_blocked"}
+            elif qid in {"c02", "c02_rev"}:
+                continue
+            elif spec["type"] == "choice":
+                ans[qid] = {"choice": "supported"}
+            else:
+                ans[qid] = {"probability": 0.05}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_prio_post)
+    res = decision_audit.audit_draft_grounding(
+        "URB9621-1",
+        ms,
+        evidence=catalog,
+        source_texts_by_id={"S1": "[p. 1]\nMunicipal buses operated.\n[p. 9]\nPage nine text."},
+        audit_items=audit_items,
+        unresolved_plan_contradictions=carry,
+        cache_dir=tmp_path / "prio_cache",
+    )
+    assert len(sent_claims) == 20
+    # s21 (Stop 1 carry-forward), s20 (det flag), s19 (negation/causal cue) ALL made the top 20!
+    assert res.statuses["sec-1.p1.s21"] == "supported"
+    assert res.statuses["sec-1.p1.s20"] == "supported"
+    assert res.statuses["sec-1.p1.s19"] == "supported"
+    # Trailing plain sentences s18 and s22 exceeded the 20-sentence cap -> skipped_cap!
+    assert res.statuses["sec-1.p1.s18"] == "skipped_cap"
+    assert res.statuses["sec-1.p1.s22"] == "skipped_cap"
+    # s23 had no verified source text -> skipped_no_source_text!
+    assert res.statuses["sec-1.p1.s23"] == "skipped_no_source_text"
+    # c01 (s1) refused -> skipped_refusal; c02 (s2) missing -> skipped_provider_error
+    assert res.statuses["sec-1.p1.s1"] == "skipped_refusal"
+    assert res.statuses["sec-1.p1.s2"] == "skipped_provider_error"
+    assert res.coverage == {
+        "audited": 18,
+        "eligible": 23,
+        "skipped_by_reason": {
+            "cap": 2,
+            "no_source_text": 1,
+            "provider_error": 1,
+            "refusal": 1,
+        },
+    }
+    _no_floats_anywhere(res.coverage)
+
+    # When unopted (AUDIT=0), every eligible sentence gets skipped_unopted and 0 HTTP calls!
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
+    res_off = decision_audit.audit_draft_grounding(
+        "URB9621-1",
+        ms,
+        evidence=catalog,
+        source_texts_by_id={"S1": "[p. 1]\nMunicipal buses operated."},
+        cache_dir=tmp_path / "prio_cache_off",
+    )
+    assert all(st == "skipped_unopted" for st in res_off.statuses.values())
+    assert res_off.coverage == {
+        "audited": 0,
+        "eligible": 23,
+        "skipped_by_reason": {"unopted": 23},
+    }
+    _no_floats_anywhere(res_off.coverage)
+
+
+def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page_ranges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import (
+        EvidenceCatalog,
+        EvidenceRecord,
+        ManuscriptIR,
+        SectionIR,
+        SentenceUnit,
+    )
+    from essay_writer.research import decision_audit
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("TextE2EKey"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Bus Reliability Study",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/s1.pdf",
+                printed_pages=("10", "11", "12", "13", "14", "15"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Fare Revenue Study",
+                authors=("Jones, A.",),
+                year="2023",
+                locator="sources/s2.pdf",
+                printed_pages=("4",),
+            ),
+        )
+    )
+    page_maps = {
+        "S1": {
+            "10": "Unrelated introductory acknowledgments and glossary notes.",
+            "11": "General administrative summary of the metropolitan district.",
+            "12": "Bus corridor congestion tolling reduced peak headway variance sharply.",
+            "13": "Appendix listing municipal committee meeting dates.",
+            "14": "Congestion tolling lowered bus headway delays across corridors.",
+            "15": "Peak bus reliability improved after congestion tolling rollout.",
+        },
+        "S2": {"4": "Municipal fare revenue rose by twelve percent."},
+    }
+    long_hostile_prev = (
+        "Earlier commentary by alice@example.com in /Users/alice/private/draft.docx noted "
+        + ("background context " * 25)
+    )
+
+    def _run_draft(second_sentence: str) -> dict[str, Any]:
+        sec = SectionIR(
+            section_id="sec-1",
+            heading="Analysis",
+            heading_locked_by_outline=False,
+            paragraphs=(
+                (
+                    SentenceUnit(
+                        sentence_id="sec-1.p1.s1",
+                        text=long_hostile_prev,
+                        origin="assistant",
+                    ),
+                    SentenceUnit(
+                        sentence_id="sec-1.p1.s2",
+                        text=second_sentence,
+                        origin="assistant",
+                    ),
+                ),
+            ),
+        )
+        ms = ManuscriptIR(
+            sequence_id="URB9622-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256=catalog.catalog_sha256,
+            title="Swapped Slots and Ranked Range",
+            sections=(sec,),
+        )
+        captured: list[dict[str, Any]] = []
+
+        def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
+            body = json.loads(kwargs["data"].decode("utf-8"))
+            captured.append(json.loads(body["input"]))
+            return _resp(
+                {"answers": {"c01": {"choice": "supported"}, "c01_rev": {"probability": 0.05}}}
+            )
+
+        monkeypatch.setattr(safe_url, "open_url", fake_post)
+        res = decision_audit.audit_draft_grounding(
+            "URB9622-1",
+            ms,
+            evidence=catalog,
+            source_texts_by_id={"S1": "Bus reliability.", "S2": "Fare revenue."},
+            page_maps_by_source_id=page_maps,
+            cache_dir=tmp_path / "e2e_slots_cache",
+        )
+        assert res.verdicts == {"sec-1.p1.s2": "supported"}
+        assert len(captured) == 1
+        return captured[0]
+
+    env_orig = _run_draft(
+        "Congestion tolling reduced peak bus headway variance [@S1, pp. 10-15] while fare revenue rose [@S2, p. 4]."
+    )
+    env_swap = _run_draft(
+        "Congestion tolling reduced peak bus headway variance [@S2, p. 4] while fare revenue rose [@S1, pp. 10-15]."
+    )
+
+    c_orig = env_orig["claims"][0]
+    c_swap = env_swap["claims"][0]
+    assert "[src01]" in c_orig["sentence"] and "[src02]" in c_orig["sentence"]
+    assert "[src01]" in c_swap["sentence"] and "[src02]" in c_swap["sentence"]
+    # Swapping S1 and S2 flips which source passage [src01] vs [src02] binds to (detectable!)
+    assert env_orig["sources"]["src01"]["title"] == "Bus Reliability Study"
+    assert env_orig["sources"]["src02"]["title"] == "Fare Revenue Study"
+    assert env_swap["sources"]["src01"]["title"] == "Fare Revenue Study"
+    assert env_swap["sources"]["src02"]["title"] == "Bus Reliability Study"
+    assert env_orig["sources"] != env_swap["sources"]
+    # Preceding sentence is scrubbed and capped <= 250 chars
+    prev_out = c_orig["preceding_sentence"]
+    assert len(prev_out) <= 250
+    assert "alice@example.com" not in prev_out
+    assert "/Users/alice" not in prev_out
+    # Page range pp. 10-15 ranked by lexical overlap -> top 3 pages are 12, 14, 15 (not blindly 10, 11, 12)
+    s1_ref = c_orig["cited_refs"][0]
+    assert s1_ref["pages"] == ["12", "14", "15"]
+
+
+def _make_single_page_pdf_variant(
+    *,
+    with_freetext_ap: bool = False,
+    with_page_metadata: bool = False,
+    with_image_xobject_metadata: bool = False,
+    with_piece_info: bool = False,
+    with_page_aa_js: bool = False,
+    incompressible_image_bytes: int = 0,
+) -> bytes:
+    """Build a minimal valid 1-page PDF with configurable security test features."""
+    import os
+
+    objs: list[bytes] = []
+    # 1: Catalog
+    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    # 2: Pages
+    objs.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+
+    extra_page_entries: list[bytes] = []
+    xobj_entries: list[bytes] = []
+    content_extra = b""
+
+    # Reserve slots dynamically starting at 6
+    # 3: Page (placeholder, filled below)
+    objs.append(b"")
+    # 4: Font
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    # 5: Contents (placeholder, filled below)
+    objs.append(b"")
+
+    def _add(obj_bytes: bytes) -> int:
+        objs.append(obj_bytes)
+        return len(objs)
+
+    if with_freetext_ap:
+        ap_id = _add(
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 200 50] /Length 26 >>\n"
+            b"stream\n1 0 0 rg 0 0 200 50 re f\nendstream"
+        )
+        annot_id = _add(
+            f"<< /Type /Annot /Subtype /FreeText /Rect [100 500 300 550] "
+            f"/Contents (VISIBLE-FREE-TEXT-SECRET) /AP << /N {ap_id} 0 R >> >>".encode("ascii")
+        )
+        extra_page_entries.append(f"/Annots [{annot_id} 0 R]".encode("ascii"))
+
+    if with_page_metadata:
+        meta_stream = b"<x:xmpmeta>PAGE-LEVEL-SECRET-XMP</x:xmpmeta>"
+        meta_id = _add(
+            f"<< /Type /Metadata /Subtype /XML /Length {len(meta_stream)} >>\nstream\n".encode(
+                "ascii"
+            )
+            + meta_stream
+            + b"\nendstream"
+        )
+        extra_page_entries.append(f"/Metadata {meta_id} 0 R".encode("ascii"))
+
+    if with_image_xobject_metadata or incompressible_image_bytes > 0:
+        img_meta_clause = b""
+        if with_image_xobject_metadata:
+            imeta = b"<x:xmpmeta>IMAGE-XOBJ-SECRET-XMP</x:xmpmeta>"
+            imeta_id = _add(
+                f"<< /Type /Metadata /Subtype /XML /Length {len(imeta)} >>\nstream\n".encode(
+                    "ascii"
+                )
+                + imeta
+                + b"\nendstream"
+            )
+            img_meta_clause = f" /Metadata {imeta_id} 0 R".encode("ascii")
+        if incompressible_image_bytes > 0:
+            w, h = 200, max(1, incompressible_image_bytes // 600)
+            img_raw = os.urandom(w * h * 3)
+        else:
+            w, h = 2, 2
+            img_raw = b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00"
+        img_id = _add(
+            f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8{img_meta_clause.decode('ascii')} "
+            f"/Length {len(img_raw)} >>\nstream\n".encode("ascii")
+            + img_raw
+            + b"\nendstream"
+        )
+        xobj_entries.append(f"/Im0 {img_id} 0 R".encode("ascii"))
+        content_extra = b"\nq 200 0 0 200 72 200 cm /Im0 Do Q"
+
+    if with_piece_info:
+        extra_page_entries.append(b"/PieceInfo << /Illustrator << /Private (SECRET-APP-DATA) >> >>")
+
+    if with_page_aa_js:
+        extra_page_entries.append(b"/AA << /O << /S /JavaScript /JS (app.alert('secret')) >> >>")
+
+    res_xobj = (b" /XObject << " + b" ".join(xobj_entries) + b" >>") if xobj_entries else b""
+    extra_clause = (b" " + b" ".join(extra_page_entries)) if extra_page_entries else b""
+    objs[2] = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >>"
+        + res_xobj
+        + b" >> /Contents 5 0 R"
+        + extra_clause
+        + b" >>"
+    )
+    stream_body = (
+        b"BT /F1 12 Tf 72 720 Td (10) Tj 0 -20 Td (Figure 1 summary) Tj ET" + content_extra
+    )
+    objs[4] = (
+        f"<< /Length {len(stream_body)} >>\nstream\n".encode("ascii") + stream_body + b"\nendstream"
+    )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for idx, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
+def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded_save(
+    workspace: Path,
+) -> None:
+    from essay_writer.citations import cite_open
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "URB9630-1"
+    seq_folder = work_dir(seq_id)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # Finding 1: Visible /FreeText with /AP appearance stream MUST NOT render into fallback PNG
+    clean_pdf = sources_dir / "clean.pdf"
+    clean_pdf.write_bytes(_make_single_page_pdf_variant())
+    freetext_pdf = sources_dir / "freetext.pdf"
+    freetext_pdf.write_bytes(_make_single_page_pdf_variant(with_freetext_ap=True))
+
+    clean_png = cite_open.render_pdf_page_png_bytes(clean_pdf, 0, essay_id=seq_id)
+    assert clean_png is not None
+    att_freetext = cite_open.extract_pdf_page_visual_attachment(freetext_pdf, 0, essay_id=seq_id)
+    assert att_freetext is not None
+    assert att_freetext[0] == "image/png"
+    assert att_freetext[1] == clean_png
+
+    # Finding 2: Page-level /Metadata, image-XObject /Metadata, /PieceInfo, and /AA JS
+    # MUST fail closed in slice_pdf_page_bytes (None) and fall back to image/png!
+    for label, kwargs in (
+        ("page_meta", {"with_page_metadata": True}),
+        ("img_xobj_meta", {"with_image_xobject_metadata": True}),
+        ("piece_info", {"with_piece_info": True}),
+        ("page_aa_js", {"with_page_aa_js": True}),
+    ):
+        variant_pdf = sources_dir / f"{label}.pdf"
+        variant_pdf.write_bytes(_make_single_page_pdf_variant(**kwargs))
+        assert cite_open.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
+        att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
+        assert att is not None and att[0] == "image/png", label
+
+    # Finding 3: Deep Form XObject DAG / traversal cap stays bounded cleanly
+    assert cite_open._MAX_VISUAL_FORM_DEPTH <= 4  # noqa: SLF001
+    assert cite_open._MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384  # noqa: SLF001
+    dag_objs: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> /XObject << /F0 6 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length 46 >>\nstream\nBT /F1 12 Tf 72 720 Td (10) Tj ET\n/F0 Do\nendstream",
+    ]
+    # 6-deep Form XObject DAG (each level calls the next twice -> 2^6 branches if unpruned)
+    for lvl in range(6):
+        if lvl < 5:
+            next_id = 7 + lvl
+            body = f"/F{lvl + 1} Do /F{lvl + 1} Do".encode("ascii")
+            dag_objs.append(
+                f"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] "
+                f"/Resources << /XObject << /F{lvl + 1} {next_id} 0 R >> >> "
+                f"/Length {len(body)} >>\nstream\n".encode("ascii")
+                + body
+                + b"\nendstream"
+            )
+        else:
+            leaf = b"10 10 40 40 re f"
+            dag_objs.append(
+                f"<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] "
+                f"/Length {len(leaf)} >>\nstream\n".encode("ascii")
+                + leaf
+                + b"\nendstream"
+            )
+    dag_out = bytearray(b"%PDF-1.4\n")
+    dag_offs: list[int] = [0]
+    for i, ob in enumerate(dag_objs, start=1):
+        dag_offs.append(len(dag_out))
+        dag_out.extend(f"{i} 0 obj\n".encode("ascii") + ob + b"\nendobj\n")
+    dag_xref = len(dag_out)
+    dag_out.extend(f"xref\n0 {len(dag_objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in dag_offs[1:]:
+        dag_out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    dag_out.extend(
+        f"trailer\n<< /Size {len(dag_objs) + 1} /Root 1 0 R >>\nstartxref\n{dag_xref}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    dag_pdf = sources_dir / "form-dag.pdf"
+    dag_pdf.write_bytes(bytes(dag_out))
+    dag_metrics = cite_open.extract_printed_page_visual_metrics(dag_pdf, essay_id=seq_id)
+    assert "10" in dag_metrics and dag_metrics["10"][0] == 0
+
+    # Finding 4: _BoundedBytesWriter aborts early without allocating past max_bytes,
+    # and slice_pdf_page_bytes rejects oversized incompressible page early & falls back to PNG
+    writer = cite_open._BoundedBytesWriter(max_bytes=64)  # noqa: SLF001
+    assert writer.write(b"a" * 32) == 32
+    assert writer.getvalue() == b"a" * 32
+    with pytest.raises(cite_open._ByteLimitExceeded):  # noqa: SLF001
+        writer.write(b"b" * 33)
+    assert writer.exceeded is True
+    assert writer.getvalue() == b""
+
+    big_pdf = sources_dir / "big-incompressible.pdf"
+    big_pdf.write_bytes(_make_single_page_pdf_variant(incompressible_image_bytes=180_000))
+    assert cite_open.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000) is None
+    att_big = cite_open.extract_pdf_page_visual_attachment(
+        big_pdf, 0, essay_id=seq_id, max_bytes=1_200_000
+    )
+    assert att_big is not None and att_big[0] == "application/pdf"

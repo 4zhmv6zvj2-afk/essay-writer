@@ -20,6 +20,7 @@ from typing import Any, Final
 from essay_writer.citations.cite_open import (
     extract_printed_page_index_map,
     extract_printed_page_map,
+    extract_printed_page_visual_metrics,
     open_for_citation,
     page_span_printed,
     pdf_magic,
@@ -640,6 +641,53 @@ def load_verified_pdf_page_index_maps(
             pdf_paths[rec.source_id] = target
             index_maps[rec.source_id] = page_index_map
     return pdf_paths, index_maps
+
+
+def load_verified_pdf_page_visual_metrics(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+    only_source_ids: Collection[str] | None = None,
+) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int, float, bool]]]]:
+    """Read-only hash-verified PDF paths and per-page visual metrics (skipping retracted/tampered/symlinks)."""
+    if evidence is None or not evidence.records:
+        return {}, {}
+    wanted = set(only_source_ids) if only_source_ids is not None else None
+    pdf_paths: dict[str, Path] = {}
+    metrics_maps: dict[str, dict[str, tuple[int, int, float, bool]]] = {}
+    for rec in evidence.records:
+        if rec.retracted:
+            continue
+        if wanted is not None and rec.source_id not in wanted:
+            continue
+        if not rec.locator.strip():
+            continue
+        try:
+            target = _resolve_evidence_path(
+                essay_id,
+                rec.locator,
+                source_id=rec.source_id,
+                base_dir=base_dir,
+            )
+            if target.is_symlink() or target.suffix.lower() != ".pdf":
+                continue
+            actual_sha = file_sha256(target)
+        except (ValueError, OSError):
+            continue
+        if rec.file_sha256 and actual_sha != rec.file_sha256:
+            continue
+        cite_essay_id: str | None = None
+        try:
+            if research_file(essay_id, str(target)) is not None:
+                cite_essay_id = essay_id
+        except ValueError:
+            cite_essay_id = None
+        page_metrics = extract_printed_page_visual_metrics(target, essay_id=cite_essay_id)
+        if page_metrics:
+            pdf_paths[rec.source_id] = target
+            metrics_maps[rec.source_id] = page_metrics
+    return pdf_paths, metrics_maps
 
 
 def _is_valid_pdf_file(path: Path) -> bool:

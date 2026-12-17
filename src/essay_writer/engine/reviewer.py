@@ -12,17 +12,19 @@ Zero MCP transport or server imports.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any
 
 from essay_writer.domain.claim_audit import (
     attach_semantic_audit_flags,
+    build_semantic_audit_coverage,
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
     format_claim_support_note,
+    is_standalone_quote_sentence,
     merge_priority_audit_sentence_ids,
     priority_audit_sentence_ids,
     short_citation_for_record,
@@ -39,9 +41,10 @@ from essay_writer.domain.ir import (
     RubricRow,
     StylometricProfile,
 )
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.source_relevance import sanitize_evidence_text
 from essay_writer.engine.evidence_verify import (
-    load_verified_pdf_page_index_maps,
+    load_verified_pdf_page_visual_metrics,
     load_verified_source_page_maps,
 )
 from essay_writer.engine.gates import GateReport
@@ -49,38 +52,11 @@ from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import decision_client, safe_url
 from essay_writer.research.decision_audit import (
-    audit_draft_claims,
-    audit_draft_claims_multimodal,
+    audit_draft_grounding,
+    load_unresolved_plan_contradictions,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import is_archived
-
-_CLAIM_VERDICT_SEVERITY: Final[dict[str, int]] = {
-    "supported": 0,
-    "extrapolatory": 1,
-    "contradicted": 2,
-}
-
-
-def _merge_semantic_claim_flags(
-    text_flags: Mapping[str, str] | None,
-    multimodal_flags: Mapping[str, str] | None,
-) -> dict[str, str] | None:
-    """Merge text and multimodal semantic flags deterministically (contradicted > extrapolatory > supported)."""
-    if not text_flags and not multimodal_flags:
-        return None
-    merged: dict[str, str] = {}
-    for source_map in (text_flags, multimodal_flags):
-        if not source_map:
-            continue
-        for sid, label in source_map.items():
-            rank = _CLAIM_VERDICT_SEVERITY.get(label)
-            if rank is None:
-                continue
-            existing = merged.get(sid)
-            if existing is None or rank > _CLAIM_VERDICT_SEVERITY[existing]:
-                merged[sid] = label
-    return merged or None
 
 
 class RubricNumericScoreError(ValueError):
@@ -164,6 +140,9 @@ class ReviewContext:
     priority_audit_sentence_ids: tuple[str, ...] = ()
     priority_rubric_criteria: tuple[str, ...] = ()
     planned_claims_by_section: Mapping[str, tuple[Mapping[str, Any], ...]] = MappingProxyType({})
+    semantic_audit_coverage: dict[str, Any] = field(
+        default_factory=lambda: {"audited": 0, "eligible": 0}
+    )
 
     def to_dict(self) -> dict[str, Any]:
         planned_out: dict[str, list[dict[str, Any]]] = {}
@@ -176,6 +155,10 @@ class ReviewContext:
                     entry["evidence_refs"] = [dict(r) for r in raw_refs if isinstance(r, Mapping)]
                 serialized_claims.append(entry)
             planned_out[sec_id] = serialized_claims
+        coverage_out: dict[str, Any] = {
+            k: (dict(v) if isinstance(v, Mapping) else v)
+            for k, v in self.semantic_audit_coverage.items()
+        }
         return {
             "essay_id": self.essay_id,
             "manuscript": self.manuscript.to_dict(),
@@ -191,6 +174,7 @@ class ReviewContext:
             "priority_rubric_criteria": list(self.priority_rubric_criteria),
             "planned_claims_by_section": planned_out,
             "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
+            "semantic_audit_coverage": coverage_out,
             "untrusted": True,
             "untrusted_notice": UNTRUSTED_FENCE,
         }
@@ -230,19 +214,26 @@ def inspect_for_review(
         evidence,
         evaluation.loaded_evidence.texts_by_source_id,
     )
-    semantic_flags: dict[str, str] | None = None
-    multimodal_flags: dict[str, str] | None = None
-    failed_providers: set[str] = set()
+    eligible_sids = [
+        unit.sentence_id
+        for section in manuscript.sections
+        for para in section.paragraphs
+        for unit in para
+        if (unit.locked_citations or extract_citation_anchors(unit.text))
+        and not is_standalone_quote_sentence(unit.text, unit.origin)
+    ]
+    semantic_verdicts: dict[str, str] | None = None
+    semantic_statuses: dict[str, str] = {sid: "skipped_unopted" for sid in eligible_sids}
+    semantic_coverage: dict[str, Any] = build_semantic_audit_coverage(
+        semantic_statuses, eligible_sentence_ids=eligible_sids
+    )
     semantic_live = (
         include_semantic_audit
         and decision_client.decision_audit_opted_in()
         and safe_url.resolver_mode() == "live"
     )
-    cited_sids: set[str] = set()
-    seq_archived = False
-    if semantic_live:
-        seq_archived = is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
     if semantic_live and evidence is not None and evidence.records:
+        seq_archived = is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
         cited_sids = {
             str(c.get("source_id"))
             for item in raw_claim_items
@@ -256,7 +247,21 @@ def inspect_for_review(
                 base_dir=ro_store.db_path.parent,
                 only_source_ids=cited_sids,
             )
-            semantic_flags = audit_draft_claims(
+            verified_pdf_paths: dict[str, Path] = {}
+            page_visual_metrics: dict[str, dict[str, tuple[int, int, float, bool]]] = {}
+            if cited_sids and decision_client.has_gemini_audit_provider():
+                verified_pdf_paths, page_visual_metrics = load_verified_pdf_page_visual_metrics(
+                    ro_store.essay_id,
+                    evidence,
+                    base_dir=ro_store.db_path.parent,
+                    only_source_ids=cited_sids,
+                )
+            unresolved_contradictions = load_unresolved_plan_contradictions(
+                ro_store.db_path.parent,
+                claim_graph,
+                essay_id=ro_store.essay_id,
+            )
+            grounding = audit_draft_grounding(
                 ro_store.essay_id,
                 manuscript,
                 contract=contract,
@@ -264,48 +269,32 @@ def inspect_for_review(
                 source_texts_by_id=evaluation.loaded_evidence.texts_by_source_id,
                 page_maps_by_source_id=page_maps,
                 audit_items=raw_claim_items,
+                verified_pdf_paths=verified_pdf_paths,
+                page_visual_metrics=page_visual_metrics,
+                unresolved_plan_contradictions=unresolved_contradictions,
                 cited_file_fingerprints=evaluation.evidence_files_fingerprint,
                 cache_dir=ro_store.db_path.parent,
-                failed_providers_out=failed_providers,
+                is_archived=seq_archived,
             )
+            semantic_verdicts = dict(grounding.verdicts) or None
+            semantic_statuses = dict(grounding.statuses)
+            semantic_coverage = dict(grounding.coverage)
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
-            semantic_flags = None
+            semantic_verdicts = None
+            semantic_statuses = {sid: "skipped_provider_error" for sid in eligible_sids}
+            semantic_coverage = build_semantic_audit_coverage(
+                semantic_statuses, eligible_sentence_ids=eligible_sids
+            )
 
-        if cited_sids and decision_client.has_gemini_audit_provider(
-            exclude_providers=failed_providers
-        ):
-            try:
-                verified_pdf_paths, page_index_maps = load_verified_pdf_page_index_maps(
-                    ro_store.essay_id,
-                    evidence,
-                    base_dir=ro_store.db_path.parent,
-                    only_source_ids=cited_sids,
-                )
-                if verified_pdf_paths and page_index_maps:
-                    multimodal_flags = audit_draft_claims_multimodal(
-                        ro_store.essay_id,
-                        manuscript,
-                        contract=contract,
-                        evidence=evidence,
-                        audit_items=raw_claim_items,
-                        verified_pdf_paths=verified_pdf_paths,
-                        page_index_maps=page_index_maps,
-                        cited_file_fingerprints=evaluation.evidence_files_fingerprint,
-                        cache_dir=ro_store.db_path.parent,
-                        is_archived=seq_archived,
-                        exclude_providers=failed_providers,
-                        failed_providers_out=failed_providers,
-                    )
-            except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
-                multimodal_flags = None
-
-    merged_semantic_flags = _merge_semantic_claim_flags(semantic_flags, multimodal_flags)
-
-    annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, merged_semantic_flags)
+    annotated_claim_items = attach_semantic_audit_flags(
+        raw_claim_items,
+        semantic_verdicts,
+        semantic_statuses=semantic_statuses,
+    )
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
     priority_ids = tuple(
-        merge_priority_audit_sentence_ids(annotated_claim_items, merged_semantic_flags)
-        if merged_semantic_flags
+        merge_priority_audit_sentence_ids(annotated_claim_items, semantic_verdicts)
+        if semantic_verdicts
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
@@ -337,6 +326,7 @@ def inspect_for_review(
         priority_audit_sentence_ids=priority_ids,
         priority_rubric_criteria=(),
         planned_claims_by_section=planned_claims,
+        semantic_audit_coverage=semantic_coverage,
     )
 
 
