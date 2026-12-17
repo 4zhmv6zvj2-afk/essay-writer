@@ -123,10 +123,11 @@ _STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
 }
 
 _HOME_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?:[A-Za-z]:)?(?:<home>|<volume>)(?:/[^\s"'`,;}\])<>]+)*"""
+    r"""(?:file://(?:localhost)?|[A-Za-z]:)?(?:<home>|<volume>)(?:[\\/][^\s"'`,;}\])<>]+)*""",
+    re.IGNORECASE,
 )
 _LOCAL_ABS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?<![A-Za-z0-9._:/-])(?:~/[^\s"'`,;}\])<>]+|/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)/[^\s"'`,;}\])<>]+)""",
+    r"""(?<![A-Za-z0-9._-])(?:file://(?:localhost)?/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+|~[\\/][^\s"'`,;}\])<>]+|(?<!/)/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+)""",
     re.IGNORECASE,
 )
 _WINDOWS_PATH_RE: Final[re.Pattern[str]] = re.compile(
@@ -1853,14 +1854,25 @@ def _scrub_rerank_query_text(text: object, *, max_chars: int) -> str:
     """Scrub PII, secrets, local paths, HTML/JATS, and BiDi/control chars from rerank query text."""
     if not isinstance(text, str) or not text or max_chars <= 0:
         return ""
-    cleaned = sanitize_decision_text(text, max_chars=max(max_chars * 2, 4096))
-    if not cleaned:
-        return ""
+    pre_limit = max(max_chars * 2, 4096)
+    cleaned = text
+    for _ in range(3):
+        next_cleaned = sanitize_decision_text(cleaned, max_chars=pre_limit)
+        if not next_cleaned:
+            return ""
+        if next_cleaned == cleaned:
+            break
+        cleaned = next_cleaned
     cleaned = redaction.scrub(cleaned)
     cleaned = _HOME_TAIL_RE.sub("[path]", cleaned)
     cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
     cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
-    return sanitize_decision_text(cleaned, max_chars=max_chars)
+    cleaned = " ".join(cleaned.split()).strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    if max_chars <= 3:
+        return cleaned[:max_chars]
+    return cleaned[: max_chars - 3].rstrip() + "..."
 
 
 def _effective_candidate_abstract(cand: Mapping[str, Any]) -> str:

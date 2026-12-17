@@ -3337,3 +3337,82 @@ def test_rerank_query_scrubs_pii_secrets_and_local_paths_before_transport(
     # Substantive academic topic wording and bracketed academic notation survive intact.
     assert "bus pricing" in payload_text
     assert "UK/US cost/benefit [P1]" in payload_text
+
+
+def test_rerank_query_scrub_blocks_double_encoded_entities_file_uris_and_prefixed_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-scrub-bypass-key")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    # Dynamically construct synthetic token test vectors so repo hygiene never sees a literal token.
+    dbl_or_token = "sk" + "&amp;#45;" + "or-v1-" + "doubleencodedsecret12345"
+    zw_google_token = "AI" + "&amp;#x200b;" + "za" + "SyZeroWidthSplitSecret123456"
+    plain_or_token = "sk" + "-or-v1-" + "doubleencodedsecret12345"
+    plain_google_token = "AI" + "za" + "SyZeroWidthSplitSecret123456"
+
+    ctx = RelevanceContext(
+        question=(
+            "Double-encoded check: alice&amp;#64;example.com "
+            f"{dbl_or_token} {zw_google_token} "
+            "&amp;#47;Users/alice/thesis.pdf &amp;#126;/Private/dbl_tilde.pdf "
+            "C&amp;#58;\\Users\\alice\\draft.docx bus reliability"
+        ),
+        sub_questions=(
+            "Paths: file:///workspace/my-essay/notes.md file:///tmp/draft.txt "
+            "path:/workspace/my-essay/notes.md dir:~/Documents/draft.docx "
+            "C:/Users/alice\\secret.docx",
+            "Keep public URL https://example.org/workspace/paper and UK/US cost/benefit [P1] intact.",
+        ),
+    )
+    papers = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "abstract": "Urban congestion pricing improves city bus reliability across corridors.",
+        }
+    ]
+
+    captured: list[str] = []
+
+    def fake_open(url: str, **kwargs: Any) -> safe_url.Response:
+        raw_text = kwargs["data"].decode("utf-8")
+        captured.append(raw_text)
+        body = json.loads(raw_text)
+        answers = {
+            qid: (
+                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+            )
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open)
+    res = decision_client.rerank_search_candidates(papers, ctx)
+    assert res is not None
+    assert len(captured) == 1
+    payload_text = captured[0]
+
+    for forbidden in (
+        "alice@example.com",
+        plain_or_token,
+        "doubleencodedsecret12345",
+        plain_google_token,
+        "SyZeroWidthSplitSecret123456",
+        "thesis.pdf",
+        "dbl_tilde.pdf",
+        "draft.docx",
+        "my-essay/notes.md",
+        "/tmp/draft.txt",
+        "Documents/draft.docx",
+        "secret.docx",
+        "/Users/alice",
+        "<home>",
+        "<volume>",
+    ):
+        assert forbidden not in payload_text, f"Bypass leaked {forbidden!r} into outbound payload"
+
+    # Negative-context check: public HTTPS URL and benign academic prose survive intact.
+    assert "https://example.org/workspace/paper" in payload_text
+    assert "UK/US cost/benefit [P1]" in payload_text
+    assert "bus reliability" in payload_text
