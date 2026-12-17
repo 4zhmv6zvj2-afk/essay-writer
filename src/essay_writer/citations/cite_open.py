@@ -91,9 +91,7 @@ _PDF_TOP_SCAN_RE = re.compile(
 )
 _PDF_STREAM_START_RE = re.compile(rb"[ \t\r\n\f\x00]*stream(?:\r\n|\n)")
 _PDF_ENDSTREAM_AFTER_BODY_RE = re.compile(rb"(?:\r\n|\n|\r)?endstream(?![A-Za-z0-9_])")
-_PDF_INDIRECT_REF_TAIL_RE = re.compile(
-    rb"[ \t\r\n\f\x00]+\d+[ \t\r\n\f\x00]+R(?=[ \t\r\n\f\x00()<>[\]{}/%]|$)"
-)
+_PDF_COMMENT_END_RE = re.compile(rb"[\r\n]")
 MAX_PDF_CACHE_BYTES = MAX_DOC_TEXT_CHARS * 4 + 65_536
 
 # PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
@@ -3584,7 +3582,10 @@ def _save_pdf_bounded(dst_doc: Any, *, max_bytes: int) -> bytes | None:
 
     def _write_block(_self: Any, p_data: Any, size: int) -> int:
         chunk_len = int(size)
-        if chunk_len <= 0:
+        if chunk_len < 0:
+            writer.abort()
+            return 0
+        if chunk_len == 0:
             return 1
         if not p_data:
             writer.abort()
@@ -3614,19 +3615,21 @@ def _skip_pdf_ws_and_comments(data: bytes, pos: int) -> int:
         if b in _PDF_WS:
             pos += 1
         elif b == 37:  # '%'
-            nl = data.find(b"\n", pos + 1)
-            cr = data.find(b"\r", pos + 1)
-            if nl < 0 and cr < 0:
-                return n
-            if nl < 0:
-                pos = cr + 1
-            elif cr < 0:
-                pos = nl + 1
-            else:
-                pos = min(nl, cr) + 1
+            m = _PDF_COMMENT_END_RE.search(data, pos + 1)
+            pos = m.end() if m is not None else n
         else:
             break
     return pos
+
+
+def _is_stream_keyword_at(data: bytes, pos: int) -> bool:
+    if not data.startswith(b"stream", pos):
+        return False
+    after = pos + 6
+    if after >= len(data):
+        return True
+    b = data[after]
+    return not ((65 <= b <= 90) or (97 <= b <= 122) or (48 <= b <= 57) or b == 95)
 
 
 def _skip_pdf_literal_string(data: bytes, pos: int) -> int:
@@ -3684,17 +3687,14 @@ def _skip_pdf_array(data: bytes, pos: int) -> int:
     return pos if depth == 0 else -1
 
 
-def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] | None:
-    """Parse a balanced PDF dictionary starting at '<<' and extract a direct literal /Length."""
+def _skip_pdf_nested_dict(data: bytes, pos: int) -> int:
+    """Skip a balanced nested PDF dictionary starting at '<<'; return end index or -1."""
     n = len(data)
     if data[pos : pos + 2] != b"<<":
-        return None
-    dict_depth = 1
-    array_depth = 0
+        return -1
+    depth = 1
     pos += 2
-    length_value: int | None = None
-    length_invalid = False
-    while pos < n and dict_depth > 0:
+    while pos < n and depth > 0:
         b = data[pos]
         if b == 37:  # '%'
             pos = _skip_pdf_ws_and_comments(data, pos)
@@ -3702,72 +3702,129 @@ def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] 
         if b == 40:  # '('
             end = _skip_pdf_literal_string(data, pos)
             if end < 0:
-                return None
+                return -1
             pos = end
             continue
         if b == 60:  # '<'
             if data[pos : pos + 2] == b"<<":
-                dict_depth += 1
+                depth += 1
                 pos += 2
                 continue
             gt = data.find(b">", pos + 1)
             if gt < 0:
-                return None
+                return -1
             pos = gt + 1
             continue
         if b == 62:  # '>'
             if data[pos : pos + 2] == b">>":
-                dict_depth -= 1
+                depth -= 1
                 pos += 2
                 continue
-            return None
-        if b == 91:  # '['
-            array_depth += 1
-            pos += 1
-            continue
-        if b == 93:  # ']'
-            if array_depth == 0:
-                return None
-            array_depth -= 1
-            pos += 1
-            continue
-        if (
-            b == 47  # '/'
-            and dict_depth == 1
-            and array_depth == 0
-            and data.startswith(b"/Length", pos)
-        ):
-            after_name = pos + 7
-            if after_name >= n or data[after_name] in _PDF_WS_OR_DELIM:
-                if length_value is not None or after_name >= n or data[after_name] not in _PDF_WS:
-                    length_invalid = True
-                    pos = after_name
-                    continue
-                val_pos = after_name
-                while val_pos < n and data[val_pos] in _PDF_WS:
-                    val_pos += 1
-                d_start = val_pos
-                while val_pos < n and 48 <= data[val_pos] <= 57:
-                    val_pos += 1
-                after_val_ws = val_pos
-                while after_val_ws < n and data[after_val_ws] in _PDF_WS:
-                    after_val_ws += 1
-                if (
-                    val_pos == d_start
-                    or (val_pos < n and data[val_pos] not in _PDF_WS_OR_DELIM)
-                    or (after_val_ws < n and data[after_val_ws] == 37)  # '%' comment after /Length
-                    or _PDF_INDIRECT_REF_TAIL_RE.match(data, val_pos) is not None
-                ):
-                    length_invalid = True
-                    pos = after_name
-                    continue
-                length_value = int(data[d_start:val_pos])
-                pos = val_pos
-                continue
+            return -1
         pos += 1
-    if dict_depth != 0 or array_depth != 0:
+    return pos if depth == 0 else -1
+
+
+def _skip_pdf_value(data: bytes, pos: int) -> int:
+    """Skip one PDF dictionary value (including indirect ref 'N M R'); return end or -1."""
+    n = len(data)
+    pos = _skip_pdf_ws_and_comments(data, pos)
+    if pos >= n or data[pos : pos + 2] == b">>":
+        return -1
+    b = data[pos]
+    if b == 40:  # '('
+        return _skip_pdf_literal_string(data, pos)
+    if b == 91:  # '['
+        return _skip_pdf_array(data, pos)
+    if b == 60:  # '<'
+        if data[pos : pos + 2] == b"<<":
+            return _skip_pdf_nested_dict(data, pos)
+        gt = data.find(b">", pos + 1)
+        return gt + 1 if gt >= 0 else -1
+    if b == 47:  # '/' Name
+        end = pos + 1
+        while end < n and data[end] not in _PDF_WS_OR_DELIM:
+            end += 1
+        return end
+    if b in _PDF_DELIM:
+        return -1
+    t1_end = pos
+    while t1_end < n and data[t1_end] not in _PDF_WS_OR_DELIM:
+        t1_end += 1
+    if data[pos:t1_end].isdigit():
+        p2 = _skip_pdf_ws_and_comments(data, t1_end)
+        t2_end = p2
+        while t2_end < n and data[t2_end] not in _PDF_WS_OR_DELIM:
+            t2_end += 1
+        if t2_end > p2 and data[p2:t2_end].isdigit():
+            p3 = _skip_pdf_ws_and_comments(data, t2_end)
+            t3_end = p3
+            while t3_end < n and data[t3_end] not in _PDF_WS_OR_DELIM:
+                t3_end += 1
+            if data[p3:t3_end] == b"R":
+                return t3_end
+    return t1_end
+
+
+def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] | None:
+    """Parse a balanced top-level PDF dictionary as (key, value) pairs and extract /Length."""
+    n = len(data)
+    if data[pos : pos + 2] != b"<<":
         return None
-    return pos, (None if length_invalid else length_value)
+    pos += 2
+    length_value: int | None = None
+    length_invalid = False
+    while pos < n:
+        pos = _skip_pdf_ws_and_comments(data, pos)
+        if pos >= n:
+            return None
+        if data[pos : pos + 2] == b">>":
+            return pos + 2, (None if length_invalid else length_value)
+        if data[pos] != 47:  # unexpected token in key position -> fail closed on /Length
+            length_invalid = True
+            end = _skip_pdf_value(data, pos)
+            if end < 0:
+                return None
+            pos = end
+            continue
+        name_end = pos + 1
+        while name_end < n and data[name_end] not in _PDF_WS_OR_DELIM:
+            name_end += 1
+        key_name = data[pos:name_end]
+        if b"#" in key_name:
+            length_invalid = True
+        pos = name_end
+
+        if key_name == b"/Length":
+            d_start = pos
+            while d_start < n and data[d_start] in _PDF_WS:
+                d_start += 1
+            val_pos = d_start
+            while val_pos < n and 48 <= data[val_pos] <= 57:
+                val_pos += 1
+            after_val_ws = val_pos
+            while after_val_ws < n and data[after_val_ws] in _PDF_WS:
+                after_val_ws += 1
+            if (
+                length_value is None
+                and d_start > pos
+                and 1 <= (val_pos - d_start) <= 18
+                and after_val_ws < n
+                and (data[after_val_ws] == 47 or data[after_val_ws : after_val_ws + 2] == b">>")
+            ):
+                length_value = int(data[d_start:val_pos])
+                pos = after_val_ws
+                continue
+            length_invalid = True
+
+        val_end = _skip_pdf_value(data, pos)
+        if val_end < 0:
+            check_close = _skip_pdf_ws_and_comments(data, pos)
+            if data[check_close : check_close + 2] == b">>":
+                return check_close + 2, None
+            return None
+        pos = val_end
+    return None
 
 
 def _strip_verified_pdf_stream_bodies(pdf_bytes: bytes) -> bytes:
@@ -3809,7 +3866,11 @@ def _strip_verified_pdf_stream_bodies(pdf_bytes: bytes) -> bytes:
                 parsed = _parse_pdf_dict_and_length(pdf_bytes, start)
                 if parsed is None:
                     break
-                pos = parsed[0]
+                dict_end = parsed[0]
+                after_dict = _skip_pdf_ws_and_comments(pdf_bytes, dict_end)
+                if _is_stream_keyword_at(pdf_bytes, after_dict):
+                    break
+                pos = dict_end
                 continue
             gt = pdf_bytes.find(b">", start + 1)
             if gt < 0:
@@ -3827,6 +3888,9 @@ def _strip_verified_pdf_stream_bodies(pdf_bytes: bytes) -> bytes:
         dict_end, length = parsed
         stream_match = _PDF_STREAM_START_RE.match(pdf_bytes, dict_end)
         if stream_match is None:
+            after_dict = _skip_pdf_ws_and_comments(pdf_bytes, dict_end)
+            if _is_stream_keyword_at(pdf_bytes, after_dict):
+                break
             pos = dict_end
             continue
         stream_body_start = stream_match.end()

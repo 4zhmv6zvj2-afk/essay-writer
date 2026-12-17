@@ -5427,6 +5427,14 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
 
     # 3. Spoofed endstream, indirect/negative/missing/OOB /Length, and fake stream inside
     # a dictionary literal string MUST fail closed (never strip hidden dictionary tokens).
+    tail_after_fake_stream = (
+        b"endstream\nendobj\n2 0 obj\n<< /AA << /O << /S /JS /JS (evil) >> >> >>\nendobj\n"
+    )
+    fake_inner_obj = (
+        f"99 0 obj\n<< /Length {len(tail_after_fake_stream)} >>\nstream\n".encode("ascii")
+        + tail_after_fake_stream
+        + b"\nendstream\n"
+    )
     bypass_samples: tuple[tuple[str, bytes], ...] = (
         (
             "spoofed_endstream_mismatched_length",
@@ -5443,6 +5451,42 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         (
             "comment_split_indirect_length",
             b"%PDF-1.7\n1 0 obj\n<< /Length 7 % sneaky\n0 R >>\nstream\n/AA /JS\nendstream\nendobj\n",
+        ),
+        (
+            "comment_between_gen_and_r_indirect_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 100 0 % sneaky\n R >>\nstream\n"
+            + b"/AA /JS "
+            + (b"x" * 92)
+            + b"\nendstream\nendobj\n",
+        ),
+        (
+            "huge_5000_digit_length_no_value_error",
+            b"%PDF-1.7\n1 0 obj\n<< /Length "
+            + (b"9" * 5000)
+            + b" >>\nstream\n/AA /JS\nendstream\nendobj\n",
+        ),
+        (
+            "value_position_length",
+            b"%PDF-1.7\n1 0 obj\n<< /Title /Length 3 >>\nstream\n/AA\nendstream\nendobj\n",
+        ),
+        (
+            "hex_escaped_duplicate_length_key",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 90 /Lengt#68 4 >>\nstream\n"
+            + b"/AA "
+            + (b"x" * 86)
+            + b"\nendstream\nendobj\n",
+        ),
+        (
+            "comment_between_dict_and_stream_desync",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 42 >> % sneaky\nstream\n" + fake_inner_obj,
+        ),
+        (
+            "bare_cr_stream_desync",
+            b"%PDF-1.7\n1 0 obj\n<< /Length 42 >>\nstream\r" + fake_inner_obj,
+        ),
+        (
+            "comment_inside_obj_header_desync",
+            b"%PDF-1.7\n1 % sneaky\n 0 obj\n<< /Length 42 >>\nstream\n" + fake_inner_obj,
         ),
         (
             "negative_length",
@@ -5481,15 +5525,20 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     stripped_font = cite_open._strip_verified_pdf_stream_bodies(font_stream_pdf)  # noqa: SLF001
     assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None  # noqa: SLF001
 
-    # End-to-end check: if serialized slice contains spoofed endstream or indirect /Length,
-    # slice_pdf_page_bytes returns None and extract_pdf_page_visual_attachment falls back to PNG.
+    # End-to-end check: if serialized slice contains spoofed endstream, indirect /Length,
+    # 5,000-digit /Length, desync stream, or /ObjStm, slice_pdf_page_bytes returns None and
+    # extract_pdf_page_visual_attachment falls back cleanly to PNG without raising.
+    bypass_by_label = dict(bypass_samples)
     base_clean = sources_dir / "clean-fallback-target.pdf"
     base_clean.write_bytes(_make_single_page_pdf_variant())
-    for label, poisoned_slice in (
-        bypass_samples[0],
-        bypass_samples[2],
-        bypass_samples[6],
+    for label in (
+        "spoofed_endstream_mismatched_length",
+        "indirect_length",
+        "huge_5000_digit_length_no_value_error",
+        "comment_between_dict_and_stream_desync",
+        "obj_stm_dict",
     ):
+        poisoned_slice = bypass_by_label[label]
         with monkeypatch.context() as mp:
             mp.setattr(
                 cite_open,
@@ -5518,7 +5567,8 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         )
     assert sum(copied_sizes) <= 40_000
 
-    # Null p_data in _save_pdf_bounded._write_block fails closed before calling ctypes.string_at
+    # Null p_data and negative chunk_len in _save_pdf_bounded._write_block fail closed before
+    # calling ctypes.string_at.
     null_string_at_calls = 0
 
     def forbid_string_at(ptr: Any, size: int = -1) -> bytes:
@@ -5536,4 +5586,24 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         mp.setattr(ctypes, "string_at", forbid_string_at)
         mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_null_ptr)
         assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
+    assert null_string_at_calls == 0
+
+    class _FakeFileWrite:
+        _fields_ = [("WriteBlock", lambda fn: fn)]
+        version: int = 0
+        WriteBlock: Any = None
+
+    neg_rc: list[int] = []
+
+    def fake_save_neg_len(_raw: Any, file_write_ref: Any, _flags: int) -> int:
+        neg_rc.append(int(file_write_ref.WriteBlock(file_write_ref, 1, -1)))
+        return 1
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ctypes, "string_at", forbid_string_at)
+        mp.setattr(ctypes, "byref", lambda obj: obj)
+        mp.setattr(cite_open.pdfium.raw, "FPDF_FILEWRITE", _FakeFileWrite)
+        mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_neg_len)
+        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
+    assert neg_rc == [0]
     assert null_string_at_calls == 0
