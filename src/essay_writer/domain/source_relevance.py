@@ -70,7 +70,7 @@ VALID_STUDY_TYPES: Final[frozenset[str]] = frozenset(
         "tangential_or_unclear",
     }
 )
-_DECISION_DELIMITER_RE: Final[re.Pattern[str]] = re.compile(r"\[\s*/?\s*[Pp]\s*\d+\s*\]")
+_DECISION_DELIMITER_RE: Final[re.Pattern[str]] = re.compile(r"\[\s*/?\s*[PpCcSs]\s*\d+\s*\]")
 
 # Fixed, frozen, non-tunable academic boilerplate downweight (0.35).
 # Automatically disabled (1.0) for any normalized term appearing in

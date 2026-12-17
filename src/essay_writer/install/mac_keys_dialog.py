@@ -38,7 +38,13 @@ _ENV_GOOGLE_CLOUD_PROJECT = "GOOGLE_CLOUD_PROJECT"
 _ENV_GEMINI_API_KEY = "GEMINI_API_KEY"
 _ENV_OPENROUTER_API_KEY = "OPENROUTER_API_KEY"
 _ENV_DECISION_RERANK = "ESSAY_WRITER_DECISION_RERANK"
+_ENV_DECISION_AUDIT = decision_client.AUDIT_ENV
 _ENV_DECISION_PROVIDER = decision_client.PROVIDER_ENV
+
+VALID_AUDIT_VALUES: tuple[str, ...] = ("on", "off")
+_AUDIT_ON_INPUTS: frozenset[str] = frozenset({"on", "1", "true"})
+_AUDIT_OFF_INPUTS: frozenset[str] = frozenset({"off", "0", "false"})
+_INVALID_AUDIT_REASON = "Choose on or off."
 
 _DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "openrouter"})
 _RERANK_OFF_VALUES: frozenset[str] = frozenset({"0", "false", "off", "no"})
@@ -314,6 +320,7 @@ def _apply_secret_delta(
                 merged.pop(_ENV_DECISION_PROVIDER, None)
         if clear_decision_opt_in_if_empty and not has_decision_keys:
             merged.pop(_ENV_DECISION_RERANK, None)
+            merged.pop(_ENV_DECISION_AUDIT, None)
             saved_pref = decision_client.normalize_provider_preference(
                 merged.get(_ENV_DECISION_PROVIDER)
             )
@@ -738,6 +745,77 @@ def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) ->
                 "configure a provider."
             )
     return None
+
+
+def normalize_audit_toggle(raw: object) -> str | None:
+    """Normalize an audit toggle value (on|off|1|0|true|false) to 'on'/'off', or None."""
+    if not isinstance(raw, str):
+        return None
+    folded = raw.strip().casefold()
+    if folded in _AUDIT_ON_INPUTS:
+        return "on"
+    if folded in _AUDIT_OFF_INPUTS:
+        return "off"
+    return None
+
+
+def set_decision_audit(value: str) -> dict[str, Any]:
+    """Persist the independent semantic plan/claim audit opt-in toggle without touching keys."""
+    normalized = normalize_audit_toggle(value)
+    if normalized is None:
+        return {
+            "ok": False,
+            "secret_file_written": False,
+            "secrets_present": _secrets_present({}),
+            "reason": _INVALID_AUDIT_REASON,
+        }
+
+    record_path = _resolve_record_path()
+    secret_path = setup_store.secrets_path(record_path)
+    stored_flag = "1" if normalized == "on" else "0"
+
+    try:
+        updated, wrote, mirrored = _apply_secret_delta(
+            record_path,
+            secret_path,
+            updates={_ENV_DECISION_AUDIT: stored_flag},
+        )
+    except (OSError, RepoSaveRefused):
+        return {
+            "ok": False,
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(setup_store.read_secret_dict(secret_path)),
+            "reason": "Could not write the local search-keys file.",
+        }
+
+    health = decision_client.decision_audit_health()
+    reply: dict[str, Any] = {
+        "ok": True,
+        "audit": normalized,
+        "decision_audit": health,
+        "secret_file_written": wrote,
+        "secrets_present": _secrets_present(updated),
+    }
+    if mirrored:
+        reply["mirrored_beside_app"] = True
+    notes: list[str] = []
+    raw_env_audit = os.environ.get(_ENV_DECISION_AUDIT, "").strip()
+    if raw_env_audit:
+        env_norm = normalize_audit_toggle(raw_env_audit)
+        if env_norm != normalized:
+            notes.append(
+                f"{_ENV_DECISION_AUDIT} is set in your environment, which overrides the saved "
+                "semantic audit setting for the current session."
+            )
+    if normalized == "on" and health.get("enabled") is not True:
+        notes.append(
+            "Semantic plan and claim auditing is opted in, but no active decision provider is "
+            "ready yet (or provider is paused to local). Save a decision provider key or switch "
+            "off local mode to activate it."
+        )
+    if notes:
+        reply["note"] = " ".join(notes)
+    return reply
 
 
 def set_decision_provider(provider: str) -> dict[str, Any]:

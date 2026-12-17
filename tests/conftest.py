@@ -21,6 +21,7 @@ def _isolated_incident_cache():
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path_factory):
     """Isolate HOME, Path.home, and default workspace root for every test."""
+    from essay_writer.research.decision_audit import reset_audit_cache_for_tests
     from essay_writer.research.decision_client import clear_decision_token_cache
     from essay_writer.workspace import paths as essay_paths
 
@@ -38,6 +39,7 @@ def _isolated_home(tmp_path_factory):
         return isolated_root.resolve()
 
     clear_decision_token_cache()
+    reset_audit_cache_for_tests()
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("HOME", str(isolated_home))
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
@@ -49,6 +51,7 @@ def _isolated_home(tmp_path_factory):
             "OPENROUTER_API_KEY",
             "ESSAY_WRITER_DECISION_MODEL",
             "ESSAY_WRITER_DECISION_RERANK",
+            "ESSAY_WRITER_DECISION_AUDIT",
             "ESSAY_WRITER_DECISION_PROVIDER",
             "GOOGLE_APPLICATION_CREDENTIALS",
         ):
@@ -65,18 +68,21 @@ def _isolated_home(tmp_path_factory):
             yield isolated_home
         finally:
             clear_decision_token_cache()
+            reset_audit_cache_for_tests()
 
 
 @pytest.fixture
 def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
     from essay_writer.diagnostics.build_status import reset_status
+    from essay_writer.research.decision_audit import reset_audit_cache_for_tests
     from essay_writer.research.decision_client import clear_decision_token_cache
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
 
     clear_decision_token_cache()
+    reset_audit_cache_for_tests()
     with pytest.MonkeyPatch.context() as mp:
         with workspace_root_lock():
             mp.setenv("HOME", str(tmp_path))
@@ -89,6 +95,7 @@ def workspace(tmp_path):
                 "OPENROUTER_API_KEY",
                 "ESSAY_WRITER_DECISION_MODEL",
                 "ESSAY_WRITER_DECISION_RERANK",
+                "ESSAY_WRITER_DECISION_AUDIT",
                 "ESSAY_WRITER_DECISION_PROVIDER",
                 "GOOGLE_APPLICATION_CREDENTIALS",
             ):
@@ -107,6 +114,7 @@ def workspace(tmp_path):
             yield tmp_path
         finally:
             clear_decision_token_cache()
+            reset_audit_cache_for_tests()
             with workspace_root_lock():
                 reset_status()
 

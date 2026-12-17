@@ -19,9 +19,11 @@ from types import MappingProxyType
 from typing import Any
 
 from essay_writer.domain.claim_audit import (
+    attach_semantic_audit_flags,
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
     format_claim_support_note,
+    merge_priority_audit_sentence_ids,
     priority_audit_sentence_ids,
     short_citation_for_record,
 )
@@ -38,9 +40,12 @@ from essay_writer.domain.ir import (
     StylometricProfile,
 )
 from essay_writer.domain.source_relevance import sanitize_evidence_text
+from essay_writer.engine.evidence_verify import load_verified_source_page_maps
 from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.research import decision_client, safe_url
+from essay_writer.research.decision_audit import audit_draft_claims
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -160,6 +165,7 @@ def inspect_for_review(
     *,
     db_path: Path | None = None,
     word_count_acknowledged: bool | None = None,
+    include_semantic_audit: bool = False,
 ) -> ReviewContext:
     """Inspect a sequence via strict read-only SQLite access and run unified gates."""
     ro_store = SequenceStore.open_readonly(essay_id, db_path=db_path)
@@ -188,8 +194,48 @@ def inspect_for_review(
         evidence,
         evaluation.loaded_evidence.texts_by_source_id,
     )
-    claim_items = tuple(MappingProxyType(item) for item in raw_claim_items)
-    priority_ids = tuple(priority_audit_sentence_ids(raw_claim_items))
+    semantic_flags: dict[str, str] | None = None
+    if (
+        include_semantic_audit
+        and decision_client.decision_audit_opted_in()
+        and safe_url.resolver_mode() == "live"
+        and evidence is not None
+        and evidence.records
+    ):
+        try:
+            cited_sids = {
+                str(c.get("source_id"))
+                for item in raw_claim_items
+                for c in item.get("citations", ())
+                if isinstance(c, Mapping) and isinstance(c.get("source_id"), str)
+            }
+            page_maps = load_verified_source_page_maps(
+                ro_store.essay_id,
+                evidence,
+                base_dir=ro_store.db_path.parent,
+                only_source_ids=cited_sids,
+            )
+            semantic_flags = audit_draft_claims(
+                ro_store.essay_id,
+                manuscript,
+                contract=contract,
+                evidence=evidence,
+                source_texts_by_id=evaluation.loaded_evidence.texts_by_source_id,
+                page_maps_by_source_id=page_maps,
+                audit_items=raw_claim_items,
+                cited_file_fingerprints=evaluation.evidence_files_fingerprint,
+                cache_dir=ro_store.db_path.parent,
+            )
+        except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
+            semantic_flags = None
+
+    annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, semantic_flags)
+    claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
+    priority_ids = tuple(
+        merge_priority_audit_sentence_ids(annotated_claim_items, semantic_flags)
+        if semantic_flags
+        else priority_audit_sentence_ids(raw_claim_items)
+    )
     planned_claims = _build_planned_claims_by_section(claim_graph)
     rubric_checklist = tuple(
         MappingProxyType(

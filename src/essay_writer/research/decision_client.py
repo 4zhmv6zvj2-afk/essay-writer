@@ -39,6 +39,7 @@ from essay_writer.workspace import setup_store
 DecisionKind = Literal["noul", "choice", "score"]
 
 RERANK_ENV: Final[str] = "ESSAY_WRITER_DECISION_RERANK"
+AUDIT_ENV: Final[str] = "ESSAY_WRITER_DECISION_AUDIT"
 PROVIDER_ENV: Final[str] = "ESSAY_WRITER_DECISION_PROVIDER"
 MODEL_ENV: Final[str] = "ESSAY_WRITER_DECISION_MODEL"
 PROJECT_ENV: Final[str] = "GOOGLE_CLOUD_PROJECT"
@@ -80,6 +81,9 @@ _AISTUDIO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"generativelanguage.
 _OPENROUTER_URL: Final[str] = "https://openrouter.ai/api/v1/decisions"
 _OPENROUTER_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"openrouter.ai"})
 _DIAG_TOOL: Final[str] = "decision_rerank"
+_ALLOWED_DIAG_TOOLS: Final[frozenset[str]] = frozenset(
+    {"decision_rerank", "decision_plan_audit", "decision_claim_audit"}
+)
 _ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
     {"google_cloud", "google_ai_studio", "openrouter"}
 )
@@ -93,6 +97,7 @@ _ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
         "invalid_response",
         "oauth_failed",
         "fallback_local",
+        "payload_too_large",
     }
 )
 
@@ -202,6 +207,36 @@ def _rerank_opted_in() -> bool:
         return folded in _ON
     stored = setup_store.read_setup_secret(RERANK_ENV)
     return isinstance(stored, str) and stored.strip().casefold() in _ON
+
+
+def decision_audit_opted_in() -> bool:
+    """True only when ESSAY_WRITER_DECISION_AUDIT is explicitly enabled and provider is valid."""
+    if _provider_preference() in {"local", "invalid"}:
+        return False
+    raw_env = os.environ.get(AUDIT_ENV)
+    if isinstance(raw_env, str) and raw_env.strip():
+        folded = raw_env.strip().casefold()
+        if folded in _OFF:
+            return False
+        return folded in _ON
+    stored = setup_store.read_setup_secret(AUDIT_ENV)
+    if isinstance(stored, str) and stored.strip():
+        folded = stored.strip().casefold()
+        if folded in _OFF:
+            return False
+        return folded in _ON
+    return False
+
+
+def decision_provider_preference() -> str:
+    """Return canonical provider preference (auto, google_cloud, gemini, openrouter, local, invalid)."""
+    return _provider_preference()
+
+
+def decision_model_override() -> str | None:
+    """Return validated ESSAY_WRITER_DECISION_MODEL override if configured, else None."""
+    override, ok = _resolve_model_override(None)
+    return override if ok else None
 
 
 def is_valid_gcp_project_id(value: object) -> bool:
@@ -444,6 +479,7 @@ def _elapsed_ms(started: float) -> int:
 def _emit_decision_event(
     *,
     outcome: str,
+    diag_tool: str = _DIAG_TOOL,
     provider: str | None = None,
     status: int | None = None,
     question_count: int | None = None,
@@ -456,6 +492,7 @@ def _emit_decision_event(
         return
     if outcome not in _ALLOWED_DIAG_OUTCOMES:
         return
+    tool_name = diag_tool if diag_tool in _ALLOWED_DIAG_TOOLS else _DIAG_TOOL
     parts: list[str] = []
     if provider in _ALLOWED_DIAG_PROVIDERS:
         parts.append(f"provider={provider}")
@@ -479,7 +516,7 @@ def _emit_decision_event(
     if isinstance(elapsed_ms, int) and not isinstance(elapsed_ms, bool) and elapsed_ms >= 0:
         parts.append(f"elapsed_ms={elapsed_ms}")
     event: dict[str, object] = {
-        "tool": _DIAG_TOOL,
+        "tool": tool_name,
         "phase": "read",
         "ok": outcome == "ok",
         "reason": " ".join(parts),
@@ -489,6 +526,41 @@ def _emit_decision_event(
     if isinstance(paper_count, int) and not isinstance(paper_count, bool) and paper_count >= 0:
         event["sources_n"] = paper_count
     operator_event.emit(event)
+
+
+def emit_decision_diagnostic(
+    *,
+    diag_tool: str,
+    outcome: str,
+    provider: str | None = None,
+    status: int | None = None,
+    question_count: int | None = None,
+    item_count: int | None = None,
+    provider_count: int | None = None,
+    elapsed_ms: int | None = None,
+) -> None:
+    """Public wrapper for emitting one secret-free decision diagnostic event."""
+    _emit_decision_event(
+        outcome=outcome,
+        diag_tool=diag_tool,
+        provider=provider,
+        status=status,
+        question_count=question_count,
+        paper_count=item_count,
+        provider_count=provider_count,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def build_decision_request_body(
+    model: str,
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    *,
+    input_field: str = "state",
+) -> bytes | None:
+    """Serialize one Decisions API payload and enforce safe_url.MAX_POST_BODY_BYTES."""
+    return _build_request_body(model, input_text, questions, input_field=input_field)
 
 
 def _build_request_body(
@@ -823,10 +895,18 @@ def adc_oauth_probe_state() -> tuple[Literal["ok", "missing", "invalid"], bytes 
     return "ok", form
 
 
-def decision_reranker_health() -> dict[str, Any]:
-    """Zero-network, zero-subprocess, zero-secret health summary for the decision reranker."""
+def _resolve_decision_health_state(
+    opted_in: bool,
+) -> tuple[
+    str,
+    Literal["local_only", "google_cloud", "gemini_api_key", "openrouter"],
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+]:
     pref = _provider_preference()
-    opted_in = _rerank_opted_in()
     _model_override, model_ok = _resolve_model_override(None)
     project_present = _valid_project_id() is not None
     adc_path = _adc_credentials_path()
@@ -853,7 +933,21 @@ def decision_reranker_health() -> dict[str, Any]:
         elif pref == "openrouter":
             if openrouter_present:
                 mode = "openrouter"
+    return pref, mode, project_present, adc_present, adc_auth, gemini_present, openrouter_present
 
+
+def decision_reranker_health() -> dict[str, Any]:
+    """Zero-network, zero-subprocess, zero-secret health summary for the decision reranker."""
+    opted_in = _rerank_opted_in()
+    (
+        pref,
+        mode,
+        project_present,
+        adc_present,
+        adc_auth,
+        gemini_present,
+        openrouter_present,
+    ) = _resolve_decision_health_state(opted_in)
     return {
         "enabled": mode != "local_only",
         "mode": mode,
@@ -863,6 +957,18 @@ def decision_reranker_health() -> dict[str, Any]:
         "adc_authorized_user": adc_auth,
         "gemini_key_present": gemini_present,
         "openrouter_key_present": openrouter_present,
+    }
+
+
+def decision_audit_health() -> dict[str, object]:
+    """Zero-network, zero-subprocess, zero-secret health summary for opt-in semantic audit."""
+    opted_in = decision_audit_opted_in()
+    pref, mode, *_rest = _resolve_decision_health_state(opted_in)
+    return {
+        "enabled": mode != "local_only",
+        "opted_in": opted_in,
+        "mode": mode,
+        "provider_preference": pref,
     }
 
 
@@ -900,7 +1006,7 @@ def _remaining_budget(deadline_at: float) -> float:
     return max(0.0, deadline_at - time.monotonic())
 
 
-def _call_provider(
+def _call_provider_with_model(
     provider: str,
     *,
     input_text: str,
@@ -909,7 +1015,8 @@ def _call_provider(
     deadline_at: float,
     transport: safe_url.Transport | None,
     paper_count: int | None = None,
-) -> dict[str, DecisionAnswer] | None:
+    diag_tool: str = _DIAG_TOOL,
+) -> tuple[dict[str, DecisionAnswer], str] | None:
     started = time.monotonic()
     q_count = len(questions)
 
@@ -917,9 +1024,11 @@ def _call_provider(
         payload: dict[str, Any] | None,
         status: int | None,
         outcome: str,
-    ) -> dict[str, DecisionAnswer] | None:
+        model_used: str,
+    ) -> tuple[dict[str, DecisionAnswer], str] | None:
         if payload is None:
             _emit_decision_event(
+                diag_tool=diag_tool,
                 provider=provider,
                 outcome=outcome,
                 status=status,
@@ -931,6 +1040,7 @@ def _call_provider(
         parsed = _parse_decision_response(payload, questions)
         if parsed is None:
             _emit_decision_event(
+                diag_tool=diag_tool,
                 provider=provider,
                 outcome="invalid_response",
                 status=status,
@@ -940,6 +1050,7 @@ def _call_provider(
             )
             return None
         _emit_decision_event(
+            diag_tool=diag_tool,
             provider=provider,
             outcome="ok",
             status=status,
@@ -947,7 +1058,7 @@ def _call_provider(
             paper_count=paper_count,
             elapsed_ms=_elapsed_ms(started),
         )
-        return parsed
+        return parsed, model_used
 
     if provider == "google_cloud":
         project = _valid_project_id()
@@ -956,12 +1067,20 @@ def _call_provider(
         model = model_override or DEFAULT_GOOGLE_MODEL
         body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
+            _emit_decision_event(
+                diag_tool=diag_tool,
+                provider=provider,
+                outcome="payload_too_large",
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
             return None
         quoted_project = urllib.parse.quote(project, safe="")
         url = f"https://aiplatform.googleapis.com/v1beta1/projects/{quoted_project}/locations/global/decisions"
         remaining = _remaining_budget(deadline_at)
         if remaining <= 0.0:
-            return _finish_payload(None, None, "timeout")
+            return _finish_payload(None, None, "timeout", model)
         token_info = _get_gcloud_access_token(
             project,
             force_refresh=False,
@@ -970,6 +1089,7 @@ def _call_provider(
         )
         if token_info is None:
             _emit_decision_event(
+                diag_tool=diag_tool,
                 provider=provider,
                 outcome="oauth_failed",
                 question_count=q_count,
@@ -980,7 +1100,7 @@ def _call_provider(
         token, cache_key, from_cache = token_info
         remaining = _remaining_budget(deadline_at)
         if remaining <= 0.0:
-            return _finish_payload(None, None, "timeout")
+            return _finish_payload(None, None, "timeout", model)
         payload, status, outcome = _post_decision_json(
             url,
             headers={
@@ -997,6 +1117,7 @@ def _call_provider(
             _invalidate_token_key(cache_key)
             if not from_cache:
                 _emit_decision_event(
+                    diag_tool=diag_tool,
                     provider=provider,
                     outcome="http_error",
                     status=401,
@@ -1007,7 +1128,7 @@ def _call_provider(
                 return None
             remaining = _remaining_budget(deadline_at)
             if remaining <= 0.0:
-                return _finish_payload(None, None, "timeout")
+                return _finish_payload(None, None, "timeout", model)
             refreshed = _get_gcloud_access_token(
                 project,
                 force_refresh=True,
@@ -1016,6 +1137,7 @@ def _call_provider(
             )
             if refreshed is None:
                 _emit_decision_event(
+                    diag_tool=diag_tool,
                     provider=provider,
                     outcome="oauth_failed",
                     question_count=q_count,
@@ -1026,7 +1148,7 @@ def _call_provider(
             token2, cache_key2, _from_cache2 = refreshed
             remaining = _remaining_budget(deadline_at)
             if remaining <= 0.0:
-                return _finish_payload(None, None, "timeout")
+                return _finish_payload(None, None, "timeout", model)
             payload, status, outcome = _post_decision_json(
                 url,
                 headers={
@@ -1042,6 +1164,7 @@ def _call_provider(
             if status == 401:
                 _invalidate_token_key(cache_key2)
                 _emit_decision_event(
+                    diag_tool=diag_tool,
                     provider=provider,
                     outcome="http_error",
                     status=401,
@@ -1050,7 +1173,7 @@ def _call_provider(
                     elapsed_ms=_elapsed_ms(started),
                 )
                 return None
-        return _finish_payload(payload, status, outcome)
+        return _finish_payload(payload, status, outcome, model)
 
     if provider == "google_ai_studio":
         api_key = _gemini_api_key()
@@ -1059,10 +1182,18 @@ def _call_provider(
         model = model_override or DEFAULT_GOOGLE_MODEL
         body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
+            _emit_decision_event(
+                diag_tool=diag_tool,
+                provider=provider,
+                outcome="payload_too_large",
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
             return None
         remaining = _remaining_budget(deadline_at)
         if remaining <= 0.0:
-            return _finish_payload(None, None, "timeout")
+            return _finish_payload(None, None, "timeout", model)
         payload, status, outcome = _post_decision_json(
             _AISTUDIO_URL,
             headers={
@@ -1074,7 +1205,7 @@ def _call_provider(
             deadline_seconds=remaining,
             transport=transport,
         )
-        return _finish_payload(payload, status, outcome)
+        return _finish_payload(payload, status, outcome, model)
 
     if provider == "openrouter":
         api_key = _openrouter_api_key()
@@ -1087,10 +1218,18 @@ def _call_provider(
         )
         body = _build_request_body(model, input_text, questions, input_field="state")
         if body is None:
+            _emit_decision_event(
+                diag_tool=diag_tool,
+                provider=provider,
+                outcome="payload_too_large",
+                question_count=q_count,
+                paper_count=paper_count,
+                elapsed_ms=_elapsed_ms(started),
+            )
             return None
         remaining = _remaining_budget(deadline_at)
         if remaining <= 0.0:
-            return _finish_payload(None, None, "timeout")
+            return _finish_payload(None, None, "timeout", model)
         payload, status, outcome = _post_decision_json(
             _OPENROUTER_URL,
             headers={
@@ -1102,12 +1241,36 @@ def _call_provider(
             deadline_seconds=remaining,
             transport=transport,
         )
-        return _finish_payload(payload, status, outcome)
+        return _finish_payload(payload, status, outcome, model)
 
     return None
 
 
-def evaluate_decisions(
+def _call_provider(
+    provider: str,
+    *,
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    model_override: str | None,
+    deadline_at: float,
+    transport: safe_url.Transport | None,
+    paper_count: int | None = None,
+    diag_tool: str = _DIAG_TOOL,
+) -> dict[str, DecisionAnswer] | None:
+    res = _call_provider_with_model(
+        provider,
+        input_text=input_text,
+        questions=questions,
+        model_override=model_override,
+        deadline_at=deadline_at,
+        transport=transport,
+        paper_count=paper_count,
+        diag_tool=diag_tool,
+    )
+    return res[0] if res is not None else None
+
+
+def evaluate_decisions_with_meta(
     input_text: str,
     questions: Sequence[DecisionQuestion],
     *,
@@ -1115,12 +1278,17 @@ def evaluate_decisions(
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
     is_live: Callable[[], bool] | None = None,
     transport: safe_url.Transport | None = None,
-) -> dict[str, DecisionAnswer] | None:
-    """Evaluate structured ``noul`` / ``choice`` / ``score`` questions via Decisions API.
-
-    Returns ``None`` cleanly when disabled, offline, unconfigured, or on any error.
-    """
-    if not _rerank_opted_in():
+    opt_in_gate: Literal["rerank", "audit"] = "rerank",
+    diag_tool: str = _DIAG_TOOL,
+) -> tuple[dict[str, DecisionAnswer], str, str] | None:
+    """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
+    if opt_in_gate == "audit":
+        if not decision_audit_opted_in():
+            return None
+    elif opt_in_gate == "rerank":
+        if not _rerank_opted_in():
+            return None
+    else:
         return None
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     if not live_check():
@@ -1151,17 +1319,20 @@ def evaluate_decisions(
     for provider in providers:
         if _remaining_budget(deadline_at) <= 0.0:
             break
-        result = _call_provider(
+        result = _call_provider_with_model(
             provider,
             input_text=input_text,
             questions=questions,
             model_override=model_override,
             deadline_at=deadline_at,
             transport=transport,
+            diag_tool=diag_tool,
         )
         if result is not None:
-            return result
+            answers, model_used = result
+            return answers, provider, model_used
     _emit_decision_event(
+        diag_tool=diag_tool,
         outcome="fallback_local",
         question_count=len(questions),
         provider_count=len(providers),
@@ -1170,8 +1341,37 @@ def evaluate_decisions(
     return None
 
 
+def evaluate_decisions(
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    *,
+    model: str | None = None,
+    deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    is_live: Callable[[], bool] | None = None,
+    transport: safe_url.Transport | None = None,
+    opt_in_gate: Literal["rerank", "audit"] = "rerank",
+    diag_tool: str = _DIAG_TOOL,
+) -> dict[str, DecisionAnswer] | None:
+    """Evaluate structured ``noul`` / ``choice`` / ``score`` questions via Decisions API.
+
+    Returns ``None`` cleanly when disabled, offline, unconfigured, or on any error.
+    """
+    result = evaluate_decisions_with_meta(
+        input_text,
+        questions,
+        model=model,
+        deadline_seconds=deadline_seconds,
+        is_live=is_live,
+        transport=transport,
+        opt_in_gate=opt_in_gate,
+        diag_tool=diag_tool,
+    )
+    return result[0] if result is not None else None
+
+
 _ABSTRACT_CHAR_BUDGETS: Final[tuple[int, ...]] = (MAX_PAPER_ABSTRACT_CHARS, 800, 400, 200, 0)
-_MAX_MODEL_PLACEHOLDER: Final[str] = "m" * 80
+MAX_MODEL_PLACEHOLDER: Final[str] = "m" * 80
+_MAX_MODEL_PLACEHOLDER: Final[str] = MAX_MODEL_PLACEHOLDER
 
 
 def _effective_candidate_abstract(cand: Mapping[str, Any]) -> str:

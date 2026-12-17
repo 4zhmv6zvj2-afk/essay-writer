@@ -221,6 +221,7 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
             seq_id,
             db_path=db_path,
             word_count_acknowledged=None,
+            include_semantic_audit=True,
         )
         blockers_n = len(ctx.gate_report.blockers)
         advisories_n = len(ctx.gate_report.advisories)

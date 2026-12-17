@@ -391,19 +391,14 @@ def _is_standalone_edge_folio(line: str, printed_set: frozenset[str]) -> bool:
     return (token.isascii() and token.isdigit()) or parse_roman_page(token) is not None
 
 
-def strip_repeated_edge_headers(
+def _strip_repeated_edge_headers_per_page(
     page_texts: Sequence[str],
     *,
     printed_pages: Sequence[str] = (),
-) -> str:
-    """Strip repeated page-edge running headers/footers and edge folios across >= 3 pages.
-
-    Inspects ONLY the top 2 and bottom 2 non-empty lines of each page (never interior body lines).
-    An edge line is stripped ONLY when its digit-skeleton repeats on >= 3 distinct pages, or when
-    it is a standalone verified printed folio on an edge line and at least 3 pages carry edge folios.
-    """
+) -> list[str]:
+    """Return 1:1 per-page texts with repeated page-edge headers/footers and edge folios stripped."""
     if len(page_texts) < 3:
-        return "\n".join(page for page in page_texts if page.strip())
+        return list(page_texts)
 
     printed_set = frozenset(p.strip() for p in printed_pages if isinstance(p, str) and p.strip())
     page_lines: list[list[str]] = [page.splitlines() for page in page_texts]
@@ -428,7 +423,7 @@ def strip_repeated_edge_headers(
     repeated_skeletons = {skel for skel, pages in skeleton_pages.items() if len(pages) >= 3}
     strip_folios = len(folio_pages) >= 3
     if not repeated_skeletons and not strip_folios:
-        return "\n".join(page for page in page_texts if page.strip())
+        return list(page_texts)
 
     cleaned_pages: list[str] = []
     for lines, edges in zip(page_lines, edge_sets, strict=True):
@@ -443,10 +438,26 @@ def strip_repeated_edge_headers(
                     if skel in repeated_skeletons:
                         continue
             kept.append(ln)
-        joined_page = "\n".join(kept)
-        if joined_page.strip():
-            cleaned_pages.append(joined_page)
-    return "\n".join(cleaned_pages)
+        cleaned_pages.append("\n".join(kept))
+    return cleaned_pages
+
+
+def strip_repeated_edge_headers(
+    page_texts: Sequence[str],
+    *,
+    printed_pages: Sequence[str] = (),
+) -> str:
+    """Strip repeated page-edge running headers/footers and edge folios across >= 3 pages.
+
+    Inspects ONLY the top 2 and bottom 2 non-empty lines of each page (never interior body lines).
+    An edge line is stripped ONLY when its digit-skeleton repeats on >= 3 distinct pages, or when
+    it is a standalone verified printed folio on an edge line and at least 3 pages carry edge folios.
+    """
+    cleaned_pages = _strip_repeated_edge_headers_per_page(
+        page_texts,
+        printed_pages=printed_pages,
+    )
+    return "\n".join(page for page in cleaned_pages if page.strip())
 
 
 def pdf_magic(body: bytes) -> bool:
@@ -2232,7 +2243,7 @@ def _edge_folio_tokens(
     return tokens
 
 
-def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[str, ...]:
+def _printed_numbers_by_page(page_texts: list[str], article_number: str | None) -> list[list[str]]:
     total_pages = len(page_texts)
     raw_structured: list[list[str] | None] = []
     raw_edge_hits: list[list[str]] = []
@@ -2623,8 +2634,12 @@ def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple
                     verified_by_page[page_idx].append(fill)
                     arabic_by_page[page_idx].add(bridge_vals[0])
 
+    return verified_by_page
+
+
+def _printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[str, ...]:
     found: list[str] = []
-    for tokens in verified_by_page:
+    for tokens in _printed_numbers_by_page(page_texts, article_number):
         found.extend(tokens)
     return tuple(found)
 
@@ -3221,6 +3236,56 @@ def open_for_citation(
         year=year,
         body_text=body_text,
     )
+
+
+def extract_printed_page_map(
+    path: Path,
+    *,
+    essay_id: str | None = None,
+) -> dict[str, str]:
+    """Return a read-only ``printed_page_token -> cleaned_page_text`` map for a PDF, or ``{}``."""
+    target = Path(path)
+    if target.is_symlink() or target.suffix.lower() != ".pdf":
+        return {}
+    if essay_id:
+        allowed = research_file(essay_id, str(target))
+        if allowed is None:
+            return {}
+        target = allowed
+        if target.is_symlink() or target.suffix.lower() != ".pdf":
+            return {}
+    try:
+        loaded = _load_pdf_pages(
+            target,
+            essay_id,
+            write_cache=False,
+            record_gaps=False,
+        )
+    except OSError:
+        return {}
+    page_texts = loaded.page_texts
+    if not page_texts:
+        return {}
+    joined_text = "\n".join(page for page in page_texts if page.strip())
+    number = article_number_in(joined_text)
+    by_page = _printed_numbers_by_page(page_texts, number)
+    printed = tuple(tok for toks in by_page for tok in toks)
+    cleaned_pages = _strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    page_map: dict[str, str] = {}
+    for page_idx, tokens in enumerate(by_page):
+        page_body = cleaned_pages[page_idx].strip()
+        if not page_body:
+            continue
+        for token in tokens:
+            key = token.strip()
+            if not key:
+                continue
+            existing = page_map.get(key)
+            if existing is None:
+                page_map[key] = page_body
+            elif page_body not in existing:
+                page_map[key] = f"{existing}\n{page_body}"
+    return page_map
 
 
 def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
