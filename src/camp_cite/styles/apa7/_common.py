@@ -82,6 +82,7 @@ _DOI_STRIP_URL: Final[re.Pattern[str]] = re.compile(
 )
 _DOI_STRIP_LABEL: Final[re.Pattern[str]] = re.compile(r"^doi:\s*+", re.IGNORECASE)
 _CLOSING_QUOTES: Final[str] = "\"'\u201d\u2019"
+_CLOSING_DOUBLE_QUOTES: Final[str] = '"\u201d'
 _TITLE_ABBREV_END: Final[re.Pattern[str]] = re.compile(
     r"(?:^|[\s(\[\"'“‘])(?:(?:[A-Za-z]\.){2,}|Ph\.D\.|et\s++al\.|etc\.|Inc\.|Ltd\.|Corp\.|Jr\.|Sr\.)$",
     re.IGNORECASE,
@@ -277,8 +278,22 @@ class RunBuilder:
         return False
 
     def ensure_period(self) -> None:
-        if self._runs and not self.ends_with_terminal_punct():
-            self.append(".")
+        if not self._runs or self.ends_with_terminal_punct():
+            return
+        last = self._runs[-1]
+        stripped = last.text.rstrip()
+        if stripped and stripped[-1] in _CLOSING_DOUBLE_QUOTES:
+            trail_ws = last.text[len(stripped) :]
+            # APA 7th (§6.7 / CSL punctuation-in-quote): place period inside closing double quote.
+            self._runs[-1] = TextRun(
+                text=f"{stripped[:-1]}.{stripped[-1]}{trail_ws}",
+                italic=last.italic,
+                bold=last.bold,
+                superscript=last.superscript,
+                small_caps=last.small_caps,
+            )
+            return
+        self.append(".")
 
     def space_if_needed(self) -> None:
         if self._runs and not self.text.endswith(" "):

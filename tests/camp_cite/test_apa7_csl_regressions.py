@@ -2647,3 +2647,69 @@ def test_apa7_security_hardening_and_review_followup_regressions() -> None:
     }
     assert "(2024, Spring Fall)." in bib_sea_ws["sea_space"]
     assert "(2024, Spring\u2013Fall)." in bib_sea_ws["sea_dash"]
+
+
+def test_apa7_terminal_period_moves_inside_closing_double_quotes_only() -> None:
+    from camp_cite import generate
+
+    cards = (
+        SourceCard(
+            source_id="jerrentrup_curly",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(
+                Contributor(family="Jerrentrup", given="A."),
+                Contributor(family="Mueller", given="T."),
+            ),
+            published_date=PartialDate(year=2018),
+            title="Teaching medicine with the help of \u201cDr. House\u201d",
+            title_casing="sentence",
+            container_title="PLOS ONE",
+            volume="13",
+            issue="3",
+            article_number="e0196979",
+            doi="10.1371/journal.pone.0196979",
+        ),
+        SourceCard(
+            source_id="jerrentrup_straight",
+            source_type=SourceType.JOURNAL_ARTICLE,
+            authors=(Contributor(family="Doe", given="J."),),
+            published_date=PartialDate(year=2019),
+            title='Teaching medicine with the help of "Dr. House"',
+            title_casing="sentence",
+            container_title="PLOS ONE",
+            volume="14",
+            issue="1",
+            article_number="e0200001",
+        ),
+        SourceCard(
+            source_id="possessive_single",
+            source_type=SourceType.BOOK,
+            authors=(Contributor(family="Brown", given="A."),),
+            published_date=PartialDate(year=2021),
+            title="The Students\u2019",
+            title_casing="sentence",
+            publisher="Academic Press",
+        ),
+    )
+
+    apa_entries = {e.source_id: e for e in generate(cards, style_id="apa7").entries}
+    assert (
+        apa_entries["jerrentrup_curly"].text
+        == "Jerrentrup, A., & Mueller, T. (2018). Teaching medicine with the help of "
+        "\u201cDr. House.\u201d PLOS ONE, 13(3), Article e0196979. "
+        "https://doi.org/10.1371/journal.pone.0196979"
+    )
+    assert 'of "Dr. House." PLOS ONE,' in apa_entries["jerrentrup_straight"].text
+    assert "\u201cDr. House\u201d." not in apa_entries["jerrentrup_curly"].text
+    assert '"Dr. House".' not in apa_entries["jerrentrup_straight"].text
+    # Plural possessive single quote keeps the period outside and preserves italics.
+    assert "The Students\u2019. Academic Press." in apa_entries["possessive_single"].text
+    assert [r.text for r in apa_entries["possessive_single"].runs if r.italic] == [
+        "The Students\u2019"
+    ]
+
+    # UK and Australian Harvard keep logical punctuation outside double quotes.
+    ctr_entries = {e.source_id: e.text for e in generate(cards[:1], style_id="harvard_ctr").entries}
+    au_entries = {e.source_id: e.text for e in generate(cards[:1], style_id="harvard_au").entries}
+    assert "\u201cDr. House\u201d'," in ctr_entries["jerrentrup_curly"]
+    assert "\u201cDr. House\u201d'," in au_entries["jerrentrup_curly"]

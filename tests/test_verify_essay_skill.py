@@ -542,8 +542,35 @@ def test_cleanup_removes_only_the_explicit_run_dir(tmp_path: Path):
     assert (evidence / "keep.txt").read_text(encoding="utf-8") == "keep\n"
 
 
+def _ps_is_available() -> bool:
+    """True when the host allows inspecting processes via ``ps -ww``."""
+    try:
+        one = subprocess.run(
+            ["ps", "-ww", "-p", str(os.getpid()), "-o", "args="],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        all_procs = subprocess.run(
+            ["ps", "-ww", "-e", "-o", "pid=,ppid=,args="],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return (
+        one.returncode == 0
+        and bool(one.stdout.strip())
+        and all_procs.returncode == 0
+        and bool(all_procs.stdout.strip())
+    )
+
+
 def test_cleanup_stops_the_stored_server_and_leaves_another_process():
     """The stored pid is stopped when its command is essay_writer. Another process stays."""
+    if not _ps_is_available():
+        pytest.skip("host sandbox forbids ps; live process-table cleanup test skipped")
     run = Path("/tmp") / f"essay-verify-pid-{os.getpid()}"
     evidence = Path("/tmp") / f"essay-verify-evidence-pid-{os.getpid()}"
     target = None
@@ -590,6 +617,66 @@ def test_cleanup_stops_the_stored_server_and_leaves_another_process():
             shutil.rmtree(run)
         if evidence.exists():
             shutil.rmtree(evidence)
+
+
+def test_cleanup_process_inspection_and_sandboxed_ps_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deterministic process inspection and safe fallback when a sandbox blocks ``ps``."""
+    import signal
+
+    harness = _load_harness(_outside(tmp_path))
+    assert "/proc" not in HELPER.read_text(encoding="utf-8")
+
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(harness.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+
+    me = os.getpid()
+
+    def _fake_ps(args: list[str]) -> str:
+        if "-e" in args:
+            return (
+                f" 42424 {me} {sys.executable} -c import\\ time -m essay_writer\n"
+                f" 42425 {me} {sys.executable} -c import\\ time\n"
+            )
+        if "-p" in args:
+            idx = args.index("-p") + 1
+            pid = args[idx]
+            if pid == "42424":
+                return f"{sys.executable} -m essay_writer\n"
+            if pid == "42425":
+                return f"{sys.executable} -c import time\n"
+        return ""
+
+    with monkeypatch.context() as m:
+        m.setattr(harness, "_ps", _fake_ps)
+        assert harness.current_server_pid() == 42424
+        harness.terminate_server(42424)
+        harness.terminate_server(42425)
+    assert killed == [(42424, signal.SIGTERM)]
+
+    killed.clear()
+    monkeypatch.setattr(
+        harness.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            ["ps"], returncode=1, stdout="", stderr="Operation not permitted"
+        ),
+    )
+    assert harness.process_command(42424) == ""
+    assert harness.current_server_pid() is None
+    harness.terminate_server(42424)
+    assert killed == []
+
+    def _raise_perm(*_a: object, **_kw: object) -> object:
+        raise PermissionError("ps blocked by sandbox")
+
+    monkeypatch.setattr(harness.subprocess, "run", _raise_perm)
+    assert harness.process_command(42424) == ""
+    assert harness.current_server_pid() is None
+    harness.terminate_server(42424)
+    assert killed == []
 
 
 def test_a_missing_deps_dir_inside_the_checkout_is_refused(tmp_path: Path):

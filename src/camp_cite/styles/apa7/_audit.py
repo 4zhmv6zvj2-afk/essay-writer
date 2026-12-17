@@ -56,6 +56,16 @@ _APA_REF_DATE_DOT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _URL_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>()\"']{4,260}")
+_SINGLE_QUOTED_TITLE_AFTER_DATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^['\u2018][^'\u2018\u2019]{2,260}['\u2019](?:\s*+,|\.?$)"
+)
+_APA_JOURNAL_PP_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b\d{1,5}(?:\(\d{1,4}[A-Za-z]?\))?,\s*+pp?\.\s*+\d{1,6}"
+)
+_UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r",\s*+vol\.\s*+\d{1,5}\b",
+    re.IGNORECASE,
+)
 
 
 def _apa_fold_sort(text: str) -> str:
@@ -188,6 +198,62 @@ def is_apa_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
 def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
     """Run APA 7th Edition reference-list formatting lint rules."""
     issues: list[CheckIssue] = []
+    is_legal = looks_like_legal_reference_line(ref.raw)
+    if not is_legal:
+        if ref.has_unparen_year and not ref.has_paren_year:
+            issues.append(
+                CheckIssue(
+                    code="ref-unparenthesized-year-in-apa",
+                    severity="error",
+                    message=f"{ref.location} uses an unparenthesized publication year.",
+                    location=ref.location,
+                    suggestion="Enclose the publication year in parentheses followed by a period in APA 7th, e.g. 'Smith, A. (2023).'.",
+                )
+            )
+        if ref.has_paren_year:
+            date_pos_m = _REF_DATE_PAREN_RE.search(
+                ref.raw, max(0, len(ref.author_slot))
+            ) or _REF_DATE_PAREN_RE.search(ref.raw)
+            if date_pos_m is not None and not ref.raw[date_pos_m.end() :].startswith("."):
+                issues.append(
+                    CheckIssue(
+                        code="ref-missing-period-after-year-apa",
+                        severity="error",
+                        message=f"{ref.location} is missing a period after '({strip_control_and_bidi(ref.year_raw)})'.",
+                        location=ref.location,
+                        suggestion="Place a period after the publication year in APA 7th references, e.g. '(2023).'.",
+                    )
+                )
+        if _SINGLE_QUOTED_TITLE_AFTER_DATE_RE.match(ref.after_date.lstrip(". ")):
+            issues.append(
+                CheckIssue(
+                    code="ref-single-quoted-title-in-apa",
+                    severity="error",
+                    message=f"{ref.location} encloses the article/chapter title in single quotation marks (Harvard style).",
+                    location=ref.location,
+                    suggestion="Remove single quotation marks around titles in APA 7th Edition.",
+                )
+            )
+        if _UNSW_VOL_LABEL_RE.search(ref.after_date):
+            issues.append(
+                CheckIssue(
+                    code="ref-vol-label-in-apa",
+                    severity="error",
+                    message=f"{ref.location} uses 'vol.' label before volume number (UNSW Harvard style).",
+                    location=ref.location,
+                    suggestion="Format journal volume and issue without 'vol.' or 'no.' in APA 7th, e.g. '12(3)'.",
+                )
+            )
+        if _APA_JOURNAL_PP_RE.search(ref.after_date):
+            issues.append(
+                CheckIssue(
+                    code="ref-journal-page-prefix-in-apa",
+                    severity="error",
+                    message=f"{ref.location} uses 'p.'/'pp.' before journal page numbers (Harvard style).",
+                    location=ref.location,
+                    suggestion="Omit 'p.'/'pp.' before journal article page ranges in APA 7th Edition.",
+                )
+            )
     if _AVAILABLE_AT_RE.search(ref.raw):
         issues.append(
             CheckIssue(
