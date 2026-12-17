@@ -6,6 +6,7 @@ and ``essay_writer.domain.*``.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
@@ -21,6 +22,7 @@ from essay_writer.domain.ir import (
     GateFinding,
     ManuscriptIR,
     ReviewVerdict,
+    RubricRow,
     SectionIR,
 )
 from essay_writer.domain.manuscript_codec import (
@@ -58,9 +60,18 @@ _LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
 SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
 VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
 RubricCoverageSignal = Literal["missing", "surface_only", "developed", "thorough"]
-VALID_RUBRIC_COVERAGE_SIGNALS: Final[frozenset[str]] = frozenset(
-    {"missing", "surface_only", "developed", "thorough"}
+RUBRIC_COVERAGE_LEVELS: Final[tuple[RubricCoverageSignal, ...]] = (
+    "missing",
+    "surface_only",
+    "developed",
+    "thorough",
 )
+VALID_RUBRIC_COVERAGE_SIGNALS: Final[frozenset[str]] = frozenset(RUBRIC_COVERAGE_LEVELS)
+_NON_THOROUGH_RUBRIC_SIGNAL_RANK: Final[dict[str, int]] = {
+    "missing": 0,
+    "surface_only": 1,
+    "developed": 2,
+}
 _RUBRIC_COVERAGE_NOTES: Final[dict[str, str]] = {
     "missing": (
         "Qualitative coverage check suggests this criterion is absent from the current draft; "
@@ -481,6 +492,79 @@ def attach_semantic_audit_flags(
         copied["semantic_audit_flag"] = flag
         out.append(copied)
     return out
+
+
+def score_to_rubric_coverage_signal(score: float) -> RubricCoverageSignal | None:
+    """Map an internal 0..3 rubric score to a qualitative coverage signal, or None if invalid."""
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    num = float(score)
+    if not math.isfinite(num) or num < -0.5 or num > 3.5:
+        return None
+    idx = min(3, max(0, int(round(num))))
+    return RUBRIC_COVERAGE_LEVELS[idx]
+
+
+def _extract_criterion_name(row: RubricRow | Mapping[str, Any]) -> str:
+    if isinstance(row, Mapping):
+        raw = row.get("criterion")
+        return raw.strip() if isinstance(raw, str) else ""
+    return row.criterion.strip() if isinstance(row.criterion, str) else ""
+
+
+def order_priority_rubric_criteria(
+    rubric_criteria: Sequence[RubricRow | Mapping[str, Any]],
+    coverage_by_index: Mapping[int, str] | None,
+    weakest_first_indices: Sequence[int] | None = (),
+) -> tuple[str, ...]:
+    """Return non-``thorough`` rubric criterion names ordered weakest-first.
+
+    Validates indices against ``rubric_criteria``, excludes ``thorough`` or unrated entries,
+    and deduplicates criterion names preserving weakest-first order. Returns ``()`` when
+    ``coverage_by_index`` is empty or every evaluated criterion is ``thorough``.
+    """
+    if not rubric_criteria or not coverage_by_index:
+        return ()
+
+    count = len(rubric_criteria)
+    ordered: list[str] = []
+    seen_names: set[str] = set()
+    seen_indices: set[int] = set()
+
+    if weakest_first_indices:
+        for raw_idx in weakest_first_indices:
+            if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                continue
+            if raw_idx < 0 or raw_idx >= count or raw_idx in seen_indices:
+                continue
+            sig = coverage_by_index.get(raw_idx)
+            if not isinstance(sig, str) or sig not in _NON_THOROUGH_RUBRIC_SIGNAL_RANK:
+                continue
+            seen_indices.add(raw_idx)
+            name = _extract_criterion_name(rubric_criteria[raw_idx])
+            if name and name not in seen_names:
+                seen_names.add(name)
+                ordered.append(name)
+
+    remaining: list[tuple[int, int, str]] = []
+    for raw_idx, sig in coverage_by_index.items():
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+            continue
+        if raw_idx < 0 or raw_idx >= count or raw_idx in seen_indices:
+            continue
+        if not isinstance(sig, str) or sig not in _NON_THOROUGH_RUBRIC_SIGNAL_RANK:
+            continue
+        name = _extract_criterion_name(rubric_criteria[raw_idx])
+        if name and name not in seen_names:
+            remaining.append((_NON_THOROUGH_RUBRIC_SIGNAL_RANK[sig], raw_idx, name))
+
+    remaining.sort(key=lambda item: (item[0], item[1]))
+    for _rank, _idx, name in remaining:
+        if name not in seen_names:
+            seen_names.add(name)
+            ordered.append(name)
+
+    return tuple(ordered)
 
 
 def rubric_coverage_gap_note(signal: str) -> str:

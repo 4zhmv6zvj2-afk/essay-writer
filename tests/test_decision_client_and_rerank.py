@@ -353,6 +353,9 @@ def test_google_cloud_adc_hardening_token_cache_and_401_reset(
         assert kwargs["headers"]["x-goog-user-project"] == "my-student-proj-1"
         body = json.loads(kwargs["data"].decode("utf-8"))
         assert "input" in body and "state" not in body
+        assert body["questions"]["q3"]["type"] == "score"
+        assert body["questions"]["q3"]["criteria"] == ["low", "mid", "high"]
+        assert "levels" not in body["questions"]["q3"]
         decision_calls["n"] += 1
         if decision_calls["n"] == 2:
             return _resp({"error": "expired"}, status=401)
@@ -361,7 +364,13 @@ def test_google_cloud_adc_hardening_token_cache_and_401_reset(
                 "answers": {
                     "q1": {"probability": 0.91},
                     "q2": {"winner": "yes", "probabilities": {"yes": 0.9, "no": 0.1}},
-                    "q3": {"score": 1.75, "probabilities": {"0": 0.05, "1": 0.15, "2": 0.8}},
+                    "q3": {
+                        "type": "score",
+                        "score": 1.75,
+                        "legend": {"0": "low", "1": "mid", "2": "high"},
+                        "probabilities": {"0": 0.05, "1": 0.15, "2": 0.8},
+                        "confidence": 0.94,
+                    },
                 }
             }
         )
@@ -1901,6 +1910,137 @@ def test_decision_wire_schema_tolerance_camel_case_nulls_and_nested_noul() -> No
         )
         is None
     )
+
+
+def test_score_wire_schema_criteria_array_live_response_and_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk" + "-or-v1-score-wire-test")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+
+    four_levels = (
+        "missing: Criterion absent from draft.",
+        "surface_only: Mentioned briefly without sustained analysis.",
+        "developed: Clear analysis with relevant evidence.",
+        "thorough: Sustained depth across the essay.",
+    )
+    q_seq = decision_client.DecisionQuestion(
+        "r01", "score", "Rate rubric coverage.", criteria=four_levels
+    )
+    q_map = decision_client.DecisionQuestion(
+        "r02",
+        "score",
+        "Rate rubric coverage.",
+        criteria={"0": "low", "1": "mid", "2": "high"},
+    )
+
+    # 1. Request body emits "criteria": [str, ...] (never "levels") for both Sequence and Mapping.
+    raw_body = decision_client.build_decision_request_body(
+        "microsoft/microsoft-decision-1.1", "draft", [q_seq, q_map], input_field="state"
+    )
+    assert raw_body is not None
+    parsed_body = json.loads(raw_body.decode("utf-8"))
+    assert parsed_body["questions"]["r01"]["type"] == "score"
+    assert parsed_body["questions"]["r01"]["criteria"] == list(four_levels)
+    assert "levels" not in parsed_body["questions"]["r01"]
+    assert parsed_body["questions"]["r02"]["criteria"] == ["low", "mid", "high"]
+    assert "levels" not in parsed_body["questions"]["r02"]
+
+    # 2. Fewer than 2 or more than 255 criteria fail closed with zero network calls.
+    for bad_criteria in (
+        None,
+        [],
+        ["only_one"],
+        ["valid", "   "],
+        "not_a_list_of_levels",
+        [f"level_{i}" for i in range(256)],
+    ):
+        bad_q = decision_client.DecisionQuestion(
+            "bad",
+            "score",
+            "Rate.",
+            criteria=bad_criteria,  # type: ignore[arg-type]
+        )
+        assert (
+            decision_client.build_decision_request_body(
+                "microsoft/microsoft-decision-1.1", "draft", [bad_q]
+            )
+            is None
+        )
+    # Exactly 255 criteria is allowed.
+    q_255 = decision_client.DecisionQuestion(
+        "ok255", "score", "Rate.", criteria=[f"l{i}" for i in range(255)]
+    )
+    assert (
+        decision_client.build_decision_request_body(
+            "microsoft/microsoft-decision-1.1", "draft", [q_255]
+        )
+        is not None
+    )
+
+    # 3. Live OpenRouter HTTP 200 shape with legend + probabilities + confidence parses cleanly.
+    live_answer = {
+        "type": "score",
+        "score": 2.0024338,
+        "legend": {
+            "0": four_levels[0],
+            "1": four_levels[1],
+            "2": four_levels[2],
+            "3": four_levels[3],
+        },
+        "probabilities": {"0": 0.0009, "1": 0.0016, "2": 0.9915, "3": 0.0060},
+        "confidence": 0.9886,
+    }
+    captured_hosts: list[str | None] = []
+
+    def fake_live_score(url: str, **kwargs: Any) -> safe_url.Response:
+        captured_hosts.append(urllib.parse.urlparse(url).hostname)
+        req = json.loads(kwargs["data"].decode("utf-8"))
+        assert req["questions"]["r01"]["criteria"] == list(four_levels)
+        assert "levels" not in req["questions"]["r01"]
+        return _resp({"answers": {"r01": live_answer}})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_live_score)
+    res = decision_client.evaluate_decisions("draft text", [q_seq])
+    assert res is not None
+    assert captured_hosts == ["openrouter.ai"]
+    assert res["r01"].score == pytest.approx(2.0024338)
+    assert res["r01"].confidence == pytest.approx(0.9886)
+    assert res["r01"].probabilities == {
+        "0": pytest.approx(0.0009),
+        "1": pytest.approx(0.0016),
+        "2": pytest.approx(0.9915),
+        "3": pytest.approx(0.0060),
+    }
+
+    # 4. Invalid / out-of-range / bool / NaN / Inf score and malformed probabilities fail closed.
+    bad_payloads: list[Any] = [
+        True,
+        False,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -0.51,
+        3.51,
+        99.0,
+        {"score": True},
+        {"score": False},
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"score": -1.0},
+        {"score": 4.0},
+        {"score": "2.0"},
+        {"score": 2.0, "probabilities": {"0": True}},
+        {"score": 2.0, "probabilities": {"0": 1.2}},
+        {"score": 2.0, "probabilities": {"0": float("nan")}},
+        {"score": 2.0, "confidence": True},
+        {"score": 2.0, "confidence": 1.5},
+    ]
+    for bad_val in bad_payloads:
+        assert (
+            decision_client._parse_decision_response({"answers": {"r01": bad_val}}, [q_seq]) is None
+        ), f"Expected rejection for {bad_val!r}"
 
 
 def test_decision_end_to_end_monotonic_deadline_budget(

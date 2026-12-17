@@ -626,7 +626,8 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
 
     monkeypatch.setattr(safe_url, "open_url", fake_open_url)
 
-    # First call hits provider once and writes 0600 hidden cache
+    # First call hits provider once and writes 0600 hidden cache (and populates outcomes_out)
+    plan_outcomes: list[str] = []
     res1 = decision_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
@@ -634,8 +635,10 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=seq_folder,
+        outcomes_out=plan_outcomes,
     )
     assert res1 == {"C1": "contradicts_claim", "C2": "supports_claim"}
+    assert plan_outcomes == ["ok"]
     assert calls["n"] == 1
 
     cache_path = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
@@ -1310,10 +1313,25 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
         assert "rubric_criteria" in envelope
         rubric_envelopes.append(envelope)
         assert "weight_percent" not in raw_env
+        assert body["questions"]["r01"]["type"] == "score"
+        assert isinstance(body["questions"]["r01"]["criteria"], list)
+        assert len(body["questions"]["r01"]["criteria"]) == 4
+        assert "levels" not in body["questions"]["r01"]
         return _resp(
             {
                 "answers": {
-                    "r01": {"choice": "developed", "confidence": 0.92},
+                    "r01": {
+                        "type": "score",
+                        "score": 2.0024338,
+                        "legend": {
+                            "0": "missing: ...",
+                            "1": "surface_only: ...",
+                            "2": "developed: ...",
+                            "3": "thorough: ...",
+                        },
+                        "probabilities": {"0": 0.0009, "1": 0.0016, "2": 0.9915, "3": 0.0060},
+                        "confidence": 0.9886,
+                    },
                 }
             }
         )
@@ -1342,15 +1360,20 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
     # Rubric coverage signal attached qualitatively with zero floats/scores
     assert rctx["rubric_audit_checklist"][0]["coverage_signal"] == "developed"
     assert isinstance(rctx["rubric_audit_checklist"][0]["coverage_note"], str)
-    # Zero floats anywhere in claim_audit_items, priority_audit_sentence_ids, or semantic rubric fields
+    assert rctx["priority_rubric_criteria"] == ["Evidence"]
+    # Zero floats anywhere in claim_audit_items, priority_audit_sentence_ids, priority_rubric_criteria, or semantic rubric fields
     _no_floats_anywhere(rctx["claim_audit_items"])
     _no_floats_anywhere(rctx["priority_audit_sentence_ids"])
+    _no_floats_anywhere(rctx["priority_rubric_criteria"])
     _no_floats_anywhere(
         [
             {k: v for k, v in row.items() if k != "weight_percent"}
             for row in rctx["rubric_audit_checklist"]
         ]
     )
+    raw_inspect_json = json.dumps(inspect_res)
+    for leaked_num in ("2.0024338", "0.9886", "0.9915"):
+        assert leaked_num not in raw_inspect_json
     # Both claim and rubric_coverage entries coexist cleanly in .decision-audit-cache.json with zero floats
     from essay_writer.research import decision_audit
 
@@ -1612,12 +1635,15 @@ def test_rubric_coverage_pure_helpers_and_numeric_grade_safety(
     from types import MappingProxyType
 
     from essay_writer.domain.claim_audit import (
+        RUBRIC_COVERAGE_LEVELS,
         VALID_RUBRIC_COVERAGE_SIGNALS,
         attach_rubric_coverage_signals,
         contains_numeric_grade_prediction,
+        order_priority_rubric_criteria,
         rubric_coverage_gap_note,
+        score_to_rubric_coverage_signal,
     )
-    from essay_writer.domain.ir import ManuscriptIR
+    from essay_writer.domain.ir import ManuscriptIR, RubricRow
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.reviewer import build_review_verdict, inspect_for_review
     from essay_writer.store.sequence_db import SequenceStore
@@ -1626,6 +1652,60 @@ def test_rubric_coverage_pure_helpers_and_numeric_grade_safety(
     assert VALID_RUBRIC_COVERAGE_SIGNALS == frozenset(
         {"missing", "surface_only", "developed", "thorough"}
     )
+    assert RUBRIC_COVERAGE_LEVELS == ("missing", "surface_only", "developed", "thorough")
+
+    # Pure score -> qualitative band mapping
+    assert score_to_rubric_coverage_signal(-0.5) == "missing"
+    assert score_to_rubric_coverage_signal(0.0) == "missing"
+    assert score_to_rubric_coverage_signal(0.49) == "missing"
+    assert score_to_rubric_coverage_signal(0.65) == "surface_only"
+    assert score_to_rubric_coverage_signal(1.35) == "surface_only"
+    assert score_to_rubric_coverage_signal(2.0024338) == "developed"
+    assert score_to_rubric_coverage_signal(2.51) == "thorough"
+    assert score_to_rubric_coverage_signal(3.0) == "thorough"
+    assert score_to_rubric_coverage_signal(3.5) == "thorough"
+    for bad_score in (
+        -0.51,
+        3.51,
+        -1.0,
+        4.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        False,
+        "2.0",
+        None,
+    ):
+        assert score_to_rubric_coverage_signal(bad_score) is None  # type: ignore[arg-type]
+
+    # Pure weakest-first rubric priority ordering (excludes thorough, deduplicates, validates indices)
+    four_rows = (
+        RubricRow("Thesis", 25.0, "Clear thesis."),
+        RubricRow("Evidence", 30.0, "Weighs evidence."),
+        RubricRow("Methods", 25.0, "Critiques methods."),
+        RubricRow("Equity", 20.0, "Synthesizes equity."),
+    )
+    assert order_priority_rubric_criteria(
+        four_rows,
+        {0: "surface_only", 1: "surface_only", 2: "thorough", 3: "missing"},
+        [3, 1, 0, 2, 1, -1, 99, True],  # type: ignore[list-item]
+    ) == ("Equity", "Evidence", "Thesis")
+    assert (
+        order_priority_rubric_criteria(
+            four_rows,
+            {0: "thorough", 1: "thorough", 2: "thorough", 3: "thorough"},
+            [0, 1, 2, 3],
+        )
+        == ()
+    )
+    assert order_priority_rubric_criteria(four_rows, {}, []) == ()
+    # Fallback when weakest_first_indices omits evaluated non-thorough items
+    assert order_priority_rubric_criteria(
+        four_rows,
+        {0: "developed", 1: "missing", 2: "surface_only", 3: "thorough"},
+        [],
+    ) == ("Evidence", "Methods", "Thesis")
 
     seq_id = "URB9400-1"
     seq_folder = work_dir(seq_id)
@@ -1843,20 +1923,28 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
         if urllib.parse.urlparse(url).hostname == "oauth2.googleapis.com":
             return _resp({"access_token": "ya29.fake-test-token-value", "expires_in": 3600})
         body = json.loads(kwargs["data"].decode("utf-8"))
-        # Strictly choice primitive (never score) with ordered 4 levels
+        # Strictly score primitive with ordered 4-element criteria array (never "levels")
         for qid, qspec in body["questions"].items():
             assert qid.startswith("r")
-            assert qspec["type"] == "choice"
-            assert tuple(qspec["criteria"].keys()) == (
-                "missing",
-                "surface_only",
-                "developed",
-                "thorough",
-            )
+            assert qspec["type"] == "score"
+            assert isinstance(qspec["criteria"], list)
+            assert len(qspec["criteria"]) == 4
+            assert "levels" not in qspec
         seen_providers.append((url, "state" if "state" in body else "input", body))
-        levels = ("missing", "surface_only", "developed", "thorough")
+        scores = (0.12, 1.18, 2.04, 2.91)
         answers = {
-            qid: {"choice": levels[idx % 4], "confidence": 0.87}
+            qid: {
+                "type": "score",
+                "score": scores[idx % 4],
+                "legend": {str(i): f"lvl{i}" for i in range(4)},
+                "probabilities": {
+                    "0": 0.9 if idx % 4 == 0 else 0.02,
+                    "1": 0.9 if idx % 4 == 1 else 0.02,
+                    "2": 0.9 if idx % 4 == 2 else 0.02,
+                    "3": 0.9 if idx % 4 == 3 else 0.04,
+                },
+                "confidence": 0.87,
+            }
             for idx, qid in enumerate(sorted(body["questions"].keys()))
         }
         return _resp({"answers": answers})
@@ -1865,20 +1953,24 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
 
     # 3a. OpenRouter
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    or_prio: list[int] = []
     res_or = decision_audit.audit_rubric_coverage(
-        manuscript, contract, work_dir=tmp_path / "or_dir"
+        manuscript, contract, work_dir=tmp_path / "or_dir", priority_indices_out=or_prio
     )
     assert res_or == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
+    assert or_prio == [0, 1, 2, 3]
     assert urllib.parse.urlparse(seen_providers[-1][0]).hostname == "openrouter.ai"
     assert seen_providers[-1][1] == "state"
 
     # 3b. Gemini AI Studio
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("RubricGem"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    gem_prio: list[int] = []
     res_gem = decision_audit.audit_rubric_coverage(
-        manuscript, contract, work_dir=tmp_path / "gem_dir"
+        manuscript, contract, work_dir=tmp_path / "gem_dir", priority_indices_out=gem_prio
     )
     assert res_gem == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
+    assert gem_prio == [0, 1, 2, 3]
     assert (
         urllib.parse.urlparse(seen_providers[-1][0]).hostname == "generativelanguage.googleapis.com"
     )
@@ -1903,10 +1995,12 @@ def test_audit_rubric_coverage_cross_provider_gating_short_circuits_and_cap(
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "essay-rubric-test-123")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
     decision_client.clear_decision_token_cache()
+    gcp_prio: list[int] = []
     res_gcp = decision_audit.audit_rubric_coverage(
-        manuscript, contract, work_dir=tmp_path / "gcp_dir"
+        manuscript, contract, work_dir=tmp_path / "gcp_dir", priority_indices_out=gcp_prio
     )
     assert res_gcp == {0: "missing", 1: "surface_only", 2: "developed", 3: "thorough"}
+    assert gcp_prio == [0, 1, 2, 3]
     assert urllib.parse.urlparse(seen_providers[-1][0]).hostname == "aiplatform.googleapis.com"
     assert seen_providers[-1][1] == "input"
     assert adc_secret not in json.dumps(seen_providers[-1][2])
@@ -1984,11 +2078,22 @@ def test_audit_rubric_coverage_pii_scrubbing_adversarial_injection_and_drop_non_
     def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         captured_body.append(body)
-        return _resp({"answers": {"r01": {"choice": "developed"}, "r02": {"choice": "missing"}}})
+        return _resp(
+            {
+                "answers": {
+                    "r01": {"type": "score", "score": 2.08, "confidence": 0.91},
+                    "r02": {"type": "score", "score": 0.14, "confidence": 0.88},
+                }
+            }
+        )
 
     monkeypatch.setattr(safe_url, "open_url", fake_post)
-    res = decision_audit.audit_rubric_coverage(manuscript, contract, work_dir=tmp_path / "sec")
+    prio_sec: list[int] = []
+    res = decision_audit.audit_rubric_coverage(
+        manuscript, contract, work_dir=tmp_path / "sec", priority_indices_out=prio_sec
+    )
     assert res == {0: "developed", 1: "missing"}
+    assert prio_sec == [1, 0]
     assert len(captured_body) == 1
 
     raw_payload = captured_body[0]["state"]
@@ -2013,28 +2118,35 @@ def test_audit_rubric_coverage_pii_scrubbing_adversarial_injection_and_drop_non_
     ):
         assert forbidden not in raw_payload
 
-    # Non-allowlisted answer from provider is dropped cleanly and NOT cached
-    bad_dir = tmp_path / "bad_choice"
-    bad_dir.mkdir()
-    monkeypatch.setattr(
-        decision_client,
-        "evaluate_decisions_with_meta",
-        lambda *_a, **_kw: (
-            {
-                "r01": decision_client.DecisionAnswer(
-                    question_id="r01", kind="choice", choice="95/100"
-                ),
-                "r02": decision_client.DecisionAnswer(
-                    question_id="r02", kind="choice", choice="thorough"
-                ),
-            },
-            "openrouter",
-            "test-model",
-        ),
-    )
-    partial = decision_audit.audit_rubric_coverage(manuscript, contract, work_dir=bad_dir)
-    assert partial == {1: "thorough"}
-    assert not (bad_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    # Out-of-range, NaN, Inf, and bool scores are dropped cleanly without poisoning cache
+    for bad_score in (9.9, -1.0, float("nan"), float("inf"), True):
+        bad_dir = tmp_path / f"bad_score_{type(bad_score).__name__}_{str(bad_score)}"
+        bad_dir.mkdir(exist_ok=True)
+        monkeypatch.setattr(
+            decision_client,
+            "evaluate_decisions_with_meta",
+            lambda *_a, _bs=bad_score, **_kw: (
+                {
+                    "r01": decision_client.DecisionAnswer(
+                        question_id="r01",
+                        kind="score",
+                        score=_bs,  # type: ignore[arg-type]
+                    ),
+                    "r02": decision_client.DecisionAnswer(
+                        question_id="r02", kind="score", score=2.95
+                    ),
+                },
+                "openrouter",
+                "test-model",
+            ),
+        )
+        partial_prio: list[int] = []
+        partial = decision_audit.audit_rubric_coverage(
+            manuscript, contract, work_dir=bad_dir, priority_indices_out=partial_prio
+        )
+        assert partial == {1: "thorough"}
+        assert partial_prio == [1]
+        assert not (bad_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
 
 def test_audit_rubric_coverage_128kib_shrink_loop_cjk_and_payload_too_large(
@@ -2075,10 +2187,10 @@ def test_audit_rubric_coverage_128kib_shrink_loop_cjk_and_payload_too_large(
         return _resp(
             {
                 "answers": {
-                    "r01": {"choice": "thorough"},
-                    "r02": {"choice": "developed"},
-                    "r03": {"choice": "surface_only"},
-                    "r04": {"choice": "missing"},
+                    "r01": {"type": "score", "score": 2.91, "confidence": 0.94},
+                    "r02": {"type": "score", "score": 2.05, "confidence": 0.91},
+                    "r03": {"type": "score", "score": 1.12, "confidence": 0.83},
+                    "r04": {"type": "score", "score": 0.14, "confidence": 0.89},
                 }
             }
         )
@@ -2159,14 +2271,14 @@ def test_audit_rubric_coverage_cache_invalidation_pin_archived_and_no_error_cach
         if mode["behavior"] == "429":
             return _resp({"error": "rate_limited"}, status=429)
         if mode["behavior"] == "malformed":
-            return _resp({"answers": {"r01": {"choice": "not_a_level"}}})
+            return _resp({"answers": {"r01": {"type": "score", "score": 99.0}}})
         return _resp(
             {
                 "answers": {
-                    "r01": {"choice": "developed", "confidence": 0.91},
-                    "r02": {"choice": "thorough", "confidence": 0.94},
-                    "r03": {"choice": "surface_only", "confidence": 0.72},
-                    "r04": {"choice": "missing", "confidence": 0.85},
+                    "r01": {"type": "score", "score": 2.04, "confidence": 0.91},
+                    "r02": {"type": "score", "score": 2.93, "confidence": 0.94},
+                    "r03": {"type": "score", "score": 0.82, "confidence": 0.72},
+                    "r04": {"type": "score", "score": 0.17, "confidence": 0.85},
                 }
             }
         )
@@ -2181,23 +2293,56 @@ def test_audit_rubric_coverage_cache_invalidation_pin_archived_and_no_error_cach
     assert decision_audit.audit_rubric_coverage(ms1, contract1, work_dir=cache_dir) == {}
     assert not (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
-    # 2. Valid response writes 0600 cache with zero floats/prose and hits on repeat
+    # 2. Valid response writes 0600 cache with zero floats/prose and hits on repeat (preserving weakest_first)
     mode["behavior"] = "ok"
     calls["n"] = 0
-    r1 = decision_audit.audit_rubric_coverage(ms1, contract1, work_dir=cache_dir)
+    prio1: list[int] = []
+    r1 = decision_audit.audit_rubric_coverage(
+        ms1, contract1, work_dir=cache_dir, priority_indices_out=prio1
+    )
     assert r1 == {0: "developed", 1: "thorough", 2: "surface_only", 3: "missing"}
+    assert prio1 == [3, 2, 0, 1]
     assert calls["n"] == 1
     cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
     assert cache_path.is_file()
     assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     raw_cache = cache_path.read_text(encoding="utf-8")
-    _no_floats_anywhere(json.loads(raw_cache))
+    parsed_cache = json.loads(raw_cache)
+    _no_floats_anywhere(parsed_cache)
     assert "Congestion pricing improved" not in raw_cache
     assert "Thesis and argument" not in raw_cache
+    for raw_float_str in ("2.04", "2.93", "0.82", "0.17", "0.91", "0.94"):
+        assert raw_float_str not in raw_cache
+    cached_entry = next(iter(parsed_cache["entries"].values()))
+    assert cached_entry["weakest_first"] == [3, 2, 0, 1]
 
-    r2 = decision_audit.audit_rubric_coverage(ms1, contract1, work_dir=cache_dir)
+    prio2: list[int] = []
+    r2 = decision_audit.audit_rubric_coverage(
+        ms1, contract1, work_dir=cache_dir, priority_indices_out=prio2
+    )
     assert r2 == r1
+    assert prio2 == [3, 2, 0, 1]
     assert calls["n"] == 1  # cache hit
+
+    # 2b. Tampered weakest_first in cache (float/bool/missing/duplicate) is rejected and re-fetched
+    for bad_wf in ([3, 2.0, 0, 1], [True, 2, 0, 1], [3, 3, 0, 1], [3, 2, 0], None):
+        tampered = json.loads(cache_path.read_text(encoding="utf-8"))
+        for ent in tampered["entries"].values():
+            if bad_wf is None:
+                ent.pop("weakest_first", None)
+            else:
+                ent["weakest_first"] = bad_wf
+        cache_path.write_text(json.dumps(tampered), encoding="utf-8")
+        decision_audit.reset_audit_cache_for_tests()
+        before_calls = calls["n"]
+        prio_t: list[int] = []
+        rt = decision_audit.audit_rubric_coverage(
+            ms1, contract1, work_dir=cache_dir, priority_indices_out=prio_t
+        )
+        assert rt == r1
+        assert prio_t == [3, 2, 0, 1]
+        assert calls["n"] == before_calls + 1
+    calls["n"] = 1  # restore baseline for invalidation counts below
 
     # 3. Invalidation on contract.rubric_criteria change
     r3 = decision_audit.audit_rubric_coverage(ms1, contract2, work_dir=cache_dir)
@@ -2288,6 +2433,7 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
     ).structured_content
     assert isinstance(off_res, dict) and off_res["ok"] is True
     off_checklist = off_res["data"]["review_context"]["rubric_audit_checklist"]
+    assert off_res["data"]["review_context"]["priority_rubric_criteria"] == []
     assert len(off_checklist) == 4
     for row in off_checklist:
         assert set(row.keys()) == {
@@ -2314,10 +2460,12 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
     ).structured_content
     assert isinstance(rate_limited_res, dict) and rate_limited_res["ok"] is True
     assert post_kinds == ["claim"]  # rubric POST was short-circuited!
+    assert rate_limited_res["data"]["review_context"]["priority_rubric_criteria"] == []
     for row in rate_limited_res["data"]["review_context"]["rubric_audit_checklist"]:
         assert "coverage_signal" not in row
 
-    # 3. Healthy inspect populates all 4 qualitative levels, caches on repeat, and notes pass verdict guard
+    # 3. Healthy inspect populates all 4 qualitative levels, orders priority_rubric_criteria weakest-first,
+    #    caches on repeat, and notes pass verdict guard
     post_kinds.clear()
     decision_audit.reset_audit_cache_for_tests()
 
@@ -2335,13 +2483,61 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
                 }
             )
         post_kinds.append("rubric")
+        for qspec in body["questions"].values():
+            assert qspec["type"] == "score"
+            assert isinstance(qspec["criteria"], list) and len(qspec["criteria"]) == 4
+            assert "levels" not in qspec
         return _resp(
             {
                 "answers": {
-                    "r01": {"choice": "missing", "confidence": 0.89},
-                    "r02": {"choice": "surface_only", "confidence": 0.81},
-                    "r03": {"choice": "developed", "confidence": 0.88},
-                    "r04": {"choice": "thorough", "confidence": 0.95},
+                    "r01": {
+                        "type": "score",
+                        "score": 0.14,
+                        "legend": {
+                            "0": "missing",
+                            "1": "surface_only",
+                            "2": "developed",
+                            "3": "thorough",
+                        },
+                        "probabilities": {"0": 0.88, "1": 0.10, "2": 0.01, "3": 0.01},
+                        "confidence": 0.89,
+                    },
+                    "r02": {
+                        "type": "score",
+                        "score": 1.18,
+                        "legend": {
+                            "0": "missing",
+                            "1": "surface_only",
+                            "2": "developed",
+                            "3": "thorough",
+                        },
+                        "probabilities": {"0": 0.05, "1": 0.78, "2": 0.14, "3": 0.03},
+                        "confidence": 0.81,
+                    },
+                    "r03": {
+                        "type": "score",
+                        "score": 2.06,
+                        "legend": {
+                            "0": "missing",
+                            "1": "surface_only",
+                            "2": "developed",
+                            "3": "thorough",
+                        },
+                        "probabilities": {"0": 0.01, "1": 0.06, "2": 0.86, "3": 0.07},
+                        "confidence": 0.88,
+                    },
+                    "r04": {
+                        "type": "score",
+                        "score": 2.94,
+                        "legend": {
+                            "0": "missing",
+                            "1": "surface_only",
+                            "2": "developed",
+                            "3": "thorough",
+                        },
+                        "probabilities": {"0": 0.00, "1": 0.01, "2": 0.05, "3": 0.94},
+                        "confidence": 0.95,
+                    },
                 }
             }
         )
@@ -2354,12 +2550,18 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
     assert isinstance(on_res, dict) and on_res["ok"] is True
     assert post_kinds == ["claim", "rubric"]
 
-    on_checklist = on_res["data"]["review_context"]["rubric_audit_checklist"]
+    on_rctx = on_res["data"]["review_context"]
+    on_checklist = on_rctx["rubric_audit_checklist"]
     assert [row["coverage_signal"] for row in on_checklist] == [
         "missing",
         "surface_only",
         "developed",
         "thorough",
+    ]
+    assert on_rctx["priority_rubric_criteria"] == [
+        "Thesis and argument",
+        "Critical engagement with evidence",
+        "Methodological critique",
     ]
     base_ctx = inspect_for_review(seq_id)
     for row in on_checklist:
@@ -2367,11 +2569,12 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
         assert contains_numeric_grade_prediction(note) is False
         verdict = build_review_verdict(base_ctx, passed=True, examiner_summary=note)
         assert verdict.examiner_summary == note
+    _no_floats_anywhere(on_rctx["priority_rubric_criteria"])
     _no_floats_anywhere(
         [{k: v for k, v in row.items() if k != "weight_percent"} for row in on_checklist]
     )
 
-    # Repeated inspect hits disk cache for BOTH claim and rubric (0 new POSTs)
+    # Repeated inspect hits disk cache for BOTH claim and rubric (0 new POSTs) and preserves priority order
     on_res2 = dispatch_reviewer_tool(
         "essay_review",
         {"action": "inspect", "essay_id": seq_id},
@@ -2379,3 +2582,85 @@ def test_review_inspect_rubric_all_four_levels_backward_compat_and_429_burst_sho
     assert isinstance(on_res2, dict) and on_res2["ok"] is True
     assert post_kinds == ["claim", "rubric"]
     assert on_res2["data"]["review_context"]["rubric_audit_checklist"] == on_checklist
+    assert (
+        on_res2["data"]["review_context"]["priority_rubric_criteria"]
+        == on_rctx["priority_rubric_criteria"]
+    )
+
+    # 4. Sub-band disambiguation: two surface_only criteria (1.35 vs 0.65) -> weaker (0.65) appears FIRST,
+    #    with zero floats or internal scores leaked anywhere in ReviewContext, tool reply, or cache!
+    cache_path = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path.unlink(missing_ok=True)
+    decision_audit.reset_audit_cache_for_tests()
+    post_kinds.clear()
+
+    def fake_subband_post(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["state"])
+        if "claims" in env:
+            post_kinds.append("claim")
+            return _resp(
+                {
+                    "answers": {
+                        "c01": {"choice": "supported", "confidence": 0.91},
+                        "c01_rev": {"probability": 0.04},
+                    }
+                }
+            )
+        post_kinds.append("rubric")
+        return _resp(
+            {
+                "answers": {
+                    # r01 (Thesis) = 1.35 (surface_only, stronger)
+                    # r02 (Critical engagement) = 0.65 (surface_only, WEAKER -> MUST come first!)
+                    # r03 (Methodological critique) = 2.88 (thorough -> excluded)
+                    # r04 (Policy equity) = 2.12 (developed -> third)
+                    "r01": {"type": "score", "score": 1.35, "confidence": 0.82},
+                    "r02": {"type": "score", "score": 0.65, "confidence": 0.79},
+                    "r03": {"type": "score", "score": 2.88, "confidence": 0.95},
+                    "r04": {"type": "score", "score": 2.12, "confidence": 0.87},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_subband_post)
+    sub_res = dispatch_reviewer_tool(
+        "essay_review",
+        {"action": "inspect", "essay_id": seq_id},
+    ).structured_content
+    assert isinstance(sub_res, dict) and sub_res["ok"] is True
+    sub_rctx = sub_res["data"]["review_context"]
+    assert [row["coverage_signal"] for row in sub_rctx["rubric_audit_checklist"]] == [
+        "surface_only",
+        "surface_only",
+        "thorough",
+        "developed",
+    ]
+    assert sub_rctx["priority_rubric_criteria"] == [
+        "Critical engagement with evidence",
+        "Thesis and argument",
+        "Policy equity synthesis",
+    ]
+    _no_floats_anywhere(sub_rctx["priority_rubric_criteria"])
+    _no_floats_anywhere(
+        [
+            {k: v for k, v in row.items() if k != "weight_percent"}
+            for row in sub_rctx["rubric_audit_checklist"]
+        ]
+    )
+    _no_floats_anywhere(json.loads(cache_path.read_text(encoding="utf-8")))
+    serialized_sub = json.dumps(sub_res) + "\n" + cache_path.read_text(encoding="utf-8")
+    for internal_val in ("1.35", "0.65", "2.88", "2.12"):
+        assert internal_val not in serialized_sub
+
+    # Cached repeat preserves exact sub-band ordering with 0 new POSTs
+    sub_res2 = dispatch_reviewer_tool(
+        "essay_review",
+        {"action": "inspect", "essay_id": seq_id},
+    ).structured_content
+    assert isinstance(sub_res2, dict) and sub_res2["ok"] is True
+    assert post_kinds == ["claim", "rubric"]
+    assert (
+        sub_res2["data"]["review_context"]["priority_rubric_criteria"]
+        == sub_rctx["priority_rubric_criteria"]
+    )
