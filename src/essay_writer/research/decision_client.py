@@ -82,7 +82,12 @@ _OPENROUTER_URL: Final[str] = "https://openrouter.ai/api/v1/decisions"
 _OPENROUTER_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"openrouter.ai"})
 _DIAG_TOOL: Final[str] = "decision_rerank"
 _ALLOWED_DIAG_TOOLS: Final[frozenset[str]] = frozenset(
-    {"decision_rerank", "decision_plan_audit", "decision_claim_audit"}
+    {
+        "decision_rerank",
+        "decision_plan_audit",
+        "decision_claim_audit",
+        "decision_rubric_audit",
+    }
 )
 _ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
     {"google_cloud", "google_ai_studio", "openrouter"}
@@ -1016,9 +1021,14 @@ def _call_provider_with_model(
     transport: safe_url.Transport | None,
     paper_count: int | None = None,
     diag_tool: str = _DIAG_TOOL,
+    outcomes_out: list[str] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str] | None:
     started = time.monotonic()
     q_count = len(questions)
+
+    def _record_outcome(outcome_name: str) -> None:
+        if outcomes_out is not None:
+            outcomes_out.append(outcome_name)
 
     def _finish_payload(
         payload: dict[str, Any] | None,
@@ -1027,6 +1037,7 @@ def _call_provider_with_model(
         model_used: str,
     ) -> tuple[dict[str, DecisionAnswer], str] | None:
         if payload is None:
+            _record_outcome(outcome)
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1039,6 +1050,7 @@ def _call_provider_with_model(
             return None
         parsed = _parse_decision_response(payload, questions)
         if parsed is None:
+            _record_outcome("invalid_response")
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1049,6 +1061,7 @@ def _call_provider_with_model(
                 elapsed_ms=_elapsed_ms(started),
             )
             return None
+        _record_outcome("ok")
         _emit_decision_event(
             diag_tool=diag_tool,
             provider=provider,
@@ -1067,6 +1080,7 @@ def _call_provider_with_model(
         model = model_override or DEFAULT_GOOGLE_MODEL
         body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
+            _record_outcome("payload_too_large")
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1088,6 +1102,7 @@ def _call_provider_with_model(
             transport=transport,
         )
         if token_info is None:
+            _record_outcome("oauth_failed")
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1116,6 +1131,7 @@ def _call_provider_with_model(
         if status == 401:
             _invalidate_token_key(cache_key)
             if not from_cache:
+                _record_outcome("http_error")
                 _emit_decision_event(
                     diag_tool=diag_tool,
                     provider=provider,
@@ -1136,6 +1152,7 @@ def _call_provider_with_model(
                 transport=transport,
             )
             if refreshed is None:
+                _record_outcome("oauth_failed")
                 _emit_decision_event(
                     diag_tool=diag_tool,
                     provider=provider,
@@ -1163,6 +1180,7 @@ def _call_provider_with_model(
             )
             if status == 401:
                 _invalidate_token_key(cache_key2)
+                _record_outcome("http_error")
                 _emit_decision_event(
                     diag_tool=diag_tool,
                     provider=provider,
@@ -1182,6 +1200,7 @@ def _call_provider_with_model(
         model = model_override or DEFAULT_GOOGLE_MODEL
         body = _build_request_body(model, input_text, questions, input_field="input")
         if body is None:
+            _record_outcome("payload_too_large")
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1218,6 +1237,7 @@ def _call_provider_with_model(
         )
         body = _build_request_body(model, input_text, questions, input_field="state")
         if body is None:
+            _record_outcome("payload_too_large")
             _emit_decision_event(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -1280,6 +1300,7 @@ def evaluate_decisions_with_meta(
     transport: safe_url.Transport | None = None,
     opt_in_gate: Literal["rerank", "audit"] = "rerank",
     diag_tool: str = _DIAG_TOOL,
+    outcomes_out: list[str] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
     if opt_in_gate == "audit":
@@ -1327,6 +1348,7 @@ def evaluate_decisions_with_meta(
             deadline_at=deadline_at,
             transport=transport,
             diag_tool=diag_tool,
+            outcomes_out=outcomes_out,
         )
         if result is not None:
             answers, model_used = result

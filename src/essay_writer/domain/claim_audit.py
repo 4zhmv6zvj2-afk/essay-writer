@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
@@ -56,6 +57,28 @@ _LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
 )
 SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
 VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
+RubricCoverageSignal = Literal["missing", "surface_only", "developed", "thorough"]
+VALID_RUBRIC_COVERAGE_SIGNALS: Final[frozenset[str]] = frozenset(
+    {"missing", "surface_only", "developed", "thorough"}
+)
+_RUBRIC_COVERAGE_NOTES: Final[dict[str, str]] = {
+    "missing": (
+        "Qualitative coverage check suggests this criterion is absent from the current draft; "
+        "verify whether dedicated analysis needs to be added."
+    ),
+    "surface_only": (
+        "Qualitative coverage check suggests this criterion is touched on only briefly; "
+        "verify where deeper analysis or evidence is needed."
+    ),
+    "developed": (
+        "Qualitative coverage check suggests this criterion is addressed in the draft; "
+        "verify whether depth, nuance, or synthesis can be strengthened."
+    ),
+    "thorough": (
+        "Qualitative coverage check suggests this criterion is substantially addressed across "
+        "the draft; verify consistency against the criterion expectation."
+    ),
+}
 _PAGE_PREFIX_CLEAN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:pp?\.|pages?)\s*", re.IGNORECASE
 )
@@ -458,6 +481,36 @@ def attach_semantic_audit_flags(
         copied["semantic_audit_flag"] = flag
         out.append(copied)
     return out
+
+
+def rubric_coverage_gap_note(signal: str) -> str:
+    """Return a fixed, neutral qualitative guidance note for a validated rubric coverage signal."""
+    note = _RUBRIC_COVERAGE_NOTES.get(signal) if isinstance(signal, str) else None
+    if note is None:
+        raise ValueError(
+            f"signal must be one of {sorted(VALID_RUBRIC_COVERAGE_SIGNALS)}, got {signal!r}"
+        )
+    return note
+
+
+def attach_rubric_coverage_signals(
+    rubric_checklist: Sequence[Mapping[str, Any]],
+    coverage_by_index: Mapping[int, str] | None,
+) -> tuple[Mapping[str, Any], ...]:
+    """Attach validated qualitative ``coverage_signal`` and ``coverage_note`` to checklist entries.
+
+    Preserves all existing keys and leaves entries untouched when ``coverage_by_index`` is empty,
+    ``None``, or lacks a validated signal for that criterion index.
+    """
+    out: list[Mapping[str, Any]] = []
+    for idx, entry in enumerate(rubric_checklist):
+        copied = dict(entry)
+        raw_signal = coverage_by_index.get(idx) if coverage_by_index else None
+        if isinstance(raw_signal, str) and raw_signal in VALID_RUBRIC_COVERAGE_SIGNALS:
+            copied["coverage_signal"] = raw_signal
+            copied["coverage_note"] = rubric_coverage_gap_note(raw_signal)
+        out.append(MappingProxyType(copied))
+    return tuple(out)
 
 
 def merge_priority_audit_sentence_ids(
