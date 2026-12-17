@@ -1,4 +1,4 @@
-"""Offline unit, security, privacy, cache, and integration tests for v0.15.1 semantic decision audit."""
+"""Offline unit, security, privacy, cache, and integration tests for semantic decision audit."""
 
 from __future__ import annotations
 
