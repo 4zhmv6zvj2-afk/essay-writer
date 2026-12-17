@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -405,7 +406,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
 
     def fallback_transport(url: str, **kwargs: Any) -> safe_url.Response:
         seen_urls.append(url)
-        if "generativelanguage.googleapis.com" in url:
+        if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com":
             raise safe_url.GaveUp(safe_url.RATE_COPY, status=429)
         assert url == "https://openrouter.ai/api/v1/decisions"
         assert kwargs["allowed_hosts"] == frozenset({"openrouter.ai"})
@@ -793,8 +794,9 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
         return out
 
     def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
-        if "api.openalex.org" in url:
-            if "/works/https://doi.org/" in url:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.hostname == "api.openalex.org":
+            if parsed.path.startswith("/works/https://doi.org/"):
                 return _resp(
                     {
                         "id": "https://openalex.org/W1",
@@ -834,7 +836,7 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
                     ]
                 }
             )
-        assert "generativelanguage.googleapis.com" in url
+        assert parsed.hostname == "generativelanguage.googleapis.com"
         body = json.loads(kwargs["data"].decode("utf-8"))
         assert "SECRET_CLAIM_IN_SNOWBALL" not in json.dumps(body)
         # Ensure full abstract was available to decision client before truncation/pop.
