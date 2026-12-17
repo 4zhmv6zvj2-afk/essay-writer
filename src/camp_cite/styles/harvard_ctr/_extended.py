@@ -926,7 +926,7 @@ def format_extended_reference_ctr(
 
 
 # ---------------------------------------------------------------------------
-# Run-based in-text citation helpers for CTR 12th ed.
+# Run-based in-text citation helpers for CTR 13th ed.
 # ---------------------------------------------------------------------------
 
 

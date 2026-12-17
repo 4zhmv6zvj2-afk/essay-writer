@@ -53,7 +53,7 @@ Harvard here is an author-date system. Two parts: a citation in the text, and a 
 - A paraphrase or quotation of one particular point includes the page: `(Li, 2019, p. 32)` or `Li (2019, p. 32)`. A range uses an en-dash and full numbers: `pp. 31–32` (never elided like `pp. 90–9`). Unpaginated online sources may cite paragraph numbers (`para. 5` / `paras. 4–6`). Statute pinpoints preserve native labels (`s. 13`, `ss. 13–15`, `art. 5`, `cl. 2`, `sch. 1`, `§ 12101`).
 - A summary of a whole article, report, or page can sit at the end of the sentence and does not need a page.
 - Two or three authors: every family name, joined with **and**.
-- Four or more authors: the first author and `et al.` every time you cite them. The reference list still names every author, unless the tutor has allowed `et al.` in the list for more than four.
+- Four or more authors: the first author and italicised *et al.* every time you cite them. The reference list still names every author, unless the tutor has allowed `et al.` in the list for more than four.
 - A brief that tells the student to spell every author in the text does not replace this rule. Two or three authors are still all named. Four or more still use `et al.` in the text. The reference list still names every author.
 - Several sources in one pair of brackets, oldest first. Works from the same year go in alphabetical order: `(Midgley, 1994; Smith, 1994; UNCHS, 1996; Gandelsonas, 2002)`.
 - No personal author: cite the organisation that produced the work.
@@ -72,7 +72,7 @@ The later tutorial page is the one to follow. An earlier page in the same file s
 - Order: alphabetical by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title. Films, legislation, and cases sort by title. Two works with the same author and year are `2018a` and `2018b`, in title order, in the list and in the text.
 - Every author, in the order the source gives them.
 - A second or later edition is written `2nd edn.`
-- Reference-list work titles use sentence case; periodical titles (journals, magazines, newspapers) and software/mobile app titles keep Title Case.
+- Reference-list work titles use sentence case, keeping the first word after a colon lowercase (except proper nouns and acronyms); periodical titles (journals, magazines, newspapers) and software/mobile app titles keep Title Case.
 - Place of publication is omitted for books, chapters, conference proceedings, films, reports, and standards (13th ed.).
 - Italicise the title of a book, a report, a film, legislation, software, technical standard, or conference proceedings. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic. The journal title or law report/database name is italic, with the main words capitalised.
 - No-author books omit the full stop after the year: `*Title* (1990) Publisher.`
@@ -115,8 +115,8 @@ The tutorial’s own exercise still prints one `et al.` list entry and one `6th 
 The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/word/render.py` emits the Cite Them Right Harvard lines recorded above across all 17 source types. Every compiled student-facing Word deliverable (`<module>-final.docx`) uses this same list. A surname alone is not an entry.
 
 - Heading: **References**.
-- A journal title, law report/database name, book title, report title, film title, legislation title, software/dataset/standard title, or conference proceedings title is italic. An article title, social media post, or case name is in single quotation marks and is not italic.
-- A gathered DOI is `Available at: https://doi.org/` plus that DOI (no trailing period). A gathered web address is `Available at:` plus the address. A web page access date, when gathered, is `(Accessed: date).`
+- A journal title, law report/database name, book title, report title, film title, legislation title, software/standard title, or conference proceedings title is italic. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic.
+- A gathered DOI is `Available at: https://doi.org/` plus that DOI (no trailing full stop when ending in a bare DOI or URL). A gathered web address is `Available at:` plus the address. A webpage, URL-only online source without a DOI, or `(in press)` / `(pre-proof)` advance online work ends with `(Accessed: Day Month Year).` when an access date is present. Missing locators stay blank.
 - An article number stays in the article-number slot, after the volume and issue (`article 1157`). A page from a matching look-up stays: a range is `pp. start–end` and a single page is `p. N`, even when the opened PDF has no lone printed page lines. A page value with no look-up mark that the opened file does not print stays blank. A look-up page value that is an article number, not a page, is stored and printed in the article-number slot. When neither a page nor an article number is on the opened file or the look-up, the page field stays blank. The PDF viewer index is not a page.
 - Entries follow the same alphabetical order by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title, with `2018a` / `2018b` in title order in the list and in the text. The list does not rewrite four authors as `et al.` Films, legislation, and cases sort by title.
 - Secondary citations written with the UK Harvard `"cited in"` marker render as `(Original Author, Year, cited in Secondary Author, Year)` in the text, and only the opened secondary work appears in **References**.
