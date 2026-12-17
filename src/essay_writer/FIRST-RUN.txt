@@ -23,19 +23,23 @@ When /workspace exists, unpack to /workspace/essay-writer-install. Otherwise unp
 
 From the unpacked folder run:
 
-python first_run.py
+./bootstrap.sh
 
-It uses a Python 3.12+ already on this computer, or a good .venv from an earlier run, with no card. If neither is there, it prints `python_too_old` and installs nothing. Then ask, before any download: "Set up needs a private Python 3.15 on this computer (one-time download). Nothing already installed is changed. Continue?" On yes, run:
+(On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1`.) On hosts without Python 3.12+ or `uv`, `./bootstrap.sh` (or `bootstrap.ps1` on Windows) is the primary command, because only the Stage 1 starter scripts acquire pinned SHA-256-verified `uv` and Python 3.15 after `--install-python`. Use `python first_run.py` / `python first_run.py --install-python` only when Python 3.12+ (and `uv`, when provisioning) is already installed; running `python first_run.py --install-python` without `uv` returns `needs_uv` (exit `4`) with `tip` instead of downloading `uv`.
 
-python first_run.py --install-python
+`./bootstrap.sh` uses a good `.venv` from an earlier run (and `python first_run.py` uses a Python 3.12+ already on this computer or a good `.venv`), with no card. Without consent and without a usable environment, it prints `python_missing` or `python_too_old` and installs nothing. Then ask, before any download: "Set up needs a private Python 3.15 on this computer (one-time download). Nothing already installed is changed. Continue?" On yes, run:
 
-That installs one under this project folder with uv and continues. On no, stop and change nothing. If the person says 3.12+ is already here, name it with `--python /path/to/python` and let the report check it. Never install Python any other way.
+./bootstrap.sh --install-python
+
+(On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1 --install-python`; when Python 3.12+ and `uv` are already installed, `python first_run.py --install-python` also works.) That installs Python 3.15 under this project folder with uv and continues. On no, stop and change nothing. If the person says 3.12+ is already here, name it with `--python /path/to/python` and let the report check it. Never install Python any other way.
 
 That first installs the hash-pinned runtime dependencies with `uv pip install --require-hashes -r requirements-runtime.txt`, then installs this project itself with `uv pip install -e . --no-deps`. A hash mismatch or a network failure stops the install: nothing after it is installed and the command exits. The same run then attaches Custom MCP essay-writer and essay-reviewer. The commands are essay-writer with no arguments, and essay-writer with arguments `--reviewer` for the reviewer only.
 
 To attach only the writer, run:
 
-python first_run.py --no-reviewer
+./bootstrap.sh --no-reviewer
+
+(Or `python first_run.py --no-reviewer` when Python 3.12+ is already installed.)
 
 The same run writes `.grok/config.toml` in the project with essay-writer and essay-reviewer. With `--no-reviewer`, that file has essay-writer only.
 

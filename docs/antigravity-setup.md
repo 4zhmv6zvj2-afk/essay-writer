@@ -41,27 +41,31 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
 
 ### 3. Unpack and Attach the Antigravity Plugin
 
-- **If a real Python 3.12+ already exists:**
-  1. Unpack the release archive into `~/Library/Application Support/EssayWriter/install`.
-  2. Run `<python> first_run.py --attach-antigravity` from the unpacked release directory. This installs hash-pinned `requirements-runtime.txt` first and writes the Antigravity plugin.
-  3. If `first_run.py` reports that a project-local environment needs to be provisioned, ask once in plain language and rerun with `--install-python --attach-antigravity`.
+Unpack the release archive into `~/Library/Application Support/EssayWriter/install`.
 
-- **If no real Python 3.12+ exists (brand-new Mac or older Python):**
-  1. **Do not invoke `/usr/bin/python3`.**
+- **If no real Python 3.12+ or `uv` exists (brand-new Mac or older Python — primary zero-Python starter flow):**
+  1. **Do not invoke `/usr/bin/python3`.** (Only the Stage 1 starter `./bootstrap.sh` on macOS/Linux — or `powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1` on Windows — acquires pinned SHA-256-verified `uv` and Python `3.15` after `--install-python`. Running `./bootstrap.sh --attach-antigravity` without a usable `.venv` and without `--install-python` prints `python_missing` or `python_too_old` with `needs_consent: true` and installs nothing.)
   2. Ask one plain-language yes/no question in the student's language, for example:
      *"Set up needs a private Python 3.15 helper on this Mac (one-time download). Nothing already installed is changed. Continue?"*
   3. If the student says **No**, stop immediately and leave the Mac unchanged.
-  4. If the student says **Yes**:
-     - Install standalone `uv` (no Xcode Command Line Tools and no admin password required).
-     - Install the repository's `3.15` Python line:
+  4. If the student says **Yes**, run the Stage 1 starter from `~/Library/Application Support/EssayWriter/install`:
+     ```text
+     ./bootstrap.sh --install-python --attach-antigravity
+     ```
+     Without invoking `/usr/bin/python3`, `bootstrap.sh` downloads the pinned, SHA-256-verified `uv` archive into `.uv-bin/uv` when `uv` is missing, installs project-local Python `3.15` into `.uv-python/`, and hands off to `first_run.py` (which installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` first, installs the package with `--no-deps --no-build-isolation`, and writes `plugin.json`, `mcp_config.json` launching the default 8-tool `essay-writer` (7 writer tools: 6 essay workflow tools + standalone `camp_cite`) and `essay-writer --reviewer` (1 isolated reviewer tool) servers — with `--vnext` accepted as a compatibility alias — and `skills/essay-writer/SKILL.md` tailored to the 8-tool vNext surface under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
+  5. **Manual `uv` fallback** (when automatic `uv` download is disabled via `MCP_BOOTSTRAP_NO_UV_DOWNLOAD=1` or when `uv` is already installed):
+     - Install standalone `uv` (no Xcode Command Line Tools and no admin password required), then install the repository's `3.15` Python line:
        ```text
        uv python install 3.15
        ```
-     - Unpack the release archive into `~/Library/Application Support/EssayWriter/install` and run:
+     - From `~/Library/Application Support/EssayWriter/install`, run:
        ```text
        uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity
        ```
-       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json` launching the default 8-tool `essay-writer` (7 writer tools: 6 essay workflow tools + standalone `camp_cite`) and `essay-writer --reviewer` (1 isolated reviewer tool) servers — with `--vnext` accepted as a compatibility alias — and `skills/essay-writer/SKILL.md` tailored to the 8-tool vNext surface under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
+
+- **If a real Python 3.12+ (and `uv`, when provisioning) already exists:**
+  1. Run `./bootstrap.sh --attach-antigravity` (to reuse a warm `.venv`) or `<python> first_run.py --attach-antigravity` from `~/Library/Application Support/EssayWriter/install`. This installs hash-pinned `requirements-runtime.txt` first and writes the Antigravity plugin.
+  2. `<python> first_run.py` / `<python> first_run.py --install-python` applies only when Python 3.12+ (and `uv`, when provisioning) is already installed; running `python first_run.py --install-python` without `uv` returns `needs_uv` (exit `4`) with `tip` instead of downloading `uv`. If a project-local environment needs to be provisioned, ask once in plain language and rerun `./bootstrap.sh --install-python --attach-antigravity` (or `<python> first_run.py --install-python --attach-antigravity` when `uv` is present).
 
 Never install `grok` on the Mac. After the plugin is written, instruct the student to quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the newly attached MCP server loads.
 
