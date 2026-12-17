@@ -2571,3 +2571,265 @@ def test_sanitize_remote_text_strips_unescaped_jats_and_long_tags_linear_time() 
     t0 = time.monotonic()
     _ = sanitize_evidence_text(adversarial, max_chars=200)
     assert time.monotonic() - t0 < 0.5
+
+
+def _minimal_valid_png_bytes(pad: int = 0) -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"A" * max(16, pad))
+
+
+def test_multimodal_request_builder_wire_schema_and_validation() -> None:
+    import base64
+
+    assert decision_client.MAX_MULTIMODAL_RAW_BYTES == 4 * 1024 * 1024
+    assert decision_client.MAX_MULTIMODAL_PAGES == 3
+
+    q = decision_client.DecisionQuestion(
+        question_id="c01",
+        kind="choice",
+        instructions="Classify support from page image.",
+        criteria={
+            "supported": "Supported by image",
+            "extrapolatory": "Over-claimed",
+            "contradicted": "Contradicted by image",
+        },
+    )
+    png1 = _minimal_valid_png_bytes(32)
+    png2 = _minimal_valid_png_bytes(48)
+
+    body = decision_client.build_multimodal_decision_request_body(
+        "gemini-decision-2",
+        '{"claims":[{"id":"c01"}]}',
+        [("image/png", png1), ("image/png", png2)],
+        [q],
+    )
+    assert body is not None
+    parsed = json.loads(body.decode("utf-8"))
+    assert parsed["model"] == "gemini-decision-2"
+    assert isinstance(parsed["input"], list) and len(parsed["input"]) == 3
+    assert parsed["input"][0] == {"type": "text", "text": '{"claims":[{"id":"c01"}]}'}
+    assert parsed["input"][1] == {
+        "type": "image",
+        "mime_type": "image/png",
+        "data": base64.b64encode(png1).decode("ascii"),
+    }
+    assert parsed["input"][2] == {
+        "type": "image",
+        "mime_type": "image/png",
+        "data": base64.b64encode(png2).decode("ascii"),
+    }
+    assert "c01" in parsed["questions"]
+
+    # Rejects empty images and > MAX_MULTIMODAL_PAGES (4 images)
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [], [q]
+        )
+        is None
+    )
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("image/png", png1)] * 4, [q]
+        )
+        is None
+    )
+
+    # Rejects non-PNG MIME types and invalid PNG magic bytes
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("image/jpeg", png1)], [q]
+        )
+        is None
+    )
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("application/pdf", b"%PDF-1.6 body")], [q]
+        )
+        is None
+    )
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2", "hello", [("image/png", b"%PDF-1.6 disguised")], [q]
+        )
+        is None
+    )
+
+    # Rejects cumulative raw PNG bytes > MAX_MULTIMODAL_RAW_BYTES (4 MiB)
+    big_chunk = b"\x89PNG\r\n\x1a\n" + (b"x" * (2 * 1024 * 1024))
+    assert (
+        decision_client.build_multimodal_decision_request_body(
+            "gemini-decision-2",
+            "hello",
+            [("image/png", big_chunk), ("image/png", big_chunk), ("image/png", png1)],
+            [q],
+        )
+        is None
+    )
+
+
+def test_multimodal_decisions_gemini_only_never_calls_openrouter_and_supports_gcp_and_aistudio(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decision_client.clear_decision_token_cache()
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk" + "-or-v1-multimodal-test-1234567890")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+
+    q = decision_client.DecisionQuestion(
+        question_id="c01",
+        kind="choice",
+        instructions="Classify support.",
+        criteria={"supported": "Yes", "extrapolatory": "Over", "contradicted": "No"},
+    )
+    png1 = _minimal_valid_png_bytes(64)
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
+        calls.append((url, dict(kwargs)))
+        host = urllib.parse.urlparse(url).hostname
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-mm-gcp-123456", "expires_in": 3600})
+        return _resp({"answers": {"c01": {"choice": "contradicted"}}})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+
+    # 1. OpenRouter-pinned (and OpenRouter-only auto) -> has_gemini_audit_provider is False, 0 HTTP calls!
+    assert decision_client.has_gemini_audit_provider() is False
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    assert calls == []
+
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+    assert decision_client.has_gemini_audit_provider() is False
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    assert calls == []
+
+    # 2. Configure AI Studio -> works with pinned host, allow_redirects=False, 6 MiB max_post_bytes
+    monkeypatch.setenv("GEMINI_API_KEY", "AI" + "za" + "SyMultimodalTestKey123456789")
+    assert decision_client.has_gemini_audit_provider() is True
+
+    # Pinned to openrouter STILL blocks multimodal even when GEMINI_API_KEY is present!
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    assert decision_client.has_gemini_audit_provider() is False
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    assert calls == []
+
+    # Local, invalid, AUDIT=0, offline -> all return None with 0 HTTP calls
+    for env_key, env_val in (
+        ("ESSAY_WRITER_DECISION_PROVIDER", "local"),
+        ("ESSAY_WRITER_DECISION_PROVIDER", "not_a_provider"),
+    ):
+        monkeypatch.setenv(env_key, env_val)
+        assert decision_client.has_gemini_audit_provider() is False
+        assert (
+            decision_client.evaluate_multimodal_decisions_with_meta(
+                "check claim", [("image/png", png1)], [q]
+            )
+            is None
+        )
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
+    assert decision_client.has_gemini_audit_provider() is False
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    assert calls == []
+
+    # Live AI Studio multimodal call succeeds
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    res_ai = decision_client.evaluate_multimodal_decisions_with_meta(
+        "check claim", [("image/png", png1)], [q]
+    )
+    assert res_ai is not None
+    ans_ai, prov_ai, model_ai = res_ai
+    assert ans_ai["c01"].choice == "contradicted"
+    assert prov_ai == "google_ai_studio"
+    assert model_ai == decision_client.DEFAULT_GOOGLE_MODEL
+    assert len(calls) == 1
+    ai_url, ai_kw = calls[0]
+    assert urllib.parse.urlparse(ai_url).hostname == "generativelanguage.googleapis.com"
+    assert ai_kw["allow_redirects"] is False
+    assert ai_kw["allowed_hosts"] == frozenset({"generativelanguage.googleapis.com"})
+    assert ai_kw["max_attempts"] == 1
+    assert ai_kw["max_post_bytes"] == safe_url.MAX_MULTIMODAL_POST_BODY_BYTES
+
+    # 3. Google Cloud ADC + project multimodal call succeeds
+    calls.clear()
+    gcloud_dir = tmp_path / "gcloud_mm"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid.apps.googleusercontent.com",
+            "client_secret": "csecret-mm",
+            "refresh_token": "1//refresh-mm",
+        },
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "essay-mm-proj-2026")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+    assert decision_client.has_gemini_audit_provider() is True
+
+    res_gcp = decision_client.evaluate_multimodal_decisions_with_meta(
+        "check claim", [("image/png", png1)], [q]
+    )
+    assert res_gcp is not None
+    ans_gcp, prov_gcp, model_gcp = res_gcp
+    assert ans_gcp["c01"].choice == "contradicted"
+    assert prov_gcp == "google_cloud"
+    assert model_gcp == decision_client.DEFAULT_GOOGLE_MODEL
+    assert len(calls) == 2
+    assert urllib.parse.urlparse(calls[0][0]).hostname == "oauth2.googleapis.com"
+    gcp_url, gcp_kw = calls[1]
+    assert urllib.parse.urlparse(gcp_url).hostname == "aiplatform.googleapis.com"
+    assert gcp_kw["allow_redirects"] is False
+    assert gcp_kw["allowed_hosts"] == frozenset({"aiplatform.googleapis.com"})
+    assert gcp_kw["max_attempts"] == 1
+    assert gcp_kw["max_post_bytes"] == safe_url.MAX_MULTIMODAL_POST_BODY_BYTES
+
+    # 4. Under auto with both Gemini and OpenRouter configured, Gemini 500 NEVER falls over to OpenRouter!
+    calls.clear()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+
+    def fake_gemini_500(url: str, **kwargs: Any) -> safe_url.Response:
+        calls.append((url, dict(kwargs)))
+        assert urllib.parse.urlparse(url).hostname != "openrouter.ai"
+        return _resp({"error": "upstream_error"}, status=500)
+
+    monkeypatch.setattr(safe_url, "open_url", fake_gemini_500)
+    assert (
+        decision_client.evaluate_multimodal_decisions_with_meta(
+            "check claim", [("image/png", png1)], [q]
+        )
+        is None
+    )
+    assert len(calls) == 1
+    assert urllib.parse.urlparse(calls[0][0]).hostname == "generativelanguage.googleapis.com"

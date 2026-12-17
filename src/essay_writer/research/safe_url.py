@@ -46,6 +46,10 @@ MAX_REDIRECTS = 3
 MAX_RESOLVED_ADDRESSES = 8
 MAX_URL_LENGTH = 4096
 MAX_POST_BODY_BYTES = 128 * 1024
+MAX_MULTIMODAL_POST_BODY_BYTES = 6 * 1024 * 1024
+MULTIMODAL_POST_ALLOWED_HOSTS = frozenset(
+    {"aiplatform.googleapis.com", "generativelanguage.googleapis.com"}
+)
 DEFAULT_TIMEOUT = 20.0
 READ_ATTEMPTS = 3
 MAX_RETRY_AFTER = 5.0
@@ -958,6 +962,7 @@ def open_url(
     data: bytes | None = None,
     allow_redirects: bool = True,
     deadline_seconds: float | None = None,
+    max_post_bytes: int | None = None,
 ) -> Response:
     """Read a public http(s) address. The body is whole or TooLarge is raised.
 
@@ -969,10 +974,39 @@ def open_url(
     """
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer")
+    normalized_hosts = (
+        frozenset(
+            h.casefold().rstrip(".") for h in allowed_hosts if isinstance(h, str) and h.strip()
+        )
+        if allowed_hosts is not None
+        else None
+    )
+    effective_max_post_bytes = MAX_POST_BODY_BYTES
+    if max_post_bytes is not None:
+        if (
+            isinstance(max_post_bytes, bool)
+            or not isinstance(max_post_bytes, int)
+            or max_post_bytes <= 0
+            or max_post_bytes > MAX_MULTIMODAL_POST_BODY_BYTES
+        ):
+            raise ValueError(
+                "max_post_bytes must be a positive integer <= MAX_MULTIMODAL_POST_BODY_BYTES"
+            )
+        if max_post_bytes > MAX_POST_BODY_BYTES:
+            if (
+                allow_redirects is not False
+                or not normalized_hosts
+                or not normalized_hosts.issubset(MULTIMODAL_POST_ALLOWED_HOSTS)
+            ):
+                raise BlockedURL(
+                    "multimodal POST bodies above MAX_POST_BODY_BYTES require allow_redirects=False "
+                    "and allowed_hosts pinned to MULTIMODAL_POST_ALLOWED_HOSTS"
+                )
+        effective_max_post_bytes = max_post_bytes
     if data is not None:
         if not isinstance(data, bytes):
             raise ValueError("data must be bytes")
-        if len(data) > MAX_POST_BODY_BYTES:
+        if len(data) > effective_max_post_bytes:
             raise TooLarge(TOO_LARGE_COPY)
     deadline_cap: float | None = None
     if deadline_seconds is not None:
@@ -1005,13 +1039,6 @@ def open_url(
         read = min(float(read), deadline_cap)
         read_budget = min(read_budget, deadline_cap)
         error_budget = min(error_budget, deadline_cap)
-    normalized_hosts = (
-        frozenset(
-            h.casefold().rstrip(".") for h in allowed_hosts if isinstance(h, str) and h.strip()
-        )
-        if allowed_hosts is not None
-        else None
-    )
     _check_allowed_host(url, normalized_hosts)
     clean, addresses = _checked_url(url, timer)
     safe_headers = _validate_headers(headers)

@@ -18,7 +18,10 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import os
 import re
+import stat
+import struct
 import threading
 import unicodedata
 import zlib
@@ -68,6 +71,9 @@ MAX_BLANK_PAGE_GAPS = 64
 MAX_TOTAL_GAPS = 256
 MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
 MAX_PAGE_IMAGE_PDF_BYTES = 100 * 1024 * 1024
+MAX_PAGE_IMAGE_SIDE = 5000
+MAX_PAGE_IMAGE_PIXELS = 20_000_000
+_MULTIMODAL_RENDER_DPIS: tuple[int, ...] = (140, 110, 85)
 MAX_PDF_CACHE_BYTES = MAX_DOC_TEXT_CHARS * 4 + 65_536
 
 # PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
@@ -3286,6 +3292,194 @@ def extract_printed_page_map(
             elif page_body not in existing:
                 page_map[key] = f"{existing}\n{page_body}"
     return page_map
+
+
+def extract_printed_page_index_map(
+    path: Path,
+    *,
+    essay_id: str | None = None,
+) -> dict[str, tuple[int, int]]:
+    """Return a read-only ``printed_page_token -> (0-based_pdf_page_index, stripped_char_count)`` map."""
+    target = Path(path)
+    if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
+        return {}
+    if essay_id:
+        allowed = research_file(essay_id, str(target))
+        if allowed is None:
+            return {}
+        target = allowed
+        if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
+            return {}
+    try:
+        loaded = _load_pdf_pages(
+            target,
+            essay_id,
+            write_cache=False,
+            record_gaps=False,
+        )
+    except OSError:
+        return {}
+    page_texts = loaded.page_texts
+    if not page_texts:
+        return {}
+    joined_text = "\n".join(page for page in page_texts if page.strip())
+    number = article_number_in(joined_text)
+    by_page = _printed_numbers_by_page(page_texts, number)
+    printed = tuple(tok for toks in by_page for tok in toks)
+    cleaned_pages = _strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    index_map: dict[str, tuple[int, int]] = {}
+    for page_idx, tokens in enumerate(by_page):
+        char_count = len(cleaned_pages[page_idx].strip())
+        for token in tokens:
+            key = token.strip()
+            if key and key not in index_map:
+                index_map[key] = (page_idx, char_count)
+    return index_map
+
+
+def _encode_png_bitmap(width: int, height: int, raw: bytes, stride: int, mode: str) -> bytes:
+    """Encode a rendered PDF bitmap to metadata-stripped PNG bytes using Python stdlib only."""
+    if mode == "RGB":
+        color_type = 2
+        row_bytes = width * 3
+        scanlines = bytearray()
+        for row in range(height):
+            offset = row * stride
+            scanlines.append(0)
+            scanlines.extend(raw[offset : offset + row_bytes])
+    elif mode == "RGBA":
+        color_type = 6
+        row_bytes = width * 4
+        scanlines = bytearray()
+        for row in range(height):
+            offset = row * stride
+            scanlines.append(0)
+            scanlines.extend(raw[offset : offset + row_bytes])
+    elif mode == "RGBX":
+        color_type = 2
+        scanlines = bytearray()
+        for row in range(height):
+            offset = row * stride
+            scanlines.append(0)
+            line = raw[offset : offset + width * 4]
+            for col in range(0, width * 4, 4):
+                scanlines.extend(line[col : col + 3])
+    elif mode == "L":
+        color_type = 0
+        scanlines = bytearray()
+        for row in range(height):
+            offset = row * stride
+            scanlines.append(0)
+            scanlines.extend(raw[offset : offset + width])
+    else:
+        raise ValueError(f"Unsupported rendered bitmap mode: {mode}")
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    idat = zlib.compress(bytes(scanlines), level=6)
+    return (
+        b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+    )
+
+
+def render_pdf_page_png_bytes(
+    path: Path,
+    page_index: int,
+    *,
+    essay_id: str | None = None,
+    max_png_bytes: int = 1_200_000,
+) -> bytes | None:
+    """Render one PDF page strictly in memory to metadata-stripped PNG bytes (zero disk writes)."""
+    if isinstance(page_index, bool) or not isinstance(page_index, int) or page_index < 0:
+        return None
+    if isinstance(max_png_bytes, bool) or not isinstance(max_png_bytes, int) or max_png_bytes <= 0:
+        return None
+    target = Path(path)
+    if target.is_symlink() or target.suffix.lower() != ".pdf":
+        return None
+    if essay_id:
+        allowed = research_file(essay_id, str(target))
+        if allowed is None:
+            return None
+        target = allowed
+        if target.is_symlink() or target.suffix.lower() != ".pdf":
+            return None
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_PAGE_IMAGE_PDF_BYTES:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_PAGE_IMAGE_PDF_BYTES:
+                return None
+            chunks.append(chunk)
+        data = b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+    if not pdf_magic(data):
+        return None
+
+    doc = None
+    with PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(data)
+            page_count = min(len(doc), MAX_PDF_PAGES)
+            if page_index >= page_count:
+                return None
+            pdf_page = doc[page_index]
+            try:
+                pt_w, pt_h = pdf_page.get_size()
+                if pt_w <= 0 or pt_h <= 0:
+                    return None
+                for dpi in _MULTIMODAL_RENDER_DPIS:
+                    scale = dpi / 72.0
+                    est_w = pt_w * scale
+                    est_h = pt_h * scale
+                    if est_w > MAX_PAGE_IMAGE_SIDE or est_h > MAX_PAGE_IMAGE_SIDE:
+                        scale *= min(MAX_PAGE_IMAGE_SIDE / est_w, MAX_PAGE_IMAGE_SIDE / est_h)
+                        est_w = pt_w * scale
+                        est_h = pt_h * scale
+                    if est_w * est_h > MAX_PAGE_IMAGE_PIXELS:
+                        scale *= (MAX_PAGE_IMAGE_PIXELS / (est_w * est_h)) ** 0.5
+                    bitmap = pdf_page.render(scale=scale, rev_byteorder=True)
+                    try:
+                        width = int(bitmap.width)
+                        height = int(bitmap.height)
+                        stride = int(bitmap.stride)
+                        mode = str(bitmap.mode)
+                        raw = bytes(bitmap.buffer)
+                    finally:
+                        bitmap.close()
+                    if width <= 0 or height <= 0:
+                        return None
+                    png_bytes = _encode_png_bitmap(width, height, raw, stride, mode)
+                    if len(png_bytes) <= max_png_bytes:
+                        return png_bytes
+            finally:
+                pdf_page.close()
+        except Exception:  # noqa: BLE001 - corrupt or unrenderable PDF page returns None cleanly
+            return None
+        finally:
+            if doc is not None:
+                doc.close()
+    return None
 
 
 def read_gathered_text(path: Any, essay_id: str | None = None) -> str:

@@ -8,6 +8,7 @@ strict host pinning, no redirects, bounded deadlines, and silent fallback to
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -64,6 +65,10 @@ MAX_GOOGLE_BATCH_PAPERS: Final[int] = 25
 MAX_OPENROUTER_BATCH_PAPERS: Final[int] = 20
 MAX_PAPER_ABSTRACT_CHARS: Final[int] = 1200
 MAX_SUB_QUESTIONS: Final[int] = 5
+MAX_MULTIMODAL_RAW_BYTES: Final[int] = 4 * 1024 * 1024
+MAX_MULTIMODAL_PAGES: Final[int] = 3
+_PNG_MAGIC: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+_GEMINI_PROVIDERS: Final[frozenset[str]] = frozenset({"google_cloud", "google_ai_studio"})
 
 _ON: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _OFF: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
@@ -86,6 +91,7 @@ _ALLOWED_DIAG_TOOLS: Final[frozenset[str]] = frozenset(
         "decision_rerank",
         "decision_plan_audit",
         "decision_claim_audit",
+        "decision_multimodal_audit",
         "decision_rubric_audit",
     }
 )
@@ -569,25 +575,15 @@ def emit_decision_diagnostic(
     )
 
 
-def build_decision_request_body(
-    model: str,
-    input_text: str,
+def _build_questions_map(
     questions: Sequence[DecisionQuestion],
-    *,
-    input_field: str = "state",
-) -> bytes | None:
-    """Serialize one Decisions API payload and enforce safe_url.MAX_POST_BODY_BYTES."""
-    return _build_request_body(model, input_text, questions, input_field=input_field)
-
-
-def _build_request_body(
-    model: str,
-    input_text: str,
-    questions: Sequence[DecisionQuestion],
-    input_field: str = "input",
-) -> bytes | None:
+) -> dict[str, dict[str, Any]] | None:
+    if not questions:
+        return None
     q_map: dict[str, dict[str, Any]] = {}
     for q in questions:
+        if not isinstance(q, DecisionQuestion) or q.question_id in q_map:
+            return None
         spec: dict[str, Any] = {
             "type": q.kind,
             "instructions": q.instructions,
@@ -603,6 +599,90 @@ def _build_request_body(
                 return None
             spec["criteria"] = score_criteria
         q_map[q.question_id] = spec
+    return q_map
+
+
+def _validate_multimodal_image_parts(
+    image_parts: Sequence[tuple[str, bytes]],
+) -> list[tuple[str, bytes]] | None:
+    if isinstance(image_parts, (str, bytes)) or not isinstance(image_parts, Sequence):
+        return None
+    if not (1 <= len(image_parts) <= MAX_MULTIMODAL_PAGES):
+        return None
+    validated: list[tuple[str, bytes]] = []
+    total_raw = 0
+    for item in image_parts:
+        if not isinstance(item, tuple) or len(item) != 2:
+            return None
+        mime_type, raw_bytes = item
+        if mime_type != "image/png" or not isinstance(raw_bytes, bytes):
+            return None
+        if len(raw_bytes) <= len(_PNG_MAGIC) or not raw_bytes.startswith(_PNG_MAGIC):
+            return None
+        total_raw += len(raw_bytes)
+        if total_raw > MAX_MULTIMODAL_RAW_BYTES:
+            return None
+        validated.append((mime_type, raw_bytes))
+    return validated
+
+
+def build_decision_request_body(
+    model: str,
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    *,
+    input_field: str = "state",
+) -> bytes | None:
+    """Serialize one Decisions API payload and enforce safe_url.MAX_POST_BODY_BYTES."""
+    return _build_request_body(model, input_text, questions, input_field=input_field)
+
+
+def build_multimodal_decision_request_body(
+    model: str,
+    input_text: str,
+    image_parts: Sequence[tuple[str, bytes]],
+    questions: Sequence[DecisionQuestion],
+) -> bytes | None:
+    """Serialize one Gemini multimodal Decisions API payload under safe_url.MAX_MULTIMODAL_POST_BODY_BYTES."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    if not isinstance(input_text, str) or not input_text.strip():
+        return None
+    validated_images = _validate_multimodal_image_parts(image_parts)
+    if validated_images is None:
+        return None
+    q_map = _build_questions_map(questions)
+    if q_map is None:
+        return None
+    input_items: list[dict[str, str]] = [{"type": "text", "text": input_text}]
+    for mime_type, raw_bytes in validated_images:
+        input_items.append(
+            {
+                "type": "image",
+                "mime_type": mime_type,
+                "data": base64.b64encode(raw_bytes).decode("ascii"),
+            }
+        )
+    payload = {
+        "model": model,
+        "input": input_items,
+        "questions": q_map,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if len(encoded) > safe_url.MAX_MULTIMODAL_POST_BODY_BYTES:
+        return None
+    return encoded
+
+
+def _build_request_body(
+    model: str,
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    input_field: str = "input",
+) -> bytes | None:
+    q_map = _build_questions_map(questions)
+    if q_map is None:
+        return None
     payload = {
         "model": model,
         input_field: input_text,
@@ -824,23 +904,26 @@ def _post_decision_json(
     allowed_hosts: frozenset[str],
     deadline_seconds: float,
     transport: safe_url.Transport | None = None,
+    max_post_bytes: int | None = None,
 ) -> tuple[dict[str, Any] | None, int | None, str]:
     """POST one decision payload through safe_url. Returns (json_dict, http_status, outcome)."""
     if deadline_seconds <= 0.0:
         return None, None, "timeout"
+    open_kwargs: dict[str, Any] = {
+        "method": "POST",
+        "data": body,
+        "headers": headers,
+        "max_bytes": MAX_RESPONSE_BYTES,
+        "allow_redirects": False,
+        "deadline_seconds": deadline_seconds,
+        "max_attempts": 1,
+        "allowed_hosts": allowed_hosts,
+        "transport": transport,
+    }
+    if max_post_bytes is not None:
+        open_kwargs["max_post_bytes"] = max_post_bytes
     try:
-        with safe_url.open_url(
-            url,
-            method="POST",
-            data=body,
-            headers=headers,
-            max_bytes=MAX_RESPONSE_BYTES,
-            allow_redirects=False,
-            deadline_seconds=deadline_seconds,
-            max_attempts=1,
-            allowed_hosts=allowed_hosts,
-            transport=transport,
-        ) as response:
+        with safe_url.open_url(url, **open_kwargs) as response:
             status = int(getattr(response, "status", 200) or 200)
             raw_body = response.read()
     except safe_url.GaveUp as exc:
@@ -1023,6 +1106,16 @@ def _configured_providers() -> tuple[str, ...]:
     return tuple(providers)
 
 
+def has_gemini_audit_provider() -> bool:
+    """True iff audit is opted in and at least one Gemini provider is active under provider preference."""
+    if not decision_audit_opted_in():
+        return False
+    _override, model_ok = _resolve_model_override(None)
+    if not model_ok:
+        return False
+    return any(provider in _GEMINI_PROVIDERS for provider in _configured_providers())
+
+
 def _remaining_budget(deadline_at: float) -> float:
     return max(0.0, deadline_at - time.monotonic())
 
@@ -1038,9 +1131,14 @@ def _call_provider_with_model(
     paper_count: int | None = None,
     diag_tool: str = _DIAG_TOOL,
     outcomes_out: list[str] | None = None,
+    image_parts: Sequence[tuple[str, bytes]] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str] | None:
     started = time.monotonic()
     q_count = len(questions)
+    is_multimodal = image_parts is not None
+    if is_multimodal and provider not in _GEMINI_PROVIDERS:
+        return None
+    post_cap = safe_url.MAX_MULTIMODAL_POST_BODY_BYTES if is_multimodal else None
 
     def _record_outcome(outcome_name: str) -> None:
         if outcomes_out is not None:
@@ -1094,7 +1192,11 @@ def _call_provider_with_model(
         if project is None:
             return None
         model = model_override or DEFAULT_GOOGLE_MODEL
-        body = _build_request_body(model, input_text, questions, input_field="input")
+        body = (
+            build_multimodal_decision_request_body(model, input_text, image_parts, questions)
+            if image_parts is not None
+            else _build_request_body(model, input_text, questions, input_field="input")
+        )
         if body is None:
             _record_outcome("payload_too_large")
             _emit_decision_event(
@@ -1143,6 +1245,7 @@ def _call_provider_with_model(
             allowed_hosts=_AIPLATFORM_ALLOWED_HOSTS,
             deadline_seconds=remaining,
             transport=transport,
+            max_post_bytes=post_cap,
         )
         if status == 401:
             _invalidate_token_key(cache_key)
@@ -1193,6 +1296,7 @@ def _call_provider_with_model(
                 allowed_hosts=_AIPLATFORM_ALLOWED_HOSTS,
                 deadline_seconds=remaining,
                 transport=transport,
+                max_post_bytes=post_cap,
             )
             if status == 401:
                 _invalidate_token_key(cache_key2)
@@ -1214,7 +1318,11 @@ def _call_provider_with_model(
         if api_key is None:
             return None
         model = model_override or DEFAULT_GOOGLE_MODEL
-        body = _build_request_body(model, input_text, questions, input_field="input")
+        body = (
+            build_multimodal_decision_request_body(model, input_text, image_parts, questions)
+            if image_parts is not None
+            else _build_request_body(model, input_text, questions, input_field="input")
+        )
         if body is None:
             _record_outcome("payload_too_large")
             _emit_decision_event(
@@ -1239,6 +1347,7 @@ def _call_provider_with_model(
             allowed_hosts=_AISTUDIO_ALLOWED_HOSTS,
             deadline_seconds=remaining,
             transport=transport,
+            max_post_bytes=post_cap,
         )
         return _finish_payload(payload, status, outcome, model)
 
@@ -1365,6 +1474,85 @@ def evaluate_decisions_with_meta(
             transport=transport,
             diag_tool=diag_tool,
             outcomes_out=outcomes_out,
+        )
+        if result is not None:
+            answers, model_used = result
+            return answers, provider, model_used
+    _emit_decision_event(
+        diag_tool=diag_tool,
+        outcome="fallback_local",
+        question_count=len(questions),
+        provider_count=len(providers),
+        elapsed_ms=_elapsed_ms(started),
+    )
+    return None
+
+
+def evaluate_multimodal_decisions_with_meta(
+    input_text: str,
+    image_parts: Sequence[tuple[str, bytes]],
+    questions: Sequence[DecisionQuestion],
+    *,
+    model: str | None = None,
+    opt_in_gate: Literal["rerank", "audit"] = "audit",
+    diag_tool: str = "decision_multimodal_audit",
+    deadline_seconds: float = 20.0,
+    is_live: Callable[[], bool] | None = None,
+    transport: safe_url.Transport | None = None,
+    outcomes_out: list[str] | None = None,
+) -> tuple[dict[str, DecisionAnswer], str, str] | None:
+    """Evaluate Gemini-only multimodal Decisions API questions and return ``(answers, provider, model)``."""
+    if opt_in_gate == "audit":
+        if not decision_audit_opted_in():
+            return None
+    elif opt_in_gate == "rerank":
+        if not _rerank_opted_in():
+            return None
+    else:
+        return None
+    live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
+    if not live_check():
+        return None
+    if not isinstance(input_text, str) or not input_text.strip() or not questions:
+        return None
+    validated_images = _validate_multimodal_image_parts(image_parts)
+    if validated_images is None:
+        return None
+    seen_qids: set[str] = set()
+    for q in questions:
+        if not isinstance(q, DecisionQuestion) or q.question_id in seen_qids:
+            return None
+        seen_qids.add(q.question_id)
+    model_override, model_ok = _resolve_model_override(model)
+    if not model_ok:
+        return None
+    if (
+        isinstance(deadline_seconds, bool)
+        or not isinstance(deadline_seconds, (int, float))
+        or not math.isfinite(deadline_seconds)
+        or deadline_seconds <= 0.0
+    ):
+        return None
+
+    # Strictly Gemini-only: NEVER send binary/image payloads to OpenRouter.
+    providers = tuple(p for p in _configured_providers() if p in _GEMINI_PROVIDERS)
+    if not providers:
+        return None
+    started = time.monotonic()
+    deadline_at = started + float(deadline_seconds)
+    for provider in providers:
+        if _remaining_budget(deadline_at) <= 0.0:
+            break
+        result = _call_provider_with_model(
+            provider,
+            input_text=input_text,
+            questions=questions,
+            model_override=model_override,
+            deadline_at=deadline_at,
+            transport=transport,
+            diag_tool=diag_tool,
+            outcomes_out=outcomes_out,
+            image_parts=validated_images,
         )
         if result is not None:
             answers, model_used = result

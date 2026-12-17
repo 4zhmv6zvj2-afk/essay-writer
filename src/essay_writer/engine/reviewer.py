@@ -42,18 +42,51 @@ from essay_writer.domain.ir import (
     StylometricProfile,
 )
 from essay_writer.domain.source_relevance import sanitize_evidence_text
-from essay_writer.engine.evidence_verify import load_verified_source_page_maps
+from essay_writer.engine.evidence_verify import (
+    load_verified_pdf_page_index_maps,
+    load_verified_source_page_maps,
+)
 from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import decision_client, safe_url
-from essay_writer.research.decision_audit import audit_draft_claims, audit_rubric_coverage
+from essay_writer.research.decision_audit import (
+    audit_draft_claims,
+    audit_draft_claims_multimodal,
+    audit_rubric_coverage,
+)
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import is_archived
 
 _BURST_SHORT_CIRCUIT_OUTCOMES: Final[frozenset[str]] = frozenset(
     {"rate_limited", "timeout", "network_error", "oauth_failed"}
 )
+_CLAIM_VERDICT_SEVERITY: Final[dict[str, int]] = {
+    "supported": 0,
+    "extrapolatory": 1,
+    "contradicted": 2,
+}
+
+
+def _merge_semantic_claim_flags(
+    text_flags: Mapping[str, str] | None,
+    multimodal_flags: Mapping[str, str] | None,
+) -> dict[str, str] | None:
+    """Merge text and multimodal semantic flags deterministically (contradicted > extrapolatory > supported)."""
+    if not text_flags and not multimodal_flags:
+        return None
+    merged: dict[str, str] = {}
+    for source_map in (text_flags, multimodal_flags):
+        if not source_map:
+            continue
+        for sid, label in source_map.items():
+            rank = _CLAIM_VERDICT_SEVERITY.get(label)
+            if rank is None:
+                continue
+            existing = merged.get(sid)
+            if existing is None or rank > _CLAIM_VERDICT_SEVERITY[existing]:
+                merged[sid] = label
+    return merged or None
 
 
 class RubricNumericScoreError(ValueError):
@@ -204,21 +237,27 @@ def inspect_for_review(
         evaluation.loaded_evidence.texts_by_source_id,
     )
     semantic_flags: dict[str, str] | None = None
+    multimodal_flags: dict[str, str] | None = None
     claim_outcomes: list[str] = []
+    multimodal_outcomes: list[str] = []
     claim_provider_failed = False
     semantic_live = (
         include_semantic_audit
         and decision_client.decision_audit_opted_in()
         and safe_url.resolver_mode() == "live"
     )
+    cited_sids: set[str] = set()
+    seq_archived = False
+    if semantic_live:
+        seq_archived = is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
     if semantic_live and evidence is not None and evidence.records:
+        cited_sids = {
+            str(c.get("source_id"))
+            for item in raw_claim_items
+            for c in item.get("citations", ())
+            if isinstance(c, Mapping) and isinstance(c.get("source_id"), str)
+        }
         try:
-            cited_sids = {
-                str(c.get("source_id"))
-                for item in raw_claim_items
-                for c in item.get("citations", ())
-                if isinstance(c, Mapping) and isinstance(c.get("source_id"), str)
-            }
             page_maps = load_verified_source_page_maps(
                 ro_store.essay_id,
                 evidence,
@@ -244,6 +283,37 @@ def inspect_for_review(
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             semantic_flags = None
 
+        if not claim_provider_failed and cited_sids and decision_client.has_gemini_audit_provider():
+            try:
+                verified_pdf_paths, page_index_maps = load_verified_pdf_page_index_maps(
+                    ro_store.essay_id,
+                    evidence,
+                    base_dir=ro_store.db_path.parent,
+                    only_source_ids=cited_sids,
+                )
+                if verified_pdf_paths and page_index_maps:
+                    multimodal_flags = audit_draft_claims_multimodal(
+                        ro_store.essay_id,
+                        manuscript,
+                        contract=contract,
+                        evidence=evidence,
+                        audit_items=raw_claim_items,
+                        verified_pdf_paths=verified_pdf_paths,
+                        page_index_maps=page_index_maps,
+                        cited_file_fingerprints=evaluation.evidence_files_fingerprint,
+                        cache_dir=ro_store.db_path.parent,
+                        is_archived=seq_archived,
+                        outcomes_out=multimodal_outcomes,
+                    )
+                    if multimodal_flags is None and any(
+                        o in _BURST_SHORT_CIRCUIT_OUTCOMES for o in multimodal_outcomes
+                    ):
+                        claim_provider_failed = True
+            except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
+                multimodal_flags = None
+
+    merged_semantic_flags = _merge_semantic_claim_flags(semantic_flags, multimodal_flags)
+
     rubric_coverage: dict[int, str] = {}
     rubric_priority_indices: list[int] = []
     if (
@@ -257,18 +327,18 @@ def inspect_for_review(
                 manuscript,
                 contract,
                 work_dir=ro_store.db_path.parent,
-                is_archived=is_archived(ro_store.essay_id, folder=ro_store.db_path.parent),
+                is_archived=seq_archived,
                 priority_indices_out=rubric_priority_indices,
             )
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             rubric_coverage = {}
             rubric_priority_indices = []
 
-    annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, semantic_flags)
+    annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, merged_semantic_flags)
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
     priority_ids = tuple(
-        merge_priority_audit_sentence_ids(annotated_claim_items, semantic_flags)
-        if semantic_flags
+        merge_priority_audit_sentence_ids(annotated_claim_items, merged_semantic_flags)
+        if merged_semantic_flags
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
