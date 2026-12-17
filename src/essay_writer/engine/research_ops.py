@@ -13,7 +13,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from essay_writer.domain.claim_audit import extract_source_disagreements
+from essay_writer.domain.claim_audit import (
+    build_semantic_plan_warnings,
+    extract_source_disagreements,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -33,12 +36,16 @@ from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.engine.evidence_verify import (
     build_source_provenance_badge,
     check_downloaded_pdfs,
+    evidence_files_fingerprint,
     inspect_downloaded_source,
+    load_verified_source_page_maps,
     load_verified_source_texts,
     verify_and_open_evidence,
 )
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.research import decision_client, safe_url
+from essay_writer.research.decision_audit import audit_plan_evidence
 from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
@@ -179,10 +186,11 @@ class ClaimGraphAuditResult:
     lint_warnings: tuple[GateFinding, ...]
     evidence_warnings: tuple[GateFinding, ...]
     source_disagreements: list[dict[str, Any]]
+    semantic_plan_warnings: tuple[GateFinding, ...] = ()
 
     @property
     def all_warnings(self) -> tuple[GateFinding, ...]:
-        """Structural lint warnings followed by evidence-audit warnings."""
+        """Structural lint warnings followed by deterministic evidence-audit warnings."""
         return (*self.lint_warnings, *self.evidence_warnings)
 
 
@@ -436,6 +444,8 @@ def _load_plan_source_texts_best_effort(
     seq_id: str,
     graph: ClaimGraph,
     evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
 ) -> Mapping[str, str] | None:
     if evidence is None or not evidence.records:
         return None
@@ -448,10 +458,75 @@ def _load_plan_source_texts_best_effort(
     if not has_explicit_quote:
         return None
     try:
-        loaded = load_verified_source_texts(seq_id, evidence)
+        loaded = load_verified_source_texts(seq_id, evidence, base_dir=base_dir, read_only=True)
     except (OSError, RuntimeError, ValueError):
         return None
     return loaded.texts_by_source_id
+
+
+def _run_semantic_plan_audit_best_effort(
+    store: SequenceStore,
+    graph: ClaimGraph,
+    *,
+    contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
+    existing_source_texts: Mapping[str, str] | None,
+) -> tuple[GateFinding, ...]:
+    if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
+        return ()
+    if evidence is None or not evidence.records or not graph.nodes:
+        return ()
+    cited_ids = {ref.source_id for node in graph.nodes for ref in node.evidence_refs}
+    cited_records = tuple(
+        rec for rec in evidence.records if rec.source_id in cited_ids and not rec.retracted
+    )
+    if not cited_records:
+        return ()
+    cited_catalog = EvidenceCatalog(records=cited_records)
+    base_dir = store.db_path.parent
+    try:
+        if existing_source_texts is not None and all(
+            rec.source_id in existing_source_texts for rec in cited_records
+        ):
+            plan_texts: Mapping[str, str] = existing_source_texts
+        else:
+            plan_texts = load_verified_source_texts(
+                store.essay_id,
+                cited_catalog,
+                base_dir=base_dir,
+                read_only=True,
+            ).texts_by_source_id
+        page_maps = load_verified_source_page_maps(
+            store.essay_id,
+            cited_catalog,
+            base_dir=base_dir,
+        )
+        meta_index = index_search_card_metadata(store.essay_id)
+        abstracts_by_id: dict[str, str] = {}
+        for rec in cited_records:
+            meta = meta_index.lookup(doi=rec.doi, title=rec.title)
+            raw_abs = meta.get("abstract")
+            if isinstance(raw_abs, str) and raw_abs.strip():
+                abstracts_by_id[rec.source_id] = raw_abs.strip()
+        files_fp = evidence_files_fingerprint(
+            store.essay_id,
+            cited_catalog,
+            base_dir=base_dir,
+        )
+        verdicts = audit_plan_evidence(
+            store.essay_id,
+            graph,
+            contract=contract,
+            evidence=evidence,
+            abstracts_by_source_id=abstracts_by_id,
+            source_texts_by_id=plan_texts,
+            page_maps_by_source_id=page_maps,
+            cited_file_fingerprints=files_fp,
+            cache_dir=base_dir,
+        )
+    except Exception:  # noqa: BLE001 - optional semantic audit must never block Stop 1
+        return ()
+    return build_semantic_plan_warnings(graph, verdicts, evidence)
 
 
 def audit_claim_graph(
@@ -481,6 +556,7 @@ def audit_claim_graph(
         store.essay_id,
         resolved_graph,
         resolved_evidence,
+        base_dir=store.db_path.parent,
     )
     evidence_warnings = tuple(
         audit_claim_graph_evidence(
@@ -491,11 +567,19 @@ def audit_claim_graph(
         )
     )
     disagreements = extract_source_disagreements(resolved_evidence, resolved_graph)
+    semantic_warnings = _run_semantic_plan_audit_best_effort(
+        store,
+        resolved_graph,
+        contract=resolved_contract,
+        evidence=resolved_evidence,
+        existing_source_texts=source_texts,
+    )
     return ClaimGraphAuditResult(
         graph=resolved_graph,
         lint_warnings=structural_warnings,
         evidence_warnings=evidence_warnings,
         source_disagreements=disagreements,
+        semantic_plan_warnings=semantic_warnings,
     )
 
 

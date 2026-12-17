@@ -601,6 +601,7 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
         data={
             "claim_graph": graph.to_dict(),
             "lint_warnings": [w.to_dict() for w in all_warnings],
+            "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
             "source_disagreements": audit.source_disagreements,
             "plan_approved": False,
         },
@@ -634,6 +635,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
     disagreements = audit.source_disagreements
     plan_evidence_warnings = audit.evidence_warnings
     plan_evidence_warning_dicts = [w.to_dict() for w in plan_evidence_warnings]
+    semantic_plan_warning_dicts = [w.to_dict() for w in audit.semantic_plan_warnings]
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
         or optional_str(ctx.args, "step") == "preview"
@@ -687,6 +689,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
                 "confirmation": prompt,
                 "source_disagreements": disagreements,
                 "plan_evidence_warnings": plan_evidence_warning_dicts,
+                "semantic_plan_warnings": semantic_plan_warning_dicts,
             },
         )
 
@@ -710,6 +713,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             "recommended_sheet_points": points,
             "source_disagreements": disagreements,
             "plan_evidence_warnings": plan_evidence_warning_dicts,
+            "semantic_plan_warnings": semantic_plan_warning_dicts,
         },
     )
 
@@ -738,6 +742,7 @@ def _action_lint_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
         essay_id=ctx.seq_id,
         data={
             "lint_warnings": [w.to_dict() for w in all_warnings],
+            "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
             "source_disagreements": disagreements,
         },
     )

@@ -79,15 +79,16 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
   - I9 Legacy beside-app setup adoption accepts only records naming a real product folder beside the record. Enforced: `src/essay_writer/workspace/paths.py` `_legacy_record`, `_legacy_app_is_product`.
 - sinks: local file reads, `python-docx` parsing, copies/moves into `uploads/` and `Essay-writer/`, macOS `removexattr` (`clear_mac_quarantine`).
 
-### S3 Outbound Network Fetches (Search, Resolvers & Paper Downloads)
-- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/citations/cite_open.py`
+### S3 Outbound Network Fetches (Search, Resolvers, Paper Downloads & Opt-In Decision Audits)
+- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/research/decision_client.py`, `src/essay_writer/research/decision_audit.py`, `src/essay_writer/citations/cite_open.py`
 - reached by: P1, P3
-- input: URLs from model arguments or scholarly APIs, DNS responses, redirect `Location` headers, HTTP bodies.
+- input: URLs from model arguments or scholarly APIs, DNS responses, redirect `Location` headers, HTTP bodies, and (only when separately opted in via `ESSAY_WRITER_DECISION_AUDIT`) scrubbed planned claims, cited draft sentences, and bounded verified PDF page excerpts.
 - invariants:
   - I10 Outbound URL opens allow only `http`/`https`, default ports, no userinfo, no control chars, and require every resolved IP to be public (or inside opted-in `198.18.0.0/15` subnets via `ESSAY_WRITER_TRUSTED_EGRESS`). Enforced: `src/essay_writer/research/safe_url.py` `_checked_url`, `_public_address`, `_trusted_networks`.
   - I11 Sockets connect directly to validated IPs (blocking DNS rebinding) with original-hostname SNI and TLS 1.2+, re-validate up to 3 same-scheme redirects, and strip auth/cookie headers cross-host. Enforced: `src/essay_writer/research/safe_url.py` `_open_pinned_socket`, `_GuardedRedirectHandler.redirect_request`, `_configure_tls_context`.
   - I12 Response bodies enforce hard per-caller byte caps (25 MiB papers, 2 MiB search APIs, 1 MiB lookups), and saved PDFs require `%PDF-` magic and non-HTML content. Enforced: `src/essay_writer/research/safe_url.py` `_read_capped`, `src/essay_writer/research/downloads.py` `classify_download`.
-- sinks: outbound TCP/TLS connections, writing downloaded PDFs to `uploads/<module>/`, sending API credentials to external search endpoints.
+  - I12a Opt-in student-prose and verified PDF-excerpt egress for semantic plan/claim auditing requires `ESSAY_WRITER_DECISION_AUDIT` (strictly independent of `ESSAY_WRITER_DECISION_RERANK`, fail-closed on `local`/invalid providers and offline resolver modes), scrubs emails/paths/tokens/HTML/BiDi/slot delimiters (`[P#]`/`[C#]`/`[S#]`), sends only allowlisted JSON envelopes with opaque IDs (never `student_note`, cover fields, locators, filenames, author surnames, or ADC files) within `safe_url.MAX_POST_BODY_BYTES` (`128 KiB`), pins hosts with `allow_redirects=False`, and caches only validated qualitative labels in a hidden `0600` symlink-guarded `.decision-audit-cache.json` excluded from exports/backups. Enforced: `src/essay_writer/research/decision_client.py` `decision_audit_opted_in`, `evaluate_decisions_with_meta`, `src/essay_writer/research/decision_audit.py` `scrub_audit_text`, `audit_plan_evidence`, `audit_draft_claims`.
+- sinks: outbound TCP/TLS connections, writing downloaded PDFs to `uploads/<module>/`, sending API credentials to external search/decision endpoints, and writing qualitative-only `.decision-audit-cache.json` (`0600`).
 
 ### S4 Portable Sequence Handoff (`essay_project` export/import)
 - paths: `src/essay_writer/workspace/sequence_handoff.py`

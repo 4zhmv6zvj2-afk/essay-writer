@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -17,12 +17,16 @@ from essay_writer.domain.ir import (
     ClaimSupportNote,
     EvidenceCatalog,
     EvidenceRecord,
+    GateFinding,
     ManuscriptIR,
     ReviewVerdict,
     SectionIR,
 )
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
+    format_roman_page,
+    is_non_page_locator,
+    parse_roman_page,
     strip_citation_markers,
 )
 from essay_writer.domain.source_relevance import (
@@ -45,6 +49,19 @@ _TENSION_CUE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
     {"number_mismatch", "no_overlap", "weak_overlap", "excerpt_unlocated"}
+)
+_HIGH_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset({"number_mismatch", "no_overlap"})
+_LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
+    {"weak_overlap", "excerpt_unlocated"}
+)
+SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
+VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
+_PAGE_PREFIX_CLEAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:pp?\.|pages?)\s*", re.IGNORECASE
+)
+_PAGE_RANGE_PART_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*([0-9]{1,5}|[ivxlc]{1,9})(?:\s*[-–—]\s*([0-9]{1,5}|[ivxlc]{1,9}))?\s*$",
+    re.IGNORECASE,
 )
 
 # Deterministic anti-score / anti-grade-prediction patterns.
@@ -363,6 +380,202 @@ def priority_audit_sentence_ids(audit_items: Sequence[Mapping[str, Any]]) -> lis
             seen.add(sid)
             flagged.append(sid)
     return flagged
+
+
+def expand_bounded_page_tokens(page: str | None, *, max_pages: int = 3) -> tuple[str, ...]:
+    """Parse a page citation or range (e.g. ``pp. 12-15``) into bounded leading page tokens."""
+    if not isinstance(page, str) or not page.strip() or max_pages <= 0:
+        return ()
+    raw = page.strip()
+    if is_non_page_locator(raw):
+        return ()
+    cleaned = _PAGE_PREFIX_CLEAN_RE.sub("", raw).strip()
+    if not cleaned:
+        return ()
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str | None) -> None:
+        if isinstance(tok, str) and tok and tok not in seen and len(tokens) < max_pages:
+            seen.add(tok)
+            tokens.append(tok)
+
+    for segment in re.split(r"[,;]+", cleaned):
+        if len(tokens) >= max_pages:
+            break
+        part = _PAGE_PREFIX_CLEAN_RE.sub("", segment).strip()
+        if not part:
+            continue
+        match = _PAGE_RANGE_PART_RE.fullmatch(part)
+        if match is None:
+            continue
+        start_tok = match.group(1)
+        end_tok = match.group(2)
+        if start_tok.isdigit():
+            start_num = int(start_tok)
+            if end_tok and end_tok.isdigit():
+                end_num = int(end_tok)
+                if end_num < start_num:
+                    _add(str(start_num))
+                else:
+                    stop = min(end_num, start_num + max_pages - 1)
+                    for num in range(start_num, stop + 1):
+                        _add(str(num))
+            else:
+                _add(str(start_num))
+        else:
+            start_rom = parse_roman_page(start_tok)
+            if start_rom is None:
+                continue
+            if end_tok and not end_tok.isdigit():
+                end_rom = parse_roman_page(end_tok)
+                if end_rom is None or end_rom < start_rom:
+                    _add(format_roman_page(start_rom))
+                else:
+                    stop = min(end_rom, start_rom + max_pages - 1)
+                    for num in range(start_rom, stop + 1):
+                        _add(format_roman_page(num))
+            else:
+                _add(format_roman_page(start_rom))
+    return tuple(tokens)
+
+
+def attach_semantic_audit_flags(
+    audit_items: Sequence[Mapping[str, Any]],
+    semantic_flags: Mapping[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Attach qualitative-only ``semantic_audit_flag`` (contradicted/extrapolatory/None) to claim items."""
+    out: list[dict[str, Any]] = []
+    for item in audit_items:
+        copied = dict(item)
+        sid = copied.get("sentence_id")
+        raw_flag = semantic_flags.get(sid) if (isinstance(sid, str) and semantic_flags) else None
+        flag: str | None = (
+            raw_flag
+            if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
+            else None
+        )
+        copied["semantic_audit_flag"] = flag
+        out.append(copied)
+    return out
+
+
+def merge_priority_audit_sentence_ids(
+    audit_items: Sequence[Mapping[str, Any]],
+    semantic_flags: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Merge semantic grounding flags with deterministic support signals in tiered manuscript order.
+
+    Order: semantic ``contradicted`` -> deterministic ``number_mismatch``/``no_overlap`` ->
+    semantic ``extrapolatory`` -> deterministic ``weak_overlap``/``excerpt_unlocated``.
+    Deduplicated and restricted strictly to sentence IDs present in ``audit_items``.
+    """
+    tier0: list[str] = []
+    tier1: list[str] = []
+    tier2: list[str] = []
+    tier3: list[str] = []
+    seen_ids: set[str] = set()
+
+    for item in audit_items:
+        sid = item.get("sentence_id")
+        if not isinstance(sid, str) or not sid or sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+
+        raw_flag: object = (
+            semantic_flags.get(sid)
+            if (semantic_flags and sid in semantic_flags)
+            else item.get("semantic_audit_flag")
+        )
+        sem_flag = (
+            raw_flag
+            if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
+            else None
+        )
+
+        citations = item.get("citations")
+        signals: set[str] = set()
+        if isinstance(citations, Sequence) and not isinstance(citations, (str, bytes)):
+            for c in citations:
+                if isinstance(c, Mapping):
+                    sig = c.get("support_signal")
+                    if isinstance(sig, str):
+                        signals.add(sig)
+
+        if sem_flag == "contradicted":
+            tier0.append(sid)
+        elif signals & _HIGH_PRIORITY_SUPPORT_SIGNALS:
+            tier1.append(sid)
+        elif sem_flag == "extrapolatory":
+            tier2.append(sid)
+        elif signals & _LOW_PRIORITY_SUPPORT_SIGNALS:
+            tier3.append(sid)
+
+    return [*tier0, *tier1, *tier2, *tier3]
+
+
+def build_semantic_plan_warnings(
+    graph: ClaimGraph,
+    semantic_verdicts: Mapping[str, str] | None,
+    evidence: EvidenceCatalog | None = None,
+) -> tuple[GateFinding, ...]:
+    """Build advisory Stop 1 ``GateFinding``s from validated qualitative semantic plan verdicts."""
+    if not semantic_verdicts or not graph.nodes:
+        return ()
+
+    findings: list[GateFinding] = []
+    for node in graph.nodes:
+        verdict = semantic_verdicts.get(node.claim_id)
+        if verdict not in {"contradicts_claim", "weak_or_tangential"}:
+            continue
+        cites = [
+            short_citation_for_record(
+                evidence.get(ref.source_id) if evidence is not None else None,
+                ref.source_id,
+            )
+            for ref in node.evidence_refs
+        ]
+        cite_label = ", ".join(dict.fromkeys(cites)) if cites else "the cited paper(s)"
+        claim_preview = " ".join(node.claim_text.split()).strip()
+        if len(claim_preview) > 140:
+            claim_preview = claim_preview[:137].rstrip() + "..."
+        if verdict == "contradicts_claim":
+            findings.append(
+                GateFinding(
+                    code="plan-evidence-semantic-contradicts",
+                    severity="advisory",
+                    gate_group="claim_graph",
+                    section_id=node.section_id,
+                    message=(
+                        f"Section {node.section_id} claim '{claim_preview}' may run against "
+                        f"what {cite_label} appears to report."
+                    ),
+                    excerpt=node.claim_text[:180],
+                    remediation=(
+                        "Re-read the cited page or abstract before drafting; adjust the planned "
+                        "claim, frame it as counter-evidence, or link a paper that supports it."
+                    ),
+                )
+            )
+        else:
+            findings.append(
+                GateFinding(
+                    code="plan-evidence-semantic-weak",
+                    severity="advisory",
+                    gate_group="claim_graph",
+                    section_id=node.section_id,
+                    message=(
+                        f"Section {node.section_id} claim '{claim_preview}' looks only loosely "
+                        f"connected to {cite_label}."
+                    ),
+                    excerpt=node.claim_text[:180],
+                    remediation=(
+                        "Check whether this paper directly addresses the planned point, or add "
+                        "a closer source before approving the plan."
+                    ),
+                )
+            )
+    return tuple(findings)
 
 
 def find_unanchored_citations(

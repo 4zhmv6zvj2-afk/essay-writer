@@ -11,13 +11,14 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
 from essay_writer.citations.cite_open import (
+    extract_printed_page_map,
     open_for_citation,
     page_span_printed,
     pdf_magic,
@@ -546,6 +547,51 @@ def load_verified_source_texts(
         disk_blockers=tuple(blockers),
         edge_stripped_texts_by_source_id=MappingProxyType(edge_stripped_map),
     )
+
+
+def load_verified_source_page_maps(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+    only_source_ids: Collection[str] | None = None,
+) -> Mapping[str, Mapping[str, str]]:
+    """Read-only printed-page text maps for verified non-retracted PDF sources."""
+    if evidence is None or not evidence.records:
+        return MappingProxyType({})
+    wanted = set(only_source_ids) if only_source_ids is not None else None
+    out: dict[str, Mapping[str, str]] = {}
+    for rec in evidence.records:
+        if rec.retracted:
+            continue
+        if wanted is not None and rec.source_id not in wanted:
+            continue
+        if not rec.locator.strip():
+            continue
+        try:
+            target = _resolve_evidence_path(
+                essay_id,
+                rec.locator,
+                source_id=rec.source_id,
+                base_dir=base_dir,
+            )
+            if target.suffix.lower() != ".pdf":
+                continue
+            actual_sha = file_sha256(target)
+        except (ValueError, OSError):
+            continue
+        if rec.file_sha256 and actual_sha != rec.file_sha256:
+            continue
+        cite_essay_id: str | None = None
+        try:
+            if research_file(essay_id, str(target)) is not None:
+                cite_essay_id = essay_id
+        except ValueError:
+            cite_essay_id = None
+        page_map = extract_printed_page_map(target, essay_id=cite_essay_id)
+        if page_map:
+            out[rec.source_id] = MappingProxyType(page_map)
+    return MappingProxyType(out)
 
 
 def _is_valid_pdf_file(path: Path) -> bool:

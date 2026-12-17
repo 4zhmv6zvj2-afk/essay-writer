@@ -6,8 +6,9 @@ Essay Writer works out of the box with **zero API keys and zero accounts** using
 > - **Never paste API keys into chat.** On macOS, always save keys through the private native dialog (`essay-writer --set-keys`), which writes locally to `~/.essay-writer/setup.secrets.json` with `0600` permissions.
 > - **Installed macOS binary path:** On Antigravity Mac installs, the `essay-writer ...` commands below run via `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer` if `essay-writer` is not on your shell `PATH`.
 > - **Never run piped web-installer shell commands** (such as piping `curl` output into a shell). Always download Google's official signed installer or archive directly from `https://cloud.google.com/sdk/docs/install`.
-> - **Metadata only:** Only your sanitized research question, sub-questions, and public paper metadata (title, year, topic, abstract) are sent. Your drafts, uploaded PDFs, notes, and personal file paths are never sent.
-> - **Automatic fallback:** If a provider is unreachable, rate-limited, or unconfigured, Essay Writer silently falls back to the free built-in local ranker.
+> - **Metadata only for paper reranking (`ESSAY_WRITER_DECISION_RERANK`):** Paper filtering sends only your sanitized research question, sub-questions, and public paper metadata (title, year, topic, abstract). Your drafts, uploaded PDFs, notes, and personal file paths are never sent during reranking.
+> - **Separate opt-in for semantic plan & claim auditing (`ESSAY_WRITER_DECISION_AUDIT`):** Optional Stop 1 plan evidence auditing and Phase 4 claim-to-page grounding prioritization are **off by default** (even when paper reranking is enabled) and require a separate explicit opt-in (`essay-writer --set-audit on` or `ESSAY_WRITER_DECISION_AUDIT=1`). When opted in, only privacy-scrubbed planned claims or cited draft sentences paired with bounded excerpts from verified opened source pages are sent (never cover fields, emails, local paths, filenames, author lists, or personal notes), capped at `128 KiB` per check with qualitative-only caching in a hidden `0600` `.decision-audit-cache.json` file.
+> - **Automatic fallback:** If a provider is unreachable, rate-limited, or unconfigured, Essay Writer silently falls back to the free built-in local ranker and deterministic checks.
 
 ## 3-Tier Ladder: Choose What Fits You
 
@@ -137,9 +138,25 @@ If you have more than one provider saved (for example, both Google Cloud and Ope
 
 ---
 
+## Optional Semantic Plan & Claim Auditing (`--set-audit`)
+
+By default, saving a decision provider key or switching providers enables only **paper metadata reranking** (`ESSAY_WRITER_DECISION_RERANK`). Optional **semantic plan evidence auditing** (Stop 1 `semantic_plan_warnings`) and **claim-to-page grounding prioritization** (Phase 4 `essay_review(inspect)`) stay **off** until you opt in separately:
+
+- **Turn on or off (macOS, Linux, and Windows):**
+  ```text
+  essay-writer --set-audit on
+  essay-writer --set-audit off
+  ```
+  - Writes `ESSAY_WRITER_DECISION_AUDIT="1"` or `"0"` locally in `~/.essay-writer/setup.secrets.json` (mode `0600`) without altering saved keys, reranker opt-in, or provider preferences.
+  - Setting `ESSAY_WRITER_DECISION_AUDIT=0` (or `off`/`false`) in your environment overrides any saved setting for that session, and pausing onto `essay-writer --set-provider local` pauses both reranking and semantic auditing with zero network calls.
+  - Clearing your last saved decision provider key (`--clear-key`) automatically clears both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT`.
+- **Verify status:** Check `essay-writer --health` (or `essay_system(action="health")`) and inspect the separate `decision_audit` block (`enabled`, `opted_in`, `mode`, `provider_preference`).
+
+---
+
 ## Checking Status, Turning Off, or Clearing Saved Keys
 
-- **Zero-network health check:** Run `essay-writer --health` (or ask in chat via `essay_system(action="health")`) and inspect the `decision_reranker` block (`enabled`, `mode`, and non-secret boolean flags — zero paths, zero tokens, zero network calls).
+- **Zero-network health check:** Run `essay-writer --health` (or ask in chat via `essay_system(action="health")`) and inspect the `decision_reranker` and `decision_audit` blocks (`enabled`, `mode`, and non-secret boolean flags — zero paths, zero tokens, zero network calls).
 - **Clear a saved provider:**
   ```text
   essay-writer --clear-key google_cloud
@@ -147,8 +164,8 @@ If you have more than one provider saved (for example, both Google Cloud and Ope
   essay-writer --clear-key openrouter
   ```
   - Clearing a provider automatically removes a saved `ESSAY_WRITER_DECISION_PROVIDER` pin that pointed to the removed provider, so any other saved provider stays active under `auto` instead of dropping to `local_only`.
-  - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes `ESSAY_WRITER_DECISION_RERANK` as well so you return cleanly to Tier 1 local ranking, while preserving an explicit `local` pause if you set one.
-- **Instant temporary disable:** Setting `ESSAY_WRITER_DECISION_RERANK=0` (or `false`, `off`, `no`) in your environment **always** disables neural reranking immediately, even if keys are saved in `setup.secrets.json`.
+  - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT` as well so you return cleanly to Tier 1 local mode, while preserving an explicit `local` pause if you set one.
+- **Instant temporary disable:** Setting `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_AUDIT=0` (or `false`, `off`, `no`) in your environment **always** disables that feature immediately, even if enabled in `setup.secrets.json`.
 
 ---
 
