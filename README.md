@@ -230,4 +230,4 @@ Stable source release maintained for reported bugs. Public history starts with a
 
 [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`) © 2026 `4zhmv6zvj2-afk`
 
-The vendored bootstrap module (`src/essay_writer/_vendor/python_mcp_bootstrap.py`) is copied verbatim from [`python-mcp-bootstrap`](https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap) under the MIT License.
+The vendored bootstrap files (`bootstrap.sh`, `bootstrap.ps1`, and `src/essay_writer/_vendor/python_mcp_bootstrap.py`) are copied verbatim from [`python-mcp-bootstrap`](https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap) under the MIT License.

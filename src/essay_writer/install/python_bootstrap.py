@@ -1,11 +1,12 @@
 """Adapter to the shared python-mcp-bootstrap core.
 
-The core lives in ``essay_writer._vendor`` and is vendored byte-for-byte from
-the public python-mcp-bootstrap repository at release v0.3.4 (tag ``v0.3.4``,
-commit ``0fcc374``). ``VENDOR.json`` records the source, the release, and the
-file SHA-256; the copy is unpatched. Keep this module importable on Python 3.9+
-before the rest of the package is installed: it uses only the vendored,
-stdlib-only core.
+The two-stage bootstrap is vendored byte-for-byte from the public
+python-mcp-bootstrap repository at release v0.5.0 (tag ``v0.5.0``, commit
+``a08dacb``): Stage 1 Python-free starters (``bootstrap.sh`` / ``bootstrap.ps1``)
+handle zero-Python and pinned ``uv`` acquisition, while Stage 2 is the
+stdlib-only Python 3.12+ core in ``essay_writer._vendor``. ``VENDOR.json``
+records the source, release, and SHA-256 digests for all three files; the copy
+is unpatched.
 """
 
 from __future__ import annotations
@@ -16,13 +17,14 @@ from typing import Any
 
 from essay_writer._vendor import python_mcp_bootstrap as _core
 
-# The package floor is 3.12, matching the vendored v0.3.4 core floor. Keep the
-# floor explicit here so a future bootstrap vendoring cannot silently move this
-# package's supported minimum.
+# The package floor is 3.12, matching the vendored v0.5.0 Stage 2 core floor.
+# Keep the floor explicit here so a future bootstrap vendoring cannot silently
+# move this package's supported minimum.
 REQUIRED = (3, 12, 0)
 PIN = _core.PIN
 VENV_DIR = _core.VENV_DIR
 PYTHON_DIR = _core.PYTHON_DIR
+UV_BIN_DIR = _core.UV_BIN_DIR
 PIN_FILE = _core.PIN_FILE
 UV_INSTALL = _core.UV_INSTALL
 CARD = _core.CARD

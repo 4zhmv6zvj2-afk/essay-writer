@@ -126,7 +126,15 @@ def test_consent_provisions_project_local_python(tmp_path):
 
 
 def test_consent_without_uv_returns_the_install_tip(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr("essay_writer._vendor.python_mcp_bootstrap.find_uv", lambda: None)
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+    (tmp_path / "requirements-runtime.txt").write_text(
+        "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "essay_writer._vendor.python_mcp_bootstrap._discover_uv", lambda *_a, **_k: None
+    )
     calls = []
     code = boot.bootstrap(
         ["--install-python"],
@@ -251,15 +259,26 @@ def test_version_text_is_parsed(text, expected):
 def test_vendored_core_matches_its_manifest() -> None:
     import hashlib
 
+    repo = Path(__file__).resolve().parents[1]
     vendor = Path(boot.__file__).resolve().parents[1] / "_vendor"
     manifest = json.loads((vendor / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((vendor / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.3.4"
-    assert manifest["tag"] == "v0.3.4"
-    assert manifest["commit"].startswith("0fcc374")
+    assert manifest["version"] == "0.5.0"
+    assert manifest["tag"] == "v0.5.0"
+    assert manifest["commit"].startswith("a08dacb")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest
+    expected_files = {
+        "bootstrap.sh",
+        "bootstrap.ps1",
+        "src/essay_writer/_vendor/python_mcp_bootstrap.py",
+    }
+    assert set(manifest["files"]) == expected_files
+    for rel, recorded_sha in manifest["files"].items():
+        path = repo / rel
+        assert path.is_file(), rel
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == recorded_sha, rel
 
 
 def test_hash_pinned_requirements_install_runs_before_the_project(tmp_path):
@@ -436,9 +455,17 @@ def test_handoff_preserves_double_dash_boundary_across_reexec(tmp_path, monkeypa
     assert seen == [["--python", "/evil/python"]]
 
 
-def test_credential_redaction_masks_headers_tokens_and_split_flags():
-    """The v0.3.4 core redacts cookies, JSON auth headers, CamelCase keys, and split flags."""
+def test_credential_redaction_masks_url_userinfo_headers_and_bearer():
+    """The v0.5.0 core redacts URL userinfo, auth/cookie headers, and Bearer tokens."""
     from essay_writer._vendor import python_mcp_bootstrap as core
+
+    redacted_url = core._redact("https://alice:topsecret@example.com/pkg.tgz")
+    assert "topsecret" not in redacted_url
+    assert redacted_url == "https://***@example.com/pkg.tgz"
+
+    redacted_ssh = core._redact("git+ssh://user:pass@example.com/org/repo.git")
+    assert "pass" not in redacted_ssh
+    assert redacted_ssh == "git+ssh://***@example.com/org/repo.git"
 
     redacted_cookie = core._redact("Cookie: session=secret")
     assert "secret" not in redacted_cookie
@@ -447,14 +474,16 @@ def test_credential_redaction_masks_headers_tokens_and_split_flags():
     redacted_json = core._redact('{"Authorization": "Bearer topsecret12345"}')
     assert "topsecret12345" not in redacted_json
 
-    redacted_camel = core._redact("accessToken=secretval")
-    assert "secretval" not in redacted_camel
-    assert redacted_camel == "accessToken=***"
+    redacted_bearer = core._redact("Authorization failed: Bearer secret_token_12345")
+    assert "secret_token_12345" not in redacted_bearer
+    assert redacted_bearer == "Authorization failed: Bearer ***"
 
-    assert core._redact_command(["tool", "--api-key", "secret123"]) == [
-        "tool",
-        "--api-key",
-        "***",
+    assert core._redact_command(
+        ["curl", "https://user:secretpass@example.com/a", "Bearer token_value_123"]
+    ) == [
+        "curl",
+        "https://***@example.com/a",
+        "Bearer ***",
     ]
 
 
@@ -468,39 +497,26 @@ def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation() -> 
     assert "--seed" not in vendor_core
 
 
-def test_bootstrap_modules_stay_python_3_9_compatible_and_report_python_too_old(
+def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old(
     tmp_path, capsys
 ) -> None:
-    """Both vendored core and adapter stay Python 3.9-parseable and cleanly report python_too_old."""
+    """Both Stage 2 core and adapter parse on Python 3.12, report python_too_old, and Stage 1 reports python_missing."""
+    import subprocess
+
     repo = Path(__file__).resolve().parents[1]
     vendor_path = repo / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py"
     adapter_path = repo / "src" / "essay_writer" / "install" / "python_bootstrap.py"
 
-    vendor_tree = ast.parse(
+    ast.parse(
         vendor_path.read_text(encoding="utf-8"),
         filename=str(vendor_path),
-        feature_version=(3, 9),
+        feature_version=(3, 12),
     )
     ast.parse(
         adapter_path.read_text(encoding="utf-8"),
         filename=str(adapter_path),
-        feature_version=(3, 9),
+        feature_version=(3, 12),
     )
-
-    for node in ast.walk(vendor_tree):
-        if isinstance(node, ast.ClassDef):
-            for decorator in node.decorator_list:
-                if (
-                    isinstance(decorator, ast.Call)
-                    and isinstance(decorator.func, ast.Name)
-                    and decorator.func.id == "dataclass"
-                ):
-                    for kw in decorator.keywords:
-                        assert not (
-                            kw.arg == "slots"
-                            and isinstance(kw.value, ast.Constant)
-                            and kw.value.value is True
-                        ), f"dataclass {node.name} must not use slots=True on Python 3.9"
 
     calls = []
     commands = []
@@ -521,3 +537,22 @@ def test_bootstrap_modules_stay_python_3_9_compatible_and_report_python_too_old(
     assert report["card"] == boot.CARD
     assert calls == []
     assert commands == []
+
+    if os.name != "nt":
+        clean_root = tmp_path / "cold-stage1"
+        clean_root.mkdir()
+        env = dict(os.environ)
+        env["MCP_BOOTSTRAP_ROOT"] = str(clean_root)
+        proc = subprocess.run(
+            ["/bin/sh", str(repo / "bootstrap.sh")],
+            cwd=str(clean_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 3
+        stage1_report = json.loads(proc.stdout)
+        assert stage1_report["reason"] == "python_missing"
+        assert stage1_report["needs_consent"] is True
+        assert stage1_report["next"] == "./bootstrap.sh --install-python"

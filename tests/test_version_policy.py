@@ -141,12 +141,22 @@ def test_package_floor_is_3_12() -> None:
     assert core.REQUIRED == boot.REQUIRED
 
 
-def test_vendored_core_is_the_released_0_3_4() -> None:
+def test_vendored_core_is_the_released_0_5_0() -> None:
     manifest = json.loads((VENDOR / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((VENDOR / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.3.4"
-    assert manifest["tag"] == "v0.3.4"
-    assert manifest["commit"].startswith("0fcc374")
+    assert manifest["version"] == "0.5.0"
+    assert manifest["tag"] == "v0.5.0"
+    assert manifest["commit"].startswith("a08dacb")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest
+    expected_files = {
+        "bootstrap.sh",
+        "bootstrap.ps1",
+        "src/essay_writer/_vendor/python_mcp_bootstrap.py",
+    }
+    assert set(manifest["files"]) == expected_files
+    for rel, recorded_sha in manifest["files"].items():
+        path = ROOT / rel
+        assert path.is_file(), rel
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == recorded_sha, rel

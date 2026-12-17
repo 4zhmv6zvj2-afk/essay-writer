@@ -99,7 +99,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: zip decompression, staging and writing files into `Essay-writer/`, `uploads/`, and `KB1/`.
 
 ### S5 Bootstrap, Upload Installer & Release Self-Updater
-- paths: `first_run.py`, `src/essay_writer/install/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/install/first_run*.py`, `src/essay_writer/install/update.py`, `src/essay_writer/install/host_env.py`
+- paths: `bootstrap.sh`, `bootstrap.ps1`, `first_run.py`, `src/essay_writer/install/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/install/first_run*.py`, `src/essay_writer/install/update.py`, `src/essay_writer/install/host_env.py`
 - reached by: P1, P5
 - input: CLI flags, uploaded release zip + checksums, GitHub Releases JSON/Atom XML, downloaded `.tar.gz`, `SHA256SUMS`, `.sigstore.json`, remote `install.sh`.
 - invariants:
