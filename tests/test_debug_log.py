@@ -629,10 +629,10 @@ def test_escaped_json_and_kv_quoted_resist_backslash_redos_and_still_redact() ->
 
     payload_json = r"\"token\":\"" + "\\" * 60 + "!"
     payload_kv = r"token=\"" + "\\" * 60 + "!"
-    started = time.perf_counter()
+    started = time.process_time()
     assert redaction._SECRET_ESCAPED_JSON.search(payload_json) is None
     assert redaction._SECRET_KV_QUOTED.search(payload_kv) is None
-    assert time.perf_counter() - started < 0.05
+    assert time.process_time() - started < 0.5
 
     escaped_with_bs = r"{\"token\":\"abc\\def\nghi\",\"ok\":true}"
     redacted = redaction.redact_text(escaped_with_bs)

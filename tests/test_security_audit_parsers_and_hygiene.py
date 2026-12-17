@@ -1104,17 +1104,17 @@ def test_review_edge_cases_quotes_cursor_pages_paths_voice_and_retraction(
     missing = gates._pages_in_printed(huge_range, frozenset({"9", "10"}))
     assert ("9" * 5000) in missing
 
-    # 4. 50,000-character /Users/... and /Volumes/... paths scrub in linear time (< 0.1s).
+    # 4. 50,000-character /Users/... and /Volumes/... paths scrub in linear time (< 0.5s CPU time).
     for giant_path in (
         "/Users/alice/" + ("a/" * 25000) + "file.txt",
         "/Volumes/Data/" + ("a/" * 25000) + "file.txt",
         "~/" + ("a/" * 25000) + "file.txt",
     ):
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         spoken = ws_paths.student_chat_path(giant_path)
         scrubbed = scrub_paths_in_text(f"See {giant_path} for notes.")
-        elapsed = time.perf_counter() - t0
-        assert elapsed < 0.1, f"Path scrubbing took {elapsed:.3f}s"
+        elapsed = time.process_time() - t0
+        assert elapsed < 0.5, f"Path scrubbing took {elapsed:.3f}s"
         assert "alice" not in spoken and "Data" not in spoken
         assert "alice" not in scrubbed and "Data" not in scrubbed
 

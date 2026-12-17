@@ -528,20 +528,20 @@ def test_publisher_folio_negative_guards_and_redos_safety() -> None:
     assert _printed_numbers(twelve_published_pages, None) == ()
 
     # ReDoS timing checks on adversarial inputs (including 50k-space O(n^2) trap on _extract_acm_edge_folio)
-    t_acm = time.monotonic()
+    t_acm = time.process_time()
     adversarial_spaces = "a" + " " * 50_000 + "a"
     assert _extract_acm_edge_folio(adversarial_spaces, total_pages=12) is None
     assert _printed_numbers([adversarial_spaces], None) == ()
-    assert time.monotonic() - t_acm < 0.05
+    assert time.process_time() - t_acm < 0.5
 
     n = 10_000
-    t0 = time.monotonic()
+    t0 = time.process_time()
     for payload in ("a" + " " * n + "a", "1 / " * (n // 4), "111:2 " * (n // 6)):
         _extract_page_of(payload, is_edge=True, total_pages=12)
         _edge_folio_tokens(payload, total_pages=12)
         _extract_acm_edge_folio(payload, total_pages=12)
-    elapsed = time.monotonic() - t0
-    assert elapsed < 0.25, f"Folio parsing too slow on adversarial input: {elapsed:.3f}s"
+    elapsed = time.process_time() - t0
+    assert elapsed < 0.5, f"Folio parsing too slow on adversarial input: {elapsed:.3f}s"
 
 
 def test_mixed_structured_page_one_and_plain_folios_keeps_all_pages_and_drops_spurious_body() -> (

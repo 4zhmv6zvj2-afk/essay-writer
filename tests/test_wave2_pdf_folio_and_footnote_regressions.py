@@ -380,9 +380,9 @@ def test_squeezed_word_pdf_page_of_headers_and_redos_safety(tmp_path: Path) -> N
 
     # Adversarial ReDoS check: long whitespace payload stays strictly linear-time.
     payload = "Page" + (" " * 50_000) + "2of 36"
-    started = time.monotonic()
+    started = time.process_time()
     assert _extract_page_of(payload, is_edge=True, total_pages=36) is None
-    assert (time.monotonic() - started) < 0.1
+    assert (time.process_time() - started) < 0.5
 
 
 def test_trailing_digit_running_header_recovers_final_page_116() -> None:

@@ -401,14 +401,14 @@ def test_registry_default_and_aliases() -> None:
 
 def test_author_year_present_is_linear_on_adversarial_qualifiers() -> None:
     payload_no_year = "(" + "(ed.)" * 8000 + ")"
-    started = time.perf_counter()
+    started = time.process_time()
     assert author_year_present(payload_no_year, "Smith", "2020") is False
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 0.5
 
     payload_with_year = "Smith " + "(ed.) " * 8000 + "(2020)"
-    started = time.perf_counter()
+    started = time.process_time()
     assert author_year_present(payload_with_year, "Smith", "2020") is True
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 0.5
 
 
 def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:

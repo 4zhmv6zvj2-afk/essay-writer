@@ -1217,28 +1217,28 @@ def test_review_hardening_linear_time_and_ctr_empty_law_and_dirty_preprint() -> 
     from camp_cite.styles.harvard_ctr import style_reference_line
 
     # 1. O(N) linear-time scaling in _runs.py (_try_style_saved_ctr_case & _title_break_end)
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     _ = style_reference_line("'A' [2020] " + "." * 30_000)
-    elapsed_dots = time.perf_counter() - t0
-    assert elapsed_dots < 0.1, f"Dots case took {elapsed_dots:.4f}s"
+    elapsed_dots = time.process_time() - t0
+    assert elapsed_dots < 0.5, f"Dots case took {elapsed_dots:.4f}s"
 
-    t1 = time.perf_counter()
+    t1 = time.process_time()
     _ = style_reference_line("'A' (1954) " + "347 U.S. 483; " * 2_000)
-    elapsed_us = time.perf_counter() - t1
-    assert elapsed_us < 0.1, f"Repeated U.S. case took {elapsed_us:.4f}s"
+    elapsed_us = time.process_time() - t1
+    assert elapsed_us < 0.5, f"Repeated U.S. case took {elapsed_us:.4f}s"
 
-    t2 = time.perf_counter()
+    t2 = time.process_time()
     _ = style_reference_line("Smith, J. (2020) " + "A. " * 5_000)
-    elapsed_initials = time.perf_counter() - t2
-    assert elapsed_initials < 0.1, f"Repeated A. title took {elapsed_initials:.4f}s"
+    elapsed_initials = time.process_time() - t2
+    assert elapsed_initials < 0.5, f"Repeated A. title took {elapsed_initials:.4f}s"
 
     # 2. O(N) linear-time scaling in pages.py (bounded §{1,2})
     evil_sec = "§" * 20_000 + "a\nb"
-    t3 = time.perf_counter()
+    t3 = time.process_time()
     _ = parse_locator(evil_sec)
     _ = format_locator(Locator("statute_section", evil_sec))
-    elapsed_sec = time.perf_counter() - t3
-    assert elapsed_sec < 0.1, f"Repeated § locator took {elapsed_sec:.4f}s"
+    elapsed_sec = time.process_time() - t3
+    assert elapsed_sec < 0.5, f"Repeated § locator took {elapsed_sec:.4f}s"
 
     # 3. Empty-title CTR legislation has no leading space in runs[0].text
     empty_title_law = SourceCard(

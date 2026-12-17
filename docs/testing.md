@@ -84,6 +84,13 @@ CI runs pytest with `--durations=25`. The 25 slowest tests are printed at
 the end of each test job. A flaky test is fixed, or it is listed here with
 an issue. The suite does not retry a failure. The quarantine list is empty.
 
+Linear-time and ReDoS regression guards must measure CPU time with
+`time.process_time()` and enforce a ceiling of at least `0.5s` (`1.0s` for
+multi-pass 50k–100k scans), never tight wall-clock cutoffs like `< 0.05s` or
+`< 0.1s`, because CI runs 4 parallel `pytest -n 4` workers across 4 Python
+versions on shared runners. `tests/test_security_and_ownership_contracts.py`
+enforces that floor.
+
 A test that needs a real terminal uses the `requires_pty` fixture and skips
 when the host has no pty. CI fails that skip instead of hiding it. No test
 calls `ps`. Network tests stub the socket; they do not open one.
