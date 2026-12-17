@@ -1001,6 +1001,7 @@ def cmd_conversations() -> None:
         "OPENROUTER_API_KEY",
         "ESSAY_WRITER_DECISION_MODEL",
         "ESSAY_WRITER_DECISION_RERANK",
+        "ESSAY_WRITER_DECISION_PROVIDER",
         "GOOGLE_APPLICATION_CREDENTIALS",
     ):
         os.environ.pop(var, None)

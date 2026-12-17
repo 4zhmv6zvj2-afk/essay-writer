@@ -116,6 +116,25 @@ If you prefer a single API key instead of Google Cloud:
 
 ---
 
+## Switch Providers Without Deleting Keys
+
+If you have more than one provider saved (for example, both Google Cloud and OpenRouter) or want to pause neural reranking temporarily without deleting your saved keys, set a provider preference:
+
+- **Cross-platform command (macOS, Linux, and Windows):**
+  ```text
+  essay-writer --set-provider openrouter
+  essay-writer --set-provider google_cloud
+  essay-writer --set-provider gemini
+  essay-writer --set-provider local
+  essay-writer --set-provider auto
+  ```
+  - `auto` (default): tries configured providers in order (**Google Cloud** -> **Google AI Studio** -> **OpenRouter**) and falls back to the free built-in local ranker if needed.
+  - `google_cloud`, `gemini`, or `openrouter`: pins neural reranking strictly to that single provider (falling back directly to the free local ranker if it fails or is not yet configured — never silently calling another saved provider) and saves `ESSAY_WRITER_DECISION_RERANK="1"`.
+  - `local` (aliases: `free_only`, `free`): pauses neural reranking onto the free built-in local ranker with zero network calls while keeping all saved keys intact.
+- **Environment variable override:** Setting `ESSAY_WRITER_DECISION_PROVIDER` (`auto`, `google_cloud`, `gemini`, `openrouter`, or `local`) in your shell or MCP environment overrides the saved preference for that session without modifying `setup.secrets.json`.
+
+---
+
 ## Checking Status, Turning Off, or Clearing Saved Keys
 
 - **Zero-network health check:** Run `essay-writer --health` (or ask in chat via `essay_system(action="health")`) and inspect the `decision_reranker` block (`enabled`, `mode`, and non-secret boolean flags — zero paths, zero tokens, zero network calls).

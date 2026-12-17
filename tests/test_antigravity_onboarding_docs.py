@@ -173,8 +173,11 @@ def test_decision_reranker_setup_doc_links_traps_and_skill_pointer() -> None:
         "essay-writer --set-keys",
         "essay-writer --test-keys",
         "essay-writer --clear-key",
+        "essay-writer --set-provider",
         "essay_writer_decision_rerank",
         "essay_writer_decision_model",
+        "essay_writer_decision_provider",
+        "switch providers without deleting keys",
         "linux",
         "windows",
     ):
@@ -220,4 +223,5 @@ def test_decision_reranker_setup_doc_links_traps_and_skill_pointer() -> None:
     assert "essay-writer --set-keys" in skill
     assert "essay-writer --test-keys" in skill
     assert "essay-writer --clear-key" in skill
+    assert "essay-writer --set-provider" in skill
     assert "smarter paper filtering" in skill.casefold()

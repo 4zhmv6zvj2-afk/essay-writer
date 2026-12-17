@@ -887,6 +887,7 @@ def test_offline_env_isolation_strips_decision_vars(tmp_path: Path) -> None:
         "OPENROUTER_API_KEY",
         "ESSAY_WRITER_DECISION_MODEL",
         "ESSAY_WRITER_DECISION_RERANK",
+        "ESSAY_WRITER_DECISION_PROVIDER",
         "GOOGLE_APPLICATION_CREDENTIALS",
     ):
         assert var not in os.environ
@@ -1012,6 +1013,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
     assert base == {
         "enabled": False,
         "mode": "local_only",
+        "provider_preference": "auto",
         "google_cloud_project_present": False,
         "adc_present": False,
         "adc_authorized_user": False,
@@ -1079,6 +1081,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
     assert sym_health == {
         "enabled": False,
         "mode": "local_only",
+        "provider_preference": "auto",
         "google_cloud_project_present": True,
         "adc_present": False,
         "adc_authorized_user": False,
@@ -1116,6 +1119,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
     assert gcp_health == {
         "enabled": True,
         "mode": "google_cloud",
+        "provider_preference": "auto",
         "google_cloud_project_present": True,
         "adc_present": True,
         "adc_authorized_user": True,
@@ -1471,3 +1475,248 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         secret_question,
     ):
         assert forbidden not in combined_logs
+
+
+def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert decision_client.PROVIDER_ENV == "ESSAY_WRITER_DECISION_PROVIDER"
+    assert decision_client.VALID_PROVIDER_PREFERENCES == (
+        "auto",
+        "google_cloud",
+        "gemini",
+        "openrouter",
+        "local",
+    )
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    gcloud_dir = workspace / ".config" / "gcloud"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-pref",
+            "client_secret": "csec-pref",
+            "refresh_token": "rtok-pref",
+        },
+    )
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "GOOGLE_CLOUD_PROJECT": "essay-pref-1234",
+            "GEMINI_API_KEY": "gem-pref-secret",
+            "OPENROUTER_API_KEY": "or-pref-secret",
+        },
+    )
+
+    ctx = RelevanceContext(question="Does transit investment reduce car commutes?")
+    papers = [
+        {
+            "title": "Municipal Transit Expansion Study",
+            "year": 2024,
+            "primary_topic": "Transport",
+            "abstract": "Rail and bus expansion reduces commuter car trips across cities. " * 3,
+        }
+    ]
+    q = [decision_client.DecisionQuestion("fit", "noul", "Is it relevant?")]
+
+    called_hosts: list[str] = []
+
+    def _ok_transport(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        called_hosts.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-pref-1", "expires_in": 3600})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        answers = {
+            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+
+    # 1. Default ("auto"): prefers Google Cloud.
+    assert decision_client._provider_preference() == "auto"
+    assert decision_client._configured_providers() == (
+        "google_cloud",
+        "google_ai_studio",
+        "openrouter",
+    )
+    h_auto = decision_client.decision_reranker_health()
+    assert h_auto["enabled"] is True
+    assert h_auto["mode"] == "google_cloud"
+    assert h_auto["provider_preference"] == "auto"
+    res_auto = decision_client.evaluate_decisions("paper text", q)
+    assert res_auto is not None
+    assert called_hosts == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
+
+    # 2. Pinned "openrouter": uses ONLY OpenRouter, never Google Cloud or Gemini.
+    called_hosts.clear()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    assert decision_client._configured_providers() == ("openrouter",)
+    h_or = decision_client.decision_reranker_health()
+    assert h_or["enabled"] is True
+    assert h_or["mode"] == "openrouter"
+    assert h_or["provider_preference"] == "openrouter"
+    assert decision_client.evaluate_decisions("paper text", q) is not None
+    assert called_hosts == ["openrouter.ai"]
+    called_hosts.clear()
+    assert decision_client.rerank_search_candidates(papers, ctx) is not None
+    assert called_hosts == ["openrouter.ai"]
+
+    # Even when OpenRouter fails, strict pinning does NOT fall back to Google Cloud or Gemini!
+    called_hosts.clear()
+
+    def _fail_openrouter(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        called_hosts.append(host)
+        return _resp({"error": "upstream down"}, status=500)
+
+    monkeypatch.setattr(safe_url, "open_url", _fail_openrouter)
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert called_hosts == ["openrouter.ai"]
+    called_hosts.clear()
+    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert called_hosts == ["openrouter.ai"]
+
+    # 3. Pinned "google_cloud": uses ONLY Google Cloud; failure never calls Gemini or OpenRouter.
+    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+    called_hosts.clear()
+    decision_client.clear_decision_token_cache()
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+    assert decision_client._configured_providers() == ("google_cloud",)
+    h_gcp = decision_client.decision_reranker_health()
+    assert h_gcp["enabled"] is True
+    assert h_gcp["mode"] == "google_cloud"
+    assert h_gcp["provider_preference"] == "google_cloud"
+    assert decision_client.rerank_search_candidates(papers, ctx) is not None
+    assert called_hosts == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
+
+    called_hosts.clear()
+
+    def _fail_aiplatform(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        called_hosts.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-pref-2", "expires_in": 3600})
+        return _resp({"error": "gcp down"}, status=503)
+
+    monkeypatch.setattr(safe_url, "open_url", _fail_aiplatform)
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert called_hosts == ["aiplatform.googleapis.com"]
+
+    # 4. Pinned "gemini" (and "google_ai_studio" alias with whitespace/case): uses ONLY AI Studio.
+    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+    for raw_gem in ("gemini", "  Google_AI_Studio  "):
+        called_hosts.clear()
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", raw_gem)
+        assert decision_client._provider_preference() == "gemini"
+        assert decision_client._configured_providers() == ("google_ai_studio",)
+        h_gem = decision_client.decision_reranker_health()
+        assert h_gem["enabled"] is True
+        assert h_gem["mode"] == "gemini_api_key"
+        assert h_gem["provider_preference"] == "gemini"
+        assert decision_client.rerank_search_candidates(papers, ctx) is not None
+        assert called_hosts == ["generativelanguage.googleapis.com"]
+
+    called_hosts.clear()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            called_hosts.append(urllib.parse.urlsplit(url).hostname or "") or _resp({}, status=500)
+        ),
+    )
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert called_hosts == ["generativelanguage.googleapis.com"]
+
+    # 5. Pinned "local" (and "free" / "free_only" / "free-only" aliases): zero network calls while preserving all saved keys.
+    for raw_local in ("local", "free", "free_only", "  Free-Only  "):
+        assert decision_client.normalize_provider_preference(raw_local) == "local"
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", raw_local)
+        assert decision_client._provider_preference() == "local"
+        monkeypatch.setattr(
+            safe_url,
+            "open_url",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("local mode must make zero network calls")
+            ),
+        )
+        assert decision_client._configured_providers() == ()
+        assert decision_client._rerank_opted_in() is False
+        assert decision_client.evaluate_decisions("paper text", q) is None
+        assert decision_client.rerank_search_candidates(papers, ctx) is None
+    h_local = decision_client.decision_reranker_health()
+    assert h_local == {
+        "enabled": False,
+        "mode": "local_only",
+        "provider_preference": "local",
+        "google_cloud_project_present": True,
+        "adc_present": True,
+        "adc_authorized_user": True,
+        "gemini_key_present": True,
+        "openrouter_key_present": True,
+    }
+
+
+def test_decision_provider_env_override_unrecognized_fallback_and_off_wins(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "ESSAY_WRITER_DECISION_PROVIDER": "openrouter",
+            "GEMINI_API_KEY": "gem-secret-override",
+            "OPENROUTER_API_KEY": "or-secret-override",
+        },
+    )
+
+    # Saved secret "openrouter" applies when env is unset.
+    assert decision_client._provider_preference() == "openrouter"
+    h_saved = decision_client.decision_reranker_health()
+    assert h_saved["mode"] == "openrouter"
+    assert h_saved["provider_preference"] == "openrouter"
+
+    # Env overrides saved secret.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    assert decision_client._provider_preference() == "gemini"
+    h_env = decision_client.decision_reranker_health()
+    assert h_env["mode"] == "gemini_api_key"
+    assert h_env["provider_preference"] == "gemini"
+
+    # Unrecognized env falls back safely to "auto" (does not leak into health or crash).
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "nonexistent_provider")
+    assert decision_client._provider_preference() == "auto"
+    h_unknown = decision_client.decision_reranker_health()
+    assert h_unknown["provider_preference"] == "auto"
+    assert h_unknown["mode"] == "gemini_api_key"
+
+    # ESSAY_WRITER_DECISION_RERANK="0" still disables even with pinned provider in env.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "0")
+    h_off = decision_client.decision_reranker_health()
+    assert h_off["enabled"] is False
+    assert h_off["mode"] == "local_only"
+    assert h_off["provider_preference"] == "openrouter"
+
+    # Unconfigured pinned provider stays local_only even when another provider is configured.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+    h_unconf = decision_client.decision_reranker_health()
+    assert h_unconf["enabled"] is False
+    assert h_unconf["mode"] == "local_only"
+    assert h_unconf["provider_preference"] == "google_cloud"
+    assert decision_client._configured_providers() == ()
+
+    # Ambient ESSAY_WRITER_DECISION_PROVIDER without ESSAY_WRITER_DECISION_RERANK stays disabled.
+    _write_setup_secrets(workspace, {"OPENROUTER_API_KEY": "or-secret-override"})
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_RERANK", raising=False)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    h_no_optin = decision_client.decision_reranker_health()
+    assert h_no_optin["enabled"] is False
+    assert h_no_optin["mode"] == "local_only"
+    assert h_no_optin["provider_preference"] == "openrouter"

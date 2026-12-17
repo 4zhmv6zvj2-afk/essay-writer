@@ -49,6 +49,7 @@ def _isolated_home(tmp_path_factory):
             "OPENROUTER_API_KEY",
             "ESSAY_WRITER_DECISION_MODEL",
             "ESSAY_WRITER_DECISION_RERANK",
+            "ESSAY_WRITER_DECISION_PROVIDER",
             "GOOGLE_APPLICATION_CREDENTIALS",
         ):
             mp.delenv(var, raising=False)
@@ -88,6 +89,7 @@ def workspace(tmp_path):
                 "OPENROUTER_API_KEY",
                 "ESSAY_WRITER_DECISION_MODEL",
                 "ESSAY_WRITER_DECISION_RERANK",
+                "ESSAY_WRITER_DECISION_PROVIDER",
                 "GOOGLE_APPLICATION_CREDENTIALS",
             ):
                 mp.delenv(var, raising=False)
