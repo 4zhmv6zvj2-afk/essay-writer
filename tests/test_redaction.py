@@ -180,3 +180,60 @@ def test_redacts_double_quoted_headers_inline_kv_google_oauth_and_query_key() ->
     t0 = time.monotonic()
     _ = redaction.redact_text(adv)
     assert time.monotonic() - t0 < 1.0
+
+
+def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() -> None:
+    s1 = "secret_val_123"
+    s2_id = "id_part_456"
+    s2_sec = "secret_part_123"
+    s3 = "dXNlcjpwYXNz"
+    s4 = "tok_quoted_123"
+    s5 = "tok_single_789"
+    s6_a = "multi_part_a"
+    s6_b = "multi_part_b"
+
+    sample = "\n".join(
+        [
+            f'Authorization: ApiKey "{s1}"',
+            f"Authorization: ApiKey {s2_id} {s2_sec}",
+            f'Proxy-Authorization: Basic "{s3}"',
+            f'Authorization: Bearer "{s4}"',
+            f"req Authorization: ApiKey '{s1}'",
+            f"req Authorization: ApiKey {s2_id} {s2_sec}",
+            f'req Proxy-Authorization: Basic "{s3}"',
+            f'req Authorization: Bearer "{s4}"',
+            f"req Authorization: Token '{s5}'",
+            f"Authorization: Bearer {s6_a} {s6_b}",
+            f"Proxy-Authorization: Basic {s6_a} {s6_b}",
+            f'curl -H "Authorization: Bearer {s6_a} {s6_b}" https://api.example.org/v1',
+            f"curl -H 'Proxy-Authorization: Basic {s6_a} {s6_b}' https://api.example.org/v1",
+        ]
+    )
+
+    scrubbed = redaction.redact_text(sample)
+    for secret in (s1, s2_id, s2_sec, s3, s4, s5, s6_a, s6_b):
+        assert secret not in scrubbed, f"leaked {secret!r} in {scrubbed!r}"
+    assert "https://api.example.org/v1" in scrubbed
+    assert redaction.redact_text(scrubbed) == scrubbed
+
+    # Valid JSON structure is preserved for both top-level keys and embedded header values.
+    raw_json = json.dumps(
+        {
+            "authorization": f'Bearer "{s4}"',
+            "proxy-authorization": f'Basic "{s3}"',
+            "header_note": f"Authorization: Bearer {s6_a} {s6_b}",
+            "ok": True,
+        }
+    )
+    parsed = json.loads(redaction.redact_text(raw_json))
+    assert parsed["authorization"] == redaction.REDACTED
+    assert parsed["proxy-authorization"] == redaction.REDACTED
+    assert s6_a not in parsed["header_note"]
+    assert s6_b not in parsed["header_note"]
+    assert parsed["ok"] is True
+
+    # Strictly linear O(N) runtime on adversarial backslash/quote tails after Bearer/Basic.
+    adv = 'Authorization: Basic "' + "\\" * 4000 + "!\n"
+    t0 = time.monotonic()
+    _ = redaction.redact_text(adv)
+    assert time.monotonic() - t0 < 0.5
