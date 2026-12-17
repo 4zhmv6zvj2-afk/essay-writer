@@ -511,7 +511,7 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
     assert plugin.render_cluster(c_trunc, plan).inline_text == "(Jones et al., forthcoming)"
     assert (
         plugin.render_cluster(c_multi4, plan).inline_text
-        == "(van der Berg et al., 2021, pp. iv-vi)"
+        == "(van der Berg et al., 2021, pp. iv\u2013vi)"
     )
     assert (
         plugin.render_cluster(c_sec, plan).inline_text
@@ -521,13 +521,13 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
 
     bib = plugin.render_bibliography(plan)
     by_id = {entry.source_id: entry for entry in bib}
-    assert by_id["plato"].text == "Plato (no date) The Republic. London: Penguin."
-    assert by_id["zhang"].text == "Zhang Wei (in press) Urban logistics. Beijing: Academic Press."
+    assert by_id["plato"].text == "Plato (no date) The republic. Penguin."
+    assert by_id["zhang"].text == "Zhang Wei (in press) Urban logistics. Academic Press."
     assert "Jones, M. et al. (forthcoming)" in by_id["trunc"].text
-    assert "in D. Green (ed.) Handbook of Public Law." in by_id["chapter"].text
+    assert "in D. Green (ed.) Handbook of public law." in by_id["chapter"].text
     assert "14 May" in by_id["news"].text
     assert "(Accessed: 1 June 2024)" in by_id["news"].text
-    assert "pp. iv-xii" in by_id["multi4"].text
+    assert "pp. iv\u2013xii" in by_id["multi4"].text
 
     # End-to-end check for dict-sourced records and parity with camp_cite_adapter
     raw_sources = [
@@ -582,10 +582,10 @@ def test_harvard_ctr_contributors_dates_and_catalog_parity() -> None:
     bib_entries = plugin.render_bibliography(mapped_plan)
     assert [e.source_id for e in bib_entries] == ["a1", "a2", "org1"]
     assert bib_entries[0].text == (
-        "Smith, A. (2020a) 'Apples in policy', Policy Review, 4(2), pp. 10-20. "
-        "Available at: doi:10.1000/a1."
+        "Smith, A. (2020a) 'Apples in policy', Policy Review, 4(2), pp. 10\u201320. "
+        "Available at: https://doi.org/10.1000/a1"
     )
-    assert bib_entries[1].text == "Smith, A. (2020b) Bananas in policy. Oxford: OUP."
+    assert bib_entries[1].text == "Smith, A. (2020b) Bananas in policy. OUP."
     org_text, org_runs = format_reference_for_style(raw_sources[2], referencing_style="harvard_ctr")
     assert bib_entries[2].text == org_text
     assert tuple((r.text, r.italic) for r in bib_entries[2].runs if r.text) == org_runs

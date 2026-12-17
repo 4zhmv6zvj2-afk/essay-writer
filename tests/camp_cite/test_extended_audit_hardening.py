@@ -708,10 +708,10 @@ def test_ctr_dirty_genre_broadcast_tv_episode_and_films_proceedings_dedup() -> N
     assert cites["tv_ep"].parenthetical == "('Ozymandias', 2013)"
     assert _italic_spans(cites["tv_ep"].parenthetical_runs) == []
 
-    # Published proceedings omits redundant conference_name and normalizes en-dash in day_month
-    assert by_id["cp_dup"].text.count("Annual Energy Symposium") == 1
-    assert "12-14 June" in by_id["cp_dup"].text
-    assert "\u2013" not in by_id["cp_dup"].text
+    # Published proceedings omits redundant conference_name, uses sentence case and en-dash in day_month
+    assert by_id["cp_dup"].text.casefold().count("annual energy symposium") == 1
+    assert "12\u201314 June" in by_id["cp_dup"].text
+    assert "\u2013" in by_id["cp_dup"].text
 
 
 def test_ctr_hygiene_versions_ep_promotion_empty_case_title_quotes_and_ai_aliases() -> None:

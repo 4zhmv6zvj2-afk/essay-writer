@@ -18,9 +18,12 @@ from camp_cite.styles.harvard_ctr._common import (
     article_label,
     doi_label,
     edition_label,
+    format_ctr_work_title,
+    is_advance_online_ctr,
     issue_label,
     italicize_et_al_runs,
     needs_accessed_date,
+    normalize_ctr_pages,
     resolve_author_string,
     split_chapter_container,
     volume_label,
@@ -77,7 +80,7 @@ def format_reference_styled(
     style: Mapping[str, Any] | None = None,
 ) -> StyledLine:
     """Build a styled Harvard reference line (text + italic runs) in a single pass."""
-    # Dispatch all 8 extended CTR 12th ed. templates FIRST (before container early-return!).
+    # Dispatch all 8 extended CTR 13th ed. templates FIRST (before container early-return!).
     extended = format_extended_reference_ctr(
         source,
         missing_year=missing_year,
@@ -96,6 +99,8 @@ def format_reference_styled(
     title = clean_text(source.get("title"))
     if title and ("\n" in title or "\r" in title):
         title = re.sub(r"\s++", " ", title).strip()
+    if title:
+        title = format_ctr_work_title(source, title)
     container = clean_text(source.get("container"))
     volume = volume_label(source.get("volume"))
     issue = issue_label(source.get("issue"))
@@ -106,8 +111,9 @@ def format_reference_styled(
         if not article_number:
             article_number = raw_pages
         pages = None
+    if pages:
+        pages = normalize_ctr_pages(pages)
     edition = edition_label(source.get("edition"))
-    place = clean_text(source.get("place"))
     publisher = clean_text(source.get("publisher")) or clean_text(source.get("institution"))
     url = clean_text(source.get("url"))
     doi = doi_label(source.get("doi"))
@@ -190,14 +196,25 @@ def format_reference_styled(
         is_journal = (not is_chapter) and (
             src_type in _JOURNAL_TYPES
             or bool(volume or issue or article_number)
-            or (bool(doi) and not place)
+            or bool(doi)
             or _has_journal_cue(italic_container)
         )
+        if is_chapter:
+            italic_container = format_ctr_work_title(
+                source, italic_container, provenance_key="container_title"
+            )
         gap()
         if chapter_prefix:
             parts.append((chapter_prefix, False))
         parts.append((italic_container, True))
-        if is_preprint:
+        if (
+            is_journal
+            and is_advance_online_ctr(source)
+            and not (volume or issue or pages or article_number)
+        ):
+            adv_lbl = "pre-proof" if genre_key in {"pre-proof", "preproof"} else "in press"
+            parts.append((f" ({adv_lbl})", False))
+        elif is_preprint:
             parts.append((" [Preprint]", False))
         book_extras: list[str] = []
         if is_chapter or (not is_journal and not is_news and not (volume or issue)):
@@ -205,11 +222,7 @@ def format_reference_styled(
                 book_extras.append(edition)
             if translator:
                 book_extras.append(translator)
-            if place and publisher:
-                book_extras.append(f"{place}: {publisher}")
-            elif place:
-                book_extras.append(place)
-            elif publisher:
+            if publisher:
                 book_extras.append(publisher)
         detail = ""
         if pub_date and not is_chapter and not volume and not issue:
@@ -268,11 +281,7 @@ def format_reference_styled(
         extras.append(f"{genre} {number}" if number else genre)
     elif number:
         extras.append(number)
-    if place and publisher:
-        extras.append(f"{place}: {publisher}")
-    elif place:
-        extras.append(place)
-    elif publisher:
+    if publisher:
         extras.append(publisher)
     web = needs_accessed_date(
         source,
@@ -284,10 +293,14 @@ def format_reference_styled(
         url=url,
     )
     locator = _locator(doi, url, accessed, web=web)
+    anon_title_with_year = bool(title and not author and year)
     if parts or extras:
         joined_extras = _join_sentences(extras)
         if joined_extras:
-            sep = (" " if _ends_terminal(parts) else ". ") if parts else ""
+            if anon_title_with_year:
+                sep = " "
+            else:
+                sep = (" " if _ends_terminal(parts) else ". ") if parts else ""
             tail = sep + joined_extras
             if locator:
                 loc_sep = " " if tail[-1] in ".!?" else ". "

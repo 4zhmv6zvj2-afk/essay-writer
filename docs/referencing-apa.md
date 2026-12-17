@@ -132,10 +132,10 @@ When an assignment brief does not specify References formatting, `apa7` provides
 | Multiple sources in brackets | Alphabetical order; same-author years collapsed | Chronological order (oldest first) |
 | Missing year | `n.d.` (`n.d.-a`, `n.d.-b`) | `no date` (`no date a`, `no date b`) |
 | Secondary citations | `as cited in` | `cited in` |
-| Page ranges | En-dash (`12–14`); no `pp.` on journal articles | Hyphen (`12-14`); `pp.` on journal articles |
-| Publisher city on books | Omitted | Included (`Place: Publisher`) |
+| Page ranges | En-dash (`12–14`); no `pp.` on journal articles | En-dash (`12–14`); `pp.` on journal articles |
+| Publisher city on books | Omitted | Omitted (13th ed.) |
 | Edition label | `2nd ed.` | `2nd edn.` |
-| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing period | `Available at: doi:...` or `Available at: URL` |
+| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing period | `Available at: https://doi.org/...` or `Available at: URL` (no trailing period after DOI/URL) |
 | Retrieval / access dates | Only on dynamic/unarchived webpages (`is_dynamic_web=True`) | Printed as `(Accessed: D Month YYYY)` on web sources |
 | Group-author abbreviations | Introduced on first cite `[ABBR]`, then `ABBR` | Full name retained |
 | Reference author cap | Up to 20 listed; 21+ uses first 19 `, ... ` last | All authors listed |

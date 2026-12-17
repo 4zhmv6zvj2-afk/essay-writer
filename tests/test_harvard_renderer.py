@@ -132,8 +132,8 @@ def _introduction() -> str:
 
 def test_style_file_names_the_edition_and_its_source() -> None:
     style = load_style()
-    assert style["edition"] == "Cite Them Right author-date"
-    assert "CC BY 4.0" in style["source"]
+    assert style["edition"] == "Cite Them Right (13th ed.)"
+    assert "Cite Them Right (13th ed.)" in style["source"]
     assert "docs/referencing-harvard.md" in style["source"]
     assert style["et_al_from"] == 4
     assert style["author_and"] == "and"
@@ -186,7 +186,7 @@ def test_family_names_pages_organisation_and_a_missing_year() -> None:
     assert _cite([{"source_id": "org"}], sources) == "(United Nations, 1996)"
     assert _cite([{"source_id": "missing"}], sources) == "(Khan, no date)"
     assert _cite([{"source_id": "one", "page": "32"}], sources) == "(Khan, 2021, p. 32)"
-    assert _cite([{"source_id": "one", "page": "31-32"}], sources) == "(Khan, 2021, pp. 31-32)"
+    assert _cite([{"source_id": "one", "page": "31-32"}], sources) == "(Khan, 2021, pp. 31\u201332)"
     assert "(Alpha et al." not in _ref_lines(["four"], sources)[0]
     assert "Alpha, A., Beta, B., Gamma, C. and Delta, D. (2020)" in _ref_lines(["four"], sources)[0]
     assert _ref_lines(["missing"], sources) == [_ref_line({**missing, "year": "no date"})]
@@ -1308,19 +1308,32 @@ def test_labels_are_read_from_the_style_file() -> None:
 def test_recorded_sources_render_in_list_order() -> None:
     ok_entries = _entries("okavango-brief-v1", "PHIL5001HK")
     ok_rendered = [_ref_lines([entry["source_id"]], [entry])[0] for entry in ok_entries]
-    assert ok_rendered == [_expected_line(entry) for entry in ok_entries]
+    assert ok_rendered == [
+        "International human right to water and environmental protection concerning the Senegal River (no date). Available at: https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf",
+        "Analysis on management policies on water quantity conflict in transboundary rivers embedded with virtual water—Using ili river as the case (no date). Available at: https://doi.org/10.3390/su14159406",
+        "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022 (no date). Available at: https://doi.org/10.1038/s41597-024-04123-0",
+        "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review (no date). Available at: https://doi.org/10.3389/frwa.2022.1024055",
+        "The disappearing colorado river: historic and modern attempts to manage the lifeline of the united states southwest (no date). Available at: https://doi.org/10.4236/ojss.2021.1111027",
+        "A strategic environmental water rights market for Colorado River reallocation (no date). Available at: https://doi.org/10.1038/s41893-025-01585-x",
+        "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights (no date). Available at: https://doi.org/10.58590/leoh.2026.005",
+        "Biocultural ethics for human–river–biosphere co-inhabitation (no date). Available at: https://doi.org/10.3390/philosophies11040123",
+        "The allocation of riparian water rights (no date). Available at: https://doi.org/10.1007/s10640-025-01044-3",
+        "Community perceptions of environmental water: a review (no date). Available at: https://doi.org/10.1017/s0376892923000036",
+        "Tradeoffs between water uses and environmental flows: a hydroeconomic analysis in the ebro basin (no date). Available at: https://doi.org/10.1007/s11269-019-02254-3",
+        "Water allocation using the bankruptcy model: a case study of the missouri river (no date). Available at: https://doi.org/10.3390/w12030619",
+    ]
     assert ok_rendered == [_builder_line(entry) for entry in ok_entries]
 
     synth_entries = _entries("synth-mark-brief-v1", "SYN6004AA")
     synth_rendered = [_ref_lines([entry["source_id"]], [entry])[0] for entry in synth_entries]
     assert synth_rendered == [
-        "Saeed, M.A. and Kersten, W. (2019) Drivers of Sustainable Supply Chain Management: Identification and Classification. Available at: doi:10.3390/su11041137.",
-        "Siems, E., Seuring, S.A. and Schilling, L. (2022) Stakeholder roles in sustainable supply chain management: a literature review. Available at: doi:10.1007/s11573-022-01117-5.",
-        "Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016) Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective. Available at: doi:10.1371/journal.pone.0147502.",
-        "Mukhsin, M. and Suryanto, T. (2022) The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage. Available at: doi:10.3390/su14020818.",
-        "Karcıoğlu, R. and Öztürk, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: doi:10.55094/hoec.1.1.05.",
-        "Ivanov, D. (2020) Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic. Available at: doi:10.1007/s10479-020-03640-6.",
-        "Ruiz‐Benítez, R. and López, C. (2026) Supply chain strategies adoption for sustainability under budgetary pressure. Available at: doi:10.1007/s12063-026-00596-x.",
+        "Saeed, M.A. and Kersten, W. (2019) Drivers of sustainable supply chain management: identification and classification. Available at: https://doi.org/10.3390/su11041137",
+        "Siems, E., Seuring, S.A. and Schilling, L. (2022) Stakeholder roles in sustainable supply chain management: a literature review. Available at: https://doi.org/10.1007/s11573-022-01117-5",
+        "Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016) Sustainability in supply chain management: aggregate planning from sustainability perspective. Available at: https://doi.org/10.1371/journal.pone.0147502",
+        "Mukhsin, M. and Suryanto, T. (2022) The effect of sustainable supply chain management on company performance mediated by competitive advantage. Available at: https://doi.org/10.3390/su14020818",
+        "Karcıoğlu, R. and Öztürk, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: https://doi.org/10.55094/hoec.1.1.05",
+        "Ivanov, D. (2020) Viable supply chain model: integrating agility, resilience and sustainability perspectives—Lessons from and thinking beyond the COVID-19 pandemic. Available at: https://doi.org/10.1007/s10479-020-03640-6",
+        "Ruiz‐Benítez, R. and López, C. (2026) Supply chain strategies adoption for sustainability under budgetary pressure. Available at: https://doi.org/10.1007/s12063-026-00596-x",
     ]
 
 
@@ -1351,7 +1364,10 @@ def test_synth_reference_list_is_alphabetical() -> None:
         "Stakeholder roles in sustainable supply chain management: a literature review",
         "Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective",
     ]
-    indexes = [next(index for index, line in enumerate(lines) if title in line) for title in titles]
+    indexes = [
+        next(index for index, line in enumerate(lines) if title.casefold() in line.casefold())
+        for title in titles
+    ]
     assert indexes == list(range(len(titles)))
     assert all("2022a" not in line for line in lines)
 
@@ -1360,26 +1376,30 @@ def test_okavango_reference_list_sorts_untitled_authors_by_title() -> None:
     entries = _entries("okavango-brief-v1", "PHIL5001HK")
     lines = _ref_lines([entry["source_id"] for entry in entries], entries)
     order = sorted((entry["title"] for entry in entries), key=str.casefold)
-    indexes = [next(index for index, line in enumerate(lines) if title in line) for title in order]
+    indexes = [
+        next(index for index, line in enumerate(lines) if title.casefold() in line.casefold())
+        for title in order
+    ]
     assert indexes == list(range(len(order)))
     assert all(
-        line.startswith(f"{title} (no date)") for title, line in zip(order, lines, strict=True)
+        line.casefold().startswith(f"{title.casefold()} (no date)")
+        for title, line in zip(order, lines, strict=True)
     )
 
 
 def test_lookup_works_render_in_fixture_order() -> None:
     expected = {
         "lookup-official-fields-v1": [
-            "Lovelace, A. (2019) Open lane under a named limit. Available at: doi:10.1000/oa-full.",
+            "Lovelace, A. (2019) Open lane under a named limit. Available at: https://doi.org/10.1000/oa-full",
             "A note with no address (2020).",
-            "Jackson, M. (2018) A work with a file and no open page. Available at: doi:10.1000/oa-notitle.",
-            "Hopper, G. (2021) 'Consensus lane with a journal line', Journal of Lanes, 4, pp. 12-18. Available at: doi:10.1000/cs-full.",
+            "Jackson, M. (2018) A work with a file and no open page. Available at: https://doi.org/10.1000/oa-notitle",
+            "Hopper, G. (2021) 'Consensus lane with a journal line', Journal of Lanes, 4, pp. 12\u201318. Available at: https://doi.org/10.1000/cs-full",
             "Consensus paper with a title only (no date).",
         ],
         "lookup-abstract-paywall-v1": [
-            "Lovelace, A. (2019) Corridor capacity under a named constraint. Available at: doi:10.1000/kept-oa.",
+            "Lovelace, A. (2019) Corridor capacity under a named constraint. Available at: https://doi.org/10.1000/kept-oa",
             "A note with no name (2020).",
-            "Hopper, G. (2021) Consensus paper kept from the look-up. Available at: doi:10.1000/kept-cs.",
+            "Hopper, G. (2021) Consensus paper kept from the look-up. Available at: https://doi.org/10.1000/kept-cs",
             "Consensus paper with a title only (no date).",
         ],
     }
@@ -1410,7 +1430,7 @@ def test_recorded_same_author_same_year_list_is_lettered() -> None:
         indexes: list[int] = []
         texts: list[str] = []
         for letter, source in zip("ab", ordered, strict=True):
-            matches = [line for line in lines if str(source["title"]) in line]
+            matches = [line for line in lines if str(source["title"]).casefold() in line.casefold()]
             assert matches == _ref_lines(
                 [source["source_id"]], [{**source, "year": f"{year}{letter}"}]
             )
@@ -1674,8 +1694,8 @@ def test_harvard_catalog_round_trip_and_import_hygiene() -> None:
     assert normalize_author("GARCIA-LOPEZ", surname_only=True) == "Garcia-Lopez"
     styled = format_reference(journal)
     assert styled.text == (
-        "Yilmaz, D. (2024) 'Stakeholder mapping', Journal of Practice, 8(1), pp. 2-9. "
-        "Available at: doi:10.1000/stake."
+        "Yilmaz, D. (2024) 'Stakeholder mapping', Journal of Practice, 8(1), pp. 2\u20139. "
+        "Available at: https://doi.org/10.1000/stake"
     )
     assert style_reference_line(styled.text, [journal]).runs == styled.runs
 

@@ -260,10 +260,7 @@ def test_no_double_terminal_punctuation_for_books_web_and_chapters() -> None:
         "place": "London",
         "publisher": "Penguin",
     }
-    assert (
-        format_reference_styled(q_book).text
-        == "Smith, A. (2022) Why do markets fail? London: Penguin."
-    )
+    assert format_reference_styled(q_book).text == "Smith, A. (2022) Why do markets fail? Penguin."
 
     excl_book = {
         "source_id": "b2",
@@ -273,7 +270,7 @@ def test_no_double_terminal_punctuation_for_books_web_and_chapters() -> None:
         "place": "London",
         "publisher": "Penguin",
     }
-    assert format_reference_styled(excl_book).text == "Smith, A. (2022) Act now! London: Penguin."
+    assert format_reference_styled(excl_book).text == "Smith, A. (2022) Act now! Penguin."
 
     q_web = {
         "source_id": "w1",
@@ -296,9 +293,7 @@ def test_no_double_terminal_punctuation_for_books_web_and_chapters() -> None:
         "place": "London",
         "publisher": "Penguin",
     }
-    assert (
-        format_reference_styled(dot_book).text == "Smith, A. (2022) Report on UK. London: Penguin."
-    )
+    assert format_reference_styled(dot_book).text == "Smith, A. (2022) Report on UK. Penguin."
 
     chapter_ed = {
         "source_id": "c1",
@@ -314,7 +309,7 @@ def test_no_double_terminal_punctuation_for_books_web_and_chapters() -> None:
     }
     chap_text = format_reference_styled(chapter_ed).text
     assert ".." not in chap_text
-    assert "2nd edn. London: Routledge, pp. 15-30." in chap_text
+    assert "2nd edn. Routledge, pp. 15\u201330." in chap_text
     _verify_rendered([q_book, excl_book, q_web, dot_book, chapter_ed])
 
 
@@ -373,7 +368,7 @@ def test_roman_page_ranges_format_with_pp_and_verify_cleanly() -> None:
         "publisher": "Oxford University Press",
         "pages": "iv",
     }
-    assert ", pp. xi-xv." in format_reference_styled(preface).text
+    assert ", pp. xi\u2013xv." in format_reference_styled(preface).text
     assert ", p. iv." in format_reference_styled(single).text
     _verify_rendered([preface, single])
 
@@ -408,7 +403,7 @@ def test_edited_book_chapters_italicize_only_book_title_and_keep_multivolume_pub
     assert styled1.text == (
         "Black, J. (2010) 'The role of risk in regulatory processes', "
         "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation. "
-        "Oxford: Oxford University Press, pp. 302-348."
+        "Oxford University Press, pp. 302\u2013348."
     )
     assert _italic_chunks(styled1.runs) == ["The Oxford handbook of regulation"]
 
@@ -426,7 +421,7 @@ def test_edited_book_chapters_italicize_only_book_title_and_keep_multivolume_pub
     styled2 = format_reference_styled(chap_inline)
     assert _italic_chunks(styled2.runs) == ["The Oxford handbook of regulation"]
 
-    # Multi-volume chapter preserves place and publisher
+    # Multi-volume chapter preserves publisher (CTR 13th omits place of publication)
     chap_multivol = {
         "source_id": "ch-3",
         "type": "chapter",
@@ -441,7 +436,7 @@ def test_edited_book_chapters_italicize_only_book_title_and_keep_multivolume_pub
         "pages": "45-70",
     }
     styled3 = format_reference_styled(chap_multivol)
-    assert "Cambridge: Cambridge University Press" in styled3.text
+    assert "Cambridge University Press, pp. 45\u201370." in styled3.text
     assert "in A. Jones (ed.)" in styled3.text
     assert _italic_chunks(styled3.runs) == ["Handbook of public finance"]
     _verify_rendered([chap_field, chap_inline, chap_multivol])
@@ -481,7 +476,7 @@ def test_online_news_accessed_and_published_date_vs_online_first_journals() -> N
     assert ", BBC News, 5 February." in web_art_text
     assert "(Accessed: 10 February 2024)." in web_art_text
 
-    # Online journal article without DOI omits (Accessed: ...) per docs/referencing-harvard.md
+    # Online journal article without DOI includes (Accessed: ...) per CTR 13th G2.1
     journal_no_doi = {
         "source_id": "j-nodoi",
         "type": "article-journal",
@@ -496,8 +491,10 @@ def test_online_news_accessed_and_published_date_vs_online_first_journals() -> N
         "accessed": "12 May 2024",
     }
     j_no_doi_text = format_reference_styled(journal_no_doi).text
-    assert "Available at: https://example.org/urban-studies/60-3." in j_no_doi_text
-    assert "Accessed:" not in j_no_doi_text
+    assert (
+        "Available at: https://example.org/urban-studies/60-3 (Accessed: 12 May 2024)."
+        in j_no_doi_text
+    )
 
     # Online-first journal article suppresses leaked publisher when volume/issue/pages absent
     online_first = {
@@ -514,7 +511,7 @@ def test_online_news_accessed_and_published_date_vs_online_first_journals() -> N
     assert "Springer" not in first_text
     assert first_text == (
         "Chen, M. (2025) 'Early ocean warming signals', Nature Climate Change. "
-        "Available at: doi:10.1038/s41558-025-00001-x."
+        "Available at: https://doi.org/10.1038/s41558-025-00001-x"
     )
     _verify_rendered([news, web_article, journal_no_doi, online_first])
 
@@ -542,7 +539,7 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     }
     assert (
         format_reference_styled(book_num_ed).text
-        == "Pears, R. and Shields, G. (2022) Cite them right. 12th edn. London: Bloomsbury."
+        == "Pears, R. and Shields, G. (2022) Cite them right. 12th edn. Bloomsbury."
     )
 
     thesis = {
@@ -571,7 +568,7 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     }
     assert (
         format_reference_styled(report).text
-        == "HM Treasury (2024) Autumn Budget 2024. HC 295. London: HM Treasury."
+        == "HM Treasury (2024) Autumn budget 2024. HC 295. HM Treasury."
     )
 
     translated = {
@@ -585,7 +582,7 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     }
     assert (
         format_reference_styled(translated).text
-        == "Bourdieu, P. (1984) Distinction. Translated by R. Nice. London: Routledge."
+        == "Bourdieu, P. (1984) Distinction. Translated by R. Nice. Routledge."
     )
 
     preprint = {
@@ -614,7 +611,7 @@ def test_numeric_editions_genre_number_translator_preprint_anon_periodical_and_l
     anon_styled = format_reference_styled(anon_periodical)
     assert anon_styled.text == (
         "Nature (2024) 'Editorial: AI and peer review', 628, p. 7. "
-        "Available at: doi:10.1038/d41586-024-00001-0."
+        "Available at: https://doi.org/10.1038/d41586-024-00001-0"
     )
     assert _italic_chunks(anon_styled.runs) == ["Nature"]
 
@@ -717,7 +714,7 @@ def test_multi_author_editors_preprints_and_redos_safety() -> None:
     }
     struct_styled = format_reference_styled(struct_ed_chap)
     assert (
-        "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation. 2nd edn. Oxford: OUP, pp. 10-20."
+        "in R. Baldwin and M. Cave (eds) The Oxford handbook of regulation. 2nd edn. OUP, pp. 10\u201320."
         in struct_styled.text
     )
     assert _italic_chunks(struct_styled.runs) == ["The Oxford handbook of regulation"]
@@ -794,7 +791,7 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
         assert benign_title in benign_styled.text
         _verify_rendered([benign_src])
 
-    # Article-ID in pages suppresses (Accessed: ...) consistently
+    # Article-ID in pages with URL-only (no DOI) includes (Accessed: ...) in CTR 13th G2.1
     eloc_web_src = {
         "source_id": "eloc-web",
         "author": "Patel, R.",
@@ -806,7 +803,10 @@ def test_security_hardening_huge_edition_roman_edge_cases_redos_and_idempotency(
         "accessed": "10 May 2024",
     }
     eloc_web_styled = format_reference_styled(eloc_web_src)
-    assert "Accessed:" not in eloc_web_styled.text
+    assert (
+        "Available at: https://example.org/plos/e0266123 (Accessed: 10 May 2024)."
+        in eloc_web_styled.text
+    )
     assert ", article e0266123." in eloc_web_styled.text
     _verify_rendered([eloc_web_src])
 

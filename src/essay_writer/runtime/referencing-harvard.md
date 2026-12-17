@@ -17,13 +17,13 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 - This note is the checked handbook.
 - EndNote style to select: **Harvard**
 - CSL file: none checked in. Do not invent a CSL file from memory or from an old script.
-- The author-date rules in this note were adapted from a Cardiff University Library Service tutorial, CC BY 4.0, extended with *Cite Them Right* (12th ed.) patterns for all 17 `SourceType` templates implemented by `camp_cite.styles.harvard_ctr`.
+- The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns for all 17 `SourceType` templates implemented by `camp_cite.styles.harvard_ctr`.
 
 APA is not this style.
 
-## Official Handbook Section Map (Cite Them Right, 12th ed.)
+## Official Handbook Section Map (Cite Them Right, 13th ed.)
 
-| `SourceType` | Cite Them Right (12th ed.) Section | In-Text Shape |
+| `SourceType` | Cite Them Right (13th ed.) Section | In-Text Shape |
 |---|---|---|
 | `journal_article` | Journal articles | `(Surname, Year, p. N)` |
 | `book` | Books | `(Surname, Year, p. N)` |
@@ -50,7 +50,7 @@ Harvard here is an author-date system. Two parts: a citation in the text, and a 
 ### In the text
 
 - Family name and year: `(Khan, 2021)` or `Khan (2021)`.
-- A paraphrase or quotation of one particular point includes the page: `(Li, 2019, p. 32)` or `Li (2019, p. 32)`. A range is `pp. 31-32`. Statute pinpoints preserve native labels (`s. 13`, `ss. 13-15`, `art. 5`, `cl. 2`, `sch. 1`, `§ 12101`).
+- A paraphrase or quotation of one particular point includes the page: `(Li, 2019, p. 32)` or `Li (2019, p. 32)`. A range uses an en-dash and full numbers: `pp. 31–32` (never elided like `pp. 90–9`). Unpaginated online sources may cite paragraph numbers (`para. 5` / `paras. 4–6`). Statute pinpoints preserve native labels (`s. 13`, `ss. 13–15`, `art. 5`, `cl. 2`, `sch. 1`, `§ 12101`).
 - A summary of a whole article, report, or page can sit at the end of the sentence and does not need a page.
 - Two or three authors: every family name, joined with **and**.
 - Four or more authors: the first author and `et al.` every time you cite them. The reference list still names every author, unless the tutor has allowed `et al.` in the list for more than four.
@@ -72,20 +72,27 @@ The later tutorial page is the one to follow. An earlier page in the same file s
 - Order: alphabetical by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title. Films, legislation, and cases sort by title. Two works with the same author and year are `2018a` and `2018b`, in title order, in the list and in the text.
 - Every author, in the order the source gives them.
 - A second or later edition is written `2nd edn.`
-- Italicise the title of a book, a report, a film, legislation, software, dataset, technical standard, or conference proceedings. An article title, social media post, or case name is in single quotation marks and is not italic. The journal title or law report/database name is italic, with the main words capitalised.
-- A website or other web page ends with the access date in parentheses. An online journal article (or any source with a DOI) does not need an access date. A place or publisher on a web entry does not cancel the access date.
-- Any web source, including an online journal article, uses **Available at:** before the URL or the DOI.
+- Reference-list work titles use sentence case; periodical titles (journals, magazines, newspapers) and software/mobile app titles keep Title Case.
+- Place of publication is omitted for books, chapters, conference proceedings, films, reports, and standards (13th ed.).
+- Italicise the title of a book, a report, a film, legislation, software, technical standard, or conference proceedings. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic. The journal title or law report/database name is italic, with the main words capitalised.
+- No-author books omit the full stop after the year: `*Title* (1990) Publisher.`
+- A website or other web page (and any URL-only online source without a DOI, or any `(in press)` / `(pre-proof)` advance online work) ends with the access date in parentheses: `(Accessed: Day Month Year).` A published online journal article or work with a DOI does not include an access date.
+- Any online source uses **Available at:** before `https://doi.org/...` or the URL, with **no trailing full stop** when the entry ends directly in a DOI or URL (entries ending in `(Accessed: Day Month Year).` keep their closing full stop).
 
-Patterns taken from that later page and *Cite Them Right* (12th ed.):
+Patterns from *Cite Them Right* (13th ed.):
 
-- Book: `Surname, Initial. (Year) Title. 6th edn. Place: Publisher.` The title is italic.
-- Journal article: `Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx` The journal title is italic.
+- Book: `Surname, Initial. (Year) Title. 6th edn. Publisher.` The title is italic.
+- Journal article: `Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start–end. Available at: https://doi.org/10.xxxx/xxxxx` The journal title is italic (no trailing period after DOI; `, article 1157` for article numbers).
+- Advance online article (G2.2): `Surname, Initial. (Year) 'Article title', Journal Title (in press). Available at: https://doi.org/10.xxxx/xxxxx (Accessed: Day Month Year).`
 - Organisation web page: `Organisation (Year) Title. Available at: URL (Accessed: 17 May 2022).` The title is italic.
-- Chapter: `Surname, Initial. (Year) 'Chapter title', in Editor (ed.) Book title. 5th edn. Place: Publisher, pp. start-end.` The book title is italic.
-- Software / Generative AI: `Creator (Year) *Title* (Version X) [Computer program / Mobile app / Large language model]. Available at: URL (Accessed: Day Month Year).` (Omit `(Accessed: ...)` when a DOI is present. For private generative AI prompts that are not publicly recoverable, *Cite Them Right* advises acknowledging them as personal communication or in an appendix — never fabricate a student name in the reference list.)
+- Chapter: `Surname, Initial. (Year) 'Chapter title', in Editor (ed.) Book title. 5th edn. Publisher, pp. start–end.` The book title is italic.
+- Software / Generative AI (G23 & G33):
+  - Software / third-party online AI work: `Creator (Year) *Title* (Version X) [Computer program / Mobile app / Large language model / Digital art]. Available at: URL (Accessed: Day Month Year).` (Omit `(Accessed: ...)` when a DOI is present.)
+  - Private AI response (G33.1): `AI Company (Year) Tool response to Receiver, Day Month.` (roman).
+  - Shareable AI prompt URL (G33.3): `AI Company (Year) AI-generated text by Tool with prompt '...', Day Month. Available at: URL (Accessed: Day Month Year).` (roman).
 - Social media (G26.2): `Author [@handle] (Year) 'Post title or excerpt' [Platform] Day Month. Available at: URL (Accessed: Day Month Year).` (Platform stays in roman square brackets, not italic.)
 - Audiovisual:
-  - Film (title-led): `*Title* (Year) Directed by I. Surname [Film]. Place: Studio.` (or `Available at: URL (Accessed: Day Month Year).` when streamed).
+  - Film (title-led): `*Title* (Year) Directed by I. Surname [Film]. Studio.` (or `Available at: URL (Accessed: Day Month Year).` when streamed).
   - Online video: `Creator/Channel (Year) *Title*. Day Month. Available at: URL (Accessed: Day Month Year).`
   - Podcast: `Presenter/Host (Year) *Series: Episode title* [Podcast]. Day Month. Available at: URL (Accessed: Day Month Year).`
   - TV programme: `*Programme Title* (Year) Production Company. Available at: URL (Accessed: Day Month Year).`
@@ -96,10 +103,10 @@ Patterns taken from that later page and *Cite Them Right* (12th ed.):
 - Case law (UK, HK, CN, AU, US, EU):
   - `'Case Name' (Year) Court, <legal_citation>. *Law Report / Database*. Available at: URL (Accessed: Day Month Year).` (Case name in single quotes; law report or database italic; omits duplicate year when already embedded in a neutral citation such as `[2019] UKSC 41`.)
 - Conference paper:
-  - Published proceedings: `Author (Year) 'Paper title', in Editor (ed.) *Proceedings Title*. Conference Name, Location, Day-Day Month. Place: Publisher, pp. 12-20.`
-  - Unpublished presentation: `Author (Year) 'Paper title', *Conference Name*. Conference Location, Day-Day Month.`
-- Dataset: `Author (Year) *Dataset title* (Version X) [Dataset]. Archive/Publisher. Available at: doi:...` (or URL + `(Accessed: Day Month Year)` when no DOI).
-- Technical standard: `Issuing Organisation (Year) *Standard Code: Standard title*. Place: Publisher.` (or `Available at: URL (Accessed: Day Month Year).`; never repeat the code if the title already starts with it, and never invent place or publisher).
+  - Published proceedings: `Author (Year) 'Paper title', in Editor (ed.) *Proceedings title*. Conference Name, Location, Day–Day Month. Publisher, pp. 12–20.`
+  - Unpublished presentation: `Author (Year) 'Paper title', *Conference Name*. Conference Location, Day–Day Month.`
+- Dataset (G17.3): `Author (Year) 'Dataset title' (Version X). Archive/Publisher. Available at: https://doi.org/...` (or URL + `(Accessed: Day Month Year).` when no DOI; dataset title is single-quoted and roman).
+- Technical standard (G17.1): `Issuing Organisation (Year) *Standard Code: Standard title*. Publisher.` (or `Available at: URL (Accessed: Day Month Year).`; never repeat the code if the title already starts with it, and never invent publisher).
 
 The tutorial’s own exercise still prints one `et al.` list entry and one `6th ed.` chapter line. Those examples disagree with the later rules above. Follow the rules, not those two lines.
 
@@ -109,8 +116,8 @@ The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/wo
 
 - Heading: **References**.
 - A journal title, law report/database name, book title, report title, film title, legislation title, software/dataset/standard title, or conference proceedings title is italic. An article title, social media post, or case name is in single quotation marks and is not italic.
-- A gathered DOI is `Available at: doi:` plus that DOI. A gathered web address is `Available at:` plus the address. A web page access date, when gathered, is `(Accessed: date)`.
-- An article number stays in the article-number slot, after the volume and issue. A page from a matching look-up stays: a range is `pp. start-end` and a single page is `p. N`, even when the opened PDF has no lone printed page lines. A page value with no look-up mark that the opened file does not print stays blank. A look-up page value that is an article number, not a page, is stored and printed in the article-number slot. When neither a page nor an article number is on the opened file or the look-up, the page field stays blank. The PDF viewer index is not a page.
+- A gathered DOI is `Available at: https://doi.org/` plus that DOI (no trailing period). A gathered web address is `Available at:` plus the address. A web page access date, when gathered, is `(Accessed: date).`
+- An article number stays in the article-number slot, after the volume and issue (`article 1157`). A page from a matching look-up stays: a range is `pp. start–end` and a single page is `p. N`, even when the opened PDF has no lone printed page lines. A page value with no look-up mark that the opened file does not print stays blank. A look-up page value that is an article number, not a page, is stored and printed in the article-number slot. When neither a page nor an article number is on the opened file or the look-up, the page field stays blank. The PDF viewer index is not a page.
 - Entries follow the same alphabetical order by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title, with `2018a` / `2018b` in title order in the list and in the text. The list does not rewrite four authors as `et al.` Films, legislation, and cases sort by title.
 - Secondary citations written with the UK Harvard `"cited in"` marker render as `(Original Author, Year, cited in Secondary Author, Year)` in the text, and only the opened secondary work appears in **References**.
 - A missing page, DOI, volume, or journal stays blank. Do not invent it. A blank is an honest gap, not a guess.

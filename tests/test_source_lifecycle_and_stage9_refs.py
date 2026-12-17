@@ -236,8 +236,8 @@ def test_receive_sources_enriches_empty_biblio_fields_and_rebuilds_reference(
     assert entry["pages"] == "45-62"
     assert "Urban Forestry Journal" in entry["reference"]
     assert "14(2)" in entry["reference"]
-    assert "pp. 45-62" in entry["reference"]
-    assert "doi:10.1000/canopy" in entry["reference"]
+    assert "pp. 45\u201362" in entry["reference"]
+    assert "https://doi.org/10.1000/canopy" in entry["reference"]
 
     presented = load_citation_list(seq)["entries"][0]
     assert presented["usable"] is True, presented

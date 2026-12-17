@@ -1,4 +1,4 @@
-"""Extended UK Cite Them Right (12th ed.) Harvard source templates.
+"""Extended UK Cite Them Right (13th ed.) Harvard source templates.
 
 Covers all 8 extended SourceTypes:
 - ``software`` (Computer programs/software, mobile apps, Generative AI / LLMs)
@@ -45,10 +45,10 @@ from camp_cite.styles.harvard_ctr._common import (
     extract_embedded_year,
     finish_styled_line,
     format_ctr_locator,
+    format_ctr_work_title,
     format_day_month_from_date_obj,
     format_version_ctr,
     italicize_et_al_runs,
-    join_sentences,
     needs_accessed_date,
     normalize_ctr_pages,
     published_day_month,
@@ -235,7 +235,7 @@ def _promote_other_contributors_author(
 
 
 # ---------------------------------------------------------------------------
-# Individual Harvard CTR 12th ed. extended templates
+# Individual Harvard CTR 13th ed. extended templates
 # ---------------------------------------------------------------------------
 
 
@@ -248,13 +248,45 @@ def _format_software_ctr(
     author = resolve_author_string(source, style)
     title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
     ver = format_version_ctr(source.get("version"))
-    place = sanitize_text_field(clean_str(source.get("place")), max_len=240)
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
     doi = doi_label(source.get("doi"))
     url = clean_text(source.get("url"))
     accessed = clean_text(source.get("accessed"))
+    day_month = published_day_month(source, year)
+    genre_key = clean_genre_key(source.get("genre"))
+
+    is_ai_response = (
+        genre_key in {"generative ai response", "ai response"}
+        or title.casefold().startswith("ai-generated ")
+        or " response to " in title.casefold()
+    )
+    if is_ai_response:
+        parts_ai: list[tuple[str, bool]] = []
+        if author and year:
+            parts_ai.append((f"{author} ({year})", False))
+        elif author:
+            parts_ai.append((author, False))
+        if title:
+            if parts_ai:
+                parts_ai.append((" ", False))
+            parts_ai.append((title, False))
+            if not author and year:
+                parts_ai.append((f" ({year})", False))
+        if day_month:
+            parts_ai.append((f", {day_month}", False))
+        web_ai = needs_accessed_date(
+            source,
+            container=None,
+            volume=None,
+            issue=None,
+            article_number=None,
+            doi=doi,
+            url=url,
+        )
+        _append_locator(parts_ai, doi=doi, url=url, accessed=accessed, web=web_ai)
+        return finish_styled_line(parts_ai)
 
     raw_sw = (
         clean_str(source.get("raw_source_type") or source.get("type"))
@@ -299,18 +331,10 @@ def _format_software_ctr(
     if brackets:
         parts.append((f" {brackets}", False))
 
-    # Place: Publisher ONLY when offline (no URL and no DOI) and supplied
-    if not url and not doi:
-        extras: list[str] = []
-        if place and publisher:
-            extras.append(f"{place}: {publisher}")
-        elif place:
-            extras.append(place)
-        elif publisher:
-            extras.append(publisher)
-        if extras:
-            sep = " " if ends_terminal(parts) else ". "
-            parts.append((sep + join_sentences(extras), False))
+    # CTR 13th omits place of publication; emit publisher ONLY when offline and distinct.
+    if not url and not doi and publisher:
+        sep = " " if ends_terminal(parts) else ". "
+        parts.append((f"{sep}{publisher}", False))
 
     web = needs_accessed_date(
         source,
@@ -386,7 +410,6 @@ def _format_audiovisual_ctr(
     )
     part_label = sanitize_text_field(clean_str(source.get("part_label")), max_len=160)
     translated = _strip_end_dot(sanitize_text_field(clean_str(source.get("translated_title"))))
-    place = sanitize_text_field(clean_str(source.get("place")), max_len=240)
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
@@ -441,17 +464,7 @@ def _format_audiovisual_ctr(
         if dir_str:
             parts.append((f" Directed by {dir_str}", False))
         parts.append((" [Film]", False))
-        if not url and not doi:
-            extras: list[str] = []
-            if place and publisher:
-                extras.append(f"{place}: {publisher}")
-            elif place:
-                extras.append(place)
-            elif publisher:
-                extras.append(publisher)
-            if extras:
-                parts.append((". " + join_sentences(extras), False))
-        elif publisher and not url:
+        if publisher and not url:
             parts.append((f". {publisher}", False))
         web = not bool(doi) and bool(url)
         _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
@@ -648,7 +661,8 @@ def _format_conference_paper_ctr(
     style: Mapping[str, Any] | None,
 ) -> StyledLine:
     author = resolve_author_string(source, style)
-    title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    raw_title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    title = format_ctr_work_title(source, raw_title) if raw_title else ""
     container = _strip_end_dot(sanitize_text_field(clean_str(source.get("container"))))
     conf_name = _strip_end_dot(
         sanitize_text_field(clean_str(source.get("conference_name")), max_len=300)
@@ -659,7 +673,6 @@ def _format_conference_paper_ctr(
     conf_day_month = format_day_month_from_date_obj(source.get("conference_date"), year) or (
         published_day_month(source, year)
     )
-    place = sanitize_text_field(clean_str(source.get("place")), max_len=240)
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
@@ -693,6 +706,9 @@ def _format_conference_paper_ctr(
             parts.append((ch_prefix, False))
         else:
             parts.append(("in ", False))
+        italic_container = format_ctr_work_title(
+            source, italic_container, provenance_key="container_title"
+        )
         parts.append((italic_container, True))
 
         conf_meta: list[str] = []
@@ -705,15 +721,8 @@ def _format_conference_paper_ctr(
         if conf_meta:
             parts.append((". " + ", ".join(conf_meta), False))
 
-        pub_str = ""
-        if place and publisher:
-            pub_str = f"{place}: {publisher}"
-        elif place:
-            pub_str = place
-        elif publisher:
-            pub_str = publisher
-        if pub_str:
-            parts.append((f". {pub_str}", False))
+        if publisher:
+            parts.append((f". {publisher}", False))
         if pages:
             parts.append((f", {page_prefix(pages)} {pages}", False))
 
@@ -766,7 +775,10 @@ def _format_dataset_ctr(
     style: Mapping[str, Any] | None,
 ) -> StyledLine:
     author = resolve_author_string(source, style)
-    title = _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    raw_title = _strip_balanced_single_quotes(
+        _strip_end_dot(sanitize_text_field(clean_str(source.get("title"))))
+    )
+    title = format_ctr_work_title(source, raw_title) if raw_title else ""
     ver = format_version_ctr(source.get("version"))
     archive_or_pub = sanitize_text_field(
         clean_str(source.get("archive"))
@@ -778,10 +790,18 @@ def _format_dataset_ctr(
     url = clean_text(source.get("url"))
     accessed = clean_text(source.get("accessed"))
 
-    brackets = _stacked_brackets_ctr(
-        source,
-        default_label="Dataset",
-        normalize_map={"data set": "Dataset"},
+    genre_key = clean_genre_key(source.get("genre"))
+    has_explicit_qual = bool(normalize_descriptors(source.get("descriptors"))) or (
+        bool(genre_key) and genre_key not in {"dataset", "data set"}
+    )
+    brackets = (
+        _stacked_brackets_ctr(
+            source,
+            default_label="",
+            normalize_map={"data set": "Dataset"},
+        )
+        if has_explicit_qual
+        else ""
     )
 
     parts: list[tuple[str, bool]] = []
@@ -793,7 +813,8 @@ def _format_dataset_ctr(
     if title:
         if parts:
             parts.append((" ", False))
-        parts.append((title, True))
+        # CTR 13th G17.3: dataset titles are single-quoted and roman (not italicized).
+        parts.append((f"'{title}'", False))
         if not author and year:
             parts.append((f" ({year})", False))
 
@@ -801,7 +822,7 @@ def _format_dataset_ctr(
         parts.append((f" ({ver})", False))
     if brackets:
         parts.append((f" {brackets}", False))
-    if archive_or_pub:
+    if archive_or_pub and not (author and archive_or_pub.casefold() == author.casefold()):
         sep = " " if ends_terminal(parts) else ". "
         parts.append((f"{sep}{archive_or_pub}", False))
 
@@ -833,7 +854,6 @@ def _format_standard_ctr(
         or clean_str(source.get("archive_id")),
         max_len=160,
     )
-    place = sanitize_text_field(clean_str(source.get("place")), max_len=240)
     publisher = sanitize_text_field(
         clean_str(source.get("publisher")) or clean_str(source.get("institution")), max_len=300
     )
@@ -863,17 +883,10 @@ def _format_standard_ctr(
         if not author and year:
             parts.append((f" ({year})", False))
 
-    # Never invent Place: Publisher — emit only when supplied
-    extras: list[str] = []
-    if place and publisher:
-        extras.append(f"{place}: {publisher}")
-    elif place:
-        extras.append(place)
-    elif publisher and not (author and publisher.casefold() == author.casefold()):
-        extras.append(publisher)
-    if extras:
+    # CTR 13th omits place of publication; emit publisher only when supplied and distinct.
+    if publisher and not (author and publisher.casefold() == author.casefold()):
         sep = " " if ends_terminal(parts) else ". "
-        parts.append((sep + join_sentences(extras), False))
+        parts.append((f"{sep}{publisher}", False))
 
     web = not bool(doi) and bool(url)
     _append_locator(parts, doi=doi, url=url, accessed=accessed, web=web)
@@ -887,7 +900,7 @@ def format_extended_reference_ctr(
     year_override: str | None = None,
     style: Mapping[str, Any] | None = None,
 ) -> StyledLine | None:
-    """Format an extended CTR 12th ed. Harvard source, or return ``None`` for core types."""
+    """Format an extended CTR 13th ed. Harvard source, or return ``None`` for core types."""
     stype = resolve_mapping_source_type(source)
     if stype not in EXTENDED_SOURCE_TYPES:
         return None

@@ -81,7 +81,7 @@ def _make_clean_harvard_docx(path: Path) -> Path:
     p.add_run("Smith, A. (2023) 'Urban policy', ")
     r = p.add_run("Policy Studies")
     r.italic = True
-    p.add_run(", 14(2), pp. 10-20.")
+    p.add_run(", 14(2), pp. 10\u201320.")
     doc.save(str(path))
     return path
 
@@ -607,7 +607,7 @@ def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
     assert sc_ready2["ok"] is True
     assert Path(sc_ready2["data"]["output_docx"]).name == "my-essay-apa7-2.docx"
 
-    # 2. Needs-input .docx convert auto-names <stem>-harvard_ctr-review-copy.docx!
+    # 2. Needs-input .docx convert auto-names <stem>-<style>-review-copy.docx! (APA book -> harvard_au missing place)
     apa_book_doc = ws / "book-draft.docx"
     d = Document()
     d.add_paragraph("Urban theory is established (Clark, 2020).")
@@ -623,7 +623,7 @@ def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
         "camp_cite",
         {
             "action": "convert",
-            "target_style": "harvard_ctr",
+            "target_style": "harvard_au",
             "file_path": str(apa_book_doc),
         },
     )
@@ -633,7 +633,7 @@ def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
     assert sc_review["data"]["untrusted"] is True
     assert sc_review["data"]["untrusted_notice"] == UNTRUSTED_FENCE
     out_rev = Path(sc_review["data"]["output_docx"])
-    assert out_rev.name == "book-draft-harvard_ctr-review-copy.docx"
+    assert out_rev.name == "book-draft-harvard_au-review-copy.docx"
     assert out_rev.parent.resolve() == (ws / "camp-cite").resolve()
     assert out_rev.is_file()
 
@@ -741,7 +741,7 @@ def test_camp_cite_convert_confinement_symlinks_and_online_budget(
         "camp_cite",
         {
             "action": "convert",
-            "target_style": "harvard_ctr",
+            "target_style": "harvard_au",
             "source_style": "apa7",
             "body": "Reference test (Author0, 2020).",
             "references": many_books,
@@ -931,7 +931,7 @@ def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_o
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
 
-    # 1. Crossref title-based enrichment fills missing Harvard publisher_place during APA -> Harvard convert
+    # 1. Crossref title-based enrichment fills missing Harvard AU publisher_place during APA -> Harvard AU convert
     def _crossref_book_json(url: str) -> dict[str, Any] | None:
         parsed = urlsplit(url)
         if parsed.hostname == "api.crossref.org" and parsed.path == "/works" and parsed.query:
@@ -960,7 +960,7 @@ def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_o
         {
             "action": "convert",
             "source_style": "apa7",
-            "target_style": "harvard_ctr",
+            "target_style": "harvard_au",
             "allow_online_lookup": True,
             "body": "Urban theory is established (Clark, 2020).",
             "references": "Clark, E. (2020). Urban economics. Routledge.",
@@ -970,7 +970,7 @@ def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_o
     assert sc_cr["ok"] is True
     assert sc_cr["data"]["used_online_lookup"] is True
     assert sc_cr["data"]["fields_enriched_online"] >= 1
-    assert "London: Routledge" in sc_cr["data"]["converted_text"]
+    assert "Routledge, London" in sc_cr["data"]["converted_text"]
 
     # 2. OpenAlex fallback when Crossref misses: title-based convert enrichment + retraction flag
     def _openalex_fallback_json(url: str) -> dict[str, Any] | None:

@@ -69,7 +69,10 @@ def test_no_author_reference_prints_title_first() -> None:
         (".", False),
     ]
     assert reference_line({**dated}) == "A note with no address (2020)."
-    assert reference_line(journal) == "'River allocation note' (2020), Water Journal, 4, pp. 12-18."
+    assert (
+        reference_line(journal)
+        == "'River allocation note' (2020), Water Journal, 4, pp. 12\u201318."
+    )
 
 
 def test_okavango_king_and_no_author_title_pass_citation_report(tmp_path: Path) -> None:
@@ -103,7 +106,7 @@ def test_okavango_king_and_no_author_title_pass_citation_report(tmp_path: Path) 
     refs = _reference_texts(data)
     assert refs == [
         "A strategic environmental water rights market for Delta reallocation (no date).",
-        f"King, B.H., Shinn, J.E., Crews, K.A. and Young, K.R. (no date) {KING_TITLE}.",
+        "King, B.H., Shinn, J.E., Crews, K.A. and Young, K.R. (no date) Fluid waters and rigid livelihoods in the okavango delta of botswana.",
         f"{PASTORAL_TITLE} (no date).",
     ]
     assert in_text([{"source_id": "king"}], sources) == "(King et al., no date)"

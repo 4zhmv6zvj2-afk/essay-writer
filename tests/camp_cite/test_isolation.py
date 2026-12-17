@@ -210,7 +210,7 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         "conv_h2a = camp_cite.convert(\n"
         "    camp_cite.TextDraftInput(\n"
         "        body='Evidence shows progress (Smith and Jones, 2023).',\n"
-        "        references=\"Smith, A. and Jones, B. (2023) 'Urban policy', Transport Policy, 12(3), pp. 14-28. Available at: doi:10.1000/alpha.\",\n"
+        "        references=\"Smith, A. and Jones, B. (2023) 'Urban policy', Transport Policy, 12(3), pp. 14\\u201328. Available at: https://doi.org/10.1000/alpha\",\n"
         "    ),\n"
         "    target_style='apa7',\n"
         ")\n"
@@ -298,8 +298,8 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     assert payload["r1"] == "(Smith, 2020a, p. 15)"
     assert payload["r2"] == "Smith (2020b)"
     assert payload["bib"] == [
-        "Smith, A. (2020a) 'Alpha study', Journal of Policy, 12(3), pp. 14-28. Available at: doi:10.1000/alpha.",
-        "Smith, A. (2020b) Beta book. London: Penguin.",
+        "Smith, A. (2020a) 'Alpha study', Journal of Policy, 12(3), pp. 14\u201328. Available at: https://doi.org/10.1000/alpha",
+        "Smith, A. (2020b) Beta book. Penguin.",
     ]
     assert payload["italics"] == [["Journal of Policy"], ["Beta book"]]
     assert payload["apa_r1"] == "(World Health Organization [WHO], 2020)"
@@ -323,7 +323,7 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
     assert "https://doi.org/10.1000/alpha" in payload["conv_h2a_text"]
     assert payload["conv_a2h_verdict"] == "ready"
     assert "(Smith and Jones, 2023)" in payload["conv_a2h_text"]
-    assert "Available at: doi:10.1000/alpha." in payload["conv_a2h_text"]
+    assert "Available at: https://doi.org/10.1000/alpha" in payload["conv_a2h_text"]
     assert payload["conv_au2a_verdict"] == "ready"
     assert "(Smith & Jones, 2023)" in payload["conv_au2a_text"]
     assert "Smith, J. A., & Jones, B." in payload["conv_au2a_text"]

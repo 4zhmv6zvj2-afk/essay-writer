@@ -231,7 +231,7 @@ def test_harvard_comma_organisations_book_editions_and_edited_chapters() -> None
     assert entries[0].source_id == "s1"  # Sorted under D, not E!
     assert "2nd edn." in next(e.text for e in entries if e.source_id == "b1")
     ch_line = next(e.text for e in entries if e.source_id == "ch1")
-    assert "3rd edn." in ch_line and "London: Routledge" in ch_line
+    assert "3rd edn." in ch_line and "Routledge, pp. 45\u201362." in ch_line
     for entry in entries:
         assert "".join(r.text for r in entry.runs) == entry.text
         assert any(r.italic for r in entry.runs)

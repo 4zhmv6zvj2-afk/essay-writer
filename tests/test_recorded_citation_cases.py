@@ -606,10 +606,12 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     letters = {str(source["title"]): chr(ord("a") + index) for index, source in enumerate(ordered)}
     indexes: list[int] = []
     for title, letter in sorted(letters.items(), key=lambda item: item[1]):
-        matches = [line for line in lines if title in line]
+        matches = [line for line in lines if title.casefold() in line.casefold()]
         assert len(matches) == 1, report
         assert f"({year}{letter})" in matches[0], report
-        indexes.append(next(index for index, line in enumerate(lines) if title in line))
+        indexes.append(
+            next(index for index, line in enumerate(lines) if title.casefold() in line.casefold())
+        )
     assert indexes == sorted(indexes), report
     visibles = [field["visible"] for field in docx_citation_fields(docx_path)]
     assert any(f"{year}a" in visible for visible in visibles), visibles

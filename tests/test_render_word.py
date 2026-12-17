@@ -530,7 +530,8 @@ def test_format_reference_for_style_routes_all_styles_uniformly_through_plugins(
         referencing_style="harvard_ctr",
     )
     assert (
-        journal_alias_text == "Smith, J. (2020) 'Port governance', Maritime Policy, 10, pp. 1-12."
+        journal_alias_text
+        == "Smith, J. (2020) 'Port governance', Maritime Policy, 10, pp. 1\u201312."
     )
     assert [seg for seg, it in journal_alias_runs if it] == ["Maritime Policy"]
 

@@ -86,6 +86,14 @@ _SAVED_VERSION_OR_BRACKET_TAIL = re.compile(
     r"|\[(?:Computer\s++program|Mobile\s++app|Large\s++language\s++model|Generative\s++AI[^\]]{0,30}|Dataset|Podcast|Webinar|Film)\])",
     re.IGNORECASE,
 )
+_AI_RESPONSE_REST = re.compile(
+    r"^(?:AI-generated\s++|[^.\n]{1,80}\bresponse\s++to\s++)",
+    re.IGNORECASE,
+)
+_DATASET_TAIL_REST = re.compile(
+    r"^(?:\s*+\([^)]{1,40}\))?\.\s++(?:Available\s++at:|[A-Z])",
+    re.IGNORECASE,
+)
 
 
 def _to_styled(text: str, parts: Sequence[tuple[str, bool]]) -> StyledLine:
@@ -423,6 +431,10 @@ def runs_for_saved_line(text: str) -> StyledLine:
         if _is_social_media_rest(rest):
             return _to_styled(text, ((text, False),))
 
+        # CTR 13th G33.1 / G33.3 AI responses & prompts are roman (no italics!)
+        if _AI_RESPONSE_REST.match(rest):
+            return _to_styled(text, ((text, False),))
+
         # Quoted article or chapter after (year)
         if rest.startswith(("'", "‘")):
             close_comma = _CLOSE_QUOTE_COMMA.search(rest, 1)
@@ -442,6 +454,9 @@ def runs_for_saved_line(text: str) -> StyledLine:
                     return styled
             close_end = _CLOSE_QUOTE_END.search(rest, 1)
             if close_end is not None:
+                after_q_tail = rest[close_end.start() + 1 :]
+                if _DATASET_TAIL_REST.match(after_q_tail):
+                    return _to_styled(text, ((text, False),))
                 inner = rest[1 : close_end.start()]
                 if inner.strip():
                     return _to_styled(

@@ -11,14 +11,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from camp_cite.casing import format_title
 from camp_cite.coerce import (
     normalize_source_type,
     sanitize_text_field,
     strip_control_and_bidi,
 )
-from camp_cite.model import SourceType, TextRun
+from camp_cite.model import FieldProvenance, Locator, SourceType, TextRun, TitleCasing
 from camp_cite.names import split_trailing_editor_paren
+from camp_cite.pages import format_locator
 from camp_cite.styles.harvard_ctr._authors import (
+    clean_genre_key,
     clean_str,
     clean_text,
     format_harvard_author,
@@ -26,6 +29,8 @@ from camp_cite.styles.harvard_ctr._authors import (
     standalone_editor_author_text,
     structured_author_text,
 )
+
+EN_DASH: Final[str] = "\u2013"
 
 MONTH_NAMES: Final[tuple[str, ...]] = (
     "January",
@@ -73,6 +78,17 @@ _ONGOING_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
+_PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
+    re.ASCII,
+)
+_ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s<>()\"']+$",
+    re.IGNORECASE,
+)
+_ADVANCE_ONLINE_GENRES: Final[frozenset[str]] = frozenset(
+    {"in press", "pre-proof", "preproof", "advance online", "advance_online"}
+)
 _JOURNAL_TYPES: Final[frozenset[str]] = frozenset({"article-journal", "journal-article", "journal"})
 _NEWS_WEB_TYPES: Final[frozenset[str]] = frozenset(
     {
@@ -194,6 +210,19 @@ def has_journal_cue(container: str) -> bool:
     )
 
 
+def is_advance_online_ctr(source: Mapping[str, Any]) -> bool:
+    """True when a source is an advance online / pre-proof / in-press article (CTR 13th G2.2)."""
+    struct = source.get("published_date_struct")
+    if isinstance(struct, Mapping):
+        status = clean_str(struct.get("status")).casefold()
+        if status in {"in_press", "advance_online"}:
+            return True
+    year_low = clean_str(source.get("year")).casefold()
+    if year_low in {"in press", "pre-proof", "preproof"}:
+        return True
+    return clean_genre_key(source.get("genre")) in _ADVANCE_ONLINE_GENRES
+
+
 def needs_accessed_date(
     source: Mapping[str, Any],
     *,
@@ -204,22 +233,14 @@ def needs_accessed_date(
     doi: str | None,
     url: str | None,
 ) -> bool:
-    """True when Cite Them Right Harvard prints ``(Accessed: ...)`` for this online source."""
-    if not url or doi:
-        return False
-    if not container:
+    """True when Cite Them Right (13th ed.) prints ``(Accessed: ...)`` for this online source."""
+    if doi:
+        # G2.2: advance online (in press / pre-proof) articles include (Accessed: date) even with a DOI.
+        return is_advance_online_ctr(source)
+    if url:
         return True
-    src_type = clean_str(source.get("type")).casefold()
-    if src_type in _JOURNAL_TYPES:
-        return False
-    if src_type in _NEWS_WEB_TYPES:
-        return True
-    if volume or issue or article_number:
-        return False
-    _prefix, title_part = split_chapter_container(container)
-    if has_journal_cue(title_part):
-        return False
-    return bool(clean_text(source.get("accessed")))
+    del container, volume, issue, article_number
+    return False
 
 
 def italicize_et_al_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
@@ -359,13 +380,13 @@ def format_day_month_from_date_obj(date_obj: object, year: str | None) -> str:
                 if isinstance(em, int) and 1 <= em <= 12 and em != m:
                     em_name = MONTH_NAMES[em - 1]
                     if isinstance(ed, int) and 1 <= ed <= 31:
-                        return f"{d} {m_name}-{ed} {em_name}"
-                    return f"{d} {m_name}-{em_name}"
+                        return f"{d} {m_name}{EN_DASH}{ed} {em_name}"
+                    return f"{d} {m_name}{EN_DASH}{em_name}"
                 if isinstance(ed, int) and 1 <= ed <= 31 and ed != d:
-                    return f"{d}-{ed} {m_name}"
+                    return f"{d}{EN_DASH}{ed} {m_name}"
                 return f"{d} {m_name}"
             if isinstance(em, int) and 1 <= em <= 12 and em != m:
-                return f"{m_name}-{MONTH_NAMES[em - 1]}"
+                return f"{m_name}{EN_DASH}{MONTH_NAMES[em - 1]}"
             return m_name
         raw = clean_text(date_obj.get("raw"))
         if raw and (not year or raw != year):
@@ -391,8 +412,8 @@ def format_day_month_str(raw: str, year: str | None) -> str:
         d2 = int(iso_range.group(6))
         if 1 <= m1 <= 12 and 1 <= d1 <= 31 and 1 <= m2 <= 12 and 1 <= d2 <= 31:
             if m1 == m2:
-                return f"{d1}-{d2} {MONTH_NAMES[m1 - 1]}"
-            return f"{d1} {MONTH_NAMES[m1 - 1]}-{d2} {MONTH_NAMES[m2 - 1]}"
+                return f"{d1}{EN_DASH}{d2} {MONTH_NAMES[m1 - 1]}"
+            return f"{d1} {MONTH_NAMES[m1 - 1]}{EN_DASH}{d2} {MONTH_NAMES[m2 - 1]}"
     iso = _ISO_DATE.fullmatch(raw)
     if iso is not None:
         iso_year, month_s, day_s = iso.group(1), iso.group(2), iso.group(3)
@@ -403,7 +424,7 @@ def format_day_month_str(raw: str, year: str | None) -> str:
             if year and year.startswith(iso_year):
                 return day_month
             return f"{day_month} {iso_year}"
-    normalized = _UNICODE_DASH_SPLIT_RE.sub("-", raw)
+    normalized = re.sub(r"(?<=\d)\s*+[-\u2010-\u2014]\s*+(?=\d)", EN_DASH, raw)
     if year:
         base_year = year[:4] if len(year) >= 4 and year[:4].isdigit() else year
         if normalized.endswith(f" {base_year}"):
@@ -448,7 +469,10 @@ def join_sentences(items: Sequence[str]) -> str:
 
 def format_ctr_locator(doi: str | None, url: str | None, accessed: str | None, *, web: bool) -> str:
     if doi:
-        return f"Available at: doi:{doi}"
+        line = f"Available at: https://doi.org/{doi}"
+        if web and accessed:
+            line += f" (Accessed: {accessed})"
+        return line
     if url:
         line = f"Available at: {url}"
         if web and accessed:
@@ -464,7 +488,8 @@ def finish_styled_line(parts: list[tuple[str, bool]]) -> StyledLine:
         (clean_p, italic) for piece, italic in parts if (clean_p := strip_control_and_bidi(piece))
     ]
     text = "".join(piece for piece, _italic in cleaned_parts).rstrip()
-    if text and text[-1] not in ".!?":
+    # CTR 13th omits the trailing full stop when an entry ends directly with a DOI or URL.
+    if text and text[-1] not in ".!?" and _ENDS_WITH_URL_RE.search(text) is None:
         cleaned_parts.append((".", False))
     raw_runs = tuple(TextRun(piece, italic=italic) for piece, italic in cleaned_parts if piece)
     runs = italicize_et_al_runs(raw_runs)
@@ -525,14 +550,67 @@ def resolve_mapping_source_type(source: Mapping[str, Any]) -> SourceType:
     return normalize_source_type(raw)
 
 
-_UNICODE_DASH_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[\u2010-\u2014]")
+def expand_numeric_page_range(start: str, end: str) -> str:
+    """Expand abbreviated Arabic page ranges (e.g. ``90-9`` -> ``90-99`` per CTR 13th Sec. F)."""
+    if not (start.isascii() and start.isdigit() and end.isascii() and end.isdigit()):
+        return end
+    if len(end) < len(start):
+        candidate = start[: len(start) - len(end)] + end
+        if candidate > start:
+            return candidate
+    return end
 
 
 def normalize_ctr_pages(raw_pages: str | None) -> str | None:
-    """Ensure CTR page ranges use ASCII hyphens (never en-dashes) in linear time."""
+    """Format CTR 13th page ranges with en-dashes and full unelided end numbers."""
     if not raw_pages:
         return None
-    if _UNICODE_DASH_SPLIT_RE.search(raw_pages) is None:
-        return raw_pages.strip() or None
-    parts = [piece.strip() for piece in _UNICODE_DASH_SPLIT_RE.split(raw_pages)]
-    return "-".join(parts).strip() or None
+    cleaned = raw_pages.strip()
+    if not cleaned:
+        return None
+
+    def _replace_range(match: re.Match[str]) -> str:
+        start, end = match.group(1), match.group(2)
+        return f"{start}{EN_DASH}{expand_numeric_page_range(start, end)}"
+
+    return _PAGE_RANGE_SEP.sub(_replace_range, cleaned)
+
+
+def format_locator_ctr(
+    locator: Locator | str | None,
+    *,
+    page_single: str = "p.",
+    page_range: str = "pp.",
+) -> str:
+    """Format an in-text locator for CTR 13th (en-dashes and full page ranges)."""
+    rendered = format_locator(locator, page_single=page_single, page_range=page_range)
+    if not rendered:
+        return ""
+    if isinstance(locator, Locator) and locator.kind in {"timestamp", "other"}:
+        return rendered
+    return normalize_ctr_pages(rendered) or rendered
+
+
+def format_ctr_work_title(
+    source: Mapping[str, Any],
+    raw_title: str,
+    *,
+    keep_title_case: bool = False,
+    provenance_key: str = "title",
+) -> str:
+    """Format a CTR 13th reference-list work title in sentence case (protecting proper nouns & provenance)."""
+    if not raw_title or keep_title_case:
+        return raw_title
+    fp = source.get("field_provenance")
+    prov: FieldProvenance | str | None = fp.get(provenance_key) if isinstance(fp, Mapping) else None
+    raw_casing = clean_str(source.get("title_casing")) if provenance_key == "title" else ""
+    cur_casing: TitleCasing = (
+        raw_casing if raw_casing in {"raw", "sentence", "title"} else "raw"  # type: ignore[assignment]
+    )
+    return format_title(
+        raw_title,
+        target_casing="sentence",
+        current_casing=cur_casing,
+        provenance=prov,
+        capitalize_after_colon=False,
+    )

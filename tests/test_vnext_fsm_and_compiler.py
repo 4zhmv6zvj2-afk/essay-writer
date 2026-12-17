@@ -465,7 +465,7 @@ def test_full_five_phase_lifecycle_to_deterministic_compile(
     assert "Smith, 2023" in final_text
     assert "Jones and Lee, 2024" in final_text
     assert "References" in final_text
-    assert "Urban Congestion Pricing in Practice" in final_text
+    assert "Urban congestion pricing in practice" in final_text
     assert "@S1" not in final_text
 
     findings_text = _docx_all_text(compiled.findings_path)

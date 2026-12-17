@@ -386,16 +386,17 @@ def test_convert_apa7_to_harvard_expands_3_authors_and_flags_missing_place_offli
     orig_bytes = src_docx.read_bytes()
     out_offline = tmp_path / "essay-harvard-offline.docx"
 
-    # 1. Offline default: converts cleanly, omits missing publisher_place (ZERO [missing ...]), flags before_you_submit
+    # 1. Offline default: CTR 13th omits place of publication on books; only R1 (webpage lacking accessed_date) triggers needs_input
     rep_off = convert(src_docx, target_style="harvard_ctr", output_docx=out_offline)
-    assert rep_off.verdict == "needs_input"
+    assert rep_off.verdict == "needs_input", rep_off.issues
     assert rep_off.source_style_id == "apa7"
     assert rep_off.target_style_id == "harvard_ctr"
     assert rep_off.prose_words_changed == 0
     assert rep_off.fields_enriched_online == 0
     assert rep_off.used_online_lookup is False
     assert src_docx.read_bytes() == orig_bytes
-    assert any("place of publication" in item.casefold() for item in rep_off.before_you_submit)
+    assert any("accessed" in item.casefold() for item in rep_off.before_you_submit)
+    assert not any("place of publication" in item.casefold() for item in rep_off.before_you_submit)
 
     validation = OpenXmlValidator().validate(str(out_offline))
     assert validation.is_valid, [str(err) for err in validation.errors]
@@ -418,12 +419,13 @@ def test_convert_apa7_to_harvard_expands_3_authors_and_flags_missing_place_offli
     assert "“stays untouched (Smith & Jones, 2023)”" in body_text
     # Zero [missing ...] brackets in converted references!
     assert "[missing" not in refs_text.casefold()
-    assert "Available at: doi:10.1000/example.s1." in refs_text
+    assert "Available at: https://doi.org/10.1000/example.s1" in refs_text
+    assert "London: Routledge." not in refs_text
     # Appendix preserved verbatim!
     out_doc = Document(str(out_offline))
     assert "Appendix A: Coding Notes" in [p.text for p in out_doc.paragraphs]
 
-    # 2. Opt-in MetadataResolver fills publisher_place with verified provenance (metadata-only query!)
+    # 2. Opt-in MetadataResolver fills publisher_place with verified provenance when targeting harvard_au!
     queries_seen: list[tuple[str, str, int | None]] = []
 
     class _FakeResolver:
@@ -454,10 +456,15 @@ def test_convert_apa7_to_harvard_expands_3_authors_and_flags_missing_place_offli
                 )
             return ()
 
-    out_online = tmp_path / "essay-harvard-online.docx"
+    out_au_off = tmp_path / "essay-au-offline.docx"
+    rep_au_off = convert(src_docx, target_style="harvard_au", output_docx=out_au_off)
+    assert rep_au_off.verdict == "needs_input"
+    assert any("place of publication" in item.casefold() for item in rep_au_off.before_you_submit)
+
+    out_online = tmp_path / "essay-au-online.docx"
     rep_on = convert(
         src_docx,
-        target_style="harvard_ctr",
+        target_style="harvard_au",
         output_docx=out_online,
         resolver=_FakeResolver(),
     )
@@ -468,7 +475,7 @@ def test_convert_apa7_to_harvard_expands_3_authors_and_flags_missing_place_offli
     assert all("Recent evidence" not in q[0] for q in queries_seen)
     snap_on = read_docx(out_online)
     refs_on = "\n".join(p.text for p in snap_on.reference_paragraphs)
-    assert "London: Routledge." in refs_on
+    assert "Routledge, London." in refs_on or "London" in refs_on
 
 
 def test_convert_strict_path_only_reading_for_str_and_text_draft_input(tmp_path: Path) -> None:
