@@ -16,9 +16,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from essay_writer.domain.claim_audit import (
+    attach_rubric_coverage_signals,
     attach_semantic_audit_flags,
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
@@ -45,8 +46,13 @@ from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import decision_client, safe_url
-from essay_writer.research.decision_audit import audit_draft_claims
+from essay_writer.research.decision_audit import audit_draft_claims, audit_rubric_coverage
 from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.paths import is_archived
+
+_BURST_SHORT_CIRCUIT_OUTCOMES: Final[frozenset[str]] = frozenset(
+    {"rate_limited", "timeout", "network_error", "oauth_failed"}
+)
 
 
 class RubricNumericScoreError(ValueError):
@@ -195,13 +201,14 @@ def inspect_for_review(
         evaluation.loaded_evidence.texts_by_source_id,
     )
     semantic_flags: dict[str, str] | None = None
-    if (
+    claim_outcomes: list[str] = []
+    claim_provider_failed = False
+    semantic_live = (
         include_semantic_audit
         and decision_client.decision_audit_opted_in()
         and safe_url.resolver_mode() == "live"
-        and evidence is not None
-        and evidence.records
-    ):
+    )
+    if semantic_live and evidence is not None and evidence.records:
         try:
             cited_sids = {
                 str(c.get("source_id"))
@@ -225,9 +232,31 @@ def inspect_for_review(
                 audit_items=raw_claim_items,
                 cited_file_fingerprints=evaluation.evidence_files_fingerprint,
                 cache_dir=ro_store.db_path.parent,
+                outcomes_out=claim_outcomes,
             )
+            if semantic_flags is None and any(
+                o in _BURST_SHORT_CIRCUIT_OUTCOMES for o in claim_outcomes
+            ):
+                claim_provider_failed = True
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             semantic_flags = None
+
+    rubric_coverage: dict[int, str] = {}
+    if (
+        semantic_live
+        and not claim_provider_failed
+        and contract is not None
+        and contract.rubric_criteria
+    ):
+        try:
+            rubric_coverage = audit_rubric_coverage(
+                manuscript,
+                contract,
+                work_dir=ro_store.db_path.parent,
+                is_archived=is_archived(ro_store.essay_id, folder=ro_store.db_path.parent),
+            )
+        except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
+            rubric_coverage = {}
 
     annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, semantic_flags)
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
@@ -237,7 +266,7 @@ def inspect_for_review(
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
-    rubric_checklist = tuple(
+    base_rubric_checklist = tuple(
         MappingProxyType(
             {
                 "criterion": row.criterion,
@@ -250,6 +279,11 @@ def inspect_for_review(
             }
         )
         for row in (contract.rubric_criteria if contract is not None else ())
+    )
+    rubric_checklist = (
+        attach_rubric_coverage_signals(base_rubric_checklist, rubric_coverage)
+        if rubric_coverage
+        else base_rubric_checklist
     )
 
     return ReviewContext(
