@@ -71,7 +71,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     dv = DecisionVerdict(discipline_fit=1, supports_argument=0, study_type="unknown_made_up")
     assert dv.discipline_fit == 1.0
     assert dv.supports_argument == 0.0
-    assert dv.study_type == "tangential_or_unclear"
+    assert dv.study_type == "other_or_unclear_type"
 
     dirty = "<jats:p>Study &#91;P1&#93; [S2] [C14] [R1] \u202e\x00 &amp; policy</jats:p>"
     cleaned = sanitize_decision_text(dirty, max_chars=200)
@@ -147,7 +147,7 @@ def test_apply_decision_verdicts_smooth_blend_title_only_exemption_and_tail_orde
             "abstract": long_off_discipline_abs,
             "doi": "10.1000/grid",
         },
-        # 1: Title-only classic (<20 abstract tokens) with tangential_or_unclear -> exempt from off_topic, flagged check_needed
+        # 1: Title-only classic (<20 abstract tokens) with low fit/support -> exempt from off_topic, flagged check_needed
         {
             "title": "Urban Congestion Pricing Classic Book",
             "abstract": "Short note.",
@@ -172,19 +172,19 @@ def test_apply_decision_verdicts_smooth_blend_title_only_exemption_and_tail_orde
             "abstract": long_relevant_abs,
             "doi": "10.1000/london",
         },
-        # 5: Unscored tail item that is lexically strong -> must rank AFTER scored strong item 4
+        # 5: Unscored tail item that is lexically strong -> ranks after higher-scoring scored item 4
         {
-            "title": "Urban Congestion Pricing Improves Bus Reliability Tail",
+            "title": "Metropolitan Transit Pricing Tail",
             "abstract": long_relevant_abs,
             "doi": "10.1000/tail",
         },
     ]
     verdicts = {
         0: DecisionVerdict(
-            discipline_fit=0.05, supports_argument=0.05, study_type="tangential_or_unclear"
+            discipline_fit=0.05, supports_argument=0.05, study_type="other_or_unclear_type"
         ),
         1: DecisionVerdict(
-            discipline_fit=0.10, supports_argument=0.10, study_type="tangential_or_unclear"
+            discipline_fit=0.10, supports_argument=0.10, study_type="other_or_unclear_type"
         ),
         2: DecisionVerdict(discipline_fit=1.0, supports_argument=1.0, study_type="empirical_study"),
         3: DecisionVerdict(discipline_fit=1.0, supports_argument=1.0, study_type="empirical_study"),
@@ -205,8 +205,28 @@ def test_apply_decision_verdicts_smooth_blend_title_only_exemption_and_tail_orde
     assert by_doi["10.1000/ret"].verdict.band == "off_topic"
     assert by_doi["10.1000/london"].verdict.band == "strong"
 
-    # Scored strong (london) strictly precedes unscored strong tail (tail).
+    # Scored strong (london) precedes lower-scoring unscored strong tail (tail).
     assert ordered_dois.index("10.1000/london") < ordered_dois.index("10.1000/tail")
+    # On an exact score tie (both sort_score=1.0), decision_applied=True breaks the tie first.
+    tie_pair = [
+        {
+            "title": "Urban Congestion Pricing Improves Bus Reliability Unscored",
+            "abstract": long_relevant_abs,
+            "doi": "10.1000/tie-unscored",
+        },
+        {
+            "title": "Urban Congestion Pricing Improves Bus Reliability Scored",
+            "abstract": long_relevant_abs,
+            "doi": "10.1000/tie-scored",
+        },
+    ]
+    tie_out = apply_decision_verdicts(
+        tie_pair,
+        {1: DecisionVerdict(1.0, 1.0, "empirical_study")},
+        ctx,
+        skip_off_topic=False,
+    )
+    assert [c["doi"] for c, _ in tie_out] == ["10.1000/tie-scored", "10.1000/tie-unscored"]
     # Zero floats anywhere in RelevanceVerdict or QualitativeDecision.
     for _cand, outcome in outcomes:
         assert isinstance(outcome.verdict, RelevanceVerdict)
@@ -571,16 +591,17 @@ def test_search_preview_runs_reranker_once_and_save_preserves_parity_offline(
     def fake_decision_open(url: str, **kwargs: Any) -> safe_url.Response:
         api_calls["n"] += 1
         body = json.loads(kwargs["data"].decode("utf-8"))
+        inner_papers = json.loads(body["input"])["papers"]
+        grid_pids = {p["id"] for p in inner_papers if "Power Grids" in p["title"]}
         answers: dict[str, Any] = {}
-        # p01 is grid-false-friend, p02 is transit-real
         for qid, spec in body["questions"].items():
-            is_grid = qid.startswith("p01_")
+            is_grid = qid.split("_", 1)[0] in grid_pids
             if spec["type"] == "noul":
                 answers[qid] = {"probability": 0.05 if is_grid else 0.95}
             else:
                 answers[qid] = {
-                    "choice": "tangential_or_unclear" if is_grid else "empirical_study",
-                    "probabilities": {"tangential_or_unclear": 0.9}
+                    "choice": "other_or_unclear_type" if is_grid else "empirical_study",
+                    "probabilities": {"other_or_unclear_type": 0.9}
                     if is_grid
                     else {"empirical_study": 0.95},
                 }
@@ -856,16 +877,18 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
         assert "SECRET_CLAIM_IN_SNOWBALL" not in json.dumps(body)
         # Ensure full abstract was available to decision client before truncation/pop.
         assert "metropolitan transit corridors" in body["input"]
+        inner_papers = json.loads(body["input"])["papers"]
+        grid_pids = {p["id"] for p in inner_papers if "Power Grids" in p["title"]}
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
             # Rank W11 (transit-classic) above W10 (grid-classic).
-            is_grid = qid.startswith("p01_")
+            is_grid = qid.split("_", 1)[0] in grid_pids
             if spec["type"] == "noul":
                 answers[qid] = {"probability": 0.1 if is_grid else 0.96}
             else:
                 answers[qid] = {
-                    "choice": "tangential_or_unclear" if is_grid else "empirical_study",
-                    "probabilities": {"tangential_or_unclear": 0.9}
+                    "choice": "other_or_unclear_type" if is_grid else "empirical_study",
+                    "probabilities": {"other_or_unclear_type": 0.9}
                     if is_grid
                     else {"empirical_study": 0.96},
                 }
@@ -884,6 +907,7 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
     assert len(res["prior_classics"]) == 1
     winner = res["prior_classics"][0]
     assert winner["doi"] == "10.1000/transit-classic"
+    assert winner["decision"]["study_type"] == "empirical_study"
     assert "abstract" not in winner
     _no_floats_anywhere(res)
 
@@ -1833,7 +1857,7 @@ def test_decision_wire_schema_tolerance_camel_case_nulls_and_nested_noul() -> No
                 "empirical_study": "emp",
                 "review_or_meta_analysis": "rev",
                 "policy_or_theoretical": "pol",
-                "tangential_or_unclear": "tan",
+                "other_or_unclear_type": "oth",
             },
         ),
         decision_client.DecisionQuestion(
@@ -2355,7 +2379,7 @@ def test_apply_decision_verdicts_propagates_across_duplicate_doi_and_title_and_m
         },
     ]
     verdicts_doi = {
-        0: DecisionVerdict(0.05, 0.05, "tangential_or_unclear"),
+        0: DecisionVerdict(0.05, 0.05, "other_or_unclear_type"),
         2: DecisionVerdict(0.92, 0.88, "empirical_study"),
     }
     filtered = apply_decision_verdicts(
@@ -2496,10 +2520,10 @@ def test_title_only_calibration_boilerplate_abstracts_empty_query_and_whitespace
     assert v_wil.title_only is True
     assert v_real.title_only is False
 
-    # Calibrated title_only + tangential_or_unclear:
-    # - discipline_fit >= 0.70 and not is_low_fit -> partial + check_needed=True + plain reason
-    # - discipline_fit < 0.70 -> weak + check_needed=True
-    # - is_low_fit (0.70, 0.0 -> semantic_signal 0.385 < 0.40) -> weak + check_needed=True
+    # Calibrated title_only + decoupled other_or_unclear_type:
+    # - (0.78, 0.45): non-borderline, min(f,s) < 0.55 -> partial, check_needed=False
+    # - (0.65, 0.75): high fit & support -> strong, check_needed=False (study_type never demotes)
+    # - (0.70, 0.0): is_low_fit -> title_only exempt from off_topic -> weak + check_needed=True
     cands = [
         {
             "title": "Urban Congestion Pricing and Bus Reliability Book",
@@ -2520,22 +2544,18 @@ def test_title_only_calibration_boilerplate_abstracts_empty_query_and_whitespace
     outcomes = apply_decision_verdicts(
         cands,
         {
-            0: DecisionVerdict(0.78, 0.45, "tangential_or_unclear"),
-            1: DecisionVerdict(0.65, 0.75, "tangential_or_unclear"),
-            2: DecisionVerdict(0.70, 0.0, "tangential_or_unclear"),
+            0: DecisionVerdict(0.78, 0.45, "other_or_unclear_type"),
+            1: DecisionVerdict(0.65, 0.75, "other_or_unclear_type"),
+            2: DecisionVerdict(0.70, 0.0, "other_or_unclear_type"),
         },
         ctx,
         skip_off_topic=False,
     )
     by_doi = {c["doi"]: out for c, out in outcomes}
     assert by_doi["10.1000/high-fit-title-only"].verdict.band == "partial"
-    assert by_doi["10.1000/high-fit-title-only"].check_needed is True
-    assert (
-        by_doi["10.1000/high-fit-title-only"].verdict.reason
-        == "Title-only record aligns in topic; verify full text before citing."
-    )
-    assert by_doi["10.1000/mid-fit-title-only"].verdict.band == "weak"
-    assert by_doi["10.1000/mid-fit-title-only"].check_needed is True
+    assert by_doi["10.1000/high-fit-title-only"].check_needed is False
+    assert by_doi["10.1000/mid-fit-title-only"].verdict.band == "strong"
+    assert by_doi["10.1000/mid-fit-title-only"].check_needed is False
     assert by_doi["10.1000/low-sup-title-only"].verdict.band == "weak"
     assert by_doi["10.1000/low-sup-title-only"].check_needed is True
 
@@ -2902,3 +2922,418 @@ def test_parse_decision_response_strict_rejects_refusal_objects_with_zeroed_valu
         assert (
             decision_client._parse_decision_response(payload, [q_noul], allow_partial=False) is None
         )
+
+
+# ---------------------------------------------------------------------------
+# 4. Rerank Band Floors, Pure Study Type, Batch Shrink, Snowball Sort, Scrubbing
+# ---------------------------------------------------------------------------
+
+
+def test_apply_decision_verdicts_explicit_floors_non_rescuable_bands_and_monotonicity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain import source_relevance
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    filler_abs = " ".join(f"corridor{i}" for i in range(25))
+
+    def _eval_band(
+        f: float,
+        s: float,
+        lex_val: float,
+        *,
+        title_only: bool,
+        study_type: str = "empirical_study",
+    ) -> Any:
+        cand = {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "abstract": "" if title_only else filler_abs,
+            "doi": "10.1000/band-probe",
+        }
+        fake_verdict = RelevanceVerdict(
+            band="strong" if lex_val >= 0.55 else "partial",
+            matched_terms=("urban", "congestion", "pricing"),
+            matched_bigrams=("congestion pricing",),
+            title_only=title_only,
+            reason="probe",
+        )
+        monkeypatch.setattr(
+            source_relevance,
+            "_evaluate_candidate",
+            lambda _c, _ctx, _prof=None: (fake_verdict, lex_val, 0),
+        )
+        out = apply_decision_verdicts(
+            [cand],
+            {0: DecisionVerdict(discipline_fit=f, supports_argument=s, study_type=study_type)},
+            ctx,
+            skip_off_topic=False,
+        )
+        assert len(out) == 1
+        returned_cand, decision = out[0]
+        assert "sort_score" not in returned_cand
+        _no_floats_anywhere(returned_cand)
+        return decision
+
+    # 1. (f=0.95, s=0.00, l=0.75) -> off_topic (demoted=True); previously strong.
+    zero_sup = _eval_band(0.95, 0.00, 0.75, title_only=False)
+    assert zero_sup.verdict.band == "off_topic"
+    assert zero_sup.demoted is True
+
+    # 2. (f=0.46, s=0.46, l=0.90) -> weak; previously strong via lexical rescue.
+    borderline = _eval_band(0.46, 0.46, 0.90, title_only=False)
+    assert borderline.verdict.band == "weak"
+
+    # 3. (f=0.44, s=0.50, l=0.50) -> weak for BOTH normal and title_only (monotonicity).
+    norm_44 = _eval_band(0.44, 0.50, 0.50, title_only=False)
+    title_44 = _eval_band(0.44, 0.50, 0.50, title_only=True)
+    assert norm_44.verdict.band == "weak"
+    assert norm_44.check_needed is False
+    assert title_44.verdict.band == "weak"
+    assert title_44.check_needed is True
+
+    # 4. Strong requires min(f, s) >= 0.55 AND sem >= 0.62 AND blended >= 0.60.
+    low_min = _eval_band(0.85, 0.50, 1.00, title_only=False)
+    assert low_min.verdict.band == "partial"
+    low_sem = _eval_band(0.55, 0.55, 1.00, title_only=False)
+    assert low_sem.verdict.band == "partial"
+    true_strong = _eval_band(0.65, 0.60, 0.80, title_only=False)
+    assert true_strong.verdict.band == "strong"
+    title_strong = _eval_band(0.65, 0.60, 0.80, title_only=True)
+    assert title_strong.verdict.band == "strong"
+    assert title_strong.check_needed is False
+
+    # 5. Monotonicity across non-low-fit grid: title_only never outranks an identically scored normal paper.
+    rank_map = {"off_topic": 0, "weak": 1, "partial": 2, "strong": 3}
+    for f_val in (0.30, 0.44, 0.49, 0.50, 0.55, 0.70, 0.90):
+        for s_val in (0.20, 0.44, 0.45, 0.50, 0.55, 0.70, 0.90):
+            sem_val = 0.55 * f_val + 0.45 * s_val
+            if sem_val < 0.25:
+                continue
+            for l_val in (0.20, 0.50, 0.75, 0.95):
+                n_out = _eval_band(f_val, s_val, l_val, title_only=False)
+                t_out = _eval_band(f_val, s_val, l_val, title_only=True)
+                assert rank_map[t_out.verdict.band] <= rank_map[n_out.verdict.band], (
+                    f"title_only upgraded band for (f={f_val}, s={s_val}, l={l_val}): "
+                    f"normal={n_out.verdict.band}, title_only={t_out.verdict.band}"
+                )
+
+
+def test_study_type_other_or_unclear_decoupled_from_relevance_and_old_label_gone() -> None:
+    from essay_writer.domain.source_relevance import VALID_STUDY_TYPES
+
+    assert "other_or_unclear_type" in VALID_STUDY_TYPES
+    assert "tangential_or_unclear" not in VALID_STUDY_TYPES
+    assert (
+        decision_client._STUDY_TYPE_CRITERIA["other_or_unclear_type"]
+        == "Methodology or document type cannot be determined from the available metadata."
+    )
+    assert "tangential_or_unclear" not in decision_client._STUDY_TYPE_CRITERIA
+
+    dv_fallback = DecisionVerdict(0.8, 0.8, "unknown_type")
+    assert dv_fallback.study_type == "other_or_unclear_type"
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    long_abs = (
+        "We evaluate urban congestion pricing across metropolitan bus corridors, measuring peak "
+        "headway reliability, commuter travel times, bus lane speeds, and transit ridership "
+        "before and after toll implementation."
+    )
+    cands = [
+        {"title": "Urban Congestion Pricing and Bus Reliability", "abstract": long_abs},
+        {"title": "Urban Congestion Pricing and Bus Reliability Classic", "abstract": ""},
+    ]
+    outcomes = apply_decision_verdicts(
+        cands,
+        {
+            0: DecisionVerdict(0.88, 0.84, "other_or_unclear_type"),
+            1: DecisionVerdict(0.88, 0.84, "other_or_unclear_type"),
+        },
+        ctx,
+        skip_off_topic=False,
+    )
+    assert all(out.verdict.band == "strong" for _c, out in outcomes)
+    assert all(out.study_type == "other_or_unclear_type" for _c, out in outcomes)
+    assert all(out.demoted is False and out.check_needed is False for _c, out in outcomes)
+
+    # Ensure legacy "tangential_or_unclear" no longer appears anywhere under src/.
+    repo_root = Path(__file__).resolve().parents[1]
+    offenders = [
+        str(p.relative_to(repo_root))
+        for p in sorted((repo_root / "src").rglob("*.py"))
+        if "tangential_or_unclear" in p.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
+
+
+def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-shrink-key")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    assert decision_client._ABSTRACT_CHAR_BUDGETS == (1200, 800, 400, 200)
+    assert 0 not in decision_client._ABSTRACT_CHAR_BUDGETS
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    long_abs = (
+        "Urban congestion pricing improves city bus reliability and reduces commuter delay across "
+        "metropolitan transit corridors using panel data and headway telemetry. " * 10
+    )
+    # Build 12 papers where indices 0 and 1 are off-topic so batch_indices has non-trivial offsets.
+    papers: list[dict[str, Any]] = [
+        {"title": "Quantum Lattice Optics", "abstract": "Cryogenic photons.", "doi": "10.1000/q0"},
+        {"title": "Marine Coral Reefs", "abstract": "Ocean salinity.", "doi": "10.1000/q1"},
+    ]
+    for i in range(10):
+        papers.append(
+            {
+                "title": f"Urban Congestion Pricing and Bus Reliability Paper {i}",
+                "year": 2024,
+                "primary_topic": "Urban Transport Economics",
+                "abstract": f"Paper-{i}-Abstract: " + long_abs,
+                "doi": f"10.1000/p-{i}",
+                "cited_by_count": 100 - i,
+            }
+        )
+
+    # Tighten byte cap so all 10 papers cannot fit even at 200-char abstracts, forcing batch shrink.
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 10_000)
+
+    seen_payloads: list[dict[str, Any]] = []
+
+    def fake_open(url: str, **kwargs: Any) -> safe_url.Response:
+        raw = kwargs["data"]
+        assert len(raw) <= 10_000
+        body = json.loads(raw.decode("utf-8"))
+        seen_payloads.append(body)
+        inner = json.loads(body["input"])
+        sent_papers = inner["papers"]
+        assert 1 <= len(sent_papers) < 10
+        # Every sent paper that had an abstract must retain a non-empty (<=200 char) abstract.
+        for p in sent_papers:
+            assert p["abstract"].strip() != ""
+            assert len(p["abstract"]) <= 200
+        answers: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            # Mark p01 low fit so we verify exact index mapping back to candidate index 2 (doi 10.1000/p-0).
+            is_first = qid.startswith("p01_")
+            if spec["type"] == "noul":
+                answers[qid] = {"probability": 0.05 if is_first else 0.90}
+            else:
+                answers[qid] = {"choice": "empirical_study"}
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open)
+    reranked = decision_client.rerank_search_candidates(papers, ctx, skip_off_topic=False)
+    assert reranked is not None
+    assert len(seen_payloads) == 1
+    sent_count = len(json.loads(seen_payloads[0]["input"])["papers"])
+    by_doi = {c["doi"]: out for c, out in reranked}
+    # Candidate 10.1000/p-0 (original index 2, slot p01) was accurately mapped and demoted.
+    assert by_doi["10.1000/p-0"].decision_applied is True
+    assert by_doi["10.1000/p-0"].verdict.band == "off_topic"
+    assert by_doi["10.1000/p-0"].demoted is True
+    # Exactly sent_count papers got decision_applied=True; trailing papers fell back to lexical.
+    assert sum(1 for _c, out in reranked if out.decision_applied) == sent_count
+    assert by_doi["10.1000/p-9"].decision_applied is False
+
+    # OpenRouter token-cap path also shrinks N instead of stripping abstracts to "".
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 128 * 1024)
+    monkeypatch.setattr(decision_client, "OPENROUTER_MAX_ESTIMATED_TOKENS", 3_000)
+    inp_or, qs_or, pmap_or = decision_client._build_rerank_payload(
+        papers, list(range(2, 12)), ctx, enforce_openrouter_token_cap=True
+    )
+    or_papers = json.loads(inp_or)["papers"]
+    assert 1 <= len(or_papers) < 10
+    assert len(qs_or) == len(or_papers) * 3
+    assert len(pmap_or) == len(or_papers)
+    assert all(p["abstract"].strip() != "" and len(p["abstract"]) <= 200 for p in or_papers)
+    or_body = decision_client._build_request_body(
+        decision_client.DEFAULT_OPENROUTER_MODEL,
+        inp_or,
+        qs_or,
+        input_field="state",
+        max_estimated_tokens=3_000,
+    )
+    assert or_body is not None
+
+    # Failure path: when even N=1 at 200 chars exceeds cap, fail closed with 0 HTTP calls.
+    monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 200)
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("oversized single-paper payload must not call network")
+        ),
+    )
+    assert decision_client.rerank_search_candidates(papers, ctx) is None
+
+
+def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-snowball-key")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    long_abs = (
+        "Urban congestion pricing improves city bus reliability and reduces commuter delay across "
+        "metropolitan transit corridors using panel data and headway telemetry."
+    )
+    # 25 weaker papers (co_citation_count=1) followed by Paper #26 (index 25) with 15 co-citations.
+    papers = [
+        {
+            "title": f"Urban Congestion Pricing and Bus Reliability Study {i}",
+            "doi": f"10.1000/weak-co-{i}",
+            "abstract": long_abs,
+            "co_citation_count": 1,
+            "cited_by_count": 300 - i,
+        }
+        for i in range(25)
+    ]
+    papers.append(
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability Seminal Classic",
+            "doi": "10.1000/seminal-26",
+            "abstract": long_abs,
+            "co_citation_count": 15,
+            "cited_by_count": 40,
+        }
+    )
+
+    # 1. Pre-sort batch selection with prefer_cocitation=True puts Paper #26 (index 25) FIRST!
+    batch_co = select_decision_batch_indices(papers, ctx, max_items=25, prefer_cocitation=True)
+    assert len(batch_co) == 25
+    assert batch_co[0] == 25
+
+    # Without prefer_cocitation, higher cited_by_count / lex_score precedes Paper #26.
+    batch_default = select_decision_batch_indices(
+        papers, ctx, max_items=25, prefer_cocitation=False
+    )
+    assert len(batch_default) == 25
+    assert batch_default[0] != 25
+
+    # 2. Post-verdict sort order in apply_decision_verdicts: even if Paper #26 was NOT in verdicts
+    # (unscored strong), its 15 co-citations MUST still outrank scored strong papers with 1 co-citation!
+    scored_weak_co = {i: DecisionVerdict(0.92, 0.90, "empirical_study") for i in range(25)}
+    post_out = apply_decision_verdicts(
+        papers,
+        scored_weak_co,
+        ctx,
+        skip_off_topic=False,
+        prefer_cocitation=True,
+    )
+    assert post_out[0][0]["doi"] == "10.1000/seminal-26"
+    assert post_out[0][1].decision_applied is False
+    assert post_out[1][1].decision_applied is True
+    for cand, _out in post_out:
+        assert "sort_score" not in cand
+        _no_floats_anywhere(cand)
+
+    # 3. Full rerank_search_candidates(..., prefer_cocitation=True) batches Paper #26 first and ranks it #1.
+    seen_first_title: list[str] = []
+
+    def fake_open(url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        inner = json.loads(body["input"])
+        seen_first_title.append(inner["papers"][0]["title"])
+        answers = {
+            qid: (
+                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+            )
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open)
+    reranked = decision_client.rerank_search_candidates(
+        papers, ctx, skip_off_topic=False, prefer_cocitation=True
+    )
+    assert reranked is not None
+    assert seen_first_title == ["Urban Congestion Pricing and Bus Reliability Seminal Classic"]
+    assert reranked[0][0]["doi"] == "10.1000/seminal-26"
+    assert reranked[0][1].decision_applied is True
+
+
+def test_rerank_query_scrubs_pii_secrets_and_local_paths_before_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    env_secret = "AIza" + "SyEnvSecretLeakGuard1234567890"
+    monkeypatch.setenv("GEMINI_API_KEY", env_secret)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    inline_token = "sk-" + "live_secret_token_9876543210"
+    or_token = "sk" + "-or-v1-" + "multitokensecret99999999"
+    ctx = RelevanceContext(
+        question=(
+            f"Evaluate /Users/alice/Desktop/brief.pdf and C:\\Users\\alice\\notes.docx "
+            f"for alice@example.com with token {inline_token} and {env_secret} on bus pricing?"
+        ),
+        sub_questions=(
+            "Check ~/Private/draft.pdf and /Volumes/Data storage/student/doc.pdf "
+            "and /tmp/local_notes.txt sent by bob@example.org with Bearer tok_multi_secret_42 "
+            f"and {or_token}",
+            "Also probe &#47;Users&#47;alice&#47;entity.pdf, /System/Volumes/Data/Users/alice/sys.pdf, "
+            "C:/Users/alice/fwd.docx, https://alice:hunter2@example.com/x, and UK/US cost/benefit [P1]",
+        ),
+    )
+    papers = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "abstract": (
+                "Urban congestion pricing improves city bus reliability and reduces commuter delay."
+            ),
+        }
+    ]
+
+    captured: list[str] = []
+
+    def fake_open(url: str, **kwargs: Any) -> safe_url.Response:
+        raw_text = kwargs["data"].decode("utf-8")
+        captured.append(raw_text)
+        body = json.loads(raw_text)
+        answers = {
+            qid: (
+                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+            )
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open)
+    res = decision_client.rerank_search_candidates(papers, ctx)
+    assert res is not None
+    assert len(captured) == 1
+    payload_text = captured[0]
+
+    for forbidden in (
+        "alice@example.com",
+        "bob@example.org",
+        inline_token,
+        env_secret,
+        "tok_multi_secret_42",
+        or_token,
+        "/Users/alice",
+        "Desktop/brief.pdf",
+        "C:\\Users\\alice",
+        "notes.docx",
+        "~/Private/draft.pdf",
+        "Data storage",
+        "student/doc.pdf",
+        "/tmp/local_notes.txt",
+        "entity.pdf",
+        "sys.pdf",
+        "fwd.docx",
+        "hunter2",
+        "C:[path]",
+        "<home>",
+        "<volume>",
+    ):
+        assert forbidden not in payload_text, f"Leaked {forbidden!r} into outbound rerank payload"
+
+    # Substantive academic topic wording and bracketed academic notation survive intact.
+    assert "bus pricing" in payload_text
+    assert "UK/US cost/benefit [P1]" in payload_text
