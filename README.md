@@ -6,90 +6,97 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)
 
-Essay Writer helps university students research real opened papers, write in their own voice, verify UK Cite Them Right Harvard, Australian Harvard (UNSW), and APA 7th Edition citations and quotes against the opened PDFs, and build a clean Microsoft Word file — all locally on their computer. It also includes **Camp Cite**, a standalone referencing tool for generating, checking, and converting citations across all 3 styles and 17 official-handbook source types.
+Essay Writer helps university students research real journal articles, books, and reports, write in their own voice, check quotes and citations against the actual files opened on their computer, and produce a Microsoft Word document — all locally on their Mac or Linux machine. It also includes **Camp Cite**, a standalone referencing helper for generating, checking, and converting references in UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition.
 
 ## Quick Start on Mac
 
 ### Antigravity App (Mac, zero-terminal)
 
-If you use **Antigravity App** on macOS, you can install and set up Essay Writer in one step without visiting GitHub Releases, downloading a `.tar.gz` file, opening Terminal, or installing `grok`. Open **Antigravity App** and paste:
+If you use **Antigravity App** on macOS, you can install and set up Essay Writer in one step — no GitHub downloads, no Terminal, and no config files. Open **Antigravity App** and paste:
 
 ```text
 Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
 ```
 
-For the offline archive fallback or full operator notes (`--attach-antigravity`), see [docs/antigravity-setup.md](docs/antigravity-setup.md). Antigravity App shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install, and you can move an in-progress essay between apps via `essay_project(action="export" | "import")`.
+For manual or offline install notes, see [docs/antigravity-setup.md](docs/antigravity-setup.md).
 
 ## What you get
 
-- **Real opened papers, checked page-by-page:** Every cited source is read from a real file in your essay folder. Free OpenAlex citation snowballing expands your reading list, descriptive study-quality notes summarize each study's design, and non-blocking public-registry badges (`Crossref`, `OpenAlex`, `Semantic Scholar`) record lookup provenance.
-- **Your own natural voice:** Save an optional Voice Profile once and jot a few rough points (by typing or Microsoft Word Dictate) on a 1-page `writing-sheet.docx` so drafting and revision stay in your own words and headings.
-- **Honest verification and examiner feedback:** Verification clearly separates the mechanical **File check** (opened PDFs, quotes, page numbers, word band) from the **Claim check** (paraphrased claims checked against opened PDF excerpts). A separate read-only reviewer inspects the finished draft and provides qualitative rubric feedback — never invented numeric marks out of 100 or predicted grades.
-- **Clean Microsoft Word output in UK Harvard, Australian Harvard, or APA 7th Edition:** Produces `<module>-final.docx` with deterministic per-essay **Harvard (Cite Them Right, UK, 13th ed.)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) citations across 17 official-handbook source types (including secondary `"cited in"` / `"as cited in"` citations that list only the opened paper in **References**), anytime pre-compile style switching, zero-LLM mechanical consistency advisories (UK/US spelling, hyphenation, undefined acronyms), citation-safe trim checks, and an optional chat-only AI-Use Declaration kept strictly out of your submission file.
-- **Standalone Camp Cite referencing (`camp_cite`):** Generate, check (citation-reference matching, ordering, and style lints), and convert citations and `.docx` reference lists across UK Cite Them Right Harvard (13th ed., `harvard_ctr`), Australian Harvard / UNSW (`harvard_au`), and APA 7th Edition (`apa7`) for all 17 official-handbook source types directly from chat — offline by default (with optional opt-in Crossref/OpenAlex lookup), zero placeholder brackets, explicit coverage reporting, and surgical Word conversion that preserves your original file.
-- **Easy revision rounds and tutor feedback:** Completed versions archive automatically. When you edit your Word file or want another pass, roll forward cleanly to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise). Tutor or supervisor Word margin comments (`word/comments.xml`) are extracted into a revision checklist, and Version 2+ builds automatically create a companion Word Track Changes copy (`<module>-track-changes-v<N-1>-to-v<N>.docx`) while keeping `<module>-final.docx` clean.
-- **You stay in charge:** Essay Writer never submits coursework. You approve the plan, review the draft, and own what you submit.
+- **Real sources, checked page-by-page:** Every citation comes from a real journal article, book, or report opened on your computer — no invented sources, quotes, or page numbers.
+- **Your own voice:** Optionally match 1–2 past essays and jot a few rough points (typed or dictated) on a 1-page writing sheet before drafting starts.
+- **Fact & mark-scheme feedback:** Checks quotes, page numbers, and paraphrased claims against your opened sources, with plain feedback against your mark scheme — never fake grades.
+- **Word files & standalone referencing:** Exports formatted `.docx` essays (and generates, checks, or converts standalone reference lists via **Camp Cite**) in [UK Harvard (13th ed.)](docs/referencing-harvard.md), [Australian Harvard](docs/referencing-harvard-au.md), or [APA 7th](docs/referencing-apa.md).
+- **Easy revisions & tutor comments:** Finished versions stay archived; upload an edited or tutor-commented Word file to start Version 2 with a Track Changes copy.
 
-## Using Essay Bot (students)
+## Optional MCP AI features (decision & reranker models)
 
-If Essay Bot is already installed in Antigravity App on your Mac or on Grok Bot, start a new essay right away. Workflow details live in [docs/workflow.md](docs/workflow.md), and shape notes for essays, reports, and reflective diaries live in [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
+Essay Writer runs locally with free, rule-based checks out of the box — no extra accounts needed. If you want deeper source screening and verification built directly into the Essay Writer MCP server, you can turn on its optional **decision and reranker model** features ([setup guide](docs/decision-reranker-setup.md)).
 
-In a session, you move through five clear phases with 3–4 short check-ins:
+Unlike a chat AI that writes long replies, decision and reranker models score a fixed set of choices by **probability** — for example, checking a sentence in your essay against the article you cited and returning *Supported: 8% / Overstated: 12% / Contradicted: 80%* so Essay Writer knows to flag it. Because the model only returns a few short probability scores, checks stay fast and low-cost:
 
-1. **Phase 1 — Brief & voice (`INGEST_CONTRACT`):** Share your assignment brief, mark scheme, and optional writing voice profile (`essay_intake`). The tool records your question, genre (essay, report, or reflective diary), word band, required headings, and cover rules.
-2. **Phase 2 — Verified sources & plan (`EVIDENCE_GRAPH`):** Search academic databases, expand leads with free OpenAlex snowballing, and verify full-text PDFs on disk (`essay_research`). If opened sources genuinely disagree, those disagreements are surfaced before you approve the plan. **Stop 1:** Review and approve your assignment summary and section plan before drafting starts. **Stop 2 (only if needed):** If key papers are paywalled or missing full-text PDFs, you get a short list to fetch from your university library.
-3. **Phase 3 — Writing sheet & drafting (`MICRO_SHEET_AND_DRAFTING`):** **Stop 3:** Jot 2–6 quick rough points on your 1-page `writing-sheet.docx` (typing or Microsoft Word Dictate) to anchor your own voice — or explicitly skip it — then draft section by section (`essay_draft`) with unanchored citation notes and citation-safe trim checks when you need to tighten word count.
-4. **Phase 4 — Verification, feedback & revision (`VERIFY_AND_REVISE`):** Deterministic checks verify opened PDFs, quotes, word band, student-voice preservation, mechanical consistency, and paraphrased claims against opened excerpts. Then the separate read-only reviewer (`essay_review`) inspects the draft and gives qualitative rubric feedback before sealing a `PASS`. When revising a completed or edited essay, roll forward to Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise) with any Word tutor margin comments turned into a checklist.
-5. **Phase 5 — Approval & Word file (`COMPILE`):** **Stop 4:** Read the reviewed draft and approve it (`essay_compile(action="approve_draft")`). Deterministic compilation builds `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` (plus a V2+ Track Changes copy when rolling forward, and an optional chat-only AI-Use Declaration kept out of `<module>-final.docx`) — and never submits work.
+- **Smarter reading selection:** Ranks search results by how well each journal article actually answers your essay question, filtering out off-topic keyword matches.
+- **Early outline check (optional):** Flags high-confidence cases where a reading you opened contradicts a point in your outline before you start drafting.
+- **Text, chart, and table verification (optional):** Checks cited sentences in your draft directly against the text, charts, and tables inside your saved readings, and flags suspicious hidden instructions in downloaded files.
 
-The finished essay is a Word file (`.docx`) using per-essay **Harvard (Cite Them Right, UK)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)) referencing. Output is Word only.
+## Using Essay Writer (students)
 
-The chat names the exact folder where the file was written and does not invent a Documents path:
+Once Essay Writer is installed, just start a new chat and share your assignment brief. Full details live in [docs/workflow.md](docs/workflow.md) and [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
 
-- When a Mac folder was chosen at setup, files copy to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you named) via `essay_system(action="copy_to_documents")`.
-- When neither folder is available on the machine, the files stay on the active sequence folder under `Essay-writer/<module>/versions/<n>/`.
+Every essay moves through five simple steps with 3–4 short check-ins:
+
+1. **Share your brief & mark scheme:** Drop in your assignment brief, mark scheme, and (optionally) 1–2 past essays. Essay Writer confirms your question, format (essay, report, or reflective diary), word limit, headings, and referencing style.
+2. **Gather real sources & approve the plan:** Essay Writer searches academic databases, downloads open-access journal articles and reports, and highlights where sources disagree. **Check-in 1:** Review and approve your outline before writing begins. *(If key readings are behind a university paywall, you'll get a short list to drop into chat.)*
+3. **Add your rough points & draft:** **Check-in 2:** Jot 2–6 quick rough points on a 1-page Word writing sheet (or skip it), then draft section by section with page-accurate citations and word-count checks.
+4. **Verify & review:** Essay Writer checks every quote, page number, spelling/acronym consistency, and paraphrased claim against your opened sources, then runs an independent read-only review against your mark scheme. If you revise a finished draft later, your tutor's Word comments turn into a checklist.
+5. **Approve & get your Word file:** **Check-in 3:** Read the reviewed draft and approve it to generate your final Word document (`.docx`) plus companion findings and notes files — and never submits work.
+
+The finished essay is a Word file (`.docx`) using **Harvard (Cite Them Right, UK, 13th ed.)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)). Output is Word only.
+
+The chat tells you the exact folder where your file was saved and does not invent a Documents path:
+
+- When a Mac folder was chosen at setup, files copy to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you chose).
+- Otherwise, files stay in your local essay folder under `Essay-writer/<module>/versions/<n>/`.
 
 ## Academic integrity
 
-Essay Writer researches and opens sources on disk, captures your own voice anchor via a Micro Writing Sheet or Voice Profile, drafts and checks citations deterministically, and runs an independent read-only review before compiling `.docx`. It can also generate a chat-only AI-Use Declaration for your own records or disclosure form (never inserted into `<module>-final.docx`). The tool does not judge institutional policy and never submits coursework.
+Essay Writer researches and opens sources on disk, anchors writing to your own rough notes or past samples, checks citations against opened files, and runs an independent review before creating `.docx` files. It can also draft a chat-only AI-Use Declaration for your university's disclosure form (never inserted into your submission file). It does not judge university policy and never submits coursework.
 
 - **Student responsibility:** Using a drafting tool without disclosure, or where a course forbids it, is the student's decision and responsibility. The tool does not police usage, and the maintainer does not endorse undeclared submission.
-- **Built-in checkpoints:** You approve the assignment summary and section plan before drafting, supply or skip a Micro Writing Sheet, and approve the independently reviewed draft before final Word compilation.
+- **Built-in checkpoints:** You approve the brief and section plan before drafting, supply or skip a writing sheet, and approve the reviewed draft before final Word export.
 - **Course rules:** If your course prohibits generative assistance, do not use this tool.
 
 ## Updating
 
-Ask in chat to check for updates (which runs `essay_system(action="update")` with no Terminal needed), or update from the command line:
-
-```text
-essay-writer --check-update
-essay-writer --update
-```
-
-`--check-update` queries the GitHub Releases API for the newest version and prints your current version, the latest tag, and whether an update is available (falling back to the public releases feed if the API is blocked or rate-limited).
-
-`--update` downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS` (with opt-in Sigstore verification via `--verify-signature` when `cosign` is on `PATH`; see [Verify a release](#verify-a-release)), installs the hash-pinned runtime and updated package, and runs a health check. If the runtime requirements succeed and a later step fails, the updater reports that the environment changed and was not rolled back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup stay untouched. Start a new chat after updating so the host loads the new server process.
-
-On hosts whose proxy resolves external domains to the standard fake-IP range, set `ESSAY_WRITER_TRUSTED_EGRESS` to a subnet of `198.18.0.0/15` in the environment or setup secrets file. Any invalid token or out-of-range subnet disables the opt-in. Proxies using other ranges such as `10.0.0.0/8` or `100.64.0.0/10` are not supported. Leave this setting empty everywhere else.
-
-If you run from a git checkout, update with `git pull`; `--update` refuses a source checkout unless you pass `--force` to replace it with a release package.
+Ask in chat to check for or install updates — no Terminal needed. Your saved essays, settings, and Word files stay untouched. Start a new chat after updating so the app loads the new version.
 
 ---
 
 ## Under the hood (operators, security reviewers, and developers)
 
 - **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server).** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, and `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
-- **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. The writer server refuses final Word compilation until that separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
-- **Durable confirmations with native popups.** Stops 1, 3, and 4, plus roll-forward and archived-module reopen, open native MCP Form Elicitation popups on popup-capable hosts backed by durable `pending_tx` previews in `sequence.db` (and support staged `pending_tx` previews on any host with no time expiry so multi-day pauses or app restarts resume cleanly via `essay_project(action="resume")`; non-elicitation hosts confirm with the student in chat/UI cards first, and if the underlying draft changes, stale confirmations refuse cleanly with `tx-stale`). See [docs/workflow.md](docs/workflow.md) for the full 5-phase workflow.
-- **Single-file persistence and read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus ordinary visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`).
-- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and Harvard (UK and Australian) and APA referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
+- **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
+- **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
+- **Durable confirmations with native popups.** Stops 1, 3, and 4, plus roll-forward and archived-module reopen, open native MCP Form Elicitation popups on popup-capable hosts backed by durable `pending_tx` previews in `sequence.db` (with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`). See [docs/workflow.md](docs/workflow.md).
+- **Single-file persistence & read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`). Antigravity App (`--attach-antigravity`) shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install, and essays move between hosts via `essay_project(action="export" | "import")`.
+- **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
+- **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md).
+- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
 - **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
 
-## Why this is public
+### CLI updates & proxy egress
 
-Publishing the source is how the product is distributed. It also lets anyone verify what the agent can touch on a machine, what the confirmation and evidence gates enforce, and how each release artifact was built.
+From the command line (or on headless operator hosts):
 
-This repository is maintained in the open by one person primarily for bug reports. There is no public feature roadmap or community governance process; see [CONTRIBUTING.md](CONTRIBUTING.md).
+```text
+essay-writer --check-update
+essay-writer --update
+```
+
+`--check-update` queries the GitHub Releases API for the newest version (falling back to the public releases feed if blocked or rate-limited). `--update` downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS` (with opt-in Sigstore verification via `--verify-signature` when `cosign` is on `PATH`; see [Verify a release](#verify-a-release)), installs the hash-pinned runtime and updated package, and runs a health check. If runtime requirements succeed and a later step fails, the updater reports that the environment changed without rolling back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup stay untouched.
+
+On hosts whose proxy resolves external domains to the standard fake-IP range, set `ESSAY_WRITER_TRUSTED_EGRESS` to a subnet of `198.18.0.0/15` in the environment or setup secrets file. Any invalid token or out-of-range subnet disables the opt-in. Proxies using other ranges such as `10.0.0.0/8` or `100.64.0.0/10` are not supported. Leave this setting empty everywhere else.
+
+If you run from a git checkout, update with `git pull`; `--update` refuses a source checkout unless you pass `--force` to replace it with a release package.
 
 ## What it is not
 
@@ -102,13 +109,13 @@ This repository is maintained in the open by one person primarily for bug report
 
 When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
 
-Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
+Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` / `"as cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
 
 ## Setting up Grok Bot (operators)
 
 ### Grok Bot
 
-Setting up Grok Bot on a computer is an operator task. The full procedure is in [FIRST-RUN.txt](FIRST-RUN.txt). For the short setup path, paste this into the Grok Bot chat:
+Setting up Grok Bot on a computer is an operator task. The full procedure is in [FIRST-RUN.txt](FIRST-RUN.txt). For the short setup path, paste this into the Grok Bot chat (where the Grok Bot chat persona is named **Essay Bot**):
 
 ```text
 Download https://github.com/4zhmv6zvj2-afk/essay-writer.
@@ -149,6 +156,7 @@ Requires Python 3.12 or newer on macOS or Linux (the lock uses `fcntl`, so Windo
 
 ```bash
 uv sync --extra dev
+uv run python tools/run_gates.py # full local fast gate (docs, snapshot, lint, mypy, hygiene, pytest)
 uv run pytest # the full suite
 uv run ruff check src tests tools
 uv run ruff format --check --force-exclude src tests tools
@@ -162,6 +170,8 @@ Reference docs for contributors:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): package layout, module map, and 5-phase flow.
 - [docs/testing.md](docs/testing.md): test organization and prompt snapshot regeneration.
+- [docs/gates.md](docs/gates.md): local fast gate script and CI path filters.
+- [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md): optional decision & reranker model setup.
 - [docs/operator-log.md](docs/operator-log.md): debug log, event stream, and internal environment overrides.
 - [docs/runbook.md](docs/runbook.md): five-minute release check, student support bundle, and immutable-release hotfix.
 - [docs/writing-type-checklist.md](docs/writing-type-checklist.md): requirements for adding a new writing type.
@@ -224,7 +234,7 @@ The sdist includes the full test suite, fixtures, and prompt snapshot, so `pytes
 
 ## Project status
 
-Stable source release maintained for reported bugs. Public history starts with a 0.2.1 import snapshot, and 0.3.0 is the first release built and tagged from commits in this repository; see [HISTORY.md](HISTORY.md). For the threat model and security guarantees, see [SECURITY.md](SECURITY.md#threat-model); for vulnerability reporting, see [SECURITY.md](SECURITY.md).
+Maintained in the open by one person primarily for bug reports; there is no public feature roadmap or community governance process (see [CONTRIBUTING.md](CONTRIBUTING.md)). Public history starts with a 0.2.1 import snapshot, and 0.3.0 is the first release built and tagged from commits in this repository; see [HISTORY.md](HISTORY.md). For the threat model and security guarantees, see [SECURITY.md](SECURITY.md#threat-model); for vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
 ## License
 
