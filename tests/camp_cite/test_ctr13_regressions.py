@@ -361,8 +361,20 @@ def test_ctr13_conference_dataset_software_locators_and_generative_ai() -> None:
         url="https://example.org/share/1",
         accessed_date=PartialDate(year=2024, month=5, day=24),
     )
+    web_quoted_sub = SourceCard(
+        source_id="web1",
+        source_type=SourceType.WEBPAGE,
+        authors=(Contributor(family="Amos", given="Jonathan"),),
+        published_date=PartialDate(year=2024),
+        title="Climate change: 'ice bumps' reveal history of Antarctic melting",
+        url="https://example.org/antarctic-ice",
+        accessed_date=PartialDate(year=2024, month=6, day=1),
+    )
 
-    res = generate((conf, dataset, app, ai_private, ai_art, ai_prompt), style_id="harvard_ctr")
+    res = generate(
+        (conf, dataset, app, ai_private, ai_art, ai_prompt, web_quoted_sub),
+        style_id="harvard_ctr",
+    )
     by_id = {e.source_id: e for e in res.entries}
 
     # G3.2: venue kept with en-dash date, publisher city dropped, pp. en-dash, sentence case proceedings
@@ -408,6 +420,11 @@ def test_ctr13_conference_dataset_software_locators_and_generative_ai() -> None:
     )
     assert _italic_spans(by_id["ai3"].runs) == []
     assert _italic_spans(runs_for_saved_line(by_id["ai3"].text).runs) == []
+
+    assert (
+        by_id["web1"].text
+        == "Amos, J. (2024) Climate change: 'ice bumps' reveal history of Antarctic melting. Available at: https://example.org/antarctic-ice (Accessed: 1 June 2024)."
+    )
 
     # G24 in-text paragraph & en-dash page locators (CTR 13th p. 54: para. / paras.)
     plugin = get_style("harvard_ctr")

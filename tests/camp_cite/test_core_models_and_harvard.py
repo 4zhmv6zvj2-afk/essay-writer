@@ -327,6 +327,32 @@ def test_casing_preserves_sentence_case_proper_nouns_opening_quotes_and_letter_r
     )
     # Mid-word apostrophes are never treated as clause openers
     assert to_sentence_case("What Don't Models Predict?") == "What don't models predict?"
+    # Quoted words after a colon with capitalize_after_colon=False and mid-sentence quoted lowercase
+    assert (
+        to_sentence_case(
+            "Climate change: 'ice bumps' reveal history of Antarctic melting",
+            capitalize_after_colon=False,
+        )
+        == "Climate change: 'ice bumps' reveal history of Antarctic melting"
+    )
+    assert (
+        to_sentence_case(
+            "Climate Change: 'Ice Bumps' Reveal History",
+            capitalize_after_colon=False,
+        )
+        == "Climate change: 'ice bumps' reveal history"
+    )
+    assert (
+        to_sentence_case("The so-called 'ice bumps' in Antarctica")
+        == "The so-called 'ice bumps' in Antarctica"
+    )
+    assert (
+        to_sentence_case(
+            "Climate change: 'ice bumps' reveal history of Antarctic melting",
+            capitalize_after_colon=True,
+        )
+        == "Climate change: 'Ice bumps' reveal history of Antarctic melting"
+    )
 
     # Single-letter ranges (A to Z, A–Z, A-Z) stay uppercase in both sentence and title case
     assert to_sentence_case("The A to Z of coastal ecology") == "The A to Z of coastal ecology"

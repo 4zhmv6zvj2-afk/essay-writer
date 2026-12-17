@@ -258,8 +258,7 @@ def _is_already_sentence_case(
         if not chunk or chunk.isspace():
             continue
         lead, word_core, trail = _split_affixes(chunk)
-        is_quote_start = any(ch in _OPENING_QUOTES for ch in lead)
-        if not cap_next and not is_quote_start and idx not in protected_indices:
+        if not cap_next and idx not in protected_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
             first_sub = subparts[0] if subparts else chunk
@@ -496,6 +495,7 @@ def to_sentence_case(
     )
     out: list[str] = []
     cap_next = True
+    after_colon = False
     prev_core = ""
 
     for idx, chunk in enumerate(chunks):
@@ -510,6 +510,7 @@ def to_sentence_case(
             cap_next = _ends_sentence_clause(
                 chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
             )
+            after_colon = bool(trail) and ":" in trail
             continue
         subparts = _HYPHEN_SPLIT.split(chunk)
         dash_protected = _dash_letter_range_sub_indices(subparts)
@@ -529,7 +530,12 @@ def to_sentence_case(
                     local_prev = core_now
                     seg_cap = False
                 continue
-            if si == 0 and any(ch in _OPENING_QUOTES for ch in lead_s):
+            if (
+                si == 0
+                and not already_sentence
+                and not (after_colon and not capitalize_after_colon)
+                and any(ch in _OPENING_QUOTES for ch in lead_s)
+            ):
                 seg_cap = True
             transformed = _transform_segment_sentence(
                 sub,
@@ -550,6 +556,7 @@ def to_sentence_case(
         cap_next = _ends_sentence_clause(
             chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
         )
+        after_colon = bool(trail) and ":" in trail
     return "".join(out)
 
 
