@@ -1197,3 +1197,172 @@ def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
             )
         assert exc_info.value.status == status_code
         assert str(exc_info.value) == expected_copy
+
+
+def test_open_url_enforces_end_to_end_monotonic_deadline_across_connect_read_and_retry_sleep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+
+    class _StepClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+            self.slept: list[float] = []
+
+        def now(self) -> float:
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            self.slept.append(seconds)
+            self.t += seconds
+
+    # 1. Connect/headers + body read share one monotonic deadline (no fresh budget on read).
+    clock1 = _StepClock()
+    seen_timeouts: list[float] = []
+
+    class _SlowChunks:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def __init__(self) -> None:
+            self._n = 0
+
+        def read(self, _size: int = -1) -> bytes:
+            self._n += 1
+            clock1.t += 0.5
+            return b"abc" if self._n <= 3 else b""
+
+        def close(self) -> None:
+            pass
+
+    def _slow_connect_then_read(_req: Any, t: float) -> Any:
+        seen_timeouts.append(t)
+        clock1.t += 2.2
+        return _SlowChunks()
+
+    with pytest.raises(safe_url.GaveUp) as caught1:
+        safe_url.open_url(
+            "https://api.example.org/slow-body",
+            max_bytes=1024,
+            deadline_seconds=3.0,
+            clock=clock1,
+            transport=_slow_connect_then_read,
+        )
+    assert caught1.value.status is None
+    assert len(seen_timeouts) == 1
+    assert seen_timeouts[0] == pytest.approx(3.0)
+    assert clock1.slept == []
+
+    # 2a. Retry-After on 429 is bounded by remaining budget (never sleeps past deadline).
+    clock2 = _StepClock()
+    calls2 = {"n": 0}
+
+    def _retry_after_429(req: urllib.request.Request, _t: float) -> Any:
+        calls2["n"] += 1
+        clock2.t += 1.5
+        raise urllib.error.HTTPError(
+            req.full_url,
+            429,
+            "Too Many Requests",
+            {"Retry-After": "5"},  # type: ignore[arg-type]
+            io.BytesIO(b'{"error": "rate limit"}'),
+        )
+
+    with pytest.raises(safe_url.GaveUp) as caught2:
+        safe_url.open_url(
+            "https://api.example.org/rl",
+            max_bytes=1024,
+            deadline_seconds=2.0,
+            clock=clock2,
+            transport=_retry_after_429,
+        )
+    assert caught2.value.status == 429
+    assert calls2["n"] == 1
+    assert sum(clock2.slept) <= 0.5 + 1e-9
+    assert clock2.t <= 2.0 + 1e-9
+
+    # 2b. When remaining budget <= 0 after response, retry aborts immediately with 0 sleep.
+    clock3 = _StepClock()
+    calls3 = {"n": 0}
+
+    def _exhausted_503(req: urllib.request.Request, _t: float) -> Any:
+        calls3["n"] += 1
+        clock3.t += 2.5
+        raise urllib.error.HTTPError(
+            req.full_url,
+            503,
+            "Unavailable",
+            {"Retry-After": "2"},  # type: ignore[arg-type]
+            io.BytesIO(b"busy"),
+        )
+
+    with pytest.raises(safe_url.GaveUp) as caught3:
+        safe_url.open_url(
+            "https://api.example.org/down",
+            max_bytes=1024,
+            deadline_seconds=2.0,
+            clock=clock3,
+            transport=_exhausted_503,
+        )
+    assert caught3.value.status == 503
+    assert calls3["n"] == 1
+    assert clock3.slept == []
+
+    # 2c. Second retry attempt receives strictly remaining connect/read timeout.
+    clock4 = _StepClock()
+    timeouts4: list[tuple[float, float]] = []
+
+    def _flaky_then_ok(req: urllib.request.Request, t: float) -> Any:
+        timeouts4.append((t, float(getattr(req, "_read_timeout", t))))
+        if len(timeouts4) == 1:
+            clock4.t += 1.2
+            raise TimeoutError("first try timed out")
+        return FakeRaw(b"ok")
+
+    res4 = safe_url.open_url(
+        "https://api.example.org/retry-ok",
+        max_bytes=1024,
+        deadline_seconds=2.0,
+        clock=clock4,
+        transport=_flaky_then_ok,
+    )
+    assert res4.read() == b"ok"
+    assert len(timeouts4) == 2
+    assert timeouts4[0][0] == pytest.approx(2.0)
+    assert 0.0 < timeouts4[1][0] < 0.8
+    assert timeouts4[1][1] == pytest.approx(timeouts4[1][0])
+
+    # 3. Error body read (HTTP 400) also respects remaining end-to-end deadline_at.
+    clock5 = _StepClock()
+
+    class _SlowErrFP:
+        def __init__(self) -> None:
+            self._n = 0
+
+        def read(self, _size: int = -1) -> bytes:
+            self._n += 1
+            clock5.t += 0.4
+            return b"err" if self._n <= 4 else b""
+
+        def close(self) -> None:
+            pass
+
+    def _slow_400_body(req: urllib.request.Request, _t: float) -> Any:
+        clock5.t += 1.5
+        raise urllib.error.HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            {},
+            _SlowErrFP(),  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(safe_url.GaveUp):
+        safe_url.open_url(
+            "https://api.example.org/err-body",
+            max_bytes=1024,
+            deadline_seconds=2.0,
+            clock=clock5,
+            transport=_slow_400_body,
+        )
+    assert clock5.slept == []

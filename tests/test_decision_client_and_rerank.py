@@ -339,7 +339,7 @@ def test_google_cloud_adc_hardening_token_cache_and_401_reset(
         calls.append((url, kwargs))
         assert kwargs["method"] == "POST"
         assert kwargs["allow_redirects"] is False
-        assert kwargs["deadline_seconds"] == 10.0
+        assert 0.0 < kwargs["deadline_seconds"] <= 10.0
         assert kwargs["max_attempts"] == 1
         if url == "https://oauth2.googleapis.com/token":
             assert kwargs["allowed_hosts"] == frozenset({"oauth2.googleapis.com"})
@@ -1688,12 +1688,37 @@ def test_decision_provider_env_override_unrecognized_fallback_and_off_wins(
     assert h_env["mode"] == "gemini_api_key"
     assert h_env["provider_preference"] == "gemini"
 
-    # Unrecognized env falls back safely to "auto" (does not leak into health or crash).
-    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "nonexistent_provider")
-    assert decision_client._provider_preference() == "auto"
-    h_unknown = decision_client.decision_reranker_health()
-    assert h_unknown["provider_preference"] == "auto"
-    assert h_unknown["mode"] == "gemini_api_key"
+    # Unrecognized env fails closed (never falls back to "auto", leaks raw value, or calls network).
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("invalid provider must make zero network calls")
+        ),
+    )
+    for bad_pref in ("nonexistent_provider", "locla", "vertex", "gcp", "bogus"):
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", bad_pref)
+        assert decision_client._provider_preference() == "invalid"
+        assert decision_client._rerank_opted_in() is False
+        assert decision_client._configured_providers() == ()
+        h_unknown = decision_client.decision_reranker_health()
+        assert h_unknown["enabled"] is False
+        assert h_unknown["provider_preference"] == "invalid"
+        assert h_unknown["mode"] == "local_only"
+        assert bad_pref not in json.dumps(h_unknown)
+        assert (
+            decision_client.evaluate_decisions(
+                "paper text", [decision_client.DecisionQuestion("fit", "noul", "Relevant?")]
+            )
+            is None
+        )
+        assert (
+            decision_client.rerank_search_candidates(
+                [{"title": "Municipal Transit Study"}],
+                RelevanceContext(question="Does transit investment reduce car commutes?"),
+            )
+            is None
+        )
 
     # ESSAY_WRITER_DECISION_RERANK="0" still disables even with pinned provider in env.
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
@@ -1720,3 +1745,689 @@ def test_decision_provider_env_override_unrecognized_fallback_and_off_wins(
     assert h_no_optin["enabled"] is False
     assert h_no_optin["mode"] == "local_only"
     assert h_no_optin["provider_preference"] == "openrouter"
+
+
+def test_decision_provider_aliases_saved_invalid_and_invalid_model_health(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for raw, expected in (
+        ("google-cloud", "google_cloud"),
+        ("  Google-Cloud ", "google_cloud"),
+        ("google-ai-studio", "gemini"),
+        ("GOOGLE-AI-STUDIO", "gemini"),
+        ("off", "local"),
+        ("disabled", "local"),
+        ("none", "local"),
+        ("  NONE  ", "local"),
+    ):
+        assert decision_client.normalize_provider_preference(raw) == expected
+
+    # Unrecognized saved secret also fails closed with zero network calls.
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "ESSAY_WRITER_DECISION_PROVIDER": "vertex",
+            "GEMINI_API_KEY": "gem-saved-key",
+        },
+    )
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("invalid saved provider must not call network")
+        ),
+    )
+    assert decision_client._provider_preference() == "invalid"
+    assert decision_client._configured_providers() == ()
+    h_saved_bad = decision_client.decision_reranker_health()
+    assert h_saved_bad["enabled"] is False
+    assert h_saved_bad["mode"] == "local_only"
+    assert h_saved_bad["provider_preference"] == "invalid"
+    assert (
+        decision_client.evaluate_decisions(
+            "paper", [decision_client.DecisionQuestion("fit", "noul", "Relevant?")]
+        )
+        is None
+    )
+
+    # Invalid ESSAY_WRITER_DECISION_MODEL reports enabled=False, mode="local_only" in health.
+    _write_setup_secrets(
+        workspace,
+        {
+            "ESSAY_WRITER_DECISION_RERANK": "1",
+            "GEMINI_API_KEY": "gem-saved-key",
+            "ESSAY_WRITER_DECISION_MODEL": "https://evil.invalid/model?x=1",
+        },
+    )
+    h_bad_model = decision_client.decision_reranker_health()
+    assert h_bad_model["enabled"] is False
+    assert h_bad_model["mode"] == "local_only"
+    assert h_bad_model["gemini_key_present"] is True
+
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_MODEL", "bad model with spaces")
+    h_bad_env_model = decision_client.decision_reranker_health()
+    assert h_bad_env_model["enabled"] is False
+    assert h_bad_env_model["mode"] == "local_only"
+
+
+def test_decision_wire_schema_tolerance_camel_case_nulls_and_nested_noul() -> None:
+    qs = [
+        decision_client.DecisionQuestion("q_noul_null", "noul", "Fit?"),
+        decision_client.DecisionQuestion("q_noul_yes", "noul", "Yes prob?"),
+        decision_client.DecisionQuestion("q_noul_nested", "noul", "Nested?"),
+        decision_client.DecisionQuestion(
+            "q_choice_win",
+            "choice",
+            "Type?",
+            criteria={
+                "empirical_study": "emp",
+                "review_or_meta_analysis": "rev",
+                "policy_or_theoretical": "pol",
+                "tangential_or_unclear": "tan",
+            },
+        ),
+        decision_client.DecisionQuestion(
+            "q_choice_sel",
+            "choice",
+            "Type 2?",
+            criteria=["empirical_study", "review_or_meta_analysis"],
+        ),
+        decision_client.DecisionQuestion(
+            "q_choice_lbl",
+            "choice",
+            "Type 3?",
+            criteria=["policy_or_theoretical", "empirical_study"],
+        ),
+        decision_client.DecisionQuestion("q_score", "score", "Quality?"),
+    ]
+    payload = {
+        "answers": [
+            {"questionId": "q_noul_null", "noul": None, "probability": 0.85, "confidence": None},
+            {"question_id": None, "questionId": "q_noul_yes", "yes_probability": 0.72},
+            {"questionId": "q_noul_nested", "noul": {"probability": 0.88}, "confidence": None},
+            {
+                "questionId": "q_choice_win",
+                "choice": None,
+                "winner": "empirical_study",
+                "probabilities": None,
+                "confidence": None,
+            },
+            {"questionId": "q_choice_sel", "choice": None, "selected": "review_or_meta_analysis"},
+            {"questionId": "q_choice_lbl", "label": "policy_or_theoretical", "probabilities": None},
+            {"questionId": "q_score", "score": 2.5, "probabilities": None, "confidence": None},
+        ]
+    }
+    parsed = decision_client._parse_decision_response(payload, qs)
+    assert parsed is not None
+    assert parsed["q_noul_null"].probability == pytest.approx(0.85)
+    assert parsed["q_noul_null"].confidence is None
+    assert parsed["q_noul_yes"].probability == pytest.approx(0.72)
+    assert parsed["q_noul_nested"].probability == pytest.approx(0.88)
+    assert parsed["q_choice_win"].choice == "empirical_study"
+    assert parsed["q_choice_win"].probabilities is None
+    assert parsed["q_choice_win"].confidence is None
+    assert parsed["q_choice_sel"].choice == "review_or_meta_analysis"
+    assert parsed["q_choice_lbl"].choice == "policy_or_theoretical"
+    assert parsed["q_score"].score == pytest.approx(2.5)
+    assert parsed["q_score"].probabilities is None
+
+    # Invalid non-null optional fields or bool nested values still fail closed.
+    single_noul = [decision_client.DecisionQuestion("q1", "noul", "Fit?")]
+    assert (
+        decision_client._parse_decision_response(
+            {"answers": {"q1": {"probability": 0.8, "confidence": "bad"}}}, single_noul
+        )
+        is None
+    )
+    assert (
+        decision_client._parse_decision_response(
+            {"answers": {"q1": {"noul": {"probability": True}}}}, single_noul
+        )
+        is None
+    )
+    single_choice = [
+        decision_client.DecisionQuestion("q2", "choice", "Type?", criteria=["empirical_study"])
+    ]
+    assert (
+        decision_client._parse_decision_response(
+            {
+                "answers": {
+                    "q2": {"choice": "empirical_study", "probabilities": {"empirical_study": 1.5}}
+                }
+            },
+            single_choice,
+        )
+        is None
+    )
+
+
+def test_decision_end_to_end_monotonic_deadline_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    gcloud_dir = tmp_path / "gcloud"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid",
+            "client_secret": "csec",
+            "refresh_token": "rtok",
+        },
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "deadline-proj-123")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-deadline-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-deadline-key")
+
+    now = {"t": 100.0}
+    monkeypatch.setattr(decision_client.time, "monotonic", lambda: now["t"])
+
+    seen_calls: list[tuple[str, float]] = []
+
+    def slow_oauth_then_401_then_exhaust(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        dl = float(kwargs["deadline_seconds"])
+        seen_calls.append((host, dl))
+        if host == "oauth2.googleapis.com":
+            now["t"] += 6.0
+            return _resp({"access_token": "tok-dl-1", "expires_in": 3600})
+        if host == "aiplatform.googleapis.com":
+            now["t"] += 4.5  # exhausts remaining 4.0s budget
+            return _resp({"error": "slow"}, status=503)
+        raise AssertionError(f"must not fall through to {host} after deadline exhausted")
+
+    monkeypatch.setattr(safe_url, "open_url", slow_oauth_then_401_then_exhaust)
+    q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
+    assert decision_client.evaluate_decisions("paper text", q, deadline_seconds=10.0) is None
+    assert len(seen_calls) == 2
+    assert seen_calls[0] == ("oauth2.googleapis.com", pytest.approx(10.0))
+    assert seen_calls[1] == ("aiplatform.googleapis.com", pytest.approx(4.0))
+
+    # 401 refresh retry also respects remaining budget and aborts before retry POST if exhausted.
+    seen_calls.clear()
+    now["t"] = 200.0
+    # Seed a cached token first (cached until t=3700).
+    decision_client.clear_decision_token_cache()
+
+    def seed_token(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "cached-tok", "expires_in": 3600})
+        return _resp({"answers": {"q1": 0.9}})
+
+    monkeypatch.setattr(safe_url, "open_url", seed_token)
+    assert decision_client.evaluate_decisions("paper text", q, deadline_seconds=10.0) is not None
+
+    # Now cached token hits 401 after 7s; OAuth refresh gets 3s and consumes 3.5s -> retry POST skipped!
+    now["t"] = 210.0
+    ai_calls = {"n": 0}
+
+    def retry_401_exhausts(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        dl = float(kwargs["deadline_seconds"])
+        seen_calls.append((host, dl))
+        if host == "aiplatform.googleapis.com":
+            ai_calls["n"] += 1
+            now["t"] += 7.0
+            return _resp({"error": "expired"}, status=401)
+        if host == "oauth2.googleapis.com":
+            now["t"] += 3.5
+            return _resp({"access_token": "refreshed-tok", "expires_in": 3600})
+        raise AssertionError(f"must not call {host} after deadline exhausted")
+
+    monkeypatch.setattr(safe_url, "open_url", retry_401_exhausts)
+    assert decision_client.evaluate_decisions("paper text", q, deadline_seconds=10.0) is None
+    assert ai_calls["n"] == 1
+    assert seen_calls == [
+        ("aiplatform.googleapis.com", pytest.approx(10.0)),
+        ("oauth2.googleapis.com", pytest.approx(3.0)),
+    ]
+
+    # rerank_search_candidates also shares one monotonic budget across auto provider fallback hops.
+    seen_calls.clear()
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    now["t"] = 300.0
+
+    def rerank_hop_exhausts(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        dl = float(kwargs["deadline_seconds"])
+        seen_calls.append((host, dl))
+        if host == "generativelanguage.googleapis.com":
+            now["t"] += 10.5
+            return _resp({"error": "slow"}, status=503)
+        raise AssertionError("OpenRouter must not be called after deadline exhausted")
+
+    monkeypatch.setattr(safe_url, "open_url", rerank_hop_exhausts)
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    papers = [{"title": "Urban Congestion Pricing and Bus Reliability"}]
+    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert seen_calls == [("generativelanguage.googleapis.com", pytest.approx(10.0))]
+
+
+def test_decision_utf8_cjk_batch_trims_abstracts_under_post_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-cjk-key")
+
+    # 25 papers with 1200-char CJK abstracts + CJK titles/topics (~3 bytes/char -> >128 KiB untrimmed).
+    cjk_abs = "城市拥堵收费显著提升公交准点率与通勤效率" * 60
+    cjk_title_pad = "城市交通政策研究论文标题样本" * 20
+    cjk_topic = "城市交通经济学与公共交通管理研究" * 7
+    assert len(cjk_abs) == 1200
+    assert len(cjk_abs.encode("utf-8")) == 3600
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    papers = [
+        {
+            "title": f"Urban Congestion Pricing and Bus Reliability Study {i} {cjk_title_pad}",
+            "year": 2024,
+            "primary_topic": cjk_topic,
+            "abstract": cjk_abs,
+            "doi": f"10.1000/cjk-{i}",
+        }
+        for i in range(25)
+    ]
+
+    indices = list(range(25))
+    input_text, questions, _prefix = decision_client._build_rerank_payload(papers, indices, ctx)
+    encoded = decision_client._build_request_body(
+        decision_client.DEFAULT_GOOGLE_MODEL, input_text, questions, input_field="input"
+    )
+    assert encoded is not None
+    assert len(encoded) <= safe_url.MAX_POST_BODY_BYTES
+
+    seen_bytes: list[int] = []
+
+    def ok_cjk(url: str, **kwargs: Any) -> safe_url.Response:
+        seen_bytes.append(len(kwargs["data"]))
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        answers = {
+            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": answers})
+
+    monkeypatch.setattr(safe_url, "open_url", ok_cjk)
+    reranked = decision_client.rerank_search_candidates(papers, ctx)
+    assert reranked is not None
+    assert len(reranked) == 25
+    assert seen_bytes and seen_bytes[0] <= safe_url.MAX_POST_BODY_BYTES
+
+
+def test_decision_oauth_short_ttl_not_cached_and_preflight_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_live_rerank(monkeypatch)
+    gcloud_dir = tmp_path / "gcloud"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid",
+            "client_secret": "csec",
+            "refresh_token": "rtok",
+        },
+    )
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "ttl-proj-1234")
+    decision_client.clear_decision_token_cache()
+
+    # 1. OAuth tokens with expires_in <= 60 are never cached (5s or 60s -> refetch on next call).
+    oauth_calls = {"n": 0}
+    ttl_sequence = [5, 60, 120]
+
+    def ttl_open(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "oauth2.googleapis.com":
+            exp = ttl_sequence[oauth_calls["n"]]
+            oauth_calls["n"] += 1
+            return _resp({"access_token": f"tok-short-{oauth_calls['n']}", "expires_in": exp})
+        return _resp({"answers": {"q1": 0.9}})
+
+    monkeypatch.setattr(safe_url, "open_url", ttl_open)
+    q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
+    assert decision_client.evaluate_decisions("paper", q) is not None
+    assert oauth_calls["n"] == 1
+    # expires_in=5 was NOT cached -> second call refreshes token again (gets expires_in=60).
+    assert decision_client.evaluate_decisions("paper", q) is not None
+    assert oauth_calls["n"] == 2
+    # expires_in=60 was NOT cached -> third call refreshes token again (gets expires_in=120).
+    assert decision_client.evaluate_decisions("paper", q) is not None
+    assert oauth_calls["n"] == 3
+    # expires_in=120 (>60) WAS cached -> fourth call reuses cached token.
+    assert decision_client.evaluate_decisions("paper", q) is not None
+    assert oauth_calls["n"] == 3
+
+    # 2. Duplicate question_ids rejected pre-flight with zero network calls.
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("preflight failure must not call network")
+        ),
+    )
+    dup_qs = [
+        decision_client.DecisionQuestion("dup", "noul", "First?"),
+        decision_client.DecisionQuestion("dup", "noul", "Second?"),
+    ]
+    assert decision_client.evaluate_decisions("paper", dup_qs) is None
+
+    # 3. Blank question AND empty sub_questions rejected pre-flight in rerank_search_candidates.
+    blank_ctx = RelevanceContext(
+        question="   ",
+        sub_questions=("  ",),
+        rubric_criteria=("Must cite empirical data",),
+    )
+    assert (
+        decision_client.rerank_search_candidates([{"title": "Empirical Data Study"}], blank_ctx)
+        is None
+    )
+
+    # 4. Whitespace-only or non-string abstract falls back to abstract_snippet in _build_rerank_payload.
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    cands = [
+        {
+            "title": "Whitespace Abstract Paper",
+            "abstract": "   \n\t  ",
+            "abstract_snippet": "Fallback snippet for whitespace abstract.",
+        },
+        {
+            "title": "Non-String Abstract Paper",
+            "abstract": 12345,
+            "abstract_snippet": "Fallback snippet for non-string abstract.",
+        },
+    ]
+    payload_str, _qs, _pmap = decision_client._build_rerank_payload(cands, [0, 1], ctx)
+    payload_obj = json.loads(payload_str)
+    assert payload_obj["papers"][0]["abstract"] == "Fallback snippet for whitespace abstract."
+    assert payload_obj["papers"][1]["abstract"] == "Fallback snippet for non-string abstract."
+
+
+def test_apply_decision_verdicts_propagates_across_duplicate_doi_and_title_and_merges_cocites() -> (
+    None
+):
+    from essay_writer.domain.source_relevance import rank_and_filter_candidates
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    long_grid_abs = (
+        "This paper evaluates bus congestion pricing in electrical microgrid power distribution "
+        "networks with transformer voltage control, reactive power dispatch, and transmission line "
+        "reliability across thirty substation nodes."
+    )
+    long_transit_abs = (
+        "We evaluate urban congestion pricing across metropolitan bus corridors, measuring peak "
+        "headway reliability, commuter travel times, bus lane speeds, and transit ridership "
+        "before and after toll implementation."
+    )
+
+    # 1. Duplicate DOI inherits demotion BEFORE skip_off_topic filtering.
+    dup_doi_cands = [
+        {
+            "title": "Bus Congestion Pricing Reliability in Power Grids",
+            "doi": "10.1000/dup-grid",
+            "abstract": long_grid_abs,
+        },
+        {
+            "title": "Bus Congestion Pricing Reliability in Power Grids",
+            "doi": "https://doi.org/10.1000/DUP-GRID",
+            "abstract": long_grid_abs,
+            "pdf_url": "https://example.org/grid.pdf",
+        },
+        {
+            "title": "London Congestion Pricing and Bus Reliability",
+            "doi": "10.1000/real-transit",
+            "abstract": long_transit_abs,
+        },
+    ]
+    verdicts_doi = {
+        0: DecisionVerdict(0.05, 0.05, "tangential_or_unclear"),
+        2: DecisionVerdict(0.92, 0.88, "empirical_study"),
+    }
+    filtered = apply_decision_verdicts(
+        dup_doi_cands, verdicts_doi, ctx, dedupe_by_doi=True, skip_off_topic=True
+    )
+    assert [c["doi"] for c, _ in filtered] == ["10.1000/real-transit"]
+
+    # 2. Duplicate normalized title (UK/US) inherits verdict, preserves decision_applied over
+    # unevaluated duplicate, keeps better URL, and merges max(co_citation_count).
+    dup_title_cands = [
+        {
+            "title": "Urban Congestion Pricing and Bus Behaviour",
+            "abstract": long_transit_abs,
+            "url": "https://example.org/landing",
+            "co_citation_count": 2,
+            "cited_by_count": 10,
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Behavior",
+            "abstract": long_transit_abs,
+            "pdf_url": "https://example.org/full.pdf",
+            "co_citation_count": 9,
+            "cited_by_count": 10,
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Schedules",
+            "doi": "10.1000/competing",
+            "abstract": long_transit_abs,
+            "co_citation_count": 5,
+            "cited_by_count": 10,
+        },
+    ]
+    verdicts_title = {
+        0: DecisionVerdict(0.90, 0.85, "empirical_study"),
+        2: DecisionVerdict(0.90, 0.85, "empirical_study"),
+    }
+    deduped = apply_decision_verdicts(
+        dup_title_cands,
+        verdicts_title,
+        ctx,
+        dedupe_by_doi=True,
+        prefer_cocitation=True,
+    )
+    assert len(deduped) == 2
+    # Merged co_citation_count = max(2, 9) = 9 outranks competing paper (5).
+    assert deduped[0][0].get("pdf_url") == "https://example.org/full.pdf"
+    assert deduped[0][1].decision_applied is True
+    assert deduped[1][0]["doi"] == "10.1000/competing"
+
+    # 3. In dedupe tie-breaking, unevaluated lexical strong NEVER overwrites neural-evaluated weak
+    # (e.g., index 0 has DOI+title A, index 1 has same DOI with title B, index 2 has title B only).
+    chain_cands = [
+        {
+            "title": "Urban Congestion Pricing Bus Study Alpha",
+            "doi": "10.1000/chain",
+            "abstract": long_transit_abs,
+        },
+        {
+            "title": "Urban Congestion Pricing Bus Study Beta",
+            "doi": "10.1000/chain",
+            "abstract": long_transit_abs,
+        },
+        {
+            "title": "Urban Congestion Pricing Bus Study Beta",
+            "abstract": long_transit_abs,
+            "pdf_url": "https://example.org/beta.pdf",
+        },
+    ]
+    chain_out = apply_decision_verdicts(
+        chain_cands,
+        {0: DecisionVerdict(0.40, 0.40, "policy_or_theoretical")},  # borderline -> weak
+        ctx,
+        dedupe_by_doi=True,
+    )
+    assert len(chain_out) == 1
+    assert chain_out[0][1].decision_applied is True
+    assert chain_out[0][1].verdict.band == "weak"
+    assert chain_out[0][0].get("pdf_url") == "https://example.org/beta.pdf"
+
+    # 4. decision_order keeps first-occurrence priority when duplicate keys appear.
+    order_cands = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability First",
+            "doi": "10.1000/first",
+            "abstract": long_transit_abs,
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability Second",
+            "doi": "10.1000/second",
+            "abstract": long_transit_abs,
+        },
+    ]
+    ranked = rank_and_filter_candidates(
+        order_cands,
+        ctx,
+        decision_order=["doi:10.1000/first", "doi:10.1000/second", "doi:10.1000/first"],
+    )
+    assert [c["doi"] for c in ranked] == ["10.1000/first", "10.1000/second"]
+
+
+def test_title_only_calibration_boilerplate_abstracts_empty_query_and_whitespace_fallback() -> None:
+    from essay_writer.domain.source_relevance import score_candidate_relevance
+
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    elsevier_boilerplate = (
+        "Abstract not available. © 2023 Elsevier B.V. All rights reserved. "
+        "This article is protected by copyright. No part of this publication may be reproduced, "
+        "distributed, or transmitted in any form or by any means without prior written permission "
+        "from the publisher. For copyright clearance and republication requests contact permissions."
+    )
+    wiley_boilerplate = (
+        "No abstract is available for this article. Copyright © 2022 John Wiley & Sons, Ltd. "
+        "All rights reserved. For permissions, please visit the publisher website or refer to "
+        "the full text online for access options."
+    )
+    real_with_copyright = (
+        "We evaluate urban congestion pricing across metropolitan bus corridors, measuring peak "
+        "headway reliability, commuter travel times, bus lane speeds, and transit ridership "
+        "before and after toll implementation. © 2023 Elsevier B.V. All rights reserved."
+    )
+    assert len(tokenize_academic_terms(elsevier_boilerplate)) >= 20
+    assert len(tokenize_academic_terms(wiley_boilerplate)) >= 20
+
+    # Boilerplate placeholders are treated as title_only=True; real abstract + copyright stays title_only=False.
+    v_els = score_candidate_relevance(
+        {"title": "Urban Congestion Pricing and Bus Reliability", "abstract": elsevier_boilerplate},
+        ctx,
+    )
+    v_wil = score_candidate_relevance(
+        {"title": "Urban Congestion Pricing and Bus Reliability", "abstract": wiley_boilerplate},
+        ctx,
+    )
+    v_real = score_candidate_relevance(
+        {"title": "Urban Congestion Pricing and Bus Reliability", "abstract": real_with_copyright},
+        ctx,
+    )
+    assert v_els.title_only is True
+    assert v_wil.title_only is True
+    assert v_real.title_only is False
+
+    # Calibrated title_only + tangential_or_unclear:
+    # - discipline_fit >= 0.70 and not is_low_fit -> partial + check_needed=True + plain reason
+    # - discipline_fit < 0.70 -> weak + check_needed=True
+    # - is_low_fit (0.70, 0.0 -> semantic_signal 0.385 < 0.40) -> weak + check_needed=True
+    cands = [
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability Book",
+            "abstract": elsevier_boilerplate,
+            "doi": "10.1000/high-fit-title-only",
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability Note",
+            "abstract": "",
+            "doi": "10.1000/mid-fit-title-only",
+        },
+        {
+            "title": "Urban Congestion Pricing and Bus Reliability Brief",
+            "abstract": "",
+            "doi": "10.1000/low-sup-title-only",
+        },
+    ]
+    outcomes = apply_decision_verdicts(
+        cands,
+        {
+            0: DecisionVerdict(0.78, 0.45, "tangential_or_unclear"),
+            1: DecisionVerdict(0.65, 0.75, "tangential_or_unclear"),
+            2: DecisionVerdict(0.70, 0.0, "tangential_or_unclear"),
+        },
+        ctx,
+        skip_off_topic=False,
+    )
+    by_doi = {c["doi"]: out for c, out in outcomes}
+    assert by_doi["10.1000/high-fit-title-only"].verdict.band == "partial"
+    assert by_doi["10.1000/high-fit-title-only"].check_needed is True
+    assert (
+        by_doi["10.1000/high-fit-title-only"].verdict.reason
+        == "Title-only record aligns in topic; verify full text before citing."
+    )
+    assert by_doi["10.1000/mid-fit-title-only"].verdict.band == "weak"
+    assert by_doi["10.1000/mid-fit-title-only"].check_needed is True
+    assert by_doi["10.1000/low-sup-title-only"].verdict.band == "weak"
+    assert by_doi["10.1000/low-sup-title-only"].check_needed is True
+
+    # Empty query_weights derives title_only from actual abstract length instead of hardcoding True.
+    empty_ctx = RelevanceContext(question="")
+    v_empty_full = score_candidate_relevance(
+        {"title": "Any Title", "abstract": real_with_copyright}, empty_ctx
+    )
+    v_empty_short = score_candidate_relevance(
+        {"title": "Any Title", "abstract": "Short."}, empty_ctx
+    )
+    assert v_empty_full.title_only is False
+    assert v_empty_short.title_only is True
+
+    # Whitespace-only or non-string abstract falls back to abstract_snippet in batch selection & verdict application.
+    snippet_cands = [
+        {
+            "title": "Generic Policy Study One",
+            "abstract": "   \t\n  ",
+            "abstract_snippet": real_with_copyright,
+            "doi": "10.1000/ws-abs",
+        },
+        {
+            "title": "Generic Policy Study Two",
+            "abstract": 404,
+            "abstract_snippet": real_with_copyright,
+            "doi": "10.1000/int-abs",
+        },
+    ]
+    assert select_decision_batch_indices(snippet_cands, ctx) == [0, 1]
+    snip_outcomes = apply_decision_verdicts(
+        snippet_cands,
+        {
+            0: DecisionVerdict(0.90, 0.85, "empirical_study"),
+            1: DecisionVerdict(0.90, 0.85, "empirical_study"),
+        },
+        ctx,
+    )
+    assert len(snip_outcomes) == 2
+    assert all(out.verdict.title_only is False for _c, out in snip_outcomes)
+
+
+def test_sanitize_remote_text_strips_unescaped_jats_and_long_tags_linear_time() -> None:
+    import time
+
+    from essay_writer.domain.source_relevance import sanitize_evidence_text
+
+    escaped_jats = "&lt;jats:p&gt;Bus reliability improves&lt;/jats:p&gt;"
+    cleaned = sanitize_evidence_text(escaped_jats)
+    assert "<jats:p>" not in cleaned
+    assert "jats" not in cleaned.casefold()
+    assert cleaned == "Bus reliability improves"
+    assert "jats" not in tokenize_academic_terms(escaped_jats)
+
+    # Long tag (>200 chars, <=600 chars) stripped cleanly both raw and entity-escaped.
+    long_attrs = " ".join(f'data-attr-{i}="value{i}"' for i in range(18))
+    assert 250 < len(long_attrs) < 550
+    raw_long_tag = f"<jats:p {long_attrs}>Urban transit headway</jats:p>"
+    esc_long_tag = f"&lt;jats:p {long_attrs}&gt;Urban transit headway&lt;/jats:p&gt;"
+    assert sanitize_evidence_text(raw_long_tag) == "Urban transit headway"
+    assert sanitize_evidence_text(esc_long_tag) == "Urban transit headway"
+
+    # Strictly linear O(N) runtime on adversarial unclosed angle brackets.
+    adversarial = "<" * 50_000 + "transit"
+    t0 = time.monotonic()
+    _ = sanitize_evidence_text(adversarial, max_chars=200)
+    assert time.monotonic() - t0 < 0.5
