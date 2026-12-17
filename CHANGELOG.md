@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 — 2026-12-17
+
+- **Research intelligence & evidence curation** (PRs #454, #455, #458): added source relevance filtering, RCS summaries, passage extraction, plan evidence audit, `prune_evidence`, plan-ranked downloads, co-citation snowball ranking, and bounded abstract backfill.
+- **Claim grounding, review, and Word authoring** (PRs #456, #457, #459): added full-page claim grounding, Gate 1 advisories, bounded drafting slices, 3-way review, standalone-digit page boundary footnote guard with heuristic full-source fallback, native inline Word charts with visual previews, and voice-safe prose tightening.
+- **Modular architecture & security hardening** (PRs #460–#465): deepened the domain grounding index and unified per-call sequence evaluation, retired the legacy `citations/harvard` facade in favor of `camp_cite_adapter`, deepened the Camp Cite `StylePlugin` contract, extracted Phase 2 `engine/research_ops` and unified `search_state` indexing, slimmed Word import via `docx_primitives` and `camp_cite_adapter`, and unified confirmation dispatch, roll-forward execution, elicitation smuggling defense, and backslash symlink confinement.
+- **Bootstrap & CI reliability** (PRs #467, #468, #469): vendored `python-mcp-bootstrap` v0.5.0 with two-stage bootstrap starters, operator guides, threat model, and sdist starter-manifest checks; standardized 31 tight ReDoS timing checks to `time.process_time()` with `>= 0.5s` ceilings plus a contract ratchet.
+
 ## 0.13.1 — 2026-12-16
 
 - Expanded referencing support to all **17 official-handbook source types** (`journal_article`, `book`, `book_chapter`, `report`, `thesis`, `webpage`, `news_article`, `preprint`, `other`, `software` including generative AI/LLMs, `social_media`, `audiovisual`, `legislation`, `case_law`, `conference_paper`, `dataset`, `standard`) across APA 7th Edition, UK Cite Them Right Harvard, and Australian Harvard, with unified coercion (`camp_cite.coerce`), statute pinpoint locators (`s.`, `ss.`, `art.`, `cl.`, `sch.`, `§`/`§§`), sparse `EvidenceRecord` extensions preserving legacy hashes, and updated official-handbook referencing guides.
