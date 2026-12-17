@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -59,6 +59,7 @@ VALID_PROVIDER_PREFERENCES: Final[tuple[str, ...]] = (
 DEFAULT_GOOGLE_MODEL: Final[str] = "gemini-decision-2"
 DEFAULT_OPENROUTER_MODEL: Final[str] = "microsoft/microsoft-decision-1.1"
 DEFAULT_DEADLINE_SECONDS: Final[float] = 10.0
+OPENROUTER_MAX_ESTIMATED_TOKENS: Final[int] = 24_000
 MAX_RESPONSE_BYTES: Final[int] = 512 * 1024
 MAX_ADC_FILE_BYTES: Final[int] = 64 * 1024
 MAX_GOOGLE_BATCH_PAPERS: Final[int] = 25
@@ -92,8 +93,10 @@ _ALLOWED_DIAG_TOOLS: Final[frozenset[str]] = frozenset(
         "decision_plan_audit",
         "decision_claim_audit",
         "decision_multimodal_audit",
-        "decision_rubric_audit",
     }
+)
+_BURST_FAILURE_OUTCOMES: Final[frozenset[str]] = frozenset(
+    {"rate_limited", "timeout", "network_error", "oauth_failed"}
 )
 _ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
     {"google_cloud", "google_ai_studio", "openrouter"}
@@ -626,15 +629,34 @@ def _validate_multimodal_image_parts(
     return validated
 
 
+def estimate_decision_tokens(body: bytes) -> int:
+    """Conservative UTF-8 byte-based token estimator (``ceil(len(body) / 3)``)."""
+    return (len(body) + 2) // 3
+
+
+def should_enforce_openrouter_token_cap(*, exclude_providers: Collection[str] = ()) -> bool:
+    """True when OpenRouter is an active candidate provider under the current configuration."""
+    excluded = frozenset(exclude_providers)
+    return any(p == "openrouter" and p not in excluded for p in _configured_providers())
+
+
 def build_decision_request_body(
     model: str,
     input_text: str,
     questions: Sequence[DecisionQuestion],
     *,
     input_field: str = "state",
+    enforce_openrouter_token_cap: bool = False,
 ) -> bytes | None:
-    """Serialize one Decisions API payload and enforce safe_url.MAX_POST_BODY_BYTES."""
-    return _build_request_body(model, input_text, questions, input_field=input_field)
+    """Serialize one Decisions API payload and enforce byte and optional OpenRouter token caps."""
+    max_tokens = OPENROUTER_MAX_ESTIMATED_TOKENS if enforce_openrouter_token_cap else None
+    return _build_request_body(
+        model,
+        input_text,
+        questions,
+        input_field=input_field,
+        max_estimated_tokens=max_tokens,
+    )
 
 
 def build_multimodal_decision_request_body(
@@ -679,6 +701,8 @@ def _build_request_body(
     input_text: str,
     questions: Sequence[DecisionQuestion],
     input_field: str = "input",
+    *,
+    max_estimated_tokens: int | None = None,
 ) -> bytes | None:
     q_map = _build_questions_map(questions)
     if q_map is None:
@@ -690,6 +714,11 @@ def _build_request_body(
     }
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if len(encoded) > safe_url.MAX_POST_BODY_BYTES:
+        return None
+    if (
+        max_estimated_tokens is not None
+        and estimate_decision_tokens(encoded) > max_estimated_tokens
+    ):
         return None
     return encoded
 
@@ -832,8 +861,8 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
 
     # question.kind == "score"
     score_criteria = _normalize_score_criteria(question.criteria)
-    score_lo: float | None = -0.5 if len(score_criteria) >= 2 else None
-    score_hi: float | None = (len(score_criteria) - 0.5) if len(score_criteria) >= 2 else None
+    score_lo: float | None = -1e-6 if len(score_criteria) >= 2 else None
+    score_hi: float | None = (len(score_criteria) - 1 + 1e-6) if len(score_criteria) >= 2 else None
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         score_val = _finite_float(raw, lo=score_lo, hi=score_hi)
         if score_val is None:
@@ -865,9 +894,36 @@ def _parse_single_answer(question: DecisionQuestion, raw: object) -> DecisionAns
     )
 
 
+def _is_refusal_answer(raw: object) -> bool:
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("refused") is True or bool(raw.get("refusal")) or bool(raw.get("blocked")):
+        return True
+    status = raw.get("status")
+    if isinstance(status, str) and status.strip().casefold() in {
+        "refused",
+        "blocked",
+        "safety_blocked",
+    }:
+        return True
+    return raw.get("error") is not None
+
+
+def _payload_has_safety_block(payload: object) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    feedback = payload.get("prompt_feedback") or payload.get("promptFeedback")
+    if isinstance(feedback, dict):
+        return bool(feedback.get("blockReason") or feedback.get("block_reason"))
+    return False
+
+
 def _parse_decision_response(
     payload: object,
     questions: Sequence[DecisionQuestion],
+    *,
+    allow_partial: bool = False,
+    skipped_out: dict[str, str] | None = None,
 ) -> dict[str, DecisionAnswer] | None:
     raw_map = _extract_raw_answers_map(payload)
     if raw_map is None:
@@ -875,15 +931,41 @@ def _parse_decision_response(
     expected_ids = [q.question_id for q in questions]
     if len(set(expected_ids)) != len(expected_ids):
         return None
-    if set(raw_map.keys()) != set(expected_ids):
-        return None
-    parsed: dict[str, DecisionAnswer] = {}
-    for q in questions:
-        ans = _parse_single_answer(q, raw_map[q.question_id])
-        if ans is None:
+    if not allow_partial:
+        if set(raw_map.keys()) != set(expected_ids):
             return None
-        parsed[q.question_id] = ans
-    return parsed
+        parsed: dict[str, DecisionAnswer] = {}
+        for q in questions:
+            ans = _parse_single_answer(q, raw_map[q.question_id])
+            if ans is None:
+                return None
+            parsed[q.question_id] = ans
+        return parsed
+
+    safety_blocked = _payload_has_safety_block(payload)
+    parsed_partial: dict[str, DecisionAnswer] = {}
+    local_skipped: dict[str, str] = {}
+    for q in questions:
+        qid = q.question_id
+        if qid not in raw_map:
+            local_skipped[qid] = "refusal" if safety_blocked else "missing"
+            continue
+        raw_val = raw_map[qid]
+        if _is_refusal_answer(raw_val):
+            local_skipped[qid] = "refusal"
+            continue
+        ans = _parse_single_answer(q, raw_val)
+        if ans is None:
+            local_skipped[qid] = "invalid"
+            continue
+        parsed_partial[qid] = ans
+    if not parsed_partial:
+        if skipped_out is not None:
+            skipped_out.update(local_skipped)
+        return None
+    if skipped_out is not None:
+        skipped_out.update(local_skipped)
+    return parsed_partial
 
 
 def _is_timeout_gave_up(exc: safe_url.GaveUp) -> bool:
@@ -1011,28 +1093,29 @@ def _resolve_decision_health_state(
     bool,
 ]:
     pref = _provider_preference()
-    _model_override, model_ok = _resolve_model_override(None)
+    model_override, model_ok = _resolve_model_override(None)
     project_present = _valid_project_id() is not None
     adc_path = _adc_credentials_path()
     adc_present = _adc_file_is_present(adc_path)
     adc_auth = _read_adc_authorized_user(adc_path) is not None if adc_present else False
     gemini_present = _gemini_api_key() is not None
     openrouter_present = _openrouter_api_key() is not None
+    google_model_ok = _model_for_provider("google_ai_studio", model_override) is not None
 
     mode: Literal["local_only", "google_cloud", "gemini_api_key", "openrouter"] = "local_only"
     if opted_in and model_ok and pref not in {"local", "invalid"}:
         if pref == "auto":
-            if project_present and adc_auth:
+            if google_model_ok and project_present and adc_auth:
                 mode = "google_cloud"
-            elif gemini_present:
+            elif google_model_ok and gemini_present:
                 mode = "gemini_api_key"
             elif openrouter_present:
                 mode = "openrouter"
         elif pref == "google_cloud":
-            if project_present and adc_auth:
+            if google_model_ok and project_present and adc_auth:
                 mode = "google_cloud"
         elif pref == "gemini":
-            if gemini_present:
+            if google_model_ok and gemini_present:
                 mode = "gemini_api_key"
         elif pref == "openrouter":
             if openrouter_present:
@@ -1106,18 +1189,91 @@ def _configured_providers() -> tuple[str, ...]:
     return tuple(providers)
 
 
-def has_gemini_audit_provider() -> bool:
-    """True iff audit is opted in and at least one Gemini provider is active under provider preference."""
+def _model_for_provider(provider: str, model_override: str | None) -> str | None:
+    """Resolve the model name for ``provider``, skipping mismatched provider families.
+
+    - OpenRouter ``org/model`` slugs (containing ``/``) are routed only to ``openrouter``.
+    - Bare Google model names (without ``/``) are routed to Google providers; on OpenRouter
+      fallback they fall back to ``DEFAULT_OPENROUTER_MODEL`` instead of sending a Google model ID.
+    """
+    if provider in _GEMINI_PROVIDERS:
+        if model_override is None:
+            return DEFAULT_GOOGLE_MODEL
+        if "/" in model_override:
+            return None
+        return model_override
+    if provider == "openrouter":
+        if model_override is None:
+            return DEFAULT_OPENROUTER_MODEL
+        if "/" in model_override:
+            return model_override
+        return DEFAULT_OPENROUTER_MODEL
+    return None
+
+
+def _eligible_providers_for_model(
+    providers: Sequence[str],
+    model_override: str | None,
+    *,
+    exclude_providers: Collection[str] = (),
+) -> tuple[str, ...]:
+    excluded = frozenset(exclude_providers)
+    return tuple(
+        p
+        for p in providers
+        if p not in excluded and _model_for_provider(p, model_override) is not None
+    )
+
+
+def primary_configured_provider(*, exclude_providers: Collection[str] = ()) -> str | None:
+    """Return canonical preference name of the highest-priority active provider, or None."""
+    model_override, model_ok = _resolve_model_override(None)
+    if not model_ok:
+        return None
+    eligible = _eligible_providers_for_model(
+        _configured_providers(),
+        model_override,
+        exclude_providers=exclude_providers,
+    )
+    if not eligible:
+        return None
+    return normalize_provider_preference(eligible[0]) or eligible[0]
+
+
+def has_gemini_audit_provider(*, exclude_providers: Collection[str] = ()) -> bool:
+    """True iff audit is opted in and at least one eligible Gemini provider is active."""
     if not decision_audit_opted_in():
         return False
-    _override, model_ok = _resolve_model_override(None)
+    model_override, model_ok = _resolve_model_override(None)
     if not model_ok:
         return False
-    return any(provider in _GEMINI_PROVIDERS for provider in _configured_providers())
+    eligible = _eligible_providers_for_model(
+        _configured_providers(),
+        model_override,
+        exclude_providers=exclude_providers,
+    )
+    return any(provider in _GEMINI_PROVIDERS for provider in eligible)
 
 
 def _remaining_budget(deadline_at: float) -> float:
     return max(0.0, deadline_at - time.monotonic())
+
+
+def _provider_attempt_deadline(
+    deadline_at: float,
+    *,
+    provider_index: int,
+    provider_count: int,
+) -> float:
+    """Bound a non-final provider attempt so fallback providers always retain budget."""
+    if provider_index >= provider_count - 1:
+        return deadline_at
+    now = time.monotonic()
+    remaining = max(0.0, deadline_at - now)
+    if remaining <= 0.0:
+        return deadline_at
+    cap_seconds = max(1.0, remaining / 2.0)
+    return min(deadline_at, now + cap_seconds)
 
 
 def _call_provider_with_model(
@@ -1132,6 +1288,8 @@ def _call_provider_with_model(
     diag_tool: str = _DIAG_TOOL,
     outcomes_out: list[str] | None = None,
     image_parts: Sequence[tuple[str, bytes]] | None = None,
+    allow_partial: bool = False,
+    skipped_out: dict[str, str] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str] | None:
     started = time.monotonic()
     q_count = len(questions)
@@ -1162,7 +1320,12 @@ def _call_provider_with_model(
                 elapsed_ms=_elapsed_ms(started),
             )
             return None
-        parsed = _parse_decision_response(payload, questions)
+        parsed = _parse_decision_response(
+            payload,
+            questions,
+            allow_partial=allow_partial,
+            skipped_out=skipped_out,
+        )
         if parsed is None:
             _record_outcome("invalid_response")
             _emit_decision_event(
@@ -1191,7 +1354,9 @@ def _call_provider_with_model(
         project = _valid_project_id()
         if project is None:
             return None
-        model = model_override or DEFAULT_GOOGLE_MODEL
+        model = _model_for_provider(provider, model_override)
+        if model is None:
+            return None
         body = (
             build_multimodal_decision_request_body(model, input_text, image_parts, questions)
             if image_parts is not None
@@ -1317,7 +1482,9 @@ def _call_provider_with_model(
         api_key = _gemini_api_key()
         if api_key is None:
             return None
-        model = model_override or DEFAULT_GOOGLE_MODEL
+        model = _model_for_provider(provider, model_override)
+        if model is None:
+            return None
         body = (
             build_multimodal_decision_request_body(model, input_text, image_parts, questions)
             if image_parts is not None
@@ -1355,12 +1522,16 @@ def _call_provider_with_model(
         api_key = _openrouter_api_key()
         if api_key is None:
             return None
-        model = (
-            model_override
-            if (model_override is not None and model_override != DEFAULT_GOOGLE_MODEL)
-            else DEFAULT_OPENROUTER_MODEL
+        model = _model_for_provider(provider, model_override)
+        if model is None:
+            return None
+        body = _build_request_body(
+            model,
+            input_text,
+            questions,
+            input_field="state",
+            max_estimated_tokens=OPENROUTER_MAX_ESTIMATED_TOKENS,
         )
-        body = _build_request_body(model, input_text, questions, input_field="state")
         if body is None:
             _record_outcome("payload_too_large")
             _emit_decision_event(
@@ -1426,6 +1597,10 @@ def evaluate_decisions_with_meta(
     opt_in_gate: Literal["rerank", "audit"] = "rerank",
     diag_tool: str = _DIAG_TOOL,
     outcomes_out: list[str] | None = None,
+    allow_partial: bool = False,
+    skipped_out: dict[str, str] | None = None,
+    exclude_providers: Collection[str] = (),
+    failed_providers_out: set[str] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
     if opt_in_gate == "audit":
@@ -1457,27 +1632,55 @@ def evaluate_decisions_with_meta(
     ):
         return None
 
-    providers = _configured_providers()
+    providers = _eligible_providers_for_model(
+        _configured_providers(),
+        model_override,
+        exclude_providers=exclude_providers,
+    )
     if not providers:
         return None
     started = time.monotonic()
     deadline_at = started + float(deadline_seconds)
-    for provider in providers:
+    last_skipped: dict[str, str] = {}
+    for idx, provider in enumerate(providers):
         if _remaining_budget(deadline_at) <= 0.0:
             break
+        attempt_deadline = _provider_attempt_deadline(
+            deadline_at,
+            provider_index=idx,
+            provider_count=len(providers),
+        )
+        provider_outcomes: list[str] = []
+        provider_skipped: dict[str, str] = {}
         result = _call_provider_with_model(
             provider,
             input_text=input_text,
             questions=questions,
             model_override=model_override,
-            deadline_at=deadline_at,
+            deadline_at=attempt_deadline,
             transport=transport,
             diag_tool=diag_tool,
-            outcomes_out=outcomes_out,
+            outcomes_out=provider_outcomes,
+            allow_partial=allow_partial,
+            skipped_out=provider_skipped,
         )
+        if outcomes_out is not None:
+            outcomes_out.extend(provider_outcomes)
+        if provider_skipped:
+            last_skipped = provider_skipped
         if result is not None:
+            if skipped_out is not None:
+                skipped_out.clear()
+                skipped_out.update(provider_skipped)
             answers, model_used = result
             return answers, provider, model_used
+        if failed_providers_out is not None and any(
+            o in _BURST_FAILURE_OUTCOMES for o in provider_outcomes
+        ):
+            failed_providers_out.add(provider)
+    if skipped_out is not None and last_skipped:
+        skipped_out.clear()
+        skipped_out.update(last_skipped)
     _emit_decision_event(
         diag_tool=diag_tool,
         outcome="fallback_local",
@@ -1500,6 +1703,10 @@ def evaluate_multimodal_decisions_with_meta(
     is_live: Callable[[], bool] | None = None,
     transport: safe_url.Transport | None = None,
     outcomes_out: list[str] | None = None,
+    allow_partial: bool = False,
+    skipped_out: dict[str, str] | None = None,
+    exclude_providers: Collection[str] = (),
+    failed_providers_out: set[str] | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate Gemini-only multimodal Decisions API questions and return ``(answers, provider, model)``."""
     if opt_in_gate == "audit":
@@ -1535,28 +1742,56 @@ def evaluate_multimodal_decisions_with_meta(
         return None
 
     # Strictly Gemini-only: NEVER send binary/image payloads to OpenRouter.
-    providers = tuple(p for p in _configured_providers() if p in _GEMINI_PROVIDERS)
+    providers = _eligible_providers_for_model(
+        tuple(p for p in _configured_providers() if p in _GEMINI_PROVIDERS),
+        model_override,
+        exclude_providers=exclude_providers,
+    )
     if not providers:
         return None
     started = time.monotonic()
     deadline_at = started + float(deadline_seconds)
-    for provider in providers:
+    last_skipped: dict[str, str] = {}
+    for idx, provider in enumerate(providers):
         if _remaining_budget(deadline_at) <= 0.0:
             break
+        attempt_deadline = _provider_attempt_deadline(
+            deadline_at,
+            provider_index=idx,
+            provider_count=len(providers),
+        )
+        provider_outcomes: list[str] = []
+        provider_skipped: dict[str, str] = {}
         result = _call_provider_with_model(
             provider,
             input_text=input_text,
             questions=questions,
             model_override=model_override,
-            deadline_at=deadline_at,
+            deadline_at=attempt_deadline,
             transport=transport,
             diag_tool=diag_tool,
-            outcomes_out=outcomes_out,
+            outcomes_out=provider_outcomes,
             image_parts=validated_images,
+            allow_partial=allow_partial,
+            skipped_out=provider_skipped,
         )
+        if outcomes_out is not None:
+            outcomes_out.extend(provider_outcomes)
+        if provider_skipped:
+            last_skipped = provider_skipped
         if result is not None:
+            if skipped_out is not None:
+                skipped_out.clear()
+                skipped_out.update(provider_skipped)
             answers, model_used = result
             return answers, provider, model_used
+        if failed_providers_out is not None and any(
+            o in _BURST_FAILURE_OUTCOMES for o in provider_outcomes
+        ):
+            failed_providers_out.add(provider)
+    if skipped_out is not None and last_skipped:
+        skipped_out.clear()
+        skipped_out.update(last_skipped)
     _emit_decision_event(
         diag_tool=diag_tool,
         outcome="fallback_local",
@@ -1614,6 +1849,8 @@ def _build_rerank_payload(
     candidates: Sequence[Mapping[str, Any]],
     batch_indices: Sequence[int],
     context: RelevanceContext,
+    *,
+    enforce_openrouter_token_cap: bool = False,
 ) -> tuple[str, list[DecisionQuestion], dict[str, int]]:
     clean_question = sanitize_decision_text(context.question, max_chars=500)
     clean_subs = [
@@ -1705,8 +1942,15 @@ def _build_rerank_payload(
             "papers": papers_payload,
         }
         input_text = json.dumps(envelope, ensure_ascii=False)
+        max_tokens = OPENROUTER_MAX_ESTIMATED_TOKENS if enforce_openrouter_token_cap else None
         if (
-            _build_request_body(_MAX_MODEL_PLACEHOLDER, input_text, questions, input_field="state")
+            _build_request_body(
+                _MAX_MODEL_PLACEHOLDER,
+                input_text,
+                questions,
+                input_field="state",
+                max_estimated_tokens=max_tokens,
+            )
             is not None
         ):
             break
@@ -1771,7 +2015,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     if not model_ok:
         return None
 
-    providers = _configured_providers()
+    providers = _eligible_providers_for_model(_configured_providers(), model_override)
     if not providers:
         return None
 
@@ -1789,6 +2033,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     active_prefix_map: dict[str, int] = {}
     started = time.monotonic()
     deadline_at = started + DEFAULT_DEADLINE_SECONDS
+    total_provider_count = len(providers)
+    attempt_idx = 0
 
     if google_providers:
         input_text, questions, prefix_to_index = _build_rerank_payload(
@@ -1797,12 +2043,18 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         for provider in google_providers:
             if _remaining_budget(deadline_at) <= 0.0:
                 break
+            attempt_deadline = _provider_attempt_deadline(
+                deadline_at,
+                provider_index=attempt_idx,
+                provider_count=total_provider_count,
+            )
+            attempt_idx += 1
             answers = _call_provider(
                 provider,
                 input_text=input_text,
                 questions=questions,
                 model_override=model_override,
-                deadline_at=deadline_at,
+                deadline_at=attempt_deadline,
                 transport=transport,
                 paper_count=len(batch_indices),
             )
@@ -1814,7 +2066,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         or_indices = batch_indices[:MAX_OPENROUTER_BATCH_PAPERS]
         if or_indices:
             input_text, questions, prefix_to_index = _build_rerank_payload(
-                candidates, or_indices, context
+                candidates, or_indices, context, enforce_openrouter_token_cap=True
             )
             answers = _call_provider(
                 "openrouter",

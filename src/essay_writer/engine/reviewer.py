@@ -19,13 +19,11 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from essay_writer.domain.claim_audit import (
-    attach_rubric_coverage_signals,
     attach_semantic_audit_flags,
     contains_numeric_grade_prediction,
     extract_claim_audit_items,
     format_claim_support_note,
     merge_priority_audit_sentence_ids,
-    order_priority_rubric_criteria,
     priority_audit_sentence_ids,
     short_citation_for_record,
 )
@@ -53,14 +51,10 @@ from essay_writer.research import decision_client, safe_url
 from essay_writer.research.decision_audit import (
     audit_draft_claims,
     audit_draft_claims_multimodal,
-    audit_rubric_coverage,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import is_archived
 
-_BURST_SHORT_CIRCUIT_OUTCOMES: Final[frozenset[str]] = frozenset(
-    {"rate_limited", "timeout", "network_error", "oauth_failed"}
-)
 _CLAIM_VERDICT_SEVERITY: Final[dict[str, int]] = {
     "supported": 0,
     "extrapolatory": 1,
@@ -238,9 +232,7 @@ def inspect_for_review(
     )
     semantic_flags: dict[str, str] | None = None
     multimodal_flags: dict[str, str] | None = None
-    claim_outcomes: list[str] = []
-    multimodal_outcomes: list[str] = []
-    claim_provider_failed = False
+    failed_providers: set[str] = set()
     semantic_live = (
         include_semantic_audit
         and decision_client.decision_audit_opted_in()
@@ -274,16 +266,14 @@ def inspect_for_review(
                 audit_items=raw_claim_items,
                 cited_file_fingerprints=evaluation.evidence_files_fingerprint,
                 cache_dir=ro_store.db_path.parent,
-                outcomes_out=claim_outcomes,
+                failed_providers_out=failed_providers,
             )
-            if semantic_flags is None and any(
-                o in _BURST_SHORT_CIRCUIT_OUTCOMES for o in claim_outcomes
-            ):
-                claim_provider_failed = True
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             semantic_flags = None
 
-        if not claim_provider_failed and cited_sids and decision_client.has_gemini_audit_provider():
+        if cited_sids and decision_client.has_gemini_audit_provider(
+            exclude_providers=failed_providers
+        ):
             try:
                 verified_pdf_paths, page_index_maps = load_verified_pdf_page_index_maps(
                     ro_store.essay_id,
@@ -303,36 +293,13 @@ def inspect_for_review(
                         cited_file_fingerprints=evaluation.evidence_files_fingerprint,
                         cache_dir=ro_store.db_path.parent,
                         is_archived=seq_archived,
-                        outcomes_out=multimodal_outcomes,
+                        exclude_providers=failed_providers,
+                        failed_providers_out=failed_providers,
                     )
-                    if multimodal_flags is None and any(
-                        o in _BURST_SHORT_CIRCUIT_OUTCOMES for o in multimodal_outcomes
-                    ):
-                        claim_provider_failed = True
             except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
                 multimodal_flags = None
 
     merged_semantic_flags = _merge_semantic_claim_flags(semantic_flags, multimodal_flags)
-
-    rubric_coverage: dict[int, str] = {}
-    rubric_priority_indices: list[int] = []
-    if (
-        semantic_live
-        and not claim_provider_failed
-        and contract is not None
-        and contract.rubric_criteria
-    ):
-        try:
-            rubric_coverage = audit_rubric_coverage(
-                manuscript,
-                contract,
-                work_dir=ro_store.db_path.parent,
-                is_archived=seq_archived,
-                priority_indices_out=rubric_priority_indices,
-            )
-        except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
-            rubric_coverage = {}
-            rubric_priority_indices = []
 
     annotated_claim_items = attach_semantic_audit_flags(raw_claim_items, merged_semantic_flags)
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
@@ -342,7 +309,7 @@ def inspect_for_review(
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
-    base_rubric_checklist = tuple(
+    rubric_checklist = tuple(
         MappingProxyType(
             {
                 "criterion": row.criterion,
@@ -356,20 +323,6 @@ def inspect_for_review(
         )
         for row in (contract.rubric_criteria if contract is not None else ())
     )
-    rubric_checklist = (
-        attach_rubric_coverage_signals(base_rubric_checklist, rubric_coverage)
-        if rubric_coverage
-        else base_rubric_checklist
-    )
-    priority_rubric = (
-        order_priority_rubric_criteria(
-            contract.rubric_criteria,
-            rubric_coverage,
-            rubric_priority_indices,
-        )
-        if (contract is not None and rubric_coverage)
-        else ()
-    )
 
     return ReviewContext(
         essay_id=ro_store.essay_id,
@@ -382,7 +335,7 @@ def inspect_for_review(
         claim_audit_items=claim_items,
         rubric_audit_checklist=rubric_checklist,
         priority_audit_sentence_ids=priority_ids,
-        priority_rubric_criteria=priority_rubric,
+        priority_rubric_criteria=(),
         planned_claims_by_section=planned_claims,
     )
 

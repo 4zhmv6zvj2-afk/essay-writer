@@ -70,7 +70,6 @@ VALID_STUDY_TYPES: Final[frozenset[str]] = frozenset(
         "tangential_or_unclear",
     }
 )
-_DECISION_DELIMITER_RE: Final[re.Pattern[str]] = re.compile(r"\[\s*/?\s*[PpCcSsRr]\s*\d+\s*\]")
 
 # Fixed, frozen, non-tunable academic boilerplate downweight (0.35).
 # Automatically disabled (1.0) for any normalized term appearing in
@@ -722,7 +721,10 @@ def sanitize_evidence_text(text: object, *, max_chars: int = 400) -> str:
 
 
 def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
-    """Sanitize untrusted metadata for Decisions API prompts (strips tags, bidi, control, and [P#])."""
+    """Sanitize untrusted metadata for Decisions API JSON payloads (strips tags, bidi, and control chars).
+
+    Preserves legitimate bracketed academic notation such as ``[P1]``, ``[S1]``, ``[C14]``, and ``[R1]``.
+    """
     if max_chars <= 0:
         return ""
     cleaned = _sanitize_remote_text(text)
@@ -730,7 +732,6 @@ def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
         return ""
     if "<" in cleaned:
         cleaned = _JATS_TAG_RE.sub(" ", cleaned)
-    cleaned = _DECISION_DELIMITER_RE.sub(" ", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     return _clamp_text(cleaned, max_chars)
 
