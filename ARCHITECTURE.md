@@ -55,7 +55,7 @@ Essay Writer is a model-assisted, confirm-gated academic essay workflow served o
   - `specialists/` — shared chat language and refusal helpers (`grok_bot.py`).
 - `tests/` — behaviour tests, E2E stdio & angry-path suites, contract guardrails, and synthetic fixtures.
 - `docs/` — operator, setup, writing guides, and Architecture Decision Records (`docs/adr/`).
-- `src/essay_writer/_vendor/` — vendored bootstrap core pinned by `VENDOR.json`.
+- `src/essay_writer/_vendor/` — Stage 2 vendored bootstrap core (`python_mcp_bootstrap.py`) pinned alongside Stage 1 starters (`bootstrap.sh`, `bootstrap.ps1`) by `VENDOR.json`.
 
 ## Package modules
 
@@ -85,9 +85,9 @@ They are not product modules. `brief/`, `citations/`, `diagnostics/`, `domain/`,
 
 ## Vendored bootstrap
 
-The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.4`, commit `0fcc374`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
+The two-stage bootstrap is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.5.0`, commit `a08dacb`, and SHA-256 digests for `bootstrap.sh`, `bootstrap.ps1`, and `src/essay_writer/_vendor/python_mcp_bootstrap.py`). If `.venv` or the MCP dependency is missing later, rerunning `bootstrap.sh` / `bootstrap.ps1` (or `python first_run.py` on Python 3.12+) re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream `v0.3.4` stays importable and runnable on Python 3.9+ before install so older system Pythons cleanly report `python_too_old` instead of failing at import time, creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `install/python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.5.0` splits bootstrap into Stage 1 zero-Python starters (`bootstrap.sh` and `bootstrap.ps1`) that handle pre-3.12 or missing-Python hosts and pinned `uv` acquisition, and a Stage 2 Python 3.12+ stdlib-only core (`src/essay_writer/_vendor/python_mcp_bootstrap.py`) that creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and redacts URL userinfo, auth/cookie headers, and Bearer tokens in diagnostics. This package enforces Python 3.12+ via `install/python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Five-phase layered flow
 

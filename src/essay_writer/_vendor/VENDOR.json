@@ -1,9 +1,14 @@
 {
-  "commit": "0fcc3747377215de4f697217ff97970379c80c60",
+  "commit": "a08dacb018a7dbc589e44fd0ff1f6c196be506b8",
   "file": "python_mcp_bootstrap.py",
+  "files": {
+    "bootstrap.ps1": "606e8bce3d06c56f1c83e364857d771003076665d668012b6be2be8003c792eb",
+    "bootstrap.sh": "5f4cf33dcf992ef3cc9b410be41d174b7964a44413154a5429c020a9d972abba",
+    "src/essay_writer/_vendor/python_mcp_bootstrap.py": "189eae564966086453f4ac44d6f8a24eb62a7a7220e9343e47ed010bff98f005"
+  },
   "name": "python-mcp-bootstrap",
-  "sha256": "b830fa2b0338a9b251d558d83b54d489709eb34f65b0c5bbdffb5d7312856063",
+  "sha256": "189eae564966086453f4ac44d6f8a24eb62a7a7220e9343e47ed010bff98f005",
   "source": "https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap",
-  "tag": "v0.3.4",
-  "version": "0.3.4"
+  "tag": "v0.5.0",
+  "version": "0.5.0"
 }

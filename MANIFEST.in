@@ -29,6 +29,8 @@ include .pre-commit-config.yaml
 
 # First-run bootstrap and the prompts the suite reads from the repo root.
 include FIRST-RUN.txt
+include bootstrap.sh
+include bootstrap.ps1
 include first_run.py
 include .env.example
 include .gitignore
