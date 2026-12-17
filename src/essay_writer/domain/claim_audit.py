@@ -68,14 +68,18 @@ _SEMANTIC_ADVISORY_FLAG_ORDER: Final[tuple[str, ...]] = (
 )
 ADVISORY_FLAG_THRESHOLD: Final[float] = 0.75
 PATCHWRITE_MIN_PROSE_WORDS: Final[int] = 12
-ClaimVerdictLabel = Literal["supported", "extrapolatory", "contradicted"]
-CLAIM_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
+CLAIM_CHOICE_LABELS: Final[frozenset[str]] = frozenset(
     {"supported", "extrapolatory", "contradicted"}
+)
+ClaimVerdictLabel = Literal["supported", "extrapolatory", "contradicted", "uncertain"]
+CLAIM_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
+    {"supported", "extrapolatory", "contradicted", "uncertain"}
 )
 SemanticAuditStatus = Literal[
     "supported",
     "extrapolatory",
     "contradicted",
+    "uncertain",
     "skipped_cap",
     "skipped_provider_error",
     "skipped_refusal",
@@ -87,6 +91,7 @@ VALID_SEMANTIC_AUDIT_STATUSES: Final[frozenset[str]] = frozenset(
         "supported",
         "extrapolatory",
         "contradicted",
+        "uncertain",
         "skipped_cap",
         "skipped_provider_error",
         "skipped_refusal",
@@ -718,12 +723,12 @@ def reduce_claim_grounding_answer(
     """Fuse 3-way choice distribution + reversal ``noul`` probability into one qualitative label.
 
     Discards all floats immediately; returns ``None`` only when ``choice_answer`` is missing or
-    has an unrecognized choice label.
+    has an unrecognized choice label outside ``CLAIM_CHOICE_LABELS``.
     """
     if choice_answer is None:
         return None
     raw_choice = getattr(choice_answer, "choice", None)
-    if not isinstance(raw_choice, str) or raw_choice not in CLAIM_VERDICT_LABELS:
+    if not isinstance(raw_choice, str) or raw_choice not in CLAIM_CHOICE_LABELS:
         return None
 
     raw_rev = getattr(reversal_answer, "probability", None) if reversal_answer is not None else None
@@ -732,30 +737,37 @@ def reduce_claim_grounding_answer(
         p_rev = 0.0
 
     raw_probs = getattr(choice_answer, "probabilities", None)
+    parsed_probs: dict[str, float] | None = None
     if isinstance(raw_probs, Mapping) and raw_probs:
-        p_con = _valid_unit_probability(raw_probs.get("contradicted")) or 0.0
-        p_ext = _valid_unit_probability(raw_probs.get("extrapolatory")) or 0.0
-        p_sup = _valid_unit_probability(raw_probs.get("supported")) or 0.0
+        candidate_probs: dict[str, float] = {}
+        valid_dist = True
+        for k, v in raw_probs.items():
+            if not isinstance(k, str) or k not in CLAIM_CHOICE_LABELS:
+                valid_dist = False
+                break
+            prob_val = _valid_unit_probability(v)
+            if prob_val is None:
+                valid_dist = False
+                break
+            candidate_probs[k] = prob_val
+        if valid_dist and abs(sum(candidate_probs.values()) - 1.0) <= 0.02:
+            parsed_probs = candidate_probs
+
+    if parsed_probs is not None:
+        p_con = parsed_probs.get("contradicted", 0.0)
+        p_ext = parsed_probs.get("extrapolatory", 0.0)
+        p_sup = parsed_probs.get("supported", 0.0)
         if p_rev >= 0.70 or (p_con >= 0.55 and p_rev >= 0.35) or p_con >= 0.70:
             return "contradicted"
-        if (
-            p_sup < 0.45
-            or (0.50 <= p_rev < 0.70)
-            or (0.40 <= p_con < 0.55)
-            or (raw_choice == "extrapolatory" and p_ext >= 0.45)
-        ):
+        if p_ext >= 0.45 and p_ext > p_sup and p_ext > p_con and p_con < 0.40 and p_rev < 0.50:
             return "extrapolatory"
-        return "supported"
+        if p_sup >= 0.45 and p_sup > p_ext and p_sup > p_con and p_con < 0.40 and p_rev < 0.50:
+            return "supported"
+        return "uncertain"
 
     if p_rev >= 0.70:
         return "contradicted"
-    if 0.50 <= p_rev < 0.70:
-        return "extrapolatory"
-    if raw_choice == "contradicted":
-        return "contradicted"
-    if raw_choice == "extrapolatory":
-        return "extrapolatory"
-    return "supported"
+    return "uncertain"
 
 
 def reduce_claim_advisory_flags(

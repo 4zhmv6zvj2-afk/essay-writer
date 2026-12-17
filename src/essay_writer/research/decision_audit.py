@@ -28,7 +28,7 @@ from types import MappingProxyType
 from typing import Any, Final, Literal
 
 from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
-from essay_writer.diagnostics import redaction
+from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.domain.claim_audit import (
     CLAIM_VERDICT_LABELS,
     PLAN_AUDIT_SKIPPED_MOVES,
@@ -113,9 +113,9 @@ PRECEDING_SENTENCE_MAX_CHARS: Final[int] = 250
 MAX_MULTIMODAL_AUDIT_PAGES: Final[int] = 3
 _MAX_MULTIMODAL_PAGE_ATTACHMENT_BYTES: Final[int] = 1_200_000
 
-PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v2"
-CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_audit_v3"
-MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_multimodal_audit_v3"
+PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v3"
+CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_audit_v4"
+MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_multimodal_audit_v4"
 SENTINEL_PROMPT_VERSION: Final[str] = "sentinel_v1"
 PLAN_DIAG_TOOL: Final[str] = "decision_plan_audit"
 CLAIM_DIAG_TOOL: Final[str] = "decision_claim_audit"
@@ -1453,22 +1453,35 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
     if ans.choice not in PLAN_VERDICT_LABELS:
         return None
     probs = ans.probabilities
-    if probs is not None:
-        raw_contra = probs.get("contradicts_claim", 0.0)
-        contra_prob = (
-            float(raw_contra)
+    valid_probs: dict[str, float] | None = None
+    if isinstance(probs, Mapping) and probs:
+        candidate: dict[str, float] = {}
+        is_valid = True
+        for k, v in probs.items():
             if (
-                isinstance(raw_contra, (int, float))
-                and not isinstance(raw_contra, bool)
-                and math.isfinite(raw_contra)
-            )
-            else 0.0
-        )
+                not isinstance(k, str)
+                or k not in PLAN_VERDICT_LABELS
+                or isinstance(v, bool)
+                or not isinstance(v, (int, float))
+            ):
+                is_valid = False
+                break
+            val = float(v)
+            if not math.isfinite(val) or val < 0.0 or val > 1.0:
+                is_valid = False
+                break
+            candidate[k] = val
+        if is_valid and abs(sum(candidate.values()) - 1.0) <= 0.02:
+            valid_probs = candidate
+    if valid_probs is not None:
+        contra_prob = valid_probs.get("contradicts_claim", 0.0)
         if contra_prob >= PLAN_CONTRADICTION_MIN_PROB:
             return "contradicts_claim"
         if ans.choice == "contradicts_claim":
             return "weak_or_tangential"
         return ans.choice
+    if ans.choice == "contradicts_claim":
+        return "weak_or_tangential"
     return ans.choice
 
 
@@ -1576,7 +1589,7 @@ def load_unresolved_plan_contradictions(
     provider_preference: str | None = None,
     expected_primary_provider: str | None = None,
 ) -> PlanContradictionCarryForward:
-    """Load read-only unresolved Stop 1 contradictions for ``graph`` from cached ``plan_audit_v2``.
+    """Load read-only unresolved Stop 1 contradictions for ``graph`` from cached ``plan_audit_v3``.
 
     Makes zero network calls, writes nothing to disk, requires zero SQLite schema changes,
     respects ``_validate_cache_entry`` and ``"auto"`` primary-provider validation, and fails
@@ -1704,6 +1717,39 @@ def load_unresolved_plan_contradictions(
     )
 
 
+def eligible_plan_pairs(
+    graph: ClaimGraph,
+    evidence: EvidenceCatalog,
+    *,
+    source_texts_by_id: Mapping[str, str] | None = None,
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[tuple[ClaimNode, EvidenceSpanRef]]:
+    """Return up to ``MAX_AUDIT_ITEMS`` non-skipped, non-retracted, verified-text ``(node, ref)`` pairs."""
+    eligible: list[tuple[ClaimNode, EvidenceSpanRef]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for node in graph.nodes:
+        if node.rhetorical_move in PLAN_AUDIT_SKIPPED_MOVES:
+            continue
+        for ref in node.evidence_refs:
+            pair_key = (node.claim_id, ref.source_id)
+            if pair_key in seen_pairs:
+                continue
+            rec = evidence.get(ref.source_id)
+            if rec is None or rec.retracted:
+                continue
+            if not _has_verified_source_text(
+                rec.source_id,
+                source_texts_by_id,
+                page_maps_by_source_id,
+            ):
+                continue
+            seen_pairs.add(pair_key)
+            eligible.append((node, ref))
+            if len(eligible) >= MAX_AUDIT_ITEMS:
+                return eligible
+    return eligible
+
+
 def audit_plan_evidence(
     essay_id: str,
     graph: ClaimGraph,
@@ -1720,6 +1766,7 @@ def audit_plan_evidence(
     outcomes_out: list[str] | None = None,
     exclude_providers: Collection[str] = (),
     failed_providers_out: set[str] | None = None,
+    sentinel_out: dict[str, bool] | None = None,
 ) -> dict[str, str] | None:
     """Run opt-in single-pass per-(claim, source) Contradiction Radar audit for Stop 1.
 
@@ -1741,30 +1788,12 @@ def audit_plan_evidence(
 
     # Expand up to MAX_AUDIT_ITEMS deduplicated (claim_node, evidence_ref) pairs,
     # skipping counter_evidence and method_critique nodes.
-    eligible_pairs: list[tuple[ClaimNode, EvidenceSpanRef]] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for node in graph.nodes:
-        if node.rhetorical_move in PLAN_AUDIT_SKIPPED_MOVES:
-            continue
-        for ref in node.evidence_refs:
-            pair_key = (node.claim_id, ref.source_id)
-            if pair_key in seen_pairs:
-                continue
-            rec = evidence.get(ref.source_id)
-            if rec is None or rec.retracted:
-                continue
-            if not _has_verified_source_text(
-                rec.source_id,
-                source_texts_by_id,
-                page_maps_by_source_id,
-            ):
-                continue
-            seen_pairs.add(pair_key)
-            eligible_pairs.append((node, ref))
-            if len(eligible_pairs) >= MAX_AUDIT_ITEMS:
-                break
-        if len(eligible_pairs) >= MAX_AUDIT_ITEMS:
-            break
+    eligible_pairs = eligible_plan_pairs(
+        graph,
+        evidence,
+        source_texts_by_id=source_texts_by_id,
+        page_maps_by_source_id=page_maps_by_source_id,
+    )
     if not eligible_pairs:
         return None
 
@@ -1839,6 +1868,8 @@ def audit_plan_evidence(
                 criteria=_PLAN_CRITERIA,
             )
         )
+    if questions:
+        questions.append(decision_client.make_sentinel_question())
 
     raw_question = (
         contract.question
@@ -1883,7 +1914,7 @@ def audit_plan_evidence(
         min_budget = _PLAN_SHRINK_BUDGETS[-1]
         for keep_count in range(len(claim_specs) - 1, 0, -1):
             sliced_specs = claim_specs[:keep_count]
-            sliced_questions = questions[:keep_count]
+            sliced_questions = [*questions[:keep_count], decision_client.make_sentinel_question()]
             candidate_text = _build_plan_envelope(
                 sliced_specs,
                 slot_to_record=slot_to_record,
@@ -1962,6 +1993,24 @@ def audit_plan_evidence(
         return None
     answers, provider_name, model_name = evaluated
 
+    sentinel_flag = decision_client.evaluate_sentinel_answer(
+        answers.get(decision_client.SENTINEL_QUESTION_ID)
+    )
+    if sentinel_flag is True:
+        if sentinel_out is not None:
+            sentinel_out[decision_client.SENTINEL_QUESTION_ID] = True
+        if operator_event.events_enabled():
+            operator_event.emit(
+                {
+                    "tool": PLAN_DIAG_TOOL,
+                    "phase": "read",
+                    "ok": True,
+                    "reason": "sentinel=prompt_injection",
+                }
+            )
+    elif sentinel_flag is False and sentinel_out is not None:
+        sentinel_out.setdefault(decision_client.SENTINEL_QUESTION_ID, False)
+
     verdicts: dict[str, str] = {}
     for qid, verdict_key in active_qid_to_verdict_key.items():
         ans = answers.get(qid)
@@ -1974,7 +2023,7 @@ def audit_plan_evidence(
     if not verdicts:
         return None
 
-    if len(verdicts) == len(active_qid_to_verdict_key):
+    if len(verdicts) == len(active_qid_to_verdict_key) and sentinel_flag is not True:
         _cache_store(
             resolved_dir,
             essay_id,

@@ -46,7 +46,7 @@ from essay_writer.engine.evidence_verify import (
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import decision_client, safe_url
-from essay_writer.research.decision_audit import audit_plan_evidence
+from essay_writer.research.decision_audit import audit_plan_evidence, eligible_plan_pairs
 from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
@@ -188,6 +188,7 @@ class ClaimGraphAuditResult:
     evidence_warnings: tuple[GateFinding, ...]
     source_disagreements: list[dict[str, Any]]
     semantic_plan_warnings: tuple[GateFinding, ...] = ()
+    untrusted_source_warnings: tuple[str, ...] = ()
 
     @property
     def all_warnings(self) -> tuple[GateFinding, ...]:
@@ -472,11 +473,11 @@ def _run_semantic_plan_audit_best_effort(
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog | None,
     existing_source_texts: Mapping[str, str] | None,
-) -> tuple[GateFinding, ...]:
+) -> tuple[tuple[GateFinding, ...], tuple[str, ...]]:
     if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
-        return ()
+        return (), ()
     if evidence is None or not evidence.records or not graph.nodes:
-        return ()
+        return (), ()
     cited_ids = {
         ref.source_id
         for node in graph.nodes
@@ -487,9 +488,10 @@ def _run_semantic_plan_audit_best_effort(
         rec for rec in evidence.records if rec.source_id in cited_ids and not rec.retracted
     )
     if not cited_records:
-        return ()
+        return (), ()
     cited_catalog = EvidenceCatalog(records=cited_records)
     base_dir = store.db_path.parent
+    sentinel_out: dict[str, bool] = {}
     try:
         if existing_source_texts is not None and all(
             rec.source_id in existing_source_texts for rec in cited_records
@@ -529,10 +531,20 @@ def _run_semantic_plan_audit_best_effort(
             page_maps_by_source_id=page_maps,
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
+            sentinel_out=sentinel_out,
         )
     except Exception:  # noqa: BLE001 - optional semantic audit must never block Stop 1
-        return ()
-    return build_semantic_plan_warnings(graph, verdicts, evidence)
+        return (), ()
+    untrusted_warnings: tuple[str, ...] = ()
+    if sentinel_out.get(decision_client.SENTINEL_QUESTION_ID) is True:
+        pairs = eligible_plan_pairs(
+            graph,
+            evidence,
+            source_texts_by_id=plan_texts,
+            page_maps_by_source_id=page_maps,
+        )
+        untrusted_warnings = tuple(sorted({ref.source_id for _node, ref in pairs}))
+    return build_semantic_plan_warnings(graph, verdicts, evidence), untrusted_warnings
 
 
 def audit_claim_graph(
@@ -573,7 +585,7 @@ def audit_claim_graph(
         )
     )
     disagreements = extract_source_disagreements(resolved_evidence, resolved_graph)
-    semantic_warnings = _run_semantic_plan_audit_best_effort(
+    semantic_warnings, untrusted_warnings = _run_semantic_plan_audit_best_effort(
         store,
         resolved_graph,
         contract=resolved_contract,
@@ -586,6 +598,7 @@ def audit_claim_graph(
         evidence_warnings=evidence_warnings,
         source_disagreements=disagreements,
         semantic_plan_warnings=semantic_warnings,
+        untrusted_source_warnings=untrusted_warnings,
     )
 
 
