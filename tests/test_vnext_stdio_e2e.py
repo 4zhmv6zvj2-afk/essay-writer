@@ -517,9 +517,9 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
     assert "Jones and Lee, 2024, p. 5" in full_text
     assert "Patel, 2025, p. 9" in full_text
     assert "References" in full_text
-    assert "Urban Congestion Pricing in Practice" in full_text
-    assert "Outer Commuter Equity Impacts" in full_text
-    assert "Reinvesting Clean Air Revenue" in full_text
+    assert "Urban congestion pricing in practice" in full_text
+    assert "Outer commuter equity impacts" in full_text
+    assert "Reinvesting clean air revenue" in full_text
 
     # 2. Verify provenance.json ends with "compiled".
     prov_path = Path(deliverables["provenance_path"])

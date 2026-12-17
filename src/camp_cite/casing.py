@@ -96,16 +96,20 @@ _SENTENCE_ABBREV_CORES = frozenset(
         "al",
         "approx",
         "ca",
+        "cf",
         "ch",
         "co",
         "corp",
         "dept",
         "dr",
         "ed",
+        "edn",
         "eds",
+        "eg",
         "etc",
         "fig",
         "figs",
+        "ie",
         "inc",
         "jr",
         "ltd",
@@ -114,6 +118,10 @@ _SENTENCE_ABBREV_CORES = frozenset(
         "ms",
         "no",
         "nos",
+        "p",
+        "para",
+        "paras",
+        "pp",
         "prof",
         "pt",
         "rev",
@@ -238,6 +246,7 @@ def _is_already_sentence_case(
     *,
     all_caps: bool,
     protected_indices: set[int],
+    capitalize_after_colon: bool = True,
 ) -> bool:
     """True when ``chunks`` is already written in sentence case (has lowercase non-minor content words)."""
     if all_caps:
@@ -249,8 +258,7 @@ def _is_already_sentence_case(
         if not chunk or chunk.isspace():
             continue
         lead, word_core, trail = _split_affixes(chunk)
-        is_quote_start = any(ch in _OPENING_QUOTES for ch in lead)
-        if not cap_next and not is_quote_start and idx not in protected_indices:
+        if not cap_next and idx not in protected_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
             first_sub = subparts[0] if subparts else chunk
@@ -267,7 +275,9 @@ def _is_already_sentence_case(
                         lower_content += 1
         if word_core:
             prev_core = word_core
-        cap_next = _ends_sentence_clause(chunk, word_core, trail)
+        cap_next = _ends_sentence_clause(
+            chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
+        )
     return lower_content >= 1
 
 
@@ -431,12 +441,19 @@ def _transform_segment_title(
     return f"{lead}{lowered}{trail}"
 
 
-def _ends_sentence_clause(chunk: str, word_core: str, trail: str) -> bool:
+def _ends_sentence_clause(
+    chunk: str,
+    word_core: str,
+    trail: str,
+    *,
+    capitalize_after_colon: bool = True,
+) -> bool:
     if chunk.endswith("\u2014"):
         return True
     if not trail:
         return False
-    if any(ch in ":?!" for ch in trail):
+    clause_marks = ":?!" if capitalize_after_colon else "?!"
+    if any(ch in clause_marks for ch in trail):
         return True
     if "." in trail and ".." not in trail:
         if word_core.isdigit():
@@ -455,6 +472,7 @@ def to_sentence_case(
     *,
     provenance: FieldProvenance | str | None = None,
     title_casing: TitleCasing | None = None,
+    capitalize_after_colon: bool = True,
 ) -> str:
     """Convert a title to sentence case while protecting acronyms, mixed-case tokens, and Roman numerals.
 
@@ -470,10 +488,14 @@ def to_sentence_case(
         range_protected if all_caps else (_protected_phrase_word_indices(chunks) | range_protected)
     )
     already_sentence = _is_already_sentence_case(
-        chunks, all_caps=all_caps, protected_indices=phrase_protected
+        chunks,
+        all_caps=all_caps,
+        protected_indices=phrase_protected,
+        capitalize_after_colon=capitalize_after_colon,
     )
     out: list[str] = []
     cap_next = True
+    after_colon = False
     prev_core = ""
 
     for idx, chunk in enumerate(chunks):
@@ -485,7 +507,10 @@ def to_sentence_case(
             _l, word_core, trail = _split_affixes(chunk)
             if word_core:
                 prev_core = word_core
-            cap_next = _ends_sentence_clause(chunk, word_core, trail)
+            cap_next = _ends_sentence_clause(
+                chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
+            )
+            after_colon = bool(trail) and ":" in trail
             continue
         subparts = _HYPHEN_SPLIT.split(chunk)
         dash_protected = _dash_letter_range_sub_indices(subparts)
@@ -505,7 +530,12 @@ def to_sentence_case(
                     local_prev = core_now
                     seg_cap = False
                 continue
-            if si == 0 and any(ch in _OPENING_QUOTES for ch in lead_s):
+            if (
+                si == 0
+                and not already_sentence
+                and not (after_colon and not capitalize_after_colon)
+                and any(ch in _OPENING_QUOTES for ch in lead_s)
+            ):
                 seg_cap = True
             transformed = _transform_segment_sentence(
                 sub,
@@ -523,7 +553,10 @@ def to_sentence_case(
         _l, word_core, trail = _split_affixes(chunk)
         if word_core:
             prev_core = word_core
-        cap_next = _ends_sentence_clause(chunk, word_core, trail)
+        cap_next = _ends_sentence_clause(
+            chunk, word_core, trail, capitalize_after_colon=capitalize_after_colon
+        )
+        after_colon = bool(trail) and ":" in trail
     return "".join(out)
 
 
@@ -615,6 +648,7 @@ def format_title(
     target_casing: TitleCasing = "raw",
     current_casing: TitleCasing = "raw",
     provenance: FieldProvenance | str | None = None,
+    capitalize_after_colon: bool = True,
 ) -> str:
     """Apply requested title casing only when safe (never re-cases ``parsed_reference``)."""
     if not title or target_casing == "raw":
@@ -624,5 +658,10 @@ def format_title(
     if current_casing == target_casing:
         return title
     if target_casing == "sentence":
-        return to_sentence_case(title, provenance=provenance, title_casing=current_casing)
+        return to_sentence_case(
+            title,
+            provenance=provenance,
+            title_casing=current_casing,
+            capitalize_after_colon=capitalize_after_colon,
+        )
     return to_title_case(title, provenance=provenance, title_casing=current_casing)

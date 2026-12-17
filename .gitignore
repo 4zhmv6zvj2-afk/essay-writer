@@ -92,3 +92,6 @@ support.zip
 # Local-only setup prompt. The public tree ships FIRST-RUN.txt only.
 FRIEND-PROMPT.txt
 src/essay_writer/FRIEND-PROMPT.txt
+
+# Local-only copyrighted style handbooks (never committed or shipped)
+local-references/

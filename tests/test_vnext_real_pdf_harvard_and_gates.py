@@ -799,14 +799,15 @@ def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
 
     # Full Harvard journal article: single-quoted title, italicized journal, vol(issue), pages, DOI
     assert (
-        "'Urban Congestion Pricing in Practice', Transport Policy, 128(2), pp. 14-28." in full_text
+        "'Urban congestion pricing in practice', Transport Policy, 128(2), pp. 14\u201328."
+        in full_text
     )
-    assert "Available at: doi:10.1000/example.s1." in full_text
+    assert "Available at: https://doi.org/10.1000/example.s1" in full_text
     assert any("Transport Policy" in run for run in italics)
 
-    # Full Harvard book: edition, place: publisher
+    # Full Harvard book: edition, publisher (CTR 13th omits place of publication)
     assert "2nd edn." in full_text
-    assert "London: Routledge" in full_text
+    assert "Routledge." in full_text
 
     # Full Harvard web source: URL + Accessed date
     assert (

@@ -57,7 +57,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 
 ### Supported Source Types (17/17)
 
-Most work titles in the reference list use **sentence case** (with acronyms, mixed-case tokens, and Roman numerals protected; titles with `parsed_reference` provenance are never re-cased). Legal titles, case names, software names, and social-media post text preserve their verbatim casing. Journal and newspaper titles use **Title Case** and italics. DOIs and URLs are printed bare (`https://doi.org/...` or `https://...`) with **no `Available at:` prefix** and **no trailing period**.
+Most work titles in the reference list use **sentence case** (with acronyms, mixed-case tokens, and Roman numerals protected; titles with `parsed_reference` provenance are never re-cased). Sentence-ending periods are placed inside closing double quotation marks (e.g., `“Dr. House.”`). Legal titles, case names, software names, and social-media post text preserve their verbatim casing. Journal and newspaper titles use **Title Case** and italics. DOIs and URLs are printed bare (`https://doi.org/...` or `https://...`) with **no `Available at:` prefix** and **no trailing period**.
 
 1. **Journal article (`journal_article`):**
    `Author, A. A. (2020). Article title in sentence case. *Journal Title*, *12*(3), 45–60. https://doi.org/10.xxxx/xxxx`
@@ -132,11 +132,11 @@ When an assignment brief does not specify References formatting, `apa7` provides
 | Multiple sources in brackets | Alphabetical order; same-author years collapsed | Chronological order (oldest first) |
 | Missing year | `n.d.` (`n.d.-a`, `n.d.-b`) | `no date` (`no date a`, `no date b`) |
 | Secondary citations | `as cited in` | `cited in` |
-| Page ranges | En-dash (`12–14`); no `pp.` on journal articles | Hyphen (`12-14`); `pp.` on journal articles |
-| Publisher city on books | Omitted | Included (`Place: Publisher`) |
+| Page ranges | En-dash (`12–14`); no `pp.` on journal articles | En-dash (`12–14`); `pp.` on journal articles |
+| Publisher city on books | Omitted | Omitted (13th ed.) |
 | Edition label | `2nd ed.` | `2nd edn.` |
-| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing period | `Available at: doi:...` or `Available at: URL` |
-| Retrieval / access dates | Only on dynamic/unarchived webpages (`is_dynamic_web=True`) | Printed as `(Accessed: D Month YYYY)` on web sources |
+| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing period | `Available at: https://doi.org/...` or `Available at: URL` (no trailing period after DOI/URL) |
+| Retrieval / access dates | Only on dynamic/unarchived webpages (`is_dynamic_web=True`) | Printed as `(Accessed: D Month YYYY).` on URL-only online sources and `(in press)` works (omitted on published DOI works) |
 | Group-author abbreviations | Introduced on first cite `[ABBR]`, then `ABBR` | Full name retained |
 | Reference author cap | Up to 20 listed; 21+ uses first 19 `, ... ` last | All authors listed |
 | Legal in-text styling | Statutes roman `(Equality Act 2010)`; cases italic `(*Brown v. Board of Education*, 1954)` | Statutes italic `(*Equality Act 2010*)`; cases single-quoted `('R v. Smith', 2018)` |

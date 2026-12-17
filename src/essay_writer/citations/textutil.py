@@ -2,7 +2,7 @@
 
 Lines contain only fields the caller already gathered or read from an opened
 file. Missing pages, DOIs, and access dates are left out. The stage 9 line
-is Harvard Referencing: heading References, Available at: doi:,
+is Harvard Referencing: heading References, Available at: https://doi.org/,
 and an italic journal or report title.
 """
 

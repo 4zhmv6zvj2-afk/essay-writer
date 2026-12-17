@@ -142,13 +142,13 @@ def test_docx_shift_enter_br_in_references_check_and_convert(tmp_path: Path) -> 
     ref_p = doc.add_paragraph()
     ref_p.add_run("Brown, C. (2021) ")
     ref_p.add_run("Cities and transit").italic = True
-    ref_p.add_run(". London: Penguin.")
+    ref_p.add_run(". Penguin.")
     br_r = OxmlElement("w:r")
     br_r.append(OxmlElement("w:br"))
     ref_p._p.append(br_r)
     ref_p.add_run("Smith, A. and Jones, B. (2023) 'Urban policy', ")
     ref_p.add_run("Transport Policy").italic = True
-    ref_p.add_run(", 12(1), pp. 1-10.")
+    ref_p.add_run(", 12(1), pp. 1\u201310.")
     doc.save(str(src))
 
     snap = read_docx(src)
@@ -324,10 +324,10 @@ def test_narrative_possessives_in_check_and_convert() -> None:
             "Clark, Adams and Patel's (2019) study confirmed this."
         ),
         references=(
-            "Brown, K. and Lee, M. (2022) 'Transit data', Transport Studies, 10(1), pp. 1-10.\n"
-            "Clark, E., Adams, R. and Patel, D. (2019) 'Rail study', Rail Review, 4(2), pp. 5-15.\n"
-            "Jones, B. (2021) 'Urban findings', Urban Policy, 7(1), pp. 10-20.\n"
-            "Smith, A. (2020) 'Core model', Policy Studies, 3(1), pp. 1-8."
+            "Brown, K. and Lee, M. (2022) 'Transit data', Transport Studies, 10(1), pp. 1\u201310.\n"
+            "Clark, E., Adams, R. and Patel, D. (2019) 'Rail study', Rail Review, 4(2), pp. 5\u201315.\n"
+            "Jones, B. (2021) 'Urban findings', Urban Policy, 7(1), pp. 10\u201320.\n"
+            "Smith, A. (2020) 'Core model', Policy Studies, 3(1), pp. 1\u20138."
         ),
     )
     chk = check(harvard_draft, style_id="harvard_ctr")
@@ -353,11 +353,11 @@ def test_narrative_discourse_markers_and_comma_adverbs() -> None:
             "According to Smith (2020), results hold."
         ),
         references=(
-            "Brown, K. (2022) 'Transit data', Transport Studies, 10(1), pp. 1-10.\n"
-            "Clark, E., Adams, R. and Patel, D. (2019) 'Rail study', Rail Review, 4(2), pp. 5-15.\n"
-            "Smith, A. (2020) 'Core model', Policy Studies, 3(1), pp. 1-8.\n"
-            "Smith, A. and Jones, B. (2023) 'Joint study', Policy Review, 8(1), pp. 12-20.\n"
-            "World Health Organization (2023) 'Global report', Public Health, 15(1), pp. 1-9."
+            "Brown, K. (2022) 'Transit data', Transport Studies, 10(1), pp. 1\u201310.\n"
+            "Clark, E., Adams, R. and Patel, D. (2019) 'Rail study', Rail Review, 4(2), pp. 5\u201315.\n"
+            "Smith, A. (2020) 'Core model', Policy Studies, 3(1), pp. 1\u20138.\n"
+            "Smith, A. and Jones, B. (2023) 'Joint study', Policy Review, 8(1), pp. 12\u201320.\n"
+            "World Health Organization (2023) 'Global report', Public Health, 15(1), pp. 1\u20139."
         ),
     )
     chk = check(harvard_draft, style_id="harvard_ctr")
@@ -408,7 +408,7 @@ def test_narrative_nbsp_in_check_and_convert() -> None:
         body="Smith\u00a0et\u00a0al.\u00a0(2021) hold.",
         references=(
             "Smith, A., Jones, B., Brown, C. and Lee, D. (2021) 'Multi study', "
-            "Policy Review, 10(1), pp. 1-12."
+            "Policy Review, 10(1), pp. 1\u201312."
         ),
     )
     chk = check(harvard_draft, style_id="harvard_ctr")
@@ -449,9 +449,9 @@ def test_check_apa7_collapsed_years_disambiguated_undated_inpress_and_original_d
     harvard_disambig = TextDraftInput(
         body="Undated and forthcoming Harvard works agree (Adams, no date a; Adams, no date b; Patel, in press a).",
         references=(
-            "Adams, C. (no date a) First undated note. London: Penguin.\n"
-            "Adams, C. (no date b) Second undated note. London: Penguin.\n"
-            "Patel, D. (in press a) 'Upcoming findings', Nature."
+            "Adams, C. (no date a) First undated note. Penguin.\n"
+            "Adams, C. (no date b) Second undated note. Penguin.\n"
+            "Patel, D. (in press a) 'Upcoming findings', Nature (in press a)."
         ),
     )
     h_rep = check(harvard_disambig, style_id="harvard_ctr")
@@ -571,8 +571,8 @@ def test_organisations_with_ampersand_and_and_in_check_and_auto_convert() -> Non
             "(Centers for Disease Control and Prevention, 2022) agree."
         ),
         references=(
-            "Centers for Disease Control and Prevention (2022) Health trends. Atlanta: CDC.\n"
-            "Procter & Gamble (2021) Annual sustainability report. Cincinnati: Procter & Gamble."
+            "Centers for Disease Control and Prevention (2022) Health trends. CDC.\n"
+            "Procter & Gamble (2021) Annual sustainability report. Procter & Gamble."
         ),
     )
     h_chk = check(harvard_draft, style_id="harvard_ctr")
@@ -589,7 +589,7 @@ def test_check_skips_quoted_citations() -> None:
             'The witness wrote "previous studies (Ghost, 1999) disagree" and '
             "\u201calso (Phantom & Shade, 1998)\u201d while real text cites (Smith, 2020)."
         ),
-        references="Smith, A. (2020) 'Real study', Policy Review, 10(1), pp. 1-5.",
+        references="Smith, A. (2020) 'Real study', Policy Review, 10(1), pp. 1\u20135.",
     )
     rep = check(draft, style_id="harvard_ctr")
     assert rep.verdict == "ready", rep.issues
@@ -669,7 +669,7 @@ def test_roman_folio_locators_and_chapter_pages_round_trip() -> None:
 
     back_h = convert(to_apa.converted_text, target_style="harvard_ctr", source_style="apa7")
     assert "(Smith, 2020, p. iv)" in back_h.converted_text
-    assert "pp. xi-xiii" in back_h.converted_text
+    assert "pp. xi\u2013xiii" in back_h.converted_text
 
 
 def test_citation_suffix_joins_with_comma_without_double_punctuation() -> None:
@@ -796,11 +796,11 @@ def test_harvard_edited_standalone_books_single_and_multi_editor() -> None:
     assert [c.source_id for c in gen.citations] == ["ed1", "ed2"]
     assert gen.citations[0].parenthetical == "(Adams, 2020)"
     assert gen.citations[0].reference.text == (
-        "Adams, C. (ed.) (2020) Single edited volume. Oxford: Oxford University Press."
+        "Adams, C. (ed.) (2020) Single edited volume. Oxford University Press."
     )
     assert gen.citations[1].parenthetical == "(King and Scott, 2021)"
     assert gen.citations[1].reference.text == (
-        "King, L. and Scott, M. (eds) (2021) Essays on ethics. London: Routledge."
+        "King, L. and Scott, M. (eds) (2021) Essays on ethics. Routledge."
     )
 
 
@@ -942,7 +942,7 @@ def test_apa7_in_press_journal_article_without_volume_or_issue() -> None:
     )
     conv = convert(apa_draft, target_style="harvard_ctr", source_style="apa7")
     assert conv.verdict == "ready", conv.issues
-    assert "'Forthcoming clinical findings', The Lancet." in conv.converted_text
+    assert "'Forthcoming clinical findings', The Lancet (in press)." in conv.converted_text
 
 
 def test_linear_time_adversarial_inputs_no_redos() -> None:

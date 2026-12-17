@@ -428,7 +428,7 @@ def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -
         "(Government Accountability Office, 2024, p. i)"
     )
     assert harvard_cite([source], parse_markers("[@S1, pp. i-iii]").spans[0]) == (
-        "(Government Accountability Office, 2024, pp. i-iii)"
+        "(Government Accountability Office, 2024, pp. i\u2013iii)"
     )
 
     docx_bytes = render_word(
@@ -451,7 +451,7 @@ def test_gao_institutional_roman_and_arabic_headers_end_to_end(tmp_path: Path) -
     fields = docx_citation_fields(docx_path)
     visible = [field["visible"] for field in fields]
     assert "(Government Accountability Office, 2024, p. i)" in visible
-    assert "(Government Accountability Office, 2024, pp. i-iii)" in visible
+    assert "(Government Accountability Office, 2024, pp. i\u2013iii)" in visible
 
 
 # ---------------------------------------------------------------------------

@@ -136,8 +136,8 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
 - Do not delete those words.
 - Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.
-- Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Place: Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).
-- A missing page, DOI, volume, journal, place, publisher, or access date stays blank.
+- Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start–end. Available at: https://doi.org/10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).
+- A missing page, DOI, volume, journal, publisher, or access date stays blank.
 - Do not invent it.
 - The full reference verification and compilation pass runs in Phase 4/5 (`essay_review` + `essay_compile`).
 - download-list.docx is leftovers only: sources that match the assignment question and support the plan, and that are not already in the papers zip, plus failed look-up addresses for those sources that are not saved PDFs. A gathered source that does not match stays off that list. Do not repeat citation lines from annotation.docx.
@@ -357,19 +357,19 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 **Stage checklist:**
 - Final citations and the reference list follow Harvard Referencing in docs/referencing-harvard.md. Not APA and not another Harvard style.
 - The EndNote style name and any CSL file are read from the checked handbook file docs/referencing-harvard.md. Do not take that name from memory, and do not invent a CSL file.
-- In text: write saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines. Add a page (`p. N` or `pp. start-end`) only when the opened file prints that page.
+- In text: write saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines. Add a page (`p. N` or `pp. start–end`) only when the opened file prints that page.
 - The compiler builds the reference list from the verified evidence catalog in `sequence.db` with every author in stored order. Do not invent a missing field and do not supply reference lines from the model.
 - Open the gathered PDF, including a file larger than 2MB. Do not reject a .pdf or a file over 2MB. Verify the author, the year, and the page against the opened paper. A page with no extractable text is recorded and is not quoted. When pdf-read-gaps.json is present, use that record and do not quote the missing part.
 - Keep the surname from the article's own author line when a download cover or a please-cite token inverts a compound surname. Fosso Wamba stays Fosso Wamba and must not become Wamba, S.F.
 - Cite a printed page in the text only.
 - An in-text page appears only when the opened file prints that page.
 - In the reference entry, an article number stays in the article-number slot, after the volume and issue.
-- A page from a matching look-up stays: a range is pp. start-end and a single page is p. N, even when the opened file has no lone printed page lines.
+- A page from a matching look-up stays: a range is pp. start–end and a single page is p. N, even when the opened file has no lone printed page lines.
 - A page value with no look-up mark that the opened file does not print stays blank.
 - A look-up page value that is an article number, not a page, is stored and printed in the article-number slot.
 - When neither a page nor an article number is on the opened file or the look-up, the page field stays blank.
 - Do not cite the PDF viewer index as a page.
-- The reference list heading is References. A journal title and a report title are italic. A gathered DOI is printed as Available at: doi:. A missing page, DOI, or other locator stays blank.
+- The reference list heading is References. A journal title and a report title are italic. A gathered DOI is printed as Available at: https://doi.org/ (with no trailing period). A missing page, DOI, or other locator stays blank.
 - Do not invent sources on every citation line.
 - Never type reference list lines into the draft; the compiler builds the list from the verified evidence catalog in `sequence.db`.
 - If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve.

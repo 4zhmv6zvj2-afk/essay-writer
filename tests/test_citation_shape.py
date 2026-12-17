@@ -85,7 +85,7 @@ def test_notes_record_citation_shape():
         "## Local subject notes", 1
     )[0]
     assert "**References**" in printer
-    assert "Available at: doi:" in printer
+    assert "Available at: https://doi.org/" in printer
     assert "stays blank" in printer
     assert "[online]" not in (
         REPO / "src" / "essay_writer" / "citations" / "textutil.py"
@@ -292,8 +292,8 @@ def test_stage9_printer_emits_tutorial_lines(tmp_path):
         "issue": "1",
     }
     assert reference_line(journal) == (
-        "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
-        "Available at: doi:10.1000/strait."
+        "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4\u20139. "
+        "Available at: https://doi.org/10.1000/strait"
     )
     assert "[online]" not in reference_line({**journal, "url": "https://example.test/smith"})
     gap_line = reference_line(missing)
@@ -330,8 +330,8 @@ def test_stage9_printer_emits_tutorial_lines(tmp_path):
     assert "References" in text
     assert "Reference List" not in text
     assert "[online]" not in text
-    assert "Available at: doi:10.1000/strait." in text
-    assert "doi:10.1000/strait" in text
+    assert "Available at: https://doi.org/10.1000/strait" in text
+    assert "https://doi.org/10.1000/strait" in text
     italic = {run.text for paragraph in document.paragraphs for run in paragraph.runs if run.italic}
     plain = {
         run.text for paragraph in document.paragraphs for run in paragraph.runs if not run.italic
@@ -470,8 +470,8 @@ def test_printer_does_not_repeat_a_page_or_doi_label():
     }
     line = reference_line(journal)
     assert line == (
-        "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
-        "Available at: doi:10.1000/strait."
+        "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4\u20139. "
+        "Available at: https://doi.org/10.1000/strait"
     )
     assert "pp. pp." not in line
     assert "doi:doi:" not in line
@@ -496,7 +496,7 @@ def test_printer_uses_p_for_one_page_and_pp_for_a_range():
     assert ", p. 32." in labelled
     assert "pp. 32" not in labelled
     ranged = reference_line({**journal, "pages": "32-40"})
-    assert ", pp. 32-40." in ranged
+    assert ", pp. 32\u201340." in ranged
     listed = reference_line({**journal, "pages": "32, 35"})
     assert ", pp. 32, 35." in listed
 
@@ -536,10 +536,10 @@ def test_printer_does_not_repeat_an_edition_full_stop():
         "publisher": "Harbour Press",
     }
     line = reference_line(book)
-    assert line == ("Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press.")
+    assert line == ("Smith, J. (2020) Port economics. 2nd edn. Harbour Press.")
     assert ".." not in line
     unauthorised = raw_reference_line({**book, "edition": "2nd edn"})
-    assert unauthorised == ("Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press.")
+    assert unauthorised == ("Smith, J. (2020) Port economics. 2nd edn. Harbour Press.")
     with_url = raw_reference_line({**book, "doi": "10.1000/port."})
     assert ".." not in with_url
 
@@ -556,8 +556,7 @@ def test_printer_keeps_the_stop_before_a_locator_after_publisher():
     }
     line = reference_line(book)
     assert line == (
-        "Smith, J. (2020) Port economics. Bristol: Harbour Press. "
-        "Available at: https://example.test/port."
+        "Smith, J. (2020) Port economics. Harbour Press. Available at: https://example.test/port"
     )
     assert "Harbour Press Available" not in line
     assert ".." not in line
@@ -573,9 +572,7 @@ def test_printer_writes_a_bare_ordinal_edition_as_edn():
         "place": "Bristol",
         "publisher": "Harbour Press",
     }
-    assert reference_line(book) == (
-        "Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press."
-    )
+    assert reference_line(book) == ("Smith, J. (2020) Port economics. 2nd edn. Harbour Press.")
     assert "2nd." not in reference_line(book).replace("2nd edn.", "")
     assert "3rd edn." in raw_reference_line({**book, "edition": "3RD"})
 
@@ -659,7 +656,9 @@ def test_printer_does_not_repeat_a_volume_or_issue_label():
         "pages": "2-9",
     }
     line = reference_line(journal)
-    assert line == ("Qin, Y. (2021) 'Stakeholder mapping', Journal of Practice, 12(3), pp. 2-9.")
+    assert line == (
+        "Qin, Y. (2021) 'Stakeholder mapping', Journal of Practice, 12(3), pp. 2\u20139."
+    )
     assert "vol." not in line
     assert "((" not in line
     named = raw_reference_line({**journal, "volume": "12", "issue": "no. 3"})

@@ -22,7 +22,6 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
-from camp_cite.pages import format_locator
 from camp_cite.styles.base import (
     BaseStylePlugin,
     ExtractedCitationInfo,
@@ -66,6 +65,7 @@ from camp_cite.styles.harvard_ctr._authors import (
 )
 from camp_cite.styles.harvard_ctr._common import (
     extract_embedded_year,
+    format_locator_ctr,
     merge_runs,
     resolve_mapping_source_type,
 )
@@ -530,7 +530,7 @@ class HarvardCtrPlugin(BaseStylePlugin):
                 base_name=c_name,
                 year=raw_year,
             )
-            loc = format_locator(
+            loc = format_locator_ctr(
                 item.locator,
                 page_single=str(self._style["page_single"]),
                 page_range=str(self._style["page_range"]),

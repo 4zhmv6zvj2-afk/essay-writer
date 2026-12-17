@@ -283,7 +283,7 @@ def test_software_ai_chat_general_tool_and_spss_both_styles() -> None:
     # DOI present -> omit (Accessed: ...) in CTR, and map Computer software -> Computer program
     assert (
         by_ctr["sw1"].text
-        == "IBM Corp. (2023) IBM SPSS Statistics (Version 29) [Computer program]. Available at: doi:10.1000/spss29."
+        == "IBM Corp. (2023) IBM SPSS Statistics (Version 29) [Computer program]. Available at: https://doi.org/10.1000/spss29"
     )
     assert "Accessed:" not in by_ctr["sw1"].text
 
@@ -460,7 +460,7 @@ def test_audiovisual_apa_and_ctr_rules() -> None:
     cites_ctr = {c.source_id: c for c in res_ctr.citations}
     assert (
         by_ctr["av1"].text
-        == "Gisaengchung [Parasite] (2019) Directed by J.-H. Bong [Film]. Seoul: Barunson E&A."
+        == "Gisaengchung [Parasite] (2019) Directed by J.-H. Bong [Film]. Barunson E&A."
     )
     assert _italic_spans(by_ctr["av1"].runs) == ["Gisaengchung"]
     assert cites_ctr["av1"].parenthetical == "(Gisaengchung, 2019)"
@@ -792,17 +792,19 @@ def test_conference_dataset_standard_both_styles() -> None:
         (pub_conf, unpub_conf, dataset, standard, standard_prefixed), style_id="harvard_ctr"
     )
     by_ctr = {e.source_id: e for e in res_ctr.entries}
-    assert "pp. 12-20" in by_ctr["cp1"].text  # ASCII hyphen in CTR!
-    assert "10-12 July" in by_ctr["cp1"].text
+    assert "pp. 12\u201320" in by_ctr["cp1"].text
+    assert "10\u201312 July" in by_ctr["cp1"].text
     assert (
         by_ctr["cp2"].text
-        == "Chen, M. (2024) 'Poster on Smart Microgrids', Annual Energy Symposium. Edinburgh, UK, 14-18 July."
+        == "Chen, M. (2024) 'Poster on smart microgrids', Annual Energy Symposium. Edinburgh, UK, 14\u201318 July."
     )
     assert _italic_spans(by_ctr["cp2"].runs) == ["Annual Energy Symposium"]
-    assert "[Dataset]" in by_ctr["ds1"].text and "Accessed:" not in by_ctr["ds1"].text
+    assert "'National travel survey'" in by_ctr["ds1"].text
+    assert "[Dataset]" not in by_ctr["ds1"].text and "Accessed:" not in by_ctr["ds1"].text
+    assert "https://doi.org/10.1000/ds.36966" in by_ctr["ds1"].text
     assert (
         by_ctr["st1"].text
-        == "International Organization for Standardization (2018) ISO Standard No. 45001:2018: Occupational health and safety management systems. Available at: https://example.org/iso/45001."
+        == "International Organization for Standardization (2018) ISO Standard No. 45001:2018: Occupational health and safety management systems. Available at: https://example.org/iso/45001"
     )
     # No double code when title already starts with code, and no invented Place/Publisher
     assert (

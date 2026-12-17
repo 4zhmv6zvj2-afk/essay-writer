@@ -61,6 +61,38 @@ _UNSW_VOL_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r",\s*+vol\.\s*+\d{1,5}\b",
     re.IGNORECASE,
 )
+_BARE_DOI_RE: Final[re.Pattern[str]] = re.compile(r"(?<!/)doi:\s*+10\.", re.IGNORECASE)
+_URL_TRAILING_PERIOD_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s()]{4,220}\.(?:\s*+$)",
+    re.IGNORECASE,
+)
+_ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"https?://[^\s<>()\"']+$",
+    re.IGNORECASE,
+)
+_PUBLISHER_CITY_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"^([A-Z][A-Za-z.\s,'-]{1,36})\s*+:\s++([A-Z0-9][A-Za-z0-9&'.\s-]{1,60})$",
+)
+_ARTICLE_NUMBER_PHRASE_RE: Final[re.Pattern[str]] = re.compile(
+    r",\s*+article\s++(?:number|no\.?)\s++[A-Za-z0-9]",
+    re.IGNORECASE,
+)
+_HYPHEN_PAGE_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bpp\.\s*+(?:[A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+-\s*+(?:[A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)",
+    re.IGNORECASE,
+)
+_HYPHEN_LOCATOR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:pp?|paras?|chs?|chapters?|ss?|secs?|sections?|figs?|tables?|lines?)\.?\s*+(?:[A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+-\s*+(?:[A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)",
+    re.IGNORECASE,
+)
+_CTR_DATASET_ROMAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\d{4}[a-z]?\)\s++['\u2018][^'\u2018\u2019]{2,260}['\u2019](?:\s*+\([^)]{1,40}\))?\.\s++(?:Available\s++at:|[A-Z])",
+    re.IGNORECASE,
+)
+_CTR_AI_ROMAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\d{4}[a-z]?\)\s++(?:AI-generated\s++|[^.\n]{1,80}\bresponse\s++to\s++)",
+    re.IGNORECASE,
+)
 
 
 def _is_ctr_social_ref_line(text: str) -> bool:
@@ -118,79 +150,39 @@ def is_ctr_title_led_without_author(card: SourceCard) -> bool:
     )
 
 
-def _insert_before_publisher(
-    m_list: list[str],
-    c_list: list[str],
-    *,
-    label: str,
-    note: str,
-) -> None:
-    if "publisher" in m_list:
-        m_list.insert(m_list.index("publisher"), "publisher_place")
-    else:
-        m_list.append("publisher_place")
-    pub_note = f"{label}: Missing publisher name."
-    if pub_note in c_list:
-        c_list.insert(c_list.index(pub_note), note)
-    else:
-        c_list.append(note)
-
-
 def check_ctr_missing_fields(
     card: SourceCard,
     missing: tuple[str, ...],
     checklist: tuple[str, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Add UK Cite Them Right Harvard required-field checks (publisher place & accessed dates)."""
+    """Add UK Cite Them Right (13th ed.) required-field checks (accessed dates; no publisher_place)."""
     m_list = list(missing)
     c_list = list(checklist)
     label = card.source_id
     stype = normalize_source_type(card.source_type)
-    needs_accessed = bool(card.url.strip()) and not card.doi.strip() and card.accessed_date is None
+    is_adv_online = (
+        card.published_date is not None
+        and card.published_date.status in {"in_press", "advance_online"}
+    ) or card.genre.strip().casefold() in {"in press", "pre-proof", "preproof", "advance online"}
+    needs_accessed = card.accessed_date is None and (
+        (bool(card.url.strip()) and not card.doi.strip())
+        or (is_adv_online and bool(card.doi.strip()))
+    )
 
-    if stype == SourceType.BOOK and not card.publisher_place.strip():
-        _insert_before_publisher(
-            m_list,
-            c_list,
-            label=label,
-            note=f"{label}: Missing city/place of publication (required for books in Harvard (Cite Them Right, UK)).",
-        )
-    elif stype == SourceType.BOOK_CHAPTER and not card.publisher_place.strip():
-        _insert_before_publisher(
-            m_list,
-            c_list,
-            label=label,
-            note=f"{label}: Missing city/place of publication (required in Harvard (Cite Them Right, UK)).",
-        )
-    elif stype == SourceType.WEBPAGE and needs_accessed:
+    if needs_accessed and "accessed_date" not in m_list:
+        if stype == SourceType.WEBPAGE:
+            desc = "webpage"
+        elif stype == SourceType.SOCIAL_MEDIA:
+            desc = "online social media post"
+        elif stype in {SourceType.LEGISLATION, SourceType.CASE_LAW}:
+            desc = "online legal source"
+        elif is_adv_online and card.doi.strip():
+            desc = "advance online (in press / pre-proof) source"
+        else:
+            desc = "online source"
         m_list.append("accessed_date")
         c_list.append(
-            f"{label}: Missing accessed date for webpage (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-        )
-    elif stype == SourceType.SOCIAL_MEDIA and needs_accessed:
-        m_list.append("accessed_date")
-        c_list.append(
-            f"{label}: Missing accessed date for online social media post (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-        )
-    elif stype in {SourceType.LEGISLATION, SourceType.CASE_LAW} and needs_accessed:
-        m_list.append("accessed_date")
-        c_list.append(
-            f"{label}: Missing accessed date for online legal source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
-        )
-    elif (
-        stype
-        in {
-            SourceType.SOFTWARE,
-            SourceType.AUDIOVISUAL,
-            SourceType.DATASET,
-            SourceType.STANDARD,
-            SourceType.CONFERENCE_PAPER,
-        }
-        and needs_accessed
-    ):
-        m_list.append("accessed_date")
-        c_list.append(
-            f"{label}: Missing accessed date for online source (Harvard (Cite Them Right, UK) includes '(Accessed: Day Month Year)')."
+            f"{label}: Missing accessed date for {desc} (Cite Them Right (13th ed.) includes '(Accessed: Day Month Year)')."
         )
 
     return tuple(m_list), tuple(c_list)
@@ -286,12 +278,27 @@ def check_ctr_in_text_citation(
                 suggestion="Use 'no date' in Harvard (Cite Them Right, UK).",
             )
         )
+    if cit.locator_raw and _HYPHEN_LOCATOR_RANGE_RE.search(cit.locator_raw):
+        issues.append(
+            CheckIssue(
+                code="intext-hyphen-page-range-harvard",
+                severity="error",
+                message=f"Citation {safe_raw} uses an ASCII hyphen in a locator range.",
+                location=cit.location,
+                suggestion="Use an en-dash ('\u2013') in locator ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
+            )
+        )
     return tuple(issues)
 
 
 def is_ctr_reference_italic_exempt(ref: ParsedReferenceInfo) -> bool:
-    """CTR single-quoted social media posts and roman case lines do not require italics."""
-    return _is_ctr_social_ref_line(ref.raw) or _is_ctr_roman_case_line(ref.raw)
+    """CTR social media posts, roman cases, datasets (G17.3), and AI responses (G33.1/G33.3) are roman-only."""
+    return (
+        _is_ctr_social_ref_line(ref.raw)
+        or _is_ctr_roman_case_line(ref.raw)
+        or _CTR_DATASET_ROMAN_RE.search(ref.raw) is not None
+        or _CTR_AI_ROMAN_RE.search(ref.raw) is not None
+    )
 
 
 def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...]:
@@ -340,6 +347,78 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                     suggestion="Format volume and issue as 'volume(issue)' in Harvard (Cite Them Right, UK).",
                 )
             )
+        if _ARTICLE_NUMBER_PHRASE_RE.search(ref.after_date):
+            issues.append(
+                CheckIssue(
+                    code="ref-article-number-phrase-harvard",
+                    severity="error",
+                    message=f"{ref.location} writes 'article number' instead of 'article'.",
+                    location=ref.location,
+                    suggestion="Use ', article <number>' instead of ', article number <number>' in Cite Them Right (13th ed.).",
+                )
+            )
+        if _HYPHEN_PAGE_RANGE_RE.search(ref.after_date):
+            issues.append(
+                CheckIssue(
+                    code="ref-hyphen-page-range-harvard",
+                    severity="error",
+                    message=f"{ref.location} uses an ASCII hyphen in a page range.",
+                    location=ref.location,
+                    suggestion="Use an en-dash ('\u2013') in page ranges in Cite Them Right (13th ed.), e.g. 'pp. 10\u201320'.",
+                )
+            )
+        # Check publisher city in the final publisher segment (after title, before pp./Available at)
+        after_work = ref.after_date.lstrip(". ")
+        after_work = _AVAILABLE_AT_RE.split(after_work, maxsplit=1)[0]
+        after_work = _ACCESSED_RE.sub("", after_work)
+        after_work = re.sub(r"https?://\S+", "", after_work)
+        after_work = re.sub(
+            r",\s*+pp?\.\s*+[^\n]{1,60}$", "", after_work, flags=re.IGNORECASE
+        ).strip(" .")
+        segments = [seg.strip() for seg in after_work.split(".") if seg.strip()]
+        if len(segments) >= 2:
+            pub_seg = segments[-1]
+            if not pub_seg.startswith(("'", "\u2018")) and not re.search(
+                r"(?:\(\d|\bvol\.|\bet\s++al\.|\bdoi\b)", pub_seg, re.IGNORECASE
+            ):
+                city_m = _PUBLISHER_CITY_SEGMENT_RE.match(pub_seg)
+                if city_m is not None and city_m.group(1).strip().casefold() not in {
+                    "available at",
+                    "accessed",
+                    "doi",
+                    "in",
+                    "note",
+                    "series",
+                }:
+                    issues.append(
+                        CheckIssue(
+                            code="ref-publisher-city-in-harvard",
+                            severity="error",
+                            message=f"{ref.location} includes a publisher city ('{strip_control_and_bidi(city_m.group(1)).strip()}:').",
+                            location=ref.location,
+                            suggestion="Omit publisher city/place of publication in Cite Them Right (13th ed.).",
+                        )
+                    )
+    if _BARE_DOI_RE.search(ref.raw):
+        issues.append(
+            CheckIssue(
+                code="ref-bare-doi-in-harvard",
+                severity="error",
+                message=f"{ref.location} uses legacy 'doi:' prefix instead of 'https://doi.org/'.",
+                location=ref.location,
+                suggestion="Use 'Available at: https://doi.org/...' (without a trailing full stop) in Cite Them Right (13th ed.).",
+            )
+        )
+    if _URL_TRAILING_PERIOD_RE.search(ref.raw):
+        issues.append(
+            CheckIssue(
+                code="ref-url-trailing-period-harvard",
+                severity="error",
+                message=f"{ref.location} ends a DOI or URL with a trailing full stop.",
+                location=ref.location,
+                suggestion="Remove the trailing full stop after a DOI or URL in Cite Them Right (13th ed.).",
+            )
+        )
     if (
         _BARE_HTTP_URL_RE.search(ref.raw) is not None
         and _AVAILABLE_AT_RE.search(ref.raw) is None
@@ -388,7 +467,7 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 suggestion="Use 'Available at: URL (Accessed: Day Month Year).' in Harvard (Cite Them Right, UK).",
             )
         )
-    if ref.raw and ref.raw[-1] not in ".?!":
+    if ref.raw and ref.raw[-1] not in ".?!" and _ENDS_WITH_URL_RE.search(ref.raw) is None:
         issues.append(
             CheckIssue(
                 code="ref-missing-terminal-period-harvard",

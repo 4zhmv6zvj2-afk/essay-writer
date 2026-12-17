@@ -183,7 +183,7 @@ def test_comma_separated_multi_author_initials_parse_as_distinct_authors(tmp_pat
     line_two = reference_list(["src-ang-2"], [source_two])[0]
     assert line_two == (
         "Anguelovski, I. and Connolly, J.J. (2018) 'Green gentrification in Barcelona', "
-        "Cities, 81, pp. 10-20. Available at: doi:10.1000/ang2."
+        "Cities, 81, pp. 10\u201320. Available at: https://doi.org/10.1000/ang2"
     )
     assert "I.C.J.J." not in line_two
     assert "I.C.J.J." not in reference_line(source_two)
@@ -191,7 +191,7 @@ def test_comma_separated_multi_author_initials_parse_as_distinct_authors(tmp_pat
     line_three = reference_list(["src-ang-3"], [source_three])[0]
     assert line_three == (
         "Anguelovski, I., Connolly, J.J. and Garcia-Lamarca, M. (2019) "
-        "'Urban greening justice', Urban Studies, 56(2), pp. 100-118. Available at: doi:10.1000/ang3."
+        "'Urban greening justice', Urban Studies, 56(2), pp. 100\u2013118. Available at: https://doi.org/10.1000/ang3"
     )
     assert "I.C.J.J." not in line_three
 
@@ -378,8 +378,8 @@ def test_reference_line_and_reference_list_format_given_first_authors_in_harvard
     }
     particle_line = reference_line(particle_source)
     assert particle_line == (
-        "van der Berg, A. (2024) 'Delta flood governance', Water Policy, 26, pp. 5-18. "
-        "Available at: doi:10.1000/vdb2024."
+        "van der Berg, A. (2024) 'Delta flood governance', Water Policy, 26, pp. 5\u201318. "
+        "Available at: https://doi.org/10.1000/vdb2024"
     )
     assert reference_line({k: v for k, v in particle_source.items() if k != "authors"}) == (
         particle_line

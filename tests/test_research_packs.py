@@ -20,8 +20,8 @@ def reference_line(source: dict) -> str:
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 JOURNAL_LINE = (
-    "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
-    "Available at: doi:10.1000/strait."
+    "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4\u20139. "
+    "Available at: https://doi.org/10.1000/strait"
 )
 JOURNAL_TEXT = (
     "Smith, J. (2020) Chokepoints and crude. Maritime Policy 12(3) pp. 4-9. doi:10.1000/strait\n"

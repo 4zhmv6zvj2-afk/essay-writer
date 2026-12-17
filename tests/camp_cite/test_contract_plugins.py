@@ -908,16 +908,23 @@ def test_rematch_parity_unsw_nodate_missing_field_order_and_conversion_wording()
         container_title="Edited Collection",
         pages="1-10",
     )
-    for sid in ("harvard_ctr", "harvard_au"):
-        gen_book = generate((book_missing,), style_id=sid)
-        assert gen_book.citations[0].missing_fields == ("publisher_place", "publisher"), sid
-        assert "city/place" in gen_book.before_you_submit[0].casefold()
-        assert "publisher name" in gen_book.before_you_submit[1].casefold()
+    gen_ctr_book = generate((book_missing,), style_id="harvard_ctr")
+    assert gen_ctr_book.citations[0].missing_fields == ("publisher",)
+    assert "publisher name" in gen_ctr_book.before_you_submit[0].casefold()
 
-        gen_ch = generate((chapter_missing,), style_id=sid)
-        assert gen_ch.citations[0].missing_fields == ("publisher_place", "publisher"), sid
-        assert "city/place" in gen_ch.before_you_submit[0].casefold()
-        assert "publisher name" in gen_ch.before_you_submit[1].casefold()
+    gen_ctr_ch = generate((chapter_missing,), style_id="harvard_ctr")
+    assert gen_ctr_ch.citations[0].missing_fields == ("publisher",)
+    assert "publisher name" in gen_ctr_ch.before_you_submit[0].casefold()
+
+    gen_au_book = generate((book_missing,), style_id="harvard_au")
+    assert gen_au_book.citations[0].missing_fields == ("publisher_place", "publisher")
+    assert "city/place" in gen_au_book.before_you_submit[0].casefold()
+    assert "publisher name" in gen_au_book.before_you_submit[1].casefold()
+
+    gen_au_ch = generate((chapter_missing,), style_id="harvard_au")
+    assert gen_au_ch.citations[0].missing_fields == ("publisher_place", "publisher")
+    assert "city/place" in gen_au_ch.before_you_submit[0].casefold()
+    assert "publisher name" in gen_au_ch.before_you_submit[1].casefold()
 
     # 3. Conversion warning wording parity for ambiguous-et-al-expansion and elided-author-list
     apa_et_al = TextDraftInput(

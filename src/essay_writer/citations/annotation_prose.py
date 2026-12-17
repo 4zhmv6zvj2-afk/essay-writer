@@ -21,9 +21,9 @@ from essay_writer.citations.writer_markers import is_reference_line
 
 JOURNAL_SHAPE = (
     "Surname, Initial. (Year) 'Article title', Journal Title, "
-    "volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx"
+    "volume(issue), pp. start\u2013end. Available at: https://doi.org/10.xxxx/xxxxx"
 )
-BOOK_SHAPE = "Surname, Initial. (Year) Title. Place: Publisher."
+BOOK_SHAPE = "Surname, Initial. (Year) Title. Publisher."
 WEB_SHAPE = "Organisation (Year) Title. Available at: URL (Accessed: date)."
 
 ANNOTATION_SENTENCES = (
@@ -39,7 +39,7 @@ ANNOTATION_PARTS = (
     "Do not delete those words.",
     "Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.",
     f"Journal: {JOURNAL_SHAPE}. Book: {BOOK_SHAPE} Web page: {WEB_SHAPE}",
-    "A missing page, DOI, volume, journal, place, publisher, or access date stays blank.",
+    "A missing page, DOI, volume, journal, publisher, or access date stays blank.",
     "Do not invent it.",
     "The full reference pass is stage 9.",
 )

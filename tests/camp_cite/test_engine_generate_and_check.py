@@ -241,13 +241,19 @@ def test_generate_harvard_ctr_and_apa7_handbook_names_and_styled_runs() -> None:
 def test_generate_before_you_submit_checklist_zero_inline_placeholders() -> None:
     book_missing_city = _book_card(publisher_place="", year=None)
 
-    # Harvard CTR requires book city + year -> both appear in before_you_submit, NEVER inline
+    # Harvard CTR (13th ed.) requires year & publisher (NOT city) -> year appears in before_you_submit, NEVER inline
     h_res = generate((book_missing_city,), style_id="harvard_ctr")
     assert len(h_res.entries) == 1
     assert "[missing" not in h_res.entries[0].text.casefold()
     checklist_text = "\n".join(h_res.before_you_submit).casefold()
-    assert "city" in checklist_text or "place" in checklist_text
+    assert "city" not in checklist_text and "place" not in checklist_text
     assert "year" in checklist_text or "date" in checklist_text
+
+    # Harvard AU still requires book city + year
+    au_res = generate((book_missing_city,), style_id="harvard_au")
+    au_checklist = "\n".join(au_res.before_you_submit).casefold()
+    assert "city" in au_checklist or "place" in au_checklist
+    assert "year" in au_checklist or "date" in au_checklist
 
     # APA 7th does NOT require book city, only flags missing year
     a_res = generate((book_missing_city,), style_id="apa7")
@@ -417,10 +423,10 @@ def test_check_clean_docx_ready_harvard_and_apa7(tmp_path: Path) -> None:
                 False,
             ),
             ("References", "Heading 1", False),
-            ("Brown, C. (2021) |Cities and Public Transit|. London: Penguin.", "Normal", True),
+            ("Brown, C. (2021) |Cities and Public Transit|. Penguin.", "Normal", True),
             (
                 "Smith, A. and Jones, B. (2023) 'Urban congestion pricing', "
-                "|Transport Policy|, 128(2), pp. 12-28. Available at: doi:10.1000/example.s1.",
+                "|Transport Policy|, 128(2), pp. 12\u201328. Available at: https://doi.org/10.1000/example.s1",
                 "Normal",
                 True,
             ),
@@ -634,8 +640,8 @@ def test_check_negative_context_prose_and_adversarial_linear_regex(tmp_path: Pat
             "As Smith (2023) notes, targeted funding helps."
         ),
         references=(
-            "Case, A. (2020) Public rail policy. London: Policy Press.\n"
-            "Smith, A. (2023) Targeted funding. London: Policy Press."
+            "Case, A. (2020) Public rail policy. Policy Press.\n"
+            "Smith, A. (2023) Targeted funding. Policy Press."
         ),
     )
     rep = check(ordinary_prose, style_id="harvard_ctr")
@@ -710,9 +716,9 @@ def test_check_alphabetical_sorting_apa_dates_and_harvard_particles() -> None:
     harv_ok = TextDraftInput(
         body="Studies agree (Müller, 2020; Smith, 2021; de Vries, 2022).",
         references=(
-            "Müller, K. (2020) Alpine transit. Zurich: Press.\n"
-            "Smith, A. (2021) Urban bus policy. London: Press.\n"
-            "de Vries, J. (2022) Cycle corridors. Amsterdam: Press."
+            "Müller, K. (2020) Alpine transit. Press.\n"
+            "Smith, A. (2021) Urban bus policy. Press.\n"
+            "de Vries, J. (2022) Cycle corridors. Press."
         ),
     )
     assert check(harv_ok, style_id="harvard_ctr").verdict == "ready"
@@ -754,7 +760,7 @@ def test_check_table_citations_field_mismatches_endnotes_and_appendix_stop_varia
         [
             ("Summary text without inline citation.", "Normal", False),
             ("References", "Heading 1", False),
-            ("Smith, A. (2023) |Urban Transit|. London: Penguin.", "Normal", True),
+            ("Smith, A. (2023) |Urban Transit|. Penguin.", "Normal", True),
             ("Supplementary Material", "Normal", False),
             ("Extra survey tables not part of References.", "Normal", False),
         ],
@@ -771,7 +777,7 @@ def test_check_table_citations_field_mismatches_endnotes_and_appendix_stop_varia
         [
             ("Body paragraph.", "Normal", False),
             ("References", "Heading 1", False),
-            ("Smith, A. (2023) |Urban Transit|. London: Penguin.", "Normal", True),
+            ("Smith, A. (2023) |Urban Transit|. Penguin.", "Normal", True),
         ],
     )
     with zipfile.ZipFile(broken_field_doc, "r") as zf:

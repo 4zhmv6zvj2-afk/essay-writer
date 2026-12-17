@@ -1154,7 +1154,7 @@ def test_convert_all_6_ordered_pairs_plain_text_and_docx(
             or "(Smith and Jones, 2023, pp. 14\u201318)" in rep.converted_text
         )
         assert "Smith, J.A. and Jones, B. (2023)" in rep.converted_text
-        assert "Available at: doi:10.1000/rail." in rep.converted_text
+        assert "Available at: https://doi.org/10.1000/rail" in rep.converted_text
 
     # 2. .docx conversion with auto-detection
     src_docx = tmp_path / f"{src_style}_to_{tgt_style}_in.docx"
