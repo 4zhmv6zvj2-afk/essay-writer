@@ -58,6 +58,16 @@ _LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
 )
 SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
 VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
+SemanticAdvisoryFlag = Literal["secondary_citation_risk", "close_paraphrase_verify"]
+VALID_SEMANTIC_ADVISORY_FLAGS: Final[frozenset[str]] = frozenset(
+    {"secondary_citation_risk", "close_paraphrase_verify"}
+)
+_SEMANTIC_ADVISORY_FLAG_ORDER: Final[tuple[str, ...]] = (
+    "secondary_citation_risk",
+    "close_paraphrase_verify",
+)
+ADVISORY_FLAG_THRESHOLD: Final[float] = 0.75
+PATCHWRITE_MIN_PROSE_WORDS: Final[int] = 12
 ClaimVerdictLabel = Literal["supported", "extrapolatory", "contradicted"]
 CLAIM_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
     {"supported", "extrapolatory", "contradicted"}
@@ -93,6 +103,70 @@ _SKIPPED_STATUS_TO_REASON: Final[dict[str, str]] = {
 }
 _FRAMING_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 INTEGRATED_QUOTE_MIN_FRAMING_WORDS: Final[int] = 5
+_AUTHOR_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
+)
+_CORP_AUTHOR_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:organi[sz]ation|association|institute|institution|university|college|department|"
+    r"ministry|commission|committee|council|agency|authority|bureau|board|foundation|"
+    r"society|federation|cent(?:er|re)|hospital|bank|fund|group|office|services?|administration|"
+    r"parliament|government|congress|senate|court|academy|consortium|network|coalition|"
+    r"alliance|program(?:me)?|project|trust|union|corporation|corp\.?|inc\.?|ltd\.?|llc|plc|"
+    r"gmbh|press|panel|treasury|reserve|nations|statistics|audit|ombudsman|regulator|"
+    r"inspectorate|executive|assembly|secretariat|directorate|library|museum|observatory|"
+    r"laborator(?:y|ies)|clinic|school|faculty|nhs|who|oecd|unesco|unicef|imf|cdc|fda|"
+    r"epa|ipcc|nice|ons|defra|ofcom|ofsted|hmrc)\b",
+    re.IGNORECASE,
+)
+_SURNAME_PREFIX_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "al",
+        "bin",
+        "binti",
+        "da",
+        "das",
+        "de",
+        "del",
+        "della",
+        "den",
+        "der",
+        "des",
+        "di",
+        "do",
+        "dos",
+        "du",
+        "el",
+        "la",
+        "le",
+        "les",
+        "los",
+        "st",
+        "st.",
+        "ter",
+        "van",
+        "von",
+        "wa",
+    }
+)
+_CORP_CONNECTOR_TOKENS: Final[frozenset[str]] = frozenset(
+    {"of", "for", "the", "and", "&", "on", "in", "at", "by", "to"}
+)
+_GENERATIONAL_SUFFIX_TOKENS: Final[frozenset[str]] = frozenset(
+    {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "v"}
+)
+_IGNORED_AUTHOR_TOKENS: Final[frozenset[str]] = frozenset(
+    {"", "unknown", "al", "al.", "et al", "et al."}
+)
+_SECONDARY_CITATION_CUE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:19|20)\d{2}[a-z]?\b"
+    r"|\bet\s++al\.?(?!\w)"
+    r"|\[\d{1,3}(?:[ \t]*+[-–—,][ \t]*+\d{1,3})*+\]"
+    r"|\brefs?\.?[ \t]*+\d{1,3}\b"
+    r"|\b(?:according\s++to|cited\s++in|as\s++cited|quoted\s++in|argued\s++by|"
+    r"noted\s++by|reported\s++by|found\s++by|shown\s++by|demonstrated\s++by|"
+    r"observed\s++by|reviewed\s++by)\b",
+    re.IGNORECASE,
+)
 _PAGE_PREFIX_CLEAN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:pp?\.|pages?)\s*", re.IGNORECASE
 )
@@ -179,6 +253,94 @@ def _surname(author: str) -> str:
         return cleaned.split(",", 1)[0].strip() or cleaned
     parts = cleaned.split()
     return parts[-1] if parts else cleaned
+
+
+def _is_corporate_author(cleaned: str) -> bool:
+    tokens = cleaned.split()
+    if not tokens:
+        return False
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    if len(letters) >= 2 and all(ch.isupper() for ch in letters):
+        return True
+    if _CORP_AUTHOR_WORD_RE.search(cleaned) is not None:
+        return True
+    if len(tokens) >= 3 and any(tok in _CORP_CONNECTOR_TOKENS for tok in tokens[1:-1]):
+        return True
+    return False
+
+
+def extract_source_author_surnames(
+    authors: Sequence[str],
+    *,
+    max_names: int = 6,
+) -> tuple[str, ...]:
+    """Extract deduplicated author surnames or intact corporate/organization names.
+
+    Handles trailing ``et al.``, preserves corporate/organization names unsplit rather than
+    returning ``"Organization"``, and skips empty, ``"Unknown"``, or ``"al."`` tokens.
+    """
+    if max_names <= 0 or not authors or isinstance(authors, (str, bytes)):
+        return ()
+    out: list[str] = []
+    seen_folded: set[str] = set()
+    for raw in authors:
+        if not isinstance(raw, str):
+            continue
+        cleaned = " ".join(raw.split()).strip()
+        if not cleaned:
+            continue
+        cleaned = _AUTHOR_ET_AL_TAIL_RE.sub("", cleaned).strip().rstrip(",").strip()
+        if not cleaned or cleaned.casefold() in _IGNORED_AUTHOR_TOKENS:
+            continue
+        if "," in cleaned:
+            candidate = cleaned.split(",", 1)[0].strip()
+        elif _is_corporate_author(cleaned):
+            candidate = cleaned
+        else:
+            tokens = cleaned.split()
+            while len(tokens) > 1 and tokens[-1].casefold() in _GENERATIONAL_SUFFIX_TOKENS:
+                tokens.pop()
+            if len(tokens) >= 3:
+                prefix_start = len(tokens) - 1
+                while (
+                    prefix_start > 1
+                    and tokens[prefix_start - 1].casefold() in _SURNAME_PREFIX_TOKENS
+                ):
+                    prefix_start -= 1
+                candidate = " ".join(tokens[prefix_start:])
+            else:
+                candidate = tokens[-1]
+        candidate = candidate.strip().rstrip(",").strip()
+        folded = candidate.casefold()
+        if not candidate or folded in _IGNORED_AUTHOR_TOKENS or folded in seen_folded:
+            continue
+        seen_folded.add(folded)
+        out.append(candidate)
+        if len(out) >= max_names:
+            break
+    return tuple(out)
+
+
+def passage_has_secondary_citation_cue(passage_text: str) -> bool:
+    """Return True when ``passage_text`` contains an inline secondary-citation cue."""
+    if not isinstance(passage_text, str) or not passage_text:
+        return False
+    return _SECONDARY_CITATION_CUE_RE.search(passage_text) is not None
+
+
+def _strip_double_quoted_spans(text: str) -> str:
+    spans = find_quote_spans(text, include_delimiters=True)
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start > cursor:
+            parts.append(text[cursor:start])
+        cursor = max(cursor, end)
+    if cursor < len(text):
+        parts.append(text[cursor:])
+    return " ".join(parts)
 
 
 def short_citation_for_record(record: EvidenceRecord | None, source_id: str) -> str:
@@ -488,20 +650,27 @@ def is_standalone_quote_sentence(sentence_text: str, origin: str) -> bool:
     cleaned = strip_citation_markers(sentence_text)
     if not cleaned:
         return True
-    spans = find_quote_spans(cleaned, include_delimiters=True)
-    if not spans:
+    if not find_quote_spans(cleaned, include_delimiters=True):
         return True
-    parts: list[str] = []
-    cursor = 0
-    for start, end in spans:
-        if start > cursor:
-            parts.append(cleaned[cursor:start])
-        cursor = max(cursor, end)
-    if cursor < len(cleaned):
-        parts.append(cleaned[cursor:])
-    framing_text = " ".join(parts)
+    framing_text = _strip_double_quoted_spans(cleaned)
     framing_words = _FRAMING_WORD_RE.findall(framing_text)
     return len(framing_words) < INTEGRATED_QUOTE_MIN_FRAMING_WORDS
+
+
+def is_patchwrite_eligible(
+    sentence_text: str,
+    origin: str,
+    *,
+    has_passage_text: bool,
+) -> bool:
+    """True when a cited non-standalone-quote sentence has >= 12 non-quoted prose words and passage text."""
+    if not has_passage_text or is_standalone_quote_sentence(sentence_text, origin):
+        return False
+    cleaned = strip_citation_markers(sentence_text)
+    if not cleaned:
+        return False
+    prose_only = _strip_double_quoted_spans(cleaned)
+    return len(_FRAMING_WORD_RE.findall(prose_only)) >= PATCHWRITE_MIN_PROSE_WORDS
 
 
 def select_ranked_page_tokens(
@@ -589,6 +758,39 @@ def reduce_claim_grounding_answer(
     return "supported"
 
 
+def reduce_claim_advisory_flags(
+    secondary_answer: Any = None,
+    patchwrite_answer: Any = None,
+) -> tuple[str, ...]:
+    """Reduce optional piggyback ``noul`` answers into canonical qualitative advisory flags.
+
+    Accepts generic answer objects via ``getattr(..., 'probability', None)`` (zero ``research``
+    imports). Discards all floats immediately; missing, refused, or invalid answers degrade
+    cleanly to an empty tuple.
+    """
+    triggered: list[str] = []
+    if secondary_answer is not None:
+        p_sec = _valid_unit_probability(getattr(secondary_answer, "probability", None))
+        if p_sec is not None and p_sec >= ADVISORY_FLAG_THRESHOLD:
+            triggered.append("secondary_citation_risk")
+    if patchwrite_answer is not None:
+        p_pw = _valid_unit_probability(getattr(patchwrite_answer, "probability", None))
+        if p_pw is not None and p_pw >= ADVISORY_FLAG_THRESHOLD:
+            triggered.append("close_paraphrase_verify")
+    return tuple(triggered)
+
+
+def _canonical_advisory_flags(raw: object) -> list[str]:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return []
+    present = {
+        item for item in raw if isinstance(item, str) and item in VALID_SEMANTIC_ADVISORY_FLAGS
+    }
+    if not present:
+        return []
+    return [flag for flag in _SEMANTIC_ADVISORY_FLAG_ORDER if flag in present]
+
+
 def build_semantic_audit_coverage(
     semantic_statuses: Mapping[str, str],
     *,
@@ -618,8 +820,9 @@ def attach_semantic_audit_flags(
     audit_items: Sequence[Mapping[str, Any]],
     semantic_flags: Mapping[str, str] | None,
     semantic_statuses: Mapping[str, str] | None = None,
+    semantic_advisory_flags: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Attach qualitative-only ``semantic_audit_flag`` and ``semantic_audit_status`` to claim items."""
+    """Attach qualitative-only ``semantic_audit_flag``, ``semantic_audit_status``, and ``semantic_advisory_flags``."""
     out: list[dict[str, Any]] = []
     for item in audit_items:
         copied = dict(item)
@@ -639,8 +842,14 @@ def attach_semantic_audit_flags(
             status = raw_flag
         else:
             status = "skipped_unopted"
+        raw_advisory = (
+            semantic_advisory_flags.get(sid)
+            if (isinstance(sid, str) and semantic_advisory_flags and sid in semantic_advisory_flags)
+            else item.get("semantic_advisory_flags")
+        )
         copied["semantic_audit_flag"] = flag
         copied["semantic_audit_status"] = status
+        copied["semantic_advisory_flags"] = _canonical_advisory_flags(raw_advisory)
         out.append(copied)
     return out
 
@@ -648,17 +857,23 @@ def attach_semantic_audit_flags(
 def merge_priority_audit_sentence_ids(
     audit_items: Sequence[Mapping[str, Any]],
     semantic_flags: Mapping[str, str] | None = None,
+    semantic_advisory_flags: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
-    """Merge semantic grounding flags with deterministic support signals in tiered manuscript order.
+    """Merge semantic grounding & advisory flags with deterministic support signals in tiered manuscript order.
 
-    Order: semantic ``contradicted`` -> deterministic ``number_mismatch``/``no_overlap`` ->
-    semantic ``extrapolatory`` -> deterministic ``weak_overlap``/``excerpt_unlocated``.
+    Order:
+    - Tier 0: semantic ``contradicted``
+    - Tier 1: deterministic ``number_mismatch`` / ``no_overlap``
+    - Tier 2: semantic ``extrapolatory`` or ``secondary_citation_risk`` (manuscript order)
+    - Tier 3: ``close_paraphrase_verify`` or deterministic ``excerpt_unlocated`` first (manuscript order),
+      followed by deterministic ``weak_overlap`` (manuscript order).
     Deduplicated and restricted strictly to sentence IDs present in ``audit_items``.
     """
     tier0: list[str] = []
     tier1: list[str] = []
     tier2: list[str] = []
-    tier3: list[str] = []
+    tier3_primary: list[str] = []
+    tier3_weak: list[str] = []
     seen_ids: set[str] = set()
 
     for item in audit_items:
@@ -677,6 +892,12 @@ def merge_priority_audit_sentence_ids(
             if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
             else None
         )
+        raw_advisory: object = (
+            semantic_advisory_flags.get(sid)
+            if (semantic_advisory_flags and sid in semantic_advisory_flags)
+            else item.get("semantic_advisory_flags")
+        )
+        advisory_set = set(_canonical_advisory_flags(raw_advisory))
 
         citations = item.get("citations")
         signals: set[str] = set()
@@ -691,12 +912,14 @@ def merge_priority_audit_sentence_ids(
             tier0.append(sid)
         elif signals & _HIGH_PRIORITY_SUPPORT_SIGNALS:
             tier1.append(sid)
-        elif sem_flag == "extrapolatory":
+        elif sem_flag == "extrapolatory" or "secondary_citation_risk" in advisory_set:
             tier2.append(sid)
-        elif signals & _LOW_PRIORITY_SUPPORT_SIGNALS:
-            tier3.append(sid)
+        elif "close_paraphrase_verify" in advisory_set or "excerpt_unlocated" in signals:
+            tier3_primary.append(sid)
+        elif "weak_overlap" in signals:
+            tier3_weak.append(sid)
 
-    return [*tier0, *tier1, *tier2, *tier3]
+    return [*tier0, *tier1, *tier2, *tier3_primary, *tier3_weak]
 
 
 PLAN_AUDIT_SKIPPED_MOVES: Final[frozenset[str]] = frozenset({"counter_evidence", "method_critique"})

@@ -144,6 +144,7 @@ class ReviewContext:
     semantic_audit_coverage: dict[str, Any] = field(
         default_factory=lambda: {"audited": 0, "eligible": 0}
     )
+    untrusted_source_warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         planned_out: dict[str, list[dict[str, Any]]] = {}
@@ -176,6 +177,7 @@ class ReviewContext:
             "planned_claims_by_section": planned_out,
             "rubric_audit_checklist": [dict(item) for item in self.rubric_audit_checklist],
             "semantic_audit_coverage": coverage_out,
+            "untrusted_source_warnings": list(self.untrusted_source_warnings),
             "untrusted": True,
             "untrusted_notice": UNTRUSTED_FENCE,
         }
@@ -224,6 +226,8 @@ def inspect_for_review(
         and not is_standalone_quote_sentence(unit.text, unit.origin)
     ]
     semantic_verdicts: dict[str, str] | None = None
+    semantic_advisory_flags: dict[str, tuple[str, ...]] | None = None
+    untrusted_source_warnings: tuple[str, ...] = ()
     semantic_statuses: dict[str, str] = {sid: "skipped_unopted" for sid in eligible_sids}
     semantic_coverage: dict[str, Any] = build_semantic_audit_coverage(
         semantic_statuses, eligible_sentence_ids=eligible_sids
@@ -279,10 +283,14 @@ def inspect_for_review(
                 wall_clock_seconds=CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
             )
             semantic_verdicts = dict(grounding.verdicts) or None
+            semantic_advisory_flags = dict(grounding.advisory_flags) or None
+            untrusted_source_warnings = tuple(grounding.untrusted_source_warnings)
             semantic_statuses = dict(grounding.statuses)
             semantic_coverage = dict(grounding.coverage)
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             semantic_verdicts = None
+            semantic_advisory_flags = None
+            untrusted_source_warnings = ()
             semantic_statuses = {sid: "skipped_provider_error" for sid in eligible_sids}
             semantic_coverage = build_semantic_audit_coverage(
                 semantic_statuses, eligible_sentence_ids=eligible_sids
@@ -292,11 +300,16 @@ def inspect_for_review(
         raw_claim_items,
         semantic_verdicts,
         semantic_statuses=semantic_statuses,
+        semantic_advisory_flags=semantic_advisory_flags,
     )
     claim_items = tuple(MappingProxyType(item) for item in annotated_claim_items)
     priority_ids = tuple(
-        merge_priority_audit_sentence_ids(annotated_claim_items, semantic_verdicts)
-        if semantic_verdicts
+        merge_priority_audit_sentence_ids(
+            annotated_claim_items,
+            semantic_verdicts,
+            semantic_advisory_flags,
+        )
+        if (semantic_verdicts or semantic_advisory_flags)
         else priority_audit_sentence_ids(raw_claim_items)
     )
     planned_claims = _build_planned_claims_by_section(claim_graph)
@@ -329,6 +342,7 @@ def inspect_for_review(
         priority_rubric_criteria=(),
         planned_claims_by_section=planned_claims,
         semantic_audit_coverage=semantic_coverage,
+        untrusted_source_warnings=untrusted_source_warnings,
     )
 
 
