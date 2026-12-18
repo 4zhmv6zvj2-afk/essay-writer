@@ -62,6 +62,7 @@ def test_decision_audit_consent_gate_independent_of_rerank_and_provider_parity(
         "opted_in": False,
         "mode": "local_only",
         "provider_preference": "auto",
+        "last_outcomes": {},
     }
 
     # (1, 0): RERANK=1 must NOT enable AUDIT
@@ -82,6 +83,7 @@ def test_decision_audit_consent_gate_independent_of_rerank_and_provider_parity(
         "opted_in": True,
         "mode": "openrouter",
         "provider_preference": "auto",
+        "last_outcomes": {},
     }
 
     # (1, 1): both on
@@ -98,6 +100,7 @@ def test_decision_audit_consent_gate_independent_of_rerank_and_provider_parity(
         "opted_in": False,
         "mode": "local_only",
         "provider_preference": "local",
+        "last_outcomes": {},
     }
 
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "bogus_provider")
@@ -107,6 +110,7 @@ def test_decision_audit_consent_gate_independent_of_rerank_and_provider_parity(
         "opted_in": False,
         "mode": "local_only",
         "provider_preference": "invalid",
+        "last_outcomes": {},
     }
 
     # Pinned provider parity
@@ -122,6 +126,7 @@ def test_decision_audit_consent_gate_independent_of_rerank_and_provider_parity(
         "opted_in": True,
         "mode": "local_only",
         "provider_preference": "gemini",
+        "last_outcomes": {},
     }
 
     # Env overrides stored secret
@@ -269,12 +274,14 @@ def test_set_audit_cli_clear_key_joint_state_and_vnext_health(
         "adc_authorized_user",
         "gemini_key_present",
         "openrouter_key_present",
+        "last_outcomes",
     }
     assert health["decision_audit"] == {
         "enabled": True,
         "opted_in": True,
         "mode": "openrouter",
         "provider_preference": "openrouter",
+        "last_outcomes": {},
     }
     # Zero secrets or paths leaked in health
     health_json = json.dumps(health["decision_audit"])
@@ -8351,3 +8358,397 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     assert unc_calls["n"] == 1
     assert unc_res2.verdicts == {"sec-1.p1.s1": "uncertain"}
     assert unc_res2.statuses == {"sec-1.p1.s1": "uncertain"}
+
+
+def _write_authorized_user_adc(gcloud_dir: Path, *, refresh_token: str | None = None) -> None:
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    (gcloud_dir / "application_default_credentials.json").write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "cid-test",
+                "client_secret": "csec-test",
+                "refresh_token": refresh_token or "rtok-test",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_quality(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from essay_writer.research import decision_audit, decision_client
+
+    # Verify resolve_text_lane_batch_profile directly across all 4 provider combinations.
+    prof_ai = decision_audit.resolve_text_lane_batch_profile(
+        ("google_ai_studio", "openrouter"), enforce_or_cap=True
+    )
+    assert (
+        prof_ai.max_claims_per_batch,
+        prof_ai.max_passage_chars_per_batch,
+        prof_ai.max_workers,
+    ) == (
+        5,
+        18_000,
+        1,
+    )
+    assert prof_ai.solo_429_retry_delay_seconds == 0.0 and prof_ai.mode == "google_ai_studio"
+
+    prof_ai_solo = decision_audit.resolve_text_lane_batch_profile(
+        ("google_ai_studio",), enforce_or_cap=False
+    )
+    assert (
+        prof_ai_solo.max_claims_per_batch,
+        prof_ai_solo.max_passage_chars_per_batch,
+        prof_ai_solo.max_workers,
+    ) == (5, 18_000, 2)
+    assert prof_ai_solo.solo_429_retry_delay_seconds == 0.0
+
+    prof_or = decision_audit.resolve_text_lane_batch_profile(("openrouter",), enforce_or_cap=True)
+    assert (
+        prof_or.max_claims_per_batch,
+        prof_or.max_passage_chars_per_batch,
+        prof_or.max_workers,
+    ) == (
+        5,
+        18_000,
+        1,
+    )
+    assert prof_or.solo_429_retry_delay_seconds == 0.0 and prof_or.mode == "openrouter"
+
+    prof_gc_backup = decision_audit.resolve_text_lane_batch_profile(
+        ("google_cloud", "openrouter"), enforce_or_cap=True
+    )
+    assert (
+        prof_gc_backup.max_claims_per_batch,
+        prof_gc_backup.max_passage_chars_per_batch,
+        prof_gc_backup.max_workers,
+        prof_gc_backup.solo_429_retry_delay_seconds,
+        prof_gc_backup.mode,
+    ) == (5, 18_000, 1, 0.0, "google_cloud_with_backup")
+
+    prof_gc_solo = decision_audit.resolve_text_lane_batch_profile(
+        ("google_cloud",), enforce_or_cap=False
+    )
+    assert (
+        prof_gc_solo.max_claims_per_batch,
+        prof_gc_solo.max_passage_chars_per_batch,
+        prof_gc_solo.max_workers,
+        prof_gc_solo.solo_429_retry_delay_seconds,
+        prof_gc_solo.mode,
+    ) == (12, 18_000, 1, 1.0, "google_cloud_solo")
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    gcloud_dir = tmp_path / "gcloud_batch"
+    _write_authorized_user_adc(gcloud_dir)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "batch-proj-1234")
+
+    # 12 claims all citing S1 with a ~1200-char page passage (well under 18k char budget).
+    cat, ms, texts = _build_bulk_grounding_fixture(12, source_count=1, page_text_len=1200)
+
+    # Case A: google_cloud + OpenRouter backup (auto) -> 5 claims/batch, max_workers=1 while google_cloud
+    # is active, immediate failover on 429 with ZERO sleep, 100% covered by OpenRouter backup.
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("Phase4Backup"))
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_PROVIDER", raising=False)
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(decision_client.time, "sleep", lambda sec: sleep_calls.append(float(sec)))
+
+    lock = threading.Lock()
+    in_flight = {"cur": 0, "max_during_gc": 0}
+    gc_seen = {"done": False}
+    posted_batch_claim_counts: list[int] = []
+
+    def gc_backup_429_transport(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-gc-backup", "expires_in": 3600})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body.get("input", body.get("state", "{}")))
+        posted_batch_claim_counts.append(len(env.get("claims", [])))
+        with lock:
+            in_flight["cur"] += 1
+            if not gc_seen["done"]:
+                in_flight["max_during_gc"] = max(in_flight["max_during_gc"], in_flight["cur"])
+        try:
+            if host == "aiplatform.googleapis.com":
+                with lock:
+                    gc_seen["done"] = True
+                return _resp({"error": "rate_limited"}, status=429)
+            ans = {
+                qid: (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+                for qid, spec in body["questions"].items()
+            }
+            return _resp({"answers": ans})
+        finally:
+            with lock:
+                in_flight["cur"] -= 1
+
+    monkeypatch.setattr(safe_url, "open_url", gc_backup_429_transport)
+    res_backup = decision_audit.audit_draft_grounding(
+        "URB9970-gc-backup",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "cache_gc_backup",
+    )
+    assert res_backup.coverage == {"audited": 12, "eligible": 12}
+    assert sleep_calls == []
+    assert in_flight["max_during_gc"] == 1
+    assert max(posted_batch_claim_counts) == 5
+    assert res_backup.decision_fallback == {
+        "provider": "google_cloud",
+        "reason": "The service is temporarily busy right now.",
+        "backup_used": "openrouter",
+        "fallback_to_local": False,
+    }
+
+    # Case B: google_cloud solo (no live backup) -> up to 12 same-source claims packed in 1 batch
+    # strictly within 18,000 passage chars, ZERO passage shrinkage, 1 bounded 429 retry recovers!
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
+    sleep_calls.clear()
+    solo_posts: list[dict[str, Any]] = []
+
+    def gc_solo_retry_ok(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-gc-solo", "expires_in": 3600})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        env = json.loads(body["input"])
+        solo_posts.append(env)
+        if len(solo_posts) == 1:
+            return _resp({"error": "rate_limited"}, status=429)
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", gc_solo_retry_ok)
+    res_solo_ok = decision_audit.audit_draft_grounding(
+        "URB9970-gc-solo-ok",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        cache_dir=tmp_path / "cache_gc_solo_ok",
+    )
+    assert res_solo_ok.coverage == {"audited": 12, "eligible": 12}
+    assert res_solo_ok.decision_fallback is None
+    assert len(sleep_calls) == 1 and 0.0 < sleep_calls[0] <= 1.5
+    assert len(solo_posts) == 2
+    assert len(solo_posts[0]["claims"]) == 12
+    # Zero passage shrinkage: full ~1200-char page text preserved (>= 400-char floor).
+    page_text_sent = next(iter(solo_posts[0]["sources"]["src01"]["pages"].values()))
+    assert len(page_text_sent) >= 1100
+
+    # Case C: google_cloud solo double-429 -> 1 bounded retry, then excludes google_cloud for
+    # remaining batches (0 HTTP calls for batch #2) and emits 1 fallback_to_local=True hint.
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+    cat24, ms24, texts24 = _build_bulk_grounding_fixture(14, source_count=1, page_text_len=1200)
+    sleep_calls.clear()
+    double_429_posts = {"n": 0}
+
+    def gc_solo_double_429(url: str, **kwargs: Any) -> safe_url.Response:
+        if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-gc-429", "expires_in": 3600})
+        double_429_posts["n"] += 1
+        return _resp({"error": "rate_limited"}, status=429)
+
+    monkeypatch.setattr(safe_url, "open_url", gc_solo_double_429)
+    res_solo_fail = decision_audit.audit_draft_grounding(
+        "URB9970-gc-solo-fail",
+        ms24,
+        evidence=cat24,
+        source_texts_by_id=texts24,
+        cache_dir=tmp_path / "cache_gc_solo_fail",
+    )
+    # 14 claims pack into 2 batches (12 + 2); batch #1 makes 2 attempts (initial + 1 retry)
+    # then excludes google_cloud so batch #2 makes 0 HTTP calls!
+    assert double_429_posts["n"] == 2
+    assert len(sleep_calls) == 1
+    assert res_solo_fail.coverage == {
+        "audited": 0,
+        "eligible": 14,
+        "skipped_by_reason": {"provider_error": 14},
+    }
+    assert res_solo_fail.decision_fallback == {
+        "provider": "google_cloud",
+        "reason": "The service is temporarily busy right now.",
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+
+    # Case D: tight remaining deadline (<= delay + 1.0s) skips sleep and makes 1 HTTP POST.
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+    sleep_calls.clear()
+    tight_posts = {"n": 0}
+
+    def gc_tight_429(url: str, **kwargs: Any) -> safe_url.Response:
+        if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-gc-tight", "expires_in": 3600})
+        tight_posts["n"] += 1
+        return _resp({"error": "rate_limited"}, status=429)
+
+    monkeypatch.setattr(safe_url, "open_url", gc_tight_429)
+    res_tight = decision_audit.audit_draft_grounding(
+        "URB9970-gc-tight",
+        ms24,
+        evidence=cat24,
+        source_texts_by_id=texts24,
+        cache_dir=tmp_path / "cache_gc_tight",
+        wall_clock_seconds=1.5,
+    )
+    assert tight_posts["n"] == 1
+    assert sleep_calls == []
+    assert res_tight.decision_fallback == {
+        "provider": "google_cloud",
+        "reason": "The service is temporarily busy right now.",
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+
+
+def test_stop1_and_phase4_mcp_surface_compact_decision_fallback_once(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.domain.ir import (
+        ClaimGraph,
+        ClaimNode,
+        EvidenceCatalog,
+        EvidenceRecord,
+        EvidenceSpanRef,
+    )
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_writer_tool
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    gem_secret = _fake_gem_key("Stop1AndPhase4Secret123")
+    monkeypatch.setenv("GEMINI_API_KEY", gem_secret)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    seq_id = "URB9971-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "1",
+                "Urban congestion pricing improves bus reliability by 14 percent",
+                "across city routes with lower weekday travel variance and",
+                "higher average corridor speeds across twelve routes.",
+            ]
+        ]
+    )
+    pdf_path = sources_dir / "pricing2024.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    pdf_sha = file_sha256(pdf_path)
+
+    contract = _build_four_criteria_contract()
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Metropolitan Bus Pricing Evaluation",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/pricing2024.pdf",
+                file_sha256=pdf_sha,
+                printed_pages=("1",),
+            ),
+        )
+    )
+    graph = ClaimGraph(
+        thesis_or_purpose="Urban congestion pricing improves bus reliability.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                rhetorical_move="argument",
+                claim_text="Urban congestion pricing improves bus reliability by 14 percent.",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="1",
+                        quote_or_fact="improves bus reliability by 14 percent",
+                    ),
+                ),
+            ),
+        ),
+    )
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown="Urban congestion pricing improves bus reliability [@S1, p. 1].",
+    )
+    manuscript = _build_manuscript(
+        seq_id,
+        (sec,),
+        contract_sha256=contract.brief_sha256,
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    store.save_manuscript(manuscript, actor="assistant")
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp({"error": f"bad key {gem_secret}"}, status=401),
+    )
+
+    # Stop 1: approve_plan returns staged payload with compact decision_fallback (no secrets/401).
+    stop1 = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "step": "preview"},
+    ).structured_content
+    assert isinstance(stop1, dict) and stop1["ok"] is True
+    assert stop1["data"]["decision_fallback"] == {
+        "provider": "google_ai_studio",
+        "reason": "The saved API key was rejected or expired.",
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+    assert gem_secret not in json.dumps(stop1["data"]["decision_fallback"])
+    assert "401" not in json.dumps(stop1["data"]["decision_fallback"])
+
+    # Phase 4: essay_review(action="inspect") still skips network on already-excluded key and surfaces
+    # the same compact decision_fallback without leaking secrets or codes.
+    inspect_res = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    ).structured_content
+    assert isinstance(inspect_res, dict) and inspect_res["ok"] is True
+    assert inspect_res["data"]["decision_fallback"] == {
+        "provider": "google_ai_studio",
+        "reason": "The saved API key was rejected or expired.",
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+    assert (
+        inspect_res["data"]["review_context"]["decision_fallback"]
+        == (inspect_res["data"]["decision_fallback"])
+    )
+    assert gem_secret not in json.dumps(inspect_res["data"]["decision_fallback"])
+    assert "401" not in json.dumps(inspect_res["data"]["decision_fallback"])

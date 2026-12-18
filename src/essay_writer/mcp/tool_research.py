@@ -234,6 +234,8 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
         data["untrusted_notice"] = UNTRUSTED_FENCE
     if "uncovered_terms" in res:
         data["uncovered_terms"] = res["uncovered_terms"]
+    if isinstance(res.get("decision_fallback"), Mapping):
+        data["decision_fallback"] = dict(res["decision_fallback"])
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -591,6 +593,16 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
             f"Saved your argument plan ({len(graph.nodes)} claims) for {ctx.seq_id}. "
             "Review the brief and argument plan with the student and approve the plan before drafting."
         )
+    save_graph_data: dict[str, Any] = {
+        "claim_graph": graph.to_dict(),
+        "lint_warnings": [w.to_dict() for w in all_warnings],
+        "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
+        "untrusted_source_warnings": list(audit.untrusted_source_warnings),
+        "source_disagreements": audit.source_disagreements,
+        "plan_approved": False,
+    }
+    if audit.decision_fallback is not None:
+        save_graph_data["decision_fallback"] = dict(audit.decision_fallback)
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -598,14 +610,7 @@ def _action_save_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
         summary=summary,
         essay_id=ctx.seq_id,
         phase=phase,
-        data={
-            "claim_graph": graph.to_dict(),
-            "lint_warnings": [w.to_dict() for w in all_warnings],
-            "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
-            "untrusted_source_warnings": list(audit.untrusted_source_warnings),
-            "source_disagreements": audit.source_disagreements,
-            "plan_approved": False,
-        },
+        data=save_graph_data,
     )
 
 
@@ -675,6 +680,17 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             payload={"kind": "approve_plan", "plan_sha256": current_plan_sha},
         )
         prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        staged_data: dict[str, Any] = {
+            "staged": True,
+            "tx_id": pending.tx_id,
+            "confirmation": prompt,
+            "source_disagreements": disagreements,
+            "plan_evidence_warnings": plan_evidence_warning_dicts,
+            "semantic_plan_warnings": semantic_plan_warning_dicts,
+            "untrusted_source_warnings": untrusted_source_warning_list,
+        }
+        if audit.decision_fallback is not None:
+            staged_data["decision_fallback"] = dict(audit.decision_fallback)
         return make_result(
             tool="essay_research",
             action=ctx.action,
@@ -685,20 +701,24 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
             ),
             essay_id=ctx.seq_id,
             phase=compute_phase(store).value,
-            data={
-                "staged": True,
-                "tx_id": pending.tx_id,
-                "confirmation": prompt,
-                "source_disagreements": disagreements,
-                "plan_evidence_warnings": plan_evidence_warning_dicts,
-                "semantic_plan_warnings": semantic_plan_warning_dicts,
-                "untrusted_source_warnings": untrusted_source_warning_list,
-            },
+            data=staged_data,
         )
 
     plan_sha = store.approve_plan(actor="student")
     phase = compute_phase(store).value
     points = recommended_writing_sheet_points(contract.word_band.target_words)
+    approved_data: dict[str, Any] = {
+        "staged": False,
+        "plan_approved": True,
+        "plan_approved_sha256": plan_sha,
+        "recommended_sheet_points": points,
+        "source_disagreements": disagreements,
+        "plan_evidence_warnings": plan_evidence_warning_dicts,
+        "semantic_plan_warnings": semantic_plan_warning_dicts,
+        "untrusted_source_warnings": untrusted_source_warning_list,
+    }
+    if audit.decision_fallback is not None:
+        approved_data["decision_fallback"] = dict(audit.decision_fallback)
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -709,16 +729,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
         ),
         essay_id=ctx.seq_id,
         phase=phase,
-        data={
-            "staged": False,
-            "plan_approved": True,
-            "plan_approved_sha256": plan_sha,
-            "recommended_sheet_points": points,
-            "source_disagreements": disagreements,
-            "plan_evidence_warnings": plan_evidence_warning_dicts,
-            "semantic_plan_warnings": semantic_plan_warning_dicts,
-            "untrusted_source_warnings": untrusted_source_warning_list,
-        },
+        data=approved_data,
     )
 
 
@@ -738,18 +749,21 @@ def _action_lint_claim_graph(ctx: _ResearchContext) -> types.CallToolResult:
         summary = "Your argument plan looks well balanced with no repetitive templates."
     if disagreements:
         summary += f" Highlighted {len(disagreements)} source disagreement point(s) to review before approving the plan."
+    lint_data: dict[str, Any] = {
+        "lint_warnings": [w.to_dict() for w in all_warnings],
+        "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
+        "untrusted_source_warnings": list(audit.untrusted_source_warnings),
+        "source_disagreements": disagreements,
+    }
+    if audit.decision_fallback is not None:
+        lint_data["decision_fallback"] = dict(audit.decision_fallback)
     return make_result(
         tool="essay_research",
         action=ctx.action,
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        data={
-            "lint_warnings": [w.to_dict() for w in all_warnings],
-            "semantic_plan_warnings": [w.to_dict() for w in audit.semantic_plan_warnings],
-            "untrusted_source_warnings": list(audit.untrusted_source_warnings),
-            "source_disagreements": disagreements,
-        },
+        data=lint_data,
     )
 
 

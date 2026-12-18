@@ -1057,6 +1057,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_authorized_user": False,
         "gemini_key_present": False,
         "openrouter_key_present": False,
+        "last_outcomes": {},
     }
     monkeypatch.setattr(subprocess, "run", real_run)
     assert vnext_essay_health()["decision_reranker"] == base
@@ -1125,6 +1126,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_authorized_user": False,
         "gemini_key_present": False,
         "openrouter_key_present": False,
+        "last_outcomes": {},
     }
 
     # 6. Service-account ADC regular file -> adc_present=True, adc_authorized_user=False
@@ -1163,6 +1165,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_authorized_user": True,
         "gemini_key_present": False,
         "openrouter_key_present": False,
+        "last_outcomes": {},
     }
     monkeypatch.setattr(subprocess, "run", real_run)
     serialized = json.dumps(vnext_essay_health()["decision_reranker"])
@@ -1433,14 +1436,14 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
     monkeypatch.setattr(
         safe_url,
         "open_url",
-        lambda *_a, **_kw: _resp({"error": "RAW_401_BODY"}, status=401),
+        lambda *_a, **_kw: _resp({"error": "RAW_429_QUOTA_BODY"}, status=429),
     )
     assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
 
     monkeypatch.setattr(
         safe_url,
         "open_url",
-        lambda *_a, **_kw: _resp({"error": "RAW_429_QUOTA_BODY"}, status=429),
+        lambda *_a, **_kw: _resp({"error": "RAW_401_BODY"}, status=401),
     )
     assert decision_client.evaluate_decisions(f"text {secret_title}", q) is None
 
@@ -1451,6 +1454,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
     errors = {row.get("error") for row in all_rows if "error" in row}
 
     assert {
+        "auth_failed",
         "rate_limited",
         "oauth_failed",
         "http_error",
@@ -1473,7 +1477,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         for r in reasons
     )
     assert any(
-        "provider=google_ai_studio" in r and "outcome=http_error" in r and "status=401" in r
+        "provider=google_ai_studio" in r and "outcome=auth_failed" in r and "status=401" in r
         for r in reasons
     )
     assert (
@@ -1700,6 +1704,10 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         "adc_authorized_user": True,
         "gemini_key_present": True,
         "openrouter_key_present": True,
+        "last_outcomes": {
+            "google_cloud": "http_error",
+            "google_ai_studio": "http_error",
+        },
     }
 
 
@@ -3978,3 +3986,332 @@ def test_apply_decision_verdicts_dead_sem_gate_removal_grid_equivalence() -> Non
                 assert out.verdict.reason == "Limited discipline or argument support."
             else:
                 assert out.verdict.reason != "Limited discipline or argument support."
+
+
+def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_debug_off(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.diagnostics.redaction import debug_log_path, ml_events_path
+    from essay_writer.diagnostics.vnext_health import vnext_essay_health
+
+    assert "auth_failed" in decision_client._BURST_FAILURE_OUTCOMES
+    monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+
+    bad_gem_key = "AIza" + "SyBadKey1234567890"
+    good_gem_key = "AIza" + "SyGoodKey0987654321"
+    or_key = "sk-or-v1-" + "backupkey999999999"
+    monkeypatch.setenv("GEMINI_API_KEY", bad_gem_key)
+    monkeypatch.setenv("OPENROUTER_API_KEY", or_key)
+
+    q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
+    seen_hosts: list[str] = []
+
+    def fail_gem_403_ok_or(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        seen_hosts.append(host)
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": f"forbidden {bad_gem_key}"}, status=403)
+        return _resp({"answers": {"q1": 0.91}})
+
+    monkeypatch.setattr(safe_url, "open_url", fail_gem_403_ok_or)
+    res1 = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res1 is not None and res1[1] == "openrouter"
+    assert seen_hosts == ["generativelanguage.googleapis.com", "openrouter.ai"]
+    assert "google_ai_studio" in decision_client.session_excluded_providers()
+
+    # Subsequent calls in the same process must skip google_ai_studio (0 HTTP calls to it)
+    # until GEMINI_API_KEY changes.
+    seen_hosts.clear()
+    res2 = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res2 is not None and res2[1] == "openrouter"
+    assert seen_hosts == ["openrouter.ai"]
+
+    # Debug OFF: last_outcomes still surfaced cleanly in health with zero log files or secrets.
+    assert not debug_log_path().exists()
+    assert not ml_events_path().exists()
+    health = vnext_essay_health()
+    expected_outcomes = {"google_ai_studio": "auth_failed", "openrouter": "ok"}
+    assert health["decision_reranker"]["last_outcomes"] == expected_outcomes
+    assert health["decision_audit"]["last_outcomes"] == expected_outcomes
+    serialized_health = json.dumps(health)
+    for secret in (bad_gem_key, or_key):
+        assert secret not in serialized_health
+
+    # Rotating GEMINI_API_KEY clears stale exclusion & stale outcome automatically.
+    monkeypatch.setenv("GEMINI_API_KEY", good_gem_key)
+    assert "google_ai_studio" not in decision_client.session_excluded_providers()
+    health_after_rotate = vnext_essay_health()
+    assert health_after_rotate["decision_reranker"]["last_outcomes"] == {"openrouter": "ok"}
+
+    seen_hosts.clear()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda url, **_kw: _resp({"answers": {"q1": 0.85}}),
+    )
+    res3 = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res3 is not None and res3[1] == "google_ai_studio"
+    assert vnext_essay_health()["decision_reranker"]["last_outcomes"] == {
+        "google_ai_studio": "ok",
+        "openrouter": "ok",
+    }
+
+    # Google Cloud Decisions API 401 (uncached and refreshed) classifies as "auth_failed",
+    # while OAuth token-exchange rejection (oauth2.googleapis.com 400/401/403) classifies as
+    # "oauth_failed" and also session-excludes google_cloud until ADC/project/env changes.
+    decision_client.clear_decision_token_cache()
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    gcloud_dir = workspace / ".config" / "gcloud"
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-auth",
+            "client_secret": "csec-auth",
+            "refresh_token": "rtok-bad-1",
+        },
+    )
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "auth-proj-1234")
+    gc_hosts: list[str] = []
+
+    def gc_401_transport(url: str, **_kw: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        gc_hosts.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-fresh-bad", "expires_in": 3600})
+        return _resp({"error": "unauthorized"}, status=401)
+
+    monkeypatch.setattr(safe_url, "open_url", gc_401_transport)
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert gc_hosts == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
+    assert "google_cloud" in decision_client.session_excluded_providers()
+    assert decision_client.last_decision_outcomes() == {"google_cloud": "auth_failed"}
+
+    # Second call makes 0 HTTP calls until project/ADC changes.
+    gc_hosts.clear()
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert gc_hosts == []
+
+    # Changing GOOGLE_CLOUD_PROJECT re-enables google_cloud immediately.
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "auth-proj-5678")
+    assert "google_cloud" not in decision_client.session_excluded_providers()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            _resp({"access_token": "tok-good", "expires_in": 3600})
+            if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com"
+            else _resp({"answers": {"q1": 0.92}})
+        ),
+    )
+    res_gc_ok = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res_gc_ok is not None and res_gc_ok[1] == "google_cloud"
+    assert vnext_essay_health()["decision_reranker"]["last_outcomes"] == {"google_cloud": "ok"}
+
+    # OAuth token-exchange HTTP 401 classifies as "oauth_failed", session-excludes google_cloud,
+    # makes 0 HTTP requests on a subsequent call, and recovers when ADC refresh_token rotates.
+    decision_client.clear_decision_token_cache()
+    oauth_hosts: list[str] = []
+
+    def oauth_401_transport(url: str, **_kw: Any) -> safe_url.Response:
+        oauth_hosts.append(urllib.parse.urlsplit(url).hostname or "")
+        return _resp({"error": "invalid_client"}, status=401)
+
+    monkeypatch.setattr(safe_url, "open_url", oauth_401_transport)
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert oauth_hosts == ["oauth2.googleapis.com"]
+    assert decision_client.last_decision_outcomes() == {"google_cloud": "oauth_failed"}
+    assert "google_cloud" in decision_client.session_excluded_providers()
+
+    oauth_hosts.clear()
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert oauth_hosts == []
+
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-auth",
+            "client_secret": "csec-auth",
+            "refresh_token": "rtok-good-2",
+        },
+    )
+    assert "google_cloud" not in decision_client.session_excluded_providers()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            _resp({"access_token": "tok-good-2", "expires_in": 3600})
+            if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com"
+            else _resp({"answers": {"q1": 0.94}})
+        ),
+    )
+    res_oauth_recovered = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res_oauth_recovered is not None and res_oauth_recovered[1] == "google_cloud"
+    assert vnext_essay_health()["decision_reranker"]["last_outcomes"] == {"google_cloud": "ok"}
+
+
+def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallback(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.research import resolvers
+
+    _enable_live_rerank(monkeypatch)
+    gem_secret = "AIza" + "SyPhase2SecretKey123456"
+    or_secret = "sk-or-v1-" + "phase2backupkey98765"
+    monkeypatch.setenv("GEMINI_API_KEY", gem_secret)
+    monkeypatch.setenv("OPENROUTER_API_KEY", or_secret)
+
+    seq = open_sequence("DEC2001AA")
+    store_confirmed_question(seq, "Does urban congestion pricing improve bus reliability?")
+    ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
+    sample_card = {
+        "essay_id": seq,
+        "query": "congestion pricing bus",
+        "question": ctx.question,
+        "searches": ["congestion pricing bus"],
+        "questions": [],
+        "gather": {"floor": 1, "count": 1, "met": True, "blocked": False},
+        "openalex": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Urban Congestion Pricing and Bus Reliability",
+                    "doi": "10.1000/p2-paper",
+                    "pdf_url": "https://example.org/p2.pdf",
+                    "abstract": "Urban congestion pricing improves city bus reliability and commuter speed. "
+                    * 4,
+                    "cited_by_count": 15,
+                }
+            ],
+        },
+        "consensus": {
+            "called": False,
+            "tier": None,
+            "hits": [],
+            "switch": "off",
+            "enabled": False,
+            "key_present": False,
+            "remind": "",
+        },
+        "unpaywall": [],
+        "invent_forbid": True,
+    }
+    monkeypatch.setattr(
+        search, "_build_floor_card", lambda *_a, **_kw: json.loads(json.dumps(sample_card))
+    )
+
+    # 1. Search preview: Gemini 429 covered by OpenRouter backup -> compact backup hint, no secrets/codes.
+    def gem_429_or_ok(url: str, **kwargs: Any) -> safe_url.Response:
+        if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com":
+            return _resp({"error": f"rate_limited {gem_secret}"}, status=429)
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans = {
+            qid: (
+                0.05
+                if qid == "prompt_injection_detected"
+                else (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", gem_429_or_ok)
+    prev = search.essay_dig(seq, "congestion pricing bus", step="preview", relevance_context=ctx)
+    assert prev["ok"] is True
+    fb = prev.get("decision_fallback")
+    assert fb == {
+        "provider": "google_ai_studio",
+        "reason": "The service is temporarily busy right now.",
+        "backup_used": "openrouter",
+        "fallback_to_local": False,
+    }
+    fb_json = json.dumps(fb)
+    for forbidden in (gem_secret, or_secret, "429", str(workspace)):
+        assert forbidden not in fb_json
+
+    # 2. Healthy Search preview: decision_fallback omitted completely.
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda _url, **kw: _resp(
+            {
+                "answers": {
+                    qid: (
+                        0.05
+                        if qid == "prompt_injection_detected"
+                        else (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+                    )
+                    for qid, spec in json.loads(kw["data"].decode("utf-8"))["questions"].items()
+                }
+            }
+        ),
+    )
+    prev_ok = search.essay_dig(seq, "congestion pricing bus", step="preview", relevance_context=ctx)
+    assert "decision_fallback" not in prev_ok
+
+    # 3. Snowball across prior + later buckets: 401 auth_failed on Gemini -> fallback_to_local=True once.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    seed_doi = "10.1000/seed-1"
+
+    def fake_snowball_open(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "api.openalex.org":
+            if "/works/https://doi.org/" in url:
+                return _resp(
+                    {
+                        "id": "https://openalex.org/W1",
+                        "doi": f"https://doi.org/{seed_doi}",
+                        "title": "Seed Urban Congestion Study",
+                        "publication_year": 2020,
+                        "cited_by_count": 50,
+                        "referenced_works": ["https://openalex.org/W2"],
+                        "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W1",
+                    }
+                )
+            if "cites%3AW1" in url or "cites:W1" in url:
+                return _resp(
+                    {
+                        "results": [
+                            {
+                                "id": "https://openalex.org/W3",
+                                "doi": "https://doi.org/10.1000/later-1",
+                                "title": "Later Urban Congestion Pricing Bus Reliability",
+                                "publication_year": 2023,
+                                "cited_by_count": 10,
+                            }
+                        ]
+                    }
+                )
+            return _resp(
+                {
+                    "results": [
+                        {
+                            "id": "https://openalex.org/W2",
+                            "doi": "https://doi.org/10.1000/prior-1",
+                            "title": "Prior Urban Congestion Pricing Bus Reliability",
+                            "publication_year": 2018,
+                            "cited_by_count": 30,
+                        }
+                    ]
+                }
+            )
+        assert host == "generativelanguage.googleapis.com"
+        return _resp({"error": f"bad key {gem_secret}"}, status=401)
+
+    monkeypatch.setattr(safe_url, "open_url", fake_snowball_open)
+    sb = resolvers.openalex_snowball([seed_doi], relevance_context=ctx)
+    assert len(sb["prior_classics"]) == 1
+    assert len(sb["later_responses"]) == 1
+    assert sb["decision_fallback"] == {
+        "provider": "google_ai_studio",
+        "reason": "The saved API key was rejected or expired.",
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+    assert gem_secret not in json.dumps(sb["decision_fallback"])
+    assert "401" not in json.dumps(sb["decision_fallback"])

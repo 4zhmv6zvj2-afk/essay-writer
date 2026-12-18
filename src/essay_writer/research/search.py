@@ -19,7 +19,7 @@ import re
 import threading
 import urllib.error
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -1963,6 +1963,9 @@ def _dig_reply(essay_id: str, query: str, step: str, card: dict[str, Any]) -> di
         note = gather.get("note")
         if isinstance(note, str) and note.strip():
             body["gather_note"] = say(note.strip())
+    decision_fallback = card.get("decision_fallback")
+    if isinstance(decision_fallback, Mapping):
+        body["decision_fallback"] = dict(decision_fallback)
     return body
 
 
@@ -2160,6 +2163,7 @@ def _apply_decision_rerank_to_card(
     if not hits:
         return
     sentinel_out: dict[str, bool] = {}
+    fallback_out: dict[str, Any] = {}
     reranked = rerank_search_candidates(
         hits,
         relevance_context,
@@ -2168,9 +2172,12 @@ def _apply_decision_rerank_to_card(
         skip_off_topic=False,
         is_live=lambda: resolver_mode() == "live",
         sentinel_out=sentinel_out,
+        fallback_out=fallback_out,
     )
     if sentinel_out.get("prompt_injection_detected") is True:
         card["untrusted_source_warning"] = True
+    if fallback_out:
+        card["decision_fallback"] = dict(fallback_out)
     if reranked is None:
         return
 
