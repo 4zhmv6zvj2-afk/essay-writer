@@ -258,8 +258,8 @@ def _record_provider_outcome(provider: str, outcome: str) -> None:
     fp = _provider_credential_fingerprint(provider)
     with _RUNTIME_STATE_LOCK:
         _LAST_PROVIDER_OUTCOMES[provider] = (outcome, fp)
-    if outcome == "auth_failed":
-        _mark_session_auth_failed(provider)
+        if outcome == "auth_failed":
+            _AUTH_FAILED_EXCLUSIONS[provider] = fp
 
 
 def last_decision_outcomes() -> dict[str, str]:

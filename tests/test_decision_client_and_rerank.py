@@ -4059,7 +4059,9 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
         "openrouter": "ok",
     }
 
-    # Google Cloud 401 (uncached) + OAuth 401 also classify as auth_failed / exclude until ADC/env changes.
+    # Google Cloud Decisions API 401 (uncached and refreshed) classifies as "auth_failed",
+    # while OAuth token-exchange rejection (oauth2.googleapis.com 400/401/403) classifies as
+    # "oauth_failed" and also session-excludes google_cloud until ADC/project/env changes.
     decision_client.clear_decision_token_cache()
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -4108,6 +4110,48 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
     )
     res_gc_ok = decision_client.evaluate_decisions_with_meta("paper text", q)
     assert res_gc_ok is not None and res_gc_ok[1] == "google_cloud"
+    assert vnext_essay_health()["decision_reranker"]["last_outcomes"] == {"google_cloud": "ok"}
+
+    # OAuth token-exchange HTTP 401 classifies as "oauth_failed", session-excludes google_cloud,
+    # makes 0 HTTP requests on a subsequent call, and recovers when ADC refresh_token rotates.
+    decision_client.clear_decision_token_cache()
+    oauth_hosts: list[str] = []
+
+    def oauth_401_transport(url: str, **_kw: Any) -> safe_url.Response:
+        oauth_hosts.append(urllib.parse.urlsplit(url).hostname or "")
+        return _resp({"error": "invalid_client"}, status=401)
+
+    monkeypatch.setattr(safe_url, "open_url", oauth_401_transport)
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert oauth_hosts == ["oauth2.googleapis.com"]
+    assert decision_client.last_decision_outcomes() == {"google_cloud": "oauth_failed"}
+    assert "google_cloud" in decision_client.session_excluded_providers()
+
+    oauth_hosts.clear()
+    assert decision_client.evaluate_decisions("paper text", q) is None
+    assert oauth_hosts == []
+
+    _write_adc(
+        gcloud_dir,
+        {
+            "type": "authorized_user",
+            "client_id": "cid-auth",
+            "client_secret": "csec-auth",
+            "refresh_token": "rtok-good-2",
+        },
+    )
+    assert "google_cloud" not in decision_client.session_excluded_providers()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda url, **_kw: (
+            _resp({"access_token": "tok-good-2", "expires_in": 3600})
+            if "oauth2.googleapis.com" in url
+            else _resp({"answers": {"q1": 0.94}})
+        ),
+    )
+    res_oauth_recovered = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res_oauth_recovered is not None and res_oauth_recovered[1] == "google_cloud"
     assert vnext_essay_health()["decision_reranker"]["last_outcomes"] == {"google_cloud": "ok"}
 
 

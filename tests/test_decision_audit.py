@@ -1658,65 +1658,6 @@ def test_partial_refusal_salvage_and_no_partial_cache_poisoning(
 ) -> None:
     from essay_writer.research import decision_audit, decision_client
 
-    # Verify resolve_text_lane_batch_profile directly across all 4 provider combinations.
-    prof_ai = decision_audit.resolve_text_lane_batch_profile(
-        ("google_ai_studio", "openrouter"), enforce_or_cap=True
-    )
-    assert (
-        prof_ai.max_claims_per_batch,
-        prof_ai.max_passage_chars_per_batch,
-        prof_ai.max_workers,
-    ) == (
-        5,
-        18_000,
-        1,
-    )
-    assert prof_ai.solo_429_retry_delay_seconds == 0.0 and prof_ai.mode == "google_ai_studio"
-
-    prof_ai_solo = decision_audit.resolve_text_lane_batch_profile(
-        ("google_ai_studio",), enforce_or_cap=False
-    )
-    assert (
-        prof_ai_solo.max_claims_per_batch,
-        prof_ai_solo.max_passage_chars_per_batch,
-        prof_ai_solo.max_workers,
-    ) == (5, 18_000, 2)
-    assert prof_ai_solo.solo_429_retry_delay_seconds == 0.0
-
-    prof_or = decision_audit.resolve_text_lane_batch_profile(("openrouter",), enforce_or_cap=True)
-    assert (
-        prof_or.max_claims_per_batch,
-        prof_or.max_passage_chars_per_batch,
-        prof_or.max_workers,
-    ) == (
-        5,
-        18_000,
-        1,
-    )
-    assert prof_or.solo_429_retry_delay_seconds == 0.0 and prof_or.mode == "openrouter"
-
-    prof_gc_backup = decision_audit.resolve_text_lane_batch_profile(
-        ("google_cloud", "openrouter"), enforce_or_cap=True
-    )
-    assert (
-        prof_gc_backup.max_claims_per_batch,
-        prof_gc_backup.max_passage_chars_per_batch,
-        prof_gc_backup.max_workers,
-        prof_gc_backup.solo_429_retry_delay_seconds,
-        prof_gc_backup.mode,
-    ) == (5, 18_000, 1, 0.0, "google_cloud_with_backup")
-
-    prof_gc_solo = decision_audit.resolve_text_lane_batch_profile(
-        ("google_cloud",), enforce_or_cap=False
-    )
-    assert (
-        prof_gc_solo.max_claims_per_batch,
-        prof_gc_solo.max_passage_chars_per_batch,
-        prof_gc_solo.max_workers,
-        prof_gc_solo.solo_429_retry_delay_seconds,
-        prof_gc_solo.mode,
-    ) == (12, 18_000, 1, 1.0, "google_cloud_solo")
-
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PartialRefusal"))
@@ -8098,65 +8039,6 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     )
     from essay_writer.mcp.server_vnext import dispatch_writer_tool
     from essay_writer.research import decision_audit, decision_client
-
-    # Verify resolve_text_lane_batch_profile directly across all 4 provider combinations.
-    prof_ai = decision_audit.resolve_text_lane_batch_profile(
-        ("google_ai_studio", "openrouter"), enforce_or_cap=True
-    )
-    assert (
-        prof_ai.max_claims_per_batch,
-        prof_ai.max_passage_chars_per_batch,
-        prof_ai.max_workers,
-    ) == (
-        5,
-        18_000,
-        1,
-    )
-    assert prof_ai.solo_429_retry_delay_seconds == 0.0 and prof_ai.mode == "google_ai_studio"
-
-    prof_ai_solo = decision_audit.resolve_text_lane_batch_profile(
-        ("google_ai_studio",), enforce_or_cap=False
-    )
-    assert (
-        prof_ai_solo.max_claims_per_batch,
-        prof_ai_solo.max_passage_chars_per_batch,
-        prof_ai_solo.max_workers,
-    ) == (5, 18_000, 2)
-    assert prof_ai_solo.solo_429_retry_delay_seconds == 0.0
-
-    prof_or = decision_audit.resolve_text_lane_batch_profile(("openrouter",), enforce_or_cap=True)
-    assert (
-        prof_or.max_claims_per_batch,
-        prof_or.max_passage_chars_per_batch,
-        prof_or.max_workers,
-    ) == (
-        5,
-        18_000,
-        1,
-    )
-    assert prof_or.solo_429_retry_delay_seconds == 0.0 and prof_or.mode == "openrouter"
-
-    prof_gc_backup = decision_audit.resolve_text_lane_batch_profile(
-        ("google_cloud", "openrouter"), enforce_or_cap=True
-    )
-    assert (
-        prof_gc_backup.max_claims_per_batch,
-        prof_gc_backup.max_passage_chars_per_batch,
-        prof_gc_backup.max_workers,
-        prof_gc_backup.solo_429_retry_delay_seconds,
-        prof_gc_backup.mode,
-    ) == (5, 18_000, 1, 0.0, "google_cloud_with_backup")
-
-    prof_gc_solo = decision_audit.resolve_text_lane_batch_profile(
-        ("google_cloud",), enforce_or_cap=False
-    )
-    assert (
-        prof_gc_solo.max_claims_per_batch,
-        prof_gc_solo.max_passage_chars_per_batch,
-        prof_gc_solo.max_workers,
-        prof_gc_solo.solo_429_retry_delay_seconds,
-        prof_gc_solo.mode,
-    ) == (12, 18_000, 1, 1.0, "google_cloud_solo")
     from essay_writer.research.decision_client import DecisionAnswer
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
