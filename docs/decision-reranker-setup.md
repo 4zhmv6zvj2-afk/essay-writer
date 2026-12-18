@@ -27,19 +27,21 @@ When more than one provider is configured and enabled, Essay Writer checks them 
 
 Follow these steps in exact order to avoid the six most common Google Cloud setup traps.
 
-### Trap 1: Claim Eligible Developer Program / Cloud Credits First
+### Trap 1: Claim Credits First & Upgrade Out of Free Trial
 
-If your Google account includes eligible Google Cloud or Developer Program credits (depending on your plan), claim them before enabling any APIs:
+If your Google account includes eligible Google Cloud or Developer Program credits (depending on your plan), claim them before enabling any APIs, then move the billing account out of **Free Trial** mode:
 
 1. Visit **https://developers.google.com/program/my-benefits** while signed into your Google account to check and claim any eligible Google Cloud credit benefit, and attach it to a Google Cloud Billing account.
-2. Create a dedicated Google Cloud project (for example, `my-essay-research-2026`) and link it to that billing account. Note the **Project ID** (lowercase letters, digits, and hyphens, 6–30 characters — not the display name).
+2. Create a dedicated Google Cloud project (for example, `my-essay-research-2026`) and note its **Project ID** (lowercase letters, digits, and hyphens, 6–30 characters — not the display name).
+3. **Upgrade out of Free Trial:** New Google Cloud billing accounts start in **Free Trial** mode, which heavily throttles `gemini-decision-2` with HTTP `429` (`rate_limited`) errors even when unused credits remain. Open **Billing -> Overview** and click **Upgrade** to activate a full paid billing account (your remaining Welcome or Developer Program credits stay intact and are spent first before your payment method is charged). If Google Cloud offers to redirect you to **Foundation Builder** after upgrading, skip it.
+4. **Confirm project billing link:** Open **Billing -> Account management**, make sure your essay **Project ID** is linked to that upgraded billing account, and leave **Organisation** set to `None selected` / `No organisation` for personal accounts. Billing upgrades can take **15–60 minutes** to propagate to Vertex AI.
 
-### Trap 2: Set a $5 Monthly Billing Alert
+### Trap 2: Set a Spend Cap on Vertex AI + a Catch-All Budget Alert
 
-Even when using cloud credits, set a safety budget alert right away:
+Even when using cloud credits, configure both a hard service pause cap and a catch-all alert right away:
 
-1. In Google Cloud Console, open **Billing -> Budgets & alerts -> Create budget**.
-2. Scope it to your essay project, set a target amount of **$5** per month, and keep email alerts enabled at 50%, 90%, and 100%.
+1. **Enforce a Spend Cap on Vertex AI (`aiplatform.googleapis.com`):** In Google Cloud Console's billing/spend-cap controls, enable native **Spend cap enforcement** on **Agent Platform API / Vertex AI** (`aiplatform.googleapis.com`) with a small gross monthly cap (for example, **$5–$10/month**) so Vertex AI usage actually pauses if it reaches the cap.
+2. **Add an Alerts-Only Catch-All Budget:** Open **Billing -> Budgets & alerts -> Create budget**, scope it to your essay project across **All services**, set it to **Alerts only** at **$5/month**, and keep email alerts enabled at 50%, 90%, and 100% as an anti-hack catch-all. Keep unused billable APIs (such as **Compute Engine**) disabled on the project.
 
 ### Trap 3: Enable the Right API (`aiplatform.googleapis.com`)
 
@@ -177,6 +179,7 @@ By default, saving a decision provider key or switching providers enables only *
 | `adc_missing` / `gcloud_adc_missing` / `adc_ready: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing. | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
 | `adc_invalid` | Local ADC file is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove `~/.config/gcloud/application_default_credentials.json` (or run `gcloud auth application-default revoke`) and unset any `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service-account JSON file, then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
 | `unauthorized` / `http_401` / `http_403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|openrouter>` or `essay-writer --clear-key <gemini|openrouter>`. |
+| `429` / `rate_limited` | Vertex AI Free Trial throttling (even with unused credits), the 15–60 minute post-upgrade propagation delay, or temporary Dynamic Shared Quota (DSQ) contention on `locations/global/decisions`. Essay Writer automatically falls back to OpenRouter (if configured in `auto` mode) or the free built-in local ranker so your workflow never stalls. | Open **Billing -> Overview -> Upgrade** (verifying your project ID is linked under **Billing -> Account management**) and wait 15–60 minutes for propagation, or configure OpenRouter (`essay-writer --set-keys --key openrouter`) with `essay-writer --set-provider auto` for automatic text fallback. |
 | `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_PROVIDER` set in environment | An environment variable is overriding saved settings in `~/.essay-writer/setup.secrets.json` for this session. | Unset `ESSAY_WRITER_DECISION_RERANK` / `ESSAY_WRITER_DECISION_PROVIDER` in your shell or MCP host `"env"` block and restart your host, then confirm with `essay-writer --health`. |
 
 ---
