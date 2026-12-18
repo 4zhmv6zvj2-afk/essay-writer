@@ -189,6 +189,7 @@ class ClaimGraphAuditResult:
     source_disagreements: list[dict[str, Any]]
     semantic_plan_warnings: tuple[GateFinding, ...] = ()
     untrusted_source_warnings: tuple[str, ...] = ()
+    decision_fallback: Mapping[str, Any] | None = None
 
     @property
     def all_warnings(self) -> tuple[GateFinding, ...]:
@@ -473,11 +474,11 @@ def _run_semantic_plan_audit_best_effort(
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog | None,
     existing_source_texts: Mapping[str, str] | None,
-) -> tuple[tuple[GateFinding, ...], tuple[str, ...]]:
+) -> tuple[tuple[GateFinding, ...], tuple[str, ...], dict[str, Any] | None]:
     if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
-        return (), ()
+        return (), (), None
     if evidence is None or not evidence.records or not graph.nodes:
-        return (), ()
+        return (), (), None
     cited_ids = {
         ref.source_id
         for node in graph.nodes
@@ -488,10 +489,11 @@ def _run_semantic_plan_audit_best_effort(
         rec for rec in evidence.records if rec.source_id in cited_ids and not rec.retracted
     )
     if not cited_records:
-        return (), ()
+        return (), (), None
     cited_catalog = EvidenceCatalog(records=cited_records)
     base_dir = store.db_path.parent
     sentinel_out: dict[str, bool] = {}
+    fallback_out: dict[str, Any] = {}
     try:
         if existing_source_texts is not None and all(
             rec.source_id in existing_source_texts for rec in cited_records
@@ -532,9 +534,10 @@ def _run_semantic_plan_audit_best_effort(
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
             sentinel_out=sentinel_out,
+            fallback_out=fallback_out,
         )
     except Exception:  # noqa: BLE001 - optional semantic audit must never block Stop 1
-        return (), ()
+        return (), (), dict(fallback_out) if fallback_out else None
     untrusted_warnings: tuple[str, ...] = ()
     if sentinel_out.get(decision_client.SENTINEL_QUESTION_ID) is True:
         pairs = eligible_plan_pairs(
@@ -544,7 +547,11 @@ def _run_semantic_plan_audit_best_effort(
             page_maps_by_source_id=page_maps,
         )
         untrusted_warnings = tuple(sorted({ref.source_id for _node, ref in pairs}))
-    return build_semantic_plan_warnings(graph, verdicts, evidence), untrusted_warnings
+    return (
+        build_semantic_plan_warnings(graph, verdicts, evidence),
+        untrusted_warnings,
+        dict(fallback_out) if fallback_out else None,
+    )
 
 
 def audit_claim_graph(
@@ -585,7 +592,7 @@ def audit_claim_graph(
         )
     )
     disagreements = extract_source_disagreements(resolved_evidence, resolved_graph)
-    semantic_warnings, untrusted_warnings = _run_semantic_plan_audit_best_effort(
+    semantic_warnings, untrusted_warnings, decision_fallback = _run_semantic_plan_audit_best_effort(
         store,
         resolved_graph,
         contract=resolved_contract,
@@ -599,6 +606,7 @@ def audit_claim_graph(
         source_disagreements=disagreements,
         semantic_plan_warnings=semantic_warnings,
         untrusted_source_warnings=untrusted_warnings,
+        decision_fallback=decision_fallback,
     )
 
 

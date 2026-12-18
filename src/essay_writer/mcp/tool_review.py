@@ -238,19 +238,22 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 "Verify paraphrased claim support against the opened excerpts and record qualitative "
                 "rubric feedback without numeric marks or predicted grades."
             )
+        inspect_data: dict[str, Any] = {
+            "review_context": ctx.to_dict(),
+            "ir_sha256": ctx.manuscript.ir_sha256,
+            "can_pass": blockers_n == 0,
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
+        }
+        if ctx.decision_fallback is not None:
+            inspect_data["decision_fallback"] = dict(ctx.decision_fallback)
         return make_result(
             tool="essay_review",
             action=action,
             ok=True,
             summary=summary,
             essay_id=ctx.essay_id,
-            data={
-                "review_context": ctx.to_dict(),
-                "ir_sha256": ctx.manuscript.ir_sha256,
-                "can_pass": blockers_n == 0,
-                "untrusted": True,
-                "untrusted_notice": UNTRUSTED_FENCE,
-            },
+            data=inspect_data,
         )
 
     if action == "record_verdict":

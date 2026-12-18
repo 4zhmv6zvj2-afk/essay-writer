@@ -30,7 +30,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
-from essay_writer.research.decision_client import rerank_search_candidates
+from essay_writer.research.decision_client import DecisionFallbackTracker, rerank_search_candidates
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     canonical_doi,
@@ -1467,6 +1467,7 @@ def _rank_snowball_bucket(
     is_prior: bool,
     decision_reranker: Callable[..., Any] | None = None,
     sentinel_out: dict[str, bool] | None = None,
+    fallback_tracker: DecisionFallbackTracker | None = None,
 ) -> list[dict[str, Any]]:
     if limit <= 0 or not entries:
         return []
@@ -1508,6 +1509,15 @@ def _rank_snowball_bucket(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
             ):
                 rerank_kwargs["sentinel_out"] = sentinel_out
+    if fallback_tracker is not None:
+        if decision_reranker is None:
+            rerank_kwargs["fallback_tracker"] = fallback_tracker
+        else:
+            sig = inspect.signature(rerank_fn)
+            if "fallback_tracker" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                rerank_kwargs["fallback_tracker"] = fallback_tracker
     reranked = rerank_fn(
         scoring_inputs,
         relevance_context,
@@ -1809,6 +1819,7 @@ def openalex_snowball(
                     prior_entries.append((record, full_abs))
 
     sentinel_out: dict[str, bool] = {}
+    fallback_tracker = DecisionFallbackTracker()
     prior_classics = _rank_snowball_bucket(
         prior_entries,
         relevance_context=relevance_context,
@@ -1816,6 +1827,7 @@ def openalex_snowball(
         is_prior=True,
         decision_reranker=decision_reranker,
         sentinel_out=sentinel_out,
+        fallback_tracker=fallback_tracker,
     )
 
     later_entries: list[tuple[dict[str, Any], str]] = []
@@ -1867,6 +1879,7 @@ def openalex_snowball(
         is_prior=False,
         decision_reranker=decision_reranker,
         sentinel_out=sentinel_out,
+        fallback_tracker=fallback_tracker,
     )
 
     out_payload: dict[str, Any] = {
@@ -1880,6 +1893,9 @@ def openalex_snowball(
     }
     if sentinel_out.get("prompt_injection_detected") is True:
         out_payload["untrusted_source_warning"] = True
+    fallback_hint = fallback_tracker.build_hint()
+    if fallback_hint is not None:
+        out_payload["decision_fallback"] = fallback_hint
     return out_payload
 
 

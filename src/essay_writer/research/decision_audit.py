@@ -102,6 +102,9 @@ MAX_CLAIM_AUDIT_SENTENCES: Final[int] = 60
 MAX_TEXT_MICROBATCH_CLAIMS: Final[int] = 5
 MAX_TEXT_MICROBATCH_PASSAGE_CHARS: Final[int] = 18_000
 MAX_TEXT_MICROBATCHES: Final[int] = 12
+GOOGLE_CLOUD_SOLO_MAX_CLAIMS_PER_BATCH: Final[int] = 12
+GOOGLE_CLOUD_SOLO_PASSAGE_CHARS: Final[int] = MAX_TEXT_MICROBATCH_PASSAGE_CHARS
+GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS: Final[float] = 1.0
 CLAIM_MIN_PASSAGE_CHARS: Final[int] = 400
 TEXT_MICROBATCH_DEADLINE_SECONDS: Final[float] = 8.0
 CLAIM_GROUNDING_WALL_CLOCK_SECONDS: Final[float] = 25.0
@@ -1767,6 +1770,7 @@ def audit_plan_evidence(
     exclude_providers: Collection[str] = (),
     failed_providers_out: set[str] | None = None,
     sentinel_out: dict[str, bool] | None = None,
+    fallback_out: dict[str, Any] | None = None,
 ) -> dict[str, str] | None:
     """Run opt-in single-pass per-(claim, source) Contradiction Radar audit for Stop 1.
 
@@ -1977,6 +1981,7 @@ def audit_plan_evidence(
     if cached is not None:
         return cached
 
+    fallback_tracker = decision_client.DecisionFallbackTracker()
     evaluated = decision_client.evaluate_decisions_with_meta(
         fitted_input_text,
         fitted_questions,
@@ -1988,7 +1993,12 @@ def audit_plan_evidence(
         allow_partial=True,
         exclude_providers=exclude_providers,
         failed_providers_out=failed_providers_out,
+        fallback_tracker=fallback_tracker,
     )
+    if fallback_out is not None:
+        hint = fallback_tracker.build_hint()
+        if hint is not None:
+            fallback_out.update(hint)
     if evaluated is None:
         return None
     answers, provider_name, model_name = evaluated
@@ -2071,6 +2081,64 @@ class DraftGroundingResult:
     render_failed_pages: tuple[str, ...] = ()
     advisory_flags: Mapping[str, tuple[str, ...]] = MappingProxyType({})
     untrusted_source_warnings: tuple[str, ...] = ()
+    decision_fallback: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TextLaneBatchProfile:
+    """Provider-aware Phase 4 Text Lane packing, concurrency, and 429 retry profile."""
+
+    max_claims_per_batch: int
+    max_passage_chars_per_batch: int
+    max_workers: int
+    solo_429_retry_delay_seconds: float
+    mode: Literal[
+        "google_ai_studio",
+        "openrouter",
+        "google_cloud_with_backup",
+        "google_cloud_solo",
+        "none",
+    ]
+
+
+def resolve_text_lane_batch_profile(
+    active_providers: Sequence[str],
+    *,
+    enforce_or_cap: bool,
+) -> TextLaneBatchProfile:
+    """Select Phase 4 Text Lane batching/concurrency dynamically from active providers."""
+    if not active_providers:
+        return TextLaneBatchProfile(
+            max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
+            max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+            max_workers=1,
+            solo_429_retry_delay_seconds=0.0,
+            mode="none",
+        )
+    primary = active_providers[0]
+    if primary == "google_cloud":
+        if len(active_providers) > 1:
+            return TextLaneBatchProfile(
+                max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
+                max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+                max_workers=1,
+                solo_429_retry_delay_seconds=0.0,
+                mode="google_cloud_with_backup",
+            )
+        return TextLaneBatchProfile(
+            max_claims_per_batch=GOOGLE_CLOUD_SOLO_MAX_CLAIMS_PER_BATCH,
+            max_passage_chars_per_batch=GOOGLE_CLOUD_SOLO_PASSAGE_CHARS,
+            max_workers=1,
+            solo_429_retry_delay_seconds=GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS,
+            mode="google_cloud_solo",
+        )
+    return TextLaneBatchProfile(
+        max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
+        max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+        max_workers=1 if enforce_or_cap else 2,
+        solo_429_retry_delay_seconds=0.0,
+        mode="openrouter" if primary == "openrouter" else "google_ai_studio",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3449,6 +3517,15 @@ def audit_draft_grounding(
         )
 
     active_excluded: set[str] = set(exclude_providers)
+    fallback_tracker = decision_client.DecisionFallbackTracker()
+    initial_active_providers = decision_client.active_decision_providers(
+        exclude_providers=active_excluded
+    )
+    mm_solo_429_retry_delay = (
+        GOOGLE_CLOUD_SOLO_429_RETRY_DELAY_SECONDS
+        if initial_active_providers == ("google_cloud",)
+        else 0.0
+    )
     gemini_visual_eligible = (
         enable_visual_lane
         and bool(verified_pdf_paths)
@@ -3906,6 +3983,8 @@ def audit_draft_grounding(
                                             skipped_out=mm_skipped,
                                             exclude_providers=active_excluded,
                                             failed_providers_out=mm_failed_provs,
+                                            fallback_tracker=fallback_tracker,
+                                            solo_429_retry_delay_seconds=mm_solo_429_retry_delay,
                                         )
                                     )
                                     if mm_failed_provs:
@@ -4077,6 +4156,17 @@ def audit_draft_grounding(
             else:
                 missed_claims.append(prepared)
 
+        text_active_providers = decision_client.active_decision_providers(
+            exclude_providers=active_excluded
+        )
+        enforce_or_cap = decision_client.should_enforce_openrouter_token_cap(
+            exclude_providers=active_excluded
+        )
+        batch_profile = resolve_text_lane_batch_profile(
+            text_active_providers,
+            enforce_or_cap=enforce_or_cap,
+        )
+
         # Surface persisted single-source sentinel warnings on Inspect #2 cache hits.
         if text_cached_hits and _has_any_flagged_sentinel_in_snapshot(
             disk_snapshot,
@@ -4092,8 +4182,8 @@ def audit_draft_grounding(
                 candidate_groups: list[tuple[str, list[_PreparedTextClaim]]] = []
                 for p_batch in _pack_text_microbatches(
                     pm_items,
-                    max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
-                    max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+                    max_claims_per_batch=batch_profile.max_claims_per_batch,
+                    max_passage_chars_per_batch=batch_profile.max_passage_chars_per_batch,
                     max_batches=MAX_TEXT_MICROBATCHES,
                 ):
                     b_sids = {sid for it in p_batch for sid in it.source_ids}
@@ -4141,15 +4231,20 @@ def audit_draft_grounding(
                     ):
                         untrusted_source_warnings_set.add(sid0)
 
-        if missed_claims:
+        if missed_claims and not text_active_providers:
+            decision_client.record_session_excluded_fallback(
+                fallback_tracker,
+                exclude_providers=active_excluded,
+                failed_providers_out=failed_providers_out,
+            )
+            for item in missed_claims:
+                statuses[item.cand.unit.sentence_id] = "skipped_provider_error"
+        elif missed_claims:
             packed_batches = _pack_text_microbatches(
                 missed_claims,
-                max_claims_per_batch=MAX_TEXT_MICROBATCH_CLAIMS,
-                max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
+                max_claims_per_batch=batch_profile.max_claims_per_batch,
+                max_passage_chars_per_batch=batch_profile.max_passage_chars_per_batch,
                 max_batches=MAX_TEXT_MICROBATCHES,
-            )
-            enforce_or_cap = decision_client.should_enforce_openrouter_token_cap(
-                exclude_providers=active_excluded
             )
             ready_batches = _fit_or_split_text_batches(
                 packed_batches,
@@ -4159,7 +4254,7 @@ def audit_draft_grounding(
             )
 
             if ready_batches:
-                max_workers = 1 if enforce_or_cap else 2
+                max_workers = batch_profile.max_workers
                 state_lock = threading.Lock()
                 all_failed_provs: set[str] = set()
 
@@ -4169,18 +4264,22 @@ def audit_draft_grounding(
                         return _TextBatchOutcome(batch=ready_batch, evaluated=None, skipped={})
                     with state_lock:
                         excluded_snapshot = frozenset(active_excluded)
-                    if (
-                        decision_client.primary_configured_provider(
-                            exclude_providers=excluded_snapshot
-                        )
-                        is None
-                    ):
+                    active_for_batch = decision_client.active_decision_providers(
+                        exclude_providers=excluded_snapshot
+                    )
+                    if not active_for_batch:
+                        fallback_tracker.record_local_fallback()
                         return _TextBatchOutcome(batch=ready_batch, evaluated=None, skipped={})
 
                     batch_deadline = min(TEXT_MICROBATCH_DEADLINE_SECONDS, remaining_wall)
                     batch_skipped: dict[str, str] = {}
                     batch_failed_provs: set[str] = set()
                     batch_outcomes: list[str] = []
+                    batch_retry_delay = (
+                        batch_profile.solo_429_retry_delay_seconds
+                        if active_for_batch == ("google_cloud",)
+                        else 0.0
+                    )
                     evaluated = decision_client.evaluate_decisions_with_meta(
                         ready_batch.input_text,
                         ready_batch.questions,
@@ -4194,6 +4293,8 @@ def audit_draft_grounding(
                         skipped_out=batch_skipped,
                         exclude_providers=excluded_snapshot,
                         failed_providers_out=batch_failed_provs,
+                        fallback_tracker=fallback_tracker,
+                        solo_429_retry_delay_seconds=batch_retry_delay,
                     )
                     with state_lock:
                         if batch_outcomes and outcomes_out is not None:
@@ -4303,6 +4404,7 @@ def audit_draft_grounding(
             force_memory_only=bool(is_archived),
         )
 
+    fallback_hint = fallback_tracker.build_hint()
     return DraftGroundingResult(
         verdicts=verdicts,
         statuses=statuses,
@@ -4312,6 +4414,7 @@ def audit_draft_grounding(
         render_failed_pages=tuple(sorted(set(render_failed_pages))),
         advisory_flags=MappingProxyType(advisory_flags),
         untrusted_source_warnings=tuple(sorted(untrusted_source_warnings_set)),
+        decision_fallback=MappingProxyType(fallback_hint) if fallback_hint is not None else None,
     )
 
 

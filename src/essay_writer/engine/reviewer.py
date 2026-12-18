@@ -145,6 +145,7 @@ class ReviewContext:
         default_factory=lambda: {"audited": 0, "eligible": 0}
     )
     untrusted_source_warnings: tuple[str, ...] = ()
+    decision_fallback: Mapping[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         planned_out: dict[str, list[dict[str, Any]]] = {}
@@ -161,7 +162,7 @@ class ReviewContext:
             k: (dict(v) if isinstance(v, Mapping) else v)
             for k, v in self.semantic_audit_coverage.items()
         }
-        return {
+        payload: dict[str, Any] = {
             "essay_id": self.essay_id,
             "manuscript": self.manuscript.to_dict(),
             "contract": self.contract.to_dict() if self.contract is not None else None,
@@ -181,6 +182,9 @@ class ReviewContext:
             "untrusted": True,
             "untrusted_notice": UNTRUSTED_FENCE,
         }
+        if self.decision_fallback is not None:
+            payload["decision_fallback"] = dict(self.decision_fallback)
+        return payload
 
 
 def inspect_for_review(
@@ -228,6 +232,7 @@ def inspect_for_review(
     semantic_verdicts: dict[str, str] | None = None
     semantic_advisory_flags: dict[str, tuple[str, ...]] | None = None
     untrusted_source_warnings: tuple[str, ...] = ()
+    decision_fallback: Mapping[str, Any] | None = None
     semantic_statuses: dict[str, str] = {sid: "skipped_unopted" for sid in eligible_sids}
     semantic_coverage: dict[str, Any] = build_semantic_audit_coverage(
         semantic_statuses, eligible_sentence_ids=eligible_sids
@@ -287,10 +292,14 @@ def inspect_for_review(
             untrusted_source_warnings = tuple(grounding.untrusted_source_warnings)
             semantic_statuses = dict(grounding.statuses)
             semantic_coverage = dict(grounding.coverage)
+            decision_fallback = (
+                dict(grounding.decision_fallback) if grounding.decision_fallback else None
+            )
         except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
             semantic_verdicts = None
             semantic_advisory_flags = None
             untrusted_source_warnings = ()
+            decision_fallback = None
             semantic_statuses = {sid: "skipped_provider_error" for sid in eligible_sids}
             semantic_coverage = build_semantic_audit_coverage(
                 semantic_statuses, eligible_sentence_ids=eligible_sids
@@ -343,6 +352,7 @@ def inspect_for_review(
         planned_claims_by_section=planned_claims,
         semantic_audit_coverage=semantic_coverage,
         untrusted_source_warnings=untrusted_source_warnings,
+        decision_fallback=decision_fallback,
     )
 
 

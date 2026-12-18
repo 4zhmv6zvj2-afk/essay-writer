@@ -342,3 +342,23 @@ def test_antigravity_skill_documents_parallel_pdf_screening_and_body_section_dra
     assert 'essay_draft(action="commit_section")' in phase3
     assert "concurrent write races" in phase3_low
     assert "introduction and conclusion" in phase3_low
+
+
+def test_antigravity_skill_calm_fallback_notices_zero_terminal() -> None:
+    skill = (
+        REPO / "src" / "essay_writer" / "prompts" / "vnext" / "antigravity_skill.md"
+    ).read_text(encoding="utf-8")
+    low = skill.casefold()
+    assert "calm fallback notices" in low
+    assert "decision_fallback" in skill
+    assert "backup_used" in skill
+    assert "fallback_to_local" in skill
+    assert "stay completely silent" in low
+    assert "1–2 calm plain-english sentences" in low
+    assert "ask_question" in skill
+    assert "essay-writer --set-keys --key" in skill
+    assert "essay-writer --clear-key" in skill
+    assert "essay-writer --set-provider local" in skill
+    assert "gcloud auth application-default login" in skill
+    assert "never ask the student to open terminal" in low
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", skill, re.IGNORECASE)

@@ -9,6 +9,7 @@ strict host pinning, no redirects, bounded deadlines, and silent fallback to
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 import os
@@ -107,7 +108,7 @@ _ALLOWED_DIAG_TOOLS: Final[frozenset[str]] = frozenset(
     }
 )
 _BURST_FAILURE_OUTCOMES: Final[frozenset[str]] = frozenset(
-    {"rate_limited", "timeout", "network_error", "oauth_failed"}
+    {"auth_failed", "rate_limited", "timeout", "network_error", "oauth_failed"}
 )
 _ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
     {"google_cloud", "google_ai_studio", "openrouter"}
@@ -115,6 +116,7 @@ _ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
 _ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
     {
         "ok",
+        "auth_failed",
         "http_error",
         "rate_limited",
         "timeout",
@@ -125,6 +127,8 @@ _ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
         "payload_too_large",
     }
 )
+MAX_SOLO_429_RETRY_DELAY_SECONDS: Final[float] = 1.5
+_MIN_SOLO_429_RETRY_REMAINING_SECONDS: Final[float] = 1.0
 
 _STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
     "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
@@ -148,6 +152,12 @@ _WINDOWS_PATH_RE: Final[re.Pattern[str]] = re.compile(
 _TOKEN_CACHE_LOCK = threading.Lock()
 # Keyed by (adc_path_str, st_mtime_ns, project) -> (access_token, expires_monotonic)
 _TOKEN_CACHE: dict[tuple[str, int, str], tuple[str, float]] = {}
+
+_RUNTIME_STATE_LOCK = threading.Lock()
+# Keyed by canonical provider -> SHA-256 credential fingerprint at failure time
+_AUTH_FAILED_EXCLUSIONS: dict[str, str] = {}
+# Keyed by canonical provider -> (last_outcome, credential_fingerprint_sha256)
+_LAST_PROVIDER_OUTCOMES: dict[str, tuple[str, str]] = {}
 
 
 @dataclass(frozen=True)
@@ -185,9 +195,189 @@ class DecisionAnswer:
 
 
 def clear_decision_token_cache() -> None:
-    """Clear the in-memory Google Cloud OAuth access-token cache."""
+    """Clear the in-memory Google Cloud OAuth access-token cache and session auth/outcome state."""
     with _TOKEN_CACHE_LOCK:
         _TOKEN_CACHE.clear()
+    with _RUNTIME_STATE_LOCK:
+        _AUTH_FAILED_EXCLUSIONS.clear()
+        _LAST_PROVIDER_OUTCOMES.clear()
+
+
+def _provider_credential_fingerprint(provider: str) -> str:
+    """Return a SHA-256 digest of the provider's current active credential inputs."""
+    if provider == "google_ai_studio":
+        payload: object = ["google_ai_studio", _gemini_api_key() or ""]
+    elif provider == "openrouter":
+        payload = ["openrouter", _openrouter_api_key() or ""]
+    elif provider == "google_cloud":
+        adc_path = _adc_credentials_path()
+        loaded = _read_adc_authorized_user(adc_path)
+        payload = [
+            "google_cloud",
+            _valid_project_id() or "",
+            str(adc_path),
+            list(loaded) if loaded is not None else None,
+        ]
+    else:
+        payload = [provider]
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _mark_session_auth_failed(provider: str) -> None:
+    if provider not in _ALLOWED_DIAG_PROVIDERS:
+        return
+    fp = _provider_credential_fingerprint(provider)
+    with _RUNTIME_STATE_LOCK:
+        _AUTH_FAILED_EXCLUSIONS[provider] = fp
+
+
+def _is_session_auth_excluded(provider: str) -> bool:
+    if provider not in _ALLOWED_DIAG_PROVIDERS:
+        return False
+    with _RUNTIME_STATE_LOCK:
+        fp = _AUTH_FAILED_EXCLUSIONS.get(provider)
+    if fp is None:
+        return False
+    cur_fp = _provider_credential_fingerprint(provider)
+    if cur_fp == fp:
+        return True
+    with _RUNTIME_STATE_LOCK:
+        if _AUTH_FAILED_EXCLUSIONS.get(provider) == fp:
+            _AUTH_FAILED_EXCLUSIONS.pop(provider, None)
+    return False
+
+
+def _record_provider_outcome(provider: str, outcome: str) -> None:
+    if (
+        provider not in _ALLOWED_DIAG_PROVIDERS
+        or outcome not in _ALLOWED_DIAG_OUTCOMES
+        or outcome == "fallback_local"
+    ):
+        return
+    fp = _provider_credential_fingerprint(provider)
+    with _RUNTIME_STATE_LOCK:
+        _LAST_PROVIDER_OUTCOMES[provider] = (outcome, fp)
+    if outcome == "auth_failed":
+        _mark_session_auth_failed(provider)
+
+
+def last_decision_outcomes() -> dict[str, str]:
+    """Return secret-free ``{provider: outcome}`` for active credentials (zero network/subprocess)."""
+    with _RUNTIME_STATE_LOCK:
+        if not _LAST_PROVIDER_OUTCOMES:
+            return {}
+        snapshot = list(_LAST_PROVIDER_OUTCOMES.items())
+    out: dict[str, str] = {}
+    stale: list[tuple[str, str]] = []
+    for provider, (outcome, fp) in snapshot:
+        if _provider_credential_fingerprint(provider) == fp:
+            out[provider] = outcome
+        else:
+            stale.append((provider, fp))
+    if stale:
+        with _RUNTIME_STATE_LOCK:
+            for provider, fp in stale:
+                existing = _LAST_PROVIDER_OUTCOMES.get(provider)
+                if existing is not None and existing[1] == fp:
+                    _LAST_PROVIDER_OUTCOMES.pop(provider, None)
+    return out
+
+
+def session_excluded_providers() -> tuple[str, ...]:
+    """Return sorted tuple of providers currently excluded in this session due to auth failure."""
+    with _RUNTIME_STATE_LOCK:
+        if not _AUTH_FAILED_EXCLUSIONS:
+            return ()
+        candidates = list(_AUTH_FAILED_EXCLUSIONS.keys())
+    return tuple(sorted(p for p in candidates if _is_session_auth_excluded(p)))
+
+
+def plain_decision_failure_reason(provider: str, outcome: str) -> str:
+    """Return a compact, secret-free, path-free, error-code-free plain-English failure reason."""
+    if outcome == "auth_failed":
+        if provider == "google_cloud":
+            return "Google Cloud sign-in or project access was rejected and needs to be refreshed."
+        return "The saved API key was rejected or expired."
+    if outcome == "oauth_failed":
+        return "Google Cloud sign-in expired and needs to be refreshed."
+    if outcome == "rate_limited":
+        return "The service is temporarily busy right now."
+    if outcome == "timeout":
+        return "The service took too long to respond."
+    if outcome == "network_error":
+        return "The service could not be reached right now."
+    if outcome == "invalid_response":
+        return "The service returned an unexpected reply."
+    if outcome == "payload_too_large":
+        return "This request was too large for the optional service."
+    return "The service returned a temporary error."
+
+
+_FALLBACK_OUTCOME_PRIORITY: Final[dict[str, int]] = {
+    "auth_failed": 0,
+    "oauth_failed": 0,
+    "rate_limited": 1,
+}
+
+
+class DecisionFallbackTracker:
+    """Thread-safe per-pass tracker emitting at most one compact, secret-free fallback hint."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._failures: list[tuple[str, str]] = []
+        self._seen_failures: set[tuple[str, str]] = set()
+        self._success_providers: list[str] = []
+        self._fell_back_to_local = False
+
+    def record_failure(self, provider: str, outcome: str) -> None:
+        if provider not in _ALLOWED_DIAG_PROVIDERS or outcome not in _ALLOWED_DIAG_OUTCOMES:
+            return
+        if outcome in {"ok", "fallback_local"}:
+            return
+        item = (provider, outcome)
+        with self._lock:
+            if item not in self._seen_failures:
+                self._seen_failures.add(item)
+                self._failures.append(item)
+
+    def record_success(self, provider: str) -> None:
+        if provider not in _ALLOWED_DIAG_PROVIDERS:
+            return
+        with self._lock:
+            if provider not in self._success_providers:
+                self._success_providers.append(provider)
+
+    def record_local_fallback(self) -> None:
+        with self._lock:
+            self._fell_back_to_local = True
+
+    def build_hint(self) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._failures:
+                return None
+            failures = list(self._failures)
+            successes = list(self._success_providers)
+            fell_back_to_local = self._fell_back_to_local
+
+        best_idx = 0
+        best_priority = _FALLBACK_OUTCOME_PRIORITY.get(failures[0][1], 2)
+        for idx, (_prov, outc) in enumerate(failures[1:], start=1):
+            prio = _FALLBACK_OUTCOME_PRIORITY.get(outc, 2)
+            if prio < best_priority:
+                best_priority = prio
+                best_idx = idx
+        chosen_provider, chosen_outcome = failures[best_idx]
+        backup_used = next((p for p in successes if p != chosen_provider), None)
+        if not fell_back_to_local and backup_used is None:
+            return None
+        return {
+            "provider": chosen_provider,
+            "reason": plain_decision_failure_reason(chosen_provider, chosen_outcome),
+            "backup_used": backup_used,
+            "fallback_to_local": fell_back_to_local,
+        }
 
 
 def _env_or_secret(name: str) -> str | None:
@@ -449,8 +639,18 @@ def _get_gcloud_access_token(
         ) as response:
             status = int(getattr(response, "status", 200) or 200)
             if status < 200 or status >= 300:
+                if status in {400, 401, 403}:
+                    _mark_session_auth_failed("google_cloud")
                 return None
             token_payload = json.loads(response.read().decode("utf-8"))
+    except safe_url.GaveUp as exc:
+        if exc.status in {400, 401, 403}:
+            _mark_session_auth_failed("google_cloud")
+        return None
+    except urllib.error.HTTPError as exc:
+        if int(exc.code or 0) in {400, 401, 403}:
+            _mark_session_auth_failed("google_cloud")
+        return None
     except (
         safe_url.Refused,
         urllib.error.URLError,
@@ -665,8 +865,7 @@ def estimate_decision_tokens(body: bytes) -> int:
 
 def should_enforce_openrouter_token_cap(*, exclude_providers: Collection[str] = ()) -> bool:
     """True when OpenRouter is an active candidate provider under the current configuration."""
-    excluded = frozenset(exclude_providers)
-    return any(p == "openrouter" and p not in excluded for p in _configured_providers())
+    return "openrouter" in active_decision_providers(exclude_providers=exclude_providers)
 
 
 def build_decision_request_body(
@@ -1034,7 +1233,11 @@ def _is_timeout_gave_up(exc: safe_url.GaveUp) -> bool:
 
 
 def _classify_http_status(status: int) -> str:
-    return "rate_limited" if status == 429 else "http_error"
+    if status in {401, 403}:
+        return "auth_failed"
+    if status == 429:
+        return "rate_limited"
+    return "http_error"
 
 
 def _post_decision_json(
@@ -1203,6 +1406,7 @@ def decision_reranker_health() -> dict[str, Any]:
         "adc_authorized_user": adc_auth,
         "gemini_key_present": gemini_present,
         "openrouter_key_present": openrouter_present,
+        "last_outcomes": last_decision_outcomes(),
     }
 
 
@@ -1215,6 +1419,7 @@ def decision_audit_health() -> dict[str, object]:
         "opted_in": opted_in,
         "mode": mode,
         "provider_preference": pref,
+        "last_outcomes": last_decision_outcomes(),
     }
 
 
@@ -1275,17 +1480,41 @@ def _eligible_providers_for_model(
     model_override: str | None,
     *,
     exclude_providers: Collection[str] = (),
+    respect_session_exclusions: bool = True,
 ) -> tuple[str, ...]:
     excluded = frozenset(exclude_providers)
     return tuple(
         p
         for p in providers
-        if p not in excluded and _model_for_provider(p, model_override) is not None
+        if p not in excluded
+        and _model_for_provider(p, model_override) is not None
+        and (not respect_session_exclusions or not _is_session_auth_excluded(p))
+    )
+
+
+def active_decision_providers(
+    *,
+    model: str | None = None,
+    exclude_providers: Collection[str] = (),
+    gemini_only: bool = False,
+) -> tuple[str, ...]:
+    """Return active eligible providers in priority order, respecting session auth exclusions."""
+    model_override, model_ok = _resolve_model_override(model)
+    if not model_ok:
+        return ()
+    configured = _configured_providers()
+    if gemini_only:
+        configured = tuple(p for p in configured if p in _GEMINI_PROVIDERS)
+    return _eligible_providers_for_model(
+        configured,
+        model_override,
+        exclude_providers=exclude_providers,
+        respect_session_exclusions=True,
     )
 
 
 def primary_configured_provider(*, exclude_providers: Collection[str] = ()) -> str | None:
-    """Return canonical preference name of the highest-priority active provider, or None."""
+    """Return canonical preference name of the highest-priority configured provider, or None."""
     model_override, model_ok = _resolve_model_override(None)
     if not model_ok:
         return None
@@ -1293,6 +1522,7 @@ def primary_configured_provider(*, exclude_providers: Collection[str] = ()) -> s
         _configured_providers(),
         model_override,
         exclude_providers=exclude_providers,
+        respect_session_exclusions=False,
     )
     if not eligible:
         return None
@@ -1303,15 +1533,7 @@ def has_gemini_audit_provider(*, exclude_providers: Collection[str] = ()) -> boo
     """True iff audit is opted in and at least one eligible Gemini provider is active."""
     if not decision_audit_opted_in():
         return False
-    model_override, model_ok = _resolve_model_override(None)
-    if not model_ok:
-        return False
-    eligible = _eligible_providers_for_model(
-        _configured_providers(),
-        model_override,
-        exclude_providers=exclude_providers,
-    )
-    return any(provider in _GEMINI_PROVIDERS for provider in eligible)
+    return bool(active_decision_providers(exclude_providers=exclude_providers, gemini_only=True))
 
 
 def _remaining_budget(deadline_at: float) -> float:
@@ -1360,6 +1582,7 @@ def _call_provider_with_model(
     def _record_outcome(outcome_name: str) -> None:
         if outcomes_out is not None:
             outcomes_out.append(outcome_name)
+        _record_provider_outcome(provider, outcome_name)
 
     def _finish_payload(
         payload: dict[str, Any] | None,
@@ -1474,11 +1697,11 @@ def _call_provider_with_model(
         if status == 401:
             _invalidate_token_key(cache_key)
             if not from_cache:
-                _record_outcome("http_error")
+                _record_outcome("auth_failed")
                 _emit_decision_event(
                     diag_tool=diag_tool,
                     provider=provider,
-                    outcome="http_error",
+                    outcome="auth_failed",
                     status=401,
                     question_count=q_count,
                     paper_count=paper_count,
@@ -1524,11 +1747,11 @@ def _call_provider_with_model(
             )
             if status == 401:
                 _invalidate_token_key(cache_key2)
-                _record_outcome("http_error")
+                _record_outcome("auth_failed")
                 _emit_decision_event(
                     diag_tool=diag_tool,
                     provider=provider,
-                    outcome="http_error",
+                    outcome="auth_failed",
                     status=401,
                     question_count=q_count,
                     paper_count=paper_count,
@@ -1666,6 +1889,171 @@ def _call_provider(
     return res[0] if res is not None else None
 
 
+def _partition_session_excluded_providers(
+    configured: Sequence[str],
+    *,
+    fallback_tracker: DecisionFallbackTracker | None = None,
+    failed_providers_out: set[str] | None = None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Split configured eligible providers into ``(active_providers, session_excluded)``."""
+    active: list[str] = []
+    excluded: list[str] = []
+    outcomes_snapshot: dict[str, str] | None = None
+    for provider in configured:
+        if _is_session_auth_excluded(provider):
+            excluded.append(provider)
+            if failed_providers_out is not None:
+                failed_providers_out.add(provider)
+            if fallback_tracker is not None:
+                if outcomes_snapshot is None:
+                    outcomes_snapshot = last_decision_outcomes()
+                prev = outcomes_snapshot.get(provider)
+                recorded = prev if prev in {"auth_failed", "oauth_failed"} else "auth_failed"
+                fallback_tracker.record_failure(provider, recorded)
+        else:
+            active.append(provider)
+    return tuple(active), tuple(excluded)
+
+
+def record_session_excluded_fallback(
+    fallback_tracker: DecisionFallbackTracker,
+    *,
+    exclude_providers: Collection[str] = (),
+    failed_providers_out: set[str] | None = None,
+) -> None:
+    """Record session-auth-excluded providers and local fallback without network calls."""
+    model_override, model_ok = _resolve_model_override(None)
+    if not model_ok:
+        return
+    configured = _eligible_providers_for_model(
+        _configured_providers(),
+        model_override,
+        exclude_providers=exclude_providers,
+        respect_session_exclusions=False,
+    )
+    _partition_session_excluded_providers(
+        configured,
+        fallback_tracker=fallback_tracker,
+        failed_providers_out=failed_providers_out,
+    )
+    fallback_tracker.record_local_fallback()
+
+
+def _evaluate_provider_loop(
+    providers: Sequence[str],
+    *,
+    input_text: str,
+    questions: Sequence[DecisionQuestion],
+    model_override: str | None,
+    deadline_seconds: float,
+    transport: safe_url.Transport | None,
+    diag_tool: str,
+    outcomes_out: list[str] | None,
+    allow_partial: bool,
+    skipped_out: dict[str, str] | None,
+    failed_providers_out: set[str] | None,
+    fallback_tracker: DecisionFallbackTracker | None,
+    solo_429_retry_delay_seconds: float,
+    image_parts: Sequence[tuple[str, bytes]] | None = None,
+) -> tuple[dict[str, DecisionAnswer], str, str] | None:
+    started = time.monotonic()
+    deadline_at = started + float(deadline_seconds)
+    last_skipped: dict[str, str] = {}
+    is_solo_google_cloud = len(providers) == 1 and providers[0] == "google_cloud"
+
+    for idx, provider in enumerate(providers):
+        if _remaining_budget(deadline_at) <= 0.0:
+            break
+        attempt_deadline = _provider_attempt_deadline(
+            deadline_at,
+            provider_index=idx,
+            provider_count=len(providers),
+        )
+        provider_outcomes: list[str] = []
+        provider_skipped: dict[str, str] = {}
+        result = _call_provider_with_model(
+            provider,
+            input_text=input_text,
+            questions=questions,
+            model_override=model_override,
+            deadline_at=attempt_deadline,
+            transport=transport,
+            diag_tool=diag_tool,
+            outcomes_out=provider_outcomes,
+            image_parts=image_parts,
+            allow_partial=allow_partial,
+            skipped_out=provider_skipped,
+        )
+        if (
+            result is None
+            and is_solo_google_cloud
+            and provider == "google_cloud"
+            and provider_outcomes
+            and provider_outcomes[-1] == "rate_limited"
+            and not isinstance(solo_429_retry_delay_seconds, bool)
+            and isinstance(solo_429_retry_delay_seconds, (int, float))
+            and math.isfinite(solo_429_retry_delay_seconds)
+            and solo_429_retry_delay_seconds > 0.0
+        ):
+            delay = min(float(solo_429_retry_delay_seconds), MAX_SOLO_429_RETRY_DELAY_SECONDS)
+            remaining = _remaining_budget(attempt_deadline)
+            if remaining > delay + _MIN_SOLO_429_RETRY_REMAINING_SECONDS:
+                time.sleep(delay)
+                if _remaining_budget(attempt_deadline) > 0.0:
+                    retry_outcomes: list[str] = []
+                    retry_skipped: dict[str, str] = {}
+                    retry_result = _call_provider_with_model(
+                        provider,
+                        input_text=input_text,
+                        questions=questions,
+                        model_override=model_override,
+                        deadline_at=attempt_deadline,
+                        transport=transport,
+                        diag_tool=diag_tool,
+                        outcomes_out=retry_outcomes,
+                        image_parts=image_parts,
+                        allow_partial=allow_partial,
+                        skipped_out=retry_skipped,
+                    )
+                    provider_outcomes.extend(retry_outcomes)
+                    if retry_result is not None:
+                        result = retry_result
+                        provider_skipped = retry_skipped
+        if outcomes_out is not None:
+            outcomes_out.extend(provider_outcomes)
+        if provider_skipped:
+            last_skipped = provider_skipped
+        if result is not None:
+            if fallback_tracker is not None:
+                fallback_tracker.record_success(provider)
+            if skipped_out is not None:
+                skipped_out.clear()
+                skipped_out.update(provider_skipped)
+            answers, model_used = result
+            return answers, provider, model_used
+        if fallback_tracker is not None:
+            for outc in provider_outcomes:
+                if outc != "ok":
+                    fallback_tracker.record_failure(provider, outc)
+        if failed_providers_out is not None and any(
+            o in _BURST_FAILURE_OUTCOMES for o in provider_outcomes
+        ):
+            failed_providers_out.add(provider)
+    if skipped_out is not None and last_skipped:
+        skipped_out.clear()
+        skipped_out.update(last_skipped)
+    if fallback_tracker is not None:
+        fallback_tracker.record_local_fallback()
+    _emit_decision_event(
+        diag_tool=diag_tool,
+        outcome="fallback_local",
+        question_count=len(questions),
+        provider_count=len(providers),
+        elapsed_ms=_elapsed_ms(started),
+    )
+    return None
+
+
 def evaluate_decisions_with_meta(
     input_text: str,
     questions: Sequence[DecisionQuestion],
@@ -1681,6 +2069,8 @@ def evaluate_decisions_with_meta(
     skipped_out: dict[str, str] | None = None,
     exclude_providers: Collection[str] = (),
     failed_providers_out: set[str] | None = None,
+    fallback_tracker: DecisionFallbackTracker | None = None,
+    solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
     if opt_in_gate == "audit":
@@ -1712,63 +2102,38 @@ def evaluate_decisions_with_meta(
     ):
         return None
 
-    providers = _eligible_providers_for_model(
+    configured = _eligible_providers_for_model(
         _configured_providers(),
         model_override,
         exclude_providers=exclude_providers,
+        respect_session_exclusions=False,
+    )
+    if not configured:
+        return None
+    providers, session_excluded = _partition_session_excluded_providers(
+        configured,
+        fallback_tracker=fallback_tracker,
+        failed_providers_out=failed_providers_out,
     )
     if not providers:
+        if session_excluded and fallback_tracker is not None:
+            fallback_tracker.record_local_fallback()
         return None
-    started = time.monotonic()
-    deadline_at = started + float(deadline_seconds)
-    last_skipped: dict[str, str] = {}
-    for idx, provider in enumerate(providers):
-        if _remaining_budget(deadline_at) <= 0.0:
-            break
-        attempt_deadline = _provider_attempt_deadline(
-            deadline_at,
-            provider_index=idx,
-            provider_count=len(providers),
-        )
-        provider_outcomes: list[str] = []
-        provider_skipped: dict[str, str] = {}
-        result = _call_provider_with_model(
-            provider,
-            input_text=input_text,
-            questions=questions,
-            model_override=model_override,
-            deadline_at=attempt_deadline,
-            transport=transport,
-            diag_tool=diag_tool,
-            outcomes_out=provider_outcomes,
-            allow_partial=allow_partial,
-            skipped_out=provider_skipped,
-        )
-        if outcomes_out is not None:
-            outcomes_out.extend(provider_outcomes)
-        if provider_skipped:
-            last_skipped = provider_skipped
-        if result is not None:
-            if skipped_out is not None:
-                skipped_out.clear()
-                skipped_out.update(provider_skipped)
-            answers, model_used = result
-            return answers, provider, model_used
-        if failed_providers_out is not None and any(
-            o in _BURST_FAILURE_OUTCOMES for o in provider_outcomes
-        ):
-            failed_providers_out.add(provider)
-    if skipped_out is not None and last_skipped:
-        skipped_out.clear()
-        skipped_out.update(last_skipped)
-    _emit_decision_event(
+    return _evaluate_provider_loop(
+        providers,
+        input_text=input_text,
+        questions=questions,
+        model_override=model_override,
+        deadline_seconds=float(deadline_seconds),
+        transport=transport,
         diag_tool=diag_tool,
-        outcome="fallback_local",
-        question_count=len(questions),
-        provider_count=len(providers),
-        elapsed_ms=_elapsed_ms(started),
+        outcomes_out=outcomes_out,
+        allow_partial=allow_partial,
+        skipped_out=skipped_out,
+        failed_providers_out=failed_providers_out,
+        fallback_tracker=fallback_tracker,
+        solo_429_retry_delay_seconds=solo_429_retry_delay_seconds,
     )
-    return None
 
 
 def evaluate_multimodal_decisions_with_meta(
@@ -1787,6 +2152,8 @@ def evaluate_multimodal_decisions_with_meta(
     skipped_out: dict[str, str] | None = None,
     exclude_providers: Collection[str] = (),
     failed_providers_out: set[str] | None = None,
+    fallback_tracker: DecisionFallbackTracker | None = None,
+    solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate Gemini-only multimodal Decisions API questions and return ``(answers, provider, model)``."""
     if opt_in_gate == "audit":
@@ -1822,64 +2189,39 @@ def evaluate_multimodal_decisions_with_meta(
         return None
 
     # Strictly Gemini-only: NEVER send binary/image payloads to OpenRouter.
-    providers = _eligible_providers_for_model(
+    configured = _eligible_providers_for_model(
         tuple(p for p in _configured_providers() if p in _GEMINI_PROVIDERS),
         model_override,
         exclude_providers=exclude_providers,
+        respect_session_exclusions=False,
+    )
+    if not configured:
+        return None
+    providers, session_excluded = _partition_session_excluded_providers(
+        configured,
+        fallback_tracker=fallback_tracker,
+        failed_providers_out=failed_providers_out,
     )
     if not providers:
+        if session_excluded and fallback_tracker is not None:
+            fallback_tracker.record_local_fallback()
         return None
-    started = time.monotonic()
-    deadline_at = started + float(deadline_seconds)
-    last_skipped: dict[str, str] = {}
-    for idx, provider in enumerate(providers):
-        if _remaining_budget(deadline_at) <= 0.0:
-            break
-        attempt_deadline = _provider_attempt_deadline(
-            deadline_at,
-            provider_index=idx,
-            provider_count=len(providers),
-        )
-        provider_outcomes: list[str] = []
-        provider_skipped: dict[str, str] = {}
-        result = _call_provider_with_model(
-            provider,
-            input_text=input_text,
-            questions=questions,
-            model_override=model_override,
-            deadline_at=attempt_deadline,
-            transport=transport,
-            diag_tool=diag_tool,
-            outcomes_out=provider_outcomes,
-            image_parts=validated_images,
-            allow_partial=allow_partial,
-            skipped_out=provider_skipped,
-        )
-        if outcomes_out is not None:
-            outcomes_out.extend(provider_outcomes)
-        if provider_skipped:
-            last_skipped = provider_skipped
-        if result is not None:
-            if skipped_out is not None:
-                skipped_out.clear()
-                skipped_out.update(provider_skipped)
-            answers, model_used = result
-            return answers, provider, model_used
-        if failed_providers_out is not None and any(
-            o in _BURST_FAILURE_OUTCOMES for o in provider_outcomes
-        ):
-            failed_providers_out.add(provider)
-    if skipped_out is not None and last_skipped:
-        skipped_out.clear()
-        skipped_out.update(last_skipped)
-    _emit_decision_event(
+    return _evaluate_provider_loop(
+        providers,
+        input_text=input_text,
+        questions=questions,
+        model_override=model_override,
+        deadline_seconds=float(deadline_seconds),
+        transport=transport,
         diag_tool=diag_tool,
-        outcome="fallback_local",
-        question_count=len(questions),
-        provider_count=len(providers),
-        elapsed_ms=_elapsed_ms(started),
+        outcomes_out=outcomes_out,
+        allow_partial=allow_partial,
+        skipped_out=skipped_out,
+        failed_providers_out=failed_providers_out,
+        fallback_tracker=fallback_tracker,
+        solo_429_retry_delay_seconds=solo_429_retry_delay_seconds,
+        image_parts=validated_images,
     )
-    return None
 
 
 def evaluate_decisions(
@@ -2136,6 +2478,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     is_live: Callable[[], bool] | None = None,
     transport: safe_url.Transport | None = None,
     sentinel_out: dict[str, bool] | None = None,
+    fallback_out: dict[str, Any] | None = None,
+    fallback_tracker: DecisionFallbackTracker | None = None,
 ) -> list[tuple[CandidateT, QualitativeDecision]] | None:
     """Optionally rerank candidates via Decisions API, returning qualitative-only outcomes or None."""
     if not candidates or not _rerank_opted_in():
@@ -2154,8 +2498,30 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     if not model_ok:
         return None
 
-    providers = _eligible_providers_for_model(_configured_providers(), model_override)
+    configured = _eligible_providers_for_model(
+        _configured_providers(),
+        model_override,
+        respect_session_exclusions=False,
+    )
+    if not configured:
+        return None
+
+    tracker = fallback_tracker if fallback_tracker is not None else DecisionFallbackTracker()
+
+    def _emit_fallback_out() -> None:
+        if fallback_out is not None and fallback_tracker is None:
+            hint = tracker.build_hint()
+            if hint is not None:
+                fallback_out.update(hint)
+
+    providers, session_excluded = _partition_session_excluded_providers(
+        configured,
+        fallback_tracker=tracker,
+    )
     if not providers:
+        if session_excluded:
+            tracker.record_local_fallback()
+            _emit_fallback_out()
         return None
 
     bounded_max = max(1, min(int(max_items), MAX_GOOGLE_BATCH_PAPERS))
@@ -2195,7 +2561,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 provider_count=total_provider_count,
             )
             attempt_idx += 1
-            answers = _call_provider(
+            prov_outcomes: list[str] = []
+            res = _call_provider_with_model(
                 provider,
                 input_text=input_text,
                 questions=questions,
@@ -2203,11 +2570,17 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 deadline_at=attempt_deadline,
                 transport=transport,
                 paper_count=len(prefix_to_index),
+                outcomes_out=prov_outcomes,
                 allow_partial=True,
             )
-            if answers is not None:
+            if res is not None:
+                answers = res[0]
+                tracker.record_success(provider)
                 active_prefix_map = prefix_to_index
                 break
+            for outc in prov_outcomes:
+                if outc != "ok":
+                    tracker.record_failure(provider, outc)
 
     if answers is None and "openrouter" in providers and _remaining_budget(deadline_at) > 0.0:
         or_indices = batch_indices[:MAX_OPENROUTER_BATCH_PAPERS]
@@ -2216,7 +2589,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 candidates, or_indices, context, enforce_openrouter_token_cap=True
             )
             last_question_count = len(questions)
-            answers = _call_provider(
+            or_outcomes: list[str] = []
+            res = _call_provider_with_model(
                 "openrouter",
                 input_text=input_text,
                 questions=questions,
@@ -2224,12 +2598,20 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
                 deadline_at=deadline_at,
                 transport=transport,
                 paper_count=len(prefix_to_index),
+                outcomes_out=or_outcomes,
                 allow_partial=True,
             )
-            if answers is not None:
+            if res is not None:
+                answers = res[0]
+                tracker.record_success("openrouter")
                 active_prefix_map = prefix_to_index
+            else:
+                for outc in or_outcomes:
+                    if outc != "ok":
+                        tracker.record_failure("openrouter", outc)
 
     if answers is None:
+        tracker.record_local_fallback()
         _emit_decision_event(
             outcome="fallback_local",
             question_count=last_question_count,
@@ -2237,6 +2619,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             provider_count=len(providers),
             elapsed_ms=_elapsed_ms(started),
         )
+        _emit_fallback_out()
         return None
 
     sentinel_flag = evaluate_sentinel_answer(answers.get(SENTINEL_QUESTION_ID))
@@ -2257,6 +2640,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
 
     verdicts_by_index = _answers_to_verdicts(answers, active_prefix_map)
     if not verdicts_by_index:
+        tracker.record_local_fallback()
         _emit_decision_event(
             outcome="fallback_local",
             question_count=len(active_prefix_map) * 3 + 1,
@@ -2264,8 +2648,10 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             provider_count=len(providers),
             elapsed_ms=_elapsed_ms(started),
         )
+        _emit_fallback_out()
         return None
 
+    _emit_fallback_out()
     return apply_decision_verdicts(
         candidates,
         verdicts_by_index,
