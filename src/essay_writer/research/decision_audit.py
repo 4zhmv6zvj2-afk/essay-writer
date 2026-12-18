@@ -1152,17 +1152,23 @@ def _cache_store_many(
     ] = (),
     provider_preference: str = "",
     expected_primary_provider: str | None = None,
+    expected_multimodal_primary_provider: str | None = None,
     force_memory_only: bool = False,
 ) -> None:
     validated_items: list[tuple[AuditKind, str, dict[str, Any]]] = []
     for audit_kind, cache_key, raw_entry in items:
         if not isinstance(cache_key, str) or not cache_key:
             continue
+        item_expected_primary = (
+            expected_multimodal_primary_provider
+            if audit_kind == "claim_multimodal" and expected_multimodal_primary_provider is not None
+            else expected_primary_provider
+        )
         sanitized = _sanitize_cache_entry_for_write(
             audit_kind,
             raw_entry,
             provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
+            expected_primary_provider=item_expected_primary,
         )
         if sanitized is not None:
             validated_items.append((audit_kind, cache_key, sanitized))
@@ -1171,11 +1177,16 @@ def _cache_store_many(
     for s_kind, s_key, raw_s_entry in sentinel_items:
         if not isinstance(s_key, str) or not s_key:
             continue
+        s_expected_primary = (
+            expected_multimodal_primary_provider
+            if s_kind == "claim_multimodal" and expected_multimodal_primary_provider is not None
+            else expected_primary_provider
+        )
         sanitized_s = _sanitize_sentinel_entry_for_write(
             raw_s_entry,
             audit_kind=s_kind,
             provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
+            expected_primary_provider=s_expected_primary,
         )
         if sanitized_s is not None:
             validated_sentinel.append((s_key, sanitized_s))
@@ -3507,6 +3518,11 @@ def audit_draft_grounding(
         if (decision_client.decision_audit_opted_in() and live_check())
         else None
     )
+    expected_mm_primary = (
+        decision_client.primary_configured_provider(gemini_only=True)
+        if expected_primary is not None
+        else None
+    )
     if expected_primary is None or evidence is None or not evidence.records:
         for sid in eligible_sids:
             statuses[sid] = "skipped_unopted"
@@ -3717,7 +3733,7 @@ def audit_draft_grounding(
                         ck,
                         audit_kind="claim_multimodal",
                         provider_preference=provider_pref,
-                        expected_primary_provider=expected_primary,
+                        expected_primary_provider=expected_mm_primary,
                     )
                     if cached_mm_hit is not None:
                         cached_mm_lbl, cached_mm_adv, cached_mm_prov, cached_mm_model = (
@@ -3739,7 +3755,7 @@ def audit_draft_grounding(
                     resolved_dir,
                     audit_kind="claim_multimodal",
                     provider_preference=provider_pref,
-                    expected_primary_provider=expected_primary,
+                    expected_primary_provider=expected_mm_primary,
                 ):
                     mm_hits_by_pm_sid: dict[tuple[str, str, str], list[_GroundingCandidate]] = {}
                     for cand_hit, h_prov, h_model in mm_cached_hits:
@@ -3815,7 +3831,7 @@ def audit_draft_grounding(
                                     s_key,
                                     audit_kind="claim_multimodal",
                                     provider_preference=provider_pref,
-                                    expected_primary_provider=expected_primary,
+                                    expected_primary_provider=expected_mm_primary,
                                 )
                                 is True
                             ):
@@ -3843,7 +3859,7 @@ def audit_draft_grounding(
                         resolved_dir,
                         fp_key,
                         provider_preference=provider_pref,
-                        expected_primary_provider=expected_primary,
+                        expected_primary_provider=expected_mm_primary,
                     )
                     if cached_failed is not None:
                         render_failed_pages.extend(cached_failed)
@@ -4081,8 +4097,8 @@ def audit_draft_grounding(
                                 provider_pref
                                 if provider_pref in {"google_cloud", "gemini"}
                                 else (
-                                    expected_primary
-                                    if expected_primary in {"google_cloud", "gemini"}
+                                    expected_mm_primary
+                                    if expected_mm_primary in {"google_cloud", "gemini"}
                                     else None
                                 )
                             )
@@ -4401,6 +4417,7 @@ def audit_draft_grounding(
             sentinel_items=pending_sentinel_writes,
             provider_preference=provider_pref,
             expected_primary_provider=expected_primary,
+            expected_multimodal_primary_provider=expected_mm_primary,
             force_memory_only=bool(is_archived),
         )
 

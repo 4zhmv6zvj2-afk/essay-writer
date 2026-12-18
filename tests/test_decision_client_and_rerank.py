@@ -1583,20 +1583,20 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
 
     monkeypatch.setattr(safe_url, "open_url", _ok_transport)
 
-    # 1. Default ("auto"): prefers Google Cloud.
+    # 1. Default ("auto"): prefers Google AI Studio -> OpenRouter -> Google Cloud.
     assert decision_client._provider_preference() == "auto"
     assert decision_client._configured_providers() == (
-        "google_cloud",
         "google_ai_studio",
         "openrouter",
+        "google_cloud",
     )
     h_auto = decision_client.decision_reranker_health()
     assert h_auto["enabled"] is True
-    assert h_auto["mode"] == "google_cloud"
+    assert h_auto["mode"] == "gemini_api_key"
     assert h_auto["provider_preference"] == "auto"
     res_auto = decision_client.evaluate_decisions("paper text", q)
     assert res_auto is not None
-    assert called_hosts == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
+    assert called_hosts == ["generativelanguage.googleapis.com"]
 
     # 2. Pinned "openrouter": uses ONLY OpenRouter, never Google Cloud or Gemini.
     called_hosts.clear()
@@ -2112,16 +2112,18 @@ def test_decision_end_to_end_monotonic_deadline_budget(
 
     seen_calls: list[tuple[str, float]] = []
 
-    # Under auto with multiple providers, primary (google_cloud) is capped at half the budget (5.0s)
-    # so a slow primary fails over cleanly to AI Studio with remaining budget instead of starving it.
+    # Under auto with multiple providers, primary (google_ai_studio) is capped at half the budget (5.0s)
+    # so a slow primary fails over cleanly to OpenRouter (leaving half the remaining 4.5s for Google Cloud).
     def slow_primary_falls_back_under_auto(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         dl = float(kwargs["deadline_seconds"])
         seen_calls.append((host, dl))
-        if host == "oauth2.googleapis.com":
-            now["t"] += 5.5  # exceeds primary 5.0s sub-deadline, leaves 4.5s for fallback
-            return _resp({"access_token": "tok-dl-1", "expires_in": 3600})
         if host == "generativelanguage.googleapis.com":
+            now["t"] += (
+                5.5  # exceeds primary 5.0s sub-deadline, leaves 4.5s for remaining fallbacks
+            )
+            return _resp({"error": "slow"}, status=503)
+        if host == "openrouter.ai":
             return _resp({"answers": {"q1": 0.77}})
         raise AssertionError(f"unexpected host {host}")
 
@@ -2131,8 +2133,8 @@ def test_decision_end_to_end_monotonic_deadline_budget(
     assert auto_res is not None
     assert auto_res["q1"].probability == pytest.approx(0.77)
     assert seen_calls == [
-        ("oauth2.googleapis.com", pytest.approx(5.0)),
-        ("generativelanguage.googleapis.com", pytest.approx(2.25)),
+        ("generativelanguage.googleapis.com", pytest.approx(5.0)),
+        ("openrouter.ai", pytest.approx(2.25)),
     ]
 
     # Single pinned provider gets the full 10.0s monotonic budget and aborts once exhausted.

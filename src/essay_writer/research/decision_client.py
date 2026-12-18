@@ -1367,12 +1367,12 @@ def _resolve_decision_health_state(
     mode: Literal["local_only", "google_cloud", "gemini_api_key", "openrouter"] = "local_only"
     if opted_in and model_ok and pref not in {"local", "invalid"}:
         if pref == "auto":
-            if google_model_ok and project_present and adc_auth:
-                mode = "google_cloud"
-            elif google_model_ok and gemini_present:
+            if google_model_ok and gemini_present:
                 mode = "gemini_api_key"
             elif openrouter_present:
                 mode = "openrouter"
+            elif google_model_ok and project_present and adc_auth:
+                mode = "google_cloud"
         elif pref == "google_cloud":
             if google_model_ok and project_present and adc_auth:
                 mode = "google_cloud"
@@ -1444,12 +1444,12 @@ def _configured_providers() -> tuple[str, ...]:
         return ()
 
     providers: list[str] = []
-    if has_gcp:
-        providers.append("google_cloud")
     if has_gemini:
         providers.append("google_ai_studio")
     if has_openrouter:
         providers.append("openrouter")
+    if has_gcp:
+        providers.append("google_cloud")
     return tuple(providers)
 
 
@@ -1513,13 +1513,20 @@ def active_decision_providers(
     )
 
 
-def primary_configured_provider(*, exclude_providers: Collection[str] = ()) -> str | None:
+def primary_configured_provider(
+    *,
+    exclude_providers: Collection[str] = (),
+    gemini_only: bool = False,
+) -> str | None:
     """Return canonical preference name of the highest-priority configured provider, or None."""
     model_override, model_ok = _resolve_model_override(None)
     if not model_ok:
         return None
+    configured = _configured_providers()
+    if gemini_only:
+        configured = tuple(p for p in configured if p in _GEMINI_PROVIDERS)
     eligible = _eligible_providers_for_model(
-        _configured_providers(),
+        configured,
         model_override,
         exclude_providers=exclude_providers,
         respect_session_exclusions=False,
