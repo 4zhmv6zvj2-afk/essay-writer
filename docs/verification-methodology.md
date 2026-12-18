@@ -41,7 +41,7 @@ flowchart LR
     R -->|"build_review_verdict +<br/>record_review_verdict + Compile checks"| St["Student Output<br/>(Qualitative feedback, no AI floats)"]
 ```
 
-**Opt-in & provider routing (`decision_client.py`):** Stage 1 runs only when `safe_url.resolver_mode() == "live"` and explicitly enabled via `ESSAY_WRITER_DECISION_RERANK` (Phase 2) or `ESSAY_WRITER_DECISION_AUDIT` (Stop 1 & Phase 4). Auto provider priority is `google_cloud` (`gemini-decision-2`) → `google_ai_studio` (alias `gemini`) → `openrouter` (`microsoft/microsoft-decision-1.1`). If disabled, offline, unconfigured, or over budget, Essay Writer uses a **degraded fail-safe fallback**: Phase 2 reverts cleanly to local lexical ranking, Stop 1 returns no semantic warnings (`None`/empty), and Phase 4 records skipped `semantic_audit_coverage` statuses while keeping deterministic checks and Stage 2 reviewer inspection active.
+**Opt-in & provider routing (`decision_client.py`):** Stage 1 runs only when `safe_url.resolver_mode() == "live"` and explicitly enabled via `ESSAY_WRITER_DECISION_RERANK` (Phase 2) or `ESSAY_WRITER_DECISION_AUDIT` (Stop 1 & Phase 4). Auto provider priority is `google_ai_studio` (alias `gemini`, `gemini-decision-2`) → `openrouter` (`microsoft/microsoft-decision-1.1`) → `google_cloud` (`gemini-decision-2`). If disabled, offline, unconfigured, or over budget, Essay Writer uses a **degraded fail-safe fallback**: Phase 2 reverts cleanly to local lexical ranking, Stop 1 returns no semantic warnings (`None`/empty), and Phase 4 records skipped `semantic_audit_coverage` statuses while keeping deterministic checks and Stage 2 reviewer inspection active.
 
 ---
 

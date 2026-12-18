@@ -2013,7 +2013,7 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     )
     store.save_manuscript(ms, actor="assistant")
 
-    # Configure both google_cloud (broken OAuth) and google_ai_studio (healthy) under auto.
+    # Configure both google_ai_studio (broken key) and google_cloud (healthy OAuth) under auto.
     gcloud_dir = tmp_path / "gcloud"
     gcloud_dir.mkdir(parents=True, exist_ok=True)
     (gcloud_dir / "application_default_credentials.json").write_text(
@@ -2029,7 +2029,7 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     )
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "burst-scope-proj-1")
-    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("HealthyAiStudio"))
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("BrokenAiStudio"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -2037,11 +2037,13 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
 
     called_hosts: list[str] = []
 
-    def transport_gcp_fails_aistudio_ok(url: str, **kwargs: Any) -> safe_url.Response:
+    def transport_aistudio_401_gcp_ok(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         called_hosts.append(host)
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "invalid_api_key"}, status=401)
         if host == "oauth2.googleapis.com":
-            return _resp({"error": "invalid_grant"}, status=400)
+            return _resp({"access_token": "tok-healthy-gcp", "expires_in": 3600})
         body = json.loads(kwargs["data"].decode("utf-8"))
         # Multimodal request uses list input; text claim uses string input.
         if isinstance(body.get("input"), list):
@@ -2052,19 +2054,43 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
             {"answers": {"c01": {"choice": "supported"}, "c01_rev": {"probability": 0.05}}}
         )
 
-    monkeypatch.setattr(safe_url, "open_url", transport_gcp_fails_aistudio_ok)
+    monkeypatch.setattr(safe_url, "open_url", transport_aistudio_401_gcp_ok)
     rctx = inspect_for_review(
         seq_id,
         db_path=seq_folder / "sequence.db",
         include_semantic_audit=True,
     )
-    # Visual lane failed OAuth on google_cloud -> fell back to AI Studio;
-    # google_cloud was then circuit-broken so text lane went STRAIGHT to AI Studio (only 1 OAuth call total)!
+    # Visual lane failed auth on AI Studio -> fell back to Google Cloud;
+    # AI Studio was then circuit-broken so text lane went STRAIGHT to Google Cloud (only 1 AI Studio call)!
+    assert called_hosts.count("generativelanguage.googleapis.com") == 1
     assert called_hosts.count("oauth2.googleapis.com") == 1
-    assert called_hosts.count("generativelanguage.googleapis.com") == 2
+    assert called_hosts.count("aiplatform.googleapis.com") == 2
     assert rctx.claim_audit_items[0]["semantic_audit_flag"] == "contradicted"
     assert rctx.claim_audit_items[1]["semantic_audit_flag"] is None
     assert rctx.priority_rubric_criteria == ()
+
+    # Also verify Google Cloud solo invalid_grant circuit-breaks after 1 OAuth call across both lanes.
+    from essay_writer.research import decision_audit
+
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    called_hosts.clear()
+
+    def transport_gcp_invalid_grant(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        called_hosts.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"error": "invalid_grant"}, status=400)
+        raise AssertionError(f"unexpected host {host}")
+
+    monkeypatch.setattr(safe_url, "open_url", transport_gcp_invalid_grant)
+    inspect_for_review(
+        seq_id,
+        db_path=seq_folder / "sequence.db",
+        include_semantic_audit=True,
+    )
+    assert called_hosts == ["oauth2.googleapis.com"]
 
 
 # ---------------------------------------------------------------------------
@@ -2909,7 +2935,8 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     decision_client.clear_decision_token_cache()
     decision_audit.reset_audit_cache_for_tests()
 
-    # Configure both google_cloud (primary) and gemini (fallback) under provider_preference="auto".
+    # Configure all 3 providers under provider_preference="auto":
+    # google_ai_studio (primary), openrouter (text/plan fallback), google_cloud (multimodal fallback).
     gcloud_dir = tmp_path / "gcloud_auto_guard"
     gcloud_dir.mkdir(parents=True, exist_ok=True)
     (gcloud_dir / "application_default_credentials.json").write_text(
@@ -2998,8 +3025,8 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         body = json.loads(kwargs["data"].decode("utf-8"))
         q_ids = list(body["questions"].keys())
         if "p01" in q_ids:
-            # Primary google_cloud returns supports_claim; fallback gemini returns contradicts_claim.
-            if host == "aiplatform.googleapis.com":
+            # Primary google_ai_studio returns supports_claim; fallback returns contradicts_claim.
+            if host == "generativelanguage.googleapis.com":
                 p_ans = {
                     "choice": "supports_claim",
                     "probabilities": {"supports_claim": 0.88, "weak_or_tangential": 0.12},
@@ -3010,7 +3037,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
                     "probabilities": {"contradicts_claim": 0.88, "supports_claim": 0.12},
                 }
             return _resp({"answers": {qid: p_ans for qid in q_ids}})
-        if host == "aiplatform.googleapis.com":
+        if host == "generativelanguage.googleapis.com":
             c_ans = {
                 "choice": "supported",
                 "probabilities": {"supported": 0.85, "extrapolatory": 0.10, "contradicted": 0.05},
@@ -3030,8 +3057,9 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
 
     monkeypatch.setattr(safe_url, "open_url", transport_by_host)
 
-    # (a.1) Cold cache + exclude_providers=("google_cloud",) under "auto":
-    # Fallback gemini succeeds, but MUST NOT write a fallback verdict into the "auto" cache slot.
+    # (a.1) Cold cache + exclude_providers=("google_ai_studio",) under "auto":
+    # Fallbacks (openrouter for text/plan, google_cloud for multimodal) succeed,
+    # but MUST NOT write fallback verdicts into the "auto" primary cache slot.
     cold_dir = tmp_path / "cold_excluded"
     cold_dir.mkdir()
     res_plan_fb = decision_audit.audit_plan_evidence(
@@ -3041,10 +3069,10 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=cold_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     )
     assert res_plan_fb == {"C1::S1": "contradicts_claim", "C2::S2": "contradicts_claim"}
-    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert hosts_called == ["openrouter.ai"]
     assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
@@ -3055,10 +3083,10 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=cold_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     )
     assert res_claim_fb == {claim_sid: "extrapolatory"}
-    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert hosts_called == ["openrouter.ai"]
     assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
@@ -3071,16 +3099,16 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         verified_pdf_paths=mm_pdf_paths,
         page_index_maps=mm_idx_maps,
         cache_dir=cold_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     )
     assert res_mm_fb == {mm_sid: "extrapolatory"}
-    assert hosts_called == ["generativelanguage.googleapis.com"]
+    assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
     assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
     assert not decision_audit._MEM_CACHE  # noqa: SLF001 - fallback must not populate memory cache either
 
-    # (a.2) Warm cache from primary google_cloud + subsequent exclude_providers=("google_cloud",) under "auto":
-    # Must still HIT the valid google_cloud cache entry (0 HTTP calls, 0 renders) and never overwrite it!
+    # (a.2) Warm cache from primary google_ai_studio + subsequent exclude_providers=("google_ai_studio",)
+    # under "auto": must still HIT the valid gemini cache entry (0 HTTP calls, 0 renders) and never overwrite it!
     warm_dir = tmp_path / "warm_primary"
     warm_dir.mkdir()
     hosts_called.clear()
@@ -3121,7 +3149,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=warm_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert decision_audit.audit_draft_claims(
         "URB9701-1",
@@ -3130,7 +3158,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         evidence=catalog,
         source_texts_by_id=texts,
         cache_dir=warm_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     ) == {claim_sid: "supported"}
     assert decision_audit.audit_draft_claims_multimodal(
         "URB9701-1",
@@ -3140,7 +3168,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         verified_pdf_paths=mm_pdf_paths,
         page_index_maps=mm_idx_maps,
         cache_dir=warm_dir,
-        exclude_providers=("google_cloud",),
+        exclude_providers=("google_ai_studio",),
     ) == {mm_sid: "supported"}
     assert hosts_called == []
     assert render_calls == []
@@ -3167,7 +3195,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             poisoned_key,
             audit_kind="plan",
             provider_preference="auto",
-            expected_primary_provider="google_cloud",
+            expected_primary_provider="gemini",
         )
         is None
     )
@@ -3180,7 +3208,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             },
             expected_kind="plan",
             provider_preference="auto",
-            expected_primary_provider="google_cloud",
+            expected_primary_provider="gemini",
         )
         is None
     )
@@ -3193,12 +3221,12 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             },
             expected_kind="claim",
             provider_preference="auto",
-            expected_primary_provider="google_cloud",
+            expected_primary_provider="gemini",
         )
         is None
     )
 
-    # End-to-end: poisoned on-disk openrouter plan entry is ignored and refreshed from primary google_cloud.
+    # End-to-end: poisoned on-disk openrouter plan entry is ignored and refreshed from primary google_ai_studio.
     hosts_called.clear()
     refreshed = decision_audit.audit_plan_evidence(
         "URB9701-1",
@@ -3209,7 +3237,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=warm_dir,
     )
     assert refreshed == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert hosts_called == ["aiplatform.googleapis.com"]
+    assert hosts_called == ["generativelanguage.googleapis.com"]
 
     # (c) Fail-closed when expected_primary is None (invalid ESSAY_WRITER_DECISION_MODEL or no credentials):
     # cached "auto" entries MUST NOT be returned (and _validate_cache_entry/_cache_lookup reject expected_primary=None).
@@ -8452,19 +8480,19 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     # 12 claims all citing S1 with a ~1200-char page passage (well under 18k char budget).
     cat, ms, texts = _build_bulk_grounding_fixture(12, source_count=1, page_text_len=1200)
 
-    # Case A: google_cloud + OpenRouter backup (auto) -> 5 claims/batch, max_workers=1 while google_cloud
-    # is active, immediate failover on 429 with ZERO sleep, 100% covered by OpenRouter backup.
+    # Case A: openrouter + google_cloud backup (auto) -> 5 claims/batch, max_workers=1 under OpenRouter cap,
+    # immediate failover on 429 to Google Cloud with ZERO sleep, 100% covered by google_cloud backup.
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("Phase4Backup"))
     monkeypatch.delenv("ESSAY_WRITER_DECISION_PROVIDER", raising=False)
     sleep_calls: list[float] = []
     monkeypatch.setattr(decision_client.time, "sleep", lambda sec: sleep_calls.append(float(sec)))
 
     lock = threading.Lock()
-    in_flight = {"cur": 0, "max_during_gc": 0}
-    gc_seen = {"done": False}
+    in_flight = {"cur": 0, "max_during_or": 0}
+    or_seen = {"done": False}
     posted_batch_claim_counts: list[int] = []
 
-    def gc_backup_429_transport(url: str, **kwargs: Any) -> safe_url.Response:
+    def or_backup_429_transport(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         if host == "oauth2.googleapis.com":
             return _resp({"access_token": "tok-gc-backup", "expires_in": 3600})
@@ -8473,12 +8501,12 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         posted_batch_claim_counts.append(len(env.get("claims", [])))
         with lock:
             in_flight["cur"] += 1
-            if not gc_seen["done"]:
-                in_flight["max_during_gc"] = max(in_flight["max_during_gc"], in_flight["cur"])
+            if not or_seen["done"]:
+                in_flight["max_during_or"] = max(in_flight["max_during_or"], in_flight["cur"])
         try:
-            if host == "aiplatform.googleapis.com":
+            if host == "openrouter.ai":
                 with lock:
-                    gc_seen["done"] = True
+                    or_seen["done"] = True
                 return _resp({"error": "rate_limited"}, status=429)
             ans = {
                 qid: (
@@ -8491,7 +8519,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
             with lock:
                 in_flight["cur"] -= 1
 
-    monkeypatch.setattr(safe_url, "open_url", gc_backup_429_transport)
+    monkeypatch.setattr(safe_url, "open_url", or_backup_429_transport)
     res_backup = decision_audit.audit_draft_grounding(
         "URB9970-gc-backup",
         ms,
@@ -8501,12 +8529,12 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     )
     assert res_backup.coverage == {"audited": 12, "eligible": 12}
     assert sleep_calls == []
-    assert in_flight["max_during_gc"] == 1
+    assert in_flight["max_during_or"] == 1
     assert max(posted_batch_claim_counts) == 5
     assert res_backup.decision_fallback == {
-        "provider": "google_cloud",
+        "provider": "openrouter",
         "reason": "The service is temporarily busy right now.",
-        "backup_used": "openrouter",
+        "backup_used": "google_cloud",
         "fallback_to_local": False,
     }
 
@@ -8752,3 +8780,134 @@ def test_stop1_and_phase4_mcp_surface_compact_decision_fallback_once(
     )
     assert gem_secret not in json.dumps(inspect_res["data"]["decision_fallback"])
     assert "401" not in json.dumps(inspect_res["data"]["decision_fallback"])
+
+
+def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separately(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.research import decision_audit
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    decision_client.clear_decision_token_cache()
+    decision_audit.reset_audit_cache_for_tests()
+
+    gcloud_dir = tmp_path / "gcloud_or_gc"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    _write_authorized_user_adc(gcloud_dir)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "or-plus-gc-2026")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("OrPlusGc"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+
+    assert decision_client.primary_configured_provider() == "openrouter"
+    assert decision_client.primary_configured_provider(gemini_only=True) == "google_cloud"
+
+    seq_dir = tmp_path / "seq_or_gc"
+    (seq_dir / "sources").mkdir(parents=True, exist_ok=True)
+    pdf_path = seq_dir / "sources" / "chart.pdf"
+    pdf_path.write_bytes(make_standard_pdf([["10", "Figure 1"], ["11", "Bus speeds rose."]]))
+    cat = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Study",
+                authors=("Smith, J.",),
+                year="2024",
+                locator="sources/chart.pdf",
+                file_sha256=file_sha256(pdf_path),
+                printed_pages=("10", "11"),
+            ),
+        )
+    )
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=(
+            "Figure 1 shows bus speeds increased across corridors [@S1, p. 10]. "
+            "Commuter wait times fell by twelve percent in central stations [@S1, p. 11]."
+        ),
+    )
+    ms = _build_manuscript(
+        "URB9980-or-gc",
+        (sec,),
+        contract_sha256="c" * 64,
+        evidence_sha256=cat.catalog_sha256,
+    )
+    texts = {
+        "S1": (
+            "[p. 10]\nFigure 1\n"
+            "[p. 11]\n" + ("Commuter wait times fell by twelve percent in central stations. " * 10)
+        )
+    }
+    pdf_paths = {"S1": pdf_path}
+    idx_maps = {"S1": {"10": (0, 8), "11": (1, 600)}}
+
+    hosts_called: list[str] = []
+    render_calls: list[tuple[Path, int]] = []
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"C" * 32)
+    monkeypatch.setattr(
+        decision_audit,
+        "extract_pdf_page_visual_attachment",
+        lambda p, idx, **_kw: render_calls.append((p, idx)) or ("image/png", fake_png),
+    )
+
+    def transport(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        hosts_called.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-or-gc", "expires_in": 3600})
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", transport)
+    cache_dir = tmp_path / "cache_or_gc"
+    cache_dir.mkdir()
+
+    # Inspect #1: OpenRouter handles Text Lane; Google Cloud handles Visual Lane.
+    res1 = decision_audit.audit_draft_grounding(
+        "URB9980-or-gc",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=idx_maps,
+        cache_dir=cache_dir,
+    )
+    assert res1.coverage == {"audited": 2, "eligible": 2}
+    assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com", "openrouter.ai"]
+    assert len(render_calls) == 1
+    disk = json.loads((cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
+    assert {v["resolved_provider"] for v in disk["namespaces"]["claim"]["entries"].values()} == {
+        "openrouter"
+    }
+    assert {
+        v["resolved_provider"] for v in disk["namespaces"]["claim_multimodal"]["entries"].values()
+    } == {"google_cloud"}
+
+    # Inspect #2: Both lanes hit their own valid cache entries under "auto" (0 HTTP calls, 0 renders).
+    hosts_called.clear()
+    render_calls.clear()
+    res2 = decision_audit.audit_draft_grounding(
+        "URB9980-or-gc",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=idx_maps,
+        cache_dir=cache_dir,
+    )
+    assert res2.coverage == {"audited": 2, "eligible": 2}
+    assert hosts_called == []
+    assert render_calls == []
