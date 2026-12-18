@@ -8560,7 +8560,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     double_429_posts = {"n": 0}
 
     def gc_solo_double_429(url: str, **kwargs: Any) -> safe_url.Response:
-        if "oauth2.googleapis.com" in url:
+        if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com":
             return _resp({"access_token": "tok-gc-429", "expires_in": 3600})
         double_429_posts["n"] += 1
         return _resp({"error": "rate_limited"}, status=429)
@@ -8596,7 +8596,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     tight_posts = {"n": 0}
 
     def gc_tight_429(url: str, **kwargs: Any) -> safe_url.Response:
-        if "oauth2.googleapis.com" in url:
+        if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com":
             return _resp({"access_token": "tok-gc-tight", "expires_in": 3600})
         tight_posts["n"] += 1
         return _resp({"error": "rate_limited"}, status=429)

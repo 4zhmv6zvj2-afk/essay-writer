@@ -4104,7 +4104,7 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
         "open_url",
         lambda url, **_kw: (
             _resp({"access_token": "tok-good", "expires_in": 3600})
-            if "oauth2.googleapis.com" in url
+            if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com"
             else _resp({"answers": {"q1": 0.92}})
         ),
     )
@@ -4146,7 +4146,7 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
         "open_url",
         lambda url, **_kw: (
             _resp({"access_token": "tok-good-2", "expires_in": 3600})
-            if "oauth2.googleapis.com" in url
+            if urllib.parse.urlsplit(url).hostname == "oauth2.googleapis.com"
             else _resp({"answers": {"q1": 0.94}})
         ),
     )
@@ -4207,7 +4207,7 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
 
     # 1. Search preview: Gemini 429 covered by OpenRouter backup -> compact backup hint, no secrets/codes.
     def gem_429_or_ok(url: str, **kwargs: Any) -> safe_url.Response:
-        if "generativelanguage.googleapis.com" in url:
+        if urllib.parse.urlsplit(url).hostname == "generativelanguage.googleapis.com":
             return _resp({"error": f"rate_limited {gem_secret}"}, status=429)
         body = json.loads(kwargs["data"].decode("utf-8"))
         ans = {
