@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.4 — 2026-12-19
+
+- **Student-first Decision AI setup guide & `auto` provider priority reorder** (PR #504): rewrote [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md) in plain British English for non-technical students (no Terminal, no coding, copy-paste Antigravity App prompts, and a plain-English privacy overview), moving operator CLI/env-var/troubleshooting commands under **Operator Reference**; reordered `auto` Decision AI provider priority to **Google AI Studio → OpenRouter → Google Cloud** in `decision_client.py` (`_resolve_decision_health_state`, `_configured_providers`, and `primary_configured_provider(gemini_only=True)`); scoped Phase 4 dual-lane `auto` cache keys in `decision_audit.py` so OpenRouter (Text Lane) and Google Cloud (Visual Lane) cache cleanly without redundant calls; and synced [docs/verification-methodology.md](docs/verification-methodology.md) and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
+
 ## 0.15.3 — 2026-12-18
 
 - **Decisions API parser validation & monotone reducers with `"uncertain"` abstention** (PRs #497, #498): validated closed-set `choice` probability distributions (`[0.98, 1.02]` sum tolerance and allowed-key enforcement) and salvaged partial rerank triples cleanly; upgraded claim and plan reducers (`plan_audit_v3`, `claim_audit_v4`, `claim_multimodal_audit_v4`) to monotone probability rules with explicit `"uncertain"` abstention and added batch-level prompt-injection sentinel screening (`sentinel_v1`) to Stop 1 plan auditing.
