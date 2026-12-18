@@ -1,6 +1,6 @@
 # Optional Smarter Paper Filtering (Decision Reranker Setup)
 
-Essay Writer works out of the box with **zero API keys and zero accounts** using its built-in free deterministic relevance ranker. If you want smarter semantic paper filtering to catch off-discipline false friends and prioritize stronger empirical studies during Phase 2 research, you can optionally turn on the neural **Decision Reranker**.
+Essay Writer works out of the box with **zero API keys and zero accounts** using its built-in free deterministic relevance ranker. If you want smarter semantic paper filtering to catch off-discipline false friends and prioritize stronger empirical studies during Phase 2 research, you can optionally turn on the neural **Decision Reranker**. For how the full two-stage verification pipeline works and how we calibrated its thresholds across four vendors, see [Verification Methodology](verification-methodology.md) and the [Decision AI Calibration & Threshold Report](decision-calibration-report.md).
 
 > **Privacy & safety first:**
 > - **Never paste API keys into chat.** On macOS, always save keys through the private native dialog (`essay-writer --set-keys`), which writes locally to `~/.essay-writer/setup.secrets.json` with `0600` permissions.
@@ -15,15 +15,52 @@ Essay Writer works out of the box with **zero API keys and zero accounts** using
 | Tier | Option | Model | Availability & Billing Notes | Setup Effort |
 | --- | --- | --- | --- | --- |
 | **Tier 1 (Default)** | Built-in local deterministic ranker | Local (no API) | Free forever, works everywhere, zero network calls | None (already on) |
-| **Tier 2 (Recommended)** | **Google Cloud** (`google_cloud`) | `gemini-decision-2` | Works with eligible Google Cloud / Developer Program credits (depending on your plan) and has broad global availability | One-time Google Cloud setup + `essay-writer --set-keys` |
-| **Tier 3 (Optional 1-Key API)** | **Google AI Studio** (`gemini`) | `gemini-decision-2` | Single API key from AI Studio; regional availability varies (see [Google's available regions list](https://aistudio.google.com/docs/available-regions)) | Paste 1 key into private Mac popup |
-| **Tier 3 (Optional 1-Key API)** | **OpenRouter** (`openrouter`) | `microsoft/microsoft-decision-1.1` (default) | Single API key from OpenRouter; defaults automatically to `microsoft/microsoft-decision-1.1` (optional `ESSAY_WRITER_DECISION_MODEL` override for other OpenRouter decision models) | Paste 1 key into private Mac popup |
+| **Tier 2 (Recommended — Easiest 1-Key)** | **Google AI Studio** (`gemini`) | `gemini-decision-2` | Single API key from AI Studio, unlocks Visual Lane PDF/chart auditing; check [Google's available regions list](https://aistudio.google.com/docs/available-regions) first | Paste 1 key into private Mac popup |
+| **Tier 2 Fallback (Easiest Global 1-Key)** | **OpenRouter** (`openrouter`) | `microsoft/microsoft-decision-1.1` (default) | Single API key from OpenRouter, works globally if AI Studio is unavailable in your region; defaults automatically to `microsoft/microsoft-decision-1.1` (optional `ESSAY_WRITER_DECISION_MODEL` override) | Paste 1 key into private Mac popup |
+| **Tier 3 (Advanced / Cloud Credits)** | **Google Cloud** (`google_cloud`) | `gemini-decision-2` | Works with eligible Google Cloud / Developer Program credits (depending on your plan), broad global availability, unlocks Visual Lane PDF/chart auditing; best paired with OpenRouter in `auto` mode so starter Vertex DSQ bursts fall back smoothly | One-time Google Cloud CLI setup + `essay-writer --set-keys` |
 
-When more than one provider is configured and enabled, Essay Writer checks them in order: **Google Cloud** -> **Google AI Studio** -> **OpenRouter**, falling back automatically to the built-in local ranker if none succeed.
+When more than one provider is configured and enabled, `auto` mode checks them in order: **Google Cloud** -> **Google AI Studio** -> **OpenRouter**, falling back automatically to the built-in local ranker if none succeed.
 
 ---
 
-## Tier 2 (Recommended): Google Cloud
+## Tier 2 (Recommended): 1-Key API Setup
+
+For most students, a single API key is the fastest path — no `gcloud` CLI and no cloud-project setup.
+
+### Option A (First Check): Google AI Studio (`gemini-decision-2`)
+
+Unlocks both text verification and **Visual Lane PDF/chart auditing** (`claim_multimodal_audit_v4`):
+
+1. Check regional availability on Google's official page (**https://aistudio.google.com/docs/available-regions**), then create an API key in Google AI Studio (**https://aistudio.google.com/apikey**).
+2. On macOS, save it privately (input is hidden):
+   ```text
+   essay-writer --set-keys --key gemini
+   ```
+3. Verify with a free model-list check (zero paid `/decisions` calls):
+   ```text
+   essay-writer --test-keys --key gemini
+   ```
+
+### Option B (Easiest Global Fallback): OpenRouter (`microsoft/microsoft-decision-1.1`)
+
+If Google AI Studio is unavailable in your region (or you want fast text-only screening without cloud-project setup):
+
+1. Create an API key in OpenRouter (**https://openrouter.ai/keys**).
+2. On macOS, save it privately (input is hidden):
+   ```text
+   essay-writer --set-keys --key openrouter
+   ```
+   OpenRouter defaults to `microsoft/microsoft-decision-1.1` automatically for simple setup. If you want to use another OpenRouter decision model, set `ESSAY_WRITER_DECISION_MODEL` in your environment.
+3. Verify with a free key-status check (zero paid `/decisions` calls):
+   ```text
+   essay-writer --test-keys --key openrouter
+   ```
+
+---
+
+## Tier 3 (Advanced / Cloud Credits): Google Cloud
+
+Use Google Cloud if Google AI Studio is unavailable in your region and you specifically want to spend eligible Google Cloud / Developer Program credits or unlock Visual Lane PDF/chart auditing. *(Tip: pair Google Cloud with OpenRouter in `auto` mode so starter Vertex AI Dynamic Shared Quota bursts fall back cleanly.)*
 
 Follow these steps in exact order to avoid the six most common Google Cloud setup traps.
 
@@ -86,37 +123,6 @@ essay-writer --set-keys --key google_cloud
   ```text
   essay-writer --test-keys --key google_cloud
   ```
-
----
-
-## Tier 3 (Optional): 1-Key API Setup
-
-If you prefer a single API key instead of Google Cloud:
-
-### Option A: Google AI Studio (`gemini-decision-2`)
-
-1. Check regional availability on Google's official page (**https://aistudio.google.com/docs/available-regions**), then create an API key in Google AI Studio (**https://aistudio.google.com/apikey**).
-2. On macOS, save it privately (input is hidden):
-   ```text
-   essay-writer --set-keys --key gemini
-   ```
-3. Verify with a free model-list check (zero paid `/decisions` calls):
-   ```text
-   essay-writer --test-keys --key gemini
-   ```
-
-### Option B: OpenRouter (`microsoft/microsoft-decision-1.1`)
-
-1. Create an API key in OpenRouter (**https://openrouter.ai/keys**).
-2. On macOS, save it privately (input is hidden):
-   ```text
-   essay-writer --set-keys --key openrouter
-   ```
-   OpenRouter defaults to `microsoft/microsoft-decision-1.1` automatically for simple setup. If you want to use another OpenRouter decision model, set `ESSAY_WRITER_DECISION_MODEL` in your environment.
-3. Verify with a free key-status check (zero paid `/decisions` calls):
-   ```text
-   essay-writer --test-keys --key openrouter
-   ```
 
 ---
 
@@ -201,8 +207,8 @@ The native `--set-keys` popup uses macOS dialogs and is only available on macOS.
 
 1. **Explicit opt-in is required:** Set `ESSAY_WRITER_DECISION_RERANK=1`. Ambient provider keys in your shell without `ESSAY_WRITER_DECISION_RERANK=1` never trigger external calls.
 2. **Choose one provider:**
-   - **Google Cloud (recommended):** Install the official Google Cloud CLI from `https://cloud.google.com/sdk/docs/install`, run `gcloud auth application-default login` (checking only the first Google Cloud data box) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and set `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID`.
-   - **Google AI Studio:** Confirm regional availability at `https://aistudio.google.com/docs/available-regions`, then set `GEMINI_API_KEY` in your MCP `"env"` block or shell environment.
-   - **OpenRouter:** Set `OPENROUTER_API_KEY` in your MCP `"env"` block or shell environment (defaults to `microsoft/microsoft-decision-1.1`).
+   - **Google AI Studio (easiest visual-capable option):** Confirm regional availability at `https://aistudio.google.com/docs/available-regions`, then set `GEMINI_API_KEY` in your MCP `"env"` block or shell environment.
+   - **OpenRouter (easiest global 1-key fallback):** Set `OPENROUTER_API_KEY` in your MCP `"env"` block or shell environment (defaults to `microsoft/microsoft-decision-1.1`).
+   - **Google Cloud (advanced / cloud credits):** Install the official Google Cloud CLI from `https://cloud.google.com/sdk/docs/install`, run `gcloud auth application-default login` (checking only the first Google Cloud data box) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and set `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID`.
 3. **Optional model override:** Set `ESSAY_WRITER_DECISION_MODEL` only if you want to override the provider default (`gemini-decision-2` on Google Cloud / AI Studio, or another OpenRouter decision model instead of `microsoft/microsoft-decision-1.1`).
 4. **Verify:** If you added variables in your MCP host `"env"` JSON block, **restart or reload your MCP host** and verify in chat via `essay_system(action="health")` to confirm `decision_reranker.enabled` is `true` and `decision_reranker.mode` shows your chosen provider. Running `essay-writer --health` in a separate shell reads shell environment variables and `setup.secrets.json` (not the MCP host's `"env"` block), while `essay-writer --test-keys` specifically probes keys saved in `setup.secrets.json` (and `--clear-key` manages `setup.secrets.json` on all platforms).
