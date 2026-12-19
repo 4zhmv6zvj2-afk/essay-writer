@@ -162,6 +162,18 @@ class DecisionFallbackTracker:
         with self._lock:
             self._fell_back_to_local = True
 
+    def snapshot(self) -> dict[str, Any]:
+        """Return a defensive, float-free, secret-free snapshot of recorded fallback state."""
+        with self._lock:
+            failures = list(self._failures)
+            successes = list(self._success_providers)
+            fell_back_to_local = self._fell_back_to_local
+        return {
+            "failures": [{"provider": p, "outcome": o} for p, o in failures],
+            "success_providers": list(successes),
+            "fell_back_to_local": fell_back_to_local,
+        }
+
     def build_hint(self) -> dict[str, Any] | None:
         with self._lock:
             if not self._failures:

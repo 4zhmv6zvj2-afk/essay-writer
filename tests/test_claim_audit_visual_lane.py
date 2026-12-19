@@ -2018,3 +2018,109 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
         r.get("error") == "payload_too_large" and "questions=6" in r.get("reason", "")
         for r in ev_rows
     )
+
+
+def test_visual_lane_records_provenance_run_and_fallback_hops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    from helpers import make_standard_pdf
+
+    from essay_writer.decisions import adapter as decision_client
+    from essay_writer.decisions import provenance_store
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
+    from essay_writer.workspace.fingerprint import file_sha256
+    from tests._decision_audit_helpers import _write_authorized_user_adc
+
+    seq_id = "URB9699-1"
+    seq_folder = tmp_path / "vis_prov"
+    seq_folder.mkdir(mode=0o700)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir()
+    pdf_path = sources_dir / "chart.pdf"
+    pdf_path.write_bytes(make_standard_pdf([["11", "Figure 1: Peak delay"]]))
+
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Charts Study",
+                authors=("Doe, Jane",),
+                year="2024",
+                locator="sources/chart.pdf",
+                file_sha256=file_sha256(pdf_path),
+                printed_pages=("11",),
+            ),
+        )
+    )
+    pdf_paths, idx_maps = load_verified_pdf_page_index_maps(seq_id, catalog, base_dir=seq_folder)
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Results",
+        body_markdown="Figure 1 shows peak delay fell sharply [@S1, p. 11].",
+    )
+    ms = _build_manuscript(seq_id, (sec,))
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("VisProv"))
+    gcloud_dir = tmp_path / "gcloud_vis_prov"
+    gcloud_dir.mkdir(parents=True, exist_ok=True)
+    _write_authorized_user_adc(gcloud_dir)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-proj-1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    def _fake_vis_open(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "rate_limited"}, status=429)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "ya29." + "fakeVisTok", "expires_in": 3600})
+        return _resp(
+            {
+                "answers": {
+                    "c01": {"choice": "supported"},
+                    "c01_rev": {"probability": 0.05},
+                    "c01_secondary": {"probability": 0.05},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_vis_open)
+    res = claim_audit.audit_draft_grounding(
+        seq_id,
+        ms,
+        evidence=catalog,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=idx_maps,
+        cache_dir=seq_folder,
+        is_archived=False,
+        is_live=lambda: True,
+        enable_visual_lane=True,
+        enable_text_lane=False,
+    )
+    assert len(res.verdicts) == 1
+    summary = provenance_store.summarize_decision_audit_provenance(seq_folder)
+    assert summary is not None
+    assert summary["lanes"]["claim_audit_visual"] == [
+        {
+            "provider": "google_cloud",
+            "model": decision_client.DEFAULT_GOOGLE_MODEL,
+            "prompt_version": audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+        }
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "claim_audit_visual",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "google_cloud",
+            "fallback_to_local": False,
+        }
+    ]

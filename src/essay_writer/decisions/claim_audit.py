@@ -17,7 +17,7 @@ from typing import Any, Final, Literal
 
 from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache
+from essay_writer.decisions import audit_cache, provenance_store
 from essay_writer.decisions.audit_cache import (
     CLAIM_AUDIT_PROMPT_VERSION,
     MAX_RANGE_PAGES,
@@ -1626,6 +1626,38 @@ class _GroundingState:
     fallback_tracker: decision_client.DecisionFallbackTracker = field(
         default_factory=decision_client.DecisionFallbackTracker
     )
+    text_fallback_tracker: decision_client.DecisionFallbackTracker = field(
+        default_factory=decision_client.DecisionFallbackTracker
+    )
+    visual_fallback_tracker: decision_client.DecisionFallbackTracker = field(
+        default_factory=decision_client.DecisionFallbackTracker
+    )
+    text_providers_used: list[dict[str, str]] = field(default_factory=list)
+    visual_providers_used: list[dict[str, str]] = field(default_factory=list)
+
+
+def _merge_fallback_tracker(
+    target: decision_client.DecisionFallbackTracker,
+    source: decision_client.DecisionFallbackTracker,
+) -> None:
+    snap = source.snapshot()
+    for item in snap["failures"]:
+        target.record_failure(item["provider"], item["outcome"])
+    for prov in snap["success_providers"]:
+        target.record_success(prov)
+    if snap["fell_back_to_local"]:
+        target.record_local_fallback()
+
+
+def _record_provider_used(
+    items: list[dict[str, str]],
+    provider: str,
+    model: str,
+    prompt_version: str,
+) -> None:
+    entry = {"provider": provider, "model": model, "prompt_version": prompt_version}
+    if entry not in items:
+        items.append(entry)
 
 
 def _resolve_wall_clock_deadline(wall_clock_seconds: float) -> float:
@@ -2223,6 +2255,12 @@ def _record_visual_batch_verdicts(
     mm_slot_free_hashes: Mapping[str, str],
 ) -> tuple[str, str]:
     answers_mm, provider_name_mm, model_name_mm = evaluated_mm
+    _record_provider_used(
+        state.visual_providers_used,
+        provider_name_mm,
+        model_name_mm,
+        MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+    )
     mm_skip_claim_cache = _record_sentinel_outcome(
         state,
         audit_kind="claim_multimodal",
@@ -2357,6 +2395,7 @@ def _evaluate_prepared_visual_pages(
         return None
     mm_skipped: dict[str, str] = {}
     mm_failed_provs: set[str] = set()
+    visual_tracker = decision_client.DecisionFallbackTracker()
     evaluated_mm = decision_client.evaluate_multimodal_decisions_with_meta(
         fitted_text,
         attachment_parts,
@@ -2371,9 +2410,11 @@ def _evaluate_prepared_visual_pages(
         skipped_out=mm_skipped,
         exclude_providers=state.active_excluded,
         failed_providers_out=mm_failed_provs,
-        fallback_tracker=state.fallback_tracker,
+        fallback_tracker=visual_tracker,
         solo_429_retry_delay_seconds=mm_solo_429_retry_delay,
     )
+    _merge_fallback_tracker(state.visual_fallback_tracker, visual_tracker)
+    _merge_fallback_tracker(state.fallback_tracker, visual_tracker)
     if mm_failed_provs:
         state.active_excluded.update(mm_failed_provs)
         if ctx.failed_providers_out is not None:
@@ -2626,13 +2667,16 @@ def _execute_text_microbatches(
             exclude_providers=excluded_snapshot
         )
         if not active_for_batch:
-            state.fallback_tracker.record_local_fallback()
+            with state_lock:
+                state.text_fallback_tracker.record_local_fallback()
+                state.fallback_tracker.record_local_fallback()
             return _TextBatchOutcome(batch=ready_batch, evaluated=None, skipped={})
 
         batch_deadline = min(TEXT_MICROBATCH_DEADLINE_SECONDS, remaining_wall)
         batch_skipped: dict[str, str] = {}
         batch_failed_provs: set[str] = set()
         batch_outcomes: list[str] = []
+        batch_tracker = decision_client.DecisionFallbackTracker()
         batch_retry_delay = (
             batch_profile.solo_429_retry_delay_seconds
             if active_for_batch == ("google_cloud",)
@@ -2651,10 +2695,12 @@ def _execute_text_microbatches(
             skipped_out=batch_skipped,
             exclude_providers=excluded_snapshot,
             failed_providers_out=batch_failed_provs,
-            fallback_tracker=state.fallback_tracker,
+            fallback_tracker=batch_tracker,
             solo_429_retry_delay_seconds=batch_retry_delay,
         )
         with state_lock:
+            _merge_fallback_tracker(state.text_fallback_tracker, batch_tracker)
+            _merge_fallback_tracker(state.fallback_tracker, batch_tracker)
             if batch_outcomes and ctx.outcomes_out is not None:
                 ctx.outcomes_out.extend(batch_outcomes)
             if batch_failed_provs:
@@ -2689,6 +2735,12 @@ def _record_text_batch_outcomes(
                 )
             continue
         answers_txt, provider_name_txt, model_name_txt = outcome.evaluated
+        _record_provider_used(
+            state.text_providers_used,
+            provider_name_txt,
+            model_name_txt,
+            CLAIM_AUDIT_PROMPT_VERSION,
+        )
         txt_skip_claim_cache = _record_sentinel_outcome(
             state,
             audit_kind="claim",
@@ -2763,11 +2815,14 @@ def _run_text_lane(
     if not missed_claims:
         return
     if not text_active_providers:
+        excluded_tracker = decision_client.DecisionFallbackTracker()
         decision_client.record_session_excluded_fallback(
-            state.fallback_tracker,
+            excluded_tracker,
             exclude_providers=state.active_excluded,
             failed_providers_out=ctx.failed_providers_out,
         )
+        _merge_fallback_tracker(state.text_fallback_tracker, excluded_tracker)
+        _merge_fallback_tracker(state.fallback_tracker, excluded_tracker)
         for item in missed_claims:
             state.statuses[item.cand.unit.sentence_id] = "skipped_provider_error"
         return
@@ -2964,6 +3019,31 @@ def audit_draft_grounding(
             expected_multimodal_primary_provider=expected_mm_primary,
             force_memory_only=bool(is_archived),
         )
+    if (
+        cache_dir is not None
+        and not is_archived
+        and not audit_cache.is_archived_dir(resolved_dir, essay_id)
+    ):
+        visual_hops = provenance_store.fallback_hops_from_tracker(state.visual_fallback_tracker)
+        if state.visual_providers_used or visual_hops:
+            provenance_store.record_decision_provenance_run(
+                resolved_dir,
+                stage="claim_audit_visual",
+                providers_used=state.visual_providers_used,
+                fallback_hops=visual_hops,
+                is_archived=False,
+                essay_id=essay_id,
+            )
+        text_hops = provenance_store.fallback_hops_from_tracker(state.text_fallback_tracker)
+        if state.text_providers_used or text_hops:
+            provenance_store.record_decision_provenance_run(
+                resolved_dir,
+                stage="claim_audit_text",
+                providers_used=state.text_providers_used,
+                fallback_hops=text_hops,
+                is_archived=False,
+                essay_id=essay_id,
+            )
     return _build_grounding_result(state, eligible_sids)
 
 

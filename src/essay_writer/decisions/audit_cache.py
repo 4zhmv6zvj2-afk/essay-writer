@@ -511,29 +511,26 @@ def _sanitize_sentinel_entry_for_write(
     return out
 
 
-def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
-    if not _is_safe_regular_dir(cache_dir):
-        return None
-    cache_path = cache_dir / AUDIT_CACHE_FILENAME
+def _read_bounded_json_dict(path: Path, *, max_bytes: int) -> dict[str, Any] | None:
     try:
-        st = cache_path.lstat()
+        st = path.lstat()
     except OSError:
         return None
     if (
         stat.S_ISLNK(st.st_mode)
         or not stat.S_ISREG(st.st_mode)
         or st.st_size <= 0
-        or st.st_size > MAX_AUDIT_CACHE_BYTES
+        or st.st_size > max_bytes
     ):
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(cache_path, flags)
+        fd = os.open(path, flags)
     except OSError:
         return None
     try:
         fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > MAX_AUDIT_CACHE_BYTES:
+        if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > max_bytes:
             return None
         chunks: list[bytes] = []
         total = 0
@@ -542,7 +539,7 @@ def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
             if not chunk:
                 break
             total += len(chunk)
-            if total > MAX_AUDIT_CACHE_BYTES:
+            if total > max_bytes:
                 return None
             chunks.append(chunk)
         raw_bytes = b"".join(chunks)
@@ -554,11 +551,19 @@ def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
         payload = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if (
-        not isinstance(payload, dict)
-        or _has_any_float(payload)
-        or payload.get("schema_version") != AUDIT_CACHE_SCHEMA_VERSION
-    ):
+    if not isinstance(payload, dict) or _has_any_float(payload):
+        return None
+    return payload
+
+
+def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
+    if not _is_safe_regular_dir(cache_dir):
+        return None
+    payload = _read_bounded_json_dict(
+        cache_dir / AUDIT_CACHE_FILENAME,
+        max_bytes=MAX_AUDIT_CACHE_BYTES,
+    )
+    if payload is None or payload.get("schema_version") != AUDIT_CACHE_SCHEMA_VERSION:
         return None
     raw_namespaces = payload.get("namespaces")
     if not isinstance(raw_namespaces, dict):
@@ -1260,6 +1265,9 @@ serialize_and_fit_cache_v2 = _serialize_and_fit_cache_v2
 
 def read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
     return _read_disk_cache(cache_dir)
+
+
+read_bounded_json_dict = _read_bounded_json_dict
 
 
 cache_lookup = _cache_lookup

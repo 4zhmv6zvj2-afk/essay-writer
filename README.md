@@ -50,7 +50,7 @@ Unlike a chat AI that writes long replies, decision and reranker models score a 
 
 - **Smarter reading selection:** Ranks search results by how well each journal article actually answers your essay question, filtering out off-topic keyword matches.
 - **Early outline check (optional):** Flags high-confidence cases where a reading you opened contradicts a point in your outline before you start drafting.
-- **Text, chart, and table verification (optional):** Checks cited sentences in your draft directly against the text, charts, and tables inside your saved readings, and flags suspicious hidden instructions in downloaded files.
+- **Text, chart, and table verification (optional; PDF chart and table checks are beta / experimental):** Checks cited sentences in your draft directly against the text, charts, and tables inside your saved readings, and flags suspicious hidden instructions in downloaded files.
 
 ## Using Essay Writer (students)
 

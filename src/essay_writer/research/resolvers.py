@@ -1469,6 +1469,7 @@ def _rank_snowball_bucket(
     decision_reranker: Callable[..., Any] | None = None,
     sentinel_out: dict[str, bool] | None = None,
     fallback_tracker: DecisionFallbackTracker | None = None,
+    provenance_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if limit <= 0 or not entries:
         return []
@@ -1510,6 +1511,7 @@ def _rank_snowball_bucket(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
             ):
                 rerank_kwargs["sentinel_out"] = sentinel_out
+    bucket_provenance: dict[str, Any] = {}
     if fallback_tracker is not None:
         if decision_reranker is None:
             rerank_kwargs["fallback_tracker"] = fallback_tracker
@@ -1519,11 +1521,29 @@ def _rank_snowball_bucket(
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
             ):
                 rerank_kwargs["fallback_tracker"] = fallback_tracker
+    if provenance_out is not None:
+        if decision_reranker is None:
+            rerank_kwargs["provenance_out"] = bucket_provenance
+        else:
+            sig = inspect.signature(rerank_fn)
+            if "provenance_out" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                rerank_kwargs["provenance_out"] = bucket_provenance
     reranked = rerank_fn(
         scoring_inputs,
         relevance_context,
         **rerank_kwargs,
     )
+    if provenance_out is not None and bucket_provenance:
+        prov_items = provenance_out.setdefault("providers_used", [])
+        for item in bucket_provenance.get("providers_used") or ():
+            if item not in prov_items:
+                prov_items.append(item)
+        hop_items = provenance_out.setdefault("fallback_hops", [])
+        for hop in bucket_provenance.get("fallback_hops") or ():
+            if hop not in hop_items:
+                hop_items.append(hop)
     if reranked is not None:
         out: list[dict[str, Any]] = []
         for cand, outcome in reranked[:limit]:
@@ -1565,6 +1585,7 @@ def openalex_snowball(
     exclude_dois: Collection[str] = (),
     exclude_titles: Collection[str] = (),
     decision_reranker: Callable[..., Any] | None = None,
+    provenance_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Free OpenAlex backward + forward citation snowballing from up to 3 seeds.
 
@@ -1833,6 +1854,7 @@ def openalex_snowball(
         decision_reranker=decision_reranker,
         sentinel_out=sentinel_out,
         fallback_tracker=fallback_tracker,
+        provenance_out=provenance_out,
     )
 
     later_entries: list[tuple[dict[str, Any], str]] = []
@@ -1885,6 +1907,7 @@ def openalex_snowball(
         decision_reranker=decision_reranker,
         sentinel_out=sentinel_out,
         fallback_tracker=fallback_tracker,
+        provenance_out=provenance_out,
     )
 
     out_payload: dict[str, Any] = {
@@ -2247,6 +2270,7 @@ def check_two_registry_existence(
             "confirmed_registries": [],
             "two_of_three_confirmed": False,
             "retracted_by_registry": False,
+            "retracted_registries": [],
             "offline_skipped": True,
             "requests_made": 0,
             "errors": [],
@@ -2269,6 +2293,7 @@ def check_two_registry_existence(
             "confirmed_registries": [],
             "two_of_three_confirmed": False,
             "retracted_by_registry": False,
+            "retracted_registries": [],
             "offline_skipped": False,
             "requests_made": 0,
             "errors": [],
@@ -2342,7 +2367,20 @@ def check_two_registry_existence(
     two_of_three_confirmed = len(confirmed_sorted) >= 2
 
     if retracted_by_registry:
-        badge = f"Flagged as retracted in {' + '.join(retracted_sorted)} — do not cite"
+        if retracted_sorted == ["OpenAlex"] and "Crossref" in confirmed_sorted:
+            badge = (
+                "Flagged as retracted in OpenAlex (Crossref confirmed the work with no retraction "
+                "notice) — do not cite; Essay Writer blocks this source automatically and cannot "
+                "override the block (OpenAlex occasionally flags corrections or expressions of "
+                "concern as retractions)"
+            )
+        elif retracted_sorted == ["OpenAlex"]:
+            badge = (
+                "Flagged as retracted in OpenAlex — do not cite; Essay Writer blocks this source "
+                "automatically and cannot override the block"
+            )
+        else:
+            badge = f"Flagged as retracted in {' + '.join(retracted_sorted)} — do not cite"
     elif two_of_three_confirmed:
         badge = f"Confirmed in {' + '.join(confirmed_sorted)}"
     elif len(confirmed_sorted) == 1:
@@ -2355,6 +2393,7 @@ def check_two_registry_existence(
         "confirmed_registries": confirmed_sorted,
         "two_of_three_confirmed": two_of_three_confirmed,
         "retracted_by_registry": retracted_by_registry,
+        "retracted_registries": retracted_sorted,
         "offline_skipped": False,
         "requests_made": requests_made,
         "errors": errors,

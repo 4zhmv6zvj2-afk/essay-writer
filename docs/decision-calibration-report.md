@@ -2,7 +2,7 @@
 
 **Companion Methodology Doc:** [How Essay Writer Checks Your Work (Verification Methodology)](verification-methodology.md) *(single source of truth for the plain-English check labels)*  
 **Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)  
-**Shipped Prompt Versions (v0.16):** `rerank_v1` (with `pXX_counter`), `plan_audit_v4`, `claim_audit_v5` (Text Lane 4-label + `_rev`), `claim_multimodal_audit_v4` (Visual Lane 3-label + `_rev`; see §4.5 `MuSciClaims`), and `sentinel_v2`  
+**Shipped Prompt Versions (v0.16):** `rerank_v1` (with `pXX_counter`), `plan_audit_v4`, `claim_audit_v5` (Text Lane 4-label + `_rev`), `claim_multimodal_audit_v4` (Visual Lane **beta / experimental**, 3-label + `_rev`; see §4.5 `MuSciClaims`), and `sentinel_v2`  
 **Baseline Suite:** Frozen `v0.15` (`339`-item apples-to-apples, plus `gemini-decision-2` paired `n = 80`) alongside the expanded multi-dataset suite and targeted v0.16 prompt checks
 
 > [!NOTE]
@@ -93,6 +93,8 @@ $$\text{PPV}(\pi) = \frac{\pi \cdot \text{Recall}}{\pi \cdot \text{Recall} + (1 
 During Phase 2 literature discovery, **No Decision AI** uses the built-in deterministic lexical ranker (`lex`), which shares keywords with off-topic papers (`33.3%` R@1 / `0.551` NDCG@5 on `LitSearch` BM25 hard negatives; `56.0%` R@1 / `0.780` NDCG@5 on `title_only`). Optional Stage 1 `rerank_v1` blends semantic fit and support scores with `lex` and adds the advisory-only `pXX_counter` badge.
 
 ### 2.1 `LitSearch` BM25 Hard Negatives & `title_only` Rescue (`n = 600` / `200`)
+
+*Domain scope note: All current Decision AI benchmarks (`LitSearch`, `SciCiteVal`, `SemanticCite`, and `MuSciClaims`) are predominantly STEM / scientific corpora, so humanities, law, and interpretive essays may see a smaller lift across both paper filtering and claim checking (see §7 item 5).*
 
 **Chart 1 — BM25 Hard Negatives (`Fit NDCG@5` vs. No AI, higher is better):**
 
@@ -211,7 +213,7 @@ xychart-beta
 
 With **No Decision AI**, **Deterministic Gate 1** verifies real opened PDFs, printed page numbers, and verbatim quotes (**`0%` semantic recall** on *paraphrased* contradictions or off-topic citations), and the isolated **Stage 2 Reviewer LLM** (`essay_review`) always reads opened excerpts to confirm or dismiss issues (simulated Stage 2 alone on `SciCiteVal`: `96.3%` Precision, `84.3%` Recall; `TP=617, FP=24, FN=115, TN=278`).
 
-When optional claim checking is enabled, Phase 4 Text Lane uses the **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)** (`claim_audit_v5`). Visual Lane's *prompt* (`claim_multimodal_audit_v4`) stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` while `gemini-decision-2` `MuSciClaims` coverage remains partial (§4.5); the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+When optional claim checking is enabled, Phase 4 Text Lane uses the **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)** (`claim_audit_v5`). Visual Lane's *prompt* (`claim_multimodal_audit_v4`) stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` while `gemini-decision-2` `MuSciClaims` coverage remains partial (§4.5); the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention). All current Decision AI benchmarks (`LitSearch`, `SciCiteVal`, `SemanticCite`, and `MuSciClaims`) are predominantly STEM / scientific corpora, so humanities, law, and interpretive essays may see a smaller lift across both paper filtering and claim checking (see §7 item 5).
 
 ### 4.1 Text Lane: `SciCiteVal` 3-Label vs. 4-Label Head-to-Head (`claim_audit_v5`, `n = 1,034`)
 
@@ -303,7 +305,7 @@ xychart-beta
 
 **Legend:** `SUP` = `SUPPORTED`, `PARTIAL` = `PARTIALLY_SUPPORTED`, `UNSUP` = `UNSUPPORTED`, `Sel` = selective accuracy on non-abstained items, `OR` = combined contradiction/reversal trigger.
 
-### 4.5 Visual Lane (Figures): `MuSciClaims` (`CC-BY-4.0`, `n = 90` Balanced Subset)
+### 4.5 Visual Lane (**Beta / experimental**, Figures): `MuSciClaims` (`CC-BY-4.0`, `n = 90` Balanced Subset)
 
 **Dataset scope:** Balanced `90`-item subset (`30` `SUPPORT`, `30` `CONTRADICT`, `30` `NEUTRAL`; `30` biology / `30` chemistry / `30` physics; `70` unique PNG figures) sampled from the `1,515`-item raw `MuSciClaims` test set.
 
@@ -360,7 +362,9 @@ Even paid Google Cloud billing accounts encountered `global` Preview Dynamic Sha
 - **4-label (`n = 18` balanced rows — `6` each):** `14/18` (`77.8%`) exact accuracy (`8/12` = `66.7%` on `SUPPORT` + `CONTRADICT`): `6/6` `NEUTRAL` → `not_addressed`, `5/6` `SUPPORT` → `supported` (plus `1` `contradicted`), `3/6` `CONTRADICT` → `contradicted` (plus `2` `not_addressed` and `1` `supported`). On the strictly paired `n = 15` 3-label vs. 4-label overlap (`5` each), 4-label routes `5/5` `NEUTRAL` → `not_addressed` (vs. `4` `extrapolatory` + `1` `contradicted` on 3-label) and scores `8/10` (`80.0%`) vs. `7/10` (`70.0%`) on `SUPPORT` + `CONTRADICT`.
 - **Provider overlap (`n = 18`, directional only):** `google_cloud/gemini-decision-2` 4-label **`14/18` (`77.8%`)** vs. `typesafe/jev-1.16.0` 4-label (experimental Images) **`13/18` (`72.2%`)**. This overlap remains too small to compare providers decisively.
 
-**Production Visual Lane status:** The Visual Lane *prompt* (`claim_multimodal_audit_v4`) intentionally remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains. At runtime, the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+**Production Visual Lane status (beta / experimental):** The Visual Lane *prompt* (`claim_multimodal_audit_v4`) intentionally remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains. At runtime, the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+
+**Beta graduation criteria:** Visual Lane graduates out of Beta only after completing the full `90`-item balanced `MuSciClaims` Gemini run, upgrading to 4-label `claim_multimodal_audit_v5` (with `not_addressed`), and confirming low `NEUTRAL` fail-as-`supported` (`<= 5%`) alongside contradiction recall comparable to Text Lane.
 
 ### 4.6 Frozen `v0.15` Claim Slices (`SciFact` `n = 60` & `AttrEval` `n = 90`, plus Google `n = 80` Hard Slice)
 
@@ -480,5 +484,5 @@ xychart-beta
 2. **Simulated Stage 2:** The §4.3 funnel simulates Stage 2 with `deepseek/deepseek-v4.1-flash`; real student sessions use the student's isolated read-only Reviewer LLM (`essay_review`), whose human-graded precision remains a future benchmark.
 3. **In-sample evaluations & deliberate global thresholds:** Threshold checks and margin ablations are evaluated on the benchmark splits without held-out nested cross-validation or bootstrap CIs for ECE/BSS/PPV. To avoid benchmark-split overfitting, production deliberately keeps single conservative global thresholds (`0.70` claim contradiction/reversal, `0.60` plan contradiction, `0.75` sentinel & advisory flags); per-vendor candidate thresholds are informational only.
 4. **Provider coverage & DSQ throttling:** Google AI Studio was not directly benchmarked due to regional availability restrictions, which is why Vertex AI (`google_cloud`) ran `gemini-decision-2`. Even paid Google Cloud accounts hit `global` Preview Dynamic Shared Quota (DSQ) `429 rate_limited` throttling, capping earlier bursts to `n = 80` paired items and `MuSciClaims` to `18` clean 3-label / `18` 4-label rows.
-5. **Modelled priors & domain transfer:** `3%` contradiction and `2%` injection priors are deployment modelling assumptions, not measured student rates; zero-FP plug-in PPV (`100.0%`) does not bound unseen FPR. Benchmarks focus on biomedical, ML/NLP, and web QA texts rather than humanities, law, or business case studies.
+5. **Modelled priors & domain transfer:** `3%` contradiction and `2%` injection priors are deployment modelling assumptions, not measured student rates; zero-FP plug-in PPV (`100.0%`) does not bound unseen FPR. All current Decision AI benchmarks (`LitSearch`, `SciCiteVal`, `SemanticCite`, and `MuSciClaims`) are predominantly STEM / scientific corpora rather than humanities, law, or interpretive essays, which may see a smaller lift across both paper filtering and claim checking.
 6. **Single checkpoint & non-adaptive sentinel:** Each vendor represents one point-in-time checkpoint; adaptive prompt-injection evasion remains mitigated through layered XML/JSON framing and Stage 2 reading primary source text.

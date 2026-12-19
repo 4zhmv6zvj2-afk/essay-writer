@@ -93,6 +93,8 @@ _SYSTEM_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 _PROTECTED_WORKSPACE_FILENAMES: Final[frozenset[str]] = frozenset(
     {
         ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+        ".decision-audit-provenance.lock",
         "archived.json",
         "draft.json",
         "pdf-read-gaps.json",

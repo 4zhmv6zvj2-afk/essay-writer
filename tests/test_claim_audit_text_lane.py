@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.install import mac_keys_dialog
 from essay_writer.research import safe_url
@@ -3047,3 +3047,91 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
         )
         == "partial_or_weak"
     )
+
+
+def test_claim_audit_records_text_provenance_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("ClaimProv"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+
+    contract, catalog, _graph, texts = _build_minimal_plan_fixture(tmp_path)
+    sec = parse_section_markdown(
+        "sec-1",
+        "Analysis",
+        "Peak cordon tolls reduced central car traffic [@S1, p. 1].",
+    )
+    manuscript = _build_manuscript(
+        "URB9102-1",
+        (sec,),
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    sid = sec.paragraphs[0][0].sentence_id
+    cache_dir = tmp_path / "claim_prov_cache"
+    cache_dir.mkdir(mode=0o700)
+
+    def _fake_open(_url: str, **_kwargs: Any) -> safe_url.Response:
+        return _resp(
+            {
+                "answers": {
+                    "c01": {
+                        "choice": "supported",
+                        "probabilities": {
+                            "supported": 0.90,
+                            "overclaims": 0.05,
+                            "contradicted": 0.02,
+                            "not_addressed": 0.03,
+                        },
+                    },
+                    "c01_rev": {"probability": 0.05},
+                    "prompt_injection_detected": {"probability": 0.02},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open)
+    res = claim_audit.audit_draft_grounding(
+        "URB9102-1",
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+        is_archived=False,
+        is_live=lambda: True,
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    )
+    assert res.verdicts.get(sid) == "supported"
+    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    assert summary is not None
+    assert summary["lanes"]["claim_audit_text"] == [
+        {
+            "provider": "gemini",
+            "model": decision_client.DEFAULT_GOOGLE_MODEL,
+            "prompt_version": audit_cache.CLAIM_AUDIT_PROMPT_VERSION,
+        }
+    ]
+
+    archived_dir = tmp_path / "archived_claim_cache"
+    archived_dir.mkdir(mode=0o700)
+    claim_audit.audit_draft_grounding(
+        "URB9102-2",
+        manuscript,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=archived_dir,
+        is_archived=True,
+        is_live=lambda: True,
+        enable_visual_lane=False,
+        enable_text_lane=True,
+    )
+    assert not (archived_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+    assert not (archived_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()

@@ -7,6 +7,7 @@ port so ``mcp/tool_research.py`` stays a thin transport adapter with zero direct
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -15,6 +16,7 @@ from typing import Any, Protocol
 
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions.plan_audit import audit_plan_evidence, eligible_plan_pairs
+from essay_writer.decisions.provenance_store import record_decision_provenance_run
 from essay_writer.domain.claim_audit import (
     PLAN_AUDIT_SKIPPED_MOVES,
     build_semantic_plan_warnings,
@@ -534,6 +536,7 @@ def _run_semantic_plan_audit_best_effort(
             page_maps_by_source_id=page_maps,
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
+            is_archived=store.is_version_archived(),
             sentinel_out=sentinel_out,
             fallback_out=fallback_out,
         )
@@ -1010,17 +1013,37 @@ def run_snowball_for_sequence(
             if isinstance(paper_title, str) and paper_title.strip():
                 exclude_titles.add(paper_title.strip())
 
-    snowball_res = dict(
-        active_providers.openalex_snowball(
-            resolved_dois,
-            max_prior=max_prior,
-            max_later=max_later,
-            seed_titles=resolved_titles or None,
-            relevance_context=relevance_context,
-            exclude_dois=exclude_dois,
-            exclude_titles=exclude_titles,
-        )
-    )
+    snowball_kwargs: dict[str, Any] = {
+        "max_prior": max_prior,
+        "max_later": max_later,
+        "seed_titles": resolved_titles or None,
+        "relevance_context": relevance_context,
+        "exclude_dois": exclude_dois,
+        "exclude_titles": exclude_titles,
+    }
+    provenance_out: dict[str, Any] = {}
+    snowball_fn = active_providers.openalex_snowball
+    if snowball_fn is openalex_snowball:
+        snowball_kwargs["provenance_out"] = provenance_out
+    else:
+        sig = inspect.signature(snowball_fn)
+        if "provenance_out" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            snowball_kwargs["provenance_out"] = provenance_out
+    snowball_res = dict(snowball_fn(resolved_dois, **snowball_kwargs))
+    if provenance_out:
+        try:
+            record_decision_provenance_run(
+                store.db_path.parent,
+                stage="discovery_rerank",
+                providers_used=provenance_out.get("providers_used") or (),
+                fallback_hops=provenance_out.get("fallback_hops") or (),
+                is_archived=store.is_version_archived(),
+                essay_id=store.essay_id,
+            )
+        except (OSError, ValueError):
+            pass
     snowball_res["untrusted"] = True
     snowball_res["untrusted_notice"] = UNTRUSTED_FENCE
     return SnowballSequenceResult(

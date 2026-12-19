@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_four_criteria_contract,
@@ -1607,3 +1607,123 @@ def test_plan_verdict_distribution_wins_over_disagreeing_choice() -> None:
         )
         == "supports_claim"
     )
+
+
+def test_plan_audit_records_provenance_run_and_fallback_hops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PlanProv"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("PlanProv"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    contract, catalog, graph, texts = _build_minimal_plan_fixture(tmp_path)
+    cache_dir = tmp_path / "plan_prov_cache"
+    cache_dir.mkdir(mode=0o700)
+
+    def _fake_open(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "rate limited"}, status=429)
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "supports_claim",
+                        "probabilities": {"supports_claim": 0.90, "partial_or_weak": 0.10},
+                    },
+                    "p02": {
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.85, "supports_claim": 0.15},
+                    },
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open)
+    verdicts = plan_audit.audit_plan_evidence(
+        "URB9101-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+        is_live=lambda: True,
+    )
+    assert verdicts is not None
+    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    assert summary is not None
+    assert summary["lanes"]["plan_audit"] == [
+        {
+            "provider": "openrouter",
+            "model": decision_client.DEFAULT_OPENROUTER_MODEL,
+            "prompt_version": audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+        }
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "plan_audit",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "openrouter",
+            "fallback_to_local": False,
+        }
+    ]
+
+
+def test_audit_claim_graph_on_version_archived_sequence_writes_no_audit_files(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.research_ops import audit_claim_graph
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "ARC9105-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    contract, catalog, graph, _texts = _build_minimal_plan_fixture(seq_folder)
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    sec = parse_section_markdown(
+        "sec-1",
+        "Analysis",
+        "Peak cordon tolls reduced central car traffic [@S1, p. 1].",
+    )
+    ms = _build_manuscript(
+        seq_id,
+        (sec,),
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    store.save_manuscript(ms, actor="assistant")
+    store.mark_version_archived(ms.ir_sha256, actor="system")
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PlanArch"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp(
+            {
+                "answers": {
+                    "p01": {"choice": "supports_claim"},
+                    "p02": {"choice": "supports_claim"},
+                }
+            }
+        ),
+    )
+
+    res = audit_claim_graph(store, graph)
+    assert res.graph == graph
+    assert not (seq_folder / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).exists()
