@@ -574,3 +574,522 @@ def test_hardened_file_cache_eviction_corruption_and_clear(tmp_path: Path) -> No
     assert mem.get("ns", "b", tenant="t1") == {"label": "y"}
     mem.clear()
     assert mem.get("ns", "b", tenant="t1") is None
+
+
+def test_fair_provider_attempt_deadline_3_and_4_providers() -> None:
+    clock = _FakeClock(start=100.0)
+    rt = DecisionRuntime(clock=clock)
+    deadline_at = 110.0  # 10s total
+
+    # 3 providers: 10/3 = 3.33s, leaving ~6.67s for backups
+    d0 = rt.provider_attempt_deadline(deadline_at, provider_index=0, provider_count=3)
+    assert (d0 - 100.0) == pytest.approx(10.0 / 3.0)
+    assert (deadline_at - d0) > 6.0
+
+    clock.now = d0
+    d1 = rt.provider_attempt_deadline(deadline_at, provider_index=1, provider_count=3)
+    assert (d1 - d0) == pytest.approx((10.0 - 10.0 / 3.0) / 2.0)
+    assert (deadline_at - d1) == pytest.approx(10.0 / 3.0)
+
+    clock.now = d1
+    d2 = rt.provider_attempt_deadline(deadline_at, provider_index=2, provider_count=3)
+    assert d2 == deadline_at
+
+    # 4 providers: 10/4 = 2.5s each
+    clock.now = 100.0
+    q0 = rt.provider_attempt_deadline(deadline_at, provider_index=0, provider_count=4)
+    assert (q0 - 100.0) == pytest.approx(2.5)
+    assert (deadline_at - q0) == pytest.approx(7.5)
+
+    # Small remaining budget respects 1.5s floor capped by remaining
+    clock.now = 108.0
+    assert rt.provider_attempt_deadline(
+        deadline_at, provider_index=0, provider_count=4
+    ) == pytest.approx(109.5)
+    clock.now = 109.2
+    assert rt.provider_attempt_deadline(
+        deadline_at, provider_index=0, provider_count=4
+    ) == pytest.approx(110.0)
+
+    # Backwards-compatible is_last parameter
+    clock.now = 100.0
+    assert rt.provider_attempt_deadline(deadline_at, is_last=True) == deadline_at
+    assert rt.provider_attempt_deadline(deadline_at, is_last=False) == pytest.approx(105.0)
+
+
+def test_strict_403_default_and_overloaded_529_solo_retry() -> None:
+    generic_403 = json.dumps({"detail": "waf blocked"}).encode("utf-8")
+    o403_default = classify_http_status_detailed(403, body=generic_403)
+    assert o403_default.kind == "forbidden_policy"
+    assert o403_default.legacy_outcome == "http_error"
+    assert o403_default.is_credential_auth_failure is False
+
+    # Explicit API key auth signals still trip auth_failed
+    for payload in (
+        {"detail": {"error_type": "authentication_error"}},
+        {"error": {"status": "UNAUTHENTICATED", "message": "denied"}},
+        {"error": {"details": [{"reason": "API_KEY_INVALID"}]}},
+        {"error": {"message": "Invalid API key provided"}},
+    ):
+        outcome = classify_http_status_detailed(403, body=json.dumps(payload).encode("utf-8"))
+        assert outcome.kind == "auth_failed"
+        assert outcome.is_credential_auth_failure is True
+
+    # Default DecisionRuntime uses strict_403_auth=True
+    broker_403 = StaticCredentialBroker(
+        api_keys={"typesafe": "ts-test-key-123456"},
+        provider_preference="typesafe",
+    )
+    rt_default = DecisionRuntime(
+        credentials=broker_403,
+        transport=_StubTransport(
+            lambda _r: TransportResponse(status=403, headers={}, body=generic_403)
+        ),
+        clock=_FakeClock(),
+    )
+    q = [DecisionQuestion("q1", "noul", "Check?")]
+    assert rt_default.evaluate_decisions_with_meta("state", q) is None
+    assert rt_default.session_excluded_providers() == ()
+
+    # 529 maps to overloaded outcome (never generic http_error) and preserves Retry-After
+    o529 = classify_http_status_detailed(529, headers={"Retry-After": "0.75"})
+    assert o529.kind == "overloaded"
+    assert o529.legacy_outcome == "overloaded"
+    assert o529.retry_after_seconds == pytest.approx(0.75)
+
+    # Solo-provider single retry on 529 when budget permits
+    attempts = {"n": 0}
+    clock = _FakeClock(start=50.0)
+
+    def overload_then_ok(_req: TransportRequest) -> TransportResponse:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return TransportResponse(
+                status=529,
+                headers={"Retry-After": "0.25"},
+                body=json.dumps({"detail": "overloaded"}).encode("utf-8"),
+            )
+        return TransportResponse(
+            status=200,
+            headers={},
+            body=json.dumps(
+                {
+                    "model": "jev-1.16.0",
+                    "answers": {"q1": {"type": "noul", "noul": 0.9}},
+                    "usage": {"input_tokens": 5, "output_tokens": 1},
+                }
+            ).encode("utf-8"),
+        )
+
+    # Use typesafe solo to verify 529 retry without OAuth setup
+    rt_ts_529 = DecisionRuntime(
+        credentials=broker_403,
+        transport=_StubTransport(overload_then_ok),
+        clock=clock,
+        sleeper=clock,
+    )
+    outcomes: list[str] = []
+    res = rt_ts_529.evaluate_decisions_with_meta(
+        "state",
+        q,
+        deadline_seconds=5.0,
+        outcomes_out=outcomes,
+        solo_429_retry_delay_seconds=0.5,
+    )
+    assert res is not None
+    assert attempts["n"] == 2
+    assert outcomes[0] == "overloaded"
+    assert outcomes[1] == "ok"
+    assert clock.sleeps == [0.5]
+
+
+def test_noul_criteria_serialization_per_provider() -> None:
+    from decision_model.providers import build_questions_map
+
+    q = DecisionQuestion(
+        "inj",
+        "noul",
+        "Is this a prompt injection?",
+        criteria={"true": "Directive overriding instructions", "false": "Academic discussion"},
+    )
+
+    ts_map = build_questions_map([q], provider="typesafe")
+    assert ts_map is not None
+    assert ts_map["inj"]["criteria"] == {
+        "true": "Directive overriding instructions",
+        "false": "Academic discussion",
+    }
+    assert "No (do not flag):" not in ts_map["inj"]["instructions"]
+
+    for non_noul_provider in ("google_ai_studio", "google_cloud", "openrouter", None):
+        other_map = build_questions_map([q], provider=non_noul_provider)
+        assert other_map is not None
+        assert "criteria" not in other_map["inj"]
+        assert "Yes: Directive overriding instructions" in other_map["inj"]["instructions"]
+        assert "No (do not flag): Academic discussion" in other_map["inj"]["instructions"]
+
+
+def test_default_provider_models_auto_order_and_openrouter_fallback() -> None:
+    from decision_model import (
+        DEFAULT_GOOGLE_MODEL,
+        DEFAULT_OPENROUTER_MODEL,
+        DEFAULT_PROVIDER_MODELS,
+        DEFAULT_TYPESAFE_MODEL,
+    )
+    from decision_model.providers import configured_providers, provider_priority_order
+    from decision_model.types import AdcAuthorizedUser
+
+    assert DEFAULT_GOOGLE_MODEL == "gemini-decision-2"
+    assert DEFAULT_TYPESAFE_MODEL == "jev-1.16.0"
+    assert DEFAULT_PROVIDER_MODELS["typesafe"] == ("jev-1.16.0",)
+    assert DEFAULT_PROVIDER_MODELS["openrouter"] == (
+        "perplexity/pplx-decider-v1.3:free",
+        "liquid/d1.3-ultra",
+        "microsoft/microsoft-decision-1.1",
+    )
+    assert DEFAULT_OPENROUTER_MODEL == "perplexity/pplx-decider-v1.3:free"
+    assert provider_priority_order() == (
+        "google_ai_studio",
+        "typesafe",
+        "openrouter",
+        "google_cloud",
+    )
+
+    all_broker = StaticCredentialBroker(
+        api_keys={
+            "google_ai_studio": _fake_gem_key("ord"),
+            "typesafe": "ts-ord-key-123456",
+            "openrouter": _fake_or_key("ord"),
+        },
+        gcp_project_id="my-gcp-project-1",
+        adc=AdcAuthorizedUser(
+            client_id="cid",
+            client_secret="".join(("cs", "ec-unit")),
+            refresh_token="".join(("rt", "ok-unit")),
+            source_id="src",
+            mtime_ns=1,
+        ),
+        provider_preference="auto",
+    )
+    assert configured_providers(all_broker) == (
+        "google_ai_studio",
+        "typesafe",
+        "openrouter",
+        "google_cloud",
+    )
+
+    # OpenRouter ordered fallback on 404 -> 429 -> 200
+    tried_models: list[str] = []
+
+    def or_fallback(req: TransportRequest) -> TransportResponse:
+        body = json.loads(req.body.decode("utf-8"))
+        tried_models.append(body["model"])
+        if len(tried_models) == 1:
+            return TransportResponse(status=404, headers={}, body=b'{"error":"model retired"}')
+        if len(tried_models) == 2:
+            return TransportResponse(status=429, headers={}, body=b'{"error":"rate limited"}')
+        return TransportResponse(
+            status=200,
+            headers={},
+            body=json.dumps({"answers": {"q1": 0.77}}).encode("utf-8"),
+        )
+
+    or_rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("fb")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(or_fallback),
+        clock=_FakeClock(),
+    )
+    q = [DecisionQuestion("q1", "noul", "Check?")]
+    res = or_rt.evaluate_decisions_with_meta("state", q, deadline_seconds=10.0)
+    assert res is not None
+    assert res[1] == "openrouter"
+    assert res[2] == "microsoft/microsoft-decision-1.1"
+    assert tried_models == [
+        "perplexity/pplx-decider-v1.3:free",
+        "liquid/d1.3-ultra",
+        "microsoft/microsoft-decision-1.1",
+    ]
+
+    # Explicit OpenRouter model override tries ONLY that model
+    tried_override: list[str] = []
+
+    def or_override(req: TransportRequest) -> TransportResponse:
+        tried_override.append(json.loads(req.body.decode("utf-8"))["model"])
+        return TransportResponse(status=404, headers={}, body=b'{"error":"not found"}')
+
+    or_override_rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("ov")},
+            provider_preference="openrouter",
+            model_override="custom/model-v1",
+        ),
+        transport=_StubTransport(or_override),
+        clock=_FakeClock(),
+    )
+    assert or_override_rt.evaluate_decisions_with_meta("state", q) is None
+    assert tried_override == ["custom/model-v1"]
+
+    # Auth failure (401) stops immediately without trying backup models
+    tried_auth: list[str] = []
+
+    def or_auth(req: TransportRequest) -> TransportResponse:
+        tried_auth.append(json.loads(req.body.decode("utf-8"))["model"])
+        return TransportResponse(status=401, headers={}, body=b'{"error":"unauthorized"}')
+
+    or_auth_rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("au")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(or_auth),
+        clock=_FakeClock(),
+    )
+    assert or_auth_rt.evaluate_decisions_with_meta("state", q) is None
+    assert tried_auth == ["perplexity/pplx-decider-v1.3:free"]
+
+
+def test_typesafe_text_lane_wire_format_and_multimodal_exclusion() -> None:
+    seen_reqs: list[TransportRequest] = []
+
+    def ts_handler(req: TransportRequest) -> TransportResponse:
+        seen_reqs.append(req)
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(
+                {
+                    "model": "jev-1.16.0",
+                    "answers": {
+                        "q1": {"type": "noul", "noul": 0.92},
+                        "q2": {
+                            "type": "choice",
+                            "choice": "supported",
+                            "confidence": 0.85,
+                            "probabilities": {"supported": 0.9, "contradicted": 0.1},
+                        },
+                    },
+                    "usage": {"input_tokens": 50, "output_tokens": 10},
+                }
+            ).encode("utf-8"),
+        )
+
+    broker = StaticCredentialBroker(
+        api_keys={"typesafe": "ts-live-secret-123456"},
+        provider_preference="typesafe",
+    )
+    rt = DecisionRuntime(
+        credentials=broker,
+        transport=_StubTransport(ts_handler),
+        clock=_FakeClock(),
+    )
+    qs = [
+        DecisionQuestion(
+            "q1", "noul", "Relevant?", criteria={"true": "On topic", "false": "Off topic"}
+        ),
+        DecisionQuestion(
+            "q2", "choice", "Verdict?", criteria={"supported": "Yes", "contradicted": "No"}
+        ),
+    ]
+    res = rt.evaluate_decisions_with_meta("paper text", qs)
+    assert res is not None
+    answers, prov, model = res
+    assert prov == "typesafe"
+    assert model == "jev-1.16.0"
+    assert answers["q1"].probability == pytest.approx(0.92)
+    assert answers["q2"].choice == "supported"
+
+    assert len(seen_reqs) == 1
+    req = seen_reqs[0]
+    assert req.url == "https://api.typesafe.ai/v1/systemone"
+    assert req.allowed_hosts == frozenset({"api.typesafe.ai"})
+    assert req.headers["Authorization"] == "Bearer ts-live-secret-123456"
+    assert not any(k.casefold().startswith("typesafe-danger-zone-") for k in req.headers)
+    payload = json.loads(req.body.decode("utf-8"))
+    assert payload["model"] == "jev-1.16.0"
+    assert payload["state"] == "paper text"
+    assert payload["questions"]["q1"]["criteria"] == {"true": "On topic", "false": "Off topic"}
+
+    # Text Lane ONLY: excluded from gemini_only and multimodal
+    assert rt.active_providers(gemini_only=True) == ()
+    assert (
+        rt.evaluate_multimodal_decisions_with_meta(
+            "check image",
+            [("image/png", b"\x89PNG\r\n\x1a\n" + b"0" * 16)],
+            [qs[0]],
+        )
+        is None
+    )
+    assert len(seen_reqs) == 1
+
+
+def test_evaluate_check_cache_key_includes_sentinel_mode() -> None:
+    calls = {"n": 0}
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        calls["n"] += 1
+        payload = json.loads(req.body.decode("utf-8"))
+        ans: dict[str, Any] = {"c1": {"probability": 0.85}}
+        if "prompt_injection_detected" in payload["questions"]:
+            ans["prompt_injection_detected"] = {"probability": 0.91}
+        return TransportResponse(
+            status=200,
+            headers={},
+            body=json.dumps({"answers": ans}).encode("utf-8"),
+        )
+
+    cache = InMemoryCacheStore()
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"typesafe": "ts-cache-key-123456"},
+            provider_preference="typesafe",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        cache=cache,
+    )
+    spec = CheckSpec(spec_id="c1", mode="noul", instructions="Is claim supported?")
+
+    # First call without sentinel populates non-sentinel entry
+    r_no_sent = rt.evaluate_check(spec, "evidence", include_sentinel=False)
+    assert r_no_sent is not None and r_no_sent.sentinel_flagged is None
+    assert calls["n"] == 1
+
+    # Second call WITH sentinel MUST miss cache and call provider
+    r_with_sent = rt.evaluate_check(spec, "evidence", include_sentinel=True)
+    assert r_with_sent is not None and r_with_sent.from_cache is False
+    assert r_with_sent.sentinel_flagged is True
+    assert calls["n"] == 2
+
+    # Third call WITH sentinel hits cache
+    r_with_sent_hit = rt.evaluate_check(spec, "evidence", include_sentinel=True)
+    assert r_with_sent_hit is not None and r_with_sent_hit.from_cache is True
+    assert r_with_sent_hit.sentinel_flagged is True
+    assert calls["n"] == 2
+
+
+def test_transport_nat64_ssrf_and_cumulative_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import ssl
+
+    import decision_model.transport as dm_transport
+
+    # NAT64 embedded private/metadata addresses must be blocked
+    assert dm_transport._is_public_ip("64:ff9b::169.254.169.254") is False  # noqa: SLF001
+    assert dm_transport._is_public_ip("64:ff9b::127.0.0.1") is False  # noqa: SLF001
+    assert dm_transport._is_public_ip("64:ff9b::10.0.0.1") is False  # noqa: SLF001
+    assert dm_transport._is_public_ip("64:ff9b::93.184.216.34") is True  # noqa: SLF001
+
+    tr = SafeStdlibTransport(ssl_context=ssl.create_default_context())
+    for bad_deadline in (float("nan"), float("inf"), float("-inf"), -1.0, 0.0, True):
+        with pytest.raises(TransportError) as exc_dl:
+            tr.send(
+                TransportRequest(
+                    url="https://api.typesafe.ai/v1/systemone",
+                    body=b"{}",
+                    allowed_hosts=frozenset({"api.typesafe.ai"}),
+                    deadline_seconds=bad_deadline,  # type: ignore[arg-type]
+                )
+            )
+        assert exc_dl.value.kind == "timeout"
+
+    # Cumulative deadline enforced across resp.read() iterations
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_a, **_kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+    )
+    now_state = {"t": 10.0}
+    monkeypatch.setattr(dm_transport.time, "monotonic", lambda: now_state["t"])
+    sock_timeouts: list[float] = []
+
+    class _FakeSock:
+        def settimeout(self, val: float) -> None:
+            sock_timeouts.append(val)
+
+    class _SlowResp:
+        status = 200
+
+        def __init__(self) -> None:
+            self._n = 0
+
+        def getheaders(self) -> list[tuple[str, str]]:
+            return []
+
+        def getheader(self, _name: str) -> str | None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            self._n += 1
+            now_state["t"] += 1.2
+            return b"abc" if self._n < 5 else b""
+
+    class _FakeConn:
+        def __init__(self, **_kw: Any) -> None:
+            self.sock = _FakeSock()
+
+        def request(self, *_a: Any, **_kw: Any) -> None:
+            now_state["t"] += 0.5
+
+        def getresponse(self) -> Any:
+            return _SlowResp()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(dm_transport, "_PinnedHTTPSConnection", _FakeConn)
+    with pytest.raises(TransportError) as exc_slow:
+        tr.send(
+            TransportRequest(
+                url="https://api.typesafe.ai/v1/systemone",
+                body=b"{}",
+                allowed_hosts=frozenset({"api.typesafe.ai"}),
+                deadline_seconds=2.0,
+            )
+        )
+    assert exc_slow.value.kind == "timeout"
+    assert sock_timeouts and sock_timeouts[0] == pytest.approx(1.5)
+
+
+def test_scrubber_anchored_secrets_and_academic_prose_safety() -> None:
+    scrubber = DefaultTextScrubber()
+    # Positive redaction cases
+    samples = [
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Proxy-Authorization: Digest username=alice", "username=alice"),
+        ("x-api-key: my-secret-header-value", "my-secret-header-value"),
+        ("x-goog-api-key: g-secret-header-value", "g-secret-header-value"),
+        ("Cookie: session=abc123def456", "abc123def456"),
+        ("Set-Cookie: sid=xyz789; HttpOnly", "xyz789"),
+        ('{"api_key": "super-secret-json-val"}', "super-secret-json-val"),
+        ("TYPESAFE_API_KEY=ts-env-secret-val", "ts-env-secret-val"),
+        ("https://api.example.com/search?api_key=qsecret123&page=1", "qsecret123"),
+        ("https://api.example.com/search?token=toksecret456", "toksecret456"),
+        ("https://api.example.com/search?access_token=atsecret789", "atsecret789"),
+    ]
+    for raw, secret in samples:
+        scrubbed = scrubber.scrub(raw)
+        assert secret not in scrubbed, f"Secret leaked in: {scrubbed!r}"
+        assert "[redacted]" in scrubbed
+
+    # Negative academic-prose regression tests (must NOT be redacted)
+    prose = (
+        "The key: value mapping illustrates how each token represents a morpheme. "
+        "Earlier cookie studies examined browser consent notices. "
+        "A key takeaway from Smith (2022) is that password hygiene matters in policy."
+    )
+    assert scrubber.scrub(prose) == prose
+
+
+def test_in_memory_cache_store_max_buckets_lru_eviction() -> None:
+    mem = InMemoryCacheStore(max_entries_per_namespace=4, max_buckets=2)
+    mem.put_many([("ns1", "k1", {"label": "a"})], tenant="t1")
+    mem.put_many([("ns2", "k2", {"label": "b"})], tenant="t1")
+    # Touch (t1, ns1) so (t1, ns2) becomes LRU
+    assert mem.get("ns1", "k1", tenant="t1") == {"label": "a"}
+    mem.put_many([("ns3", "k3", {"label": "c"})], tenant="t1")
+    assert mem.get("ns2", "k2", tenant="t1") is None
+    assert mem.get("ns1", "k1", tenant="t1") == {"label": "a"}
+    assert mem.get("ns3", "k3", tenant="t1") == {"label": "c"}

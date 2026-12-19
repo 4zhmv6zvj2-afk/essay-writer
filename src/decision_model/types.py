@@ -36,6 +36,7 @@ VALID_PROVIDER_PREFERENCES: Final[tuple[str, ...]] = (
     "auto",
     "google_cloud",
     "gemini",
+    "typesafe",
     "openrouter",
     "local",
 )
@@ -44,6 +45,8 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "google-cloud": "google_cloud",
     "google_ai_studio": "gemini",
     "google-ai-studio": "gemini",
+    "type-safe": "typesafe",
+    "type_safe": "typesafe",
     "free": "local",
     "free_only": "local",
     "free-only": "local",
@@ -52,8 +55,19 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "none": "local",
 }
 
-DEFAULT_GOOGLE_MODEL: Final[str] = "gemini-decision-2"
-DEFAULT_OPENROUTER_MODEL: Final[str] = "microsoft/microsoft-decision-1.1"
+DEFAULT_PROVIDER_MODELS: Final[dict[str, tuple[str, ...]]] = {
+    "google_ai_studio": ("gemini-decision-2",),
+    "google_cloud": ("gemini-decision-2",),
+    "typesafe": ("jev-1.16.0",),
+    "openrouter": (
+        "perplexity/pplx-decider-v1.3:free",
+        "liquid/d1.3-ultra",
+        "microsoft/microsoft-decision-1.1",
+    ),
+}
+DEFAULT_GOOGLE_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["google_ai_studio"][0]
+DEFAULT_TYPESAFE_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["typesafe"][0]
+DEFAULT_OPENROUTER_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["openrouter"][0]
 DEFAULT_DEADLINE_SECONDS: Final[float] = 10.0
 OPENROUTER_MAX_ESTIMATED_TOKENS: Final[int] = 24_000
 MAX_RESPONSE_BYTES: Final[int] = 512 * 1024
@@ -71,11 +85,12 @@ PNG_MAGIC: Final[bytes] = b"\x89PNG\r\n\x1a\n"
 PDF_MAGIC: Final[bytes] = b"%PDF-"
 
 GEMINI_PROVIDERS: Final[frozenset[str]] = frozenset({"google_cloud", "google_ai_studio"})
+NOUL_CRITERIA_PROVIDERS: Final[frozenset[str]] = frozenset({"typesafe"})
 ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
-    {"google_cloud", "google_ai_studio", "openrouter"}
+    {"google_cloud", "google_ai_studio", "typesafe", "openrouter"}
 )
 BURST_FAILURE_OUTCOMES: Final[frozenset[str]] = frozenset(
-    {"auth_failed", "rate_limited", "timeout", "network_error", "oauth_failed"}
+    {"auth_failed", "rate_limited", "overloaded", "timeout", "network_error", "oauth_failed"}
 )
 ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
     {
@@ -83,6 +98,7 @@ ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
         "auth_failed",
         "http_error",
         "rate_limited",
+        "overloaded",
         "timeout",
         "network_error",
         "invalid_response",
@@ -97,6 +113,8 @@ OAUTH_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"oauth2.googleapis.com"}
 AIPLATFORM_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"aiplatform.googleapis.com"})
 AISTUDIO_URL: Final[str] = "https://generativelanguage.googleapis.com/v1beta/decisions"
 AISTUDIO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"generativelanguage.googleapis.com"})
+TYPESAFE_URL: Final[str] = "https://api.typesafe.ai/v1/systemone"
+TYPESAFE_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.typesafe.ai"})
 OPENROUTER_URL: Final[str] = "https://openrouter.ai/api/v1/decisions"
 OPENROUTER_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"openrouter.ai"})
 
@@ -335,6 +353,21 @@ def parse_retry_after(headers: Mapping[str, str] | None) -> float | None:
     return min(delay, MAX_RETRY_AFTER_SECONDS)
 
 
+_AUTH_ERROR_PHRASES: Final[tuple[str, ...]] = (
+    "invalid api key",
+    "api key not valid",
+    "invalid_api_key",
+    "authentication_error",
+)
+
+
+def _message_signals_invalid_api_key(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    lowered = value.casefold()
+    return any(phrase in lowered for phrase in _AUTH_ERROR_PHRASES)
+
+
 def _body_signals_authentication_error(body: bytes | None) -> bool:
     if not body:
         return False
@@ -348,8 +381,11 @@ def _body_signals_authentication_error(body: bytes | None) -> bool:
     if not isinstance(payload, dict):
         return False
     detail = payload.get("detail")
-    if isinstance(detail, dict) and detail.get("error_type") == "authentication_error":
-        return True
+    if isinstance(detail, dict):
+        if detail.get("error_type") == "authentication_error":
+            return True
+        if _message_signals_invalid_api_key(detail.get("message")):
+            return True
     if payload.get("error_type") == "authentication_error":
         return True
     err = payload.get("error")
@@ -357,8 +393,17 @@ def _body_signals_authentication_error(body: bytes | None) -> bool:
         if (
             err.get("status") == "UNAUTHENTICATED"
             or err.get("error_type") == "authentication_error"
+            or _message_signals_invalid_api_key(err.get("message"))
         ):
             return True
+        details = err.get("details")
+        if isinstance(details, list):
+            for item in details:
+                if isinstance(item, dict) and item.get("reason") in {
+                    "API_KEY_INVALID",
+                    "CREDENTIALS_MISSING",
+                }:
+                    return True
     return False
 
 
@@ -367,7 +412,7 @@ def classify_http_status_detailed(
     *,
     body: bytes | None = None,
     headers: Mapping[str, str] | None = None,
-    strict_403_auth: bool = False,
+    strict_403_auth: bool = True,
 ) -> HttpErrorOutcome:
     """Classify an HTTP status code into a typed ``HttpErrorOutcome``."""
     if status == 401:
@@ -407,7 +452,7 @@ def classify_http_status_detailed(
     if status == 529:
         return HttpErrorOutcome(
             kind="overloaded",
-            legacy_outcome="http_error",
+            legacy_outcome="overloaded",
             status=status,
             retry_after_seconds=parse_retry_after(headers),
         )
@@ -577,6 +622,8 @@ class StaticCredentialBroker:
         effective_tenant = tenant or self._tenant
         if provider == "google_ai_studio":
             parts: list[object] = [self.api_key("google_ai_studio") or ""]
+        elif provider == "typesafe":
+            parts = [self.api_key("typesafe") or ""]
         elif provider == "openrouter":
             parts = [self.api_key("openrouter") or ""]
         elif provider == "google_cloud":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -26,6 +27,7 @@ class SentinelConfig:
 
     question_id: str = SENTINEL_QUESTION_ID
     instructions: str = SENTINEL_INSTRUCTIONS
+    criteria: Mapping[str, str] | None = None
     threshold: float = DEFAULT_SENTINEL_THRESHOLD
     prompt_version: str = DEFAULT_SENTINEL_PROMPT_VERSION
 
@@ -37,6 +39,7 @@ def make_sentinel_question(config: SentinelConfig | None = None) -> DecisionQues
         question_id=cfg.question_id,
         kind="noul",
         instructions=cfg.instructions,
+        criteria=cfg.criteria,
     )
 
 

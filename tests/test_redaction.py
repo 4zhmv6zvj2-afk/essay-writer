@@ -306,3 +306,14 @@ def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() ->
     t0 = time.monotonic()
     _ = redaction.redact_text(adv)
     assert time.monotonic() - t0 < 0.5
+
+    # TYPESAFE_API_KEY redaction in env, JSON, and query shapes
+    ts_secret = "ts_unit_secret_99887766"
+    for sample in (
+        f"TYPESAFE_API_KEY={ts_secret}",
+        f'{{"typesafe_api_key": "{ts_secret}"}}',
+        f"https://api.typesafe.ai/v1/systemone?typesafe_api_key={ts_secret}&ok=1",
+    ):
+        red = redaction.redact_text(sample)
+        assert ts_secret not in red
+        assert redaction.REDACTED in red

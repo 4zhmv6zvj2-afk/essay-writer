@@ -77,7 +77,7 @@ _PLAN_SHRINK_BUDGETS: Final[tuple[tuple[int, int, int, int, int], ...]] = (
 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PlanContradictionCarryForward:
     """Read-only unresolved Stop 1 contradiction pointers for Phase 4 claim grounding."""
 
@@ -270,7 +270,7 @@ def load_unresolved_plan_contradictions(
         else decision_client.decision_provider_preference()
     )
     canonical_pref = decision_client.normalize_provider_preference(pref)
-    if canonical_pref not in {"auto", "google_cloud", "gemini", "openrouter"}:
+    if canonical_pref not in {"auto", "google_cloud", "gemini", "typesafe", "openrouter"}:
         return PlanContradictionCarryForward()
 
     exp_primary = (

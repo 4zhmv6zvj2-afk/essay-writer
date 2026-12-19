@@ -17,10 +17,14 @@ from decision_model import (
     DEFAULT_DEADLINE_SECONDS,
     DEFAULT_GOOGLE_MODEL,
     DEFAULT_OPENROUTER_MODEL,
+    DEFAULT_PROVIDER_MODELS,
     DEFAULT_SENTINEL_THRESHOLD,
+    DEFAULT_TYPESAFE_MODEL,
     OPENROUTER_MAX_ESTIMATED_TOKENS,
     SENTINEL_INSTRUCTIONS,
     SENTINEL_QUESTION_ID,
+    TYPESAFE_ALLOWED_HOSTS,
+    TYPESAFE_URL,
     VALID_PROVIDER_PREFERENCES,
     AdcAuthorizedUser,
     DecisionAnswer,
@@ -69,6 +73,7 @@ PROVIDER_ENV: Final[str] = "ESSAY_WRITER_DECISION_PROVIDER"
 MODEL_ENV: Final[str] = "ESSAY_WRITER_DECISION_MODEL"
 PROJECT_ENV: Final[str] = "GOOGLE_CLOUD_PROJECT"
 GEMINI_KEY_ENV: Final[str] = "GEMINI_API_KEY"
+TYPESAFE_KEY_ENV: Final[str] = "TYPESAFE_API_KEY"
 OPENROUTER_KEY_ENV: Final[str] = "OPENROUTER_API_KEY"
 CLOUDSDK_CONFIG_ENV: Final[str] = "CLOUDSDK_CONFIG"
 
@@ -133,7 +138,12 @@ class EssayWriterTransport:
                 raw_body = response.read()
         except safe_url.GaveUp as exc:
             if exc.status is not None:
-                raise TransportError("http_error", str(exc.reason), status=exc.status) from exc
+                raise TransportError(
+                    "http_error",
+                    str(exc.reason),
+                    status=exc.status,
+                    headers=exc.headers,
+                ) from exc
             if isinstance(exc.__cause__, TimeoutError) or isinstance(exc.reason, TimeoutError):
                 raise TransportError("timeout", safe_url.TIMEOUT_COPY) from exc
             if exc.reason == safe_url.TIMEOUT_COPY:
@@ -143,8 +153,18 @@ class EssayWriterTransport:
             raise TransportError("timeout", safe_url.TIMEOUT_COPY) from exc
         except urllib.error.HTTPError as exc:
             err_status = int(exc.code or 0) or None
+            err_headers = (
+                {str(k): str(v) for k, v in exc.headers.items()}
+                if exc.headers is not None and hasattr(exc.headers, "items")
+                else None
+            )
             if err_status is not None:
-                raise TransportError("http_error", str(exc), status=err_status) from exc
+                raise TransportError(
+                    "http_error",
+                    str(exc),
+                    status=err_status,
+                    headers=err_headers,
+                ) from exc
             raise TransportError("network_error", str(exc)) from exc
         except (safe_url.Refused, urllib.error.URLError, OSError, ValueError) as exc:
             if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
@@ -175,6 +195,8 @@ class EssayWriterCredentialBroker:
     def api_key(self, provider: str) -> str | None:
         if provider in {"google_ai_studio", "gemini"}:
             return valid_header_secret(_env_or_secret(GEMINI_KEY_ENV))
+        if provider == "typesafe":
+            return valid_header_secret(_env_or_secret(TYPESAFE_KEY_ENV))
         if provider == "openrouter":
             return valid_header_secret(_env_or_secret(OPENROUTER_KEY_ENV))
         return None
@@ -195,6 +217,8 @@ class EssayWriterCredentialBroker:
         _ = tenant
         if provider == "google_ai_studio":
             payload: object = ["google_ai_studio", self.api_key("google_ai_studio") or ""]
+        elif provider == "typesafe":
+            payload = ["typesafe", self.api_key("typesafe") or ""]
         elif provider == "openrouter":
             payload = ["openrouter", self.api_key("openrouter") or ""]
         elif provider == "google_cloud":
@@ -253,7 +277,7 @@ DEFAULT_RUNTIME: Final[DecisionRuntime] = DecisionRuntime(
     transport=EssayWriterTransport(),
     scrubber=EssayWriterTextScrubber(),
     diagnostics=EssayWriterDiagnosticSink(),
-    strict_403_auth=False,
+    strict_403_auth=True,
 )
 
 
@@ -277,7 +301,7 @@ def session_excluded_providers() -> tuple[str, ...]:
 
 
 def decision_provider_preference() -> str:
-    """Return canonical provider preference (auto, google_cloud, gemini, openrouter, local, invalid)."""
+    """Return canonical provider preference (auto, google_cloud, gemini, typesafe, openrouter, local, invalid)."""
     return DEFAULT_BROKER.provider_preference()
 
 
@@ -450,6 +474,7 @@ def decision_reranker_health() -> dict[str, Any]:
         adc_present_out,
         adc_auth,
         gemini_present,
+        typesafe_present,
         openrouter_present,
     ) = DEFAULT_RUNTIME.resolve_health_state(opted_in=opted_in, adc_present=adc_present)
     return {
@@ -460,6 +485,7 @@ def decision_reranker_health() -> dict[str, Any]:
         "adc_present": adc_present_out,
         "adc_authorized_user": adc_auth,
         "gemini_key_present": gemini_present,
+        "typesafe_key_present": typesafe_present,
         "openrouter_key_present": openrouter_present,
         "last_outcomes": last_decision_outcomes(),
     }
@@ -727,7 +753,9 @@ __all__ = [
     "DEFAULT_DEADLINE_SECONDS",
     "DEFAULT_GOOGLE_MODEL",
     "DEFAULT_OPENROUTER_MODEL",
+    "DEFAULT_PROVIDER_MODELS",
     "DEFAULT_RUNTIME",
+    "DEFAULT_TYPESAFE_MODEL",
     "GEMINI_KEY_ENV",
     "MAX_ADC_FILE_BYTES",
     "MAX_GOOGLE_BATCH_PAPERS",
@@ -751,6 +779,9 @@ __all__ = [
     "SENTINEL_INSTRUCTIONS",
     "SENTINEL_QUESTION_ID",
     "SENTINEL_THRESHOLD",
+    "TYPESAFE_ALLOWED_HOSTS",
+    "TYPESAFE_KEY_ENV",
+    "TYPESAFE_URL",
     "VALID_PROVIDER_PREFERENCES",
     "DecisionAnswer",
     "DecisionFallbackTracker",

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import math
 import os
 import socket
 import ssl
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Final
@@ -23,6 +25,7 @@ MAX_URL_LENGTH: Final[int] = 4096
 MAX_RESOLVED_ADDRESSES: Final[int] = 8
 _READ_CHUNK: Final[int] = 64 * 1024
 _IPV6_ULA: Final[ipaddress.IPv6Network] = ipaddress.IPv6Network("fc00::/7")
+_IPV6_NAT64: Final[ipaddress.IPv6Network] = ipaddress.IPv6Network("64:ff9b::/96")
 _CA_FALLBACKS: Final[tuple[str, ...]] = (
     "/etc/ssl/cert.pem",
     "/etc/ssl/certs/ca-certificates.crt",
@@ -56,6 +59,8 @@ def _is_public_ip(raw_ip: str) -> bool:
     if isinstance(addr, ipaddress.IPv6Address):
         if addr.ipv4_mapped is not None:
             return _is_public_ip(str(addr.ipv4_mapped))
+        if addr in _IPV6_NAT64:
+            return _is_public_ip(str(ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)))
         if addr in _IPV6_ULA:
             return False
     if (
@@ -137,6 +142,7 @@ class SafeStdlibTransport:
         return hostname, port, target
 
     def _resolve_public_ip(self, hostname: str, port: int) -> str:
+        # stdlib socket.getaddrinfo() has no timeout argument; hosts needing bounded DNS use an injected Transport.
         try:
             infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
         except OSError as exc:
@@ -160,18 +166,27 @@ class SafeStdlibTransport:
     def send(self, request: TransportRequest) -> TransportResponse:
         if request.allow_redirects:
             raise TransportError("refused", "Redirects are forbidden")
-        if request.deadline_seconds <= 0.0:
+        if (
+            isinstance(request.deadline_seconds, bool)
+            or not isinstance(request.deadline_seconds, (int, float))
+            or not math.isfinite(float(request.deadline_seconds))
+            or float(request.deadline_seconds) <= 0.0
+        ):
             raise TransportError("timeout", "Request deadline expired")
         if len(request.body) > request.max_request_bytes:
             raise TransportError("too_large", "Request body exceeds max_request_bytes")
+        deadline_at = time.monotonic() + float(request.deadline_seconds)
         hostname, port, target = self._validate_url(request)
         connect_ip = self._resolve_public_ip(hostname, port)
+        remaining = deadline_at - time.monotonic()
+        if remaining <= 0.0:
+            raise TransportError("timeout", "Request deadline expired")
         ctx = self._ssl_context if self._ssl_context is not None else _build_ssl_context()
         conn = _PinnedHTTPSConnection(
             connect_ip=connect_ip,
             server_hostname=hostname,
             port=port,
-            timeout=float(request.deadline_seconds),
+            timeout=remaining,
             context=ctx,
         )
         headers = dict(request.headers)
@@ -179,6 +194,11 @@ class SafeStdlibTransport:
         headers["Accept-Encoding"] = "identity"
         try:
             conn.request(request.method, target, body=request.body or None, headers=headers)
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0.0:
+                raise TransportError("timeout", "Request deadline expired")
+            if getattr(conn, "sock", None) is not None:
+                conn.sock.settimeout(remaining)
             resp = conn.getresponse()
             status = int(resp.status)
             resp_headers = {str(k): str(v) for k, v in resp.getheaders()}
@@ -204,6 +224,11 @@ class SafeStdlibTransport:
             chunks: list[bytes] = []
             total = 0
             while True:
+                remaining = deadline_at - time.monotonic()
+                if remaining <= 0.0:
+                    raise TransportError("timeout", "Request deadline expired")
+                if getattr(conn, "sock", None) is not None:
+                    conn.sock.settimeout(remaining)
                 chunk = resp.read(_READ_CHUNK)
                 if not chunk:
                     break

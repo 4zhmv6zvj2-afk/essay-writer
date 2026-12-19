@@ -275,6 +275,7 @@ def test_set_audit_cli_clear_key_joint_state_and_vnext_health(
         "adc_present",
         "adc_authorized_user",
         "gemini_key_present",
+        "typesafe_key_present",
         "openrouter_key_present",
         "last_outcomes",
     }
@@ -967,7 +968,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         )
         is None
     )
-    assert err_calls["n"] == 2
+    assert err_calls["n"] == 2 * len(decision_client.DEFAULT_PROVIDER_MODELS["openrouter"])
 
 
 # ---------------------------------------------------------------------------
@@ -6349,7 +6350,7 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert calls["n"] == 2
+    assert calls["n"] == 1 + len(decision_client.DEFAULT_PROVIDER_MODELS["openrouter"])
     assert len(batch1_sentences) == 5
     assert res1.coverage == {
         "audited": 5,
@@ -8855,6 +8856,166 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
     render_calls.clear()
     res2 = claim_audit.audit_draft_grounding(
         "URB9980-or-gc",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=idx_maps,
+        cache_dir=cache_dir,
+    )
+    assert res2.coverage == {"audited": 2, "eligible": 2}
+    assert hosts_called == []
+    assert render_calls == []
+
+
+def test_dual_lane_cache_typesafe_text_and_gemini_visual_lanes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under auto with TypeSafe + Google Cloud, Text Lane uses TypeSafe and Visual Lane uses Gemini."""
+    from helpers import make_standard_pdf
+
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-dual-lane-secret-123456")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "dual-lane-ts-proj-123")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    gcloud_dir = tmp_path / "gcloud_ts"
+    gcloud_dir.mkdir(mode=0o700)
+    _write_authorized_user_adc(gcloud_dir)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud_dir))
+    decision_client.clear_decision_token_cache()
+    audit_cache.reset_audit_cache_for_tests()
+
+    assert decision_client.primary_configured_provider() == "typesafe"
+    assert decision_client.primary_configured_provider(gemini_only=True) == "google_cloud"
+
+    seq_dir = tmp_path / "seq_ts_gc"
+    (seq_dir / "sources").mkdir(parents=True, exist_ok=True)
+    pdf_path = seq_dir / "sources" / "chart.pdf"
+    pdf_path.write_bytes(make_standard_pdf([["10", "Figure 1"], ["11", "Bus speeds rose."]]))
+    cat = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Speed Study",
+                authors=("Doe, A.",),
+                year="2024",
+                locator="sources/chart.pdf",
+                file_sha256=file_sha256(pdf_path),
+                printed_pages=("10", "11"),
+            ),
+        )
+    )
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown=(
+            "Figure 1 shows bus speeds increased across corridors [@S1, p. 10]. "
+            "Commuter wait times fell by twelve percent in central stations [@S1, p. 11]."
+        ),
+    )
+    ms = _build_manuscript(
+        "URB9981-ts-gc",
+        (sec,),
+        contract_sha256="d" * 64,
+        evidence_sha256=cat.catalog_sha256,
+    )
+    texts = {
+        "S1": (
+            "[p. 10]\nFigure 1\n"
+            "[p. 11]\n" + ("Commuter wait times fell by twelve percent in central stations. " * 10)
+        )
+    }
+    pdf_paths = {"S1": pdf_path}
+    idx_maps = {"S1": {"10": (0, 8), "11": (1, 600)}}
+
+    hosts_called: list[str] = []
+    render_calls: list[tuple[Path, int]] = []
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"T" * 32)
+    monkeypatch.setattr(
+        claim_audit,
+        "extract_pdf_page_visual_attachment",
+        lambda p, idx, **_kw: render_calls.append((p, idx)) or ("image/png", fake_png),
+    )
+
+    def transport(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        hosts_called.append(host)
+        if host == "oauth2.googleapis.com":
+            return _resp({"access_token": "tok-ts-gc", "expires_in": 3600})
+        if host == "api.typesafe.ai":
+            assert not any(
+                k.casefold().startswith("typesafe-danger-zone-") for k in kwargs.get("headers", {})
+            )
+            body = json.loads(kwargs["data"].decode("utf-8"))
+            assert body["model"] == decision_client.DEFAULT_TYPESAFE_MODEL
+            ans = {
+                qid: (
+                    {
+                        "type": "choice",
+                        "choice": "supported",
+                        "confidence": 0.9,
+                        "probabilities": {
+                            k: (1.0 if k == "supported" else 0.0) for k in spec["criteria"]
+                        },
+                    }
+                    if spec["type"] == "choice"
+                    else {"type": "noul", "noul": 0.04}
+                )
+                for qid, spec in body["questions"].items()
+            }
+            return _resp(
+                {
+                    "model": "jev-1.16.0",
+                    "answers": ans,
+                    "usage": {"input_tokens": 20, "output_tokens": 5},
+                }
+            )
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans = {
+            qid: ({"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05})
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", transport)
+    cache_dir = tmp_path / "cache_ts_gc"
+    cache_dir.mkdir()
+
+    # Inspect #1: TypeSafe handles Text Lane; Google Cloud handles Visual Lane.
+    res1 = claim_audit.audit_draft_grounding(
+        "URB9981-ts-gc",
+        ms,
+        evidence=cat,
+        source_texts_by_id=texts,
+        verified_pdf_paths=pdf_paths,
+        page_visual_metrics=idx_maps,
+        cache_dir=cache_dir,
+    )
+    assert res1.coverage == {"audited": 2, "eligible": 2}
+    assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com", "api.typesafe.ai"]
+    assert len(render_calls) == 1
+    disk = json.loads((cache_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
+    assert {v["resolved_provider"] for v in disk["namespaces"]["claim"]["entries"].values()} == {
+        "typesafe"
+    }
+    assert {
+        v["resolved_provider"] for v in disk["namespaces"]["claim_multimodal"]["entries"].values()
+    } == {"google_cloud"}
+
+    # Inspect #2: Both lanes hit their own valid cache entries under "auto" (0 HTTP calls, 0 renders).
+    hosts_called.clear()
+    render_calls.clear()
+    res2 = claim_audit.audit_draft_grounding(
+        "URB9981-ts-gc",
         ms,
         evidence=cat,
         source_texts_by_id=texts,

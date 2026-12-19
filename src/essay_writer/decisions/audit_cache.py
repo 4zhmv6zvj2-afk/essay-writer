@@ -185,19 +185,19 @@ def _is_provider_compatible_with_preference(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> bool:
-    if canonical_resolved not in {"google_cloud", "gemini", "openrouter"}:
+    if canonical_resolved not in {"google_cloud", "gemini", "typesafe", "openrouter"}:
         return False
     if audit_kind == "claim_multimodal" and canonical_resolved not in {"google_cloud", "gemini"}:
         return False
     canonical_pref = decision_client.normalize_provider_preference(provider_preference)
-    if canonical_pref in {"google_cloud", "gemini", "openrouter"}:
+    if canonical_pref in {"google_cloud", "gemini", "typesafe", "openrouter"}:
         return canonical_resolved == canonical_pref
     if canonical_pref == "auto":
         canonical_expected = decision_client.normalize_provider_preference(
             expected_primary_provider
         )
         return (
-            canonical_expected in {"google_cloud", "gemini", "openrouter"}
+            canonical_expected in {"google_cloud", "gemini", "typesafe", "openrouter"}
             and canonical_resolved == canonical_expected
         )
     return False
