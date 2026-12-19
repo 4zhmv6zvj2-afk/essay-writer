@@ -1,6 +1,6 @@
 # How Essay Writer Checks Your Work (Verification Methodology)
 
-**Companion Report:** [Decision AI Calibration & Threshold Report](decision-calibration-report.md) (4-vendor benchmark results, margin-gate ablation, and dataset notes)  
+**Companion Report:** [Decision AI Calibration & Threshold Report](decision-calibration-report.md) (5-model-family benchmark results, margin-gate ablation, and dataset notes)  
 **Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)  
 
 > [!NOTE]
@@ -64,7 +64,7 @@ Why separate fast triage from the final check? In a real essay, genuine contradi
 When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 4 runs two strictly separate checking lanes:
 
 - **Text Lane (`claim_audit_v5`):** Checks paraphrased cited sentences against their opened page text using a **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)**. Including `not_addressed` keeps unrelated or wrong-page citations from forcing false `contradicted` or `overclaims` labels, while the separate `_rev` yes/no probability targets sign, direction, negation, or number reversals directly.
-- **Visual Lane (`claim_multimodal_audit_v4` — Google options only):** When a cited PDF page contains charts, tables, diagrams, large images, or very little extractable text, up to 3 pages are checked in memory (never saved to disk; never sent to TypeSafe AI or OpenRouter). **The Visual Lane *prompt* stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until the `MuSciClaims` multimodal benchmark finishes; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).**
+- **Visual Lane (`claim_multimodal_audit_v4` — Google options only):** When a cited PDF page contains charts, tables, diagrams, large images, or very little extractable text, up to 3 pages are checked in memory (never saved to disk; never sent to TypeSafe AI or OpenRouter — TypeSafe remains strictly text-only in production). **The Visual Lane *prompt* stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` while Vertex AI `gemini-decision-2` `MuSciClaims` coverage remains partial due to DSQ throttling (a separate TypeSafe 90-item `MuSciClaims` run was benchmark-only; see [decision-calibration-report.md](decision-calibration-report.md) §4.5); the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).**
 
 ---
 
@@ -74,9 +74,9 @@ When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 
 
 ### A.1 Module Layout
 
-- **Portable zero-dependency core (`src/decision_model/`):** 100% Python stdlib, zero `essay_writer` imports. Holds `types.py` (provider constants, `CheckSpec` default `sentinel_version="sentinel_v2"`, `strict_403_auth=True`, HTTP `529` overload classification), `providers.py` (exact `auto` order: `google_ai_studio` → `typesafe` → `openrouter` → `google_cloud`; native `noul` `criteria` support for `typesafe`), `runtime.py` (deadline budgeting, auth circuit-breaker, OpenRouter retired-model fallback), `transport.py` (SSRF pinning, NAT64 `64:ff9b::/96` blocking), `sentinel.py` (`sentinel_v2` contrastive criteria), `scrubber.py`, and `cache.py` (bounded LRU `max_buckets`).
+- **Portable zero-dependency core (`src/decision_model/`):** 100% Python stdlib, zero `essay_writer` imports. Holds `types.py` (provider constants, `CheckSpec` default `sentinel_version="sentinel_v2"`, `strict_403_auth=True`, HTTP `529` overload classification), `providers.py` (exact `auto` order: `google_ai_studio` → `typesafe` → `openrouter` → `google_cloud`; native `noul` `criteria` support for `typesafe`), `runtime.py` (deadline budgeting, auth circuit-breaker, OpenRouter retired-model fallback), `transport.py` (SSRF pinning, NAT64 `64:ff9b::/96` blocking), `sentinel.py` (`sentinel_v2` contrastive criteria), `scrubber.py`, and `cache.py` (`InMemoryCacheStore` with bounded LRU `max_buckets`, plus `HardenedFileCacheStore` with bounded FIFO write-order eviction, strict nested shape validation, dict-key scrubbing, and requiring a stable `fingerprint_salt >= 16` bytes on `StaticCredentialBroker`, refused by `DecisionRuntime` otherwise).
 - **Essay Writer integration (`src/essay_writer/decisions/`):**
-  - `adapter.py`: wires `decision_model` to `safe_url`, `setup_store`, `redaction`, and `operator_event`.
+  - `adapter.py`: wires `decision_model` to `safe_url`, `setup_store`, `redaction`, and `operator_event`; uses a per-process random salt (`salted_credential_fingerprint`) for in-memory session-exclusion keying only (no persistent runtime cache).
   - `rerank.py`: Phase 2 `pXX_fit`, `pXX_support`, `pXX_type`, and `pXX_counter` batching (`MAX_GOOGLE_BATCH_PAPERS=25`, `MAX_OPENROUTER_BATCH_PAPERS=20`, `OPENROUTER_MAX_ESTIMATED_TOKENS=24,000`).
   - `plan_audit.py`: Stop 1 `plan_audit_v4` (`MAX_AUDIT_ITEMS=20`, `PLAN_MIN_EXCERPT_CHARS=300`, `PLAN_CONTRADICTION_MIN_PROB=0.60`, skips `counter_evidence` and `method_critique`).
   - `claim_audit.py`: Phase 4 Two-Lane auditor (`claim_audit_v5` Text Lane, `claim_multimodal_audit_v4` Visual Lane, `MAX_CLAIM_AUDIT_SENTENCES=60`, `CLAIM_GROUNDING_WALL_CLOCK_SECONDS=25.0`, `TEXT_MICROBATCH_DEADLINE_SECONDS=8.0`, `CLAIM_MIN_PASSAGE_CHARS=400`, `PRECEDING_SENTENCE_MAX_CHARS=250`, `MAX_MULTIMODAL_AUDIT_PAGES=3`).
@@ -98,7 +98,7 @@ When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 
   1. `"contradicted"` if $p_{\text{rev}} \ge 0.70 \lor (p_{\text{con}} \ge 0.55 \land p_{\text{rev}} \ge 0.35) \lor p_{\text{con}} \ge 0.70$.
   2. Otherwise, if $p_{\text{con}} < 0.40 \land p_{\text{rev}} < 0.50$, picks $\arg\max$ over `{overclaims, not_addressed, supported}` iff `best_p >= 0.45`, `best_p > p_con`, and `best_p` strictly beats the other two non-contradicted labels.
   3. Otherwise returns `"uncertain"` (abstention). If the distribution is missing, $p_{\text{rev}} \ge 0.70$ still emits `"contradicted"`, else `"uncertain"`.
-- **Visual Lane (`claim_multimodal_audit_v4`):** The prompt remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until `MuSciClaims` completes; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+- **Visual Lane (`claim_multimodal_audit_v4`):** The prompt remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` while Vertex AI `gemini-decision-2` `MuSciClaims` coverage remains partial due to DSQ throttling (TypeSafe's 90-item `MuSciClaims` run was benchmark-only; production keeps TypeSafe text-only); the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
 - **Reviewer Priority Queue (`merge_priority_audit_sentence_ids`):**
   - **Tier 0:** semantic `contradicted`
   - **Tier 1:** semantic `not_addressed` or deterministic `number_mismatch` / `no_overlap`
@@ -119,7 +119,7 @@ We evaluated and follow TypeSafe's *When to act on confidence* guidance: we thre
 | **Phase 2 Rerank** | Blend weights & counter badge | $\text{sem}=0.55f+0.45s$, $\text{blended}=0.35\text{lex\_norm}+0.65\text{sem}$; `COUNTER_EVIDENCE_THRESHOLD=0.75` |
 | **Stop 1 Plan Audit** | Version, caps, skipped moves | `plan_audit_v4`, `MAX_AUDIT_ITEMS=20`, `PLAN_MIN_EXCERPT_CHARS=300`, `PLAN_CONTRADICTION_MIN_PROB=0.60`, skips `{"counter_evidence","method_critique"}` |
 | **Phase 4 Text Lane** | Version, caps, wall clock | `claim_audit_v5` (4-label + `_rev`), `MAX_CLAIM_AUDIT_SENTENCES=60`, `25.0s` wall clock, `8.0s`/batch, `5` claims (`12` `google_cloud` solo + `1.0s` 429 retry), `CLAIM_MIN_PASSAGE_CHARS=400`, `250` preceding chars |
-| **Phase 4 Visual Lane** | Version, triggers, caps | `claim_multimodal_audit_v4` (3-label + `_rev` pending `MuSciClaims`), `< 150` chars, strict `img_ratio > 0.25`, or visual cue+object; `3` pages, `1.2 MB`/page (`1,200,000` routing cap / `1,258,291` client part cap), `4 MiB` raw, `6 MiB` POST |
+| **Phase 4 Visual Lane** | Version, triggers, caps | `claim_multimodal_audit_v4` (3-label + `_rev`; TypeSafe benchmark-only, Vertex AI `MuSciClaims` partial), `< 150` chars, strict `img_ratio > 0.25`, or visual cue+object; `3` pages, `1.2 MB`/page (`1,200,000` routing cap / `1,258,291` client part cap), `4 MiB` raw, `6 MiB` POST |
 | **Claim Reducer** | Distribution sum & OR rule | $\sum p_i \in [0.98, 1.02]$; `contradicted` if $p_{\text{rev}} \ge 0.70 \lor (p_{\text{con}} \ge 0.55 \land p_{\text{rev}} \ge 0.35) \lor p_{\text{con}} \ge 0.70$; else strict winner $\ge 0.45$ with $p_{\text{con}} < 0.40 \land p_{\text{rev}} < 0.50$; else `"uncertain"` |
 | **Advisory & Sentinel** | Thresholds & cache caps | `ADVISORY_FLAG_THRESHOLD=0.75`, `PATCHWRITE_MIN_PROSE_WORDS=12`, `SENTINEL_THRESHOLD=0.75` (`sentinel_v2`), cache `64/512/128/256` (`256 KiB`, `schema_version: 2`, float-free) |
 | **Stage 2 Reviewer** | Opened excerpt window | Default `max_excerpt_chars=600` per citation in `claim_audit_items` |

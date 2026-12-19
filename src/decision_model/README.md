@@ -53,6 +53,7 @@ if result is not None:
 
 ## Security Model & Cross-Platform Cache Notes
 
+- **Provider routing & privacy defaults:** Exact `auto` order is `google_ai_studio` → `typesafe` → `openrouter` → `google_cloud`. TypeSafe AI (`jev-1.16.0`) is strictly text-only (never sends experimental `TypeSafe-Danger-Zone-*` headers and is excluded from multimodal checks). OpenRouter uses the built-in fallback order `perplexity/pplx-decider-v1.3:free` → `liquid/d1.3-ultra` → `microsoft/microsoft-decision-1.1` and enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire.
 - **Auth circuit-breaker:** Session exclusions are keyed by `(tenant, provider)` against the current salted `credential_fingerprint`, clearing automatically when credentials change. Use `strict_403_auth=True` on new integrations so generic HTTP `403` (WAF/geo blocks) map to `forbidden_policy` instead of tripping credential exclusions; only `401` and auth-typed `403` (`detail.error_type == "authentication_error"`) trip exclusions.
 - **Typed HTTP outcomes:** `classify_http_status_detailed` classifies `401`, `403`, `413`, `429` (`Retry-After`), `529` overload (`Retry-After`), and `5xx`.
 - **Persistent cache salt:** `HardenedFileCacheStore` hashes credential fingerprints into cache keys. Without an explicit stable `fingerprint_salt` (>= 16 bytes) on `StaticCredentialBroker`, a random per-process salt is generated, so persistent cache entries **never hit across restarts** (and `DecisionRuntime` refuses that pairing with `ValueError`).
