@@ -11,7 +11,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 import essay_writer.engine.research_ops as research_ops
@@ -65,13 +65,6 @@ _FORBIDDEN_STUDENT_TOKENS = (
     "ClaimGraph",
     "EvidenceCatalog",
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _sample_contract(module: str = "URB8100") -> AssignmentContract:
@@ -477,7 +470,7 @@ def test_claim_graph_audit_wired_into_save_lint_approve_and_elicitation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8101-1"
     folder = sequence_dir("URB8101", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -613,7 +606,7 @@ def test_prune_evidence_validation_and_in_use_refusals(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8102-1"
     folder = sequence_dir("URB8102", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -771,7 +764,7 @@ def test_prune_evidence_pre_draft_skips_pdf_reopen_and_post_draft_rebinds_manusc
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8103-1"
     folder = sequence_dir("URB8103", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -894,7 +887,7 @@ def test_prune_evidence_blocked_on_archived_sequence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8104-1"
     folder = sequence_dir("URB8104", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -931,7 +924,7 @@ def test_save_evidence_enriches_cited_by_and_returns_qualitative_relevance(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8105-1"
     folder = sequence_dir("URB8105", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1001,7 +994,7 @@ def test_save_evidence_succeeds_without_search_card_or_contract(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8106-1"
     folder = sequence_dir("URB8106", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1031,7 +1024,7 @@ def test_download_remaining_ranks_against_claim_graph_and_preserves_candidate_pa
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8107-1"
     folder = sequence_dir("URB8107", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1128,7 +1121,7 @@ def test_prune_evidence_refuses_sources_cited_in_heading_visual_headers_or_table
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8108-1"
     folder = sequence_dir("URB8108", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1198,7 +1191,7 @@ def test_live_plan_audit_actions_flag_ungrounded_quotes_from_opened_pdfs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8109-1"
     folder = sequence_dir("URB8109", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1273,7 +1266,7 @@ def test_plan_audit_and_stop1_preview_sanitize_newlines_bidi_and_unicode_tags(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB8110-1"
     folder = sequence_dir("URB8110", 1)
     folder.mkdir(parents=True, exist_ok=True)

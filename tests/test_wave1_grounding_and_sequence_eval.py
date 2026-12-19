@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.domain import manuscript_codec as codec_mod
 from essay_writer.domain import source_relevance as relevance_mod
@@ -62,13 +62,6 @@ from essay_writer.workspace.paths import sequence_dir
 from essay_writer.workspace.voice_profile import save_voice_profile
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
-
 def _seed_sequence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -78,7 +71,7 @@ def _seed_sequence(
     review_pass: bool = True,
     approve_draft: bool = False,
 ) -> tuple[str, Path, SequenceStore]:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = f"{module}-{number}"
     folder = sequence_dir(module, number)
     sources_dir = folder / "sources"
@@ -570,7 +563,7 @@ def test_source_grounding_index_caches_normalized_text_numerics_and_tokens(
 def test_verify_ready_for_compile_all_refusal_and_success_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # 5a. missing-manuscript
     empty_store = SequenceStore("WAV1020-1")
@@ -679,7 +672,7 @@ def test_verify_ready_for_compile_all_refusal_and_success_paths(
 def test_compute_phase_rejects_mismatched_wc_ack_when_called_with_default_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "WAV1030-1"
     folder = sequence_dir("WAV1030", 1)
     sources_dir = folder / "sources"

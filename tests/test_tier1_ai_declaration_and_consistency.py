@@ -8,7 +8,7 @@ from pathlib import Path
 
 import docx
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.consistency import (
@@ -40,13 +40,6 @@ from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.paths import sequence_dir
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
-
 def _make_manuscript(
     sections: list[tuple[str, str, str]],
     *,
@@ -73,7 +66,7 @@ def _seed_ready_project(
     module: str = "URB8100",
     number: int = 1,
 ) -> tuple[str, Path, SequenceStore]:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = f"{module}-{number}"
     folder = sequence_dir(module, number)
     sources_dir = folder / "sources"
@@ -827,7 +820,7 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     assert "trim_check" in actions
 
     # 2. Missing sequence refuses cleanly without creating sequence.db.
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     missing_seq = dispatch_writer_tool(
         "essay_draft",
         {

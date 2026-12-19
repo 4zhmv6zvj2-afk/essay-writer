@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import setup_workspace
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -51,16 +52,6 @@ from essay_writer.workspace.paths import (
     unassigned_dir,
     work_dir,
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "workspace"
-    home = tmp_path / "home"
-    root.mkdir(parents=True, exist_ok=True)
-    home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    monkeypatch.setenv("HOME", str(home))
-    return root
 
 
 def _make_minimal_pdf(text: str) -> bytes:
@@ -174,7 +165,7 @@ def _sample_evidence() -> EvidenceCatalog:
 def test_commit_section_enforces_plan_approval_and_writing_sheet_directly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     seq_id = "URB8001-1"
     folder = sequence_dir("URB8001", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -232,7 +223,7 @@ def test_legacy_migration_and_dual_write_hooks_are_removed(
 ) -> None:
     import importlib.util
 
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     assert not hasattr(sequence_db_mod, "migrate_legacy_sequence")
     assert importlib.util.find_spec("essay_writer.word.word") is None
     assert importlib.util.find_spec("essay_writer.word.review") is None
@@ -272,7 +263,7 @@ def test_legacy_migration_and_dual_write_hooks_are_removed(
 def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_backups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     # 1. Create vNext essay directly (no direct=True needed) -> zero legacy files!
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB8010"})
@@ -532,7 +523,7 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
 def test_legacy_readonly_folder_discovery_and_strict_non_mutating_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     # Seed one pre-update legacy folder (URB8020-1) and one current vNext folder (URB8021-1).
     legacy_id = "URB8020-1"
@@ -648,7 +639,7 @@ def test_legacy_readonly_protection_cannot_be_bypassed_via_db_path(
 ) -> None:
     """Passing db_path=<legacy_folder>/sequence.db must still refuse with legacy-format-readonly
     and leave zero sequence.db or .sequence.db.lock files in the legacy folder."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     legacy_id = "URB8022-1"
     legacy_folder = sequence_dir("URB8022", 1)
@@ -701,7 +692,7 @@ def test_legacy_readonly_protection_blocks_mutating_project_actions(
 ) -> None:
     """Mutating essay_project actions (delete, clone, export, import) targeting a legacy folder
     must refuse with legacy-format-readonly and never create sequence.db or .sequence.db.lock."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     legacy_id = "URB8023-1"
     legacy_folder = sequence_dir("URB8023", 1)
@@ -742,7 +733,7 @@ def test_legacy_readonly_protection_blocks_mutating_project_actions(
 def test_essay_system_update_surfaces_plain_english_pre_update_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     monkeypatch.setattr(
         server_vnext,
         "check_update",

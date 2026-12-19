@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from docx import Document
+from helpers import setup_workspace
 from mcp import types
 
 import essay_writer.research.resolvers as resolvers_mod
@@ -65,13 +66,6 @@ def _assert_conforms(result: types.CallToolResult) -> dict[str, Any]:
     return structured
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    ws = tmp_path / "ws"
-    ws.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
-    return ws
-
-
 def _make_clean_harvard_docx(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = Document()
@@ -89,7 +83,7 @@ def _make_clean_harvard_docx(path: Path) -> Path:
 def test_camp_cite_registered_on_writer_only_and_lists_styles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     assert "camp_cite" in WRITER_TOOL_NAMES
     assert all(spec.name != "camp_cite" for spec in REVIEWER_TOOL_SPECS)
 
@@ -113,7 +107,7 @@ def test_camp_cite_registered_on_writer_only_and_lists_styles(
 def test_camp_cite_generate_offline_by_default_and_confined_output_docx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
 
     def _forbid_network(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("Network must not be called when allow_online_lookup is False")
@@ -179,7 +173,7 @@ def test_camp_cite_generate_offline_by_default_and_confined_output_docx(
 def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata_and_sets_untrusted_fence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     doi_calls: list[str] = []
     query_calls: list[tuple[str, Any, Any]] = []
 
@@ -245,7 +239,7 @@ def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata_and_sets_un
 def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Oversized sources list (> MAX_CAMP_CITE_SOURCES) is refused cleanly
     too_many = [{"title": f"Work {i}", "year": "2023"} for i in range(MAX_CAMP_CITE_SOURCES + 1)]
@@ -339,7 +333,7 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
 def test_camp_cite_check_docx_text_untrusted_fence_and_no_text_path_bypass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     clean_doc = _make_clean_harvard_docx(ws / "clean.docx")
 
     res_ok = dispatch_writer_tool(
@@ -405,7 +399,7 @@ def test_camp_cite_check_docx_text_untrusted_fence_and_no_text_path_bypass(
 def test_camp_cite_refuses_symlinks_traversal_secrets_repo_and_out_of_root_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     real_doc = _make_clean_harvard_docx(ws / "real.docx")
 
     # 1. Symlink input refusal
@@ -560,7 +554,7 @@ def test_camp_cite_refuses_symlinks_traversal_secrets_repo_and_out_of_root_write
 def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
 
     def _forbid_network(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("Network must not be called when allow_online_lookup is False")
@@ -671,7 +665,7 @@ def test_camp_cite_convert_auto_naming_review_copy_text_and_untrusted_fence(
 def test_camp_cite_convert_confinement_symlinks_and_online_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     src_doc = _make_clean_harvard_docx(ws / "clean.docx")
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -764,7 +758,7 @@ def test_camp_cite_convert_refuses_malicious_rels_target_without_cwe209_leak(
     import json
     import zipfile
 
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     clean_doc = _make_clean_harvard_docx(ws / "clean-source.docx")
     crafted = ws / "malicious-rels.docx"
     attacker_sentinel = "ATTACKER_SECRET_TARGET_987654"
@@ -808,7 +802,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
     from camp_cite import SourceType
     from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
 
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
@@ -925,7 +919,7 @@ def test_camp_cite_online_resolver_bare_doi_generate_with_mocked_crossref_and_re
 def test_camp_cite_online_resolver_title_based_convert_enrichment_crossref_and_openalex(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
@@ -1050,7 +1044,7 @@ def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and
     from essay_writer.citations.camp_cite_adapter import source_mapping_to_card
     from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
 
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # 1. Adapter truthy/falsy matrix for retracted
     for truthy in (True, "true", "TRUE", " True "):
@@ -1138,7 +1132,7 @@ def test_camp_cite_refuses_invalid_sources_item_types(
 ) -> None:
     from essay_writer.mcp.tool_camp_cite import handle_camp_cite
 
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Direct handle_camp_cite calls must return a structured validation refusal, never raise TypeError/ValueError
     for bad_sources in ([123], [None], [True], [""], [{"title": "Valid", "year": "2023"}, 456]):
@@ -1178,7 +1172,7 @@ def test_camp_cite_refuses_invalid_sources_item_types(
 def test_camp_cite_generate_docx_sanitizes_control_and_bidi_chars_from_crossref(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _name: None)
@@ -1229,7 +1223,7 @@ def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
     import essay_writer.mcp.tool_camp_cite as tool_camp_cite_mod
     from essay_writer.mcp.common import make_result
 
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     handlers = tool_camp_cite_mod._ACTION_HANDLERS
     assert set(handlers) == {"styles", "generate", "check", "convert"}

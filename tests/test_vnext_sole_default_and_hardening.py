@@ -27,7 +27,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 import essay_writer.server as server_mod
@@ -67,13 +67,6 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 from essay_writer.workspace.vnext_projects import vnext_sequence_clone
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
@@ -202,7 +195,7 @@ def test_archive_and_unarchive_refuse_legacy_modules_and_leave_files_unchanged(
 ) -> None:
     """Archiving or unarchiving a pre-update legacy module returns legacy-format-readonly,
     creates no archived.json / .drafts/ / sequence.db, and leaves the module byte-for-byte intact."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Case A: Active legacy module (versions/1/state.json, no sequence.db, no archived.json).
     legacy_mod_a = "URB8101"
@@ -258,7 +251,7 @@ def test_archive_and_unarchive_vnext_module_creates_zero_drafts_files(
 ) -> None:
     """Archiving and unarchiving a current vNext module updates archived.json cleanly
     with ZERO .drafts/ directories or files created anywhere under the module."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     module = "URB8103"
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": module})
@@ -307,7 +300,7 @@ def test_backup_restore_rejects_instant_overwrite_shortcut_and_requires_confirma
     """Passing confirm=True or step='save' to essay_system(action='backups', mode='restore')
     must NOT immediately overwrite sequence.db — it must stage a verified pending_tx and only
     restore after explicit confirmation (confirm_action or live MCP Form Elicitation)."""
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _seed_contract_evidence_plan(root, module="URB8104", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -488,7 +481,7 @@ def test_stage_preview_commit_section_rejected_before_stop1_and_stop3_with_zero_
 ) -> None:
     """Attempting commit_section(..., stage_preview=True) before Stop 1 or Stop 3 fails
     immediately with plan-approval-required / writing-sheet-required and writes ZERO pending_tx rows."""
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _seed_contract_evidence_plan(root, module="URB8105", number=1)
 
     # Direct public helper check before Stop 1.
@@ -565,7 +558,7 @@ def test_archive_unarchive_allows_vnext_module_with_leftover_root_drafts_but_ref
 ) -> None:
     """A current vNext module root with a leftover .drafts/ dir archives/unarchives cleanly
     while leaving sequence.db byte-identical; mixed and pure-legacy modules stay strictly read-only."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Case 1: Current vNext module with leftover root .drafts/essay_project_archive/consumed.json
     mod_current = "URB8106"
@@ -643,7 +636,7 @@ def test_commit_section_and_stage_preview_rejected_on_fresh_sequence_without_con
 ) -> None:
     """Fresh sequences missing contract, claim graph, or both must reject both stage_preview=True
     (with zero pending_tx rows) and direct commit_section with plan-approval-required."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Case 1: Fresh sequence with NO contract and NO claim graph.
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB8109"})
@@ -741,7 +734,7 @@ def test_root_legacy_files_alongside_vnext_db_and_drafts_remain_readonly(
     """Direct root legacy files alongside versions/1/sequence.db and leftover .drafts/
     still refuse archive with legacy-format-readonly, keep sequence.db byte-identical,
     and write no archived.json."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": module})
     assert res_create.is_error is False, res_create
@@ -775,7 +768,7 @@ def test_legacy_readonly_symlink_safety_never_trusts_or_writes_through_symlinks(
     """Symlinked versions/ or versions/1 alongside root .drafts/ stays legacy-format-readonly
     with outside targets untouched; symlinked .drafts, draft.json, and tracking are never
     written through."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Prepare an outside real vNext sequence.db that an attacker might point a symlink at.
     outside_root = tmp_path / "outside-vnext"
@@ -862,7 +855,7 @@ def test_vnext_delete_refuses_symlinked_module_and_versions_ancestors(
 ) -> None:
     """Deleting a sequence or module refuses when Essay-writer/<module> or versions/ is a
     symlink pointing outside the workspace, leaving outside sentinel files untouched."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Case 1: Symlinked module directory Essay-writer/URB9101 -> outside_mod
     outside_mod = tmp_path / "outside-mod-delete"
@@ -941,7 +934,7 @@ def test_vnext_upload_unassigned_refuses_symlinked_loose_dir_without_copy_or_unl
 ) -> None:
     """When loose/ (unassigned_dir) is a symlink pointing outside the workspace,
     essay_intake(action='upload_file') refuses, writes nothing, and leaves the outside file intact."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     outside_loose = tmp_path / "outside-loose"
     outside_loose.mkdir(parents=True, exist_ok=True)
@@ -976,7 +969,7 @@ def test_vnext_sequence_clone_refuses_symlinked_module_ancestor(
 ) -> None:
     """vnext_sequence_clone refuses when Essay-writer/<module> (or versions/) is a symlink
     pointing outside the workspace, creating neither versions/2 nor last-saved.json outside."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     outside_mod = tmp_path / "outside-mod-clone"
     outside_v1 = outside_mod / "versions" / "1"

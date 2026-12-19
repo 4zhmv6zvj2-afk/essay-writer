@@ -9,7 +9,7 @@ from typing import Any
 import anyio
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import setup_workspace, write_standard_pdf
 from mcp import types
 
 from essay_writer.engine.fsm import Phase, compute_phase
@@ -30,23 +30,6 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    fake_home = tmp_path / "home"
-    fake_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(fake_home))
-    return root
-
-
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
 
 
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
@@ -115,13 +98,13 @@ def _compile_v1_via_mcp(
     module: str,
 ) -> tuple[str, Path, Path]:
     """Run full V1 lifecycle through the live MCP tools through compile + auto-archive."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     created = _writer_ok("essay_project", {"action": "create", "module": module})
     v1_id = str(created["essay_id"])
     assert v1_id == f"{module}-1"
     v1_folder = work_dir(v1_id)
 
-    _write_pdf(
+    write_standard_pdf(
         v1_folder,
         "sources/gonzalez-2023.pdf",
         [
@@ -136,7 +119,7 @@ def _compile_v1_via_mcp(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         v1_folder,
         "sources/smith-jones-2020.pdf",
         [
@@ -151,7 +134,7 @@ def _compile_v1_via_mcp(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         v1_folder,
         "sources/abulibdeh-2017.pdf",
         [

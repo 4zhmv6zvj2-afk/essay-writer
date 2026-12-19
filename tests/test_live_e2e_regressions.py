@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import setup_workspace, write_standard_pdf
 
 from essay_writer.citations.cite_open import (
     _edge_folio_tokens,
@@ -45,25 +45,11 @@ from essay_writer.student_voice import prose_for_surface
 from essay_writer.workspace.paths import sequence_dir
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
-
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
-
-
 def _make_evidence_records(folder: Path, count: int) -> EvidenceCatalog:
     records: list[EvidenceRecord] = []
     for idx in range(1, count + 1):
         rel = f"sources/author{idx}-2023.pdf"
-        _write_pdf(
+        write_standard_pdf(
             folder,
             rel,
             [
@@ -104,7 +90,7 @@ def _seed_drafted_and_reviewed(
     source_count: int = 4,
     body_markdown: str | None = None,
 ) -> tuple[str, Path, SequenceStore, AssignmentContract]:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = f"{module}-1"
     folder = sequence_dir(module, 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -425,7 +411,7 @@ def test_plos_digital_health_slash_folios_including_page_one_banner(tmp_path: Pa
     assert _printed_numbers(pages, None) == tuple(str(n) for n in range(1, 13))
 
     # End-to-end on real generated PDF via open_for_citation
-    pdf_path = _write_pdf(
+    pdf_path = write_standard_pdf(
         tmp_path,
         "Kung_2023_4.pdf",
         [page.splitlines() for page in pages],

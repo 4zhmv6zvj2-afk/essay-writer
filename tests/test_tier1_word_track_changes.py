@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from lxml import etree
 from openxml_audit import OpenXmlValidator
 
@@ -49,16 +49,6 @@ from essay_writer.workspace.paths import essay_dir, sequence_dir
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    fake_home = tmp_path / "home"
-    fake_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(fake_home))
-    return root
 
 
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
@@ -107,7 +97,7 @@ def _seed_compiled_v1(
     *,
     module: str = "TRK1001",
 ) -> tuple[Path, str, Path, Any]:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     seq_id = f"{module}-1"
     folder = sequence_dir(module, 1)
     sources = folder / "sources"

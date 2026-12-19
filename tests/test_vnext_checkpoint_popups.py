@@ -7,7 +7,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 from essay_writer.domain.ir import (
@@ -33,13 +33,6 @@ from essay_writer.mcp.server_vnext import (
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _plant_pdfs(folder: Path) -> None:
@@ -396,7 +389,7 @@ def test_auto_popup_checkpoints_confirm_flow_without_stage_preview(
     monkeypatch: pytest.MonkeyPatch,
     caps: dict[str, Any],
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7081", number=1)
 
     async def _run() -> None:
@@ -515,7 +508,7 @@ def test_auto_popup_checkpoints_confirm_flow_without_stage_preview(
 def test_auto_popup_checkpoints_decline_cancel_and_discard_with_note(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7082", number=1)
     caps = {"elicitation": {"form": {}}}
 
@@ -639,7 +632,7 @@ def test_auto_popup_checkpoints_decline_cancel_and_discard_with_note(
 def test_auto_popup_checkpoints_transport_error_and_no_session_chat_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7083", number=1)
     caps = {"elicitation": {"form": {}}}
 
@@ -727,7 +720,7 @@ def test_auto_popup_checkpoints_transport_error_and_no_session_chat_fallback(
 def test_stale_plan_preview_refused_after_claim_graph_or_contract_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, contract, graph = _seed_project(root, module="URB7084", number=1)
 
     # 5a. Stage approve_plan, edit claim graph, then attempt confirm_action -> refused!
@@ -813,7 +806,7 @@ def test_stale_plan_preview_refused_after_claim_graph_or_contract_edit(
 def test_approve_draft_confirmation_revalidates_disk_gates_and_verdict_and_discards_dead_tx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store, _contract, _graph = _seed_project(root, module="URB7086", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -875,7 +868,7 @@ def test_approve_draft_confirmation_revalidates_disk_gates_and_verdict_and_disca
 def test_discarding_restaged_already_approved_checkpoint_reports_actual_stored_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7087", number=1)
     store.approve_plan(actor="student")
     caps = {"elicitation": {"form": {}}}
@@ -931,7 +924,7 @@ def test_non_elicitation_host_executes_checkpoints_directly(
     monkeypatch: pytest.MonkeyPatch,
     caps: dict[str, Any] | None,
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7085", number=1)
 
     async def _run() -> None:

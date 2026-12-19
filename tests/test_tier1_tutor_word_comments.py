@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import setup_workspace, write_standard_pdf
 from lxml import etree
 
 from essay_writer.domain.ir import (
@@ -60,23 +60,6 @@ _COMMENTS_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/rela
 _COMMENTS_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    fake_home = tmp_path / "home"
-    fake_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(fake_home))
-    return root
-
-
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
 
 
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
@@ -214,12 +197,12 @@ def _seed_compiled_v1(
     module: str = "URB9600",
 ) -> tuple[str, Path, Path]:
     """Build and compile a multi-source Version 1 essay with real PDFs and auto-archive."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     seq_id = f"{module}-1"
     folder = sequence_dir(module, 1)
     folder.mkdir(parents=True, exist_ok=True)
 
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/gonzalez-2023.pdf",
         [
@@ -234,7 +217,7 @@ def _seed_compiled_v1(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-jones-2020.pdf",
         [
@@ -249,7 +232,7 @@ def _seed_compiled_v1(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/abulibdeh-2017.pdf",
         [
@@ -858,7 +841,7 @@ def test_tracked_changes_nested_inside_comment_ranges_preserve_citation_relinkin
 def test_sequence_store_tutor_comments_roundtrip_provenance_and_joint_state_survival(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     seq_id = "URB9602-1"
     store = SequenceStore(seq_id)
     store.initialize()

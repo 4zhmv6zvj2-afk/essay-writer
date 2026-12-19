@@ -758,3 +758,42 @@ def unquoted_exact(text: str, gathered_texts: list[str]) -> list[str]:
         sections=(section,),
     )
     return [f.excerpt for f in _audit_unquoted_exact(manuscript, gathered_texts)]
+
+
+def setup_workspace(tmp_path: Path, monkeypatch: Any, *, isolate_home: bool = False) -> Path:
+    """Create a temporary workspace root under ``tmp_path`` and point ``ESSAY_WRITER_ROOT`` at it."""
+    root = tmp_path / "ws"
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
+    if isolate_home:
+        fake_home = tmp_path / "home"
+        fake_home.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("HOME", str(fake_home))
+    return root
+
+
+def write_standard_pdf(folder: Path, rel: str, pages: Sequence[Sequence[str]]) -> Path:
+    """Write a standard multi-page PDF at ``folder / rel`` and return its path."""
+    dest = folder / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(make_standard_pdf([list(page) for page in pages]))
+    return dest
+
+
+def json_url_response(
+    url: str,
+    payload: Any,
+    *,
+    status: int = 200,
+    headers: Mapping[str, str] | None = None,
+) -> Any:
+    """Build a ``safe_url.Response`` carrying JSON-encoded ``payload``."""
+    import json
+
+    from essay_writer.research import safe_url
+
+    merged_headers = dict(headers) if headers else {}
+    if not any(key.lower() == "content-type" for key in merged_headers):
+        merged_headers["content-type"] = "application/json"
+    _ = url
+    return safe_url.Response(status, merged_headers, json.dumps(payload).encode("utf-8"))

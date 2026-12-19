@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.diagnostics import vnext_health
 from essay_writer.diagnostics.incident import incident_path
@@ -33,13 +33,6 @@ from essay_writer.engine.reviewer import (
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _make_ready_sequence(
@@ -191,7 +184,7 @@ _CLEAN_EQUITY = (
 def test_commit_section_with_blockers_appends_code_only_provenance_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     _seq_id, _folder, store = _make_ready_sequence(
         root,
         required_headings=("Introduction", "Equity Analysis"),
@@ -244,7 +237,7 @@ def test_commit_section_with_blockers_appends_code_only_provenance_event(
 def test_commit_section_without_blockers_appends_no_gate_blockers_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     _seq_id, _folder, store = _make_ready_sequence(root)
 
     res = commit_section(store, "sec-intro", "Introduction", _CLEAN_INTRO)
@@ -258,7 +251,7 @@ def test_commit_section_without_blockers_appends_no_gate_blockers_event(
 def test_repeated_failing_revisions_log_separate_events_and_clean_revision_logs_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     _seq_id, _folder, store = _make_ready_sequence(root)
 
     rev1 = commit_section(
@@ -297,7 +290,7 @@ def test_repeated_failing_revisions_log_separate_events_and_clean_revision_logs_
 def test_debug_snapshot_and_support_bundle_include_gate_blockers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     res = commit_section(
@@ -339,7 +332,7 @@ def test_debug_snapshot_and_support_bundle_include_gate_blockers(
 def test_essay_draft_gates_is_readonly_and_succeeds_on_archived_versions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     failing = commit_section(
@@ -388,7 +381,7 @@ def test_essay_draft_gates_is_readonly_and_succeeds_on_archived_versions(
 def test_compile_deliverables_omits_gate_blockers_from_provenance_json_while_db_retains_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(
         root,
         required_headings=("Introduction", "Equity Analysis"),
@@ -431,7 +424,7 @@ def test_compile_deliverables_omits_gate_blockers_from_provenance_json_while_db_
 def test_gate_blocker_summary_empty_and_nonexistent_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-1"
     expected_zero = {
         "blocked_commits": 0,
@@ -461,7 +454,7 @@ def test_gate_blocker_summary_empty_and_nonexistent_db(
 def test_gate_blocker_summary_tracks_multi_revision_retry_loop_and_resets_latest_on_clean_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     rev1 = commit_section(
@@ -527,7 +520,7 @@ def test_gate_blocker_summary_tracks_multi_revision_retry_loop_and_resets_latest
 def test_support_bundle_sequence_snapshot_exposes_code_only_gate_blocker_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     sentinel_prose = "Unique student prose token cobalt-harbor-9182"
@@ -579,7 +572,7 @@ def test_support_bundle_sequence_snapshot_exposes_code_only_gate_blocker_summary
 def test_vnext_health_sequence_db_state_includes_gate_blocker_summary_active_and_archived(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     failing = commit_section(
@@ -639,7 +632,7 @@ def test_vnext_health_sequence_db_state_includes_gate_blocker_summary_active_and
 def test_gate_blocker_summary_degrades_gracefully_on_malformed_details_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_ready_sequence(root)
 
     clean = commit_section(store, "sec-intro", "Introduction", _CLEAN_INTRO)

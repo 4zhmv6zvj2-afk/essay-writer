@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from helpers import setup_workspace
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -51,13 +52,6 @@ from essay_writer.workspace.voice_profile import (
     save_voice_profile,
     voice_profile_path,
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _make_sequence_folder(root: Path, module: str = "URB7010", number: int = 1) -> tuple[str, Path]:
@@ -188,7 +182,7 @@ def _sample_manuscript(
 def test_sequence_store_single_file_at_rest_and_full_roundtrip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder = _make_sequence_folder(root)
     store = SequenceStore(seq_id)
     assert store.db_path == sequence_db_path(seq_id)
@@ -270,7 +264,7 @@ def test_sequence_store_single_file_at_rest_and_full_roundtrip(
 def test_sequence_store_readonly_enforces_sqlite_level_write_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence_folder(root)
     writer = SequenceStore(seq_id)
     saved = writer.save_manuscript(_sample_manuscript(seq_id))
@@ -307,7 +301,7 @@ def test_sequence_store_readonly_enforces_sqlite_level_write_refusal(
 def test_sequence_store_refuses_repo_writes_and_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Repo checkout write refusal.
     repo_db = repo_root() / "src" / "essay_writer" / "sequence.db"
@@ -337,7 +331,7 @@ def test_sequence_store_refuses_repo_writes_and_symlinks(
 def test_pending_tx_survives_multiday_pause_and_invalidates_only_on_ir_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence_folder(root)
     store = SequenceStore(seq_id)
     v1 = store.save_manuscript(_sample_manuscript(seq_id, revision=1))
@@ -405,7 +399,7 @@ def test_pending_tx_survives_multiday_pause_and_invalidates_only_on_ir_change(
 def test_legacy_readonly_folder_detection_and_export_debug_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     legacy_id, legacy_folder = _make_sequence_folder(root, number=1)
 
     # Empty folder is not a legacy folder.
@@ -452,7 +446,7 @@ def test_legacy_readonly_folder_detection_and_export_debug_snapshot(
 def test_export_debug_snapshot_handles_empty_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder = _make_sequence_folder(root, number=3)
 
     assert is_legacy_readonly_folder(folder) is False
@@ -681,7 +675,7 @@ def test_unified_gates_gate4_sliding_window_and_polish_highlights() -> None:
 def test_voice_profile_persists_and_loads_stylometric_profile_with_legacy_compat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Preset mode persists quantitative stylometric_profile.
     saved_esl = save_voice_profile(mode="preset", preset="esl_plain")
@@ -772,7 +766,7 @@ def test_word_finalize_save_does_not_dual_write_to_sequence_db(
 ) -> None:
     import importlib.util
 
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder = _make_sequence_folder(root)
     assert importlib.util.find_spec("essay_writer.word.word") is None
 

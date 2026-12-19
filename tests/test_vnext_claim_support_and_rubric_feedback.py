@@ -9,7 +9,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 from essay_writer.domain.claim_audit import (
@@ -49,13 +49,6 @@ from essay_writer.mcp.server_vnext import (
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _plant_pdfs(folder: Path) -> None:
@@ -717,7 +710,7 @@ def test_format_two_line_check_and_examiner_briefing() -> None:
 def test_stop1_disagreement_spotlight_in_lint_and_approve_plan_preview(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, _store, _contract, _graph = _seed_project(
         root, module="URB7201", number=1, include_counter=True
     )
@@ -801,7 +794,7 @@ def test_stop1_disagreement_spotlight_in_lint_and_approve_plan_preview(
 def test_phase3_anchored_evidence_and_unanchored_citation_notes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7202", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -883,7 +876,7 @@ def test_phase3_anchored_evidence_and_unanchored_citation_notes(
 def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7203", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -1109,7 +1102,7 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
 def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_persisting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7204", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -1226,7 +1219,7 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
 def test_legacy_review_verdict_json_backward_compatibility_and_invariants(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7205", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
@@ -1310,7 +1303,7 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
 
     from essay_writer.diagnostics.incident import incident_path
 
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7206", number=1)
     store.approve_plan(actor="student")
     skip_micro_writing_sheet(store)
