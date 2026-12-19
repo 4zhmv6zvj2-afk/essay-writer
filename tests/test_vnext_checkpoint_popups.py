@@ -314,6 +314,25 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
             ["Approve final draft for Word export", "Not yet — request revisions"],
             "Optional revision note if you want changes first.",
         ),
+        (
+            "delete_project",
+            "Delete Essay",
+            "Delete confirmation",
+            "Permanently delete this essay project, or cancel to keep it.",
+            ["Permanently delete essay", "Cancel — keep essay"],
+            "Optional note.",
+        ),
+        (
+            "restore_backup",
+            "Restore Backup Snapshot",
+            "Restore confirmation",
+            (
+                "Restore this saved backup snapshot and overwrite your current draft state, "
+                "or cancel to keep your current draft."
+            ),
+            ["Restore backup (overwrite current draft)", "Cancel — keep current draft"],
+            "Optional note.",
+        ),
     ]
     for action, header, title, desc, enum_names, note_desc in cases:
         pending = PendingAction(
@@ -355,8 +374,8 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
         req_empty = build_elicitation_request(pending_no_preview)
         assert req_empty["params"]["message"] == f"{header}\n\nSummary for {action}"
 
-    # Non-checkpoint actions retain original generic copy.
-    for other_action in ("commit_section", "delete_project", "restore_backup"):
+    # Non-checkpoint save actions retain original generic copy.
+    for other_action in ("commit_section", "custom_action"):
         pending_other = PendingAction(
             tx_id=f"tx-{other_action}",
             action=other_action,
