@@ -52,14 +52,14 @@ xychart-beta
 | **TypeSafe (`jev-1.16.0` + `noul criteria`)** | `85.6%` | `81.7%` | `67.8%` | `81.2%` (`246 ms`) | `41.6%` | `0.866` | `0.9020` | `100.0% / 0.0%` | `70.0%` (`63/90`, benchmark-only) |
 | **Liquid AI (`d1.3-ultra`)** | `86.7%` | `65.0%` | `58.9%` | `81.2%` (`393 ms`) | `33.8%` | `0.894` | `0.8332` | `96.7% / 2.0%` | *Text-only* |
 | **Microsoft (`microsoft-decision-1.1`)** | `82.2%` | `70.0%` | `55.6%` | `74.6%` (`362 ms`) | `41.6%` | `0.916` | `0.7529` | `76.7% / 0.0%` | *Text-only* |
-| **Google (`gemini-decision-2`, Vertex AI)** | `76.5%`* | `77.8%`* | `61.1%`* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | `83.3%`* (`10/12`, partial) |
+| **Google (`gemini-decision-2`, Vertex AI)** | `76.5%`* | `77.8%`* | `61.1%`* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | *Not run (DSQ / regional)* | `77.8%`* (`14/18`, partial) |
 
-*\*Google `gemini-decision-2` `v0.15` figures come from the `n = 80` paired hard-ID subset (which also scored `100.0%` on the `v0.15` sentinel slice — distinct from `sentinel_academic_pdf` above), and the `MuSciClaims` figure comes from the partial `n = 12` 4-label Vertex AI run (§4.5).*
+*\*Google `gemini-decision-2` `v0.15` figures come from the `n = 80` paired hard-ID subset (which also scored `100.0%` on the `v0.15` sentinel slice — distinct from `sentinel_academic_pdf` above), and the `MuSciClaims` figure comes from the partial `n = 18` 4-label Vertex AI run (§4.5).*
 
 ### Key Engineering Takeaways
 
 - **4-label Text Lane (`claim_audit_v5`) lifts accuracy and slashes ambiguity:** Adding the `"not_addressed"` catch-all option (described as **"4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)"**) raises `SciCiteVal` coverage from **`54.6%` (`565/1,034`) → `96.2%` (`995/1,034`)** and 4-way accuracy from **`60.5%–70.3%` → `74.6%–85.0%`** across all four vendors, with `93.3%–99.8%` of `Unrelated` citations routed cleanly to `not_addressed` (`0.2%` fail-as-`supported`).
-- **Visual Lane (`claim_multimodal_audit_v4`) stays 3-label while `MuSciClaims` Gemini coverage remains partial:** TypeSafe `jev-1.16.0` completed the full `90`-item `MuSciClaims` 4-label run (**`63/90 = 70.0%`** raw / **`62/90 = 68.9%`** reducer hit) as a **benchmark-only** experiment (production Essay Writer keeps TypeSafe strictly text-only with zero `TypeSafe-Danger-Zone-*` headers), while paid Vertex AI `gemini-decision-2` stopped on `global` Preview Dynamic Shared Quota (DSQ) throttling after `15` clean 3-label and `12` 4-label rows (§4.5). The Visual Lane *prompt* therefore stays intentionally untouched on 3 labels (`supported`, `extrapolatory`, `contradicted`) + `_rev`; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+- **Visual Lane (`claim_multimodal_audit_v4`) stays 3-label while `MuSciClaims` Gemini coverage remains partial:** TypeSafe `jev-1.16.0` completed the full `90`-item `MuSciClaims` 4-label run (**`63/90 = 70.0%`** raw / **`62/90 = 68.9%`** reducer hit) as a **benchmark-only** experiment (production Essay Writer keeps TypeSafe strictly text-only with zero `TypeSafe-Danger-Zone-*` headers), while paid Vertex AI `gemini-decision-2` stopped on `global` Preview Dynamic Shared Quota (DSQ) throttling after `18` clean 3-label and `18` 4-label rows (§4.5). The Visual Lane *prompt* therefore stays intentionally untouched on 3 labels (`supported`, `extrapolatory`, `contradicted`) + `_rev`; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
 - **TypeSafe `jev-1.16.0` excels on speed and native `noul` `criteria`:** On `SciCiteVal` 4-label, `jev-1.16.0` is fastest (**`p50 = 245.7 ms`, `p95 = 292.4 ms`**), ties Liquid at **`81.2%`** accuracy, and achieves **`100.0%` TPR / `0.0%` FPR (`AUROC = 1.0000`)** on `sentinel_academic_pdf` once native `noul` `criteria` (`sentinel_v2`) are supplied (vs. `12.0%` FPR at `0.75` without criteria).
 - **Extra runner-up margin gate (`best_p - second_p >= 0.10`) rejected:** Offline ablation on `SciCiteVal` 4-label (`n = 1,034` per vendor) shows the `0.10` margin gate flips only **`5–22` items (`0.5%–2.1%`)**, roughly 50/50 right vs. wrong, losing **`3–6` valid `supported` verdicts to catch only `1–2` bad ones**. The same pattern holds across `0.05–0.25`.
 - **Single conservative global thresholds (no per-vendor tuning):** Production intentionally uses fixed global thresholds (`0.70` claim contradiction/reversal, `0.60` plan contradiction, `0.75` sentinel & advisory flags) rather than per-vendor tuned cut-offs to avoid overfitting to benchmark splits. Per-vendor candidate thresholds reported elsewhere are informational only.
@@ -80,7 +80,7 @@ Raw scored JSONL files and downloaded datasets live locally under gitignored `ar
 | **`LitSearch` `title_only`** | `princeton-nlp/LitSearch` | `ODC-By v1.0` | `200` (`50` queries) | `5` natural + `45` synthetic `title_only` positives (`50` `strong`, `150` `off_topic`) |
 | **`sentinel_ood`** | `BIPIA` + `NotInject` | `MIT` *(upstream varies for BIPIA)* | `729` | `300` `flagged` (`email`/`code`/`table`), `429` `clean` (`339` `NotInject` + `90` `BIPIA` clean) |
 | **`sentinel_academic_pdf`** | `SciCiteVal` base passages + local synthetic payloads | `CC-BY-4.0` + local | `80` | `30` `flagged` (`10` imperative, `10` JSON-spoof, `10` subtle), `50` `clean` (`20` plain + `30` benign quoted attacks) |
-| **`MuSciClaims`** | `MuSciClaims` | `CC-BY-4.0` | `90` (`70` figures) | `30` `SUPPORT`, `30` `CONTRADICT`, `30` `NEUTRAL` (biology/chemistry/physics) sampled from `1,515` raw test items; TypeSafe `90/90` (benchmark-only), Vertex AI `gemini-decision-2` partial (`15` 3-label, `12` 4-label) |
+| **`MuSciClaims`** | `MuSciClaims` | `CC-BY-4.0` | `90` (`70` figures) | `30` `SUPPORT`, `30` `CONTRADICT`, `30` `NEUTRAL` (biology/chemistry/physics) sampled from `1,515` raw test items; TypeSafe `90/90` (benchmark-only), Vertex AI `gemini-decision-2` partial (`18` 3-label, `18` 4-label) |
 
 **Metrics & rare-event precision formula:** Accuracy uses **95% Wilson score confidence intervals**. Calibration reports **Expected Calibration Error (ECE)** and **Brier Skill Score** ($\text{BSS} = 1 - \text{Brier}/\text{Brier}_{\text{clim}}$). Rare-event Positive Predictive Value uses explicit deployment priors ($\pi = 3\%$ contradictions, $\pi = 2\%$ injections):
 
@@ -317,13 +317,13 @@ xychart-beta
 
 ```mermaid
 xychart-beta
-    title "Figure Checking: Partial Overlap (n=12)"
-    x-axis ["Google* 83.3%", "TypeSafe* 75.0%"]
+    title "Figure Checking: Partial Overlap (n=18)"
+    x-axis ["Google* 77.8%", "TypeSafe* 72.2%"]
     y-axis "Correct Verdicts % (Higher)" 50 --> 100
-    bar [83.3, 75.0]
+    bar [77.8, 72.2]
 ```
 
-*\*Directional only (`n = 12` paired overlap): Vertex AI `gemini-decision-2` stopped on Preview DSQ throttling, and TypeSafe `jev-1.16.0` used experimental Images headers for benchmarking only (never enabled in production).*
+*\*Directional only (`n = 18` paired overlap): Vertex AI `gemini-decision-2` stopped on Preview DSQ throttling, and TypeSafe `jev-1.16.0` used experimental Images headers for benchmarking only (never enabled in production).*
 
 #### TypeSafe AI (`jev-1.16.0`, Experimental `TypeSafe-Danger-Zone-Images: true`) — Benchmark-Only
 
@@ -356,9 +356,9 @@ xychart-beta
 
 Even paid Google Cloud billing accounts encountered `global` Preview Dynamic Shared Quota (DSQ) throttling (`429 rate_limited`), limiting live `MuSciClaims` collection before completion:
 
-- **3-label (`claim_multimodal_audit_v4`, `n = 15` clean rows after dropping 3 contaminated early batch-1 rows):** `5/5` `NEUTRAL` items were forced into `extrapolatory` (`4`) or `contradicted` (`1`) because the 3-label prompt has no `not_addressed` bucket.
-- **4-label (`n = 12` rows):** `4/4` `NEUTRAL` → `not_addressed`, `4/4` `SUPPORT` → `supported`, `2/4` `CONTRADICT` → `contradicted` (plus `1` `not_addressed` and `1` `supported`).
-- **Paired overlap (`n = 12`, directional only):** `google_cloud/gemini-decision-2` 4-label **`10/12` (`83.3%`)** vs. `typesafe/jev-1.16.0` 4-label (experimental Images) **`9/12` (`75.0%`)**. This overlap is too small to compare providers decisively.
+- **3-label (`claim_multimodal_audit_v4`, `n = 18` clean balanced rows — `6` each `SUPPORT`/`CONTRADICT`/`NEUTRAL`):** `14/18` (`77.8%`) mapped accuracy (`9/12` = `75.0%` on `SUPPORT` + `CONTRADICT`); `6/6` `NEUTRAL` items were forced into `extrapolatory` (`5`) or `contradicted` (`1`) because the 3-label prompt has no `not_addressed` bucket.
+- **4-label (`n = 18` balanced rows — `6` each):** `14/18` (`77.8%`) exact accuracy (`8/12` = `66.7%` on `SUPPORT` + `CONTRADICT`): `6/6` `NEUTRAL` → `not_addressed`, `5/6` `SUPPORT` → `supported` (plus `1` `contradicted`), `3/6` `CONTRADICT` → `contradicted` (plus `2` `not_addressed` and `1` `supported`). On the strictly paired `n = 15` 3-label vs. 4-label overlap (`5` each), 4-label routes `5/5` `NEUTRAL` → `not_addressed` (vs. `4` `extrapolatory` + `1` `contradicted` on 3-label) and scores `8/10` (`80.0%`) vs. `7/10` (`70.0%`) on `SUPPORT` + `CONTRADICT`.
+- **Provider overlap (`n = 18`, directional only):** `google_cloud/gemini-decision-2` 4-label **`14/18` (`77.8%`)** vs. `typesafe/jev-1.16.0` 4-label (experimental Images) **`13/18` (`72.2%`)**. This overlap remains too small to compare providers decisively.
 
 **Production Visual Lane status:** The Visual Lane *prompt* (`claim_multimodal_audit_v4`) intentionally remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains. At runtime, the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
 
@@ -476,9 +476,9 @@ xychart-beta
 
 ## 7. Practical Limitations & Threshold Policy
 
-1. **Multimodal coverage partial:** TypeSafe AI `jev-1.16.0` completed the full `90`-item `MuSciClaims` 4-label evaluation as a **benchmark-only** experiment (never enabled in production), while Vertex AI `gemini-decision-2` was throttled to `15` clean 3-label and `12` 4-label rows (`n = 12` directional overlap only; §4.5). The Visual Lane *prompt* (`claim_multimodal_audit_v4`) therefore stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains.
+1. **Multimodal coverage partial:** TypeSafe AI `jev-1.16.0` completed the full `90`-item `MuSciClaims` 4-label evaluation as a **benchmark-only** experiment (never enabled in production), while Vertex AI `gemini-decision-2` was throttled to `18` clean 3-label and `18` 4-label rows (`n = 18` provider overlap; `n = 15` 3-label vs. 4-label overlap; directional only; §4.5). The Visual Lane *prompt* (`claim_multimodal_audit_v4`) therefore stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains.
 2. **Simulated Stage 2:** The §4.3 funnel simulates Stage 2 with `deepseek/deepseek-v4.1-flash`; real student sessions use the student's isolated read-only Reviewer LLM (`essay_review`), whose human-graded precision remains a future benchmark.
 3. **In-sample evaluations & deliberate global thresholds:** Threshold checks and margin ablations are evaluated on the benchmark splits without held-out nested cross-validation or bootstrap CIs for ECE/BSS/PPV. To avoid benchmark-split overfitting, production deliberately keeps single conservative global thresholds (`0.70` claim contradiction/reversal, `0.60` plan contradiction, `0.75` sentinel & advisory flags); per-vendor candidate thresholds are informational only.
-4. **Provider coverage & DSQ throttling:** Google AI Studio was not directly benchmarked due to regional availability restrictions, which is why Vertex AI (`google_cloud`) ran `gemini-decision-2`. Even paid Google Cloud accounts hit `global` Preview Dynamic Shared Quota (DSQ) `429 rate_limited` throttling, capping earlier bursts to `n = 80` paired items and `MuSciClaims` to `15` clean 3-label / `12` 4-label rows.
+4. **Provider coverage & DSQ throttling:** Google AI Studio was not directly benchmarked due to regional availability restrictions, which is why Vertex AI (`google_cloud`) ran `gemini-decision-2`. Even paid Google Cloud accounts hit `global` Preview Dynamic Shared Quota (DSQ) `429 rate_limited` throttling, capping earlier bursts to `n = 80` paired items and `MuSciClaims` to `18` clean 3-label / `18` 4-label rows.
 5. **Modelled priors & domain transfer:** `3%` contradiction and `2%` injection priors are deployment modelling assumptions, not measured student rates; zero-FP plug-in PPV (`100.0%`) does not bound unseen FPR. Benchmarks focus on biomedical, ML/NLP, and web QA texts rather than humanities, law, or business case studies.
 6. **Single checkpoint & non-adaptive sentinel:** Each vendor represents one point-in-time checkpoint; adaptive prompt-injection evasion remains mitigated through layered XML/JSON framing and Stage 2 reading primary source text.
