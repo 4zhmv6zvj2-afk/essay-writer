@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_bulk_grounding_fixture,
@@ -157,7 +157,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     assert snap_res.get("ok") is True or snap_res.get("snapshot_id")
     backup_files = [p.name for p in (workspace / "Essay-writer" / "URB9100" / "backups").rglob("*")]
     assert audit_cache.AUDIT_CACHE_FILENAME not in backup_files
-    assert audit_cache.PROVENANCE_RUNS_FILENAME not in backup_files
+    assert provenance_store.PROVENANCE_RUNS_FILENAME not in backup_files
 
     bundle_res = support_bundle()
     if bundle_res.get("ok") is True and bundle_res.get("path"):
@@ -859,7 +859,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
 
     def count_lock(*args: Any, **kwargs: Any) -> Any:
         target_name = Path(args[0]).name if args else ""
-        if target_name == audit_cache.PROVENANCE_RUNS_LOCK_FILENAME:
+        if target_name == provenance_store.PROVENANCE_RUNS_LOCK_FILENAME:
             prov_write_calls["lock"] += 1
         else:
             write_calls["lock"] += 1
@@ -867,7 +867,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
 
     def count_replace(*args: Any, **kwargs: Any) -> Any:
         target_name = Path(args[0]).name if args else ""
-        if target_name == audit_cache.PROVENANCE_RUNS_FILENAME:
+        if target_name == provenance_store.PROVENANCE_RUNS_FILENAME:
             prov_write_calls["replace"] += 1
         else:
             write_calls["replace"] += 1
@@ -2053,8 +2053,8 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
     cache_dir = tmp_path / "prov_cache"
     cache_dir.mkdir(mode=0o700)
-    assert audit_cache.summarize_decision_audit_provenance(cache_dir) is None
-    assert audit_cache.summarize_decision_audit_provenance(None) is None
+    assert provenance_store.summarize_decision_audit_provenance(cache_dir) is None
+    assert provenance_store.summarize_decision_audit_provenance(None) is None
 
     legacy_doc = {
         "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
@@ -2100,7 +2100,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     cache_file = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
     cache_file.write_text(json.dumps(legacy_doc), encoding="utf-8")
 
-    legacy_summary = audit_cache.summarize_decision_audit_provenance(cache_dir)
+    legacy_summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
     assert legacy_summary == {
         "lanes": {
             "plan_audit": [
@@ -2129,12 +2129,12 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
     tracker_no_hop = DecisionFallbackTracker()
     tracker_no_hop.record_failure("google_ai_studio", "rate_limited")
-    assert audit_cache.fallback_hops_from_tracker(tracker_no_hop) == []
+    assert provenance_store.fallback_hops_from_tracker(tracker_no_hop) == []
 
     tracker_backup = DecisionFallbackTracker()
     tracker_backup.record_failure("google_ai_studio", "rate_limited")
     tracker_backup.record_success("typesafe")
-    hops = audit_cache.fallback_hops_from_tracker(tracker_backup)
+    hops = provenance_store.fallback_hops_from_tracker(tracker_backup)
     assert hops == [
         {
             "failed_provider": "gemini",
@@ -2144,7 +2144,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
         }
     ]
 
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         cache_dir,
         stage="discovery_rerank",
         providers_used=[
@@ -2153,25 +2153,25 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
         ],
         fallback_hops=hops,
     )
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         cache_dir,
         stage="discovery_rerank",
         providers_used=[{"provider": "gemini", "model": "gemini-decision-2"}],
         fallback_hops=hops,
     )
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         cache_dir,
         stage="invalid_stage",
         providers_used=[{"provider": "gemini", "model": "gemini-decision-2"}],
     )
-    audit_cache.record_decision_provenance_run(cache_dir, stage="plan_audit")
-    audit_cache.record_decision_provenance_run(None, stage="plan_audit", fallback_hops=hops)
+    provenance_store.record_decision_provenance_run(cache_dir, stage="plan_audit")
+    provenance_store.record_decision_provenance_run(None, stage="plan_audit", fallback_hops=hops)
 
-    prov_file = cache_dir / audit_cache.PROVENANCE_RUNS_FILENAME
+    prov_file = cache_dir / provenance_store.PROVENANCE_RUNS_FILENAME
     assert prov_file.is_file()
     assert (prov_file.stat().st_mode & 0o777) == 0o600
     assert "provenance_runs" not in json.loads(cache_file.read_text(encoding="utf-8"))
-    summary = audit_cache.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "gemini", "model": "gemini-decision-2"}
@@ -2194,15 +2194,15 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     ]
     _no_floats_anywhere(summary)
 
-    for idx in range(audit_cache.MAX_PROVENANCE_RUNS + 5):
-        audit_cache.record_decision_provenance_run(
+    for idx in range(provenance_store.MAX_PROVENANCE_RUNS + 5):
+        provenance_store.record_decision_provenance_run(
             cache_dir,
             stage="plan_audit",
             providers_used=[{"provider": "openrouter", "model": f"vendor/model-{idx}"}],
         )
     raw_after = json.loads(prov_file.read_text(encoding="utf-8"))
-    assert raw_after["schema_version"] == audit_cache.PROVENANCE_RUNS_SCHEMA_VERSION
-    assert len(raw_after["provenance_runs"]) == audit_cache.MAX_PROVENANCE_RUNS
+    assert raw_after["schema_version"] == provenance_store.PROVENANCE_RUNS_SCHEMA_VERSION
+    assert len(raw_after["provenance_runs"]) == provenance_store.MAX_PROVENANCE_RUNS
     assert raw_after["provenance_runs"][0]["providers_used"][0]["model"] == "vendor/model-5"
     assert (
         json.loads(cache_file.read_text(encoding="utf-8"))["namespaces"]["claim"]["entries"]["kc1"][
@@ -2213,35 +2213,43 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
 
 def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
+    workspace: Path,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from essay_writer.engine.reviewer import inspect_for_review
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import ARCHIVED_NAME, work_dir
+
     archived_dir = tmp_path / "archived"
     archived_dir.mkdir(mode=0o700)
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         archived_dir,
         stage="claim_audit_text",
         providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
         is_archived=True,
     )
-    assert not (archived_dir / audit_cache.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (archived_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
 
     sym_dir = tmp_path / "sym"
     sym_dir.mkdir(mode=0o700)
     outside = tmp_path / "outside.json"
     outside.write_text("{}", encoding="utf-8")
-    (sym_dir / audit_cache.PROVENANCE_RUNS_FILENAME).symlink_to(outside)
-    audit_cache.record_decision_provenance_run(
+    (sym_dir / provenance_store.PROVENANCE_RUNS_FILENAME).symlink_to(outside)
+    provenance_store.record_decision_provenance_run(
         sym_dir,
         stage="claim_audit_text",
         providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
     )
-    assert audit_cache.summarize_decision_audit_provenance(sym_dir) is None
+    assert provenance_store.summarize_decision_audit_provenance(sym_dir) is None
     assert outside.read_text(encoding="utf-8") == "{}"
 
     sec_dir = tmp_path / "sec"
     sec_dir.mkdir(mode=0o700)
+    stored_token = "custom-stored-" + "tok-987654321"
+    monkeypatch.setenv("OPENROUTER_API_KEY", stored_token)
     fake_secret = _fake_or_key("ProvenanceRedact")
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         sec_dir,
         stage="claim_audit_text",
         providers_used=[
@@ -2249,7 +2257,12 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
                 "provider": "openrouter",
                 "model": f"vendor/{fake_secret}",
                 "prompt_version": "student@example.org",
-            }
+            },
+            {
+                "provider": "typesafe",
+                "model": f"file:///Users/alice/{stored_token}",
+                "prompt_version": "~/private/notes",
+            },
         ],
         fallback_hops=[
             {
@@ -2260,7 +2273,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
             }
         ],
     )
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         sec_dir,
         stage="claim_audit_text",
         fallback_hops=[
@@ -2273,8 +2286,11 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
             }
         ],
     )
-    raw_sec = (sec_dir / audit_cache.PROVENANCE_RUNS_FILENAME).read_text(encoding="utf-8")
+    raw_sec = (sec_dir / provenance_store.PROVENANCE_RUNS_FILENAME).read_text(encoding="utf-8")
     assert fake_secret not in raw_sec
+    assert stored_token not in raw_sec
+    assert "/Users/alice" not in raw_sec
+    assert "~/private/notes" not in raw_sec
     assert "student@example.org" not in raw_sec
     assert "0.5" not in raw_sec
 
@@ -2289,11 +2305,15 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         provider_preference="typesafe",
         expected_primary_provider="typesafe",
     )
-    joint_summary = audit_cache.summarize_decision_audit_provenance(sec_dir)
+    joint_summary = provenance_store.summarize_decision_audit_provenance(sec_dir)
     assert joint_summary is not None
-    assert joint_summary["lanes"]["claim_audit_text"] == [
-        {"provider": "openrouter", "model": "vendor/[redacted]", "prompt_version": "[redacted]"},
-        {"provider": "typesafe", "model": "jev-1.16.0"},
+    assert {
+        "provider": "openrouter",
+        "model": "vendor/[redacted]",
+        "prompt_version": "[redacted]",
+    } in joint_summary["lanes"]["claim_audit_text"]
+    assert {"provider": "typesafe", "model": "jev-1.16.0"} in joint_summary["lanes"][
+        "claim_audit_text"
     ]
 
     bad_item_dir = tmp_path / "bad_item"
@@ -2317,7 +2337,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         },
     }
     bad_prov_doc = {
-        "schema_version": audit_cache.PROVENANCE_RUNS_SCHEMA_VERSION,
+        "schema_version": provenance_store.PROVENANCE_RUNS_SCHEMA_VERSION,
         "provenance_runs": [
             "not-a-dict",
             {"stage": "bogus", "providers_used": [{"provider": "typesafe", "model": "jev"}]},
@@ -2338,10 +2358,10 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (bad_item_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(bad_cache_doc), encoding="utf-8"
     )
-    (bad_item_dir / audit_cache.PROVENANCE_RUNS_FILENAME).write_text(
+    (bad_item_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_doc), encoding="utf-8"
     )
-    bad_summary = audit_cache.summarize_decision_audit_provenance(bad_item_dir)
+    bad_summary = provenance_store.summarize_decision_audit_provenance(bad_item_dir)
     assert bad_summary == {
         "lanes": {
             "plan_audit": [{"provider": "openrouter", "model": "liquid/d1.3-ultra"}],
@@ -2349,11 +2369,69 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         }
     }
 
+    bool_ver_dir = tmp_path / "bool_ver"
+    bool_ver_dir.mkdir(mode=0o700)
+    bool_prov_doc = dict(bad_prov_doc)
+    bool_prov_doc["schema_version"] = True
+    (bool_ver_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
+        json.dumps(bool_prov_doc), encoding="utf-8"
+    )
+    assert provenance_store.summarize_decision_audit_provenance(bool_ver_dir) is None
+
     float_dir = tmp_path / "float_top"
     float_dir.mkdir(mode=0o700)
     bad_prov_float = dict(bad_prov_doc)
     bad_prov_float["unexpected_float"] = 0.25
-    (float_dir / audit_cache.PROVENANCE_RUNS_FILENAME).write_text(
+    (float_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_float), encoding="utf-8"
     )
-    assert audit_cache.summarize_decision_audit_provenance(float_dir) is None
+    assert provenance_store.summarize_decision_audit_provenance(float_dir) is None
+
+    # Module-level archived.json and version-level archived state both block provenance writes on inspect.
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("ArchInspect"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp(
+            {
+                "answers": {
+                    "c01": {"choice": "supported"},
+                    "c01_rev": {"probability": 0.05},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
+        ),
+    )
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+
+    for label, seq_id, mod_archived, ver_archived in (
+        ("mod", "ARC9901-1", True, False),
+        ("ver", "ARC9902-1", False, True),
+    ):
+        folder = work_dir(seq_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        contract, catalog, _graph, _texts = _build_minimal_plan_fixture(folder)
+        store = SequenceStore(seq_id, db_path=folder / "sequence.db")
+        store.save_contract(contract, actor="student")
+        store.save_evidence(catalog, actor="assistant")
+        sec = parse_section_markdown(
+            "sec-1",
+            "Analysis",
+            "Peak cordon tolls reduced central car traffic [@S1, p. 1].",
+        )
+        ms = _build_manuscript(
+            seq_id,
+            (sec,),
+            contract_sha256=contract.content_sha256(),
+            evidence_sha256=catalog.catalog_sha256,
+        )
+        store.save_manuscript(ms, actor="assistant")
+        if mod_archived:
+            (folder.parent.parent / ARCHIVED_NAME).write_text("{}", encoding="utf-8")
+        if ver_archived:
+            store.mark_version_archived(ms.ir_sha256, actor="system")
+        inspect_for_review(seq_id, include_semantic_audit=True)
+        assert not (folder / provenance_store.PROVENANCE_RUNS_FILENAME).exists(), label

@@ -969,7 +969,7 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
 def test_compile_provenance_includes_decision_ai_audit_only_when_present(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.decisions import audit_cache
+    from essay_writer.decisions import audit_cache, provenance_store
 
     root = setup_workspace(tmp_path, monkeypatch)
     seq_no_ai, _folder_no_ai = _make_sequence(root, module="URB7018", number=1)
@@ -1019,7 +1019,7 @@ def test_compile_provenance_includes_decision_ai_audit_only_when_present(
         build_review_verdict(inspect_for_review(seq_ai), passed=True),
     )
     store_ai.approve_draft_for_compile(actor="student")
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         folder_ai,
         stage="claim_audit_text",
         providers_used=[

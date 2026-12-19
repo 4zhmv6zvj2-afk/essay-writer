@@ -9,7 +9,7 @@ from typing import Any, Final
 
 from decision_model import scrub_local_paths
 from decision_model.providers import parse_probabilities
-from essay_writer.decisions import adapter, audit_cache
+from essay_writer.decisions import adapter, provenance_store
 from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.domain.source_relevance import (
     VALID_STUDY_TYPES,
@@ -362,7 +362,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         providers_used: list[dict[str, str]] = []
         if resolved_provider and resolved_model:
             providers_used.append({"provider": resolved_provider, "model": resolved_model})
-        hops = audit_cache.fallback_hops_from_tracker(tracker)
+        hops = provenance_store.fallback_hops_from_tracker(tracker)
         if providers_used or hops:
             provenance_out["providers_used"] = providers_used
             provenance_out["fallback_hops"] = hops

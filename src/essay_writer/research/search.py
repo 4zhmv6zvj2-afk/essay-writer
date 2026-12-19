@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.assignment_gate import confirmed_question
-from essay_writer.decisions.audit_cache import is_archived_dir, record_decision_provenance_run
+from essay_writer.decisions.audit_cache import is_archived_dir
+from essay_writer.decisions.provenance_store import record_decision_provenance_run
 from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.diagnostics.incident import note
@@ -2188,6 +2189,7 @@ def _apply_decision_rerank_to_card(
                 providers_used=provenance_out.get("providers_used") or (),
                 fallback_hops=provenance_out.get("fallback_hops") or (),
                 is_archived=is_archived_dir(target_dir, essay_id),
+                essay_id=essay_id,
             )
         except (OSError, ValueError):
             pass

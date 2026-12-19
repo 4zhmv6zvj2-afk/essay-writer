@@ -244,7 +244,10 @@ def inspect_for_review(
         and safe_url.resolver_mode() == "live"
     )
     if semantic_live and evidence is not None and evidence.records:
-        seq_archived = is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
+        seq_archived = (
+            is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
+            or ro_store.is_version_archived()
+        )
         cited_sids = {
             str(c.get("source_id"))
             for item in raw_claim_items

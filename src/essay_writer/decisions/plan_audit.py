@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache
+from essay_writer.decisions import audit_cache, provenance_store
 from essay_writer.decisions.audit_cache import (
     AUDIT_CACHE_FILENAME,
     LEGACY_PLAN_LABEL_ALIASES,
@@ -689,19 +689,20 @@ def audit_plan_evidence(
         hint = fallback_tracker.build_hint()
         if hint is not None:
             fallback_out.update(hint)
-    fallback_hops = audit_cache.fallback_hops_from_tracker(fallback_tracker)
+    fallback_hops = provenance_store.fallback_hops_from_tracker(fallback_tracker)
     archived = audit_cache.is_archived_dir(resolved_dir, essay_id)
     if evaluated is None:
         if fallback_hops:
-            audit_cache.record_decision_provenance_run(
+            provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="plan_audit",
                 fallback_hops=fallback_hops,
                 is_archived=archived,
+                essay_id=essay_id,
             )
         return None
     answers, provider_name, model_name = evaluated
-    audit_cache.record_decision_provenance_run(
+    provenance_store.record_decision_provenance_run(
         resolved_dir,
         stage="plan_audit",
         providers_used=[
@@ -713,6 +714,7 @@ def audit_plan_evidence(
         ],
         fallback_hops=fallback_hops,
         is_archived=archived,
+        essay_id=essay_id,
     )
 
     sentinel_flag = decision_client.evaluate_sentinel_answer(

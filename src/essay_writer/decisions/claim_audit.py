@@ -17,7 +17,7 @@ from typing import Any, Final, Literal
 
 from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache
+from essay_writer.decisions import audit_cache, provenance_store
 from essay_writer.decisions.audit_cache import (
     CLAIM_AUDIT_PROMPT_VERSION,
     MAX_RANGE_PAGES,
@@ -3019,24 +3019,30 @@ def audit_draft_grounding(
             expected_multimodal_primary_provider=expected_mm_primary,
             force_memory_only=bool(is_archived),
         )
-    if cache_dir is not None and not is_archived:
-        visual_hops = audit_cache.fallback_hops_from_tracker(state.visual_fallback_tracker)
+    if (
+        cache_dir is not None
+        and not is_archived
+        and not audit_cache.is_archived_dir(resolved_dir, essay_id)
+    ):
+        visual_hops = provenance_store.fallback_hops_from_tracker(state.visual_fallback_tracker)
         if state.visual_providers_used or visual_hops:
-            audit_cache.record_decision_provenance_run(
+            provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="claim_audit_visual",
                 providers_used=state.visual_providers_used,
                 fallback_hops=visual_hops,
                 is_archived=False,
+                essay_id=essay_id,
             )
-        text_hops = audit_cache.fallback_hops_from_tracker(state.text_fallback_tracker)
+        text_hops = provenance_store.fallback_hops_from_tracker(state.text_fallback_tracker)
         if state.text_providers_used or text_hops:
-            audit_cache.record_decision_provenance_run(
+            provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="claim_audit_text",
                 providers_used=state.text_providers_used,
                 fallback_hops=text_hops,
                 is_archived=False,
+                essay_id=essay_id,
             )
     return _build_grounding_result(state, eligible_sids)
 

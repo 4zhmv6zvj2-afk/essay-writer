@@ -2125,7 +2125,7 @@ def test_rerank_provenance_out_and_search_card_recording(
 ) -> None:
     import urllib.parse
 
-    from essay_writer.decisions import audit_cache, rerank
+    from essay_writer.decisions import provenance_store, rerank
     from essay_writer.research import search as search_mod
     from essay_writer.workspace.paths import work_dir
     from tests._decision_audit_helpers import _fake_gem_key
@@ -2184,7 +2184,109 @@ def test_rerank_provenance_out_and_search_card_recording(
     monkeypatch.setattr(search_mod, "resolver_mode", lambda: "live")
     search_mod._apply_decision_rerank_to_card(card, ctx, essay_id=seq_id)
 
-    summary = audit_cache.summarize_decision_audit_provenance(seq_dir)
+    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
+    assert summary is not None
+    assert summary["lanes"]["discovery_rerank"] == [
+        {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "discovery_rerank",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "typesafe",
+            "fallback_to_local": False,
+        }
+    ]
+
+
+def test_snowball_records_discovery_rerank_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    from essay_writer.decisions import provenance_store, rerank
+    from essay_writer.engine.research_ops import run_snowball_for_sequence
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+    from tests._decision_audit_helpers import _build_four_criteria_contract, _fake_gem_key
+    from tests.helpers import setup_workspace
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB9104-1"
+    seq_dir = work_dir(seq_id)
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id, db_path=seq_dir / "sequence.db")
+    store.save_contract(
+        _build_four_criteria_contract(
+            question="How does congestion pricing affect bus reliability?"
+        ),
+        actor="student",
+    )
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("SnowProv"))
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts_" + "live_" + "fakeSnowKey1234567890")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    def _fake_open(url: str, **_kwargs: Any) -> safe_url.Response:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.hostname == "api.openalex.org":
+            if "/works/https://doi.org/" in url or "/works/10." in parsed.path:
+                return _resp(
+                    {
+                        "id": "https://openalex.org/W100",
+                        "doi": "https://doi.org/10.1000/seed-snow",
+                        "title": "Seed Congestion Study",
+                        "publication_year": 2022,
+                        "cited_by_count": 40,
+                        "referenced_works": ["https://openalex.org/W200"],
+                        "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W100",
+                    }
+                )
+            return _resp(
+                {
+                    "results": [
+                        {
+                            "id": "https://openalex.org/W200",
+                            "doi": "https://doi.org/10.1000/ref-snow",
+                            "title": "Bus Reliability Earlier Work",
+                            "publication_year": 2020,
+                            "cited_by_count": 50,
+                            "authorships": [{"author": {"display_name": "Jane Doe"}}],
+                        }
+                    ]
+                }
+            )
+        if parsed.hostname == "generativelanguage.googleapis.com":
+            return _resp({"error": "busy"}, status=429)
+        return _resp(
+            {
+                "answers": {
+                    "p01_fit": {"probability": 0.90},
+                    "p01_support": {"probability": 0.85},
+                    "p01_type": {
+                        "choice": "empirical_study",
+                        "probabilities": {
+                            "empirical_study": 0.90,
+                            "review_or_meta_analysis": 0.05,
+                            "policy_or_theoretical": 0.03,
+                            "other_or_unclear_type": 0.02,
+                        },
+                    },
+                    "p01_counter": {"probability": 0.10},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open)
+    sb_res = run_snowball_for_sequence(store, seed_dois=["10.1000/seed-snow"])
+    assert sb_res.idle is False
+    assert "provenance_out" not in sb_res.data
+    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}

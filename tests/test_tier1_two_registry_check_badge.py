@@ -1103,10 +1103,12 @@ def test_two_registry_openalex_only_vs_corroborated_retraction_wording(
     assert oa_only_cr_confirmed["retracted_by_registry"] is True
     assert oa_only_cr_confirmed["retracted_registries"] == ["OpenAlex"]
     assert oa_only_cr_confirmed["badge"] == (
-        "Flagged as retracted in OpenAlex (Crossref found no retraction notice) — "
-        "do not cite unless you verify on the publisher page whether it is a formal "
-        "retraction or a correction / expression of concern"
+        "Flagged as retracted in OpenAlex (Crossref confirmed the work with no retraction "
+        "notice) — do not cite; Essay Writer blocks this source automatically and cannot "
+        "override the block (OpenAlex occasionally flags corrections or expressions of "
+        "concern as retractions)"
     )
+    assert "unless you verify" not in oa_only_cr_confirmed["badge"].casefold()
 
     oa_only_no_cr = _run_case(
         crossref_body=None,
@@ -1117,9 +1119,10 @@ def test_two_registry_openalex_only_vs_corroborated_retraction_wording(
     assert oa_only_no_cr["retracted_by_registry"] is True
     assert oa_only_no_cr["retracted_registries"] == ["OpenAlex"]
     assert oa_only_no_cr["badge"] == (
-        "Flagged as retracted in OpenAlex — do not cite (verify on the publisher page "
-        "whether it is a formal retraction or a correction / expression of concern)"
+        "Flagged as retracted in OpenAlex — do not cite; Essay Writer blocks this source "
+        "automatically and cannot override the block"
     )
+    assert "unless you verify" not in oa_only_no_cr["badge"].casefold()
 
     corroborated = _run_case(
         crossref_body={"title": ["Sample Study"], "issued": {"date-parts": [[2023]]}},

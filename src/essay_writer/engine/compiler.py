@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from essay_writer.decisions.audit_cache import summarize_decision_audit_provenance
+from essay_writer.decisions.provenance_store import summarize_decision_audit_provenance
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
