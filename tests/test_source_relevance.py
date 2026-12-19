@@ -1439,3 +1439,72 @@ def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_
     assert source_relevance.canonical_doi is camp_cite_identifiers.canonical_doi
     assert source_identity.canonical_doi is camp_cite_identifiers.canonical_doi
     assert sources.is_retracted_source is source_relevance.is_retracted_source
+
+
+def test_decision_batch_and_verdicts_preserve_distinct_dois_and_suppress_retracted_preprint_twins() -> (
+    None
+):
+    from essay_writer.domain.source_relevance import (
+        DecisionVerdict,
+        apply_decision_verdicts,
+        select_decision_batch_indices,
+    )
+
+    ctx = RelevanceContext(
+        question="How does climate policy affect carbon pricing?",
+    )
+    distinct_same_title = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/a",
+            "abstract": "Climate policy carbon pricing analysis A.",
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/b",
+            "abstract": "Climate policy carbon pricing analysis B.",
+        },
+    ]
+    assert select_decision_batch_indices(distinct_same_title, ctx) == [0, 1]
+    strong_dv = DecisionVerdict(
+        discipline_fit=0.9,
+        supports_argument=0.9,
+        study_type="empirical_study",
+    )
+    verdict_rows = apply_decision_verdicts(
+        distinct_same_title, {0: strong_dv, 1: strong_dv}, ctx, dedupe_by_doi=True
+    )
+    assert {cand["doi"] for cand, _out in verdict_rows} == {"10.1000/a", "10.1000/b"}
+
+    retracted_and_preprint = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.1038/s41586-024-00099-0",
+            "abstract": "Climate policy carbon pricing empirical synthesis.",
+            "retracted": True,
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.48550/arxiv.2401.2",
+            "abstract": "Climate policy carbon pricing preprint synthesis.",
+        },
+    ]
+    assert select_decision_batch_indices(retracted_and_preprint, ctx) == []
+    assert (
+        apply_decision_verdicts(
+            retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=True, skip_off_topic=True
+        )
+        == []
+    )
+    kept_merged = apply_decision_verdicts(
+        retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=True, skip_off_topic=False
+    )
+    assert len(kept_merged) == 1
+    assert kept_merged[0][0].get("retracted") is True
+    assert kept_merged[0][1].verdict.band == "off_topic"
+    kept_unmerged = apply_decision_verdicts(
+        retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=False, skip_off_topic=False
+    )
+    assert len(kept_unmerged) == 2
+    assert all(cand.get("retracted") is True for cand, _out in kept_unmerged)
+    assert all(out.verdict.band == "off_topic" for _cand, out in kept_unmerged)

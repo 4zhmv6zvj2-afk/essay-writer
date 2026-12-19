@@ -1537,6 +1537,8 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
         "http://2130706433/",
         "http://127.1/",
         "http://０１７７.０.０.１/",
+        "http://１２７.０.０.１/",
+        "http://①②⑦。⓪。⓪。①/",
     ):
         with pytest.raises(safe_url.BlockedURL):
             safe_url.validate_url(bad_ip_url)

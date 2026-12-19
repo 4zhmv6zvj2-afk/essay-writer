@@ -349,3 +349,49 @@ def find_matching_dedup_slot(
                 continue
             return slot_idx
     return None
+
+
+def dedupe_candidate_entries[CandidateT: Mapping[str, Any], EntryT](
+    entries: Sequence[EntryT],
+    *,
+    get_candidate: Callable[[EntryT], CandidateT],
+    title_key_fn: Callable[[object], str],
+    merge_entries: Callable[
+        [EntryT, EntryT, Callable[[CandidateT, CandidateT], CandidateT]], EntryT
+    ],
+) -> list[EntryT]:
+    """Single-owner deduplication preserving distinct non-preprint DOIs and merging twin metadata."""
+    deduped: list[EntryT] = []
+    doi_to_slot: dict[str, int] = {}
+    title_to_slots: dict[str, list[int]] = {}
+    for entry in entries:
+        cand = get_candidate(entry)
+        doi_key = canonical_doi(cand.get("doi"))
+        title_key = title_key_fn(cand.get("title"))
+        existing_slot = find_matching_dedup_slot(
+            cand,
+            doi_key,
+            title_key,
+            doi_to_slot,
+            title_to_slots,
+            [get_candidate(item) for item in deduped],
+        )
+        if existing_slot is None:
+            slot = len(deduped)
+            deduped.append(entry)
+            if doi_key:
+                doi_to_slot[doi_key] = slot
+            if title_key:
+                title_to_slots.setdefault(title_key, []).append(slot)
+            continue
+        merged_entry = merge_entries(
+            deduped[existing_slot], entry, merge_duplicate_candidate_metadata
+        )
+        deduped[existing_slot] = merged_entry
+        winner_cand = get_candidate(merged_entry)
+        for key_doi in (doi_key, canonical_doi(winner_cand.get("doi"))):
+            if key_doi and key_doi not in doi_to_slot:
+                doi_to_slot[key_doi] = existing_slot
+        if title_key and existing_slot not in title_to_slots.get(title_key, ()):
+            title_to_slots.setdefault(title_key, []).append(existing_slot)
+    return deduped

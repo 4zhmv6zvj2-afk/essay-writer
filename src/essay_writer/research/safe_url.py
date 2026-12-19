@@ -357,13 +357,13 @@ def _status_copy(status: int) -> str:
     return SERVER_COPY
 
 
-def _is_ambiguous_ip_literal_candidate(host: str) -> bool:
+def _is_ambiguous_ip_literal_candidate(host: str, *, reject_canonical_ipv4: bool = False) -> bool:
     stripped = host.rstrip(".")
     if not stripped or ":" in stripped:
         return False
     try:
         ipaddress.IPv4Address(stripped)
-        return False
+        return reject_canonical_ipv4
     except ValueError:
         pass
     parts = stripped.split(".")
@@ -373,22 +373,27 @@ def _is_ambiguous_ip_literal_candidate(host: str) -> bool:
 
 
 def _is_ambiguous_ip_literal(host: str) -> bool:
-    """True for non-canonical numeric IPv4 literals (octal, hex, integer, shorthand, or fullwidth)."""
-    if _is_ambiguous_ip_literal_candidate(host):
+    """True for non-canonical numeric IPv4 literals (octal, hex, integer, shorthand, or non-ASCII)."""
+    if _is_ambiguous_ip_literal_candidate(host, reject_canonical_ipv4=False):
         return True
+    non_ascii = not host.isascii()
     nfkc = (
         unicodedata.normalize("NFKC", host)
         .replace("\u3002", ".")
         .replace("\uff0e", ".")
         .replace("\uff61", ".")
     )
-    if nfkc != host and _is_ambiguous_ip_literal_candidate(nfkc):
+    if (non_ascii or nfkc != host) and _is_ambiguous_ip_literal_candidate(
+        nfkc, reject_canonical_ipv4=True
+    ):
         return True
     try:
         ascii_host = host.encode("idna").decode("ascii")
     except UnicodeError:
         return False
-    return ascii_host != host and _is_ambiguous_ip_literal_candidate(ascii_host)
+    return (non_ascii or ascii_host != host) and _is_ambiguous_ip_literal_candidate(
+        ascii_host, reject_canonical_ipv4=True
+    )
 
 
 def _resolve_addresses(host: str, port: int, clock: Clock | None = None) -> list[str]:

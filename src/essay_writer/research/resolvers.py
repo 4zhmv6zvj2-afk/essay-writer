@@ -38,6 +38,10 @@ from essay_writer.research.registry_parse import (
     pinned_hosts_for_url,
     scrub_registry_text,
 )
+from essay_writer.research.search_state import (
+    is_retracted_in_index,
+    retracted_sets_from_hits,
+)
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     canonical_doi,
@@ -2223,9 +2227,12 @@ def backfill_missing_abstracts(
     if effective_deadline <= 0.0:
         return 0
 
+    retracted_dois, retracted_titles = retracted_sets_from_hits(hits)
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
     for idx, hit in enumerate(hits):
-        if not isinstance(hit, dict) or is_retracted_source(hit):
+        if not isinstance(hit, dict) or is_retracted_in_index(
+            hit, retracted_dois, retracted_titles
+        ):
             continue
         raw_abs = hit.get("abstract")
         if isinstance(raw_abs, str) and raw_abs.strip() and not is_placeholder_abstract(raw_abs):

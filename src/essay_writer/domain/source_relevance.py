@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -49,9 +49,9 @@ from essay_writer.domain.source_identity import (
 )
 from essay_writer.domain.source_identity import (
     collect_retracted_candidate_index,
+    dedupe_candidate_entries,
     find_matching_dedup_slot,
     is_retracted_or_twin_candidate,
-    merge_duplicate_candidate_metadata,
     sanitize_remote_text,
 )
 from essay_writer.domain.source_identity import (
@@ -1214,60 +1214,32 @@ type _RankedEntry[CandidateT: Mapping[str, Any]] = tuple[
 def _dedupe_ranked_entries[CandidateT: Mapping[str, Any]](
     entries: Sequence[_RankedEntry[CandidateT]],
 ) -> list[_RankedEntry[CandidateT]]:
-    deduped: list[_RankedEntry[CandidateT]] = []
-    doi_to_slot: dict[str, int] = {}
-    title_to_slots: dict[str, list[int]] = {}
-    for entry in entries:
-        cand, verdict, order_pos, score, capped_cites, url_prio, _idx = entry
-        doi_key = _canonical_doi(cand.get("doi"))
-        title_key = _normalized_title_key(cand.get("title"))
-        existing_slot = find_matching_dedup_slot(
-            cand,
-            doi_key,
-            title_key,
-            doi_to_slot,
-            title_to_slots,
-            [item[0] for item in deduped],
-        )
-        if existing_slot is None:
-            slot = len(deduped)
-            deduped.append(entry)
-            if doi_key:
-                doi_to_slot[doi_key] = slot
-            if title_key:
-                title_to_slots.setdefault(title_key, []).append(slot)
-            continue
-        prev_cand, prev_verdict, prev_order, prev_score, prev_cites, prev_prio, prev_idx = deduped[
-            existing_slot
-        ]
+    def _merge(
+        prev: _RankedEntry[CandidateT],
+        curr: _RankedEntry[CandidateT],
+        merge_meta: Callable[[CandidateT, CandidateT], CandidateT],
+    ) -> _RankedEntry[CandidateT]:
+        prev_cand, prev_verdict, prev_order, prev_score, prev_cites, prev_prio, prev_idx = prev
+        cand, verdict, order_pos, score, capped_cites, url_prio, _idx = curr
         prev_rank = (_BAND_RANK[prev_verdict.band], -prev_order, round(prev_score, 6), prev_cites)
         curr_rank = (_BAND_RANK[verdict.band], -order_pos, round(score, 6), capped_cites)
         if url_prio > prev_prio or (url_prio == prev_prio and curr_rank > prev_rank):
-            winner_cand = merge_duplicate_candidate_metadata(cand, prev_cand)
-            winner_prio = url_prio
+            winner_cand, winner_prio = merge_meta(cand, prev_cand), url_prio
         else:
-            winner_cand = merge_duplicate_candidate_metadata(prev_cand, cand)
-            winner_prio = prev_prio
+            winner_cand, winner_prio = merge_meta(prev_cand, cand), prev_prio
         best_v, best_o, best_s, best_c = (
             (verdict, order_pos, score, capped_cites)
             if curr_rank > prev_rank
             else (prev_verdict, prev_order, prev_score, prev_cites)
         )
-        deduped[existing_slot] = (
-            winner_cand,
-            best_v,
-            best_o,
-            best_s,
-            best_c,
-            winner_prio,
-            prev_idx,
-        )
-        for key_doi in (doi_key, _canonical_doi(winner_cand.get("doi"))):
-            if key_doi and key_doi not in doi_to_slot:
-                doi_to_slot[key_doi] = existing_slot
-        if title_key and existing_slot not in title_to_slots.get(title_key, ()):
-            title_to_slots.setdefault(title_key, []).append(existing_slot)
-    return deduped
+        return (winner_cand, best_v, best_o, best_s, best_c, winner_prio, prev_idx)
+
+    return dedupe_candidate_entries(
+        entries,
+        get_candidate=lambda item: item[0],
+        title_key_fn=_normalized_title_key,
+        merge_entries=_merge,
+    )
 
 
 def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
@@ -1357,9 +1329,14 @@ def select_decision_batch_indices(
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
         return []
     profile = _prepare_context_profile(context)
+    retracted_dois, retracted_titles = collect_retracted_candidate_index(
+        candidates, _normalized_title_key
+    )
     eligible: list[tuple[int, Mapping[str, Any], int, float, int]] = []
     for idx, cand in enumerate(candidates):
-        if not isinstance(cand, Mapping) or is_retracted_source(cand):
+        if not isinstance(cand, Mapping) or is_retracted_or_twin_candidate(
+            cand, retracted_dois, retracted_titles, _normalized_title_key
+        ):
             continue
         eval_cand = _candidate_with_effective_abstract(cand)
         verdict, lex_score, _cites = _evaluate_candidate(eval_cand, context, profile)
@@ -1372,19 +1349,25 @@ def select_decision_batch_indices(
     eligible.sort(key=lambda item: (-item[2], -round(item[3], 6), -item[4], item[0]))
 
     selected: list[int] = []
-    seen_dois: set[str] = set()
-    seen_titles: set[str] = set()
+    selected_cands: list[Mapping[str, Any]] = []
+    doi_to_slot: dict[str, int] = {}
+    title_to_slots: dict[str, list[int]] = {}
     for idx, cand, _co_cites, _lex_score, _raw_cites in eligible:
         doi_key = _canonical_doi(cand.get("doi"))
         title_key = _normalized_title_key(cand.get("title"))
-        if doi_key and doi_key in seen_dois:
+        if (
+            find_matching_dedup_slot(
+                cand, doi_key, title_key, doi_to_slot, title_to_slots, selected_cands
+            )
+            is not None
+        ):
             continue
-        if title_key and title_key in seen_titles:
-            continue
+        slot = len(selected_cands)
+        selected_cands.append(cand)
         if doi_key:
-            seen_dois.add(doi_key)
+            doi_to_slot[doi_key] = slot
         if title_key:
-            seen_titles.add(title_key)
+            title_to_slots.setdefault(title_key, []).append(slot)
         selected.append(idx)
         if len(selected) >= max_items:
             break
@@ -1424,9 +1407,12 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
     """Blend neural DecisionVerdicts with lexical relevance into qualitative-only ranked outcomes."""
     profile = _prepare_context_profile(context)
     effective_skip = context.skip_off_topic if skip_off_topic is None else skip_off_topic
+    retracted_dois, retracted_titles = collect_retracted_candidate_index(
+        candidates, _normalized_title_key
+    )
 
     doi_verdicts: dict[str, DecisionVerdict] = {}
-    title_verdicts: dict[str, DecisionVerdict] = {}
+    title_verdicts: dict[str, list[tuple[str, DecisionVerdict]]] = {}
     for v_idx, raw_dv in verdicts_by_index.items():
         if not isinstance(raw_dv, DecisionVerdict):
             continue
@@ -1441,8 +1427,8 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
         if v_doi and v_doi not in doi_verdicts:
             doi_verdicts[v_doi] = raw_dv
         v_title = _normalized_title_key(v_cand.get("title"))
-        if v_title and v_title not in title_verdicts:
-            title_verdicts[v_title] = raw_dv
+        if v_title:
+            title_verdicts.setdefault(v_title, []).append((v_doi, raw_dv))
 
     # Tuple layout: (cand, outcome, sort_score, co_cites, capped_cites, url_prio, first_idx)
     entries: list[tuple[CandidateT, QualitativeDecision, float, int, int, int, int]] = []
@@ -1453,8 +1439,13 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
         lex_verdict, lex_score, lex_cites = _evaluate_candidate(eval_cand, context, profile)
         co_cites = _non_negative_int(cand.get("co_citation_count"))
         raw_cites = min(_non_negative_int(cand.get("cited_by_count")), _MAX_CITED_BY_TIEBREAK)
+        effective_cand: CandidateT = cand
 
-        if is_retracted_source(cand):
+        if is_retracted_or_twin_candidate(
+            cand, retracted_dois, retracted_titles, _normalized_title_key
+        ):
+            if not is_retracted_source(cand):
+                effective_cand = {**cand, "retracted": True}  # type: ignore[assignment]
             outcome = QualitativeDecision(
                 verdict=RelevanceVerdict(
                     band="off_topic",
@@ -1489,8 +1480,15 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     dv = doi_verdicts[cand_doi]
                 else:
                     cand_title = _normalized_title_key(cand.get("title"))
-                    if cand_title and cand_title in title_verdicts:
-                        dv = title_verdicts[cand_title]
+                    for v_doi, v_dv in title_verdicts.get(cand_title, ()):
+                        if (
+                            not cand_doi
+                            or not v_doi
+                            or cand_doi == v_doi
+                            or is_preprint_doi(cand_doi) != is_preprint_doi(v_doi)
+                        ):
+                            dv = v_dv
+                            break
             if dv is None:
                 outcome = QualitativeDecision(
                     verdict=lex_verdict,
@@ -1580,86 +1578,63 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
         if effective_skip and outcome.verdict.band == "off_topic":
             continue
         entries.append(
-            (cand, outcome, sort_score, co_cites, capped_cites, _candidate_url_priority(cand), idx)
+            (
+                effective_cand,
+                outcome,
+                sort_score,
+                co_cites,
+                capped_cites,
+                _candidate_url_priority(effective_cand),
+                idx,
+            )
         )
 
     if dedupe_by_doi and entries:
-        deduped: list[tuple[CandidateT, QualitativeDecision, float, int, int, int, int]] = []
-        doi_to_slot: dict[str, int] = {}
-        title_to_slot: dict[str, int] = {}
-        for entry in entries:
-            cand, outcome, sort_score, co_cites, capped_cites, url_prio, idx = entry
-            doi_key = _canonical_doi(cand.get("doi"))
-            title_key = _normalized_title_key(cand.get("title"))
-            existing_slot: int | None = None
-            if doi_key and doi_key in doi_to_slot:
-                existing_slot = doi_to_slot[doi_key]
-            elif title_key and title_key in title_to_slot:
-                existing_slot = title_to_slot[title_key]
-            if existing_slot is None:
-                slot = len(deduped)
-                deduped.append(entry)
-                if doi_key:
-                    doi_to_slot[doi_key] = slot
-                if title_key:
-                    title_to_slot[title_key] = slot
+
+        def _merge_decision(
+            prev: tuple[CandidateT, QualitativeDecision, float, int, int, int, int],
+            curr: tuple[CandidateT, QualitativeDecision, float, int, int, int, int],
+            merge_meta: Callable[[CandidateT, CandidateT], CandidateT],
+        ) -> tuple[CandidateT, QualitativeDecision, float, int, int, int, int]:
+            prev_cand, prev_outcome, prev_score, prev_co, prev_cites, prev_prio, prev_idx = prev
+            cand, outcome, sort_score, co_cites, capped_cites, url_prio, _idx = curr
+            prev_rank = (
+                1 if prev_outcome.decision_applied else 0,
+                _BAND_RANK[prev_outcome.verdict.band],
+                round(prev_score, 6),
+                prev_cites,
+            )
+            curr_rank = (
+                1 if outcome.decision_applied else 0,
+                _BAND_RANK[outcome.verdict.band],
+                round(sort_score, 6),
+                capped_cites,
+            )
+            if url_prio > prev_prio or (url_prio == prev_prio and curr_rank > prev_rank):
+                winner_cand, winner_prio = merge_meta(cand, prev_cand), url_prio
             else:
-                (
-                    prev_cand,
-                    prev_outcome,
-                    prev_score,
-                    prev_co,
-                    prev_cites,
-                    prev_prio,
-                    prev_idx,
-                ) = deduped[existing_slot]
-                prev_rank_key = (
-                    1 if prev_outcome.decision_applied else 0,
-                    _BAND_RANK[prev_outcome.verdict.band],
-                    round(prev_score, 6),
-                    prev_cites,
-                )
-                curr_rank_key = (
-                    1 if outcome.decision_applied else 0,
-                    _BAND_RANK[outcome.verdict.band],
-                    round(sort_score, 6),
-                    capped_cites,
-                )
-                if (url_prio > prev_prio) or (
-                    url_prio == prev_prio and curr_rank_key > prev_rank_key
-                ):
-                    winner_cand = cand
-                    winner_prio = url_prio
-                else:
-                    winner_cand = prev_cand
-                    winner_prio = prev_prio
-                best_co = max(prev_co, co_cites)
-                if curr_rank_key > prev_rank_key:
-                    best_outcome, best_score, best_cites = (
-                        outcome,
-                        sort_score,
-                        capped_cites,
-                    )
-                else:
-                    best_outcome, best_score, best_cites = (
-                        prev_outcome,
-                        prev_score,
-                        prev_cites,
-                    )
-                deduped[existing_slot] = (
-                    winner_cand,
-                    best_outcome,
-                    best_score,
-                    best_co,
-                    best_cites,
-                    winner_prio,
-                    prev_idx,
-                )
-                if doi_key and doi_key not in doi_to_slot:
-                    doi_to_slot[doi_key] = existing_slot
-                if title_key and title_key not in title_to_slot:
-                    title_to_slot[title_key] = existing_slot
-        entries = deduped
+                winner_cand, winner_prio = merge_meta(prev_cand, cand), prev_prio
+            best_outcome, best_score, best_cites = (
+                (outcome, sort_score, capped_cites)
+                if curr_rank > prev_rank
+                else (prev_outcome, prev_score, prev_cites)
+            )
+            return (
+                winner_cand,
+                best_outcome,
+                best_score,
+                max(prev_co, co_cites),
+                best_cites,
+                winner_prio,
+                prev_idx,
+            )
+
+        entries = dedupe_candidate_entries(
+            entries,
+            get_candidate=lambda item: item[0],
+            title_key_fn=_normalized_title_key,
+            merge_entries=_merge_decision,
+        )
 
     entries.sort(
         key=lambda item: (

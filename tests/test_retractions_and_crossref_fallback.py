@@ -403,5 +403,21 @@ def test_cross_registry_retraction_and_fail_safe_or_invariants(
             evidence=saved_ev.catalog, seed_dois=None, source_ids=None
         )
         assert seed_dois == [] and seed_titles == []
+
+        # 5. backfill_missing_abstracts skips retracted hits and same-title preprint twins
+        backfill_calls: list[str] = []
+        monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+        backfill_hits: list[dict[str, Any]] = [
+            {"title": "Retracted Trial", "doi": "10.1000/ret", "retracted": True},
+            {"title": "Retracted Trial", "doi": "10.48550/arxiv.2401.2"},
+        ]
+
+        def record_backfill(url: str, _hosts: frozenset[str]) -> Any:
+            backfill_calls.append(url)
+            return {"message": {"abstract": "Should never be fetched."}}
+
+        filled = resolvers.backfill_missing_abstracts(backfill_hits, fetch_json=record_backfill)
+        assert filled == 0
+        assert backfill_calls == []
     finally:
         bind_workspace_root(None)
