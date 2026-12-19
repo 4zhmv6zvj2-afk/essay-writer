@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.3 — 2026-12-19
+
+- **Pin reduction pass 2** (PR #523): replaced remaining source-string pins with observable behavioural assertions, ratcheted the `pin_audit` ceiling from `29` down to `18`, and synced `THREAT-MODEL.md` I15 and `docs/refusals.md`.
+- **Obsolete legacy file removal** (PR #524): deleted 18 obsolete tracked files (pre-`v0.12` pilot/memo/inspect docs, scripts, tests, and legacy `.cursor/` files) and updated CI, `MANIFEST.in`, and doc-truth checks (`tests/test_docs_truth.py`). (The earlier skill migration in PR #522 was subsequently removed in PR #524.)
+- **Calibration report update** (PR #525): added verified `18/90` balanced Vertex AI `MuSciClaims` partial results to `docs/decision-calibration-report.md` (the production Visual Lane remains 3-label `claim_multimodal_audit_v4`).
+- **Minimal-comments standard and core function decomposition** (PRs #526–#530): added `CODING_STANDARDS.md` §5 (*Minimal comments*) and decomposed 8 oversized functions across `src/essay_writer/citations/cite_open.py`, `src/camp_cite/engine.py`, `src/camp_cite/styles/`, and `src/essay_writer/decisions/claim_audit.py` into small typed helpers with no behaviour change.
+- **Property-test generator fix and test-suite tidy-up** (PRs #531–#535): excluded `http:`/`https:` tails in the non-HTTP scheme Hypothesis generator property test, split both large decision test monoliths (`test_decision_client_and_rerank.py` and `test_decision_audit.py`) into feature-aligned modules, consolidated duplicate workspace and PDF builders into `tests/helpers.py`, and codified `CODING_STANDARDS.md` §6 and `docs/testing.md`.
+- **Static-check tightening, PR template, and Boy Scout Rule** (PR #536): enabled `RUF100` under `[tool.ruff.lint]` and `check_untyped_defs`, `warn_redundant_casts`, and `warn_unused_ignores` under `[tool.mypy]` (removing 4 stale `# type: ignore` comments and 85 unused `# noqa` directives with zero AST or runtime changes), added `.github/PULL_REQUEST_TEMPLATE.md` (shipped in `MANIFEST.in`), and added `CODING_STANDARDS.md` §7.
+- **CI maintenance** (PR #466): bumped `github/codeql-action/upload-sarif` from `4.39.5` to `4.39.6`.
+
 ## 0.16.2 — 2026-12-19
 
 - **Front-door, architecture, glossary, and first-run alignment** (PR #516): updated `README.md`, `ARCHITECTURE.md` (documenting `camp_cite/`, `decision_model/`, `decisions/`, `prompts/`, and `runtime/`), `GLOSSARY.md`, `HISTORY.md`, `Essay-writer/README.md`, `uploads/README.md`, and both byte-identical `FIRST-RUN.txt` files to describe the 5-phase flow, Stops 1–4, Linux quick-start, and all three referencing styles accurately.
