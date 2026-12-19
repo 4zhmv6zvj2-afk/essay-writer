@@ -12,7 +12,6 @@ import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
@@ -41,6 +40,7 @@ from essay_writer.domain.manuscript_codec import (
 from essay_writer.domain.numeric_grounding import (
     HYPHEN_LINEWRAP_EXT_RE,
     extract_numeric_facts_v2,
+    find_running_header_start,
     running_header_page_token,
 )
 
@@ -553,7 +553,6 @@ _DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
     re.IGNORECASE,
 )
-_HYPHEN_LINEWRAP_RE: Final[re.Pattern[str]] = HYPHEN_LINEWRAP_EXT_RE
 _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
     r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
@@ -564,36 +563,6 @@ _STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
-
-# Strictly linear O(N) possessive regexes for lean numeric fact extraction.
-_PERCENT_FACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9.,])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(?:%|percent\b|per\s++cent\b)",
-    re.IGNORECASE,
-)
-_SAMPLE_SIZE_FACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9_])[nN]\s*+=\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])"
-)
-_CURRENCY_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])(US\$|AU\$|HK\$|\$|£|€|USD|GBP|EUR|AUD|HKD)\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])",
-    re.IGNORECASE,
-)
-_CURRENCY_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9.,$£€])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(USD|GBP|EUR|AUD|HKD)\b",
-    re.IGNORECASE,
-)
-_CURRENCY_CANONICAL: Final[dict[str, str]] = {
-    "$": "$",
-    "us$": "$",
-    "usd": "$",
-    "£": "£",
-    "gbp": "£",
-    "€": "€",
-    "eur": "€",
-    "au$": "AUD ",
-    "aud": "AUD ",
-    "hk$": "HKD ",
-    "hkd": "HKD ",
-}
 
 _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     **ZERO_WIDTH_TRANS,
@@ -2207,20 +2176,8 @@ def _extract_full_page_text(
             if collected:
                 return "\n".join(collected), target_tok, clipped, False
 
-    # 2b. Running headers with embedded folios (e.g. "14   M. Kerr" or "Title   15").
-    # Require >= 2 distinct running-header folio lines so an isolated label like "Header 2"
-    # cannot falsely partition a short snippet.
-    hdr_matches: list[tuple[int, str]] = []
-    for idx, line in enumerate(lines):
-        tok = running_header_page_token(line)
-        if tok is not None:
-            hdr_matches.append((idx, tok.casefold()))
-    hdr_idx: int | None = None
-    if len({tok for _i, tok in hdr_matches}) >= 2:
-        for idx, tok in hdr_matches:
-            if tok in allowed_tokens:
-                hdr_idx = idx
-                break
+    # 2b. Running headers with embedded folios (e.g. "14   J. Smith").
+    hdr_idx = find_running_header_start(lines, allowed_tokens)
     if hdr_idx is not None:
         collected = []
         total_chars = 0
@@ -2350,7 +2307,7 @@ def extract_best_passage(
             page_clipped = clipped
 
     # Rejoin hyphenated PDF line-wraps ("-\n" before lowercase letters) in O(N).
-    dehyphenated = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", scope_text)
+    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", scope_text)
     segments = _split_into_segments(dehyphenated, max_chars)
     if not segments:
         fallback = " ".join(dehyphenated.split())
@@ -2503,21 +2460,7 @@ def extract_full_page_text(
     )
     if extracted is None:
         return None
-    return _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted)
-
-
-def _round_half_up_int(raw_num: str) -> int | None:
-    cleaned = raw_num.replace(",", "").strip()
-    if not cleaned:
-        return None
-    int_part = cleaned.split(".", 1)[0].lstrip("+-")
-    if len(int_part) > 18:
-        return None
-    try:
-        val = Decimal(cleaned)
-        return int(val.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation:
-        return None
+    return HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted)
 
 
 def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
@@ -2561,7 +2504,7 @@ def assess_claim_grounding(
             cached = source_token_cache.get(sid)
             if cached is not None:
                 return cached
-        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
         if source_token_cache is not None and sid:
             source_token_cache[sid] = tokens
         return tokens
@@ -2595,7 +2538,7 @@ def assess_claim_grounding(
             max_page_chars=12_000,
         )
         if extracted_page is not None:
-            page_text = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted_page)
+            page_text = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted_page)
 
     match_mode: MatchMode
     excerpt = ""
@@ -2791,7 +2734,7 @@ class SourceGroundingIndex:
         text = self._texts.get(source_id)
         if text is None:
             return frozenset()
-        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
         self._token_cache[source_id] = tokens
         return tokens
 

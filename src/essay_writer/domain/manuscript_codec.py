@@ -229,6 +229,17 @@ _FOOTNOTE_ABBREV_BEFORE_DOT: Final[frozenset[str]] = frozenset(
         "nr",
         "chap",
         "fn",
+        "note",
+        "item",
+        "row",
+        "ex",
+        "step",
+        "case",
+        "line",
+        "box",
+        "list",
+        "act",
+        "label",
     }
 )
 _PUNCT_FOOTNOTE_SUP_RE: Final[re.Pattern[str]] = re.compile(
@@ -377,10 +388,25 @@ def _find_unnegated_boundary(
     return -1
 
 
-def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
+def _match_normalized_segments(
+    norm_quote: str,
+    norm_source: str,
+    *,
+    orig_quote: str | None = None,
+    reject_question_flip: bool = False,
+) -> bool:
     if not norm_source or not norm_quote:
         return False
-    if _find_unnegated_boundary(norm_source, norm_quote, norm_quote) >= 0:
+    check_quote = orig_quote if orig_quote is not None else norm_quote
+    if (
+        _find_unnegated_boundary(
+            norm_source,
+            norm_quote,
+            check_quote,
+            reject_question_flip=reject_question_flip,
+        )
+        >= 0
+    ):
         return True
     if _ELLIPSIS_SPLIT_RE.search(norm_quote) is None:
         return False
@@ -394,23 +420,39 @@ def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
         ):
             return False
     if len(segments) == 1:
-        return _find_unnegated_boundary(norm_source, segments[0], norm_quote) >= 0
+        return (
+            _find_unnegated_boundary(
+                norm_source,
+                segments[0],
+                check_quote,
+                reject_question_flip=reject_question_flip,
+            )
+            >= 0
+        )
     first = segments[0]
     search_start = 0
     for _ in range(_MAX_ELLIPSIS_STARTS):
         first_pos = _find_boundary(norm_source, first, search_start)
         if first_pos < 0:
             return False
-        if has_preceding_negation_cue(norm_source, first_pos, norm_quote):
+        if has_preceding_negation_cue(norm_source, first_pos, check_quote):
             search_start = first_pos + 1
             continue
         cursor = first_pos + len(first)
         span_limit = min(len(norm_source), first_pos + _MAX_ELLIPSIS_SPAN_CHARS)
         matched_all = True
-        for seg in segments[1:]:
+        for seg_idx, seg in enumerate(segments[1:], start=1):
+            is_last = seg_idx == len(segments) - 1
             seg_end_limit = min(span_limit, cursor + _MAX_ELLIPSIS_GAP_CHARS + len(seg))
             pos = _find_boundary(norm_source, seg, cursor, seg_end_limit)
-            while pos >= 0 and gap_excises_negation(norm_source[cursor:pos], norm_quote):
+            while pos >= 0 and (
+                gap_excises_negation(norm_source[cursor:pos], check_quote)
+                or (
+                    is_last
+                    and reject_question_flip
+                    and ends_with_question_polarity_flip(norm_source, pos + len(seg), check_quote)
+                )
+            ):
                 pos = _find_boundary(norm_source, seg, pos + 1, seg_end_limit)
             if pos < 0:
                 matched_all = False
@@ -428,7 +470,12 @@ def _match_quote_or_trimmed(norm_quote: str, norm_source: str) -> bool:
     trimmed_quote = norm_quote.rstrip(" .,:;!").strip()
     if trimmed_quote and trimmed_quote != norm_quote and len(trimmed_quote) >= 4:
         if _ELLIPSIS_SPLIT_RE.search(trimmed_quote) is not None:
-            return _match_normalized_segments(trimmed_quote, norm_source)
+            return _match_normalized_segments(
+                trimmed_quote,
+                norm_source,
+                orig_quote=norm_quote,
+                reject_question_flip=True,
+            )
         return (
             _find_unnegated_boundary(
                 norm_source, trimmed_quote, norm_quote, reject_question_flip=True

@@ -6,7 +6,7 @@ import base64
 import json
 from pathlib import Path
 
-from helpers import open_sequence, unquoted_exact
+from helpers import make_standard_pdf, open_sequence, unquoted_exact
 
 from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import read_gathered_text
@@ -489,10 +489,19 @@ def test_non_pdf_corrupt_encrypt_and_symlink_ancestor_security(tmp_path: Path) -
     corrupt_encrypted = b"%PDF-1.6\n1 0 obj << /Encrypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
     assert cite_open.extract_pdf_pages(corrupt_encrypted) == [""]
 
+    hex_encrypted = b"%PDF-1.6\n1 0 obj << /Enc#72ypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
+    assert cite_open.extract_pdf_pages(hex_encrypted) == [""]
+
+    hex_encrypted_first = b"%PDF-1.6\n1 0 obj << /#45ncrypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
+    assert cite_open.extract_pdf_pages(hex_encrypted_first) == [""]
+
+    polyglot_html = b"%PDF-1.4\n<html><body>(fabricated academic quote)</body></html>"
+    assert cite_open.extract_pdf_pages(polyglot_html) == [""]
+
     real_dir = tmp_path / "real_docs"
     real_dir.mkdir()
     real_pdf = real_dir / "paper.pdf"
-    real_pdf.write_bytes(_build_positioned_test_pdf([[(72, 720, "Valid academic source text.")]]))
+    real_pdf.write_bytes(make_standard_pdf([["Valid academic source text."]]))
     direct = cite_open.open_for_citation(real_pdf, essay_id=None, write_cache=False)
     assert direct.unquoted is False
     assert "Valid academic source text." in direct.text
@@ -552,11 +561,11 @@ def test_pdf_typography_normalization_and_two_column_order_with_negatives(tmp_pa
     # Negative control: single-column prose stays untouched.
     single_pdf = tmp_path / "single.pdf"
     single_pdf.write_bytes(
-        _build_positioned_test_pdf(
+        make_standard_pdf(
             [
                 [
-                    (72, 740, "First sentence in a single wide prose column."),
-                    (72, 724, "Second sentence immediately below the first."),
+                    "First sentence in a single wide prose column.",
+                    "Second sentence immediately below the first.",
                 ]
             ]
         )
@@ -608,3 +617,24 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         prose_pages, printed_pages=("31", "32", "33")
     )
     assert stripped_prose.count("The cohort responded consistently.") == 3
+
+    # Negative control: 2-page PDF without verified standalone folios or with sentence-ending body prose keeps lines.
+    two_page_prose = [
+        "Findings remained stable.\nSecond line.\nMiddle one.\nFourth line.\nFifth line.",
+        "Findings remained stable.\nSecond line.\nMiddle two.\nFourth line.\nFifth line.",
+    ]
+    stripped_two_prose = cite_open.strip_repeated_edge_headers(two_page_prose)
+    assert stripped_two_prose.count("Findings remained stable.") == 2
+
+    # Negative control: alternating sentence-ending prose lines are NOT stripped as headers.
+    alt_prose = [
+        "The cohort improved overall.\nBody one.\n1",
+        "Controls stayed flat.\nBody two.\n2",
+        "The cohort improved overall.\nBody three.\n3",
+        "Controls stayed flat.\nBody four.\n4",
+    ]
+    stripped_alt_prose = cite_open.strip_repeated_edge_headers(
+        alt_prose, printed_pages=("1", "2", "3", "4")
+    )
+    assert stripped_alt_prose.count("The cohort improved overall.") == 2
+    assert stripped_alt_prose.count("Controls stayed flat.") == 2

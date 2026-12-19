@@ -1367,19 +1367,47 @@ def test_quote_anti_fabrication_guards_and_benign_positives() -> None:
         "The trial did not improve patient survival rates overall in rural clinics.",
     )
 
-    # Ellipsis negation-excision guard + benign ellipsis positive.
+    # Ellipsis negation-excision guard + cue-count spoof guard + benign ellipsis positive.
     assert not quote_appears_in_text(
         "We find ... that the subsidy increased graduation rates.",
         "We find no evidence that the subsidy increased graduation rates.",
+    )
+    assert not quote_appears_in_text(
+        "We find ... the subsidy failed to help.",
+        "We find no evidence the subsidy failed to help.",
+    )
+    assert not quote_appears_in_text(
+        "The programme ... improved reading scores.",
+        "The programme failed to improve and improved reading scores.",
+    )
+    assert not quote_appears_in_text(
+        "The programme ... improved reading scores.",
+        "The programme rarely improved reading scores.",
+    )
+    assert not quote_appears_in_text(
+        "We find ... had no bias.",
+        "We find no evidence that the model had no bias.",
+    )
+    assert not quote_appears_in_text(
+        "improve patient survival rates overall",
+        "The trial did not, e.g. improve patient survival rates overall.",
     )
     assert quote_appears_in_text(
         "We find ... that the subsidy increased graduation rates.",
         "We find in rural districts that the subsidy increased graduation rates.",
     )
 
-    # Question/declarative polarity preserved.
+    # Question/declarative polarity preserved across exact, trimmed, and ellipsis paths.
     assert not quote_appears_in_text(
         "Did carbon pricing reduce industrial emissions.",
+        "Did carbon pricing reduce industrial emissions?",
+    )
+    assert not quote_appears_in_text(
+        "Did carbon pricing reduce industrial emissions!",
+        "Did carbon pricing reduce industrial emissions?",
+    )
+    assert not quote_appears_in_text(
+        "Did carbon pricing ... industrial emissions.",
         "Did carbon pricing reduce industrial emissions?",
     )
     assert quote_appears_in_text(
@@ -1387,17 +1415,25 @@ def test_quote_anti_fabrication_guards_and_benign_positives() -> None:
         "Did carbon pricing reduce industrial emissions?",
     )
 
-    # Footnote stripping precision: non-abbreviated labels & Roman numerals preserved; closing punct strips.
+    # Footnote stripping precision: label nouns & Roman numerals preserved; closing punct strips.
     for raw, kept in (
         ("Error code.404 occurred.", "code.404"),
         ("See chapter.2 for details.", "chapter.2"),
         ("Shown in figure.1 above.", "figure.1"),
         ("Clause iv.12 governs refunds.", "iv.12"),
+        ("Tracked in label.7 below.", "label.7"),
+        ("Listed in item.4 above.", "item.4"),
+        ("See note.9 for context.", "note.9"),
+        ("See p.12\u2014which notes trends.", "p.12\u2014"),
+        ("Value (approx. 3.14) held.", "3.14)"),
     ):
         assert kept in strip_punctuation_footnote_superscripts(raw)
     assert (
         strip_punctuation_footnote_superscripts("See evidence.3) and treaty,4\u2014which")
         == "See evidence.) and treaty,\u2014which"
+    )
+    assert (
+        strip_punctuation_footnote_superscripts("Clear findings.3 Next") == "Clear findings. Next"
     )
 
     # Spaced percent normalization and wide missing_printed_pages interior check.
@@ -1414,16 +1450,29 @@ def test_numeric_sign_scale_range_and_page_scoped_quote_grounding() -> None:
     from essay_writer.domain.source_relevance import SourceGroundingIndex
     from essay_writer.engine.gates import _audit_unit_quotes
 
-    # Sign preservation (ASCII and Unicode minus).
+    # Sign preservation (ASCII, Unicode minus, post-currency sign, spaced sign, sub-0.5 negative).
     assert extract_key_numeric_facts("-3.4%") == ("-3%",)
     assert extract_key_numeric_facts("\u22123.4%") == ("-3%",)
     assert extract_key_numeric_facts("+3.4%") == ("3%",)
     assert extract_key_numeric_facts("-$100") == ("-$100",)
+    assert extract_key_numeric_facts("$-100") == ("-$100",)
+    assert extract_key_numeric_facts("USD -4.9m") == ("-$5m",)
+    assert extract_key_numeric_facts("£\u221250") == ("-£50",)
+    assert extract_key_numeric_facts("USD 4.9mm") == ("$5m",)
+    assert extract_key_numeric_facts("-0.4%") == ("-0%",)
+    assert extract_key_numeric_facts("-$0.4bn") == ("-$0bn",)
+    assert extract_key_numeric_facts("0% and +0.4%") == ("0%",)
+    assert extract_key_numeric_facts("100 - $50") == ("$50",)
+    assert extract_key_numeric_facts("10 - 5%") == ("10%", "5%")
     flipped = assess_claim_grounding(
         "Output grew by +3.4% across plants.",
         "Output shifted by -3.4% across plants.",
     )
     assert flipped.support_signal == "number_mismatch"
+
+    # Numbered list lines must not falsely partition pages as running headers.
+    list_src = "14 Apples\nSweet fruit.\n15 Oranges\nCitrus fruit.\n"
+    assert extract_full_page_text(list_src, "14") is None
 
     # Scale preservation and decimal-truncation fix.
     assert extract_key_numeric_facts("USD 4.9m") == ("$5m",)

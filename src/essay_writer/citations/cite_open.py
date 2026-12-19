@@ -38,6 +38,7 @@ from essay_writer.citations.camp_cite_adapter import normalize_author, page_valu
 from essay_writer.citations.pdf_grounding_helpers import (
     PDF_TYPOGRAPHIC_NORMALIZE_MAP,
     extract_two_column_page_text,
+    has_pdf_encrypt_name,
     is_bare_roman_front_matter,
     repeated_edge_skeletons_for_pages,
     select_edge_line_indices,
@@ -65,6 +66,7 @@ from essay_writer.workspace.paths import (
     sequence_number,
     uploads_dir,
     work_dir,
+    workspace_root,
 )
 
 PART_LIMIT = 20_000_000
@@ -1451,7 +1453,7 @@ def _looks_like_text_fallback(data: bytes, fallback_pages: list[str]) -> bool:
     """True when fallback text came from unencrypted text streams, not binary noise."""
     if not any(page.strip() for page in fallback_pages):
         return False
-    if b"/Encrypt" in data:
+    if has_pdf_encrypt_name(data):
         return False
     joined = "\n".join(fallback_pages)
     visible = [ch for ch in joined if not ch.isspace()]
@@ -1526,15 +1528,18 @@ def extract_pdf_pages(data: bytes) -> list[str]:
     if pages is not None:
         if any(page.strip() for page in pages):
             return pages
-        if b"/Encrypt" in data:
+        if has_pdf_encrypt_name(data):
             return [""]
         fallback = _page_texts_fallback(data)
         if _looks_like_text_fallback(data, fallback):
             return fallback
         return pages or [""]
-    if b"/Encrypt" in data:
+    if has_pdf_encrypt_name(data):
         return [""]
-    return _page_texts_fallback(data)
+    fallback = _page_texts_fallback(data)
+    if _looks_like_text_fallback(data, fallback):
+        return fallback
+    return [""]
 
 
 def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
@@ -3378,7 +3383,7 @@ def open_for_citation(
     try:
         refuse_absolute_symlink_chain(target)
         if not target.is_absolute():
-            refuse_absolute_symlink_chain(Path.cwd())
+            refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
     except OSError:
         return OpenedPaper("", (), None, None, True)
     if target.is_symlink():
@@ -3478,7 +3483,7 @@ def extract_printed_page_map(
     cleaned_pages = _strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
     page_map: dict[str, str] = {}
     for page_idx, tokens in enumerate(by_page):
-        page_body = cleaned_pages[page_idx].strip()
+        page_body = cleaned_pages[page_idx].strip() or page_texts[page_idx].strip()
         if not page_body:
             continue
         for token in tokens:

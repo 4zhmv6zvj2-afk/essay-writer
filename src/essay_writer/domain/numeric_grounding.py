@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable, Collection, Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
@@ -15,7 +16,7 @@ HYPHEN_LINEWRAP_EXT_RE: Final[re.Pattern[str]] = re.compile(
     r"([A-Za-z])[-\u2010\u2011]\r?\n[ \t]*+([a-z])"
 )
 _NUM_CORE = r"(?:\d++(?:[,\u00a0\u2009\u202f]\d{3})*+(?:\.\d++)?|\.\d++)"
-_SCALE_CORE = r"(k|thousand|m|mn|million|b|bn|billion|t|tn|trillion)"
+_SCALE_CORE = r"(k|thousand|mm|m|mn|million|b|bn|billion|t|tn|trillion)"
 
 PERCENT_RANGE_FACT_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?<![A-Za-z0-9.,])([-+\u2212])?({_NUM_CORE})\s*+[\u2013\u2014-]\s*+"
@@ -23,19 +24,19 @@ PERCENT_RANGE_FACT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 PERCENT_FACT_EXT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![A-Za-z0-9.,])([-+\u2212])?({_NUM_CORE})\s*+(?:%|percent\b|per\s++cent\b)",
+    rf"(?<![A-Za-z0-9.,])(?:([-+\u2212])([ \t]*+))?({_NUM_CORE})\s*+(?:%|percent\b|per\s++cent\b)",
     re.IGNORECASE,
 )
 SAMPLE_SIZE_FACT_EXT_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?<![A-Za-z0-9_])[nN]\s*+=\s*+({_NUM_CORE})(?![A-Za-z0-9%])"
 )
 CURRENCY_PREFIX_EXT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![A-Za-z0-9])([-+\u2212])?(US\$|AU\$|HK\$|\$|£|€|USD|GBP|EUR|AUD|HKD)"
-    rf"\s*+({_NUM_CORE})(?:\s*+{_SCALE_CORE})?(?![A-Za-z0-9%])",
+    rf"(?<![A-Za-z0-9])(?:([-+\u2212])([ \t]*+))?(US\$|AU\$|HK\$|\$|£|€|USD|GBP|EUR|AUD|HKD)"
+    rf"[ \t]*+(?:([-+\u2212])[ \t]*+)?({_NUM_CORE})(?:\s*+{_SCALE_CORE})?(?![A-Za-z0-9%])",
     re.IGNORECASE,
 )
 CURRENCY_SUFFIX_EXT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![A-Za-z0-9.,$£€])([-+\u2212])?({_NUM_CORE})(?:\s*+{_SCALE_CORE})?"
+    rf"(?<![A-Za-z0-9.,$£€])(?:([-+\u2212])([ \t]*+))?({_NUM_CORE})(?:\s*+{_SCALE_CORE})?"
     rf"\s*+(USD|GBP|EUR|AUD|HKD)\b",
     re.IGNORECASE,
 )
@@ -48,11 +49,8 @@ _RUNNING_HDR_LEAD_FOLIO_RE: Final[re.Pattern[str]] = re.compile(
 _RUNNING_HDR_TRAIL_FOLIO_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(\S[^\n]{0,120}?)(?:\s{2,}|\t|\s*[|\u00b7\u2022\u2014\u2013]\s*)([1-9]\d{0,4})\s*$"
 )
-_RUNNING_HDR_SINGLE_LEAD_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*([1-9]\d{0,4}) ([A-Z](?:\.|[A-Za-z'\u2019\-]+)(?: [A-Za-z'\u2019.\-]+){0,4})\s*$"
-)
-_RUNNING_HDR_SINGLE_TRAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*([A-Z](?:\.|[A-Za-z'\u2019\-]+)(?: [A-Za-z'\u2019.\-]+){0,4}) ([1-9]\d{0,4})\s*$"
+_RUNNING_HDR_AUTHOR_INITIAL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*([1-9]\d{0,4}) ([A-Z]\. (?:[A-Z]\. )?[A-Z][A-Za-z'\u2019\-]{1,40})\s*$"
 )
 _SPACE_THOUSANDS_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", ",\u00a0\u2009\u202f")
 CURRENCY_CANONICAL: Final[dict[str, str]] = {
@@ -72,6 +70,7 @@ _SCALE_CANONICAL: Final[dict[str, str]] = {
     "k": "k",
     "thousand": "k",
     "m": "m",
+    "mm": "m",
     "mn": "m",
     "million": "m",
     "b": "bn",
@@ -91,7 +90,7 @@ def canonical_scale(raw_scale: str | None) -> str:
 
 
 def round_half_up_signed_int(raw_num: str, sign: str = "") -> str | None:
-    """Round magnitude half-up to integer while preserving negative sign (no ``-0``)."""
+    """Round magnitude half-up to integer while preserving negative sign on non-zero values."""
     cleaned = raw_num.translate(_SPACE_THOUSANDS_TRANS).strip()
     if not cleaned:
         return None
@@ -101,16 +100,27 @@ def round_half_up_signed_int(raw_num: str, sign: str = "") -> str | None:
     if len(int_part) > 18:
         return None
     try:
-        mag = int(Decimal(cleaned).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        dec = Decimal(cleaned)
+        mag = int(dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     except InvalidOperation:
         return None
-    if sign in ("-", "\u2212") and mag != 0:
+    if sign in ("-", "\u2212") and dec != 0:
         return f"-{mag}"
     return str(mag)
 
 
+def _unary_sign(cleaned: str, sign_pos: int, sign_char: str, *, gap: str) -> str:
+    if not sign_char:
+        return ""
+    if gap and sign_char in ("-", "\u2212"):
+        prev = cleaned[:sign_pos].rstrip(" \t")
+        if prev and (prev[-1].isdigit() or prev[-1] == "%"):
+            return ""
+    return sign_char
+
+
 def running_header_page_token(line: str) -> str | None:
-    """Extract a folio from running headers such as ``14   M. Kerr`` or ``Title   15``."""
+    """Extract a folio from running headers such as ``14   J. Smith`` or ``Title   15``."""
     stripped = line.strip()
     if not stripped or len(stripped) > 140 or "%" in stripped:
         return None
@@ -124,19 +134,31 @@ def running_header_page_token(line: str) -> str | None:
         head = trail.group(1)
         if any(ch.isalpha() for ch in head) and not head.endswith((".", "!", "?")):
             return trail.group(2)
-    single_lead = _RUNNING_HDR_SINGLE_LEAD_RE.match(stripped)
-    if single_lead is not None and not single_lead.group(2).endswith((".", "!", "?")):
-        return single_lead.group(1)
-    single_trail = _RUNNING_HDR_SINGLE_TRAIL_RE.match(stripped)
-    if single_trail is not None and not single_trail.group(1).endswith((".", "!", "?")):
-        return single_trail.group(2)
+    author_lead = _RUNNING_HDR_AUTHOR_INITIAL_RE.match(stripped)
+    if author_lead is not None:
+        return author_lead.group(1)
+    return None
+
+
+def find_running_header_start(lines: Sequence[str], allowed_tokens: Collection[str]) -> int | None:
+    """Return the first line matching ``allowed_tokens`` when >=2 distinct headers exist."""
+    hdr_matches: list[tuple[int, str]] = []
+    for idx, line in enumerate(lines):
+        tok = running_header_page_token(line)
+        if tok is not None:
+            hdr_matches.append((idx, tok.casefold()))
+    if len({tok for _i, tok in hdr_matches}) < 2:
+        return None
+    for idx, tok in hdr_matches:
+        if tok in allowed_tokens:
+            return idx
     return None
 
 
 def extract_numeric_facts_v2(
     text: str,
     *,
-    clean_text_fn: object = None,
+    clean_text_fn: Callable[[str], str] | None = None,
     bidi_trans: dict[int, int | None] | None = None,
 ) -> tuple[str, ...]:
     """Extract signed, scaled, half-up-rounded numeric facts in linear O(N) time."""
@@ -144,7 +166,7 @@ def extract_numeric_facts_v2(
         return ()
     dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)
     dehyphenated = _THIN_THOUSANDS_RE.sub("", dehyphenated)
-    cleaned = clean_text_fn(dehyphenated) if callable(clean_text_fn) else dehyphenated
+    cleaned = clean_text_fn(dehyphenated) if clean_text_fn is not None else dehyphenated
     cleaned = unicodedata.normalize("NFC", cleaned)
     if bidi_trans:
         cleaned = cleaned.translate(bidi_trans)
@@ -160,12 +182,17 @@ def extract_numeric_facts_v2(
         if hi is not None:
             hits.append((m.start(4), f"{hi}%"))
 
+    range_idx = 0
     for m in PERCENT_FACT_EXT_RE.finditer(cleaned):
-        if any(rs <= m.start() < re_end for rs, re_end in range_spans):
+        start = m.start()
+        while range_idx < len(range_spans) and range_spans[range_idx][1] <= start:
+            range_idx += 1
+        if range_idx < len(range_spans) and range_spans[range_idx][0] <= start:
             continue
-        val = round_half_up_signed_int(m.group(2), m.group(1) or "")
+        sign = _unary_sign(cleaned, m.start(1), m.group(1) or "", gap=m.group(2) or "")
+        val = round_half_up_signed_int(m.group(3), sign)
         if val is not None:
-            hits.append((m.start(), f"{val}%"))
+            hits.append((start, f"{val}%"))
 
     for m in SAMPLE_SIZE_FACT_EXT_RE.finditer(cleaned):
         val = round_half_up_signed_int(m.group(1))
@@ -173,22 +200,30 @@ def extract_numeric_facts_v2(
             hits.append((m.start(), f"n={val}"))
 
     for m in CURRENCY_PREFIX_EXT_RE.finditer(cleaned):
-        sign = m.group(1) or ""
-        unit = CURRENCY_CANONICAL.get(m.group(2).casefold())
-        val = round_half_up_signed_int(m.group(3))
-        scale = canonical_scale(m.group(4))
+        pre_sign = m.group(1) or ""
+        post_sign = m.group(4) or ""
+        sign = (
+            post_sign
+            if (pre_sign and post_sign)
+            else (post_sign or _unary_sign(cleaned, m.start(1), pre_sign, gap=m.group(2) or ""))
+        )
+        unit = CURRENCY_CANONICAL.get(m.group(3).casefold())
+        val = round_half_up_signed_int(m.group(5), sign)
+        scale = canonical_scale(m.group(6))
         if unit is not None and val is not None:
-            neg = "-" if sign in ("-", "\u2212") and val != "0" else ""
-            hits.append((m.start(), f"{neg}{unit}{val}{scale}"))
+            neg = "-" if val.startswith("-") else ""
+            mag = val[1:] if neg else val
+            hits.append((m.start(), f"{neg}{unit}{mag}{scale}"))
 
     for m in CURRENCY_SUFFIX_EXT_RE.finditer(cleaned):
-        sign = m.group(1) or ""
-        val = round_half_up_signed_int(m.group(2))
-        scale = canonical_scale(m.group(3))
-        unit = CURRENCY_CANONICAL.get(m.group(4).casefold())
+        sign = _unary_sign(cleaned, m.start(1), m.group(1) or "", gap=m.group(2) or "")
+        val = round_half_up_signed_int(m.group(3), sign)
+        scale = canonical_scale(m.group(4))
+        unit = CURRENCY_CANONICAL.get(m.group(5).casefold())
         if unit is not None and val is not None:
-            neg = "-" if sign in ("-", "\u2212") and val != "0" else ""
-            hits.append((m.start(), f"{neg}{unit}{val}{scale}"))
+            neg = "-" if val.startswith("-") else ""
+            mag = val[1:] if neg else val
+            hits.append((m.start(), f"{neg}{unit}{mag}{scale}"))
 
     if not hits:
         return ()

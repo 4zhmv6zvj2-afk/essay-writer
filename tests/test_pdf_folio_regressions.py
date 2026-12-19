@@ -517,3 +517,15 @@ def test_bare_lowercase_roman_front_matter_sequence_and_stray_negative(tmp_path:
     # Negative control: stray isolated 'i' or 'v' without a sequential Roman run is rejected.
     assert _printed_numbers(["Some lone preface text.\ni\n"], None) == ()
     assert _printed_numbers(["Body page text.\nv\n", "Next page text.\n1\n"], None) == ("1",)
+
+    # Sparse Roman pages whose edge-stripped body would otherwise be empty stay in extract_printed_page_map.
+    sparse_pages = [["Series Header", r] for r in ("i", "ii", "iii")] + [
+        ["Series Header", "Body page one.", "1"],
+        ["Series Header", "Body page two.", "2"],
+    ]
+    sparse_pdf = tmp_path / "sparse_roman.pdf"
+    sparse_pdf.write_bytes(make_standard_pdf(sparse_pages))
+    sparse_opened = open_for_citation(sparse_pdf, write_cache=False)
+    sparse_map = extract_printed_page_map(sparse_pdf)
+    assert sparse_opened.printed_pages == ("i", "ii", "iii", "1", "2")
+    assert set(sparse_opened.printed_pages) == set(sparse_map.keys())

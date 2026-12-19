@@ -27,6 +27,16 @@ HEADER_METADATA_LINE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _HEADER_STRUCTURAL_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[|\u00b7\u2022\t]|\s{2,}")
 _SENTENCE_END_RE: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
+_PDF_ENCRYPT_NAME_RE: Final[re.Pattern[bytes]] = re.compile(
+    rb"/(?:E|#45)(?:n|#6[eE])(?:c|#63)(?:r|#72)(?:y|#79)(?:p|#70)(?:t|#74)(?![A-Za-z0-9_])"
+)
+
+
+def has_pdf_encrypt_name(data: bytes) -> bool:
+    """Return True when raw PDF bytes contain ``/Encrypt`` including ``#XX`` hex escapes."""
+    if b"/Encrypt" in data:
+        return True
+    return b"#" in data and _PDF_ENCRYPT_NAME_RE.search(data) is not None
 
 
 def is_bare_roman_front_matter(token: str) -> bool:
@@ -125,20 +135,22 @@ def repeated_edge_skeletons_for_pages(
                 repeated.add(skel)
                 has_alternating = True
     if has_alternating and printed_set:
+        other_token_sets = {
+            other_skel: set(re.findall(r"[a-z]{3,}", other_skel)) for other_skel in skeleton_pages
+        }
         for skel, pages in skeleton_pages.items():
             if skel in repeated or "#" not in skel:
                 continue
             raws = skeleton_raws[skel]
             if any(_SENTENCE_END_RE.search(r) is not None for r in raws):
                 continue
-            tokens = [tok for tok in re.findall(r"[a-z]{3,}", skel)]
+            tokens = other_token_sets[skel]
             if not (1 <= len(tokens) <= 6):
                 continue
             if any(
-                other_p not in pages and all(tok in other_skel for tok in tokens)
+                not other_pages.issubset(pages) and tokens.issubset(other_token_sets[other_skel])
                 for other_skel, other_pages in skeleton_pages.items()
                 if other_skel != skel
-                for other_p in other_pages
             ):
                 repeated.add(skel)
     return repeated, len(folio_pages) >= 3
