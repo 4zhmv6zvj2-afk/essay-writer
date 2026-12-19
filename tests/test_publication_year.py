@@ -28,9 +28,6 @@ def reference_line(source: dict) -> str:
     return format_reference(apply_opened_citation(source)).text
 
 
-REPO = Path(__file__).resolve().parents[1]
-
-
 def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
@@ -158,7 +155,13 @@ def test_cite_line_without_a_year_omits_the_year(workspace):
     assert "Author, A." in line
     assert "(2024)" not in line
     assert "(1901)" not in line
-    year_source = (REPO / "src" / "essay_writer" / "citations" / "cite_open.py").read_text(
-        encoding="utf-8"
+    stamped_later = datetime(2025, 6, 1, tzinfo=UTC).timestamp()
+    os.utime(path, (stamped_later, stamped_later))
+    assert citation_year(path) is None
+    dropped_later = apply_citation_year(
+        {"author": "Author, A.", "year": "2025", "title": "Ports and crude"},
+        path,
     )
-    assert "st_mtime" not in year_source
+    assert "year" not in dropped_later
+    assert "(2025)" not in line
+    assert "(2025)" not in reference_line(source)

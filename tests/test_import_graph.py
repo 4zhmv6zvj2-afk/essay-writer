@@ -469,9 +469,25 @@ def test_research_download_and_word_boundaries() -> None:
     assert "write_download_list" not in state_defs
     assert "save_download_docx" not in state_defs
 
-    known_source = (PACKAGE / "workspace" / "known_paths.py").read_text(encoding="utf-8")
-    assert "load_download_state" in known_source
-    assert 'folder / "download-run.json"' not in known_source
+    known_tree = _parse_module(PACKAGE / "workspace" / "known_paths.py")
+    known_imports = {
+        alias.name
+        for node in ast.walk(known_tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    known_calls = {
+        node.func.id
+        for node in ast.walk(known_tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    known_strings = {
+        node.value
+        for node in ast.walk(known_tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    assert "load_download_state" in (known_imports | known_calls)
+    assert "download-run.json" not in known_strings
 
 
 def test_opened_source_reader_and_research_index_boundaries() -> None:

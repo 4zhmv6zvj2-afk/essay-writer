@@ -23,7 +23,8 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
-from essay_writer.research.downloads import run_downloads
+from essay_writer.research import safe_url
+from essay_writer.research.downloads import MAX_PAPER_BYTES, fetch_url, run_downloads
 from essay_writer.word.essay_draft import (
     HOUSE_MODEL,
     open_critical_markdown,
@@ -33,7 +34,6 @@ from essay_writer.word.essay_draft import (
 )
 from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
-REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 
 
@@ -69,11 +69,13 @@ def _empty_download_state(failures: list[dict]) -> dict:
     }
 
 
-def test_cite_open_never_reads_file_mtime():
-    year_source = (REPO / "src" / "essay_writer" / "citations" / "cite_open.py").read_text(
-        encoding="utf-8"
-    )
-    assert "st_mtime" not in year_source
+def test_cite_open_never_reads_file_mtime(tmp_path: Path) -> None:
+    undated = tmp_path / "yearless.pdf"
+    undated.write_bytes(_pdf_with("Author, A. Undated report on ports."))
+    for year in (2024, 2025):
+        stamped = datetime(year, 6, 1, tzinfo=UTC).timestamp()
+        os.utime(undated, (stamped, stamped))
+        assert citation_year(undated) is None
 
 
 def test_citation_year_comes_from_the_page_header_not_mtime(workspace, tmp_path):
@@ -285,7 +287,7 @@ def test_quarantine_clears_on_handoff_and_is_a_noop_when_absent(tmp_path, monkey
         assert gone is True
 
 
-def test_pdf_read_chop_keeps_bytes_on_machine(workspace):
+def test_pdf_read_chop_keeps_bytes_on_machine(workspace, monkeypatch):
     assert PART_LIMIT == 20_000_000
     folder = workspace / "reads"
     folder.mkdir()
@@ -338,11 +340,33 @@ def test_pdf_read_chop_keeps_bytes_on_machine(workspace):
     uploads = list((workspace / "uploads" / ESSAY).glob("*.pdf"))
     assert uploads
     assert uploads[0].read_bytes().startswith(b"%PDF-")
-    fetch_source = (REPO / "src" / "essay_writer" / "research" / "downloads.py").read_text(
-        encoding="utf-8"
-    )
-    assert "response.read()" in fetch_source
-    assert "read(_MAX_BYTES)" not in fetch_source
+    payload = b"%PDF-1.4\n%%EOF"
+    read_sizes: list[int | None] = []
+    opened_kwargs: dict[str, object] = {}
+
+    class _StubResponse:
+        status = 200
+        headers = {"Content-Type": "application/pdf"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> bool:
+            return False
+
+        def read(self, size: int | None = None) -> bytes:
+            read_sizes.append(size)
+            return payload
+
+    def _fake_open_url(_url: str, **kwargs: object) -> _StubResponse:
+        opened_kwargs.update(kwargs)
+        return _StubResponse()
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
+    status, content_type, body = fetch_url("https://example.test/big.pdf")
+    assert (status, content_type, body) == (200, "application/pdf", payload)
+    assert read_sizes == [None]
+    assert opened_kwargs["max_bytes"] == MAX_PAPER_BYTES
 
 
 def test_a_source_review_note_opens_from_the_saved_file(workspace):

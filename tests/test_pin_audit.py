@@ -141,7 +141,7 @@ def test_max_pins_exits_one_above_limit(tmp_path: Path) -> None:
 
 
 def test_gate_and_ci_pin_ceiling_ratchet_match_checkout() -> None:
-    """run_gates.MAX_PINS and CI --max-pins stay ratcheted at <= 29 and pass on the checkout."""
+    """run_gates.MAX_PINS and CI --max-pins stay ratcheted at <= 18 and pass on the checkout."""
     spec = importlib.util.spec_from_file_location(
         "_pin_audit_test_run_gates", ROOT / "tools" / "run_gates.py"
     )
@@ -152,7 +152,7 @@ def test_gate_and_ci_pin_ceiling_ratchet_match_checkout() -> None:
 
     max_pins = run_gates.MAX_PINS
     assert isinstance(max_pins, int)
-    assert max_pins <= 29
+    assert max_pins <= 18
 
     ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     matches = re.findall(r"tools/pin_audit\.py\s+--max-pins\s+(\d+)", ci_text)

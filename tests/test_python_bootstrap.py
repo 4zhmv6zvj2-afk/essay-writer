@@ -487,14 +487,31 @@ def test_credential_redaction_masks_url_userinfo_headers_and_bearer():
     ]
 
 
-def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation() -> None:
-    repo = Path(__file__).resolve().parents[1]
+def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation(
+    tmp_path: Path,
+) -> None:
     assert boot._SPEC.build_requirements == ("requirements-build.txt",)
     assert boot._SPEC.requirements == ("requirements-runtime.txt",)
-    vendor_core = (repo / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py").read_text(
-        encoding="utf-8"
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
-    assert "--seed" not in vendor_core
+    (tmp_path / "requirements-runtime.txt").write_text(
+        "mcp==1.0.0 --hash=sha256:" + "1" * 64 + "\n", encoding="utf-8"
+    )
+    commands: list[list[str]] = []
+    report = boot.provision(
+        tmp_path,
+        uv="/fake/uv",
+        run=_ok_runner(commands),
+        probe=lambda _exe: (3, 15, 2),
+    )
+    assert report["ok"] is True
+    venv_commands = [cmd for cmd in commands if cmd[:2] == ["/fake/uv", "venv"]]
+    assert venv_commands
+    assert all("--seed" not in cmd for cmd in venv_commands)
+    editable_commands = [cmd for cmd in commands if "-e" in cmd]
+    assert editable_commands
+    assert all("--no-build-isolation" in cmd for cmd in editable_commands)
 
 
 def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old(
