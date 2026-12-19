@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import setup_workspace
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -40,13 +41,6 @@ from essay_writer.research import downloads, search_state
 from essay_writer.research.download_state import empty_download_state, save_download_state
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    ws = tmp_path / "ws"
-    ws.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
-    return ws
 
 
 def _sample_contract(
@@ -190,7 +184,7 @@ def _make_fake_providers(
 def test_search_state_indexes_all_nine_buckets_from_card_and_persisted_essay_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "SRCH9001-1"
     sequence_dir("SRCH9001", 1).mkdir(parents=True, exist_ok=True)
 
@@ -331,7 +325,7 @@ def test_search_state_indexes_all_nine_buckets_from_card_and_persisted_essay_id(
 def test_search_state_enrich_candidate_rows_covers_all_nine_buckets_and_skips_retracted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "SRCH9002-1"
     sequence_dir("SRCH9002", 1).mkdir(parents=True, exist_ok=True)
 
@@ -426,7 +420,7 @@ def test_search_state_enrich_candidate_rows_covers_all_nine_buckets_and_skips_re
 def test_leftover_addresses_skips_retracted_dois_across_all_nine_search_card_buckets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "SRCH9003-1"
     sequence_dir("SRCH9003", 1).mkdir(parents=True, exist_ok=True)
 
@@ -532,7 +526,7 @@ def test_leftover_addresses_skips_retracted_dois_across_all_nine_search_card_buc
 def test_build_relevance_context_unifies_all_four_phase2_modes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "REL9001-1"
     sequence_dir("REL9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -636,7 +630,7 @@ def test_build_relevance_context_unifies_all_four_phase2_modes(
 def test_save_verified_evidence_enriches_from_search_card_mutates_retracted_and_survives_registry_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     seq_id = "EV9001-1"
     sequence_dir("EV9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -728,7 +722,7 @@ def test_save_verified_evidence_enriches_from_search_card_mutates_retracted_and_
 def test_prune_unused_evidence_handles_invalid_missing_in_use_and_clean_prune(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "PRN9001-1"
     sequence_dir("PRN9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -865,7 +859,7 @@ def test_prune_unused_evidence_handles_invalid_missing_in_use_and_clean_prune(
 def test_audit_claim_graph_checks_stored_or_supplied_graph_with_source_texts_and_disagreements(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     seq_id = "AUD9001-1"
     sequence_dir("AUD9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -961,7 +955,7 @@ def test_audit_claim_graph_checks_stored_or_supplied_graph_with_source_texts_and
 def test_run_snowball_for_sequence_resolves_doi_and_title_seeds_exclusions_and_idle_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "SNW9001-1"
     sequence_dir("SNW9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -1065,7 +1059,7 @@ def test_run_snowball_for_sequence_resolves_doi_and_title_seeds_exclusions_and_i
 def test_handle_research_uses_single_providers_port_without_signature_probing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     seq_id = "PRT9001-1"
     sequence_dir("PRT9001", 1).mkdir(parents=True, exist_ok=True)
     SequenceStore(seq_id).save_contract(_sample_contract(), actor="student")
@@ -1130,7 +1124,7 @@ def test_handle_research_uses_single_providers_port_without_signature_probing(
 def test_check_sequence_pdfs_and_open_sequence_source_route_through_research_ops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ws = _setup_workspace(tmp_path, monkeypatch)
+    ws = setup_workspace(tmp_path, monkeypatch)
     seq_id = "OPN9001-1"
     sequence_dir("OPN9001", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)

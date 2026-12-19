@@ -13,7 +13,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 import essay_writer.mcp.common as mcp_common
@@ -71,13 +71,6 @@ _FORBIDDEN_STUDENT_TOKENS = (
     "pending_tx",
     "previewFingerprint",
 )
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _json_type_matches(value: Any, schema_type: str | list[str]) -> bool:
@@ -323,7 +316,7 @@ def test_vnext_instructions_under_6kb_and_zero_deprecated_mcp_primitives() -> No
 
 
 def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Phase 0: Create project
     res_create = dispatch_writer_tool(
@@ -662,7 +655,7 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
 def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-1"
     folder = sequence_dir("URB7010", 1)
     folder.mkdir(parents=True, exist_ok=True)
@@ -770,7 +763,7 @@ def test_essay_system_health_backups_update_and_scrubbed_support_bundle(
 
 
 def test_essay_system_copy_to_documents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_folder = sequence_dir("URB7010", 1)
     seq_folder.mkdir(parents=True, exist_ok=True)
     sample_doc = seq_folder / "URB7010-final.docx"
@@ -802,7 +795,7 @@ def test_essay_system_copy_to_documents(tmp_path: Path, monkeypatch: pytest.Monk
 def test_plain_english_error_hygiene_across_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # CompileError on missing manuscript
     res_compile_err = dispatch_writer_tool(
@@ -849,7 +842,7 @@ def test_plain_english_error_hygiene_across_errors(
 def test_part_b_confirm_mw_preserves_pending_tx_when_on_confirm_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-1"
     sequence_dir("URB7010", 1).mkdir(parents=True, exist_ok=True)
     store = SequenceStore(seq_id)
@@ -932,7 +925,7 @@ def test_part_b_confirm_mw_preserves_pending_tx_when_on_confirm_raises(
 def test_part_b_persisted_word_count_acknowledged_survives_shutdown_and_resets_on_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-2"
     folder = sequence_dir("URB7010", 2)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1072,7 +1065,7 @@ def test_vnext_delegated_actions_and_edge_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercise remaining writer/reviewer tool actions, error mappings, and MCP call handlers."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7010-3"
     sequence_dir("URB7010", 3).mkdir(parents=True, exist_ok=True)
 
@@ -1373,7 +1366,7 @@ def test_vnext_delegated_actions_and_edge_branches(
 def test_mcp_helper_exports_and_unknown_action_dispatch_all_writer_tools(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB7099-1"
     sequence_dir("URB7099", 1).mkdir(parents=True, exist_ok=True)
     SequenceStore(seq_id).initialize()

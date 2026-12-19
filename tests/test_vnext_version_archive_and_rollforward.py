@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace, write_standard_pdf
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -53,23 +53,6 @@ from essay_writer.workspace.paths import is_archived, sequence_dir, work_dir
 from essay_writer.workspace.vnext_projects import archive_module_direct
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    fake_home = tmp_path / "home"
-    fake_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(fake_home))
-    return root
-
-
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
-
-
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
     """Return {relative_posix_path: sha256} for every regular file under ``folder``."""
     out: dict[str, str] = {}
@@ -90,12 +73,12 @@ def _seed_compiled_v1(
     module: str = "URB9100",
 ) -> tuple[str, Path, Path]:
     """Build and compile a realistic multi-source Version 1 essay with real PDFs."""
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     seq_id = f"{module}-1"
     folder = sequence_dir(module, 1)
     folder.mkdir(parents=True, exist_ok=True)
 
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/gonzalez-2023.pdf",
         [
@@ -110,7 +93,7 @@ def _seed_compiled_v1(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-jones-2020.pdf",
         [
@@ -125,7 +108,7 @@ def _seed_compiled_v1(
             ],
         ],
     )
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/abulibdeh-2017.pdf",
         [

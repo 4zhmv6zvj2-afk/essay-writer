@@ -9,7 +9,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace, write_standard_pdf
 from mcp import types
 
 from essay_writer.engine.fsm import Phase, compute_phase
@@ -26,16 +26,6 @@ from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.paths import essay_dir, sequence_dir, work_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    fake_home = tmp_path / "home"
-    fake_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(fake_home))
-    return root
 
 
 def _writer_ok(tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -81,13 +71,6 @@ class _FakeElicitSession:
         return self.response
 
 
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
-
-
 # ---------------------------------------------------------------------------
 # Fix 1: essay_compile(action="compile") returns phase="COMPLETE" and version_archived=True
 # ---------------------------------------------------------------------------
@@ -96,12 +79,12 @@ def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
 def test_compile_returns_complete_phase_and_version_archived_immediately(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     created = _writer_ok("essay_project", {"action": "create", "module": "URB9601"})
     seq_id = str(created["essay_id"])
     folder = work_dir(seq_id)
 
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [
@@ -208,7 +191,7 @@ def test_compile_returns_complete_phase_and_version_archived_immediately(
 def test_research_search_honors_saved_contract_word_band_and_explicit_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     created = _writer_ok("essay_project", {"action": "create", "module": "URB9602"})
     seq_id = str(created["essay_id"])
 
@@ -339,7 +322,7 @@ def test_research_search_honors_saved_contract_word_band_and_explicit_overrides(
 def test_staged_delete_sync_and_async_never_recreate_ghost_sequence_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     # 3a. Synchronous confirm_action path: delete unarchived V1 -> folder & sequence.db stay GONE!
     mod_sync = "URB9603"
@@ -450,7 +433,7 @@ def test_staged_delete_sync_and_async_never_recreate_ghost_sequence_db(
 def test_project_list_deduplicates_noncanonical_versions_and_mixed_legacy_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
     # 4a. Current vNext version alongside non-canonical versions/01/ and versions/０１/ -> single entry!
     mod_cur = "URB9605"

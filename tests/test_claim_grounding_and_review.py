@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.domain import source_relevance as source_relevance_mod
 from essay_writer.domain.claim_audit import (
@@ -59,14 +59,6 @@ from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_write
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
 
 # ---------------------------------------------------------------------------
 # 1. Lean numeric extraction & full-page claim grounding
@@ -444,7 +436,7 @@ def test_gate1_advisories_are_non_blocking_and_respect_claim_graph() -> None:
 def test_all_eight_run_unified_gates_callers_wire_claim_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB9303-1"
     folder = sequence_dir("URB9303", 1)
     sources_dir = folder / "sources"
@@ -575,7 +567,7 @@ def test_all_eight_run_unified_gates_callers_wire_claim_graph(
 def test_next_section_slice_bounds_snippets_extracts_passage_fences_and_handles_stub_pdfs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB9304-1"
     folder = sequence_dir("URB9304", 1)
     sources_dir = folder / "sources"
@@ -736,7 +728,7 @@ def test_next_section_slice_bounds_snippets_extracts_passage_fences_and_handles_
 def test_inspect_for_review_and_reviewer_and_skill_prompts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB9305-1"
     folder = sequence_dir("URB9305", 1)
     sources_dir = folder / "sources"
@@ -971,7 +963,7 @@ def test_multi_citation_grounding_caches_peer_numeric_scans_once_per_source(
 def test_section_slice_to_dict_clamps_claims_and_sanitizes_fenced_metadata_and_review_section_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     seq_id = "URB9307-1"
     folder = sequence_dir("URB9307", 1)
     sources_dir = folder / "sources"

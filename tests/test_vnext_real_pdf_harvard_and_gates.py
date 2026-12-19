@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace, write_standard_pdf
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -47,13 +47,6 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
-
 def _docx_paragraphs(path: Path) -> list[str]:
     doc = Document(str(path))
     return [p.text for p in doc.paragraphs if p.text.strip()]
@@ -78,13 +71,6 @@ def _make_seq(
     return seq_id, folder, SequenceStore(seq_id)
 
 
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
-
-
 # ---------------------------------------------------------------------------
 # 1. Disk-verified save_evidence / verify_and_open_evidence hard rule
 # ---------------------------------------------------------------------------
@@ -93,11 +79,11 @@ def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
 def test_save_evidence_refuses_missing_symlink_traversal_bad_page_and_fabricated_quote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, _store = _make_seq(root, module="URB8010", number=1)
 
     # Plant one genuine PDF inside sources/ and one outside file for traversal/symlink checks.
-    real_pdf = _write_pdf(
+    real_pdf = write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [
@@ -275,7 +261,7 @@ def test_save_evidence_refuses_missing_symlink_traversal_bad_page_and_fabricated
 def test_verify_and_open_evidence_accepts_non_pdf_text_and_rejects_hash_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, _store = _make_seq(root, module="URB8011", number=1)
     txt_file = folder / "sources" / "policy-note.txt"
     txt_file.parent.mkdir(parents=True, exist_ok=True)
@@ -325,10 +311,10 @@ def test_verify_and_open_evidence_accepts_non_pdf_text_and_rejects_hash_mismatch
 def test_unquoted_exact_copy_from_real_pdf_blocked_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB8012", number=1)
     exact_pdf_sentence = "Peak cordon tolls reduced inner-city commuter traffic by nineteen percent within six months."
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [["12", "Urban Cordon Study", exact_pdf_sentence]],
@@ -435,11 +421,11 @@ def test_unquoted_exact_copy_from_real_pdf_blocked_end_to_end(
 def test_fabricated_direct_quote_and_empty_printed_pages_blocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB8013", number=1)
 
     # PDF with printed page 14 and real text.
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [
@@ -547,9 +533,9 @@ def test_fabricated_direct_quote_and_empty_printed_pages_blocked(
 def test_deleted_or_tampered_pdf_after_save_evidence_blocks_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB8014", number=1)
-    pdf_path = _write_pdf(
+    pdf_path = write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [["10", "Cordon tolls reduced downtown traffic delays by 15 percent."]],
@@ -663,15 +649,15 @@ def test_deleted_or_tampered_pdf_after_save_evidence_blocks_compile(
 def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB8015", number=1)
 
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [["14", "Peak congestion fell sharply in the inner cordon."]],
     )
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/patel-2022.pdf",
         [["42", "Regional transport planning requires stable multi-year funding."]],
@@ -1056,7 +1042,7 @@ def test_gates_block_gather_floor_decorative_cover_anonymous_and_genre_with_nega
 def test_essay_research_check_pdfs_pauses_when_short_and_autopasses_when_floor_met(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB8017", number=1)
 
     store.save_contract(
@@ -1074,7 +1060,7 @@ def test_essay_research_check_pdfs_pauses_when_short_and_autopasses_when_floor_m
     )
 
     # Plant only 1 real PDF (plus 1 fake non-PDF renamed .pdf and 1 symlink to verify they are ignored).
-    _write_pdf(folder, "sources/smith-2023.pdf", [["1", "Smith paper text."]])
+    write_standard_pdf(folder, "sources/smith-2023.pdf", [["1", "Smith paper text."]])
     (folder / "sources" / "not-a-pdf.pdf").write_text("plain text, not pdf bytes", encoding="utf-8")
     if os.name == "posix":
         ext = tmp_path / "ext.pdf"
@@ -1116,7 +1102,7 @@ def test_essay_research_check_pdfs_pauses_when_short_and_autopasses_when_floor_m
     assert data_short["missing_papers"][0]["title"] == "Paywalled Commuter Equity Review"
 
     # Now add the second real PDF on disk -> Stop 2 auto-passes!
-    _write_pdf(folder, "papers/jones-2024.pdf", [["5", "Jones equity paper text."]])
+    write_standard_pdf(folder, "papers/jones-2024.pdf", [["5", "Jones equity paper text."]])
     res_ready = dispatch_writer_tool(
         "essay_research",
         {

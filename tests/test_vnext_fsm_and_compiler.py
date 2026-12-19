@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -55,13 +55,6 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.docx_primitives import open_docx_safe, paragraph_text
 from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _make_sequence(root: Path, module: str = "URB7010", number: int = 1) -> tuple[str, Path]:
@@ -290,7 +283,7 @@ def _docx_all_text(path: Path) -> str:
 def test_full_five_phase_lifecycle_to_deterministic_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder = _make_sequence(root)
     store = SequenceStore(seq_id)
 
@@ -497,7 +490,7 @@ def test_full_five_phase_lifecycle_to_deterministic_compile(
 def test_sudden_shutdown_and_multiday_resume_with_surviving_pending_tx(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="MOD2001", number=2)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract())
@@ -590,7 +583,7 @@ def test_sudden_shutdown_and_multiday_resume_with_surviving_pending_tx(
 def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7011", number=1)
     store = SequenceStore(seq_id)
 
@@ -662,7 +655,7 @@ def test_tamper_after_review_pass_refuses_compile_until_fresh_review(
 def test_reviewer_enforces_false_when_hard_blockers_exist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7012", number=1)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=100))
@@ -715,7 +708,7 @@ def test_reviewer_enforces_false_when_hard_blockers_exist(
 def test_stale_pending_tx_refused_when_manuscript_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7013", number=1)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=10))
@@ -798,7 +791,7 @@ def test_stale_pending_tx_refused_when_manuscript_changes(
 def test_dual_era_elicitation_capabilities_and_form_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7014", number=1)
     store = SequenceStore(seq_id)
 
@@ -852,7 +845,7 @@ def test_dual_era_elicitation_capabilities_and_form_schema(
 def test_compile_refuses_checkout_output_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7015", number=1)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=5, required_headings=("Introduction",)))
@@ -876,7 +869,7 @@ def test_compile_refuses_checkout_output_dir(
 def test_revision_slice_surfaces_existing_markdown_and_open_tickets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7016", number=1)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=15))
@@ -939,7 +932,7 @@ def test_revision_slice_surfaces_existing_markdown_and_open_tickets(
 def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder = _make_sequence(root, module="URB7017", number=1)
     store = SequenceStore(seq_id)
     store.save_contract(_sample_contract(min_words=500, required_headings=("Introduction",)))

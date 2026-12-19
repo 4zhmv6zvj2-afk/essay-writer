@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from docx import Document
-from helpers import make_standard_pdf
+from helpers import setup_workspace, write_standard_pdf
 
 from essay_writer.citations.cite_open import _printed_numbers, open_for_citation
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
@@ -47,13 +47,6 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
 
 
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
-
-
 def _make_seq(
     root: Path, module: str = "URB9020", number: int = 1
 ) -> tuple[str, Path, SequenceStore]:
@@ -63,13 +56,6 @@ def _make_seq(
     return seq_id, folder, SequenceStore(seq_id)
 
 
-def _write_pdf(folder: Path, rel: str, pages: list[list[str]]) -> Path:
-    dest = folder / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(make_standard_pdf(pages))
-    return dest
-
-
 def _seed_approved_reviewed_sequence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -77,10 +63,10 @@ def _seed_approved_reviewed_sequence(
     module: str = "URB9020",
     number: int = 1,
 ) -> tuple[str, Path, SequenceStore]:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module=module, number=number)
 
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/smith-2023.pdf",
         [
@@ -188,7 +174,7 @@ def test_mdpi_n_of_m_headers_extracted_and_chart_ticks_ignored(tmp_path: Path) -
     assert _printed_numbers(pages, None) == ("7", "8", "9")
 
     # End-to-end on a real generated PDF via open_for_citation
-    pdf_path = _write_pdf(
+    pdf_path = write_standard_pdf(
         tmp_path,
         "mdpi-sustainability.pdf",
         [
@@ -555,7 +541,7 @@ def test_stylometry_crutches_plain_english_wording() -> None:
 def test_cover_spec_required_fields_dict_coercion_positive_and_negative(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store = _make_seq(root, module="URB9023", number=1)
 
     # Positive 1: dict inside contract.cover_spec.required_fields populates both required_fields and field_values
@@ -650,9 +636,9 @@ def test_cover_spec_required_fields_dict_coercion_positive_and_negative(
 def test_save_evidence_ergonomic_year_int_and_findings_alias(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, store = _make_seq(root, module="URB9024", number=1)
-    _write_pdf(
+    write_standard_pdf(
         folder,
         "sources/paper.pdf",
         [["12", "Congestion tolls cut central peak traffic."]],
@@ -712,7 +698,7 @@ def test_save_evidence_ergonomic_year_int_and_findings_alias(
 def test_health_ferry_tip_references_support_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
     health = vnext_essay_health()
     tip = health["ferry_tip"]
     assert "essay_system" in tip
@@ -723,7 +709,7 @@ def test_health_ferry_tip_references_support_bundle(
 def test_writing_sheet_create_optional_copy_to_documents_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     fake_home = tmp_path / "fake_home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
@@ -774,7 +760,7 @@ def test_writing_sheet_create_optional_copy_to_documents_flag(
 def test_evidence_verify_error_grammar_no_duplicated_file_word(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, folder, _store = _make_seq(root, module="URB9026", number=1)
 
     with pytest.raises(ValueError) as exc_traversal:

@@ -10,7 +10,7 @@ from typing import Any
 
 import anyio
 import pytest
-from helpers import make_standard_pdf
+from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 import essay_writer.mcp.server_vnext as server_vnext
@@ -55,13 +55,6 @@ from essay_writer.workspace.paths import sequence_dir, work_dir
 from essay_writer.workspace.voice_profile import load_voice_profile, save_voice_profile
 
 _SHA256_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
-
-
-def _setup_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "ws"
-    root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
-    return root
 
 
 def _plant_pdfs(folder: Path) -> None:
@@ -191,7 +184,7 @@ def _seed_contract_evidence_plan(
 def test_stop1_plan_approval_gates_drafting_and_resets_on_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, contract, graph = _seed_contract_evidence_plan(root)
 
     # Before Stop 1 approval: phase stays EVIDENCE_GRAPH and next_section is refused.
@@ -270,7 +263,7 @@ def test_stop1_plan_approval_gates_drafting_and_resets_on_edit(
 def test_stop3_micro_writing_sheet_gate_skip_and_always_on_stylometry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
         root, module="URB7051", number=1
     )
@@ -361,7 +354,7 @@ def test_stop3_micro_writing_sheet_gate_skip_and_always_on_stylometry(
 def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
         root, module="URB7052", number=1
     )
@@ -521,7 +514,7 @@ def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
 def test_real_mcp_form_elicitation_confirm_discard_and_graceful_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _setup_workspace(tmp_path, monkeypatch)
+    root = setup_workspace(tmp_path, monkeypatch)
     seq_id, _folder, store, _contract, _graph = _seed_contract_evidence_plan(
         root, module="URB7053", number=1
     )
@@ -729,7 +722,7 @@ def test_real_mcp_form_elicitation_confirm_discard_and_graceful_fallback(
 def test_failures_never_return_done_and_always_include_plain_english_next_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # Default sanitizer preserves "Done." for ok callers, custom fallback for errors.
     assert sanitize_student_text("") == "Done."
@@ -813,7 +806,7 @@ def test_failures_never_return_done_and_always_include_plain_english_next_step(
 def test_wrapped_vnext_actions_have_no_legacy_preview_fingerprint_confirm_traps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_workspace(tmp_path, monkeypatch)
+    setup_workspace(tmp_path, monkeypatch)
 
     # 6a. Real essay_project(action="create") without direct=True or step -> creates sequence cleanly!
     res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB7055"})
