@@ -216,7 +216,7 @@ def _trusted_networks() -> tuple[ipaddress.IPv4Network, ...]:
     if not raw:
         try:
             raw = (setup_store.read_setup_secret(TRUSTED_EGRESS_ENV) or "").strip()
-        except Exception:  # noqa: BLE001 - a missing setting is not fatal
+        except Exception:
             raw = ""
     if not raw:
         return ()
@@ -574,12 +574,12 @@ _CA_FALLBACKS = (
 def _certifi_bundle() -> str | None:
     """The certifi bundle when that optional package is installed."""
     try:
-        import certifi  # noqa: PLC0415 - optional, not a runtime dependency
+        import certifi
     except ImportError:
         return None
     try:
         found = certifi.where()
-    except Exception:  # noqa: BLE001 - a broken certifi is not fatal
+    except Exception:
         return None
     return found if found and os.path.isfile(found) else None
 

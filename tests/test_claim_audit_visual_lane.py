@@ -1165,8 +1165,8 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     assert len(raw_scanlines) == height * stride
     assert all(raw_scanlines[row * stride] == 1 for row in range(height))
 
-    assert cite_open._MULTIMODAL_RENDER_DPIS == (140, 110)  # noqa: SLF001
-    assert min(cite_open._MULTIMODAL_RENDER_DPIS) >= 110  # noqa: SLF001
+    assert cite_open._MULTIMODAL_RENDER_DPIS == (140, 110)
+    assert min(cite_open._MULTIMODAL_RENDER_DPIS) >= 110
     png_110 = cite_open.render_pdf_page_png_bytes(pdf_path, 2, essay_id=seq_id)
     assert png_110 is not None
     assert (
@@ -1538,8 +1538,8 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
         att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
         assert att is not None and att[0] == "image/png", label
 
-    assert cite_open._MAX_VISUAL_FORM_DEPTH <= 4  # noqa: SLF001
-    assert cite_open._MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384  # noqa: SLF001
+    assert cite_open._MAX_VISUAL_FORM_DEPTH <= 4
+    assert cite_open._MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384
     dag_objs: list[bytes] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1586,10 +1586,10 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
     dag_metrics = cite_open.extract_printed_page_visual_metrics(dag_pdf, essay_id=seq_id)
     assert "10" in dag_metrics and dag_metrics["10"][0] == 0
 
-    writer = cite_open._BoundedBytesWriter(max_bytes=64)  # noqa: SLF001
+    writer = cite_open._BoundedBytesWriter(max_bytes=64)
     assert writer.write(b"a" * 32) == 32
     assert writer.getvalue() == b"a" * 32
-    with pytest.raises(cite_open._ByteLimitExceeded):  # noqa: SLF001
+    with pytest.raises(cite_open._ByteLimitExceeded):
         writer.write(b"b" * 33)
     assert writer.exceeded is True
     assert writer.getvalue() == b""
@@ -1725,14 +1725,14 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         ),
     )
     for label, raw_pdf in bypass_samples:
-        stripped = cite_open._strip_verified_pdf_stream_bodies(raw_pdf)  # noqa: SLF001
-        assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped) is not None, label  # noqa: SLF001
+        stripped = cite_open._strip_verified_pdf_stream_bodies(raw_pdf)
+        assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped) is not None, label
 
     font_stream_pdf = (
         b"%PDF-1.7\n1 0 obj\n<< /Length1 9000 /Length 7 >>\nstream\n/AA /JS\rendstream\nendobj\n"
     )
-    stripped_font = cite_open._strip_verified_pdf_stream_bodies(font_stream_pdf)  # noqa: SLF001
-    assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None  # noqa: SLF001
+    stripped_font = cite_open._strip_verified_pdf_stream_bodies(font_stream_pdf)
+    assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None
 
     bypass_by_label = dict(bypass_samples)
     base_clean = sources_dir / "clean-fallback-target.pdf"
@@ -1780,7 +1780,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         return real_string_at(ptr, size)
 
     def fake_save_null_ptr(_raw: Any, file_write_ref: Any, _flags: int) -> int:
-        fw = file_write_ref._obj  # noqa: SLF001
+        fw = file_write_ref._obj
         return int(fw.WriteBlock(ctypes.byref(fw), None, 16))
 
     from types import SimpleNamespace
@@ -1788,7 +1788,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     with monkeypatch.context() as mp:
         mp.setattr(ctypes, "string_at", forbid_string_at)
         mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_null_ptr)
-        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
+        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
     assert null_string_at_calls == 0
 
     class _FakeFileWrite:
@@ -1807,7 +1807,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         mp.setattr(ctypes, "byref", lambda obj: obj)
         mp.setattr(cite_open.pdfium.raw, "FPDF_FILEWRITE", _FakeFileWrite)
         mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_neg_len)
-        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None  # noqa: SLF001
+        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
     assert neg_rc == [0]
     assert null_string_at_calls == 0
 
@@ -1924,7 +1924,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
 
     _att_mm = extract_pdf_page_visual_attachment(pdf_path, 0, essay_id=seq_id, max_bytes=1_200_000)
     assert _att_mm is not None
-    _cand_mm = claim_audit._GroundingCandidate(  # noqa: SLF001
+    _cand_mm = claim_audit._GroundingCandidate(
         order_idx=0,
         section_id="sec-1",
         unit=sec_mm_shrink.paragraphs[0][0],
@@ -1932,15 +1932,15 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
         text_anchors=(
             claim_audit._GroundingTextAnchor(
                 source_id="S1", raw_page="11", selected_tokens=("11",)
-            ),  # noqa: SLF001
-            claim_audit._GroundingTextAnchor(source_id="S2", raw_page="4", selected_tokens=("4",)),  # noqa: SLF001
+            ),
+            claim_audit._GroundingTextAnchor(source_id="S2", raw_page="4", selected_tokens=("4",)),
         ),
         visual_refs=(
-            claim_audit._GroundingVisualRef(source_id="S1", token="11", pdf_page_idx=0),  # noqa: SLF001, S106
+            claim_audit._GroundingVisualRef(source_id="S1", token="11", pdf_page_idx=0),  # noqa: S106
         ),
         priority_tier=3,
     )
-    _mm_full_t, _mm_full_q, _, _ = claim_audit._build_multimodal_claim_envelope(  # noqa: SLF001
+    _mm_full_t, _mm_full_q, _, _ = claim_audit._build_multimodal_claim_envelope(
         [("S1", 0)],
         [_cand_mm],
         sib_cat,
@@ -1951,7 +1951,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
         sentence_limit=600,
         sibling_page_limit=3000,
     )
-    _mm_small_t, _mm_small_q, _, _ = claim_audit._build_multimodal_claim_envelope(  # noqa: SLF001
+    _mm_small_t, _mm_small_q, _, _ = claim_audit._build_multimodal_claim_envelope(
         [("S1", 0)],
         [_cand_mm],
         sib_cat,

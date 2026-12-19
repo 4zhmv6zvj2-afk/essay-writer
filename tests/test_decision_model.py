@@ -244,7 +244,7 @@ def test_auth_circuit_breaker_scoped_by_provider_credential_and_tenant() -> None
     assert rt_auth.session_excluded_providers(tenant="tenant-b") == ()
 
     # Rotating the credential clears the exclusion automatically.
-    broker._api_keys["openrouter"] = _fake_or_key("rotated")  # noqa: SLF001
+    broker._api_keys["openrouter"] = _fake_or_key("rotated")
     assert rt_auth.session_excluded_providers(tenant="tenant-a") == ()
 
 
@@ -450,10 +450,10 @@ def test_safe_stdlib_transport_mocked_https_responses(monkeypatch: pytest.Monkey
 
     from decision_model import transport as dm_transport
 
-    ctx = dm_transport._build_ssl_context()  # noqa: SLF001
+    ctx = dm_transport._build_ssl_context()
     assert ctx.check_hostname is True
-    assert dm_transport._is_public_ip("8.8.8.8") is True  # noqa: SLF001
-    assert dm_transport._is_public_ip("not-an-ip") is False  # noqa: SLF001
+    assert dm_transport._is_public_ip("8.8.8.8") is True
+    assert dm_transport._is_public_ip("not-an-ip") is False
 
     monkeypatch.setattr(
         socket,
@@ -976,10 +976,10 @@ def test_transport_nat64_ssrf_and_cumulative_deadline(monkeypatch: pytest.Monkey
     import decision_model.transport as dm_transport
 
     # NAT64 embedded private/metadata addresses must be blocked
-    assert dm_transport._is_public_ip("64:ff9b::169.254.169.254") is False  # noqa: SLF001
-    assert dm_transport._is_public_ip("64:ff9b::127.0.0.1") is False  # noqa: SLF001
-    assert dm_transport._is_public_ip("64:ff9b::10.0.0.1") is False  # noqa: SLF001
-    assert dm_transport._is_public_ip("64:ff9b::93.184.216.34") is True  # noqa: SLF001
+    assert dm_transport._is_public_ip("64:ff9b::169.254.169.254") is False
+    assert dm_transport._is_public_ip("64:ff9b::127.0.0.1") is False
+    assert dm_transport._is_public_ip("64:ff9b::10.0.0.1") is False
+    assert dm_transport._is_public_ip("64:ff9b::93.184.216.34") is True
 
     tr = SafeStdlibTransport(ssl_context=ssl.create_default_context())
     for bad_deadline in (float("nan"), float("inf"), float("-inf"), -1.0, 0.0, True):

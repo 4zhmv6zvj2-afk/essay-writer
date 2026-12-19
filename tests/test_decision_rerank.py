@@ -1169,7 +1169,7 @@ def test_rerank_study_type_distribution_wins_over_disagreeing_choice() -> None:
             probabilities=None,
         ),
     }
-    verdicts = decision_rerank._answers_to_verdicts(answers, prefix_map)  # noqa: SLF001
+    verdicts = decision_rerank._answers_to_verdicts(answers, prefix_map)
     assert verdicts[0].study_type == "review_or_meta_analysis"
     assert verdicts[1].study_type == "policy_or_theoretical"
     assert verdicts[2].study_type == "other_or_unclear_type"
@@ -1550,9 +1550,9 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         "consensus": {"hits": []},
         "unpaywall": [],
     }
-    search._apply_decision_rerank_to_card(card, ctx)  # noqa: SLF001
+    search._apply_decision_rerank_to_card(card, ctx)
     assert card.get("untrusted_source_warning") is True
-    compact = search._save_reply_card(card)  # noqa: SLF001
+    compact = search._save_reply_card(card)
     assert compact.get("untrusted_source_warning") is True
     _no_floats_anywhere(card)
 
@@ -1568,7 +1568,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         )
     ]
     sb_sentinel: dict[str, bool] = {}
-    _ = resolvers._rank_snowball_bucket(  # noqa: SLF001
+    _ = resolvers._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -1592,7 +1592,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
             }
         ),
     )
-    _ = resolvers._rank_snowball_bucket(  # noqa: SLF001
+    _ = resolvers._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -2026,7 +2026,7 @@ def test_rerank_contrastive_criteria_counter_evidence_budget_and_invariance(
         }
         for i in range(25)
     ]
-    input_text, questions, prefix_map = decision_rerank._build_rerank_payload(  # noqa: SLF001
+    input_text, questions, prefix_map = decision_rerank._build_rerank_payload(
         candidates,
         list(range(25)),
         ctx,
@@ -2112,7 +2112,7 @@ def test_rerank_contrastive_criteria_counter_evidence_budget_and_invariance(
         "rerank_search_candidates",
         lambda *_a, **_kw: [out_high[0]],
     )
-    search_mod._apply_decision_rerank_to_card(card, ctx)  # noqa: SLF001
+    search_mod._apply_decision_rerank_to_card(card, ctx)
     dec_meta = card["openalex"]["hits"][0]["decision"]
     assert dec_meta["offers_counter_evidence"] is True
     assert dec_meta["advisory_badge"] == "Offers counter-evidence / limitations"

@@ -3634,7 +3634,7 @@ def _inspect_pdf_pages_visual_objects(
                     results[page_idx] = (min(1.0, max(0.0, max_img_ratio)), has_visual)
                 finally:
                     pdf_page.close()
-        except Exception:  # noqa: BLE001 - unreadable/corrupt PDF falls back cleanly
+        except Exception:
             return results
         finally:
             if doc is not None:
@@ -4112,7 +4112,7 @@ def slice_pdf_page_bytes(
                 dst_page.close()
 
             sliced = _save_pdf_bounded(dst_doc, max_bytes=max_pdf_bytes)
-        except Exception:  # noqa: BLE001 - corrupt/unsupported page falls back cleanly to PNG
+        except Exception:
             return None
         finally:
             if dst_doc is not None:
@@ -4256,7 +4256,7 @@ def render_pdf_page_png_bytes(
                         return png_bytes
             finally:
                 pdf_page.close()
-        except Exception:  # noqa: BLE001 - corrupt or unrenderable PDF page returns None cleanly
+        except Exception:
             return None
         finally:
             if doc is not None:

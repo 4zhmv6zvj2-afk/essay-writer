@@ -42,7 +42,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 MAC_DIRNAME = "Essay-writer-deliverables"
-MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"  # noqa: S105
+MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
 RECOMMENDED_MAC_HANDOFF_NAME = "Essay Bot"
 MAC_FOUR_WAY_CARD = text("install/operator.md", "four_way_card")
 MAC_FOUR_WAY_FRIEND_SPEECH = text("install/operator.md", "four_way_friend")

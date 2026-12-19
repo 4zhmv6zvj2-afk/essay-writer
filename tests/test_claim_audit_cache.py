@@ -163,7 +163,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
             assert all(".decision-audit-cache" not in name for name in zf.namelist())
 
     for idx in range(audit_cache.MAX_PLAN_CACHE_ENTRIES + 4):
-        audit_cache._cache_store(  # noqa: SLF001 - testing bounded LRU storage directly
+        audit_cache._cache_store(
             seq_folder,
             "URB9100-1",
             f"k{idx:02d}",
@@ -558,7 +558,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-    assert not audit_cache._MEM_CACHE  # noqa: SLF001 - fallback must not populate memory cache either
+    assert not audit_cache._MEM_CACHE
 
     warm_dir = tmp_path / "warm_primary"
     warm_dir.mkdir()
@@ -639,7 +639,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     audit_cache.reset_audit_cache_for_tests()
 
     assert (
-        audit_cache._cache_lookup(  # noqa: SLF001 - direct regression check on poisoned fallback entry
+        audit_cache._cache_lookup(
             warm_dir,
             poisoned_key,
             audit_kind="plan",
@@ -649,7 +649,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        audit_cache._validate_cache_entry(  # noqa: SLF001 - reject unknown provider for all audit kinds
+        audit_cache._validate_cache_entry(
             {
                 "audit_kind": "plan",
                 "resolved_provider": "bogus_provider",
@@ -662,7 +662,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        audit_cache._validate_cache_entry(  # noqa: SLF001 - reject local/auto as resolved_provider
+        audit_cache._validate_cache_entry(
             {
                 "audit_kind": "claim",
                 "resolved_provider": "auto",
@@ -688,7 +688,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert hosts_called == ["generativelanguage.googleapis.com"]
 
     assert (
-        audit_cache._validate_cache_entry(  # noqa: SLF001 - fail-closed when expected_primary is None
+        audit_cache._validate_cache_entry(
             {
                 "audit_kind": "plan",
                 "resolved_provider": "google_cloud",
@@ -701,7 +701,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        audit_cache._cache_lookup(  # noqa: SLF001 - disk lookup fails closed when expected_primary is None
+        audit_cache._cache_lookup(
             warm_dir,
             poisoned_key,
             audit_kind="plan",
@@ -810,7 +810,7 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
         ("k_local", "local", "google_cloud", "google_cloud", False),
     ]
     for cache_key, pref, resolved, expected_primary, mem_only in rejected_cases:
-        audit_cache._cache_store(  # noqa: SLF001 - direct fail-closed storage guard probe
+        audit_cache._cache_store(
             reject_dir,
             "URB9702-1",
             cache_key,
@@ -823,7 +823,7 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
             force_memory_only=mem_only,
         )
         assert not (reject_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-        assert not audit_cache._MEM_CACHE  # noqa: SLF001 - must not populate memory cache either
+        assert not audit_cache._MEM_CACHE
 
 
 def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
@@ -847,7 +847,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     read_calls = {"n": 0}
     real_lock = durable.file_lock
     real_replace = durable.replace_secret_text
-    real_read_disk = audit_cache._read_disk_cache  # noqa: SLF001
+    real_read_disk = audit_cache._read_disk_cache
 
     def count_read(d: Path) -> Any:
         read_calls["n"] += 1
@@ -954,7 +954,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
                 "resolved_provider": "gemini",
                 "resolved_model": "gemini-decision-2",
                 "prompt_version": audit_cache.PLAN_AUDIT_PROMPT_VERSION,
-                "graph_sha256": audit_cache._sha256_canonical(graph.to_dict()),  # noqa: SLF001
+                "graph_sha256": audit_cache._sha256_canonical(graph.to_dict()),
                 "verdicts": {"C1::S1": "contradicts_claim"},
             }
         },
@@ -962,7 +962,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     }
     cache_path.write_text(json.dumps(legacy_v1_doc), encoding="utf-8")
     assert (
-        audit_cache._cache_lookup(  # noqa: SLF001
+        audit_cache._cache_lookup(
             cache_dir,
             "legacy_k1",
             audit_kind="plan",
@@ -1011,7 +1011,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         )
         for i in range(520)
     ]
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         cache_dir,
         "URB9946-1",
         [*plan_writes, *mm_writes, *claim_writes],
@@ -1052,7 +1052,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         )
         for i in range(64)
     ]
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         big_dir,
         "URB9946-2",
         big_plans,
@@ -1067,7 +1067,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
 
     bad_dir = tmp_path / "v2_bad"
     bad_dir.mkdir()
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         bad_dir,
         "URB9946-3",
         [
@@ -1102,7 +1102,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     victim_lock = tmp_path / "victim_lock.txt"
     victim_lock.write_text("UNTOUCHED", encoding="utf-8")
     (sym_lock_dir / audit_cache.AUDIT_CACHE_LOCK_FILENAME).symlink_to(victim_lock)
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         sym_lock_dir,
         "URB9946-4",
         [
@@ -1246,7 +1246,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         ),
         encoding="utf-8",
     )
-    loaded = audit_cache._read_disk_cache(orphan_dir)  # noqa: SLF001
+    loaded = audit_cache._read_disk_cache(orphan_dir)
     assert loaded is not None
     assert loaded["claim"] == (
         {
@@ -1271,7 +1271,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
 
     assert (
-        audit_cache._validate_sentinel_entry(  # noqa: SLF001
+        audit_cache._validate_sentinel_entry(
             {"flagged": 1, "resolved_provider": "gemini", "resolved_model": "gemini-decision-2"},
             audit_kind="claim",
             provider_preference="gemini",
@@ -1305,14 +1305,14 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         )
         for i in range(256)
     ]
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         evict_dir,
         "URB9952-1",
         [],
         sentinel_items=s_items,
         provider_preference="gemini",
     )
-    audit_cache._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(
         evict_dir,
         "URB9952-1",
         [],
@@ -1358,8 +1358,8 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         + [f"false_drop_{i:03d}" for i in range(10, 25)]
     )
     monkeypatch.setattr(audit_cache, "MAX_AUDIT_CACHE_BYTES", 1500)
-    fit_text = audit_cache._serialize_and_fit_cache_v2(  # noqa: SLF001
-        audit_cache._empty_cache_namespaces(),  # noqa: SLF001
+    fit_text = audit_cache._serialize_and_fit_cache_v2(
+        audit_cache._empty_cache_namespaces(),
         (s_entries_fit, s_order_fit),
     )
     monkeypatch.undo()
@@ -1677,12 +1677,12 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         b"trailer\r\n<</Size 5/ID[<CCC3><DDD4>]>>\r\n"
     )
     pdf_c = pdf_a.replace(b"page-body-A", b"page-body-B")
-    h_pdf_a = audit_cache._rendered_attachment_sha256("application/pdf", pdf_a)  # noqa: SLF001
-    h_pdf_b = audit_cache._rendered_attachment_sha256("application/pdf", pdf_b)  # noqa: SLF001
-    h_pdf_c = audit_cache._rendered_attachment_sha256("application/pdf", pdf_c)  # noqa: SLF001
+    h_pdf_a = audit_cache._rendered_attachment_sha256("application/pdf", pdf_a)
+    h_pdf_b = audit_cache._rendered_attachment_sha256("application/pdf", pdf_b)
+    h_pdf_c = audit_cache._rendered_attachment_sha256("application/pdf", pdf_c)
     assert h_pdf_a == h_pdf_b
     assert h_pdf_a != h_pdf_c
-    assert audit_cache._rendered_attachment_sha256(  # noqa: SLF001
+    assert audit_cache._rendered_attachment_sha256(
         "image/png", pdf_a
     ) != audit_cache._rendered_attachment_sha256("image/png", pdf_b)
     _ = load_verified_pdf_page_index_maps

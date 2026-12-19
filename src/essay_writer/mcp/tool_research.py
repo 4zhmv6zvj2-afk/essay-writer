@@ -124,7 +124,7 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
                     claim_id=str(item["claim_id"]),
                     section_id=str(item["section_id"]),
                     claim_text=str(item["claim_text"]),
-                    rhetorical_move=item["rhetorical_move"],  # type: ignore[arg-type]
+                    rhetorical_move=item["rhetorical_move"],
                     evidence_refs=refs,
                     student_note=(
                         str(item["student_note"])

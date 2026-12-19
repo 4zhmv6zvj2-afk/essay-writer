@@ -537,7 +537,7 @@ def _run_semantic_plan_audit_best_effort(
             sentinel_out=sentinel_out,
             fallback_out=fallback_out,
         )
-    except Exception:  # noqa: BLE001 - optional semantic audit must never block Stop 1
+    except Exception:
         return (), (), dict(fallback_out) if fallback_out else None
     untrusted_warnings: tuple[str, ...] = ()
     if sentinel_out.get(decision_client.SENTINEL_QUESTION_ID) is True:
@@ -645,7 +645,7 @@ def save_verified_evidence(
                 title=title,
                 year=year,
             )
-        except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
+        except Exception:
             return None
 
     unique_keys: list[tuple[str | None, str, str]] = list(
@@ -661,7 +661,7 @@ def save_verified_evidence(
             for key in unique_keys:
                 try:
                     registry_checks_by_key[key] = futures[key].result()
-                except Exception:  # noqa: BLE001 - registry checks must never block valid opened PDFs
+                except Exception:
                     registry_checks_by_key[key] = None
 
     for rec in verified.catalog.records:
@@ -955,7 +955,7 @@ def run_snowball_for_sequence(
     saved_evidence = store.load_evidence() if store_exists else None
     try:
         download_state = load_download_state(store.essay_id)
-    except Exception:  # noqa: BLE001 - download-state exclusion is strictly best-effort
+    except Exception:
         download_state = None
 
     resolved_dois, resolved_titles = _resolve_snowball_seeds(
