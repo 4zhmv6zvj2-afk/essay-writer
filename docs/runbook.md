@@ -122,8 +122,6 @@ There is no `essay-writer --debug-wipe` CLI flag. To clear `incident.jsonl`, `in
 
 Before writing ad-hoc inspection scripts for a live or recorded run, use the read-only tools under `tools/`:
 
-- `tools/inspect_run.py <version-dir>` — bounded read-only summary of legacy JSON files (`state.json`, `tracking/stage.json`, `sources.json`), `pdf-read-gaps.json`, `extracted-text/`, workspace `debug.log`/`incident.jsonl` tails, and `.docx` section/footer/word-count structure (`--json` for machine-readable output). It does **not** read `sequence.db`.
-- `tools/incident_triage.py` — aggregates `incident.jsonl` rows and pilot-run fault counts.
 - `tools/citation_report.py` — inspects recorded citation rendering and Harvard verification cases via `camp_cite_adapter`.
 
 On macOS Antigravity installs, the live workspace and logs live under `~/Library/Application Support/EssayWriter/app/`, and native crash traces (such as `libpdfium.dylib` faults) live under `~/Library/Logs/DiagnosticReports/`.

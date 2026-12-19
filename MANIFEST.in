@@ -34,8 +34,6 @@ include bootstrap.ps1
 include first_run.py
 include .env.example
 include .gitignore
-include .cursor/mcp.json
-recursive-include .cursor/skills *
 include .githooks/pre-push
 include .grok/config.toml
 include placeholders/mcp.config.json

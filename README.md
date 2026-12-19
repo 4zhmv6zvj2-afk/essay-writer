@@ -174,8 +174,8 @@ Requires Python 3.12 or newer on macOS or Linux (the lock uses `fcntl`, so Windo
 uv sync --extra dev
 uv run python tools/run_gates.py # full local fast gate (docs, snapshot, lint, mypy, hygiene, pytest)
 uv run pytest # the full suite
-uv run ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
-uv run ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+uv run ruff check src tests tools
+uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
@@ -192,7 +192,6 @@ Reference docs for contributors:
 - [docs/decision-calibration-report.md](docs/decision-calibration-report.md): 5-model-family Decision AI calibration benchmark, rare-event precision, and threshold report.
 - [docs/operator-log.md](docs/operator-log.md): debug log, event stream, and internal environment overrides.
 - [docs/runbook.md](docs/runbook.md): five-minute release check, student support bundle, and immutable-release hotfix.
-- [docs/writing-type-checklist.md](docs/writing-type-checklist.md): requirements for adding a new writing type.
 
 Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pins CI, `requirements-build.txt` pins build tools, and `requirements-runtime.txt` is the hash-pinned runtime set for verifiable manual installs.
 

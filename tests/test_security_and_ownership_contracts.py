@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import functools
 import importlib
-import json
 import pkgutil
 import re
 import subprocess
@@ -14,7 +13,6 @@ import time
 from pathlib import Path
 
 import pytest
-from docx import Document
 
 import camp_cite
 import essay_writer
@@ -166,45 +164,6 @@ def test_update_prompt_snapshot_accepts_write_flag_in_help() -> None:
     assert proc.returncode == 0
     assert "--write" in proc.stdout
     assert "--check" in proc.stdout
-
-
-def test_inspect_run_summarizes_sequence_version_dir(tmp_path: Path) -> None:
-    """tools/inspect_run.py produces a bounded JSON summary for a version folder."""
-    ws = tmp_path / "ws"
-    vdir = ws / "Essay-writer" / "MOD1004AA" / "versions" / "1"
-    (vdir / "tracking").mkdir(parents=True)
-    (vdir / "extracted-text").mkdir(parents=True)
-    (vdir / "state.json").write_text(json.dumps({"essay_id": "MOD1004AA-1"}), encoding="utf-8")
-    (vdir / "tracking" / "stage.json").write_text(
-        json.dumps({"current": "stage_5", "saved": ["stage_1"]}),
-        encoding="utf-8",
-    )
-    (vdir / "sources.json").write_text(
-        json.dumps({"entries": [{"short_id": "S1", "author": "Smith, A.", "year": "2024"}]}),
-        encoding="utf-8",
-    )
-    (vdir / "pdf-read-gaps.json").write_text(json.dumps([]), encoding="utf-8")
-    (vdir / "extracted-text" / "paper.txt").write_text("sample", encoding="utf-8")
-    (ws / "incident.jsonl").write_text('{"code":"demo"}\n', encoding="utf-8")
-
-    doc = Document()
-    doc.add_paragraph("Sample paragraph with five words.")
-    doc.save(str(vdir / "MOD1004AA-1.docx"))
-
-    proc = subprocess.run(
-        [sys.executable, str(REPO / "tools" / "inspect_run.py"), str(vdir), "--json"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert proc.returncode == 0, proc.stderr
-    payload = json.loads(proc.stdout)
-    assert payload["stage_pointer"]["current"] == "stage_5"
-    assert payload["sources"]["count"] == 1
-    assert payload["extracted_text_count"] == 1
-    assert len(payload["docx"]) == 1
-    assert payload["docx"][0]["approx_words"] == 5
-    assert "incident.jsonl" in payload["logs_tail"]
 
 
 _TIMING_CLOCKS = frozenset({"perf_counter", "monotonic", "process_time"})

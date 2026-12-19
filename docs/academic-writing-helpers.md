@@ -12,7 +12,7 @@ When the brief does not name a module-specific writing guide (LD referencing gui
 
 If a later note supplies a module writing guide, that guide **replaces** these helpers for writing shape on that module. Referencing follows the essay's confirmed style across the three supported guides above.
 
-These notes are shape only, and only when the brief names no writing guide for that module. Synthetic teaching patterns inform briefs and rubrics only, not student writing as a model (`docs/samples-study.md`). Slack stays out of this tool. The draft is model-assisted; the student owns what they submit and must follow their school's rules. No student name or number unless the brief requires one.
+These notes are shape only, and only when the brief names no writing guide for that module. Synthetic teaching patterns inform briefs and rubrics only, not student writing as a model. Slack stays out of this tool. The draft is model-assisted; the student owns what they submit and must follow their school's rules. No student name or number unless the brief requires one.
 
 All three genres share the same five-phase vNext workflow (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, `COMPILE`). The brief picks the helper file. Chat and status use the genre label for that brief. This router names each genre label where it differs.
 
@@ -78,7 +78,7 @@ If anything changes, show what changed and why from the gathered sources, update
 
 Understand the question and **marking guideline**: **task words**, **content words**, and **limiting words** in the brief for this essay id.
 
-**Guideline:** Academic skills, Answering assignment & essay questions, plus the module brief and any rubric or marking criteria in `docs/samples-study.md`.
+**Guideline:** Academic skills, Answering assignment & essay questions, plus the module brief and any rubric or marking criteria.
 
 **Phase checklist:**
 - Respond to the question. Split the brief into task words, content words, and limiting words.

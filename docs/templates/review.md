@@ -2,7 +2,7 @@
 
 Ordinary-English checklist for a person reviewing a draft against the **module brief** for **one essay id**. Use this before Word save or when giving feedback. It does not add tools, call a model, or send Slack.
 
-Synthetic patterns in `docs/samples-study.md` inform briefs and rubrics only. **Do not** ask the writer to copy or match a sample draft or submitted answer.
+Synthetic teaching patterns inform briefs and rubrics only. **Do not** ask the writer to copy or match a sample draft or submitted answer.
 
 For editing habits when the brief does not name a module writing guide, use `docs/academic-writing-helpers.md` (router for shared phases — citations follow the confirmed style: UK Harvard, Australian Harvard, or APA 7th). Essay shape is `docs/essay-writing-helpers.md`. Report shape is `docs/report-writing-helpers.md`. Reflective diary shape is `docs/reflective-diary-helpers.md`.
 
@@ -18,7 +18,7 @@ For editing habits when the brief does not name a module writing guide, use `doc
 - [ ] Each major claim is tied to **gathered** evidence for this essay id — uploads, assignment, or a local subject note that was read — not decoration.
 - [ ] For a specific point, you can name **which source** supports it and where it appears in the gathered text (not-in-sources: no invented author, quote, page, or DOI).
 - [ ] Where the brief asks for **alternatives** (options, scenarios, comparisons), the draft addresses them rather than a single unstated choice.
-- [ ] Phase 2 framing answers and background context are framing only; they are **not** cited as evidence (`docs/memo-how-it-works-note.md`).
+- [ ] Phase 2 framing answers and background context are framing only; they are **not** cited as evidence.
 
 ## Word count
 
